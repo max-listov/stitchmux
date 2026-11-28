@@ -6,6 +6,10 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.98.2] — 2026-11-28
+
+Use wide-column ps -axww in live TUI supervisor integration test on Linux.
+
 - Used wide-column `ps -axww` in live TUI supervisor tests so Linux procps does not truncate transient helper arguments at 80 columns.
 
 ## [0.98.1] — 2026-11-28
