@@ -851,11 +851,23 @@ exit 1
       expect(alreadyAuth.outcome).toBe('already-authenticated');
 
       // Claude authStart with openBrowser: true captures URL non-blockingly and returns browser-opened.
-      const claudeBrowser = await app['profile.authStart']({
-        agent: 'claude',
-        profile: 'team',
-        openBrowser: true,
-      });
+      // Provide a synthetic DISPLAY on headless Linux CI so `canOpenDesktopBrowser()` exercises the
+      // desktop-browser launch path consistently across macOS and Linux.
+      const prevDisplay = process.env.DISPLAY;
+      if (process.platform !== 'darwin' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+        process.env.DISPLAY = ':99';
+      }
+      let claudeBrowser: Awaited<ReturnType<(typeof app)['profile.authStart']>>;
+      try {
+        claudeBrowser = await app['profile.authStart']({
+          agent: 'claude',
+          profile: 'team',
+          openBrowser: true,
+        });
+      } finally {
+        if (prevDisplay === undefined) delete process.env.DISPLAY;
+        else process.env.DISPLAY = prevDisplay;
+      }
       expect(claudeBrowser.outcome).toBe('browser-opened');
       if (claudeBrowser.outcome === 'browser-opened') {
         expect(claudeBrowser.verificationUrl).toBe(

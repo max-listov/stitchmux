@@ -6,6 +6,9 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+- Fixed Linux WAL read-only opening for Antigravity `conversation_summaries.db` (removed `SQLITE_OPEN_URI`-dependent `file:...?mode=ro` URI in favor of `{ readonly: true }` with `{ create: false }` + `PRAGMA query_only = ON` fallback).
+- Prevented Linux `inotify` watch callbacks from draining `GrantStreamRegistry` before `grant.revoke` reports `abortedStreams`.
+
 ## [0.98.0] — 2026-11-28
 
 Embedded plugin mode, strict workspace sandbox, app grants, Antigravity MCP/sleep/external discovery, POSIX TUI supervisor wrapper, monitoring snapshot freshness, and retired ccmux migration window.

@@ -124,14 +124,30 @@ while :; do sleep 1; done
       const firstAgentPid = Number(pidMatch?.[1]);
       const shPid = Number(pidMatch?.[2]);
 
-      const psOut = await run(['ps', '-axo', 'pid=,ppid=,command=']);
-      const rows = psOut.stdout
-        .split('\n')
-        .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
-        .filter((x): x is RegExpMatchArray => x !== null)
-        .map((x) => ({ pid: Number(x[1]), ppid: Number(x[2]), cmd: x[3] ?? '' }));
-      expect(rows.find((r) => r.pid === shPid)?.cmd).toContain('tui-supervisor.sh');
-      const bunChildren = rows.filter(
+      // Poll briefly so Linux's one-shot `_tui-oom` background helper exits and is proven non-resident.
+      const snapshotRows = await waitFor(
+        async () => {
+          const psOut = await run(['ps', '-axo', 'pid=,ppid=,command=']);
+          return psOut.stdout
+            .split('\n')
+            .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
+            .filter((x): x is RegExpMatchArray => x !== null)
+            .map((x) => ({ pid: Number(x[1]), ppid: Number(x[2]), cmd: x[3] ?? '' }));
+        },
+        (rows) => {
+          const hasSh = rows.some((r) => r.pid === shPid && r.cmd.includes('tui-supervisor.sh'));
+          const residentBun = rows.filter(
+            (r) =>
+              (r.pid === shPid || r.ppid === shPid) &&
+              isBunExecutable(r.cmd) &&
+              !r.cmd.includes('_tui-settle'),
+          );
+          return hasSh && residentBun.length === 0;
+        },
+        4_000,
+      );
+      expect(snapshotRows.find((r) => r.pid === shPid)?.cmd).toContain('tui-supervisor.sh');
+      const bunChildren = snapshotRows.filter(
         (r) =>
           (r.pid === shPid || r.ppid === shPid) &&
           isBunExecutable(r.cmd) &&

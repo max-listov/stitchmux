@@ -79,7 +79,10 @@ async function assertAllGone(tracked: readonly TrackedProcess[], context: string
       tracked.map(async ({ pid, observation }) => {
         if (observation.state !== 'observed') return false;
         const result = await probeProcessOwner(pid, observation.instance);
-        return result.liveness === 'gone';
+        if (result.liveness !== 'gone') return false;
+        // On Linux, a SIGKILL'd child briefly passes through zombie (`Z`) state where
+        // probeProcessOwner reports `pid-gone` while `kill(pid, 0)` returns 0 until reaped.
+        return result.identity !== 'pid-gone' || isPidGone(pid);
       }),
     );
     return probes.every(Boolean);

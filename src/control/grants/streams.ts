@@ -12,6 +12,7 @@ export class GrantStreamRegistry {
   private readonly active = new Map<string, Set<AbortController>>();
   private watcher: FSWatcher | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private syncSuppressionDepth = 0;
 
   constructor(private readonly m: Pick<MachineConfig, 'stateDir'>) {}
 
@@ -51,9 +52,24 @@ export class GrantStreamRegistry {
     return controllers.length;
   }
 
+  /**
+   * Run an in-process grant mutation while suppressing async `fs.watch` / poll `syncFromDisk`
+   * callbacks (Linux `inotify` fires immediately on `grants.json` rename and would otherwise
+   * drain `active` before `grant.revoke` counts `abortedStreams`). Re-syncs on exit.
+   */
+  async withSuppressedSync<T>(fn: () => Promise<T>): Promise<T> {
+    this.syncSuppressionDepth += 1;
+    try {
+      return await fn();
+    } finally {
+      this.syncSuppressionDepth -= 1;
+      if (this.syncSuppressionDepth === 0) this.syncFromDisk();
+    }
+  }
+
   /** Re-check all currently tracked grant IDs against `grants.json` and abort any revoked/expired. */
   syncFromDisk(): number {
-    if (this.active.size === 0) return 0;
+    if (this.syncSuppressionDepth > 0 || this.active.size === 0) return 0;
     let aborted = 0;
     for (const grantId of [...this.active.keys()]) {
       try {

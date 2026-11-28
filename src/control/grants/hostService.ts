@@ -70,10 +70,12 @@ export function createControlHostService(
     },
     'grant.revoke': async ({ input, signal, principal }) => {
       assertHostAdminPrincipal(ChatPrincipalSchema.parse(principal));
-      const revokedGrantIds = await revokeAppGrant(m, input, signal);
-      let abortedStreams = 0;
-      for (const grantId of revokedGrantIds) abortedStreams += grantStreams.revoke(grantId);
-      return { revokedGrantIds, abortedStreams };
+      return grantStreams.withSuppressedSync(async () => {
+        const revokedGrantIds = await revokeAppGrant(m, input, signal);
+        let abortedStreams = 0;
+        for (const grantId of revokedGrantIds) abortedStreams += grantStreams.revoke(grantId);
+        return { revokedGrantIds, abortedStreams };
+      });
     },
     'grant.inspect': ({ input, principal }) => {
       const caller = ChatPrincipalSchema.parse(principal);

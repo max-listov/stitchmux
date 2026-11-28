@@ -22,34 +22,33 @@ export function antigravitySummariesDbPath(dataDir: string): string {
   return join(dataDir, 'conversation_summaries.db');
 }
 
-function sqliteReadOnlyUri(dbPath: string): string {
-  const encoded = encodeURI(dbPath).replace(/\?/g, '%3F').replace(/#/g, '%23');
-  return `file:${encoded}?mode=ro`;
-}
-
 /**
  * Open a live WAL-mode Antigravity SQLite database read-only without `immutable=1`.
  *
- * `new Database(path, { readonly: true })` fails with `SQLITE_CANTOPEN` on live WAL files and
- * `immutable=1` ignores uncheckpointed `-wal` frames. URI `?mode=ro` + `PRAGMA query_only = ON`
- * reads active `-wal` commits safely without acquiring a write lock.
+ * `immutable=1` ignores uncheckpointed `-wal` frames, and Bun's Linux SQLite build does not
+ * enable `SQLITE_OPEN_URI` (so `file:...?mode=ro` fails with `SQLITE_CANTOPEN` on Linux).
+ * Prefer `{ readonly: true }`, falling back to `{ create: false }` + `PRAGMA query_only = ON`
+ * only if a cold WAL file without `-shm` refuses read-only open.
  */
 function withReadOnlySummariesDb<T>(dbPath: string, fn: (db: Database) => T): T | null {
   if (!existsSync(dbPath)) return null;
-  let db: Database;
-  try {
-    db = new Database(sqliteReadOnlyUri(dbPath));
-  } catch {
-    return null;
+  for (const options of [{ readonly: true }, { create: false }] as const) {
+    let db: Database;
+    try {
+      db = new Database(dbPath, options);
+    } catch {
+      continue;
+    }
+    try {
+      db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 1000;');
+      return fn(db);
+    } catch {
+      // Try fallback open mode if read-only open could not map cold WAL state.
+    } finally {
+      db.close();
+    }
   }
-  try {
-    db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 1000;');
-    return fn(db);
-  } catch {
-    return null;
-  } finally {
-    db.close();
-  }
+  return null;
 }
 
 function isTruthyFlag(value: unknown): boolean {
