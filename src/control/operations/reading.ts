@@ -32,7 +32,7 @@ import type {
 import { refusals } from '../schema/refusals.ts';
 import { searchContract } from '../schema/searchContract.ts';
 import type { OperationContext } from './context.ts';
-import { controlRefusal } from './refusal.ts';
+import { admissionTimeoutMs, controlRefusal, type RemainingBudget } from './refusal.ts';
 
 /** A fleet question waits on other machines; its budget is theirs, not a local read's — and it
  *  ends inside the longest wait the service transport carries. */
@@ -142,7 +142,11 @@ export function readingOperations(context: OperationContext) {
         ),
       );
     },
-    exactMessage: (input: z.output<typeof ExactMessageReadSchema>, signal?: AbortSignal) =>
+    exactMessage: (
+      input: z.output<typeof ExactMessageReadSchema>,
+      signal?: AbortSignal,
+      remainingTimeoutMs?: RemainingBudget,
+    ) =>
       reads
         .run(
           undefined,
@@ -156,7 +160,10 @@ export function readingOperations(context: OperationContext) {
               });
             return readExactMessage(m, session, input.messageId);
           },
-          { ...(signal ? { signal } : {}), timeoutMs: 6_000 },
+          {
+            ...(signal ? { signal } : {}),
+            timeoutMs: admissionTimeoutMs(6_000, remainingTimeoutMs),
+          },
         )
         .catch(controlRefusal),
     /** What the CALLER sent: a letter's state and the reference a continuation cites. */

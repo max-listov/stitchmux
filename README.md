@@ -4,21 +4,24 @@
 
 # stitchmux
 
-**Persistent, self-healing Claude Code, Codex and OpenCode sessions — across a fleet of machines.**
+**Persistent, self-healing Claude Code, Codex, Antigravity and OpenCode sessions — from one machine to a fleet.**
 
-A single daemon per machine keeps a fleet of long-running agent sessions alive in tmux:
-it heals crashed ones, brings them back on reboot, and resumes the *same* conversation by a
-pinned managed identity and native continuation. Sessions use interactive CLI processes or structured
-native servers — stitchmux supervises their lifetime, it does not implement their agent loops.
-Provider-specific features remain provider-specific:
-for example Claude has Remote Control/statusline, while Codex can opt into its native App Server
-for structured state and chat delivery. OpenCode uses its authenticated server API and SSE.
+A single daemon per machine keeps long-running agent sessions alive: it heals crashed processes,
+brings them back on reboot, sleeps idle sessions to reclaim memory without losing context, and
+resumes the *same* conversation by a pinned managed identity and native continuation. Sessions run
+as interactive CLI processes or structured native runtimes — stitchmux supervises their lifetime and
+provides one typed control plane; it does not implement their agent loops. Provider-specific features
+remain provider-specific: Claude has Remote Control/statusline and an opt-in Agent SDK mode, Codex
+can opt into its native App Server, OpenCode uses its authenticated server API and SSE, and
+Antigravity runs over its native ACP driver.
 
 ```
-┌─ daemon (launchd/systemd) ─ heals every 30s, self-updates ─┐
-│   tmux: cc-api   cc-web   cc-infra   …   (each = managed CLI/native writer, auto-restart)
-└────────────────────────────────────────────────────────────┘
-        ▲ stitchmux list / new / attach / send / restart …          ▲ interactive TUI (bare `stitchmux`)
+┌─ daemon (launchd/systemd) ─ heals every 30s, sleeps idle, self-updates ─┐
+│   managed sessions: Claude Code · Codex · Antigravity · OpenCode        │
+└─────────────────────────────────────────────────────────────────────────┘
+        ▲ CLI (`stitchmux list / new / sleep / wake / msg …`)
+        ▲ Interactive TUI (bare `stitchmux`)
+        ▲ Typed control SDK (`@stitchmux/client`) — local socket, or fleet via Stitchwire/SSH
 ```
 
 ## Install
@@ -41,7 +44,23 @@ are written only when they say the wrong thing, and nothing restarts unless some
 changed. On a healthy machine it prints *nothing to do* and writes no files. Point it at a machine
 whose bundle was deleted and it comes back whole.
 
-Requires macOS (launchd) or Linux (systemd) and `tmux`.
+Requires macOS (launchd) or Linux (systemd) and `tmux`. Single-machine installations work standalone
+and do not require SSH fleet config or Stitchwire.
+
+## The Stitch ecosystem
+
+Stitchmux is the agent operating plane of the Stitch family — focused, independently usable tools
+for autonomous software engineering:
+
+| Project | Role | Relationship to Stitchmux |
+|---|---|---|
+| **[Stitchmux](https://github.com/max-listov/stitchmux)** | **Runs the agents.** Persistent, self-healing session supervisor and typed control plane. | This repository — runs standalone on one machine, behind a local app, or across a fleet. |
+| **[Stitchkit](https://github.com/max-listov/stitchkit)** | **Building blocks agents build projects from.** Contract-first TypeScript framework for Bun and Node (HTTP API, MCP tools, AI-agent tools, CLI, typed clients, agent runtime primitives). | Stitchmux is built on Stitchkit contracts and runtime executors; agents running here build apps from the same blocks. |
+| **[Stitchwire](https://github.com/max-listov/stitchwire)** | **Links machines into a fleet.** Outbound-only broker-mediated transport for declared services, bounded streams and volatile events across NAT — no inbound ports, no reverse SSH tunnels. | Optional multi-machine transport (`@stitchwire/client`). Not needed on a single machine. |
+| **Quality & release guardrails** *(coming soon)* | **Helps agents stay accurate and organized.** Typed project gates, task discipline and verified release workflows. | Companion tooling joining the public Stitch family. |
+| **Fleet observability & monitoring** *(coming soon)* | **Watches agents work and visualizes the fleet.** Live operational oversight across sessions, progress and nodes. | Consumes Stitchmux monitoring snapshots, event feeds and control plane — locally or over Stitchwire. |
+
+See [docs/VISION.md](docs/VISION.md) for the full product direction and deliberate limits.
 
 ## Use
 
@@ -53,10 +72,13 @@ stitchmux new cc-api ~/code/api   # create + start a session (an interactive Cla
 stitchmux new cc-review ~/code/api --agent codex   # provider is explicit
 stitchmux new cc-native ~/code/api --agent codex --runtime app-server  # owned native runtime
 stitchmux new cc-open ~/code/api --agent opencode  # authenticated native server, not a TUI scraper
+stitchmux new cc-agy ~/code/api --agent antigravity  # native ACP runtime
 stitchmux runtime cc-native --json   # exact native turn state, without a pane/history scan
+stitchmux sleep cc-api         # reversibly sleep an idle session (0 MB RAM, conversation kept)
+stitchmux wake cc-api          # wake a sleeping session and wait until ready
 stitchmux send cc-api '/compact'  # TYPE TEXT + Enter in a session (slash commands) — see msg for writing to an agent
 stitchmux restart cc-api       # bounce it (survives killing the caller)
-stitchmux restart --all        # bounce EVERY session, one at a time (TUI: R) — picks up new rules/MCP/release
+stitchmux restart --all        # bounce EVERY awake session, one at a time (TUI: R) — picks up new rules/MCP/release
 stitchmux mode cc-api auto     # per-session permission-mode override (see Permissions)
 stitchmux stop|start|rm cc-api # lifecycle (rm keeps the jsonl history)
 stitchmux renew cc-api         # fresh conversation, same session — the way out when its transcript is gone
@@ -68,7 +90,7 @@ stitchmux completions zsh > "${fpath[1]}/_stitchmux"   # shell completions (bash
 stitchmux help                 # full command list
 ```
 
-`list` and `fleet` show the runtime (`claude`, `codex` or `opencode`) explicitly. A managed identity is the
+`list` and `fleet` show the runtime (`claude`, `codex`, `opencode` or `antigravity`) explicitly. A managed identity is the
 provider plus its exact fleet address, not its working directory: two providers may intentionally
 work in the same project. Never choose a target by cwd, project name, or model.
 
@@ -87,7 +109,6 @@ The package root holds the contract, its schemas and `createInjectedControlClien
 you supply, and loads in a browser; `@stitchmux/client/socket` has `createControlClient` for the
 local daemon socket (Bun, Node); `zod` and `stitchkit` are peers.
 It ships compiled ESM and declarations for strict TypeScript in Bundler and NodeNext.
-Releases also include a self-contained `control-client.js` and its SHA-256 checksum.
 See the [resident control contract](docs/architecture/control-plane.md).
 
 The current native control contract supports PNG/JPEG attachments, incremental assistant/Plan
@@ -116,12 +137,12 @@ settings or instructions. Recipe-less create remains the default. See
 
 For existing external Codex threads, `stitchmux control external --json` and
 `stitchmux control watch-external` expose a separate prepared native-status projection. Resident
-consumers use `external()` / `watchExternal()` from the same client, without repeated inventory
+consumers use `client['external.list']()` / `client.watchExternal` from the same client, without repeated inventory
 scans. This observes an accessible existing App Server; it does not attach to a private stdio-only
 Desktop runtime or adopt its threads. See [external resident status](docs/architecture/external-resident-status.md).
 
 stitchmux-managed sessions and Codex Desktop tasks are separate coordination planes. Managed sessions
-use stitchmux addresses, persistence, and wait state. Claude, Codex and OpenCode managed sessions use the stitchmux
+use stitchmux addresses, persistence, and wait state. Claude, Codex, OpenCode and Antigravity managed sessions use the stitchmux
 chat ledger; delivery follows the selected provider/runtime boundary. Desktop tasks use the task tools and
 native task IDs exposed by the Desktop app. stitchmux does not mirror the Desktop task ledger; sharing a
 cwd does not bridge the two planes. See [`docs/architecture/peer-routing.md`](docs/architecture/peer-routing.md).
@@ -210,15 +231,15 @@ An address is `<machine>:<session>`. Each machine chooses its route to a peer in
 | Transport | Use it for | Configured by |
 |---|---|---|
 | ssh | machines that can address each other | `fleet: { <machine>: <alias> }` |
-| Stitchwire | peers connected to a Stitchwire broker | `remoteTransport: { kind: "stitchwire", peers: [<machine>] }` |
+| [Stitchwire](https://github.com/max-listov/stitchwire) | peers behind NAT connected to a Stitchwire broker (no inbound ports or reverse SSH) | `remoteTransport: { kind: "stitchwire", peers: [<machine>] }` |
 | external adapter | a custom implementation of the remote command contract | `remoteTransport: { peers: [<machine>], socket: <path> }` |
 
-Stitchmux talks directly to the local Stitchwire agent using the public npm package
+Stitchmux talks directly to the local [Stitchwire](https://github.com/max-listov/stitchwire) agent using the public npm package
 `@stitchwire/client`. Set `agentSocket` in `remoteTransport` when the agent uses a custom Unix
 socket. To offer the control service as well, set `serviceDirectory` to an absolute, private
 directory, put the grants in `stitchmux.control.callers.json` there and add the full path to
 `stitchmux.control.declaration.json` to the agent's `services.descriptors`. Restart Stitchmux after
-changing the service directory. SSH-only installations need no Stitchwire agent.
+changing the service directory. Single-machine and SSH-only installations need no Stitchwire agent.
 See the [service and grants](docs/architecture/control-plane.md#declared-service-and-native-stream-binding).
 
 Two things are worth knowing before diagnosing a route:
@@ -888,6 +909,17 @@ Release. A release is a tag `vX.Y.Z` with three assets: the `stitchmux.js` bundl
 `release.json` manifest (version + sha256 + versioned bundle url), and `install.sh`. Tags
 are immutable, and the tag always points at exactly the commit the assets were built from.
 The fleet tracks `releases/latest/download/release.json`.
+
+## Documentation
+
+- [Vision](docs/VISION.md) — product direction, Stitch ecosystem roles and deliberate limits
+- [Control plane](docs/architecture/control-plane.md) — typed local Unix control server, `@stitchmux/client` and Stitchwire declared service
+- [Managed runtime drivers](docs/architecture/managed-runtime-drivers.md) — Claude Code, Codex, OpenCode, Antigravity and optional custom harness
+- [Monitoring status](docs/architecture/monitoring-status.md) — bounded snapshots, `@stitchmux/client/monitoring` and account quotas
+- [Delegation and sleep](docs/architecture/delegation-and-sleep.md) — create-time delegation authority and reversible sleep/wake
+- [Peer routing](docs/architecture/peer-routing.md) — fleet addressing, messaging ledger and cross-machine transport
+- [Session events](docs/architecture/session-events.md) · [Session identity](docs/architecture/session-identity.md) · [Usage accounting](docs/architecture/usage.md)
+- [Architecture Decision Records](docs/decisions/) — why each protocol and ownership boundary exists
 
 ## License
 

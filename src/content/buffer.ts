@@ -189,17 +189,44 @@ export class ContentBuffer {
       previous.tool.callId !== observation.callId
     )
       throw new Error('Native tool item changed call identity');
+    const prev = previous?.tool;
+    const title =
+      observation.title !== undefined && observation.title !== null
+        ? observation.title
+        : prev?.title;
+    const summary =
+      observation.summary !== undefined && observation.summary !== null
+        ? observation.summary
+        : prev?.summary;
+    const kind =
+      observation.kind !== undefined && observation.kind !== null ? observation.kind : prev?.kind;
+    const locations =
+      observation.locations !== undefined && observation.locations.length > 0
+        ? observation.locations
+        : prev?.locations;
+    const hasIncomingInput = observation.input !== undefined && observation.input !== null;
+    const input = hasIncomingInput ? observation.input : prev?.input;
+    const inputTruncated = hasIncomingInput ? observation.inputTruncated : prev?.inputTruncated;
+    const hasIncomingOutput = observation.output !== undefined && observation.output !== null;
+    const output = hasIncomingOutput ? observation.output : prev?.output;
+    const outputTruncated = hasIncomingOutput ? observation.outputTruncated : prev?.outputTruncated;
     const tool: ToolObservation = {
-      ...observation,
-      callId: observation.callId ?? previous?.tool?.callId ?? null,
-      name: observation.name ?? previous?.tool?.name ?? null,
+      callId: observation.callId ?? prev?.callId ?? null,
+      name: observation.name ?? prev?.name ?? null,
+      lifecycle: observation.lifecycle,
       outcome:
-        observation.outcome === 'unknown'
-          ? (previous?.tool?.outcome ?? 'unknown')
-          : observation.outcome,
-      exitCode: observation.exitCode ?? previous?.tool?.exitCode ?? null,
+        observation.outcome === 'unknown' ? (prev?.outcome ?? 'unknown') : observation.outcome,
+      exitCode: observation.exitCode ?? prev?.exitCode ?? null,
+      ...(title === undefined ? {} : { title }),
+      ...(summary === undefined ? {} : { summary }),
+      ...(kind === undefined ? {} : { kind }),
+      ...(locations === undefined ? {} : { locations }),
+      ...(input === undefined ? {} : { input }),
+      ...(inputTruncated === undefined ? {} : { inputTruncated }),
+      ...(output === undefined ? {} : { output }),
+      ...(outputTruncated === undefined ? {} : { outputTruncated }),
     };
-    if (previous?.tool && JSON.stringify(previous.tool) === JSON.stringify(tool)) return;
+    if (prev && JSON.stringify(prev) === JSON.stringify(tool)) return;
     const record = this.push({
       kind: 'tool',
       turnId,
@@ -223,7 +250,19 @@ export class ContentBuffer {
   private rememberPosition(record: ContentRecord): void {
     const key = keyOf(record.turnId, record.itemId);
     this.positions.delete(key);
-    this.positions.set(key, { ...record, text: null });
+    // Keep only structural identity/lifecycle in the eviction index so tool input/output payloads
+    // never accumulate across the 256-slot history map.
+    const tool =
+      record.tool === null
+        ? null
+        : {
+            callId: record.tool.callId,
+            name: record.tool.name,
+            lifecycle: record.tool.lifecycle,
+            outcome: record.tool.outcome,
+            exitCode: record.tool.exitCode,
+          };
+    this.positions.set(key, { ...record, text: null, tool });
     while (this.positions.size > 256) {
       const oldest = this.positions.keys().next().value;
       if (oldest === undefined) break;

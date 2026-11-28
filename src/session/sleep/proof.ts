@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { checkAntigravitySleepChildren } from '../../agent/antigravity/subagents.ts';
 import { inspectNativeCodexInput } from '../../agent/codex/pane.ts';
 import { providerFor } from '../../agent/index.ts';
 import { stableJson } from '../../agent/launch/launchInputs.ts';
@@ -18,6 +19,7 @@ import {
   type ProcessSnapshot,
   processSnapshotAsync,
 } from '../../external/processes.ts';
+import { runtimeCapabilities } from '../../runtime/capabilities.ts';
 import { readRuntimeInput } from '../../runtime/input.ts';
 import { hasNativeRuntime } from '../../runtime/modes.ts';
 import { readRuntimeOwnership } from '../../runtime/ownership.ts';
@@ -29,15 +31,11 @@ import { capturePaneStyled, clientTypingRecently } from '../../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { stripAnsi } from '../../util/ansi.ts';
 import { run as spawnRun } from '../../util/spawn.ts';
+import { usesDirectHost } from '../host.ts';
 import { loadSessions } from '../registry.ts';
 import { readLifecycle, readWaiting, resolveLiveState } from '../status.ts';
-import {
-  classifyTuiProcessTree,
-  isProviderExecutable,
-  isShellExecutable,
-  loadDeclaredMcpSpecs,
-  matchesAnyMcpSpec,
-} from './processTree.ts';
+import { loadDeclaredMcpSpecs, matchesAnyMcpSpec } from './mcpSpecs.ts';
+import { classifyTuiProcessTree, isProviderExecutable, isShellExecutable } from './processTree.ts';
 import { type IdleProof, IdleProofSchema } from './schema.ts';
 
 /** Defense-in-depth footer detector for detached Claude background shells/agents. */
@@ -103,7 +101,7 @@ function isNonDelegatedNativeAllowedChild(
   row: ProcessSnapshot,
   ownerPid: number,
   providerPid: number,
-  agent: 'claude' | 'codex',
+  agent: 'claude' | 'codex' | 'antigravity',
   mcpSpecs: ReturnType<typeof loadDeclaredMcpSpecs>,
   providerBin?: string,
 ): boolean {
@@ -139,6 +137,8 @@ function finalizeProof(input: {
   runtimeInput: unknown;
   approvals: number | null;
   children: readonly Session[];
+  extraChildrenCount?: number | null;
+  extraFacts?: unknown;
   background: number | null;
   processes: readonly { readonly pid: number; readonly startTime: string }[];
 }): IdleProof {
@@ -151,6 +151,7 @@ function finalizeProof(input: {
     input: input.runtimeInput,
     approvals: input.approvals,
     children: input.children.map((child) => [child.uuid, child.registrationGeneration]),
+    ...(input.extraFacts === undefined ? {} : { runtimeChildren: input.extraFacts }),
     background: input.background,
     processes: input.processes,
   };
@@ -165,7 +166,10 @@ function finalizeProof(input: {
     run: input.run,
     queue: input.pending.length,
     approvals: input.approvals,
-    children: input.children.length,
+    children:
+      input.extraChildrenCount === null
+        ? null
+        : input.children.length + (input.extraChildrenCount ?? 0),
     background: input.background,
     processes: [...input.processes],
   });
@@ -207,7 +211,7 @@ export async function idleProof(
       child.delegation.parent.registrationGeneration === s.registrationGeneration,
   );
 
-  if (s.agent !== 'codex' && s.agent !== 'claude') {
+  if (!runtimeCapabilities(s).sleep) {
     return finalizeProof({
       target,
       registrationGeneration: s.registrationGeneration,
@@ -254,7 +258,9 @@ export async function idleProof(
     let background: number | null = null;
     if (owned && rows !== null && owner !== undefined && provider !== undefined) {
       const mcpSpecs = s.delegation === undefined ? loadDeclaredMcpSpecs(s, m) : [];
-      const providerBin = s.agent === 'claude' ? m.claudeBin : m.codexBin;
+      const providerBin =
+        s.agent === 'claude' ? m.claudeBin : s.agent === 'codex' ? m.codexBin : m.antigravityBin;
+      const nativeAgent = s.agent as 'claude' | 'codex' | 'antigravity';
       // Baseline processes are matched strictly by (pid, startTime) below so PID reuse can never
       // hide a newly spawned background process. `allowedPids` tracks ONLY verified non-delegated
       // MCP / remote-client / caffeinate subtrees spawned after baseline.
@@ -266,7 +272,7 @@ export async function idleProof(
               row,
               owner.pid,
               provider.pid,
-              s.agent,
+              nativeAgent,
               mcpSpecs,
               providerBin,
             )
@@ -303,7 +309,7 @@ export async function idleProof(
       | 'client-typing'
       | 'terminal-unavailable'
       | null = null;
-    if (s.delegation === undefined && s.agent === 'codex') {
+    if (s.delegation === undefined && s.agent === 'codex' && !usesDirectHost(m)) {
       const panes = await listSessionPanes(m, s.name, options.signal);
       if (panes === null) {
         terminalIssue = 'terminal-unavailable';
@@ -323,6 +329,8 @@ export async function idleProof(
     }
 
     const input = readRuntimeInput(m, s);
+    const agyChildren =
+      s.agent === 'antigravity' ? checkAntigravitySleepChildren(m, s, snapshot?.subagents) : null;
     const run =
       read.status !== 'live' || snapshot === null
         ? 'unknown'
@@ -346,7 +354,7 @@ export async function idleProof(
                   ? 'dispatch-pending'
                   : approvals !== 0
                     ? 'pending-requests'
-                    : children.length > 0
+                    : children.length > 0 || agyChildren?.blocked === true
                       ? 'owned-children'
                       : background === null || background > 0
                         ? 'background-processes'
@@ -365,6 +373,9 @@ export async function idleProof(
       runtimeInput: input,
       approvals,
       children,
+      ...(agyChildren === null
+        ? {}
+        : { extraChildrenCount: agyChildren.count, extraFacts: agyChildren.state }),
       background,
       processes: processes.map(({ pid, startTime }) => ({ pid, startTime })),
     });
@@ -372,14 +383,17 @@ export async function idleProof(
 
   // Interactive TUI branch (`claude` or `codex` in tmux).
   const panes = await listSessionPanes(m, s.name, options.signal);
-  if (panes === null || panes.length === 0) {
+  const agentPane =
+    panes?.find((pane) => pane.agentPaneId !== null && pane.paneId === pane.agentPaneId) ??
+    panes?.[0];
+  if ((s.agent !== 'claude' && s.agent !== 'codex') || panes === null || agentPane === undefined) {
     return finalizeProof({
       target,
       registrationGeneration: s.registrationGeneration,
       generation: null,
       now,
       run: 'unknown',
-      reason: 'owner-unavailable',
+      reason: s.agent !== 'claude' && s.agent !== 'codex' ? 'unsupported' : 'owner-unavailable',
       pending,
       runtimeInput: null,
       approvals: null,
@@ -389,24 +403,6 @@ export async function idleProof(
     });
   }
   const hasAuxPanes = panes.length > 1;
-  const agentPane =
-    panes.find((pane) => pane.agentPaneId !== null && pane.paneId === pane.agentPaneId) ?? panes[0];
-  if (agentPane === undefined) {
-    return finalizeProof({
-      target,
-      registrationGeneration: s.registrationGeneration,
-      generation: null,
-      now,
-      run: 'unknown',
-      reason: 'owner-unavailable',
-      pending,
-      runtimeInput: null,
-      approvals: null,
-      children,
-      background: null,
-      processes: [],
-    });
-  }
 
   const provider = providerFor(s);
   const styled = await capturePaneStyled(m, s.name, 40);
@@ -432,11 +428,13 @@ export async function idleProof(
           panePid: agentPane.panePid,
           providerId: s.agent,
           ...(s.agent === 'claude'
-            ? { providerBin: m.claudeBin }
+            ? m.claudeBin === undefined
+              ? {}
+              : { providerBin: m.claudeBin }
             : m.codexBin === undefined
               ? {}
               : { providerBin: m.codexBin }),
-          tmuxBin: m.tmuxBin,
+          ...(m.tmuxBin === undefined ? {} : { tmuxBin: m.tmuxBin }),
           mcpSpecs,
         });
 

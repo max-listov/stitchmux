@@ -61,6 +61,18 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install tmux
 
+      - name: Install bubblewrap and verify OS process sandbox on Linux runner
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = "1" ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          bwrap --unshare-all --die-with-parent --new-session --cap-drop ALL \
+            --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
+            --symlink usr/bin /bin --proc /proc --dev /dev --tmpfs /tmp -- /bin/true
+
       - name: Biome + typecheck + tests
         run: bun run check
 
@@ -220,8 +232,6 @@ jobs:
             "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/monitoring-reader.sha256" \
             "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/codex-runtime-reader.js" \
             "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/codex-runtime-reader.sha256" \
-            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/control-client.js" \
-            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/control-client.sha256" \
             "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/stitchmux-client-${GITHUB_REF_NAME#v}.tgz" \
             "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/client.sha256" \
             "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/stitchmux-${GITHUB_REF_NAME#v}.tgz"

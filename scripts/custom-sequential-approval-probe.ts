@@ -8,10 +8,11 @@ import {
   defineAgentProtocol,
   defineModelRegistry,
 } from 'stitchkit/agent-runtime';
+import { fromAiSdkModel } from 'stitchkit/agent-runtime/ai-sdk';
 import { createAgentCodingTools } from 'stitchkit/agent-runtime/coding-tools';
 import { createHeadlessAgentHarness } from 'stitchkit/agent-runtime/harness';
 import { createBunSqliteAgentRuntimeStore } from 'stitchkit/agent-runtime/sqlite/bun';
-import { mountAgent } from 'stitchkit/tools/agent';
+import { mountAgentTools } from 'stitchkit/tools';
 import { z } from 'zod';
 
 // Only published dependencies: no supervisor, metadata adapter, transport or provider network.
@@ -62,7 +63,7 @@ const registry = defineModelRegistry({
       capabilities: ['tools'],
     },
   },
-  providers: { fixture: { create: () => model } },
+  providers: { fixture: { create: () => fromAiSdkModel(model) } },
 });
 const sqlite = createBunSqliteAgentRuntimeStore({ filename: join(root, 'conversation.sqlite') });
 const diagnostics: string[] = [];
@@ -91,7 +92,7 @@ const harness = createHeadlessAgentHarness({
     providerOverhead: { provenance: 'unavailable' },
   }),
   tools: (context) =>
-    mountAgent([], {
+    mountAgentTools({
       runtimeTools: createAgentCodingTools({ root, authorize: () => true }).filter(
         (tool) => tool.name === 'write_file',
       ),

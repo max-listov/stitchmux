@@ -4,7 +4,7 @@ description: Create-time authority, native policy evidence, idle CAS и прод
 type: architecture
 status: active
 created: 2026-10-15 08:00 +07:00
-updated: 2026-11-27 22:52 +08:00
+updated: 2026-11-29 01:28 +08:00
 ---
 
 ## Authority до первого prompt
@@ -98,8 +98,8 @@ approvals, активный turn, черновик, открытые меню, �
 (делегированные и неделегированные; для неделегированных native-сессий `registerRuntimeOwnership`
 регистрируется при наличии `registrationGeneration`, а для `codex` дополнительно проверяются
 `inspectNativeCodexInput` и `clientTypingRecently` на терминальной панели; панель, которую tmux не
-перечисляет или не снимает, отказывает `terminal-unavailable`, как и в TUI-ветке). Провайдеры `opencode`, `custom` и
-`antigravity` сохраняют `capabilities.sleep: false` и возвращают `release: unsupported,
+перечисляет или не снимает, отказывает `terminal-unavailable`, как и в TUI-ветке). Провайдеры `opencode` и
+`custom` сохраняют `capabilities.sleep: false` и возвращают `release: unsupported,
 state: unchanged`. Других значений `release` нет: сон, который не освободил процессы, не
 получает квитанции вовсе.
 
@@ -226,8 +226,19 @@ and can perform inference on the selected model. This guarantee concerns model r
 provider metadata or account traffic.
 
 Codex app-server reports `inference: "required"`, reason `native-rollout-requires-bootstrap`:
-its current durable admission waits for rollout metadata produced by a readiness turn. Interactive
-Claude, OpenCode and custom runtimes report `inference: "not-guaranteed"`, reason
+its current durable admission waits for rollout metadata produced by a readiness turn.
+
+Antigravity native supports read-only managed-child delegation (`policy.access === 'read-only'`)
+and `noInference: true` (`inference: "deferred"`, reason `delegated-input-only`) **only when the
+host passes `probeHostProcessSandbox`**. Without a working OS sandbox (`bwrap` on Linux or
+`sandbox-exec` Seatbelt on macOS), `runtime.list` advertises `delegation: false` and
+`creation.noInference: false` and `session.create` fails closed before registration. A delegated
+Antigravity child starts inside an OS `workspace-readonly` sandbox with `--include-default-customizations=false`,
+`mcpServers: []`, and `permissionRequestDelivery: 'all'` so every ACP permission request is
+automatically denied by the owner; its interactive controls (`approval`, `permissionModes`,
+`input`, `turnSteering`) are published as `false` and refused on both control API and mailbox paths.
+
+Interactive Claude, OpenCode and custom runtimes report `inference: "not-guaranteed"`, reason
 `provider-initialization-not-certified`. These unsupported modes return HTTP 409
 `NO_INFERENCE_CREATE_UNSUPPORTED` before workspace/config/model discovery, receipt reservation,
 registration or provider startup. Capabilities describe the execution mode; host availability is

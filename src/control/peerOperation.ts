@@ -3,9 +3,10 @@ import { z } from 'zod';
 import type { ChatPrincipal } from '../chat/identitySchema.ts';
 import type { Route } from '../fleet/address.ts';
 import { type RemoteResult, runPeer } from '../fleet/transport.ts';
-import { adoptPreviousSource } from '../migration/renameFromCcmux.ts';
 import type { MachineConfig } from '../types.ts';
+import type { RemainingBudget } from './operations/refusal.ts';
 import { controlContract } from './schema/contract.ts';
+import { refusals } from './schema/refusals.ts';
 
 /**
  * A control operation whose target is a session on another machine, answered by that machine's
@@ -60,20 +61,57 @@ export const PeerOperationAnswerSchema = z.discriminatedUnion('ok', [
 ]);
 export type PeerOperationAnswer = z.infer<typeof PeerOperationAnswerSchema>;
 
-/**
- * How long the target machine has for the call: the hop and the operation together. Every public
- * operation answers within 30 s, the service transport's budget; this leaves the hand-over room to
- * say why the far side did not answer instead of being cut at that budget.
- */
-export const PEER_OPERATION_TIMEOUT_MS = 25_000;
+/** The stdin envelope sent to `stitchmux _peer-operation <name>`: validated input plus remaining budget. */
+export const PeerOperationEnvelopeSchema = z
+  .object({
+    input: z.unknown(),
+    timeoutMs: z.number().int().min(1).max(65_000).optional(),
+  })
+  .strict();
+export type PeerOperationEnvelope = z.infer<typeof PeerOperationEnvelopeSchema>;
 
-/** Only a caller local to this machine is forwarded; see the module comment. */
+const DEFAULT_ENDPOINT_TIMEOUT_MS = 30_000;
+const PEER_HOP_MAX_RESERVE_MS = 2_000;
+const MIN_PEER_BUDGET_MS = 50;
+
+/**
+ * Split the caller's remaining call budget between the remote peer and the hop wrapping it.
+ *
+ * The peer receives `peerBudgetMs`, strictly smaller than `hopTimeoutMs`, which is strictly
+ * smaller than the caller's own deadline: when the peer cannot admit or finish the work in time,
+ * it answers with a definite refusal before the hop drops into an `unknown` delivery verdict.
+ */
+export function computePeerBudgets(remainingMs: number): {
+  hopTimeoutMs: number;
+  peerBudgetMs: number;
+} | null {
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) return null;
+  const total = Math.floor(remainingMs);
+  const returnReserveMs = Math.min(
+    PEER_HOP_MAX_RESERVE_MS,
+    Math.max(MIN_PEER_BUDGET_MS, Math.floor(total * 0.2)),
+  );
+  const peerBudgetMs = total - returnReserveMs;
+  if (peerBudgetMs < MIN_PEER_BUDGET_MS) return null;
+  const hopTimeoutMs = Math.max(peerBudgetMs + 1, total - Math.floor(returnReserveMs / 3));
+  return { hopTimeoutMs, peerBudgetMs };
+}
+
+/** Only an unrestricted local caller is forwarded; declared-service and App Grants stay local. */
 export function forwardable(principal: ChatPrincipal): boolean {
+  if (principal.kind === 'app-grant') return false;
   return !(principal.kind === 'service' && principal.transport === 'declared-service');
 }
 
 const refusal = (code: string, status: number, message: string) =>
   new AppError(code, { message, status });
+
+function endpointTimeoutMs(key: ForwardedOperation): number {
+  const endpoint = controlContract.endpoints[key];
+  return 'timeout' in endpoint && typeof endpoint.timeout === 'number'
+    ? endpoint.timeout
+    : DEFAULT_ENDPOINT_TIMEOUT_MS;
+}
 
 /**
  * Hands one call to the target machine and returns its answer as this operation's own: parsed by
@@ -87,6 +125,7 @@ export async function forwardOperation<K extends ForwardedOperation>(
   principal: ChatPrincipal,
   signal?: AbortSignal,
   run: typeof runPeer = runPeer,
+  remainingTimeoutMs?: RemainingBudget,
 ): Promise<ForwardedOutput<K>> {
   if (!forwardable(principal))
     throw refusal(
@@ -94,14 +133,28 @@ export async function forwardOperation<K extends ForwardedOperation>(
       403,
       `A caller of this machine's service reaches ${route.machine} through that machine's own service`,
     );
+  const rawRemaining = remainingTimeoutMs?.() ?? endpointTimeoutMs(key);
+  const callerRemaining = Math.min(rawRemaining, endpointTimeoutMs(key), 65_000);
+  const budgets = computePeerBudgets(callerRemaining);
+  if (budgets === null) {
+    throw refusals.errors.TIMEOUT({
+      message: `${route.machine} was not asked for ${key}: remaining call budget expired before forwarding`,
+    });
+  }
+  const envelope: PeerOperationEnvelope = { input, timeoutMs: budgets.peerBudgetMs };
   const result = await run(m, route.machine, route.alias, ['stitchmux', '_peer-operation', key], {
-    stdin: JSON.stringify(input),
-    timeoutMs: PEER_OPERATION_TIMEOUT_MS,
+    stdin: JSON.stringify(envelope),
+    timeoutMs: budgets.hopTimeoutMs,
     signal,
   });
   const answer = readAnswer(result);
   if (answer === null) throw unanswered(route.machine, key, result);
-  if (!answer.ok) throw refusal(answer.code, answer.status, answer.message);
+  if (!answer.ok) {
+    if (answer.status === 408) {
+      throw refusals.errors.TIMEOUT({ message: answer.message });
+    }
+    throw refusal(answer.code, answer.status, answer.message);
+  }
   return controlContract.endpoints[key].output.parse(answer.result) as ForwardedOutput<K>;
 }
 
@@ -149,7 +202,7 @@ function unanswered(machine: string, key: string, result: RemoteResult): AppErro
 export async function answerPeerOperation(
   key: string,
   raw: string,
-  call: (key: ForwardedOperation, input: unknown) => Promise<unknown>,
+  call: (key: ForwardedOperation, input: unknown, timeoutMs?: number) => Promise<unknown>,
 ): Promise<PeerOperationAnswer> {
   if (!isForwardedOperation(key))
     return {
@@ -159,8 +212,11 @@ export async function answerPeerOperation(
       message: `${key} is not an operation this machine takes from another`,
     };
   let input: unknown;
+  let timeoutMs: number | undefined;
   try {
-    input = controlContract.endpoints[key].input.parse(adoptPreviousSource(JSON.parse(raw)));
+    const envelope = PeerOperationEnvelopeSchema.parse(JSON.parse(raw));
+    timeoutMs = envelope.timeoutMs;
+    input = controlContract.endpoints[key].input.parse(envelope.input);
   } catch (error) {
     return {
       ok: false,
@@ -170,9 +226,28 @@ export async function answerPeerOperation(
     };
   }
   try {
-    return { ok: true, result: await call(key, input) };
+    return { ok: true, result: await call(key, input, timeoutMs) };
   } catch (error) {
-    if (error instanceof ApiError || error instanceof AppError)
+    if (error instanceof ApiError || error instanceof AppError) {
+      // Server-side 408 means the peer daemon rejected the call on deadline before starting it.
+      if (error.status === 408) {
+        return {
+          ok: false,
+          code: 'TIMEOUT',
+          status: 504,
+          message: error.message.slice(0, 4096),
+        };
+      }
+      // Client-side REQUEST_TIMEOUT (status 0) means the local socket call timed out after send:
+      // whether the peer daemon already ran it is unknown, so never report a definite TIMEOUT.
+      if (error.code === 'REQUEST_TIMEOUT' && error.status === 0) {
+        return {
+          ok: false,
+          code: 'UNAVAILABLE',
+          status: 503,
+          message: `${key} timed out waiting for the local daemon; whether it ran there is unknown; read the session before repeating it`,
+        };
+      }
       return {
         ok: false,
         code: error.code,
@@ -180,6 +255,7 @@ export async function answerPeerOperation(
         status: error.status >= 400 && error.status <= 599 ? error.status : 503,
         message: error.message.slice(0, 4096),
       };
+    }
     throw error;
   }
 }

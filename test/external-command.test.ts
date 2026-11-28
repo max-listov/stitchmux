@@ -106,6 +106,7 @@ describe('external inventory command', () => {
         projectsDir: join(root, 'claude'),
         codexHome: join(root, 'codex'),
         codexSessionsDir: sessionsDir,
+        antigravityDataDir: join(root, 'antigravity'),
         rcPrefix: 'host-a',
         stateDir,
         bootLabel: 'stitchmux-test.service',

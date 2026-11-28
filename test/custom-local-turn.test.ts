@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { openCustomEngine } from '../src/agent/custom/engine.ts';
-import { customLanguageModelProvider } from '../src/agent/custom/provider.ts';
+import { normalizeLocalUsage } from '../src/agent/custom/provider.ts';
 import { customFixture as fixture } from './custom-fixture.ts';
 
 /**
@@ -184,11 +184,8 @@ test('an HTTP refusal from the local server is surfaced, not retried elsewhere',
 test('the local adapter distinguishes a reported count from one the server never sent', async () => {
   // At the step level — where this runtime is the one deciding — a count is `provider-reported`
   // only when the provider actually sent it. This is the fact the run-level sum is built from.
-  const { host } = await localFixture();
-  const normalize = customLanguageModelProvider(host).normalizeUsage;
-  if (!normalize) throw new Error('local provider must normalize usage');
   const details = { cacheReadTokens: undefined, cacheWriteTokens: undefined };
-  const said = normalize({
+  const said = normalizeLocalUsage({
     usage: {
       inputTokens: 11,
       outputTokens: 4,
@@ -201,7 +198,7 @@ test('the local adapter distinguishes a reported count from one the server never
   expect(said.reasoningTokens).toEqual({ provenance: 'unavailable' });
   expect(said.cost).toEqual({ provenance: 'unavailable' });
 
-  const silent = normalize({
+  const silent = normalizeLocalUsage({
     usage: {
       inputTokens: undefined,
       outputTokens: undefined,

@@ -1,10 +1,5 @@
 import { antigravityLaunchOptions } from '../agent/antigravity/namedProfiles.ts';
-import {
-  ANTIGRAVITY_MIN_VERSION,
-  ANTIGRAVITY_MULTIPROFILE_MIN_VERSION,
-  antigravityBin,
-  preflightAntigravity,
-} from '../agent/antigravity/preflight.ts';
+import { antigravityAcpArgs, antigravityBin } from '../agent/antigravity/preflight.ts';
 import type { AgentProvider } from '../agent/index.ts';
 import { IDENTITY_ENV_KEYS, pinIdentity } from '../agent/launch/identityEnv.ts';
 import { sessionEnvRecipe } from '../agent/launch/sessionEnv.ts';
@@ -17,21 +12,7 @@ export function nativeProvider(
 ): AgentProvider {
   return {
     id,
-    preflight:
-      id === 'opencode'
-        ? preflightOpenCode
-        : id === 'antigravity'
-          ? async (m, profile) => {
-              const binding = isAntigravityProfileBinding(profile) ? profile : undefined;
-              const launch = antigravityLaunchOptions(m, binding);
-              await preflightAntigravity(m, [], {
-                minVersion: launch.forceFileStorage
-                  ? ANTIGRAVITY_MULTIPROFILE_MIN_VERSION
-                  : ANTIGRAVITY_MIN_VERSION,
-                dataDir: launch.dataDir,
-              });
-            }
-          : () => undefined,
+    preflight: id === 'opencode' ? preflightOpenCode : () => undefined,
     buildArgv: (s, m) => {
       if (id === 'custom') return ['stitchkit/agent-runtime/harness'];
       // Deliberately fictional but STABLE, like the Custom runtime's: the launch stamp compares
@@ -43,7 +24,7 @@ export function nativeProvider(
         if (!bin) throw new Error('Antigravity CLI (agy) is not configured on this host');
         const binding = isAntigravityProfileBinding(s.profile) ? s.profile : undefined;
         const launch = antigravityLaunchOptions(m, binding);
-        return [bin, 'acp', '--stdio', '--process-per-session', '--sandbox', ...launch.dirFlags];
+        return [bin, ...antigravityAcpArgs(launch.dirFlags)];
       }
       if (id !== 'opencode' || m.opencodeBin === undefined)
         throw new Error('Native executable is unavailable');

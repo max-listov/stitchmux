@@ -42,9 +42,11 @@ function xdgRoot(envValue: string | undefined, fallback: string): string {
 
 /** Durable: the registry, the chat ledger and its cursors, the outbox, per-session status, the log.
  *  `STITCHMUX_STATE_DIR` is the single knob an isolated instance flips to get its own. */
-export const STATE_DIR: string =
-  process.env.STITCHMUX_STATE_DIR ??
-  join(xdgRoot(process.env.XDG_STATE_HOME, join(HOME, '.local', 'state')), 'stitchmux');
+export const DEFAULT_STATE_DIR = join(
+  xdgRoot(process.env.XDG_STATE_HOME, join(HOME, '.local', 'state')),
+  'stitchmux',
+);
+export const STATE_DIR: string = process.env.STITCHMUX_STATE_DIR ?? DEFAULT_STATE_DIR;
 
 /** Durable: the code itself. The bundle used to live in the cache root under the reasoning that
  *  losing it "costs exactly one `stitchmux update`". That reasoning was wrong in a way only an incident
@@ -61,9 +63,17 @@ export const DATA_DIR: string = process.env.STITCHMUX_DATA_DIR ?? DEFAULT_DATA_D
 /** Disposable: a locally staged build and downloaded releases. Both are re-derivable WITHOUT the
  *  tool being intact — a stage command or a fresh download — so deleting them really does cost
  *  nothing but time. */
-export const CACHE_DIR: string =
-  process.env.STITCHMUX_CACHE_DIR ??
-  join(xdgRoot(process.env.XDG_CACHE_HOME, join(HOME, '.cache')), 'stitchmux');
+export const DEFAULT_CACHE_DIR = join(
+  xdgRoot(process.env.XDG_CACHE_HOME, join(HOME, '.cache')),
+  'stitchmux',
+);
+export const CACHE_DIR: string = process.env.STITCHMUX_CACHE_DIR ?? DEFAULT_CACHE_DIR;
+
+export const DEFAULT_CONFIG_PATH = join(
+  xdgRoot(process.env.XDG_CONFIG_HOME, join(HOME, '.config')),
+  'stitchmux',
+  'machine.json',
+);
 
 // ── data: the artifact ───────────────────────────────────────────────────────────────────────────
 

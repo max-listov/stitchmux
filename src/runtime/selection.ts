@@ -110,27 +110,35 @@ export async function seedNativeSelection(
 
 /**
  * The turn options a session starts with before any turn has chosen its own: the model it was
- * created with and, for Codex, the collaboration mode its launch recipe names.
+ * created with (plus any create-time effort the caller explicitly requested) and, for Codex, the
+ * collaboration mode its launch recipe names.
  *
  * Every native runtime has one — without Claude's, every control-plane message to a native Claude
  * session was refused before it reached the ledger, since `message.send` reads the current
- * selection first. Effort is a per-turn choice a caller makes, so no default carries one: inventing
- * one here would apply a thinking budget nobody asked for to every turn.
+ * selection first. When the caller did not specify `effort` at create time, none is invented here:
+ * inventing one would apply a thinking budget nobody asked for to every turn.
  */
 export function initialTurnOptions(
   s: Session,
-  model: NonNullable<Session['modelSelection']>,
+  selection: NonNullable<Session['modelSelection']>,
 ): NativeTurnOptions {
+  const model = { provider: selection.provider, model: selection.model };
+  const effort = selection.effort === undefined ? {} : { effort: selection.effort };
   switch (s.agent) {
     case 'codex':
-      return { runtime: 'codex', model, mode: s.launchRecipe?.collaborationMode ?? 'default' };
+      return {
+        runtime: 'codex',
+        model,
+        mode: s.launchRecipe?.collaborationMode ?? 'default',
+        ...effort,
+      };
     case 'opencode':
       return { runtime: 'opencode', model };
     case 'custom':
       return { runtime: 'custom', model };
     case 'claude':
-      return { runtime: 'claude', model };
+      return { runtime: 'claude', model, ...effort };
     case 'antigravity':
-      return { runtime: 'antigravity', model };
+      return { runtime: 'antigravity', model, ...effort };
   }
 }

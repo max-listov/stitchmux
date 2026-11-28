@@ -12,6 +12,7 @@ import {
   type AntigravityProfileBinding,
   isAntigravityProfileBinding,
 } from '../../config/antigravityProfileSchema.ts';
+import type { ModelSelection } from '../../config/modelSelectionFlags.ts';
 import { pageModelCatalog } from '../../control/modelPage.ts';
 import type {
   ControlModel,
@@ -19,8 +20,9 @@ import type {
   ControlModelsRead,
 } from '../../control/schema/model.ts';
 import { refusals } from '../../control/schema/refusals.ts';
+import { effortAccepted } from '../../control/selection.ts';
 import { hasNativeRuntime } from '../../runtime/modes.ts';
-import { modelSelectionLabel, type NativeModelSelection } from '../../runtime/selectionSchema.ts';
+import { modelSelectionLabel } from '../../runtime/selectionSchema.ts';
 import { managedRuntimeRoot, readManagedRuntimeStatus } from '../../runtime/status.ts';
 import { privateRuntimeDirectory, readPrivateJson } from '../../runtime/store.ts';
 import { loadSessions } from '../../session/registry.ts';
@@ -35,6 +37,7 @@ import {
 import {
   ANTIGRAVITY_MIN_VERSION,
   ANTIGRAVITY_MULTIPROFILE_MIN_VERSION,
+  antigravityAcpArgs,
   preflightAntigravity,
 } from './preflight.ts';
 
@@ -298,7 +301,7 @@ export async function probeAntigravityHostModels(
   }
   const driver = createAcpDriver({
     executable,
-    args: ['acp', '--stdio', '--process-per-session', '--sandbox', ...launch.dirFlags],
+    args: antigravityAcpArgs(launch.dirFlags),
     requestTimeoutMs: 25_000,
   });
   // The metadata worker gets an empty workspace, never the whole shared temp directory.
@@ -332,10 +335,10 @@ export async function probeAntigravityHostModels(
   }
 }
 
-/** Refuse an unknown model ID before creating a session receipt or spawning the managed owner. */
+/** Refuse an unknown model ID or unsupported effort before creating a session receipt or spawning the managed owner. */
 export async function validateAntigravitySelection(
   m: MachineConfig,
-  selection: NativeModelSelection,
+  selection: ModelSelection,
   signal: AbortSignal,
   profile?: AntigravityProfileBinding,
 ): Promise<void> {
@@ -344,13 +347,36 @@ export async function validateAntigravitySelection(
       message: `Model ${modelSelectionLabel(selection)} is absent from this host's catalog`,
     });
   const profileId = antigravityProfileId(profile);
-  const cached = cachedSessionCatalog(m, profile) ?? freshHostCatalog(m, Date.now(), profileId);
-  const models = cached
-    ? cached.models
-    : (await probeAntigravityHostModels(m, signal, profile)).models;
-  if (!models.some((row) => (row.model ?? row.id) === selection.model))
+  const host = freshHostCatalog(m, Date.now(), profileId);
+  const session = cachedSessionCatalog(m, profile);
+  let models: readonly ControlModel[];
+  if (selection.effort !== undefined) {
+    // Only the host catalog (`eachModel: true`) lists `thought_level` for every model; a live
+    // session's `models.json` carries reasoning efforts only for its active (`isDefault`) model.
+    const sessionRow = session?.models.find((row) => (row.model ?? row.id) === selection.model);
+    if (host !== null) {
+      models = host.models;
+    } else if (
+      session !== null &&
+      sessionRow !== undefined &&
+      (sessionRow.supportedReasoningEfforts !== undefined || sessionRow.isDefault)
+    ) {
+      models = session.models;
+    } else {
+      models = (await probeAntigravityHostModels(m, signal, profile)).models;
+    }
+  } else {
+    const cached = session ?? host;
+    models = cached ? cached.models : (await probeAntigravityHostModels(m, signal, profile)).models;
+  }
+  const row = models.find((item) => (item.model ?? item.id) === selection.model);
+  if (row === undefined)
     throw refusals.errors.MODEL_UNAVAILABLE({
       message: `Model ${modelSelectionLabel(selection)} is absent from this host's catalog`,
+    });
+  if (!effortAccepted(row, selection.effort))
+    throw refusals.errors.UNSUPPORTED({
+      message: `Model ${modelSelectionLabel(selection)} does not offer the requested effort`,
     });
 }
 

@@ -9,6 +9,29 @@
 
 export type { OperationEffect } from 'stitchkit/contract';
 export {
+  type ControlFailureChannel,
+  type ControlFailureClassification,
+  classifyControlFailure,
+  isNonRetryableControlFailure,
+  NON_RETRYABLE_CONTROL_CODES,
+} from './control/client/errors.ts';
+export {
+  defaultMonotonicNow,
+  EXTERNAL_CLOCK_MAX_AGE_MS,
+  type ExternalClockSample,
+  externalClockNow,
+  type ProjectValidUntilOptions,
+  projectValidUntil,
+  sampleExternalClock,
+  type TimestampInput,
+} from './control/client/freshness.ts';
+export {
+  type MessageOperationClient,
+  type ReconcileUnknownDeliveryOptions,
+  reconcileUnknownDelivery,
+  type UnknownDeliveryOutcome,
+} from './control/client/reconcile.ts';
+export {
   type ControlSnapshot,
   ControlSnapshotSchema,
   ControlTargetSchema,
@@ -42,7 +65,14 @@ export {
 export * from './control/schema/public.ts';
 export { ControlWaitResultSchema, currentControlSnapshot } from './control/schema/runtimeOps.ts';
 export type { ControlArchiveReceipt } from './control/schema/session.ts';
-export { createInjectedControlClient } from './control/transport/boundary.ts';
+export {
+  type ControlUnaryClient,
+  createInjectedControlClient,
+  createUnaryControlClient,
+  type InjectedControlClientHeaderInit,
+  type InjectedControlClientHeaders,
+  type InjectedControlClientOptions,
+} from './control/transport/boundary.ts';
 export {
   EXTERNAL_CONTENT_LIMITS,
   ExternalContentCapabilitiesSchema,

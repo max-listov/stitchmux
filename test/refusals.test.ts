@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { AppError } from 'stitchkit';
-import { refusals } from '../src/control-client.ts';
+import { refusals } from '../src/client.ts';
 
 const root = join(import.meta.dir, '..', 'src');
 

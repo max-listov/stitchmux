@@ -15,6 +15,7 @@ import { ReleaseSchema } from '../config/machineSchema.ts';
 import { APP_BUNDLE, STAGED_BUNDLE } from '../config/paths.ts';
 import type { MachineConfig, Release } from '../types.ts';
 import { atomicWrite, copyFileAtomic } from '../util/atomic.ts';
+import { selfExecEnv } from '../util/env.ts';
 import { withLock } from '../util/lock.ts';
 import { log } from '../util/log.ts';
 import { compareSemver, VERSION } from '../util/version.ts';
@@ -29,7 +30,11 @@ import { releaseTrust } from './trust.ts';
  *  breakage isn't silently swallowed (the original bug hid here for exactly that reason). */
 export async function bundleVersion(path: string): Promise<string> {
   try {
-    const proc = Bun.spawn([process.execPath, path, 'version'], { stdout: 'pipe', stderr: 'pipe' });
+    const proc = Bun.spawn([process.execPath, path, 'version'], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: selfExecEnv(),
+    });
     const [out, err] = await Promise.all([
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
@@ -355,6 +360,7 @@ export function releaseSettled(
  *  changes nothing it can observe about itself while making it unable to ever start again; version
  *  equality then reads as "healthy" for as long as the process happens to live. */
 export async function autoUpdateOnce(m: MachineConfig): Promise<boolean> {
+  if (m.pluginMode) return false;
   if (!m.releaseUrl) return false;
   const release = await fetchRelease(m.releaseUrl);
   // Written down whether or not it succeeded, and BEFORE acting on it. This is the only place in the

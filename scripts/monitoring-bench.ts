@@ -59,7 +59,9 @@ while (Date.now() - started < seconds * 1000) {
     loadSessions(actual).map((session) => ({ ...session, archived: true })),
   );
   publisher.begin(machine);
-  await observeOnce(machine, previous, Date.now(), publisher.sample);
+  await observeOnce(machine, previous, Date.now(), (m, s, startedAt, pane, seen, inputs) => {
+    publisher.sample(m, s, startedAt, pane, seen, undefined, undefined, inputs);
+  });
   const snapshot = await publisher.publish(machine);
   rows = snapshot.sessions.length;
   passes++;

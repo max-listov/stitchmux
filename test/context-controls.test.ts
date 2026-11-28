@@ -201,7 +201,7 @@ test('context boundary flush drains the offered reset behind an in-flight conten
   }
 });
 
-test('history projects native IDs and reasoning summaries, never hidden reasoning or raw tool data', async () => {
+test('history projects native IDs, reasoning summaries and bounded redacted tool details, never hidden reasoning or raw secrets', async () => {
   const f = await fixture();
   const calls: string[] = [];
   const api = codexContextApi(f.m, f.s, {
@@ -228,8 +228,8 @@ test('history projects native IDs and reasoning summaries, never hidden reasonin
             item: {
               id: 'tool-a',
               type: 'commandExecution',
-              command: 'PRIVATE_COMMAND',
-              aggregatedOutput: 'PRIVATE_OUTPUT',
+              command: 'echo ok --token=SECRET_VALUE_1234567890',
+              aggregatedOutput: 'NON_TERMINAL_OUTPUT',
             },
           },
         ],
@@ -244,7 +244,11 @@ test('history projects native IDs and reasoning summaries, never hidden reasonin
     expect(page.entries[0]?.omittedBytes).toBeGreaterThan(0);
     expect(page.entries[0]?.text).not.toContain('�');
     expect(page.entries[1]?.text).toBe('brief summary');
-    expect(JSON.stringify(page)).not.toMatch(/HIDDEN_REASONING|PRIVATE_COMMAND|PRIVATE_OUTPUT/);
+    expect(page.entries[2]?.tool?.name).toBe('commandExecution');
+    expect(page.entries[2]?.tool?.summary).toContain('echo ok');
+    expect(JSON.stringify(page)).not.toMatch(
+      /HIDDEN_REASONING|NON_TERMINAL_OUTPUT|SECRET_VALUE_1234567890/,
+    );
     expect(calls).toEqual(['thread/items/list']);
     const pending = readNativeHistory(f.m, f.s, { limit: 8 }, AbortSignal.timeout(HANG_GUARD_MS));
     // The owner answers what is in the mailbox, so the read's request must be there first — waited

@@ -1,11 +1,20 @@
-import { constants, type Stats } from 'node:fs';
+import { constants, existsSync, type Stats } from 'node:fs';
 import { type FileHandle, lstat, open, realpath } from 'node:fs/promises';
+import {
+  antigravityProfileDataDir,
+  namedAntigravityProfiles,
+} from '../agent/antigravity/namedProfiles.ts';
+import {
+  antigravitySummariesDbPath,
+  isManagedAntigravityDescendant,
+} from '../agent/antigravity/subagents.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import { loadSessions } from '../session/registry.ts';
 import type { MachineConfig } from '../types.ts';
 import type { ExternalContentTarget } from './contentSchema.ts';
 import { fileIdentity } from './contentSnapshot.ts';
 import {
+  locateAntigravityExternalStorage,
   locateExternalStorage,
   readExternalCodexMetadata,
   validateExternalPath,
@@ -29,10 +38,42 @@ export function authorizeExternalRead(m: MachineConfig, target: ExternalContentT
     });
   if (!m.externalInventory)
     throw refusals.errors.PERMISSION_DENIED({ message: 'External content access is disabled' });
-  if (loadSessions(m).some((s) => s.agent === target.provider && s.uuid === target.threadId))
+  const needle = target.threadId.toLowerCase();
+  const sessions = loadSessions(m);
+  if (
+    sessions.some(
+      (s) =>
+        s.agent === target.provider &&
+        (s.uuid.toLowerCase() === needle || s.nativeSession?.id.toLowerCase() === needle),
+    )
+  )
     throw refusals.errors.IDENTITY_MISMATCH({
       message: 'Use the managed history contract for this identity',
     });
+  // Managed Antigravity subagents belong to their managed parent session and must only be read
+  // through managed `transcript.read({ agent })` (never via unmanaged external history).
+  if (target.provider === 'antigravity') {
+    const managedAntigravity = sessions.filter((s) => s.agent === 'antigravity');
+    if (managedAntigravity.length > 0) {
+      const parentIds = new Set<string>();
+      for (const s of managedAntigravity) {
+        parentIds.add(s.uuid.toLowerCase());
+        if (s.nativeSession !== undefined) parentIds.add(s.nativeSession.id.toLowerCase());
+      }
+      for (const binding of namedAntigravityProfiles(m)) {
+        const dataDir = antigravityProfileDataDir(m, binding);
+        if (!existsSync(dataDir)) continue;
+        const dbPath = antigravitySummariesDbPath(dataDir);
+        for (const parentId of parentIds) {
+          if (isManagedAntigravityDescendant(dataDir, parentId, needle, dbPath)) {
+            throw refusals.errors.IDENTITY_MISMATCH({
+              message: 'Use the managed history contract for this identity',
+            });
+          }
+        }
+      }
+    }
+  }
 }
 
 /**
@@ -45,6 +86,11 @@ export async function openExternalSource(
   target: ExternalContentTarget,
   signal: AbortSignal,
 ): Promise<ExternalSource | 'absent' | 'changed'> {
+  if (target.provider === 'antigravity') {
+    const located = await locateAntigravityExternalStorage(m, target.threadId, signal);
+    if (located === null) return 'absent';
+    return openExternalPath(located.root, located.path, target);
+  }
   const configuredRoot = target.provider === 'codex' ? m.codexSessionsDir : m.projectsDir;
   if (!configuredRoot) return 'absent';
   const root = await realpath(configuredRoot);

@@ -119,7 +119,9 @@ export function launchEnv(m: MachineConfig, session: Session): Record<string, st
   // end up with two different answers to "what is this session's environment".
   const env = providerLaunchEnv(
     session,
-    [m.codexBin ? dirname(m.codexBin) : '', dirname(m.tmuxBin)].filter((p) => p !== ''),
+    [m.codexBin ? dirname(m.codexBin) : '', m.tmuxBin ? dirname(m.tmuxBin) : ''].filter(
+      (p) => p !== '',
+    ),
   );
   // A session's declared CODEX_HOME wins over the machine default; without a declaration, the
   // machine default applies and any inherited CODEX_HOME from the parent process is dropped.

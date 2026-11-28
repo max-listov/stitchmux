@@ -4,7 +4,7 @@ import { defineErrors } from 'stitchkit/contract';
  * Every refusal stitchmux answers with: one code, its HTTP status, whether repeating the call can
  * succeed, and a default sentence a consumer can show. A throw site names the code through
  * `refusals.errors.<CODE>()` and may say more in its own `message`; a consumer reads the same table
- * from `stitchmux/control-client` instead of keeping a dictionary of our codes.
+ * from `@stitchmux/client` instead of keeping a dictionary of our codes.
  *
  * One code has one status. Where a word meant two things — `UNAVAILABLE` for a runtime that is down
  * (503) and for a request whose precondition does not hold (409) — the second became its own code.
@@ -210,6 +210,11 @@ export const refusals = defineErrors({
     message: 'The state changed since it was read',
   },
   ROLLBACK_UNSUPPORTED: { status: 409, retryable: false, message: 'This session cannot roll back' },
+  SANDBOX_UNAVAILABLE: {
+    status: 409,
+    retryable: false,
+    message: 'The required OS process sandbox is unavailable on this host',
+  },
   SELECTION_UNAVAILABLE: {
     status: 409,
     retryable: false,

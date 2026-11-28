@@ -2,12 +2,18 @@ import { type FileHandle, lstat, opendir, realpath } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import {
+  antigravityProfileDataDir,
+  namedAntigravityProfiles,
+} from '../agent/antigravity/namedProfiles.ts';
+import { antigravityChildTranscriptPath } from '../agent/antigravity/subagents.ts';
+import {
   type CodexRolloutFile,
   currentRolloutFile,
   parseRolloutName,
   rolloutFile,
   sortRolloutFiles,
 } from '../agent/codex/rolloutFiles.ts';
+import type { MachineConfig } from '../types.ts';
 import { fileStamp } from '../util/fileStamp.ts';
 import { type ExternalContentTarget, EXTERNAL_CONTENT_LIMITS as limits } from './contentSchema.ts';
 
@@ -232,4 +238,40 @@ export async function readExternalClaudeMetadata(file: FileHandle, threadId: str
     return meta.data;
   }
   throw new Error('External metadata is unpublished or exceeds its byte budget');
+}
+
+/**
+ * Locate one Antigravity conversation's `transcript.jsonl` across the default and all named
+ * profiles without following symlinks or accepting ambiguous matches across profile roots.
+ */
+export async function locateAntigravityExternalStorage(
+  m: Pick<MachineConfig, 'antigravityDataDir' | 'antigravityProfiles'>,
+  threadId: string,
+  signal: AbortSignal,
+): Promise<{ root: string; path: string } | null> {
+  const visitedRoots = new Set<string>();
+  let found: { root: string; path: string } | null = null;
+  for (const binding of namedAntigravityProfiles(m)) {
+    signal.throwIfAborted();
+    const rawDir = antigravityProfileDataDir(m, binding);
+    let root: string;
+    try {
+      root = await realpath(rawDir);
+    } catch {
+      continue;
+    }
+    if (visitedRoots.has(root)) continue;
+    visitedRoots.add(root);
+    const candidate = antigravityChildTranscriptPath(root, threadId);
+    try {
+      const stat = await lstat(candidate);
+      if (stat.isSymbolicLink() || !stat.isFile()) continue;
+      await validateExternalPath(root, candidate);
+    } catch {
+      continue;
+    }
+    if (found !== null) throw new Error('Ambiguous external storage identity');
+    found = { root, path: candidate };
+  }
+  return found;
 }

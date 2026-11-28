@@ -60,11 +60,15 @@ export function conversationOperations(context: OperationContext) {
         .catch(controlRefusal),
     contextOperation: (input: z.output<typeof ControlContextOperationReadSchema>) =>
       readControlContextOperation(m, input),
-    fork: (input: z.output<typeof NativeForkRequestSchema>, signal?: AbortSignal) =>
+    fork: (
+      input: z.output<typeof NativeForkRequestSchema>,
+      signal?: AbortSignal,
+      principal?: ChatPrincipal,
+    ) =>
       mutations
         .run(
           input.target.session,
-          ({ signal: admitted }) => forkControlSession(m, input, admitted),
+          ({ signal: admitted }) => forkControlSession(m, input, admitted, principal),
           { ...(signal ? { signal } : {}), timeoutMs: 60_000 },
         )
         .catch(controlRefusal),

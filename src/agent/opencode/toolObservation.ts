@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { buildToolPayload } from '../../content/toolPayload.ts';
 import { observedToolName, type ToolObservation } from '../../content/toolSchema.ts';
 
 export const OpenCodeToolFieldsSchema = z.object({
@@ -7,6 +8,9 @@ export const OpenCodeToolFieldsSchema = z.object({
   state: z
     .object({
       status: z.enum(['pending', 'running', 'completed', 'error']),
+      title: z.string().optional(),
+      input: z.record(z.string(), z.unknown()).optional(),
+      output: z.string().optional(),
       metadata: z
         .object({
           exit: z.number().int().nullable().optional(),
@@ -19,7 +23,7 @@ export const OpenCodeToolFieldsSchema = z.object({
     .optional(),
 });
 
-/** Classic tool state metadata supplies exit/interruption evidence without inspecting output text. */
+/** Classic tool state metadata supplies exit/interruption evidence without inferring outcome from output text. */
 export function openCodeToolObservation(
   part: z.infer<typeof OpenCodeToolFieldsSchema>,
 ): ToolObservation {
@@ -37,11 +41,18 @@ export function openCodeToolObservation(
       outcome = 'failed';
     else if (exitCode !== null) outcome = exitCode === 0 ? 'succeeded' : 'failed';
   }
+  const name = observedToolName(part.tool);
   return {
     callId: part.callID ?? null,
-    name: observedToolName(part.tool),
+    name,
     lifecycle,
     outcome,
     exitCode,
+    ...buildToolPayload({
+      toolName: name,
+      title: state?.title,
+      input: state?.input,
+      output: terminal ? state?.output : undefined,
+    }),
   };
 }

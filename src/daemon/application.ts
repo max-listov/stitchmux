@@ -9,6 +9,8 @@ import {
   managedServerResource,
 } from 'stitchkit/application';
 import { repeatLimited } from 'stitchkit/observability';
+import { freshHostCatalog } from '../agent/antigravity/catalog.ts';
+import { antigravityAuthPresent } from '../agent/antigravity/preflight.ts';
 import { pruneTranscriptIndexes } from '../agent/transcript/transcriptIndex.ts';
 import { CursorsUnreadableError } from '../chat/cursors.ts';
 import { deliverPending } from '../chat/deliver.ts';
@@ -16,6 +18,8 @@ import { mirrorPending } from '../chat/telegram.ts';
 import { settleUndeliverable } from '../chat/undeliverable.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { BOOT_ATTEMPTS } from '../config/paths.ts';
+import { AccountPublisher } from '../control/host/accountPublisher.ts';
+import { closeActiveAuthProcesses } from '../control/host/authProcess.ts';
 import { ControlPublisher } from '../control/publisher.ts';
 import { ControlModelsReadSchema } from '../control/schema/model.ts';
 import { createControlServer } from '../control/transport/server.ts';
@@ -131,6 +135,7 @@ export function createDaemonApplication(
   const monitoring = new MonitoringPublisher();
   const inventory = new InventoryPublisher();
   const publisher = new ControlPublisher(initial);
+  const accounts = new AccountPublisher(initial, loadMachineConfig);
   const external = new ExternalStatusPublisher(initial.rcPrefix);
   const externalObserver = new ExternalStatusObserver(initial, external);
   const previous = new Map<string, Observed>();
@@ -146,9 +151,13 @@ export function createDaemonApplication(
     id: 'projection',
     dependsOn: [chronology, processLifecycle],
     start: () => ({ value: publisher }),
-    stopAdmission: () => publisher.close(),
+    stopAdmission: () => {
+      publisher.close();
+      accounts.close();
+    },
     close: () => {
       publisher.close();
+      accounts.close();
       monitoring.stop();
       inventory.stop();
     },
@@ -174,13 +183,22 @@ export function createDaemonApplication(
           measure,
           performance,
           peerRows: () => peerRows.read(machine()),
+          wakeObservation: () => observation.wake(),
+          wakeDelivery: () => delivery.wake(),
         },
+        { accounts },
       );
       // Read once at start, so the first caller after a restart finds a catalog instead of a cold
-      // metadata App Server; later reads happen when a caller finds the copy old.
+      // metadata process; later reads happen when a caller finds the copy old.
       if (initial.codexBin && initial.codexHome)
         void owned.controls.catalog.refresh(ControlModelsReadSchema.parse({})).catch(() => {});
+      if (initial.antigravityBin && antigravityAuthPresent(initial) && !freshHostCatalog(initial))
+        void owned.controls.catalog
+          .refresh(ControlModelsReadSchema.parse({ runtime: 'antigravity' }))
+          .catch(() => {});
       closeAudit = async () => {
+        closeActiveAuthProcesses();
+        owned.grantStreams.close();
         owned.controls.catalog.close();
         await owned.observability.close();
       };
@@ -211,7 +229,7 @@ export function createDaemonApplication(
     dependsOn: [projection.id],
     everyMs: STATUS_INTERVAL_MS,
     startAfterMs: 0,
-    overlap: { mode: 'skip' },
+    overlap: { mode: 'queue-one' },
     run: async ({ signal }) => {
       const m = machine();
       monitoring.begin(m);
@@ -220,7 +238,7 @@ export function createDaemonApplication(
         m,
         previous,
         Date.now(),
-        (m, s, startedAt, pane, seen) => {
+        (m, s, startedAt, pane, seen, inputs) => {
           const row = monitoring.sample(
             m,
             s,
@@ -229,6 +247,7 @@ export function createDaemonApplication(
             seen,
             memorySampler.memoryFor(s.name),
             memorySampler.boundaryFor(s.name),
+            inputs,
           );
           if (row !== null) inventory.sample(m, s, row, startedAt);
         },
@@ -286,7 +305,7 @@ export function createDaemonApplication(
     id: 'delivery',
     everyMs: 3000,
     startAfterMs: 0,
-    overlap: { mode: 'skip' },
+    overlap: { mode: 'queue-one' },
     run: async ({ signal }) => {
       const m = machine();
       signal.throwIfAborted();
@@ -378,9 +397,10 @@ export function createDaemonApplication(
     startAfterMs: 0,
     overlap: { mode: 'skip' },
     run: async () => {
+      if (PLATFORM !== 'linux' || oomRefused) return;
       const m = machine();
       const target = m.oomScoreAdj;
-      if (PLATFORM !== 'linux' || target === null || oomRefused) return;
+      if (target === null) return;
       try {
         const table = readProcTable([process.pid, ...(await processRoots(m))]);
         applyOomPriority(oomPlan(table, process.pid), target, procOomAccess(table.rows));
@@ -430,6 +450,7 @@ export function createDaemonApplication(
       const m = machine();
       if (m.quota.probe === 'off') return;
       await refreshQuota(m, loadSessions(m), { signal });
+      accounts.refresh(m);
     },
     onError: (error) => scheduleLog.warn('quota refresh failed', { err: String(error) }),
   });
@@ -497,6 +518,7 @@ export function createDaemonApplication(
     application,
     lifecycle,
     publisher,
+    accounts,
     external,
     externalObserver,
     monitoring,

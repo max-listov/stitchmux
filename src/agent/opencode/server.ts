@@ -1,9 +1,17 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
+import { join } from 'node:path';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
 import { z } from 'zod';
+import { verifyManagedLaunchRecipe } from '../../config/launchRecipes.ts';
 import { captureNativeStderr, recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
+import { applyOpenCodeMcpOverlayEnv, readMcpOverlay } from '../../runtime/mcpOverlay.ts';
+import {
+  createSessionProcessSandbox,
+  declaredSessionEnvKeys,
+} from '../../runtime/processSandbox.ts';
 import type { MachineConfig, Session } from '../../types.ts';
+import { HOME } from '../../util/home.ts';
 import { compareSemver } from '../../util/version.ts';
 import { stopOwnedChildGroup } from '../codex/owned/child.ts';
 import { clearIdentity, grantIdentity } from '../launch/identityEnv.ts';
@@ -60,19 +68,62 @@ export async function startOpenCodeServer(
   const password = randomBytes(32).toString('base64url');
   const env = sessionEnvRecipe(session, process.env, process.env.NODE_ENV);
   if (env.refused.length) throw new Error('Declared environment contains reserved names');
-  if (identity) grantIdentity(env.env, m, identity);
-  else clearIdentity(env.env);
-  const child = Bun.spawn(
-    [m.opencodeBin, 'serve', '--hostname', '127.0.0.1', '--port', String(port)],
-    {
+  if (identity) {
+    verifyManagedLaunchRecipe(m, identity);
+    grantIdentity(env.env, m, identity);
+    if (identity.delegation === undefined) {
+      const overlay = readMcpOverlay(m, identity);
+      if (overlay !== null && overlay.length > 0) applyOpenCodeMcpOverlayEnv(env.env, overlay);
+    }
+  } else {
+    clearIdentity(env.env);
+  }
+  const baseEnv: Record<string, string> = {};
+  for (const [k, v] of Object.entries({
+    ...env.env,
+    OPENCODE_SERVER_USERNAME: 'opencode',
+    OPENCODE_SERVER_PASSWORD: password,
+  })) {
+    if (v !== undefined) baseEnv[k] = v;
+  }
+  let spawnArgv = [m.opencodeBin, 'serve', '--hostname', '127.0.0.1', '--port', String(port)];
+  let spawnCwd = session.dir;
+  let spawnEnv: Record<string, string> = baseEnv;
+  if (identity?.sandbox !== undefined) {
+    const xdgData = baseEnv.XDG_DATA_HOME ?? join(HOME, '.local', 'share');
+    const xdgCache = baseEnv.XDG_CACHE_HOME ?? join(HOME, '.cache');
+    const xdgConfig = baseEnv.XDG_CONFIG_HOME ?? join(HOME, '.config');
+    const xdgState = baseEnv.XDG_STATE_HOME ?? join(HOME, '.local', 'state');
+    const sandbox = createSessionProcessSandbox(m, identity, {
+      profile: identity.sandbox,
+      executable: m.opencodeBin,
+      writableDirs: [
+        join(xdgData, 'opencode'),
+        join(xdgCache, 'opencode'),
+        join(xdgConfig, 'opencode'),
+        join(xdgState, 'opencode'),
+      ],
+      extraEnvKeys: declaredSessionEnvKeys(m, identity),
+    });
+    const wrapped = await sandbox.wrapCommand({
+      executable: m.opencodeBin,
+      args: ['serve', '--hostname', '127.0.0.1', '--port', String(port)],
       cwd: session.dir,
-      detached: true,
-      stdin: 'ignore',
-      stdout: 'ignore',
-      stderr: 'pipe',
-      env: { ...env.env, OPENCODE_SERVER_USERNAME: 'opencode', OPENCODE_SERVER_PASSWORD: password },
-    },
-  );
+      env: baseEnv,
+      signal,
+    });
+    spawnArgv = [wrapped.executable, ...wrapped.args];
+    spawnCwd = wrapped.cwd;
+    spawnEnv = wrapped.env;
+  }
+  const child = Bun.spawn(spawnArgv, {
+    cwd: spawnCwd,
+    detached: true,
+    stdin: 'ignore',
+    stdout: 'ignore',
+    stderr: 'pipe',
+    env: spawnEnv,
+  });
   const stderr = captureNativeStderr(child.stderr);
   const client = createOpencodeClient({
     baseUrl: `http://127.0.0.1:${port}`,

@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { resolveAntigravitySubagentTranscript } from '../agent/antigravity/subagents.ts';
 import { transcriptJson } from '../context/transcriptJson.ts';
 import type { TranscriptWindowOptions } from '../context/transcriptWindow.ts';
 import type { MachineConfig } from '../types.ts';
@@ -20,6 +21,16 @@ export async function readControlTranscript(
   signal?: AbortSignal,
 ) {
   const session = controlTarget(m, input.target);
+  if (session.agent === 'antigravity' && input.agent !== null) {
+    const resolved = resolveAntigravitySubagentTranscript(m, session, input.agent);
+    if (!resolved.ok) {
+      if (resolved.reason === 'invalid-id')
+        throw refusals.errors.INVALID_TARGET({ message: resolved.message });
+      if (resolved.reason === 'parent-absent')
+        throw refusals.errors.NOT_FOUND({ message: resolved.message });
+      throw refusals.errors.FORBIDDEN({ message: resolved.message });
+    }
+  }
   const window: TranscriptWindowOptions = { tail: input.tail };
   if (input.cursor !== null) window.cursor = input.cursor;
   if (input.before !== null) window.before = input.before;

@@ -9,6 +9,7 @@ import {
   createClaudeSdkDriver,
 } from 'stitchkit/agent-executor/claude-sdk';
 import type { AgentMessagePart } from 'stitchkit/agent-runtime';
+import { verifyManagedLaunchRecipe } from '../../../config/launchRecipes.ts';
 import { ContentProducer } from '../../../content/producer.ts';
 import { claudeContextApi } from '../../../context/claude.ts';
 import { readNativeForkIntent } from '../../../context/fork.ts';
@@ -20,6 +21,12 @@ import { assertInferenceFreeCreate } from '../../../runtime/creation.ts';
 import { readRuntimeInput } from '../../../runtime/input.ts';
 import { registerRuntimeOwnership } from '../../../runtime/ownership.ts';
 import { planLimitsDue } from '../../../runtime/planLimits.ts';
+import {
+  assertHostProcessSandboxAvailable,
+  createSandboxedClaudeSpawner,
+  createSessionProcessSandbox,
+  declaredSessionEnvKeys,
+} from '../../../runtime/processSandbox.ts';
 import { ManagedRuntimeStatusWriter } from '../../../runtime/status.ts';
 import { nativeContextWake } from '../../../runtime/wake.ts';
 import { sleepBlocksStart } from '../../../session/sleep/store.ts';
@@ -123,6 +130,7 @@ export class ClaudeNativeOwner {
   }
 
   async open(): Promise<void> {
+    verifyManagedLaunchRecipe(this.m, this.session);
     assertInferenceFreeCreate(this.session);
     const generation = this.session.registrationGeneration;
     if (!generation || !this.session.nativeSession)
@@ -136,18 +144,35 @@ export class ClaudeNativeOwner {
     grantIdentity(env, this.m, this.session);
     const profile = claudeExecutorProfile(this.m, this.session, env);
     this.usageEpoch = crypto.randomUUID();
+    const recordStderr = (chunk: string) => {
+      this.providerDiagnostic = (this.providerDiagnostic + chunk).slice(-8192);
+    };
+    let spawnClaudeCodeProcess: ReturnType<typeof createSandboxedClaudeSpawner> | undefined;
+    if (this.session.sandbox !== undefined) {
+      await assertHostProcessSandboxAvailable(this.m, { signal: this.sessionAbort.signal });
+      const sandbox = createSessionProcessSandbox(this.m, this.session, {
+        profile: this.session.sandbox,
+        ...(this.m.claudeBin === undefined ? {} : { executable: this.m.claudeBin }),
+        writableDirs: [profile.home],
+        extraEnvKeys: declaredSessionEnvKeys(this.m, this.session),
+      });
+      spawnClaudeCodeProcess = createSandboxedClaudeSpawner(
+        sandbox,
+        this.session.dir,
+        recordStderr,
+      );
+    }
 
     this.driver = createClaudeSdkDriver(
       claudeSdkDriverConfig({
         m: this.m,
         session: this.session,
         sdk,
+        ...(spawnClaudeCodeProcess === undefined ? {} : { spawnClaudeCodeProcess }),
         onProviderPid: (pid) => {
           this.providerPid = pid;
         },
-        stderr: (chunk) => {
-          this.providerDiagnostic = (this.providerDiagnostic + chunk).slice(-8192);
-        },
+        stderr: recordStderr,
         onQueryExit: (error) => {
           this.handleQueryExit(error);
         },

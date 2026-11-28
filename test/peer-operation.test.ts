@@ -24,6 +24,7 @@ import { createControlServer } from '../src/control/transport/server.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
 import type { RemoteResult, runPeer } from '../src/fleet/transport.ts';
 import { loadSessions, writeSessionsUnlocked } from '../src/session/registry.ts';
+import { withSessionRegistryLock } from '../src/session/registryLock.ts';
 import { sentKeysOf } from '../src/session/sentKeys.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { LOG_FILE } from '../src/util/log.ts';
@@ -60,6 +61,7 @@ async function machine(root: string, rcPrefix: string, fleet: Record<string, str
 function peerOf(
   peers: Record<string, ReturnType<typeof createControlClient>>,
   calls: string[][],
+  options: { propagate?: boolean; delayMs?: number } = {},
 ): typeof runPeer {
   return async (_m, machine, _alias, argv, opts) => {
     calls.push([machine, ...argv]);
@@ -67,16 +69,53 @@ function peerOf(
     if (client === undefined) throw new Error(`no machine ${machine} in this fleet`);
     const [, verb, key] = argv;
     if (verb !== '_peer-operation' || key === undefined) throw new Error('not a forwarded call');
-    const answer = await answerPeerOperation(key, opts?.stdin ?? '', (operation, input) =>
-      (client[operation] as (value: unknown) => Promise<unknown>)(input),
-    );
-    return {
-      code: 0,
-      stdout: `${JSON.stringify(answer)}\n`,
-      stderr: '',
-      transportFailed: false,
-      delivery: 'received',
-    } satisfies RemoteResult;
+    const execute = async (): Promise<RemoteResult> => {
+      if (options.delayMs !== undefined && options.delayMs > 0) await Bun.sleep(options.delayMs);
+      const answer = await answerPeerOperation(
+        key,
+        opts?.stdin ?? '',
+        (operation, input, timeoutMs) => {
+          const endpoint = client[operation] as {
+            (value: unknown): Promise<unknown>;
+            withOptions: (
+              value: unknown,
+              callOptions: { timeout: number; propagateDeadline: boolean },
+            ) => Promise<unknown>;
+          };
+          if (options.propagate === false || timeoutMs === undefined) return endpoint(input);
+          return endpoint.withOptions(input, { timeout: timeoutMs, propagateDeadline: true });
+        },
+      );
+      return {
+        code: 0,
+        stdout: `${JSON.stringify(answer)}\n`,
+        stderr: '',
+        transportFailed: false,
+        delivery: 'received',
+      } satisfies RemoteResult;
+    };
+    const hopTimeout = opts?.timeoutMs;
+    if (hopTimeout === undefined) return execute();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        execute(),
+        new Promise<RemoteResult>((resolve) => {
+          timer = setTimeout(() => {
+            resolve({
+              code: 124,
+              stdout: '',
+              stderr: '',
+              transportFailed: true,
+              delivery: 'unknown',
+              failureDetail: `hop timed out after ${hopTimeout}ms`,
+            });
+          }, hopTimeout);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
   };
 }
 
@@ -181,7 +220,7 @@ test('a machine that does not have the operation refuses it by name', async () =
       stdout: `${JSON.stringify(
         await answerPeerOperation(
           'session.stop',
-          JSON.stringify({ target: target('host-c') }),
+          JSON.stringify({ input: { target: target('host-c') } }),
           () =>
             Promise.reject(
               new ApiError('UNKNOWN_OPERATION', {
@@ -243,7 +282,7 @@ test('the program another machine runs asks this machine’s daemon and prints o
           STITCHMUX_SESSION: '',
           STITCHMUX_CHAT_CREDENTIAL: '',
         },
-        stdin: new Blob([JSON.stringify(input)]),
+        stdin: new Blob([JSON.stringify({ input })]),
         stdout: 'pipe',
         stderr: 'pipe',
       },
@@ -345,4 +384,133 @@ test('a refusal an operation does not declare reaches the caller as 500 and the 
     await server.observability.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a slow peer that cannot admit before the remaining budget answers definite TIMEOUT, not unknown', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'stitchmux-peer-budget-timeout-')));
+  const a = await machine(root, 'host-a', { 'host-b': 'alias-b' });
+  const b = await machine(root, 'host-b', { 'host-a': 'alias-a' });
+  const session: Session = makeSession({ name: 'agent-b', uuid: THREAD, dir: b.work });
+  await writeSessionsUnlocked(b.m, [session]);
+  const publishers = [new ControlPublisher(a.m), new ControlPublisher(b.m)] as const;
+  const serverB = createControlServer(b.m, publishers[1]);
+  const clientB = createControlClient({ socket: controlSocket(b.m) });
+  const calls: string[][] = [];
+  const serverA = createControlServer(a.m, publishers[0], undefined, undefined, undefined, {
+    runPeer: peerOf({ 'host-b': clientB }, calls),
+  });
+  const clientA = createControlClient({ socket: controlSocket(a.m) });
+  let releaseLock!: () => void;
+  const lockHeld = new Promise<void>((resolve) => {
+    void withSessionRegistryLock(b.m, async () => {
+      resolve();
+      await new Promise<void>((done) => {
+        releaseLock = done;
+      });
+    });
+  });
+  try {
+    await lockHeld;
+    const peerTarget = managedPeer('host-b', session);
+    const refused = await clientA['session.pin']
+      .withOptions({ target: peerTarget, pinned: true }, { timeout: 900, propagateDeadline: true })
+      .catch((error: unknown) => error);
+    // Definite admission refusal before the hop expires — NEVER UNAVAILABLE / unknown delivery.
+    expect(refused).toMatchObject({ code: 'TIMEOUT', status: 504 });
+    // Release the lock and verify the timed-out mutation never ran after the refusal.
+    releaseLock();
+    await Bun.sleep(100);
+    expect(loadSessions(b.m)[0]?.pinned).toBeUndefined();
+  } finally {
+    releaseLock?.();
+    await clientA.close();
+    await clientB.close();
+    for (const publisher of publishers) publisher.close();
+    for (const server of [serverA, serverB]) {
+      await server.server.shutdown({ gracePeriodMs: 200, forceTimeoutMs: 100 });
+      await server.observability.close();
+    }
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a peer operation fitting inside the remaining budget returns its result within caller timeout', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'stitchmux-peer-budget-fit-')));
+  const a = await machine(root, 'host-a', { 'host-b': 'alias-b' });
+  const b = await machine(root, 'host-b', { 'host-a': 'alias-a' });
+  const session: Session = makeSession({ name: 'agent-b', uuid: THREAD, dir: b.work });
+  await writeSessionsUnlocked(b.m, [session]);
+  const publishers = [new ControlPublisher(a.m), new ControlPublisher(b.m)] as const;
+  const serverB = createControlServer(b.m, publishers[1]);
+  const clientB = createControlClient({ socket: controlSocket(b.m) });
+  const calls: string[][] = [];
+  const serverA = createControlServer(a.m, publishers[0], undefined, undefined, undefined, {
+    runPeer: peerOf({ 'host-b': clientB }, calls, { delayMs: 150 }),
+  });
+  const clientA = createControlClient({ socket: controlSocket(a.m) });
+  try {
+    const peerTarget = managedPeer('host-b', session);
+    const startedAt = Date.now();
+    const receipt = await clientA['session.pin'].withOptions(
+      { target: peerTarget, pinned: true },
+      { timeout: 2_500, propagateDeadline: true },
+    );
+    expect(receipt).toEqual({ target: peerTarget, pinned: true });
+    expect(Date.now() - startedAt).toBeLessThan(2_500);
+    expect(loadSessions(b.m)[0]?.pinned).toBe(true);
+  } finally {
+    await clientA.close();
+    await clientB.close();
+    for (const publisher of publishers) publisher.close();
+    for (const server of [serverA, serverB]) {
+      await server.server.shutdown({ gracePeriodMs: 200, forceTimeoutMs: 100 });
+      await server.observability.close();
+    }
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('answerPeerOperation distinguishes server-side 408 TIMEOUT from client-side unknown REQUEST_TIMEOUT', async () => {
+  const { ApiError } = await import('stitchkit');
+  const { answerPeerOperation, computePeerBudgets } = await import(
+    '../src/control/peerOperation.ts'
+  );
+  const { admissionTimeoutMs, innerBudget, innerBudgetMs } = await import(
+    '../src/control/operations/refusal.ts'
+  );
+
+  const envelope = JSON.stringify({
+    input: {
+      target: managedPeer('host-b', makeSession({ name: 'agent-b', uuid: THREAD, dir: '/tmp' })),
+      pinned: true,
+    },
+    timeoutMs: 500,
+  });
+
+  const server408 = await answerPeerOperation('session.pin', envelope, async () => {
+    throw new ApiError('REQUEST_TIMEOUT', {
+      status: 408,
+      message: 'deadline expired before admission',
+    });
+  });
+  expect(server408).toMatchObject({ ok: false, code: 'TIMEOUT', status: 504 });
+
+  const clientZero = await answerPeerOperation('session.pin', envelope, async () => {
+    throw new ApiError('REQUEST_TIMEOUT', { status: 0, message: 'socket read timed out' });
+  });
+  expect(clientZero).toMatchObject({ ok: false, code: 'UNAVAILABLE', status: 503 });
+  if (!clientZero.ok) expect(clientZero.message).toContain('unknown');
+
+  expect(computePeerBudgets(0)).toBeNull();
+  expect(computePeerBudgets(80)).toBeNull();
+  const budgets = computePeerBudgets(1_000);
+  expect(budgets).not.toBeNull();
+  if (budgets) {
+    expect(budgets.peerBudgetMs).toBeLessThan(budgets.hopTimeoutMs);
+    expect(budgets.hopTimeoutMs).toBeLessThan(1_000);
+  }
+
+  const outerMs = admissionTimeoutMs(30_000, () => 2_000);
+  const inner = innerBudgetMs(10_000, innerBudget(Date.now() + outerMs));
+  expect(inner).toBeLessThan(outerMs);
 });

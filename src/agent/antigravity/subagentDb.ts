@@ -1,0 +1,416 @@
+import { Database } from 'bun:sqlite';
+import { existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import type { RuntimeSubagentState } from '../../runtime/projectionSchema.ts';
+
+export const ANTIGRAVITY_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export const MAX_SUBAGENTS = 32;
+const MAX_LINEAGE_DEPTH = 8;
+
+export interface SubagentDbRow {
+  conversationId: string;
+  parentConversationId: string;
+  nestingDepth: number | null;
+  agentName: string | null;
+  state: RuntimeSubagentState;
+  stepCount: number | null;
+}
+
+/** Path to Antigravity's live SQLite summary index under a profile data directory. */
+export function antigravitySummariesDbPath(dataDir: string): string {
+  return join(dataDir, 'conversation_summaries.db');
+}
+
+function sqliteReadOnlyUri(dbPath: string): string {
+  const encoded = encodeURI(dbPath).replace(/\?/g, '%3F').replace(/#/g, '%23');
+  return `file:${encoded}?mode=ro`;
+}
+
+/**
+ * Open a live WAL-mode Antigravity SQLite database read-only without `immutable=1`.
+ *
+ * `new Database(path, { readonly: true })` fails with `SQLITE_CANTOPEN` on live WAL files and
+ * `immutable=1` ignores uncheckpointed `-wal` frames. URI `?mode=ro` + `PRAGMA query_only = ON`
+ * reads active `-wal` commits safely without acquiring a write lock.
+ */
+function withReadOnlySummariesDb<T>(dbPath: string, fn: (db: Database) => T): T | null {
+  if (!existsSync(dbPath)) return null;
+  let db: Database;
+  try {
+    db = new Database(sqliteReadOnlyUri(dbPath));
+  } catch {
+    return null;
+  }
+  try {
+    db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 1000;');
+    return fn(db);
+  } catch {
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
+function isTruthyFlag(value: unknown): boolean {
+  return value === 1 || value === true || value === '1' || value === 'true';
+}
+
+/** Map `conversation_summaries` row columns onto the honest subagent state vocabulary. */
+export function mapSubagentState(row: {
+  status?: unknown;
+  not_fully_idle?: unknown;
+  killed?: unknown;
+}): RuntimeSubagentState {
+  if (isTruthyFlag(row.killed)) return 'killed';
+  const status = typeof row.status === 'string' ? row.status.toUpperCase() : '';
+  if (isTruthyFlag(row.not_fully_idle) || status.includes('RUNNING')) return 'working';
+  if (status.includes('IDLE')) return 'idle';
+  return 'unknown';
+}
+
+interface RawSummaryRow {
+  conversation_id: string;
+  parent_conversation_id: string;
+  nesting_depth: number | null;
+  agent_name: string | null;
+  status: string | null;
+  not_fully_idle: unknown;
+  killed: unknown;
+  step_count: number | null;
+}
+
+function toDbRow(raw: RawSummaryRow): SubagentDbRow | null {
+  const conversationId = raw.conversation_id?.toLowerCase() ?? '';
+  const parentConversationId = raw.parent_conversation_id?.toLowerCase() ?? '';
+  if (!ANTIGRAVITY_UUID_RE.test(conversationId) || !ANTIGRAVITY_UUID_RE.test(parentConversationId))
+    return null;
+  const agentNameRaw = typeof raw.agent_name === 'string' ? raw.agent_name.trim() : '';
+  return {
+    conversationId,
+    parentConversationId,
+    nestingDepth:
+      typeof raw.nesting_depth === 'number' &&
+      Number.isInteger(raw.nesting_depth) &&
+      raw.nesting_depth >= 0
+        ? raw.nesting_depth
+        : null,
+    agentName: agentNameRaw === '' ? null : agentNameRaw.slice(0, 128),
+    state: mapSubagentState(raw),
+    stepCount:
+      typeof raw.step_count === 'number' && Number.isInteger(raw.step_count) && raw.step_count >= 0
+        ? raw.step_count
+        : null,
+  };
+}
+
+/** Query all direct and nested descendant conversations of `parentConversationId` from WAL SQLite. */
+export function querySubagentsFromDb(
+  dbPath: string,
+  parentConversationId: string,
+): SubagentDbRow[] {
+  if (!ANTIGRAVITY_UUID_RE.test(parentConversationId)) return [];
+  const rows = withReadOnlySummariesDb(dbPath, (db) => {
+    const stmt = db.query<RawSummaryRow, [string, number, number]>(`
+      WITH RECURSIVE tree(
+        conversation_id,
+        parent_conversation_id,
+        nesting_depth,
+        agent_name,
+        status,
+        not_fully_idle,
+        killed,
+        step_count,
+        last_modified_time,
+        depth
+      ) AS (
+        SELECT
+          conversation_id,
+          parent_conversation_id,
+          nesting_depth,
+          agent_name,
+          status,
+          not_fully_idle,
+          killed,
+          step_count,
+          last_modified_time,
+          1
+        FROM conversation_summaries
+        WHERE parent_conversation_id = ?1
+        UNION ALL
+        SELECT
+          cs.conversation_id,
+          cs.parent_conversation_id,
+          cs.nesting_depth,
+          cs.agent_name,
+          cs.status,
+          cs.not_fully_idle,
+          cs.killed,
+          cs.step_count,
+          cs.last_modified_time,
+          t.depth + 1
+        FROM conversation_summaries cs
+        JOIN tree t ON cs.parent_conversation_id = t.conversation_id
+        WHERE t.depth < ?2
+      )
+      SELECT
+        conversation_id,
+        parent_conversation_id,
+        nesting_depth,
+        agent_name,
+        status,
+        not_fully_idle,
+        killed,
+        step_count
+      FROM tree
+      ORDER BY last_modified_time DESC, conversation_id ASC
+      LIMIT ?3
+    `);
+    return stmt.all(parentConversationId, MAX_LINEAGE_DEPTH, MAX_SUBAGENTS);
+  });
+  if (!rows) return [];
+  const out: SubagentDbRow[] = [];
+  const seen = new Set<string>();
+  for (const raw of rows) {
+    const row = toDbRow(raw);
+    if (row === null || seen.has(row.conversationId)) continue;
+    seen.add(row.conversationId);
+    out.push(row);
+  }
+  return out;
+}
+
+/** Batch-read summary state for a known set of conversation UUIDs (used when enriching transcripts). */
+export function querySubagentStatesById(
+  dataDir: string,
+  ids: readonly string[],
+): Map<string, SubagentDbRow> {
+  const result = new Map<string, SubagentDbRow>();
+  const valid = [
+    ...new Set(ids.map((id) => id.toLowerCase()).filter((id) => ANTIGRAVITY_UUID_RE.test(id))),
+  ];
+  if (valid.length === 0) return result;
+  const dbPath = antigravitySummariesDbPath(dataDir);
+  withReadOnlySummariesDb(dbPath, (db) => {
+    const stmt = db.query<RawSummaryRow, [string]>(`
+      SELECT
+        conversation_id,
+        parent_conversation_id,
+        nesting_depth,
+        agent_name,
+        status,
+        not_fully_idle,
+        killed,
+        step_count
+      FROM conversation_summaries
+      WHERE conversation_id = ?1
+      LIMIT 1
+    `);
+    for (const id of valid) {
+      const raw = stmt.get(id);
+      if (!raw) continue;
+      const agentNameRaw = typeof raw.agent_name === 'string' ? raw.agent_name.trim() : '';
+      result.set(id, {
+        conversationId: id,
+        parentConversationId: raw.parent_conversation_id?.toLowerCase() ?? '',
+        nestingDepth:
+          typeof raw.nesting_depth === 'number' &&
+          Number.isInteger(raw.nesting_depth) &&
+          raw.nesting_depth >= 0
+            ? raw.nesting_depth
+            : null,
+        agentName: agentNameRaw === '' ? null : agentNameRaw.slice(0, 128),
+        state: mapSubagentState(raw),
+        stepCount:
+          typeof raw.step_count === 'number' &&
+          Number.isInteger(raw.step_count) &&
+          raw.step_count >= 0
+            ? raw.step_count
+            : null,
+      });
+    }
+  });
+  return result;
+}
+
+/** Check whether `childId` is a confirmed descendant of `parentId` in `conversation_summaries.db`. */
+export function isDescendantInDb(dbPath: string, parentId: string, childId: string): boolean {
+  if (!ANTIGRAVITY_UUID_RE.test(parentId) || !ANTIGRAVITY_UUID_RE.test(childId)) return false;
+  if (parentId === childId) return false;
+  const confirmed = withReadOnlySummariesDb(dbPath, (db) => {
+    const stmt = db.query<{ parent_conversation_id: string | null }, [string]>(
+      'SELECT parent_conversation_id FROM conversation_summaries WHERE conversation_id = ?1 LIMIT 1',
+    );
+    let current = childId;
+    const visited = new Set<string>([childId]);
+    for (let depth = 0; depth < MAX_LINEAGE_DEPTH; depth++) {
+      const row = stmt.get(current);
+      const next = row?.parent_conversation_id?.trim().toLowerCase() ?? '';
+      if (next === '') return false;
+      if (next === parentId) return true;
+      if (!ANTIGRAVITY_UUID_RE.test(next) || visited.has(next)) return false;
+      visited.add(next);
+      current = next;
+    }
+    return false;
+  });
+  return confirmed === true;
+}
+
+/** Fast filesystem stamp covering both the SQLite DB and its `-wal` journal to avoid idle queries. */
+export function subagentDbStamp(dataDir: string): string {
+  const dbPath = antigravitySummariesDbPath(dataDir);
+  const part = (p: string) => {
+    try {
+      const s = statSync(p);
+      return `${s.mtimeMs}:${s.size}`;
+    } catch {
+      return 'absent';
+    }
+  };
+  return `${part(dbPath)}|${part(`${dbPath}-wal`)}`;
+}
+
+export interface AntigravityIdleCheck {
+  readonly status: 'idle' | 'active' | 'unreadable' | 'absent';
+  readonly notFullyIdle: boolean;
+  readonly activeChildren: number;
+}
+
+interface RawIdleRow {
+  status: string | null;
+  not_fully_idle: unknown;
+  killed: unknown;
+}
+
+function isRowActive(row: RawIdleRow): boolean {
+  if (isTruthyFlag(row.killed)) return false;
+  if (isTruthyFlag(row.not_fully_idle)) return true;
+  return typeof row.status === 'string' && row.status.toUpperCase().includes('RUNNING');
+}
+
+/**
+ * WAL-safe read-only idle inspection for sleep proof.
+ *
+ * Fail-closed: if `conversation_summaries.db` exists on disk but cannot be opened or queried,
+ * reports `status: 'unreadable'` so sleep refuses rather than assuming no subagent is running.
+ */
+export function inspectAntigravityConversationIdle(
+  dbPath: string,
+  conversationId: string,
+): AntigravityIdleCheck {
+  const normalized = conversationId.toLowerCase();
+  if (!ANTIGRAVITY_UUID_RE.test(normalized)) {
+    return { status: 'absent', notFullyIdle: false, activeChildren: 0 };
+  }
+  if (!existsSync(dbPath)) {
+    return { status: 'absent', notFullyIdle: false, activeChildren: 0 };
+  }
+  const result = withReadOnlySummariesDb(dbPath, (db) => {
+    const selfRow = db
+      .query<RawIdleRow, [string]>(
+        'SELECT status, not_fully_idle, killed FROM conversation_summaries WHERE conversation_id = ?1 LIMIT 1',
+      )
+      .get(normalized);
+    const notFullyIdle = selfRow !== null && isRowActive(selfRow);
+    const descendants = db
+      .query<RawIdleRow, [string, number]>(`
+        WITH RECURSIVE tree(conversation_id, status, not_fully_idle, killed, depth) AS (
+          SELECT conversation_id, status, not_fully_idle, killed, 1
+          FROM conversation_summaries
+          WHERE parent_conversation_id = ?1
+          UNION ALL
+          SELECT cs.conversation_id, cs.status, cs.not_fully_idle, cs.killed, t.depth + 1
+          FROM conversation_summaries cs
+          JOIN tree t ON cs.parent_conversation_id = t.conversation_id
+          WHERE t.depth < ?2
+        )
+        SELECT status, not_fully_idle, killed FROM tree
+      `)
+      .all(normalized, MAX_LINEAGE_DEPTH);
+    let activeChildren = 0;
+    for (const child of descendants) {
+      if (isRowActive(child)) activeChildren++;
+    }
+    return {
+      status: notFullyIdle || activeChildren > 0 ? ('active' as const) : ('idle' as const),
+      notFullyIdle,
+      activeChildren,
+    };
+  });
+  return result ?? { status: 'unreadable', notFullyIdle: false, activeChildren: 0 };
+}
+
+export interface AntigravityConversationSummaryRow {
+  readonly conversationId: string;
+  readonly parentConversationId: string;
+  readonly nestingDepth: number;
+  readonly workspaceUris: string;
+  readonly status: string;
+  readonly source: string;
+  readonly lastModifiedTime: string;
+  readonly notFullyIdle: boolean;
+  readonly killed: boolean;
+}
+
+interface RawConversationRow {
+  conversation_id: string;
+  parent_conversation_id: string | null;
+  nesting_depth: number | null;
+  workspace_uris: string | null;
+  status: string | null;
+  source: string | null;
+  last_modified_time: string | null;
+  not_fully_idle: unknown;
+  killed: unknown;
+}
+
+/** Read bounded conversation summary rows from a profile's WAL SQLite DB strictly read-only. */
+export function listAntigravityConversations(
+  dbPath: string,
+  limit = 512,
+): AntigravityConversationSummaryRow[] {
+  const rows = withReadOnlySummariesDb(dbPath, (db) =>
+    db
+      .query<RawConversationRow, [number]>(`
+        SELECT
+          conversation_id,
+          parent_conversation_id,
+          nesting_depth,
+          workspace_uris,
+          status,
+          source,
+          last_modified_time,
+          not_fully_idle,
+          killed
+        FROM conversation_summaries
+        ORDER BY last_modified_time DESC, conversation_id ASC
+        LIMIT ?1
+      `)
+      .all(limit),
+  );
+  if (!rows) return [];
+  const out: AntigravityConversationSummaryRow[] = [];
+  const seen = new Set<string>();
+  for (const raw of rows) {
+    const conversationId = raw.conversation_id?.trim().toLowerCase() ?? '';
+    if (!ANTIGRAVITY_UUID_RE.test(conversationId) || seen.has(conversationId)) continue;
+    seen.add(conversationId);
+    const parentRaw = raw.parent_conversation_id?.trim().toLowerCase() ?? '';
+    out.push({
+      conversationId,
+      parentConversationId: ANTIGRAVITY_UUID_RE.test(parentRaw) ? parentRaw : '',
+      nestingDepth:
+        typeof raw.nesting_depth === 'number' && Number.isInteger(raw.nesting_depth)
+          ? Math.max(0, raw.nesting_depth)
+          : 0,
+      workspaceUris: typeof raw.workspace_uris === 'string' ? raw.workspace_uris : '',
+      status: typeof raw.status === 'string' ? raw.status : '',
+      source: typeof raw.source === 'string' ? raw.source : '',
+      lastModifiedTime: typeof raw.last_modified_time === 'string' ? raw.last_modified_time : '',
+      notFullyIdle: isTruthyFlag(raw.not_fully_idle),
+      killed: isTruthyFlag(raw.killed),
+    });
+  }
+  return out;
+}

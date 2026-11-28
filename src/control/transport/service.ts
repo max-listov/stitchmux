@@ -15,19 +15,33 @@ import type { ExternalStatusPublisher } from '../../external/residentPublisher.t
 import { routeFor } from '../../fleet/address.ts';
 import { peerChatLogAnswer, peerIdentitiesAnswer, peerListAnswer } from '../../fleet/peerRead.ts';
 import { peerReadContract } from '../../fleet/peerReadContract.ts';
-import type { MachineConfig } from '../../types.ts';
+import { findSession, loadSessions } from '../../session/registry.ts';
+import type { MachineConfig, ManagedPeer } from '../../types.ts';
+import { type ControlHostServiceOptions, createControlHostService } from '../grants/hostService.ts';
+import {
+  assertProfileAllowedForGrant,
+  assertSessionInPrincipalScope,
+  filterControlSnapshotForGrant,
+  requireActiveAppGrant,
+} from '../grants/policy.ts';
+import { GrantStreamRegistry } from '../grants/streams.ts';
+import { AccountPublisher } from '../host/accountPublisher.ts';
+import { effectiveMachineConfig } from '../host/profiles.ts';
 import { subscribeControlNative } from '../nativeFeed.ts';
 import type { ControlOperationDependencies } from '../operations/context.ts';
+import type { RemainingBudget } from '../operations/refusal.ts';
 import { createControlOperations } from '../operations.ts';
 import {
   type ForwardedInput,
   type ForwardedOperation,
   type ForwardedOutput,
+  forwardable,
   forwardOperation,
 } from '../peerOperation.ts';
 import type { ControlPublisher } from '../publisher.ts';
 import { controlContract } from '../schema/contract.ts';
 import { controlEventsContract } from '../schema/eventsContract.ts';
+import { refusals } from '../schema/refusals.ts';
 import { controlTarget } from '../target.ts';
 
 export function controlServices(
@@ -36,7 +50,12 @@ export function controlServices(
   external: ExternalStatusPublisher,
   upstream?: ApplicationAdmission,
   dependencies: ControlOperationDependencies = {},
+  grantStreams = new GrantStreamRegistry(m),
+  hostOptions: ControlHostServiceOptions = {},
 ) {
+  const accounts =
+    hostOptions.accounts ??
+    new AccountPublisher(m, () => effectiveMachineConfig(m, hostOptions.currentMachine));
   const { operations, mutations, waits, reads, catalog } = createControlOperations(
     m,
     publisher,
@@ -44,13 +63,41 @@ export function controlServices(
     upstream,
     dependencies,
   );
+  const parsePrincipal = (principal: unknown): ChatPrincipal =>
+    ChatPrincipalSchema.parse(principal);
+  /** Centralized resource-scope check for any managed target; zero existence oracle. */
+  const scopeTarget = (principal: unknown, target: ManagedPeer): ChatPrincipal => {
+    const caller = parsePrincipal(principal);
+    if (caller.kind === 'app-grant') controlTarget(m, target, caller);
+    return caller;
+  };
+  /** Centralized resource-scope check for address-based reads (`message.read`, `usage.read`). */
+  const scopeAddress = (principal: unknown, address: string): ChatPrincipal => {
+    const caller = parsePrincipal(principal);
+    if (caller.kind !== 'app-grant') return caller;
+    const route = routeFor(address, m);
+    if (route.kind !== 'local') {
+      throw refusals.errors.FORBIDDEN({
+        message: 'App grant cannot reach remote fleet machines',
+      });
+    }
+    const session = findSession(loadSessions(m), route.session);
+    if (!session) {
+      throw refusals.errors.IDENTITY_MISMATCH({
+        message: 'The exact managed session is unavailable',
+      });
+    }
+    assertSessionInPrincipalScope(m, caller, session);
+    return caller;
+  };
   const mutate = <T>(
     principal: unknown,
     target: Parameters<typeof authorizeApplicationMutation>[2],
     run: () => T,
     allowEnded = false,
   ): T => {
-    authorizeApplicationMutation(m, ChatPrincipalSchema.parse(principal), target, allowEnded);
+    const caller = scopeTarget(principal, target);
+    authorizeApplicationMutation(m, caller, target, allowEnded);
     return run();
   };
   /**
@@ -60,21 +107,35 @@ export function controlServices(
   const atTarget = <K extends ForwardedOperation>(
     key: K,
     address: string,
-    input: ForwardedInput<K>,
-    principal: unknown,
-    signal: AbortSignal | undefined,
+    call: {
+      input: ForwardedInput<K>;
+      principal?: unknown;
+      signal?: AbortSignal;
+      remainingTimeoutMs?: RemainingBudget;
+    },
     here: () => Promise<ForwardedOutput<K>>,
   ): Promise<ForwardedOutput<K>> => {
+    const caller = parsePrincipal(call.principal);
+    if (!forwardable(caller)) {
+      const colon = address.indexOf(':');
+      if (colon !== -1 && address.slice(0, colon) !== m.rcPrefix) {
+        throw refusals.errors.FORBIDDEN({
+          message: 'Caller principal cannot forward operations to remote machines',
+        });
+      }
+      return here();
+    }
     const route = routeFor(address, m);
     if (route.kind !== 'remote') return here();
     return forwardOperation(
       m,
       route,
       key,
-      input,
-      ChatPrincipalSchema.parse(principal) as ChatPrincipal,
-      signal,
+      call.input,
+      caller,
+      call.signal,
       dependencies.runPeer,
+      call.remainingTimeoutMs,
     );
   };
   const addressOf = (target: { machine: string; session: string }) =>
@@ -83,60 +144,109 @@ export function controlServices(
     'daemon.performance': operations.performance,
     'daemon.performance.configure': ({ input, signal }) =>
       operations.performanceConfigure(input, signal),
-    'terminal.prompt': ({ input }) => operations.terminalPrompt(input.target),
-    'terminal.respond': ({ input, signal }) => operations.terminalRespond(input, signal),
-    'usage.read': ({ input, signal }) => operations.usage(input, signal),
+    'terminal.prompt': ({ input, principal }) => {
+      scopeTarget(principal, input.target);
+      return operations.terminalPrompt(input.target);
+    },
+    'terminal.respond': ({ input, signal, principal }) => {
+      scopeTarget(principal, input.target);
+      return operations.terminalRespond(input, signal);
+    },
+    'usage.read': ({ input, signal, principal }) => {
+      scopeAddress(principal, input.address);
+      return operations.usage(input, signal);
+    },
     'usage.list': ({ input, signal }) => operations.usageList(input, signal),
     'identity.whois': ({ input, signal }) => operations.whois(input, signal),
     'identity.list': ({ input, signal }) => operations.identities(input, signal),
     'chat.log': ({ input, signal }) => operations.chatLog(input, signal),
     'fleet.list': ({ signal }) => operations.fleet(signal),
-    'message.read': ({ input, signal, principal }) =>
-      atTarget('message.read', input.address, input, principal, signal, () =>
-        operations.exactMessage(input, signal),
-      ),
+    'message.read': (call) =>
+      atTarget('message.read', call.input.address, call, () => {
+        scopeAddress(call.principal, call.input.address);
+        return operations.exactMessage(call.input, call.signal, call.remainingTimeoutMs);
+      }),
     'letter.list': ({ input, principal }) =>
-      operations.sentLetters(input, ChatPrincipalSchema.parse(principal)),
+      operations.sentLetters(input, parsePrincipal(principal)),
     'letter.send': ({ input, principal }) =>
-      operations.sendLetter(input, ChatPrincipalSchema.parse(principal)),
+      operations.sendLetter(input, parsePrincipal(principal)),
     'external.history': ({ input, signal }) => operations.externalHistory(input, signal),
     'external.message': ({ input, signal }) => operations.externalMessage(input, signal),
     'external.capabilities': ({ input, signal }) => operations.externalCapabilities(input, signal),
     'message.cancel': ({ input, principal }) =>
-      operations.messageCancel(input, ChatPrincipalSchema.parse(principal)),
-    'message.operation': ({ input, principal }) =>
-      operations.messageOperation(input, ChatPrincipalSchema.parse(principal)),
-    'transcript.read': ({ input, signal }) => operations.transcript(input, signal),
-    'history.read': ({ input, signal }) => operations.history(input, signal),
+      operations.messageCancel(input, parsePrincipal(principal)),
+    'message.operation': ({ input, principal }) => {
+      const caller = scopeTarget(principal, input.target);
+      return operations.messageOperation(input, caller);
+    },
+    'transcript.read': ({ input, signal, principal }) => {
+      scopeTarget(principal, input.target);
+      return operations.transcript(input, signal);
+    },
+    'history.read': ({ input, signal, principal }) => {
+      scopeTarget(principal, input.target);
+      return operations.history(input, signal);
+    },
     'context.compact': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.compact(input, signal)),
-    'context.operation': ({ input }) => operations.contextOperation(input),
+    'context.operation': ({ input, principal }) => {
+      scopeTarget(principal, input.target);
+      return operations.contextOperation(input);
+    },
     'session.fork': ({ input, signal, principal }) =>
-      mutate(principal, input.target, () => operations.fork(input, signal)),
-    'turn.steer': ({ input, signal, principal }) =>
-      operations.steer(input, ChatPrincipalSchema.parse(principal), signal),
-    'turn.steering-operation': ({ input, signal, principal }) =>
-      operations.steeringOperation(input, ChatPrincipalSchema.parse(principal), signal),
-    'selection.read': ({ input, signal }) => operations.selection(input, signal),
+      mutate(principal, input.target, () =>
+        operations.fork(input, signal, parsePrincipal(principal)),
+      ),
+    'turn.steer': ({ input, signal, principal }) => {
+      const caller = scopeTarget(principal, input.target);
+      return operations.steer(input, caller, signal);
+    },
+    'turn.steering-operation': ({ input, signal, principal }) => {
+      const caller = scopeTarget(principal, input.target);
+      return operations.steeringOperation(input, caller, signal);
+    },
+    'selection.read': ({ input, signal, principal }) => {
+      scopeTarget(principal, input.target);
+      return operations.selection(input, signal);
+    },
     'selection.update': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.select(input, signal)),
-    'attachment.begin': ({ input, signal, principal }) =>
-      operations.attachmentBegin(input, ChatPrincipalSchema.parse(principal), signal),
-    'attachment.chunk': ({ input, signal, principal }) =>
-      operations.attachmentChunk(input, ChatPrincipalSchema.parse(principal), signal),
-    'attachment.finalize': ({ input, signal, principal }) =>
-      operations.attachmentFinalize(input, ChatPrincipalSchema.parse(principal), signal),
-    'attachment.cancel': ({ input, signal, principal }) =>
-      operations.attachmentCancel(input, ChatPrincipalSchema.parse(principal), signal),
-    'attachment.read': ({ input, signal, principal }) =>
-      operations.attachmentRead(input, ChatPrincipalSchema.parse(principal), signal),
+    'attachment.begin': ({ input, signal, principal }) => {
+      const caller = scopeTarget(principal, input.target);
+      return operations.attachmentBegin(input, caller, signal);
+    },
+    'attachment.chunk': ({ input, signal, principal }) => {
+      const caller = scopeTarget(principal, input.target);
+      return operations.attachmentChunk(input, caller, signal);
+    },
+    'attachment.finalize': ({ input, signal, principal }) => {
+      const caller = scopeTarget(principal, input.target);
+      return operations.attachmentFinalize(input, caller, signal);
+    },
+    'attachment.cancel': ({ input, signal, principal }) => {
+      const caller = scopeTarget(principal, input.target);
+      return operations.attachmentCancel(input, caller, signal);
+    },
+    'attachment.read': ({ input, signal, principal }) => {
+      const caller = scopeTarget(principal, input.target);
+      return operations.attachmentRead(input, caller, signal);
+    },
     'runtime.list': operations.runtimes,
     'directory.list': ({ input, signal }) => operations.directories(input, signal),
-    'session.list': operations.list,
+    'session.list': ({ principal }) => {
+      const caller = parsePrincipal(principal);
+      const snapshot = operations.list();
+      if (caller.kind !== 'app-grant') return snapshot;
+      const grant = requireActiveAppGrant(m, caller);
+      return grant === null ? snapshot : filterControlSnapshotForGrant(m, grant, snapshot);
+    },
     'external.list': operations.external,
-    'session.get': ({ input }) => operations.get(input),
+    'session.get': ({ input, principal }) => {
+      scopeTarget(principal, input.target);
+      return operations.get(input);
+    },
     'session.create': ({ input, signal, principal }) => {
-      const caller = ChatPrincipalSchema.parse(principal);
+      const caller = parsePrincipal(principal);
       if (
         caller.kind === 'managed' &&
         (input.delegation === undefined ||
@@ -148,18 +258,20 @@ export function controlServices(
     },
     'session.archive': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.archive(input, signal), true),
-    'message.send': ({ input, signal, principal }) =>
-      operations.message(input, ChatPrincipalSchema.parse(principal), signal),
+    'message.send': ({ input, signal, principal }) => {
+      const caller = scopeTarget(principal, input.target);
+      return operations.message(input, caller, signal);
+    },
     'delegation.application.capabilities': ({ principal }) =>
-      applicationAuthorityCapabilities(m, ChatPrincipalSchema.parse(principal)),
+      applicationAuthorityCapabilities(m, parsePrincipal(principal)),
     'delegation.application.open': ({ input, principal }) =>
-      openApplicationAuthority(m, ChatPrincipalSchema.parse(principal), input),
+      openApplicationAuthority(m, parsePrincipal(principal), input),
     'delegation.application.renew': ({ input, principal }) =>
-      updateApplicationAuthority(m, ChatPrincipalSchema.parse(principal), input, false),
+      updateApplicationAuthority(m, parsePrincipal(principal), input, false),
     'delegation.application.close': ({ input, principal }) =>
-      updateApplicationAuthority(m, ChatPrincipalSchema.parse(principal), input, true),
+      updateApplicationAuthority(m, parsePrincipal(principal), input, true),
     'delegation.cancel': ({ input, signal, principal }) => {
-      const caller = ChatPrincipalSchema.parse(principal);
+      const caller = scopeTarget(principal, input.target);
       if (
         caller.kind === 'managed' &&
         (input.parent.target.kind !== 'managed' ||
@@ -168,7 +280,7 @@ export function controlServices(
       )
         delegationRefused('Caller is not the delegated parent');
       authorizeApplicationMutation(m, caller, input.target, true);
-      const rootAuthority = controlTarget(m, input.target).delegation?.applicationAuthority;
+      const rootAuthority = controlTarget(m, input.target, caller).delegation?.applicationAuthority;
       if (rootAuthority !== undefined && caller.kind !== 'managed')
         requireApplicationAuthority(m, caller, rootAuthority, true);
       if (input.parent.target.kind === 'application')
@@ -180,75 +292,176 @@ export function controlServices(
         );
       return operations.cancelDelegation(input, signal);
     },
-    'session.idle': ({ input, signal, principal }) =>
-      atTarget('session.idle', addressOf(input.target), input, principal, signal, () =>
-        operations.idle(input, signal),
+    'session.idle': (call) =>
+      atTarget('session.idle', addressOf(call.input.target), call, () => {
+        scopeTarget(call.principal, call.input.target);
+        return operations.idle(call.input, call.signal);
+      }),
+    'session.sleep': (call) =>
+      atTarget('session.sleep', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.sleep(call.input, call.signal, call.remainingTimeoutMs),
+        ),
       ),
-    'session.sleep': ({ input, signal, principal }) =>
-      atTarget('session.sleep', addressOf(input.target), input, principal, signal, () =>
-        mutate(principal, input.target, () => operations.sleep(input, signal)),
+    'session.sleep-idle': ({ input, signal, remainingTimeoutMs }) =>
+      operations.sleepIdle(input, signal, remainingTimeoutMs),
+    'session.wake': (call) =>
+      atTarget('session.wake', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.wake(call.input, call.signal, call.remainingTimeoutMs),
+        ),
       ),
-    'session.sleep-idle': ({ input, signal }) => operations.sleepIdle(input, signal),
-    'session.wake': ({ input, signal, principal }) =>
-      atTarget('session.wake', addressOf(input.target), input, principal, signal, () =>
-        mutate(principal, input.target, () => operations.wake(input, signal)),
+    'session.pin': (call) =>
+      atTarget('session.pin', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.pin(call.input, call.signal, call.remainingTimeoutMs),
+        ),
       ),
-    'session.pin': ({ input, signal, principal }) =>
-      atTarget('session.pin', addressOf(input.target), input, principal, signal, () =>
-        mutate(principal, input.target, () => operations.pin(input, signal)),
+    'session.start': (call) =>
+      atTarget('session.start', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.start(call.input, call.signal, call.remainingTimeoutMs),
+        ),
       ),
-    'session.start': ({ input, signal, principal }) =>
-      atTarget('session.start', addressOf(input.target), input, principal, signal, () =>
-        mutate(principal, input.target, () => operations.start(input, signal)),
+    'session.stop': (call) =>
+      atTarget('session.stop', addressOf(call.input.target), call, () =>
+        mutate(
+          call.principal,
+          call.input.target,
+          () => operations.stop(call.input, call.signal, call.remainingTimeoutMs),
+          true,
+        ),
       ),
-    'session.stop': ({ input, signal, principal }) =>
-      atTarget('session.stop', addressOf(input.target), input, principal, signal, () =>
-        mutate(principal, input.target, () => operations.stop(input, signal), true),
+    'session.restart': (call) =>
+      atTarget('session.restart', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.restart(call.input, call.signal, call.remainingTimeoutMs),
+        ),
       ),
-    'session.restart': ({ input, signal, principal }) =>
-      atTarget('session.restart', addressOf(input.target), input, principal, signal, () =>
-        mutate(principal, input.target, () => operations.restart(input, signal)),
+    'session.remove': (call) =>
+      atTarget('session.remove', addressOf(call.input.target), call, () =>
+        mutate(
+          call.principal,
+          call.input.target,
+          () => operations.remove(call.input, call.signal, call.remainingTimeoutMs),
+          true,
+        ),
       ),
-    'session.remove': ({ input, signal, principal }) =>
-      atTarget('session.remove', addressOf(input.target), input, principal, signal, () =>
-        mutate(principal, input.target, () => operations.remove(input, signal), true),
-      ),
-    'session.keys': ({ input, signal, principal }) =>
-      atTarget('session.keys', addressOf(input.target), input, principal, signal, () =>
-        mutate(principal, input.target, () =>
-          operations.keys(input, ChatPrincipalSchema.parse(principal), signal),
+    'session.keys': (call) =>
+      atTarget('session.keys', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.keys(
+            call.input,
+            parsePrincipal(call.principal),
+            call.signal,
+            call.remainingTimeoutMs,
+          ),
         ),
       ),
     'turn.interrupt': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.interrupt(input, signal)),
-    'native.read': ({ input }) => operations.native(input),
-    'command.list': ({ input }) => operations.commands(input),
-    'mcp.list': ({ input }) => operations.mcpServers(input),
+    'native.read': ({ input, principal }) => {
+      scopeTarget(principal, input.target);
+      return operations.native(input);
+    },
+    'command.list': ({ input, principal }) => {
+      scopeTarget(principal, input.target);
+      return operations.commands(input);
+    },
+    'mcp.list': ({ input, principal }) => {
+      scopeTarget(principal, input.target);
+      return operations.mcpServers(input);
+    },
     'mcp.control': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.mcpControl(input, signal)),
     'session.rewind': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.rewind(input, signal)),
     'command.run': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.command(input, signal)),
-    'permission.read': ({ input }) => operations.permissionRead(input),
+    'permission.read': ({ input, principal }) => {
+      scopeTarget(principal, input.target);
+      return operations.permissionRead(input);
+    },
     'permission.update': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.permissionUpdate(input, signal)),
     'permission.mode': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.permissionMode(input, signal)),
-    'model.list': ({ input, signal }) => operations.models(input, signal),
+    'model.list': ({ input, signal, principal }) => {
+      if (input.target !== undefined) {
+        scopeTarget(principal, input.target);
+      } else {
+        const caller = parsePrincipal(principal);
+        if (caller.kind === 'app-grant') {
+          const grant = requireActiveAppGrant(m, caller);
+          if (grant === null) {
+            throw refusals.errors.UNAUTHORIZED({ message: 'App grant is revoked or expired' });
+          }
+          assertProfileAllowedForGrant(grant, input.runtime ?? 'codex', input.profile);
+        }
+      }
+      return operations.models(input, signal);
+    },
     'native.respond': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.respond(input, signal)),
-    'session.wait': ({ input, signal }) => operations.wait(input, signal),
+    'session.wait': ({ input, signal, principal }) => {
+      scopeTarget(principal, input.target);
+      return operations.wait(input, signal);
+    },
   });
   const events = implement(controlEventsContract, {
-    watch: ({ signal }) => publisher.subscribe(signal),
+    watch: ({ signal, principal }) => {
+      const caller = parsePrincipal(principal);
+      if (caller.kind !== 'app-grant') return publisher.subscribe(signal);
+      const tracked = grantStreams.track(caller.grantId, signal);
+      const stream = publisher.subscribeForGrant(m, caller.grantId, tracked.signal);
+      return (async function* () {
+        try {
+          for await (const snapshot of stream) yield snapshot;
+        } finally {
+          tracked.release();
+        }
+      })();
+    },
+    watchAccounts: ({ signal, principal }) => {
+      const caller = parsePrincipal(principal);
+      if (caller.kind === 'service' && caller.transport === 'local') {
+        return accounts.subscribe(signal);
+      }
+      if (caller.kind !== 'app-grant') {
+        throw refusals.errors.FORBIDDEN({
+          message: 'Account subscriptions require local owner IPC or an App Grant',
+        });
+      }
+      const tracked = grantStreams.track(caller.grantId, signal);
+      const stream = accounts.subscribeForGrant(m, caller.grantId, tracked.signal);
+      return (async function* () {
+        try {
+          for await (const snapshot of stream) yield snapshot;
+        } finally {
+          tracked.release();
+        }
+      })();
+    },
     watchExternal: ({ signal }) => external.subscribe(signal),
-    watchNative: ({ input, signal }) =>
-      subscribeControlNative(m, input.target, input.cursor, signal),
+    watchNative: ({ input, signal, principal }) => {
+      const caller = scopeTarget(principal, input.target);
+      if (caller.kind !== 'app-grant')
+        return subscribeControlNative(m, input.target, input.cursor, signal);
+      const tracked = grantStreams.track(caller.grantId, signal);
+      const stream = subscribeControlNative(m, input.target, input.cursor, tracked.signal);
+      return (async function* () {
+        try {
+          for await (const frame of stream) yield frame;
+        } finally {
+          tracked.release();
+        }
+      })();
+    },
     watchIdentities: ({ input, signal }) => operations.followIdentities(input, signal),
     watchChatLog: ({ input, signal }) => operations.followChatLog(input, signal),
     search: (call) => operations.search(call, call.principal),
   });
+  const host = createControlHostService(m, grantStreams, { ...hostOptions, accounts });
   // A fleet reader on another machine, relayed by `stitchmux _peer-read`: answered here, where the
   // caches that make building the rows cheap are warm.
   const measure = dependencies.measure ?? (<T>(_name: string, run: () => T) => run());
@@ -262,5 +475,14 @@ export function controlServices(
     'chat-log': ({ input }) =>
       measure('control/peer-chat-log', () => peerChatLogAnswer(m, input.limit, input.known)),
   });
-  return { services: [service, events, peerRead], service, mutations, waits, reads, catalog };
+  return {
+    services: [service, events, host, peerRead],
+    service,
+    host,
+    accounts,
+    mutations,
+    waits,
+    reads,
+    catalog,
+  };
 }

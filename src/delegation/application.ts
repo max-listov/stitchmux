@@ -77,7 +77,8 @@ export function applicationAuthorityCapabilities(m: MachineConfig, principal: Ch
 function issuer(m: MachineConfig, principal: ChatPrincipal, row: Authority) {
   const current = binding(m, principal, row.binding);
   if (
-    principal.kind !== 'service' ||
+    (principal.kind !== 'service' && principal.kind !== 'app-grant') ||
+    (principal.kind === 'app-grant' && row.binding.applicationId !== principal.appId) ||
     principal.machine !== row.caller ||
     current.digest !== row.bindingDigest ||
     stableJson(current.grant.policy) !== stableJson(row.policy)
@@ -111,7 +112,8 @@ export async function openApplicationAuthority(
 ) {
   const input = ApplicationAuthorityOpenSchema.parse(raw);
   const { grant, digest } = binding(m, principal, input.binding);
-  if (principal.kind !== 'service') delegationRefused('Application issuer must be a service');
+  if (principal.kind !== 'service' && principal.kind !== 'app-grant')
+    delegationRefused('Application issuer must be a service');
   privateRuntimeDirectory(root(m));
   return withLock(
     join(root(m), `${file(input.operationId)}.lock`),

@@ -4,7 +4,7 @@ description: A bounded local snapshot from the daemon observation loop, with no 
 type: architecture
 status: active
 created: 2026-08-27
-updated: 2026-11-28 07:32 +08:00
+updated: 2026-11-29 01:39 +08:00
 ---
 
 # Monitoring status
@@ -28,16 +28,15 @@ For pushed snapshots and exact-session commands, use the separate [local control
 It consumes this same observation pass and preserves native approval/input distinctions. File-reader
 protocol, bounds and discovery below are unchanged.
 
-Import `readMonitoringStatus` from **stitchmux/monitoring-reader** in a Bun application. Pin the
-package to a release tag and bundle this library into the consumer; no CLI or installation
-checkout is imported. GitHub releases also publish a self-contained `monitoring-reader.js`
+Import `readMonitoringStatus` from **`@stitchmux/client/monitoring`** in a Bun or Node application.
+GitHub releases also publish a self-contained `monitoring-reader.js`
 ESM library and `monitoring-reader.sha256`. Download both from the same immutable versioned
 release, verify the SHA-256, and import the local JS file. `MONITORING_READER_VERSION` identifies
 the library; `snapshot.version` independently identifies the running producer. The library is
 a consumer dependency, not another service and not something the daemon updater executes.
 
 ```ts
-import { readMonitoringStatus } from "stitchmux/monitoring-reader";
+import { readMonitoringStatus } from '@stitchmux/client/monitoring';
 
 const result = await readMonitoringStatus({ timeoutMs: 250, signal: stop.signal });
 if (result.status === "live" && result.snapshot) {
@@ -155,7 +154,8 @@ Each row carries:
 | pinned | Optional boolean: true when marked pinned against automatic and unforced sleep |
 | memoryBytes | Optional measured process-tree memory in bytes (`0` when stopped or sleeping; `null` when unavailable for a live session — never `0`). Sampled every 20 s without subprocesses (`bun:ffi` `libproc` `ri_phys_footprint` on macOS, `/proc/<pid>/smaps_rollup` `Pss + SwapPss` on Linux) using observed tmux pane PIDs and native runtime PIDs. Deliberately omitted from `InventoryRow` so memory fluctuations do not flood `events.jsonl` |
 | registrationGeneration | Optional UUID identifying the active session registration required by exact lifecycle controls (`session.idle`/`sleep`/`wake`) |
-| model | Raw provider transcript model ID, or null |
+| model | Raw provider model ID from native selection or transcript, falling back to fresh status-line metrics (`modelId`, or `model` for older metrics files) for running interactive Claude sessions before their first assistant turn, or null |
+| modelReason | Typed reason why `model` is null (`stopped`, `blocked`, `metrics-unavailable`, or `no-assistant-turn`), or null whenever `model` is known. Optional in `MonitoringRowReadSchema` for older daemons; unknown future values read as `unknown` |
 | contextPercent | Hook metrics, then pane context; unknown is null, never invented zero |
 | statusLineRendersPerMinute | How often the agent asks this session's status line to render, over a rolling five-minute window; null until a window exists. Counted where the tee already writes, because the process is too short-lived for a sampler to count |
 | uptimeSeconds | Age of the observed tmux session at observation, or null |
@@ -199,7 +199,7 @@ a managed lifecycle promise and is never relabelled as one in this snapshot.
   same freshness rule; a stopped session's `boundary` is `null`.
 - The snapshot has two schemas (ADR `docs/decisions/2026-11-27-monitoring-snapshot-read-tolerance.md`):
   the producer's requires every field the daemon writes; the reader's (`MonitoringSnapshotReadSchema`,
-  used by `readMonitoringStatus`) reads an unknown `state` or `agent` as `unknown`, drops unknown
+  used by `readMonitoringStatus`) reads an unknown `state`, `agent`, or `modelReason` as `unknown`, drops unknown
   fields and accepts rows without the fields added after protocol 1, while identities, timestamps
   and byte/item limits stay strict. Caller read options remain strictly validated.
 - The producer has zero in-flight reader requests: readers open an atomic file independently.

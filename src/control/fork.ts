@@ -13,7 +13,7 @@ import { readRuntimeInput } from '../runtime/input.ts';
 import { readSelection } from '../runtime/selection.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { createNativeBootstrap } from '../session/create.ts';
-import type { MachineConfig } from '../types.ts';
+import type { ChatPrincipal, MachineConfig } from '../types.ts';
 import { loadCreateReceipts } from './createReceipts.ts';
 import { createControlSession } from './lifecycle.ts';
 import { refusals } from './schema/refusals.ts';
@@ -24,10 +24,11 @@ export async function forkControlSession(
   m: MachineConfig,
   raw: NativeForkRequest,
   signal: AbortSignal,
+  principal?: ChatPrincipal,
 ) {
   const input = NativeForkRequestSchema.parse(raw),
     sourceTarget = input.target;
-  const source = controlTarget(m, sourceTarget);
+  const source = controlTarget(m, sourceTarget, principal);
   if (source.delegation !== undefined)
     throw refusals.errors.DELEGATION_REFUSED({
       message: 'Delegated children must use narrowed create',
@@ -105,6 +106,13 @@ export async function forkControlSession(
       ...(sourceLaunch.launchRecipe === undefined
         ? {}
         : { launchRecipe: sourceLaunch.launchRecipe }),
+      ...(sourceLaunch.sandbox === undefined ? {} : { sandbox: sourceLaunch.sandbox }),
+      ...(sourceLaunch.sandboxUnixSockets === undefined
+        ? {}
+        : { sandboxUnixSockets: sourceLaunch.sandboxUnixSockets }),
+      ...(sourceLaunch.resourceLimits === undefined
+        ? {}
+        : { resourceLimits: sourceLaunch.resourceLimits }),
       ...(sourceLaunch.applicationPolicy === undefined
         ? {}
         : { applicationPolicy: sourceLaunch.applicationPolicy }),
@@ -136,12 +144,18 @@ export async function forkControlSession(
           : {}),
         flags: [],
         modelSelection: accepted?.modelSelection ?? sourceIdentity.selection.model,
+        ...(principal?.kind === 'app-grant'
+          ? { appNamespace: principal.appNamespace }
+          : current.appNamespace === undefined
+            ? {}
+            : { appNamespace: current.appNamespace }),
       },
       signal,
       (machine, destination) =>
         createNativeBootstrap(machine, destination, { kind: 'fork', sourceThreadId: current.uuid }),
       validateModelSelection,
       { source: sourceIdentity, launch },
+      principal,
     );
   });
 }

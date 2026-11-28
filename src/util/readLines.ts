@@ -61,7 +61,11 @@ export function readTailLines(
       readSync(fd, buf, 0, buf.length, from);
       slices.unshift(buf);
       start = from;
-      for (const byte of buf) if (byte === 10) newlines++;
+      let pos = buf.indexOf(10, 0);
+      while (pos !== -1) {
+        newlines++;
+        pos = buf.indexOf(10, pos + 1);
+      }
     }
     const lines = Buffer.concat(slices).toString('utf8').split('\n');
     // A window that starts mid-file opens on a partial record — drop it. This is also why a

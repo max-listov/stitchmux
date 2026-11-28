@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 export const USAGE_MAX_BYTES = 256 * 1024;
 export const USAGE_SLICE_BYTES = 4 * 1024 * 1024;
+/** Smaller per-tick slice for the daemon's 100ms background usage indexer so indexing cannot starve monitoring publication. */
+export const BACKGROUND_USAGE_SLICE_BYTES = 512 * 1024;
 export const UsageMetricsSchema = z
   .object({
     inputTokens: z.int().nonnegative().nullable(),

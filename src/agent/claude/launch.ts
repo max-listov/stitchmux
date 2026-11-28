@@ -19,6 +19,9 @@ import { verifySessionProfile } from './namedProfiles.ts';
 import { CLAUDE_PROFILE_AUTH_ENV, claudeProfile } from './profileRoot.ts';
 
 export function preflight(m: MachineConfig): void {
+  if (!m.claudeBin) {
+    throw new Error('claude binary not configured — set claudeBin in machine.json');
+  }
   accessSync(m.claudeBin, constants.X_OK);
 }
 
@@ -35,6 +38,9 @@ export function buildArgv(
 ): string[] {
   const resume = historyPresent ? ['--resume', s.uuid] : ['--session-id', s.uuid];
   const flags = UID === 0 && !m.allowEscalatedUnderRoot ? stripDangerous(s.flags) : s.flags; // same rule, other route
+  if (!m.claudeBin) {
+    throw new Error('claude binary not configured — set claudeBin in machine.json');
+  }
   return [
     m.claudeBin,
     ...resume,
@@ -165,7 +171,12 @@ export function launchEnv(m: MachineConfig, session: Session): Record<string, st
   verifySessionProfile(m, session);
   // The environment is BUILT, not inherited: the recipe drops what the working directory's env files
   // leak in and applies the file this session actually declared. See agent/launch/sessionEnv.ts.
-  const env = providerLaunchEnv(session, [dirname(m.claudeBin), dirname(m.tmuxBin)]);
+  const env = providerLaunchEnv(
+    session,
+    [m.claudeBin ? dirname(m.claudeBin) : '', m.tmuxBin ? dirname(m.tmuxBin) : ''].filter(
+      (p) => p !== '',
+    ),
+  );
   delete env.CLAUDECODE;
   delete env.CLAUDE_CODE_ENTRYPOINT;
   const profile = claudeProfile(session, m);

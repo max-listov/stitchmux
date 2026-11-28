@@ -18,7 +18,9 @@ export function principalOrigin(principal: ChatPrincipal): MessageOrigin {
         ? principal.transport === 'local'
           ? 'local-control'
           : 'service'
-        : principal.kind,
+        : principal.kind === 'app-grant'
+          ? 'local-control'
+          : principal.kind,
     actor: runtime ? 'agent' : 'unknown',
     assurance: runtime ? 'runtime-identity' : 'unknown',
     application: null,
@@ -37,7 +39,10 @@ export function admitMessageOrigin(
     return origin;
   }
   const binding = machine.messageApplications[attribution.applicationId];
-  if (principal.kind !== 'service') refuseOrigin('unsupported-ingress');
+  if (principal.kind !== 'service' && principal.kind !== 'app-grant')
+    refuseOrigin('unsupported-ingress');
+  if (principal.kind === 'app-grant' && attribution.applicationId !== principal.appId)
+    refuseOrigin('app-grant-mismatch');
   if (!binding) refuseOrigin('unknown-application');
   if (!binding.callers.includes(principal.machine)) refuseOrigin('caller-not-bound');
   if (!binding.channels.includes(attribution.channelId)) refuseOrigin('channel-not-bound');

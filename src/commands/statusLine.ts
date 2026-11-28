@@ -30,6 +30,11 @@ const asNumber = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
 const asString = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined;
+const asNonEmptyString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
+};
 
 const asWindow = (value: unknown): RateLimitWindow | null => {
   const window = asObject(value);
@@ -60,11 +65,13 @@ export function extractMetrics(raw: string, now: number): MetricsStatus | null {
   const cw = asObject(j.context_window);
   const model = asObject(j.model);
   const cost = asObject(j.cost);
+  const modelId = asNonEmptyString(model?.id) ?? null;
   return {
     ts: now,
     pct: asNumber(cw?.used_percentage),
     contextSizeTokens: asNumber(cw?.context_window_size),
-    model: asString(model?.display_name) ?? asString(model?.id) ?? null,
+    model: asNonEmptyString(model?.display_name) ?? modelId,
+    modelId,
     costUsd: asNumber(cost?.total_cost_usd),
     renders: 1,
     rendersSince: now,
@@ -138,7 +145,7 @@ const fmtTok = (n: number): string =>
  *  a useful model + context readout for free. */
 export function minimalStatusline(m: MetricsStatus): string {
   const parts: string[] = [];
-  if (m.model !== null) parts.push(`${vendorGlyph(m.model)} ${m.model}`.trim());
+  if (m.model !== null) parts.push(`${vendorGlyph(m.modelId ?? m.model)} ${m.model}`.trim());
   if (m.pct !== null && m.contextSizeTokens !== null) {
     const used = Math.round((m.contextSizeTokens * m.pct) / 100);
     parts.push(`${fmtTok(used)}/${fmtTok(m.contextSizeTokens)} ${m.pct}%`);

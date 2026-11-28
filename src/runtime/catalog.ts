@@ -2,6 +2,7 @@ import type { MachineConfig, Session } from '../types.ts';
 import { runtimeAvailability } from './availability.ts';
 import { RuntimeCatalogSchema, runtimeCapabilities } from './capabilities.ts';
 import { runtimeModes } from './modes.ts';
+import { probeHostProcessSandbox } from './processSandbox.ts';
 
 /** Configuration availability is not native readiness. Version evidence arrives from the admitted driver. */
 export async function readRuntimeCatalog(m: MachineConfig) {
@@ -13,13 +14,18 @@ export async function readRuntimeCatalog(m: MachineConfig) {
   const entries = (Object.keys(runtimeModes) as Session['agent'][]).flatMap((runtime) =>
     runtimeModes[runtime].creatable.map((mode) => ({ runtime, mode })),
   );
-  const rows = await Promise.all(
-    entries.map(async ({ runtime, mode }) => ({
-      runtime,
-      mode,
-      ...(await runtimeAvailability(m, runtime, mode)),
-      capabilities: runtimeCapabilities({ agent: runtime, runtime: mode }),
-    })),
-  );
+  const [sandboxProbe, availabilities] = await Promise.all([
+    probeHostProcessSandbox(m),
+    Promise.all(entries.map(({ runtime, mode }) => runtimeAvailability(m, runtime, mode))),
+  ]);
+  const rows = entries.map(({ runtime, mode }, index) => ({
+    runtime,
+    mode,
+    ...(availabilities[index] as Awaited<ReturnType<typeof runtimeAvailability>>),
+    capabilities: runtimeCapabilities(
+      { agent: runtime, runtime: mode },
+      { processSandboxAvailable: sandboxProbe.available },
+    ),
+  }));
   return RuntimeCatalogSchema.parse({ runtimes: rows });
 }

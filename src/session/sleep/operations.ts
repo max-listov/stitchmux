@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
 import { forkedUuid, providerFor } from '../../agent/index.ts';
 import { managedPeer } from '../../chat/identity.ts';
+import { innerBudgetMs, type RemainingBudget } from '../../control/operations/refusal.ts';
 import { type RefusalCode, refusals } from '../../control/schema/refusals.ts';
 import { controlTarget } from '../../control/target.ts';
 import type { ProcessSnapshot } from '../../external/processes.ts';
@@ -174,7 +175,10 @@ export async function sleepSession(
   m: MachineConfig,
   input: z.infer<typeof SleepRequestSchema>,
   signal: AbortSignal,
-  options: { readonly typingWindowSec?: number } = {},
+  options: {
+    readonly typingWindowSec?: number;
+    readonly remainingTimeoutMs?: RemainingBudget;
+  } = {},
 ) {
   const s = assertSleepTarget(m, input);
   await reconcileSleepRecord(m, s, { signal });
@@ -285,13 +289,14 @@ export async function sleepSession(
   );
   if ('unsupported' in admitted) return admitted.unsupported;
   const { row, session: activeSession, duplicate } = admitted;
+  const releaseBudgetMs = innerBudgetMs(10_000, options.remainingTimeoutMs);
   if (hasNativeRuntime(activeSession)) {
-    const released = await awaitRelease(row, signal, 10_000);
+    const released = await awaitRelease(row, signal, releaseBudgetMs);
     if (!released) {
       refuse('SLEEP_PENDING', 'Owned executor has not confirmed release; retry the same operation');
     }
   } else {
-    await releaseTuiProcesses(m, activeSession, row, signal);
+    await releaseTuiProcesses(m, activeSession, row, signal, releaseBudgetMs);
   }
   await withNativeAdmission(
     m,

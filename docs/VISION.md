@@ -1,94 +1,57 @@
 ---
-title: stitchmux — видение
-description: Persistent self-healing флот агентских сессий на всех машинах — от tmux-супервайзера к live-клиенту «агентский отдел в кармане»
+title: stitchmux — Vision
+description: Persistent, self-healing agent session operating plane — from a single machine or embedded app runtime to a multi-machine fleet.
 type: vision
 status: active
 created: 2026-06-11
-updated: 2026-08-30
+updated: 2026-11-28 10:59 +08:00
 ---
 
-# stitchmux — куда идём
+# stitchmux
 
-## Что это
-Супервайзер **постоянных агентских сессий** и единый identity-pinned chat для поддерживаемых
-interactive и structured runtimes (Claude Code, Codex CLI/App Server и OpenCode server).
-Один демон на машину держит флот живых сессий в tmux: хилит упавшие, поднимает на ребуте,
-резюмит ту же беседу по фиксированному managed ID и native continuation. Provider runtime может
-быть интерактивным CLI или headless server: inference, tools и история остаются у него.
-Remote Control/statusline и permission-mode — Claude-specific capabilities; Codex сохраняет
-свой TUI/App Server, а OpenCode работает через authenticated API и SSE.
+**The persistent, self-healing operating plane for coding agents — from one machine or an embedded application runtime to a multi-machine fleet.**
 
-## Принципы
-- **Супервизор, не agent loop** — native CLI/SDK/API выбирается по runtime. Подписка, API account,
-  inference, tools и prompts принадлежат runtime/host configuration, не новому общему циклу Stitchmux.
-  Capability discovery честно различает поддерживаемые операции, не обещая равенства всех адаптеров.
-- **Один provider runtime = один writer** — managed Codex поддерживает обычный TUI и opt-in
-  native App Server под существующим supervisor; у Claude аналогично есть opt-in native режим на
-  опубликованном agent SDK рядом с интерактивным по умолчанию. Claude — первый случай, где инвариант
-  может нарушиться по-настоящему: SDK пишет в тот же conversation store, что и интерактивный CLI,
-  поэтому managed id и id беседы пиннятся в одно значение и оба исключаются из discovery/adoption. В App Server режиме терминальный CLI — клиент
-  того же writer, статусы и управление идут по native protocol. Изоляция env сохраняется на
-  уровне каждой сессии. Решение: [owned native runtime](decisions/2026-08-28-owned-native-codex-runtime.md). Для thread,
-  уже принадлежащего Codex App, stitchmux подключается клиентом к существующему shared App Server и
-  отправляет provider-native `turn/start`; второй runtime и второй writer не создаются.
-- **Runtime отдельно от model provider** — Claude, Codex и OpenCode имеют разные протоколы;
-  выбор модели не создаёт новый вид сессии. Optional Custom использует только опубликованный
-  Stitchkit harness; до квалификации managed adapter он явно unavailable, без скопированного цикла.
-- **Native история — источник правды беседы**: JSONL у interactive CLI, structured API/events
-  у headless server. Пейн-скрейп остаётся только в существующих interactive adapters.
-- **Production-система**: рулит реальными сессиями на флоте машин. Деплой — только по
-  явному «го» (см. CLAUDE.md), сессии переживают апдейты и ребуты.
+A single daemon per host keeps long-running sessions alive across Claude Code, Codex, Antigravity and OpenCode: it heals crashed processes, recovers after reboots, sleeps idle sessions to reclaim memory without losing context, and exposes one typed control plane over native runtimes. Stitchmux supervises agent lifetimes and coordination; each provider keeps its own inference, tools, credentials and conversation store.
 
-## Траектория
-Для периодического мониторинга демон публикует ограниченный status snapshot: чтение готового
-наблюдения не запускает новый обход transcript и panes. Resident consumer использует native
-reader без CLI-процесса на каждый poll, с ограниченными чтением, deadline и concurrency. Контракт — в
-[monitoring-status](architecture/monitoring-status.md).
+## The Stitch ecosystem
 
-Resident control объединяет typed HTTP/CLI/tool API и bounded live snapshots на локальном Unix
-socket. Stitchkit управляет контрактом, transport и lifecycle ресурсов daemon; Stitchmux сохраняет
-session identity, журнал сообщений, provider adapters и restart policy. Контракт —
-[control-plane](architecture/control-plane.md). Для authenticated declared-service transport Stitchmux
-также публикует owner descriptor, fixed ingress и stable-cursor native stream profile поверх тех же
-handlers/admission; локальный socket не проксируется наружу. Это не замена provider harness и не
-подключение официального Desktop к чужому writer.
+Stitchmux is one pillar of the Stitch family — focused, independently usable tools built for autonomous software engineering. Every tool works on its own and composes cleanly with the rest:
 
-Managed create может выбрать immutable host-owned launch recipe безопасной ссылкой id+revision.
-Recipe остаётся конфигурацией execution host и разворачивается в уже существующие `flags`,
-`envFile`, session environment и launch stamp; caller не передаёт path, executable, shell или
-secret. Та же immutable recipe может выбрать установленный Codex collaboration preset: provider
-support проверяется до каждого turn, который начинает Stitchmux, а native input продолжает идти через один exact response
-contract. Решения: [server-owned control launch recipes](decisions/2026-08-29-server-owned-control-launch-recipes.md)
-и [managed collaboration policy](decisions/2026-08-29-managed-codex-collaboration-policy.md).
+| Project | Role | How it connects to Stitchmux |
+|---|---|---|
+| **[Stitchmux](https://github.com/max-listov/stitchmux)** | **Runs the agents.** Persistent, self-healing session supervisor, native runtime drivers and typed control plane. | This repository — runs standalone on one machine, embedded behind a local app, or across a multi-machine fleet. |
+| **[Stitchkit](https://github.com/max-listov/stitchkit)** | **Building blocks agents build projects from.** Contract-first TypeScript framework for Bun and Node (`defineContract()` → HTTP API, MCP tools, AI-agent tools, CLI, typed clients and agent runtime primitives). | Stitchmux itself is built on Stitchkit contracts and runtime executors; agents supervised by Stitchmux build applications from the same blocks. |
+| **[Stitchwire](https://github.com/max-listov/stitchwire)** | **Links machines into a fleet.** Outbound-only broker-mediated transport for declared services, bounded streams and volatile events across NAT — no open inbound ports, no reverse SSH tunnels. | Optional multi-machine transport (`@stitchwire/client`). Single-machine and embedded Stitchmux setups do not require Stitchwire. |
+| **Quality & release guardrails** *(coming soon)* | **Keeps agents accurate and organized.** Typed project gates, task discipline and verified release workflows. | Companion tooling joining the public Stitch family so agents verify and ship work safely. |
+| **Fleet observability & monitoring** *(coming soon)* | **Watches agents work and visualizes the fleet.** Live operational oversight over running sessions, progress and node health. | Consumes Stitchmux's typed monitoring snapshots, session event feeds and control plane — locally or over Stitchwire. |
 
-Native model catalog читается до создания первого thread. Typed `modelSelection` живёт отдельно
-от host profile, сохраняется при retry/restart и не подменяется Plan-пресетом. Это управление
-native Codex/GPT, не универсальный inference runtime. Workspace picker использует bounded
-`directory.list`, а не shell-команду. Решение: [catalog and selection](decisions/2026-08-30-native-catalog-and-model-selection.md).
+## Core principles
 
-`runtime.list` сообщает установленные execution runtimes и их capabilities. `session.create`
-выбирает runtime отдельно от `modelSelection`; omitted runtime сохраняет Codex. OpenCode использует
-host-native provider catalog, отдельный `ses_…` continuation и тот же control/chat/wait plane.
-Решение: [managed runtime drivers](decisions/2026-08-30-managed-runtime-drivers.md).
+- **Supervisor, not another agent loop.** Each runtime uses its native CLI, SDK or protocol (Claude Code interactive CLI and opt-in Agent SDK, Codex CLI and owned App Server, OpenCode authenticated server and SSE, Antigravity ACP, plus an optional host-configured Custom harness via Stitchkit). Accounts, inference, tools and prompts stay with the runtime and host; capability discovery states honestly what each driver supports.
+- **One provider runtime = one writer.** Every managed session pins its identity to native continuation — `--session-id`/`--resume` and follow-the-fork for Claude, pinned UUID or owned App Server for Codex, separate `ses_…` continuation for OpenCode, and ACP session UUID for Antigravity. Stitchmux never double-writes a conversation store; external threads are observed read-only or adopted atomically. See [owned native Codex runtime](decisions/2026-08-28-owned-native-codex-runtime.md) and [managed runtime drivers](decisions/2026-08-30-managed-runtime-drivers.md).
+- **Runtime separate from model provider.** Execution runtime (`claude`, `codex`, `opencode`, `antigravity`, `custom`) is independent of typed `modelSelection` and immutable host-owned launch recipes. Callers select a declared recipe by `{ id, revision }`, never arbitrary paths, shells or secrets. See [server-owned control launch recipes](decisions/2026-08-29-server-owned-control-launch-recipes.md), [managed collaboration policy](decisions/2026-08-29-managed-codex-collaboration-policy.md) and [native catalog and model selection](decisions/2026-08-30-native-catalog-and-model-selection.md).
+- **Native history is the source of truth.** Structured native transcripts, APIs and event streams drive previews, search, usage and replay; terminal scraping stays strictly inside legacy interactive pane adapters.
+- **One typed control contract across local and remote planes.** Resident consumers (`@stitchmux/client`) talk to the daemon over a private Unix socket locally, or over an injected transport such as Stitchwire across machines — reusing the exact same contract, admission rules, bounded projections and stable-cursor streams without raw socket exposure or compatibility branches.
+- **Production-grade durability.** Sessions survive daemon restarts, signed self-updates (guarded by canary settle windows and boot-guard rollback) and machine reboots. Reversible sleep and wake release memory on quiet sessions while keeping their exact identity and conversation ready to resume.
 
-1. **Сейчас**: Bun-версия боевая локально (паритет с прежней реализацией подтверждён аудитом),
-   раскатка на серверы — по команде владельца.
-2. **Флот без рук**: CI + GitHub Releases → демоны сами подтягивают апдейты
-   (auto-update уже в коде) — деплой на флот перестаёт быть ручным.
-3. **Live-клиент** («агентский отдел в кармане»): WS-сервер поверх watch jsonl → живой
-   транскрипт + управление флотом с телефона/браузера, событийно, без поллинга.
-4. **Ниша**: «persistent multi-machine self-healing fleet» — свободна в экосистеме
-   (ACP-ресёрч 2026-06-10); acpx и адаптеры — single-machine, без хилинга/флота.
+## Architecture today
 
-## Что stitchmux НЕ делает
-Не IDE-клиент, не замена tmux, не прокси model API. Не копирует native Desktop task bus и не
-объявляет чужие App threads daemon-healed managed sessions. Не заменяет provider harness,
-inference transport или authentication собственной реализацией. Native App Server mode
-сохраняет интерактивный CLI как клиент и не обещает подключения официального Desktop.
+- **Typed resident control plane:** unified HTTP-over-Unix control server, browser-safe `@stitchmux/client` contract package and optional declared-service ingress for Stitchwire. Contract: [control-plane](architecture/control-plane.md).
+- **Multi-runtime drivers:** capability-aware supervision across Claude Code, Codex, OpenCode, Antigravity and optional Stitchkit custom harnesses, with native model catalogs, attachments, plan/content streams and turn controls. Contract: [managed-runtime-drivers](architecture/managed-runtime-drivers.md).
+- **Bounded monitoring, events & usage:** cheap prepared status snapshots (`@stitchmux/client/monitoring`), transition event feeds, account quota visibility and per-session/fleet usage accounting without per-poll transcript scans. Contracts: [monitoring-status](architecture/monitoring-status.md), [session-events](architecture/session-events.md), [usage](architecture/usage.md).
+- **Delegation & reversible sleep:** create-time authority grants with native policy evidence for delegated child sessions, alongside reversible sleep/wake that frees idle RAM without losing continuation. Contract: [delegation-and-sleep](architecture/delegation-and-sleep.md).
+- **Fleet messaging & routing:** explicit `<machine>:<session>` addressing, role namespaces, durable outbox retries and audited peer routing over SSH or optional Stitchwire. Contract: [peer-routing](architecture/peer-routing.md).
 
-## Название
+## Direction
 
-В текущем scope сохраняется Stitchmux: continuity существующих addresses, packages и deployments
-важнее косметического переименования. «Agent session supervisor» описывает роль точнее, чем
-«Claude multiplexer»; «runtime control plane» описывает публичный API, но не отдельный продукт.
-Возможный будущий rename требует отдельного migration decision и не меняет пути/бинарники сейчас.
+1. **Embeddable local runtime (zero-friction plugin mode).** Make Stitchmux trivial for desktop and local applications to bundle or attach to on a single machine: scoped local application grants on the daemon socket, direct (`tmux`-less) process supervision alongside `tmux`, and zero manual fleet setup.
+2. **Stronger runtime boundaries & per-session isolation.** Pair provider sandboxes with composable OS-level workspace boundaries, per-session MCP configuration and least-privilege delegation across every native runtime.
+3. **Full native parity for live clients.** Surface structured tool calls, execution plans, subagent trees and real-time event streaming uniformly across all native drivers — including Antigravity — so web, desktop and mobile interfaces drive a whole department of agents over one typed contract without polling.
+4. **Hands-off multi-machine fleets.** Keep single-machine setups self-contained while letting operators scale cleanly to multi-node fleets over optional [Stitchwire](https://github.com/max-listov/stitchwire) transport, signed auto-updates and upcoming fleet observability companions.
+
+## What stitchmux is NOT
+
+- Not an IDE, a `tmux` replacement or a model API proxy.
+- Not a competing agent loop: inference, tool execution, prompts and billing remain owned by each installed provider runtime.
+- Not a shadow hijacker of official Desktop apps: external threads are observed read-only unless explicitly adopted or forked.
+- Not coupled to a hosted cloud or mandatory mesh: Stitchmux runs standalone on a single machine and treats Stitchwire as an opt-in multi-machine transport.

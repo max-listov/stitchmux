@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseAntigravityTranscript } from '../agent/antigravity/transcript.ts';
 import {
   type ExternalContentEntry,
   type ExternalContentTarget,
@@ -28,6 +29,22 @@ export function projectContent(
   target: ExternalContentTarget,
   offset: number,
 ): ExternalContentEntry | null {
+  if (target.provider === 'antigravity') {
+    const messages = parseAntigravityTranscript([raw], 1, limits.textCharacters + 1);
+    const authored = messages.find(
+      (item) => item.kind === 'message' && (item.role === 'user' || item.role === 'assistant'),
+    );
+    if (!authored?.text) return null;
+    return {
+      id: String(offset),
+      role: authored.role === 'user' ? 'user' : 'assistant',
+      // Own bounded text storage rather than retaining a substring of a large native record.
+      text: Buffer.from(authored.text.slice(0, limits.textCharacters), 'utf16le').toString(
+        'utf16le',
+      ),
+      truncated: authored.text.length > limits.textCharacters,
+    };
+  }
   let value: unknown;
   try {
     value = JSON.parse(raw);

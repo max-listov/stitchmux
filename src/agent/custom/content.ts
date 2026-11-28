@@ -25,6 +25,10 @@ export function customMessageContent(content: ContentBuffer, message: AgentMessa
         );
     }
   }
+  const inputByCallId = new Map<string, unknown>();
+  for (const part of message.parts) {
+    if (part.type === 'tool-call') inputByCallId.set(part.callId, part.input);
+  }
   for (const part of message.parts)
     if (part.type === 'tool-result')
       content.tool(
@@ -39,6 +43,7 @@ export function customMessageContent(content: ContentBuffer, message: AgentMessa
               ? 'interrupted'
               : 'failed',
           part.output,
+          inputByCallId.get(part.callId),
         ),
       );
 }
@@ -61,6 +66,7 @@ export function customToolEvent(
             ? 'interrupted'
             : 'succeeded',
       event.output,
+      event.input,
     ),
   );
 }

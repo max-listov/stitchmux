@@ -4,7 +4,7 @@ description: Canonical identity and transport boundaries for managed sessions an
 type: architecture
 status: active
 created: 2026-08-10
-updated: 2026-11-27 21:27 +08:00
+updated: 2026-11-29 01:28 +08:00
 ---
 
 # Peer routing and session identity
@@ -98,8 +98,17 @@ The far daemon sees the call as its own machine's command line, the authority `s
 <machine>:<name>` has always arrived with, and decides there. A caller authenticated by this
 machine's declared service is not handed over: its reach is the machine whose service authenticated
 it, and on another machine it would act with that machine's command-line authority, which nothing
-there granted. A transport failure says whether the call was sent, as every write does here: a
-call whose delivery is unknown is not repeated, and the refusal says to read the session first.
+there granted.
+
+Each forwarded call propagates the caller's remaining deadline rather than using a fixed hop
+timeout. `computePeerBudgets` splits the caller's remaining time into `peerBudgetMs < hopTimeoutMs <
+callerRemaining`: the stdin envelope carries `{ input, timeoutMs: peerBudgetMs }`, and
+`_peer-operation` forwards `timeoutMs` to the far daemon with `propagateDeadline: true`
+(`x-stitchkit-timeout-ms`). The far daemon passes that remaining budget and request signal into
+admission locks, sleep release waits and wake budgets. When the far daemon finishes inside its
+smaller budget and refuses with `TIMEOUT` (504), the caller receives a definite timeout before the
+transport hop expires. Only when the transport hop itself times out or disconnects does the caller
+receive `UNAVAILABLE` with unknown delivery — never retrying a write whose outcome is unknown.
 
 ### Rows from the last observation, and the external relay
 

@@ -35,9 +35,6 @@ for (const key of [
   'STITCHMUX_RC_PREFIX',
 ])
   delete process.env[key];
-// Rename window: a test started from a session of the previous release inherits its `CCMUX_*`
-// variables, which the CLI would read as `STITCHMUX_*` (`adoptPreviousEnv`). REMOVE with the window.
-for (const key of Object.keys(process.env)) if (key.startsWith('CCMUX_')) delete process.env[key];
 process.env.STITCHMUX_STATE_DIR = join(root, 'state', 'stitchmux');
 process.env.STITCHMUX_CACHE_DIR = join(root, 'cache', 'stitchmux');
 process.env.STITCHMUX_DATA_DIR = join(root, 'data', 'stitchmux');

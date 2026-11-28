@@ -1,7 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isTuiSupervisorArgv } from '../session/tuiWrapper.ts';
 import { measured } from '../util/cpuScope.ts';
 import { parseProcessStat } from '../util/procStat.ts';
+
+const RUNNER_COMMANDS = new Set(['bun', 'sh', 'dash', 'ash', 'bash']);
 
 export interface ProcRow {
   pid: number;
@@ -60,7 +63,7 @@ function readTable(roots: number[], procRoot = '/proc') {
     if (!entry) continue;
     const { command, threads, ...row } = entry;
     rows.push(row);
-    if (command === 'bun' && isRunner(readArgv(procRoot, pid))) runners.push(pid);
+    if (RUNNER_COMMANDS.has(command) && isRunner(readArgv(procRoot, pid))) runners.push(pid);
     scopedCost += 1 + Math.max(1, threads || 1) + (threads === 1 ? 0 : 1);
     if (indexed) {
       queue.push(...(children.get(pid) ?? []));
@@ -100,8 +103,9 @@ function readArgv(procRoot: string, pid: number): string[] {
   }
 }
 
-/** `bun … stitchmux.js _run <name>` (or the source entry in a dev checkout). */
+/** `bun … stitchmux.js _run <name>` (native/direct/legacy) or `sh …/tui-supervisor.sh <name> …` (POSIX TUI wrapper). */
 export function isRunner(argv: readonly string[]): boolean {
+  if (isTuiSupervisorArgv(argv)) return true;
   const run = argv.indexOf('_run');
   return run > 0 && argv.slice(0, run).some((arg) => /(?:stitchmux\.js|cli\.ts)$/.test(arg));
 }

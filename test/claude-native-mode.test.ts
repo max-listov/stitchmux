@@ -19,10 +19,12 @@ import { makeMachine, makeSession } from './helpers.ts';
 // than a plausible one — a missing file answers "not configured" and would hide the flag's effect.
 const root = mkdtempSync(join(tmpdir(), 'stitchmux-claude-mode-'));
 const claudeBin = join(root, 'claude');
+const tmuxBin = join(root, 'tmux');
 writeFileSync(claudeBin, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+writeFileSync(tmuxBin, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const host = (over: Record<string, unknown> = {}) => makeMachine({ claudeBin, ...over });
+const host = (over: Record<string, unknown> = {}) => makeMachine({ claudeBin, tmuxBin, ...over });
 
 const row = async (m: ReturnType<typeof makeMachine>, mode: string) =>
   (await readRuntimeCatalog(m)).runtimes.find((r) => r.runtime === 'claude' && r.mode === mode);

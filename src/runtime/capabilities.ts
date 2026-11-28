@@ -48,6 +48,18 @@ export const RuntimeCapabilitiesSchema = z
     fileCheckpoints: z.boolean(),
     /** The session's MCP servers can be read, and one can be enabled, disabled or reconnected. */
     mcpControl: z.boolean(),
+    /**
+     * Subagent observation and direct-input capability for runtimes that own child conversations.
+     * Absent on runtimes that do not publish child subagent summaries.
+     */
+    subagents: z
+      .object({
+        observe: z.boolean(),
+        transcript: z.boolean(),
+        directInput: z.boolean(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type RuntimeCapabilities = z.infer<typeof RuntimeCapabilitiesSchema>;
@@ -204,16 +216,35 @@ const capabilities = {
     imageInput: true,
     permissionModes: true,
     history: true,
+    subagents: {
+      observe: true,
+      transcript: true,
+      directInput: false,
+    },
   },
 } satisfies Record<Session['agent'], RuntimeCapabilities>;
 
+const antigravityDelegatedCreation: RuntimeCapabilities['creation'] = {
+  noInference: true,
+  inference: 'deferred',
+  reason: 'delegated-input-only',
+  requirements: ['delegation', 'explicit-model'],
+};
+
+export interface RuntimeCapabilityOptions {
+  /** Whether the host OS process sandbox (`bwrap` / Seatbelt) is verified available. */
+  readonly processSandboxAvailable?: boolean | undefined;
+}
+
 export function runtimeCapabilities(
   session: Pick<Session, 'agent' | 'runtime'> & Partial<Pick<Session, 'delegation'>>,
+  options: RuntimeCapabilityOptions = {},
 ): RuntimeCapabilities {
-  const declared = capabilities[session.agent];
-  if (!hasNativeRuntime(session))
+  const declared: RuntimeCapabilities = capabilities[session.agent];
+  if (!hasNativeRuntime(session)) {
+    const { subagents: _subagents, ...base } = declared;
     return {
-      ...declared,
+      ...base,
       structured: false,
       modelCatalog: false,
       modelSelection: false,
@@ -224,12 +255,23 @@ export function runtimeCapabilities(
       ...unsupportedNativeOperations,
       sleep: ['codex', 'claude'].includes(session.agent),
     };
+  }
+  const antigravityDelegationReady =
+    session.agent === 'antigravity' &&
+    (options.processSandboxAvailable ?? session.delegation !== undefined);
+  const delegationSupported =
+    ['codex', 'claude'].includes(session.agent) || antigravityDelegationReady;
+  const delegatedAntigravity = session.agent === 'antigravity' && session.delegation !== undefined;
   return {
     ...declared,
-    delegation: ['codex', 'claude'].includes(session.agent),
+    ...(antigravityDelegationReady ? { creation: antigravityDelegatedCreation } : {}),
+    delegation: delegationSupported,
     ...(session.delegation?.applicationAuthority === undefined
       ? {}
       : { turnSteering: false, approval: false, input: false }),
-    sleep: ['codex', 'claude'].includes(session.agent),
+    ...(delegatedAntigravity
+      ? { turnSteering: false, approval: false, input: false, permissionModes: false }
+      : {}),
+    sleep: ['codex', 'claude', 'antigravity'].includes(session.agent),
   };
 }

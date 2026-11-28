@@ -29,6 +29,7 @@ export async function readSessionUsage(
   advance = false,
   signal?: AbortSignal,
   inventory?: Session[],
+  sliceBytes?: number,
 ): Promise<UsageSummary> {
   signal?.throwIfAborted();
   const route = routeFor(address, m);
@@ -41,7 +42,7 @@ export async function readSessionUsage(
   try {
     const sessions = isCodexAppToken(token) ? [] : (inventory ?? loadSessions(m));
     const result = UsageSummarySchema.parse(
-      await readLocalUsage(m, route.session, exact, query, advance, sessions, signal),
+      await readLocalUsage(m, route.session, exact, query, advance, sessions, signal, sliceBytes),
     );
     result.timezone = query.timezone;
     if (isCodexAppToken(token)) result.identity.nativeSessionId = codexAppThreadId(token);
@@ -78,6 +79,7 @@ async function readLocalUsage(
   advance: boolean,
   sessions: Session[],
   signal?: AbortSignal,
+  sliceBytes?: number,
 ): Promise<UsageSummary> {
   const child = token.match(/^(.+)#([0-9a-f]{1,64})$/);
   const name = child?.[1] ?? token;
@@ -90,6 +92,7 @@ async function readLocalUsage(
       query,
       advance,
       signal,
+      sliceBytes,
     );
     return result;
   }
@@ -103,10 +106,10 @@ async function readLocalUsage(
       const childPath = session.agent === 'claude' ? subagentFile(path, child[2]) : null;
       if (!childPath)
         return unavailableUsage(exact, session.agent, 'unsupported', 'child-history-unsupported');
-      const summary = readUsageFile(exact, childPath, session.agent, query, advance);
+      const summary = readUsageFile(exact, childPath, session.agent, query, advance, sliceBytes);
       return summary;
     }
-    const summary = readUsageFile(exact, path, session.agent, query, advance);
+    const summary = readUsageFile(exact, path, session.agent, query, advance, sliceBytes);
     if (session.agent === 'claude' && existsSync(subagentsDir(path))) {
       const children = readdirSync(subagentsDir(path)).filter((f) =>
         /^agent-[0-9a-f]{1,64}\.jsonl$/.test(f),

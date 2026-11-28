@@ -40,6 +40,7 @@ test('a session is launched in its own uniquely named scope, or unchanged withou
     '--scope',
     '--quiet',
     '--collect',
+    '--expand-environment=no',
     `--unit=stitchmux-session-${uuid}-0`,
     '--',
     'stitchmux',

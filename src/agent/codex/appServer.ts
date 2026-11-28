@@ -132,7 +132,12 @@ export async function prepareManagedCodexTurn(
       collaborationUnavailable(session, 'Model context required for delegated policy');
     return undefined;
   }
-  const effort = options?.runtime === 'codex' ? options.effort : undefined;
+  const effort =
+    options !== undefined
+      ? options.runtime === 'codex'
+        ? options.effort
+        : undefined
+      : session.modelSelection?.effort;
   if (mode === undefined)
     return {
       ...execution,

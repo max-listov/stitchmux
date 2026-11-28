@@ -1,5 +1,7 @@
 import type { ExecutorDelta } from 'stitchkit/agent-executor';
 import type { ContentBuffer } from '../../content/buffer.ts';
+import { buildToolPayload } from '../../content/toolPayload.ts';
+import { observedToolName } from '../../content/toolSchema.ts';
 import {
   NATIVE_RUNTIME_MAX_EVENTS,
   NATIVE_RUNTIME_MAX_NATIVE_ITEMS,
@@ -7,11 +9,16 @@ import {
   type NativePendingRequest,
   type NativeSnapshot,
   type PermissionMode,
+  type RuntimePlan,
+  type RuntimeSubagent,
 } from '../../runtime/projectionSchema.ts';
 import { type ManagedRuntimeSnapshot, ManagedRuntimeSnapshotSchema } from '../../runtime/schema.ts';
 import type { NativeModelSelection } from '../../runtime/selectionSchema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { VERSION } from '../../util/version.ts';
+import { extractAcpToolMeta } from './acpMeta.ts';
+import { extractPlanFromExecutorDelta, extractPlanFromUpdateSteps } from './plan.ts';
+import { type SubagentInvocationMeta, SubagentMetaTracker } from './subagents.ts';
 
 /**
  * Pure projection of `stitchkit/agent-executor/acp` deltas onto Stitchmux's unified native snapshot
@@ -20,6 +27,7 @@ import { VERSION } from '../../util/version.ts';
 export class AntigravityProjection {
   private value: ManagedRuntimeSnapshot;
   private textItems = new Map<string, number>();
+  private subagents = new SubagentMetaTracker();
 
   constructor(
     m: MachineConfig,
@@ -59,6 +67,29 @@ export class AntigravityProjection {
 
   snapshot(): ManagedRuntimeSnapshot {
     return ManagedRuntimeSnapshotSchema.parse(structuredClone(this.value));
+  }
+
+  get knownSubagents(): ReadonlyMap<string, SubagentInvocationMeta> {
+    return this.subagents.all;
+  }
+
+  seedSubagentMeta(entries: ReadonlyMap<string, SubagentInvocationMeta>): void {
+    this.subagents.seed(entries);
+  }
+
+  setPlan(plan: RuntimePlan | null): boolean {
+    if (JSON.stringify(this.value.plan ?? null) === JSON.stringify(plan)) return false;
+    this.value.plan = plan;
+    this.touch();
+    return true;
+  }
+
+  setSubagents(subagents: RuntimeSubagent[]): boolean {
+    const prev = this.value.subagents ?? [];
+    if (JSON.stringify(prev) === JSON.stringify(subagents)) return false;
+    this.value.subagents = subagents;
+    this.touch();
+    return true;
   }
 
   setSelection(
@@ -131,54 +162,17 @@ export class AntigravityProjection {
         this.appendTextItem('reasoning', delta.turnId, itemId, delta.text);
         return;
       }
-      case 'tool-call': {
-        this.content.tool(delta.turnId, delta.callId, {
-          callId: delta.callId,
-          name: delta.toolName.slice(0, 128),
-          lifecycle: 'running',
-          outcome: 'unknown',
-          exitCode: null,
-        });
-        this.appendItem({
-          kind: 'tool',
-          stage: 'started',
-          nativeId: delta.callId.slice(0, 256),
-          turnId: delta.turnId,
-          requestId: null,
-          status: 'running',
-          text: null,
-          tool: delta.toolName.slice(0, 128),
-          usage: null,
-        });
-        this.touch();
+      case 'tool-call':
+        this.applyToolCall(delta);
         return;
-      }
-      case 'tool-result': {
-        const outcome =
-          delta.outcome === 'success'
-            ? 'succeeded'
-            : delta.outcome === 'interrupted'
-              ? 'interrupted'
-              : 'failed';
-        this.content.tool(delta.turnId, delta.callId, {
-          callId: delta.callId,
-          name: delta.toolName.slice(0, 128),
-          lifecycle: 'completed',
-          outcome,
-          exitCode: null,
-        });
-        this.appendItem({
-          kind: 'tool',
-          stage: 'completed',
-          nativeId: delta.callId.slice(0, 256),
-          turnId: delta.turnId,
-          requestId: null,
-          status: 'completed',
-          text: null,
-          tool: delta.toolName.slice(0, 128),
-          usage: null,
-        });
-        this.touch();
+      case 'tool-result':
+        this.applyToolResult(delta);
+        return;
+      case 'plan': {
+        const planUpdate = extractPlanFromExecutorDelta(delta, new Date().toISOString());
+        if (planUpdate !== null) {
+          this.setPlan(planUpdate.kind === 'remove' ? null : planUpdate.plan);
+        }
         return;
       }
       case 'request': {
@@ -312,6 +306,7 @@ export class AntigravityProjection {
         return;
       }
       case 'window':
+      case 'status':
         return;
     }
   }
@@ -344,6 +339,78 @@ export class AntigravityProjection {
       turn: this.value.turn === null ? null : { ...this.value.turn },
     });
     if (this.value.events.length > NATIVE_RUNTIME_MAX_EVENTS) this.value.events.shift();
+  }
+
+  private applyToolCall(delta: Extract<ExecutorDelta, { type: 'tool-call' }>): void {
+    const name = observedToolName(delta.toolName.slice(0, 128));
+    const meta = extractAcpToolMeta(delta.provider);
+    const rawInput = delta.input;
+    if (name === 'update_steps') {
+      const plan = extractPlanFromUpdateSteps(rawInput, new Date().toISOString());
+      if (plan !== null) this.value.plan = plan;
+    }
+    if (name === 'invoke_subagent') this.subagents.recordCall(delta.callId, rawInput);
+    const lifecycle = meta?.status?.toLowerCase() === 'pending' ? 'pending' : 'running';
+    const payload = buildToolPayload({
+      toolName: name ?? 'tool',
+      title: meta?.title,
+      kind: meta?.kind,
+      locations: meta?.locations,
+      input: rawInput,
+    });
+    this.recordTool(delta.turnId, delta.callId, name, lifecycle, 'unknown', 'started', payload);
+  }
+
+  private applyToolResult(delta: Extract<ExecutorDelta, { type: 'tool-result' }>): void {
+    const name = observedToolName(delta.toolName.slice(0, 128));
+    const meta = extractAcpToolMeta(delta.provider);
+    const rawOutput = delta.output;
+    if (name === 'invoke_subagent') this.subagents.recordResult(delta.callId, rawOutput);
+    const outcome =
+      delta.outcome === 'success'
+        ? 'succeeded'
+        : delta.outcome === 'interrupted'
+          ? 'interrupted'
+          : 'failed';
+    const payload = buildToolPayload({
+      toolName: name ?? 'tool',
+      title: meta?.title,
+      kind: meta?.kind,
+      locations: meta?.locations,
+      output: rawOutput,
+    });
+    this.recordTool(delta.turnId, delta.callId, name, 'completed', outcome, 'completed', payload);
+  }
+
+  private recordTool(
+    turnId: string,
+    callId: string,
+    name: string | null,
+    lifecycle: 'pending' | 'running' | 'completed',
+    outcome: 'unknown' | 'succeeded' | 'interrupted' | 'failed',
+    stage: 'started' | 'completed',
+    payload: ReturnType<typeof buildToolPayload>,
+  ): void {
+    this.content.tool(turnId, callId, {
+      callId,
+      name,
+      lifecycle,
+      outcome,
+      exitCode: null,
+      ...payload,
+    });
+    this.appendItem({
+      kind: 'tool',
+      stage,
+      nativeId: callId.slice(0, 256),
+      turnId,
+      requestId: null,
+      status: lifecycle,
+      text: payload.summary ?? payload.title ?? null,
+      tool: name ?? 'tool',
+      usage: null,
+    });
+    this.touch();
   }
 
   private syncState(): void {

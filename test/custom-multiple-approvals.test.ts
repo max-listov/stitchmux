@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
+import { fromAiSdkModel } from 'stitchkit/agent-runtime/ai-sdk';
 import { openCustomEngine } from '../src/agent/custom/engine.ts';
 import { customFixture, textStream, usage } from './custom-fixture.ts';
 
@@ -32,7 +33,7 @@ test('Custom multiple sequential approvals preserve all signed tool continuation
     root: join(root, 'owner'),
     session: s,
     host,
-    provider: { create: () => model },
+    provider: { create: () => fromAiSdkModel(model) },
     publish: () => undefined,
     onError: (error) => {
       diagnostics.push(error);

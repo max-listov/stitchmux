@@ -2,9 +2,15 @@ import { AppError } from 'stitchkit';
 import type { ApplicationAdmission } from 'stitchkit/application';
 import { createObservability } from 'stitchkit/observability';
 import { createServer, withContractIdentity } from 'stitchkit/server';
+import { ChatPrincipalSchema } from '../../chat/identitySchema.ts';
 import { ExternalStatusPublisher } from '../../external/residentPublisher.ts';
 import type { MachineConfig } from '../../types.ts';
 import { log } from '../../util/log.ts';
+import type { ControlHostServiceOptions } from '../grants/hostService.ts';
+import { enforceAppGrantOperation } from '../grants/policy.ts';
+import { GrantStreamRegistry } from '../grants/streams.ts';
+import { AccountPublisher } from '../host/accountPublisher.ts';
+import { effectiveMachineConfig } from '../host/profiles.ts';
 import type { ControlOperationDependencies } from '../operations/context.ts';
 import type { ControlPublisher } from '../publisher.ts';
 import { refusals } from '../schema/refusals.ts';
@@ -21,21 +27,40 @@ export function createControlServer(
   currentMachine: () => MachineConfig = () => m,
   external = new ExternalStatusPublisher(m.rcPrefix),
   dependencies: ControlOperationDependencies = {},
+  hostOptions: ControlHostServiceOptions = {},
 ) {
   prepareControlDirectory(m);
-  const controls = controlServices(m, publisher, external, upstream, {
-    ...dependencies,
-    assertExternalConfig() {
-      const current = currentMachine();
-      if (
-        current.externalInventory !== m.externalInventory ||
-        current.codexSessionsDir !== m.codexSessionsDir ||
-        current.projectsDir !== m.projectsDir
-      )
-        throw refusals.errors.CONFIG_CHANGED({ message: 'External content requires a restart' });
-      dependencies.assertExternalConfig?.();
+  const grantStreams = new GrantStreamRegistry(m);
+  const accounts =
+    hostOptions.accounts ??
+    new AccountPublisher(m, () =>
+      effectiveMachineConfig(m, hostOptions.currentMachine ?? currentMachine),
+    );
+  const controls = controlServices(
+    m,
+    publisher,
+    external,
+    upstream,
+    {
+      ...dependencies,
+      assertExternalConfig() {
+        const current = currentMachine();
+        if (
+          current.externalInventory !== m.externalInventory ||
+          current.codexSessionsDir !== m.codexSessionsDir ||
+          current.projectsDir !== m.projectsDir
+        )
+          throw refusals.errors.CONFIG_CHANGED({ message: 'External content requires a restart' });
+        dependencies.assertExternalConfig?.();
+      },
     },
-  });
+    grantStreams,
+    {
+      ...hostOptions,
+      accounts,
+      currentMachine: hostOptions.currentMachine ?? currentMachine,
+    },
+  );
   const authorize = controlAuth(m);
   const directory = m.remoteTransport?.serviceDirectory;
   const wire = directory ? new WireControlService(directory, controlSocket(m)) : undefined;
@@ -87,7 +112,11 @@ export function createControlServer(
             message: 'Browser requests are not accepted on local IPC',
           });
         await authorize(ctx, endpoint);
-        refuseOutsideService(ctx.principal, endpoint.effect);
+        refuseOutsideService(ctx.principal, endpoint.serviceName, endpoint.key);
+        const parsedPrincipal = ChatPrincipalSchema.safeParse(ctx.principal);
+        if (parsedPrincipal.success) {
+          enforceAppGrantOperation(m, parsedPrincipal.data, endpoint.serviceName, endpoint.key);
+        }
       },
       // An operation that declares its refusals answers an undeclared code as a bare 500; the
       // caller never learns which code it was, so the log has to (`SHARED_SESSION_REFUSALS`).
@@ -107,5 +136,5 @@ export function createControlServer(
       },
     },
   });
-  return { server, controls, observability, external, wire };
+  return { server, controls, observability, external, wire, grantStreams, accounts };
 }

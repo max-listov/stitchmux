@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { defineAgentProtocol } from 'stitchkit/agent-runtime';
+import { fromAiSdkModel } from 'stitchkit/agent-runtime/ai-sdk';
 import { createAgentCodingTools } from 'stitchkit/agent-runtime/coding-tools';
 import { createHeadlessAgentHarness } from 'stitchkit/agent-runtime/harness';
 import { createBunSqliteAgentRuntimeStore } from 'stitchkit/agent-runtime/sqlite/bun';
@@ -16,9 +17,13 @@ import { z } from 'zod';
 // real filesystem effects under lost acknowledgements and restart, not model availability.
 const toolsPath = process.argv[2];
 if (!toolsPath) throw new Error('Pass the peer-complete published Stitchkit tools entrypoint');
-const { mountAgent }: typeof import('stitchkit/tools/agent') = await import(
+const loadedTools: Partial<typeof import('stitchkit/tools')> = await import(
   pathToFileURL(toolsPath).href
 );
+if (typeof loadedTools.mountAgentTools !== 'function') {
+  throw new Error(`Published tools entrypoint ${toolsPath} does not export mountAgentTools`);
+}
+const mountTools = loadedTools.mountAgentTools;
 const root = await mkdtemp(join(tmpdir(), 'stitchmux-harness-qualification-'));
 const filename = join(root, 'conversation.sqlite');
 const conversationId = randomUUID();
@@ -71,12 +76,12 @@ function open(model: MockLanguageModelV4) {
           contextWindow: 8192,
           capabilities: ['tools'],
         },
-        model,
+        driver: fromAiSdkModel(model),
       }),
     },
     resources: { load: () => ({ resources: [], diagnostics: [] }) },
     tools: (context) =>
-      mountAgent([], {
+      mountTools({
         runtimeTools: createAgentCodingTools({ root, authorize: () => true }),
         access: { gate: context.toolFenceLifecycle },
       }),

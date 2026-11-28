@@ -34,7 +34,10 @@ export function resolveDelegation(
   input: DelegationRequest,
   principal?: ChatPrincipal,
 ) {
-  if (!['codex', 'claude'].includes(runtime) || !['app-server', 'native'].includes(mode))
+  if (
+    !['codex', 'claude', 'antigravity'].includes(runtime) ||
+    !['app-server', 'native'].includes(mode)
+  )
     delegationRefused('Delegation requires an owned native runtime');
   if (input.deadlineAt !== undefined && Date.parse(input.deadlineAt) <= Date.now())
     delegationRefused('Delegation deadline has expired');
@@ -91,7 +94,10 @@ export function resolveDelegation(
   if (deadlineAt !== undefined && Date.parse(deadlineAt) <= Date.now())
     delegationRefused('Parent delegation deadline has expired');
   narrowPolicy(authority, policy);
-  if (policy.access === 'full-access' || (runtime === 'claude' && policy.access !== 'read-only'))
+  if (
+    policy.access === 'full-access' ||
+    ((runtime === 'claude' || runtime === 'antigravity') && policy.access !== 'read-only')
+  )
     delegationRefused('This runtime cannot enforce the requested policy');
   return DelegationSchema.parse({
     ...input,

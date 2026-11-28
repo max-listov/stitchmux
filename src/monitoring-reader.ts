@@ -9,6 +9,8 @@ export {
   readMonitoringStatus,
 } from './monitoring/nativeRead.ts';
 export {
+  type ModelReason,
+  ModelReasonSchema,
   type MonitoringRead,
   MonitoringReadSchema,
   type MonitoringRow,

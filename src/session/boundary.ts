@@ -1,5 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { observeProcessInstance, ProcessInstanceSchema } from 'stitchkit/process';
+import {
+  probeWorkBoundary,
+  type WorkBoundaryAvailability,
+  type WorkCommand,
+  type WorkScopeLimits,
+  workCommand,
+  workUnitName,
+} from 'stitchkit/service-host/work';
 import { z } from 'zod';
 import type { Session } from '../types.ts';
 
@@ -7,13 +15,10 @@ import type { Session } from '../types.ts';
  * The process boundary of one session: which processes are its own, so a build or test an agent
  * starts can be told apart from the other sessions' and named after the session that started it.
  *
- * On Linux every session runs in its own transient systemd scope, `stitchmux-session-<uuid>-<start>.scope`:
- * a cgroup survives a daemonised grandchild, which a parent chain does not. On macOS there is no
- * such unit; the boundary is the session's root processes, each with the instance that tells it from
- * a reused PID.
- *
- * Temporary until Stitchkit's launch-in-boundary primitive
- * (`max-listov/stitchkit-dev:2026-11-27-launch-work-in-its-own-boundary-and-declare-its-owner.md`).
+ * Backed by `stitchkit/service-host/work` (`workCommand` / `probeWorkBoundary` / `WorkScopeLimits`):
+ * on Linux each session runs in its own transient systemd scope when available; on macOS or hosts
+ * without a systemd manager it runs under a recorded process root with `(pid, ProcessInstance)`
+ * identity that distinguishes the original process from any later PID reuse.
  */
 export const SessionBoundarySchema = z
   .object({
@@ -23,14 +28,19 @@ export const SessionBoundarySchema = z
       .array(
         z.object({ pid: z.number().int().positive(), instance: ProcessInstanceSchema.nullable() }),
       )
-      // A session has a pane and at most a native owner and provider; the cap keeps a monitoring
-      // row inside the snapshot's byte budget.
+      // A session has a pane/direct supervisor and at most a native owner and provider; the cap
+      // keeps a monitoring row inside the snapshot's byte budget.
       .max(4),
   })
   .strict();
 export type SessionBoundary = z.infer<typeof SessionBoundarySchema>;
 
+export type { WorkBoundaryAvailability, WorkCommand, WorkScopeLimits };
+
 const SCOPE_PREFIX = 'stitchmux-session-';
+
+let probed: string[] | null | undefined;
+let probedScopeManager: 'system' | 'user' | null | undefined;
 
 /**
  * How systemd can give this process a scope, or null when it cannot: not Linux, no systemd as PID 1,
@@ -38,7 +48,6 @@ const SCOPE_PREFIX = 'stitchmux-session-';
  * manager). Decided once per process by creating a real scope around `true`, so a session is never
  * launched through a wrapper that would fail before its command runs.
  */
-let probed: string[] | null | undefined;
 export function systemdScopeArgs(
   platform: NodeJS.Platform = process.platform,
   uid: number | undefined = process.getuid?.(),
@@ -51,19 +60,45 @@ export function systemdScopeArgs(
       timeout: 5_000,
     }).exitCode === 0,
 ): string[] | null {
-  if (probed !== undefined) return probed;
-  probed = null;
-  if (platform !== 'linux' || !exists('/run/systemd/system')) return probed;
-  const bin = which('systemd-run');
-  if (bin === null) return probed;
-  const args = uid === 0 ? [bin] : [bin, '--user'];
-  if (works(args)) probed = args;
-  return probed;
+  const useCache =
+    platform === process.platform &&
+    uid === process.getuid?.() &&
+    which === Bun.which &&
+    exists === existsSync;
+  if (useCache && probed !== undefined) return probed;
+  let result: string[] | null = null;
+  if (platform === 'linux' && exists('/run/systemd/system')) {
+    const bin = which('systemd-run');
+    if (bin !== null) {
+      const args = uid === 0 ? [bin] : [bin, '--user'];
+      if (works(args)) result = args;
+    }
+  }
+  if (useCache) probed = result;
+  return result;
 }
 
-/** Forget the probe; for tests that decide the platform themselves. */
+/** Probe Stitchkit's transient-scope work-boundary capability once per process (cached). */
+export async function sessionWorkScopeManager(): Promise<'system' | 'user' | null> {
+  if (probedScopeManager !== undefined) return probedScopeManager;
+  if (process.platform !== 'linux') {
+    probedScopeManager = null;
+    return probedScopeManager;
+  }
+  const manager: 'system' | 'user' = process.getuid?.() === 0 ? 'system' : 'user';
+  const availability = await probeWorkBoundary({
+    kind: 'transient-scope',
+    manager,
+    slice: 'caller',
+  });
+  probedScopeManager = availability.state === 'available' ? manager : null;
+  return probedScopeManager;
+}
+
+/** Forget cached probes; for tests that decide the platform themselves. */
 export function resetSystemdScopeProbe(): void {
   probed = undefined;
+  probedScopeManager = undefined;
 }
 
 /**
@@ -72,21 +107,80 @@ export function resetSystemdScopeProbe(): void {
  * the previous run that is still draining.
  */
 export function launchInBoundary(
-  s: Pick<Session, 'uuid'>,
+  s: Pick<Session, 'uuid'> & { resourceLimits?: WorkScopeLimits | undefined },
   cmd: readonly string[],
   scope: string[] | null = systemdScopeArgs(),
   now = Date.now(),
 ): string[] {
   if (scope === null) return [...cmd];
+  const limitProps: string[] = [];
+  const limits = s.resourceLimits;
+  if (limits?.memoryMaxMb !== undefined)
+    limitProps.push(`--property=MemoryMax=${limits.memoryMaxMb}M`);
+  if (limits?.memorySwapMaxMb !== undefined)
+    limitProps.push(`--property=MemorySwapMax=${limits.memorySwapMaxMb}M`);
+  if (limits?.cpuQuotaPercent !== undefined)
+    limitProps.push(`--property=CPUQuota=${limits.cpuQuotaPercent}%`);
+  if (limits?.cpuWeight !== undefined) limitProps.push(`--property=CPUWeight=${limits.cpuWeight}`);
+  if (limits?.runtimeMaxSeconds !== undefined)
+    limitProps.push(`--property=RuntimeMaxSec=${limits.runtimeMaxSeconds}`);
   return [
     ...scope,
     '--scope',
     '--quiet',
     '--collect',
+    '--expand-environment=no',
     `--unit=${SCOPE_PREFIX}${s.uuid}-${now.toString(36)}`,
+    ...limitProps,
     '--',
     ...cmd,
   ];
+}
+
+/**
+ * Prepare a session command via `stitchkit/service-host/work` (`workCommand`), carrying typed
+ * `WorkOwner` metadata and optional `WorkScopeLimits` when a transient systemd scope is available,
+ * or falling back to a plain command + env when launching outside systemd.
+ */
+export async function prepareSessionWorkCommand(input: {
+  sessionId: string;
+  label: string;
+  cmd: readonly string[];
+  env: Record<string, string>;
+  limits?: WorkScopeLimits;
+  scopeManager?: 'system' | 'user' | null;
+}): Promise<{ argv: string[]; env: Record<string, string>; unit: string | null }> {
+  const [executable, ...args] = input.cmd;
+  if (executable === undefined) return { argv: [], env: { ...input.env }, unit: null };
+  const manager =
+    input.scopeManager !== undefined ? input.scopeManager : await sessionWorkScopeManager();
+  if (manager === null) {
+    return { argv: [executable, ...args], env: { ...input.env }, unit: null };
+  }
+  const prepared = await workCommand({
+    owner: {
+      launcher: 'stitchmux',
+      id: input.sessionId,
+      label: input.label,
+      project: null,
+      agent: null,
+      parent: null,
+    },
+    placement: {
+      kind: 'transient-scope',
+      manager,
+      slice: 'caller',
+      ...(input.limits === undefined ? {} : { limits: input.limits }),
+    },
+    executable,
+    args,
+    env: input.env,
+  });
+  return {
+    argv: [prepared.executable, ...prepared.args],
+    env: prepared.env,
+    unit: prepared.unit?.name ?? workUnitName({ launcher: 'stitchmux', id: input.sessionId }),
+  };
 }
 
 /** The unit a Linux process's cgroup names (`….scope`/`….service`), or null. */

@@ -1,4 +1,5 @@
 import { spawn as nodeSpawn } from 'node:child_process';
+import { selfExecEnv } from './env.ts';
 
 // The ONLY place external processes are launched (except the foreground claude in
 // commands/run.ts). Everything is an argv ARRAY → no shell, no quoting, no globbing.
@@ -116,6 +117,7 @@ export function runDetached(argv: string[]): void {
   const [cmd, ...args] = argv;
   if (cmd === undefined) return;
   // The current environment, named: left implicit, a child gets the one this process STARTED with,
-  // and a variable set since would silently not reach it.
-  nodeSpawn(cmd, args, { detached: true, stdio: 'ignore', env: process.env }).unref();
+  // and a variable set since would silently not reach it. Propagates `BUN_BE_BUN=1` when running
+  // under a renamed Bun host runner.
+  nodeSpawn(cmd, args, { detached: true, stdio: 'ignore', env: selfExecEnv() }).unref();
 }

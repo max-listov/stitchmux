@@ -16,6 +16,10 @@ export type ControlOperationDependencies = {
   measure?: <T>(name: string, run: () => T) => T;
   /** How a call reaches another machine; a test answers it with a second daemon. */
   runPeer?: typeof runPeer;
+  /** Nudge the daemon's periodic observation pass after a session lifecycle mutation. */
+  wakeObservation?: () => void;
+  /** Nudge the daemon's chat delivery pass immediately when a due message is accepted. */
+  wakeDelivery?: () => void;
 };
 
 /** What every group of operations shares: the machine, the publishers, and the admissions created

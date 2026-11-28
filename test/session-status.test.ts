@@ -1,4 +1,7 @@
 import { afterAll, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { metricsPath } from '../src/session/metricsFile.ts';
 import {
   clearStatus,
   readLifecycle,
@@ -20,18 +23,46 @@ test('lifecycle roundtrip (single-writer file, zod-validated on read)', async ()
   expect(readLifecycle(NAME)).toEqual({ state: 'working', ts: 1, event: 'UserPromptSubmit' });
 });
 
-test('metrics roundtrip', async () => {
+test('metrics roundtrip persists modelId and reads legacy files without modelId', async () => {
   await writeMetrics(NAME, {
     ts: 2,
     pct: 12,
     contextSizeTokens: 1_000_000,
-    model: 'Opus 5',
+    model: 'Fable 5.2',
+    modelId: 'claude-fable-5-2',
     costUsd: 1.2,
     renders: 1,
     rendersSince: 7,
     rateLimits: null,
   });
-  expect(readMetrics(NAME)?.pct).toBe(12);
+  expect(readMetrics(NAME)).toMatchObject({
+    pct: 12,
+    model: 'Fable 5.2',
+    modelId: 'claude-fable-5-2',
+  });
+
+  // Backwards compatibility: existing .metrics.json without a modelId field parses cleanly.
+  const path = metricsPath(NAME);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ts: 3,
+      pct: 5,
+      contextSizeTokens: 1_000_000,
+      model: 'Opus 5.5',
+      costUsd: null,
+      renders: 1,
+      rendersSince: 3,
+      rateLimits: null,
+    }),
+  );
+  expect(readMetrics(NAME)).toMatchObject({
+    ts: 3,
+    pct: 5,
+    model: 'Opus 5.5',
+    modelId: null,
+  });
 });
 
 test('resolveLiveState requires positive or bounded evidence for each transition', () => {

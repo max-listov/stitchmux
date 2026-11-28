@@ -16,9 +16,7 @@ const { createAgentCodingTools }: typeof import('stitchkit/agent-runtime/coding-
   await import(entry('agent-runtime/coding-tools.js'));
 const { createAgentHarnessFileResources }: typeof import('stitchkit/agent-runtime/harness') =
   await import(entry('agent-runtime/harness.js'));
-const { mountAgent }: typeof import('stitchkit/tools/agent') = await import(
-  entry('tools/agent.js')
-);
+const { mountAgentTools }: typeof import('stitchkit/tools') = await import(entry('tools.js'));
 const version = z
   .object({ version: z.string() })
   .parse(JSON.parse(await readFile(join(packageDirectory, 'package.json'), 'utf8'))).version;
@@ -63,7 +61,7 @@ try {
     await handle.close();
   }
 
-  const tools = mountAgent([], {
+  const tools = mountAgentTools({
     access: { open: 'local-operator' },
     runtimeTools: createAgentCodingTools({ root, authorize: () => true }),
   });

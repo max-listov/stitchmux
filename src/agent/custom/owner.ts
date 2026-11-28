@@ -1,4 +1,4 @@
-import type { AgentLanguageModelProvider } from 'stitchkit/agent-runtime';
+import type { AgentModelDriverFactory } from 'stitchkit/agent-runtime';
 import { ContentProducer } from '../../content/producer.ts';
 import { applyContextCommands, NativeContextPump } from '../../context/pump.ts';
 import { withNativeAdmission } from '../../runtime/admission.ts';
@@ -64,7 +64,7 @@ export class CustomOwner {
       throw new Error('Custom identity is absent');
     return this.session.nativeSession.id;
   }
-  async open(provider?: AgentLanguageModelProvider): Promise<void> {
+  async open(provider?: AgentModelDriverFactory): Promise<void> {
     if (!this.session.registrationGeneration) throw new Error('Custom registration is absent');
     this.journal = await openOwnedRuntimeJournal(this.m, {
       kind: 'worker',

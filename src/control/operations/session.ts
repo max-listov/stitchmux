@@ -7,7 +7,7 @@ import { readRuntimeCatalog } from '../../runtime/catalog.ts';
 import { typeKeys } from '../../session/keys.ts';
 import { removeRegisteredSession, restartSession, stopSession } from '../../session/lifecycle.ts';
 import { clearLifecycleBlock } from '../../session/lifecycleBlocks.ts';
-import { setSessionPinned } from '../../session/registry.ts';
+import { loadSessions, setSessionPinned } from '../../session/registry.ts';
 import { withSessionRegistryLock } from '../../session/registryLock.ts';
 import { sleepIdleSessions } from '../../session/sleep/autoSleep.ts';
 import {
@@ -67,7 +67,13 @@ import type {
 import type { ControlCreateSchema } from '../schema/session.ts';
 import { controlTarget } from '../target.ts';
 import type { OperationContext } from './context.ts';
-import { controlRefusal } from './refusal.ts';
+import {
+  admissionTimeoutMs,
+  controlRefusal,
+  innerBudget,
+  type RemainingBudget,
+  sleepIdleBudgetMs,
+} from './refusal.ts';
 
 type TargetInput = z.output<typeof ControlTargetSchema>;
 type CreateInput = z.output<typeof ControlCreateSchema>;
@@ -85,6 +91,25 @@ export const CONTROL_MODELS_CALL_BUDGET_MS = 5_000;
 /** Managed sessions and their runtimes: inventory, lifecycle, native state, models, commands, permissions, MCP, rewind, responses and waiting. */
 export function sessionOperations(context: OperationContext) {
   const { m, publisher, external, mutations, waits, reads, catalog, dependencies } = context;
+  const runMutation = <T>(
+    key: string,
+    work: (ctx: { signal: AbortSignal; remaining?: RemainingBudget }) => Promise<T>,
+    defaultMs: number,
+    signal?: AbortSignal,
+    remainingTimeoutMs?: RemainingBudget,
+  ) => {
+    const timeoutMs = admissionTimeoutMs(defaultMs, remainingTimeoutMs);
+    const remaining =
+      remainingTimeoutMs === undefined ? undefined : innerBudget(Date.now() + timeoutMs);
+    return mutations
+      .run(
+        key,
+        ({ signal: admitted }) =>
+          work(remaining === undefined ? { signal: admitted } : { signal: admitted, remaining }),
+        { ...(signal ? { signal } : {}), timeoutMs },
+      )
+      .catch(controlRefusal);
+  };
   return {
     cancelDelegation: (input: z.output<typeof DelegationCancelSchema>, signal?: AbortSignal) =>
       cancelDelegation(m, input, signal ?? new AbortController().signal),
@@ -96,63 +121,92 @@ export function sessionOperations(context: OperationContext) {
           }),
         )
         .catch(controlRefusal),
-    sleep: (input: z.output<typeof SleepRequestSchema>, signal?: AbortSignal) =>
-      mutations
-        .run(input.target.session, ({ signal: admitted }) => sleepSession(m, input, admitted), {
-          ...(signal ? { signal } : {}),
-          timeoutMs: 30_000,
-        })
-        .catch(controlRefusal),
-    sleepIdle: (input: z.output<typeof SleepIdleRequestSchema>, signal?: AbortSignal) =>
+    sleep: (
+      input: z.output<typeof SleepRequestSchema>,
+      signal?: AbortSignal,
+      rem?: RemainingBudget,
+    ) =>
+      runMutation(
+        input.target.session,
+        ({ signal: admitted, remaining }) =>
+          sleepSession(m, input, admitted, remaining ? { remainingTimeoutMs: remaining } : {}),
+        30_000,
+        signal,
+        rem,
+      ),
+    sleepIdle: (
+      input: z.output<typeof SleepIdleRequestSchema>,
+      signal?: AbortSignal,
+      rem?: RemainingBudget,
+    ) =>
       sleepIdleSessions(m, {
         idleAfterMs: input.idleAfterMinutes * 60_000,
         dryRun: input.dryRun,
-        // Answer inside the 30 s call budget with room for the receipts to travel back.
-        deadlineMs: Date.now() + 22_000,
+        deadlineMs: Date.now() + sleepIdleBudgetMs(rem),
         ...(signal === undefined ? {} : { signal }),
       }).then((receipts) => ({ machine: m.rcPrefix, dryRun: input.dryRun, receipts })),
-    wake: (input: z.output<typeof WakeRequestSchema>, signal?: AbortSignal) =>
-      mutations
-        .run(input.target.session, ({ signal: admitted }) => wakeSession(m, input, admitted), {
-          ...(signal ? { signal } : {}),
-          timeoutMs: 30_000,
-        })
-        .catch(controlRefusal),
-    pin: (input: z.output<typeof PinRequestSchema>, signal?: AbortSignal) =>
-      mutations
-        .run(
-          input.target.session,
-          async () => {
-            const session = controlTarget(m, input.target);
-            if (session.archived)
-              throw refusals.errors.ARCHIVED({ message: 'Archived sessions cannot be pinned' });
-            await setSessionPinned(m, session.name, input.pinned);
-            return { target: input.target, pinned: input.pinned };
-          },
-          { ...(signal ? { signal } : {}), timeoutMs: 15_000 },
-        )
-        .catch(controlRefusal),
+    wake: (
+      input: z.output<typeof WakeRequestSchema>,
+      signal?: AbortSignal,
+      rem?: RemainingBudget,
+    ) =>
+      runMutation(
+        input.target.session,
+        ({ signal: admitted, remaining }) => wakeSession(m, input, admitted, remaining),
+        30_000,
+        signal,
+        rem,
+      ),
+    pin: (input: z.output<typeof PinRequestSchema>, signal?: AbortSignal, rem?: RemainingBudget) =>
+      runMutation(
+        input.target.session,
+        async ({ signal: admitted }) => {
+          const session = controlTarget(m, input.target);
+          if (session.archived)
+            throw refusals.errors.ARCHIVED({ message: 'Archived sessions cannot be pinned' });
+          await setSessionPinned(m, session.name, input.pinned, admitted);
+          return { target: input.target, pinned: input.pinned };
+        },
+        15_000,
+        signal,
+        rem,
+      ),
     runtimes: () => readRuntimeCatalog(m),
     list: () => publisher.read(),
     external: () => external.read(),
     get: (input: TargetInput) => {
-      controlTarget(m, input.target);
-      const row = publisher
-        .read()
-        .sessions.find(
-          (session) =>
-            session.identity.session === input.target.session &&
-            session.identity.threadId === input.target.threadId,
-        );
-      if (!row)
-        throw refusals.errors.UNAVAILABLE({ message: 'Session has no prepared observation' });
-      return row;
+      const session = controlTarget(m, input.target);
+      const findRow = () =>
+        publisher
+          .read()
+          .sessions.find(
+            (row) =>
+              row.identity.session === input.target.session &&
+              row.identity.threadId === input.target.threadId,
+          );
+      const existing = findRow();
+      if (existing) return existing;
+      if (publisher.upsertNativeSession(m, session)) {
+        const projected = findRow();
+        if (projected) return projected;
+      }
+      throw refusals.errors.UNAVAILABLE({ message: 'Session has no prepared observation' });
     },
-    create: (input: CreateInput, signal?: AbortSignal, principal?: ChatPrincipal) =>
+    create: (input: CreateInput, signal?: AbortSignal, principal?: ChatPrincipal) => {
+      const publishCreated = <T extends { target: { session: string; threadId: string } }>(
+        receipt: T,
+      ): T => {
+        const created = loadSessions(m).find(
+          (row) => row.name === receipt.target.session && row.uuid === receipt.target.threadId,
+        );
+        if (created) publisher.upsertNativeSession(m, created);
+        dependencies.wakeObservation?.();
+        return receipt;
+      };
       // A retry of a create that already completed is answered from its receipt, outside the
       // admission: it performs no work, and refusing it for concurrency told the caller "busy"
       // about a session that already exists.
-      settledCreateRequest(m, input.requestId)
+      return settledCreateRequest(m, input.requestId)
         ? (dependencies.createManagedSession === undefined
             ? createControlSession(
                 m,
@@ -172,7 +226,9 @@ export function sessionOperations(context: OperationContext) {
                 undefined,
                 principal,
               )
-          ).catch(controlRefusal)
+          )
+            .then(publishCreated)
+            .catch(controlRefusal)
         : mutations
             .run(
               `create:${input.requestId}`,
@@ -198,7 +254,9 @@ export function sessionOperations(context: OperationContext) {
                     ),
               { ...(signal ? { signal } : {}), timeoutMs: 60_000 },
             )
-            .catch(controlRefusal),
+            .then(publishCreated)
+            .catch(controlRefusal);
+    },
     archive: (input: TargetInput, signal?: AbortSignal) =>
       mutations
         .run(
@@ -214,104 +272,127 @@ export function sessionOperations(context: OperationContext) {
       mutations
         .run(
           input.target.session,
-          ({ signal: admitted }) =>
-            acceptControlMessage(m, ChatPrincipalSchema.parse(principal), input, admitted),
+          async ({ signal: admitted }) => {
+            const receipt = await acceptControlMessage(
+              m,
+              ChatPrincipalSchema.parse(principal),
+              input,
+              admitted,
+            );
+            const notBeforeMs = input.notBefore === null ? null : Date.parse(input.notBefore);
+            if (notBeforeMs === null || !Number.isFinite(notBeforeMs) || notBeforeMs <= Date.now())
+              dependencies.wakeDelivery?.();
+            return receipt;
+          },
           { ...(signal ? { signal } : {}), timeoutMs: 15_000 },
         )
         .catch(controlRefusal),
-    start: (input: TargetInput, signal?: AbortSignal) =>
-      mutations
-        .run(
-          input.target.session,
-          async ({ signal: admitted }) => {
-            // Check sleeping state OUTSIDE `withSessionRegistryLock` to preserve the strict lock
-            // hierarchy (`profile-policy.lock -> admission.lock -> registry.lock`).
-            const candidate = controlTarget(m, input.target);
-            if (candidate.archived)
-              throw refusals.errors.ARCHIVED({ message: 'Archived sessions cannot be started' });
-            if (sleepUnsettled(m, candidate)) {
-              clearLifecycleBlock(m, candidate.name);
-              await wakeSleepingSession(m, candidate, admitted);
-              return { target: input.target, accepted: true as const };
-            }
-            return withSessionRegistryLock(m, async () => {
+    start: (input: TargetInput, signal?: AbortSignal, remainingTimeoutMs?: RemainingBudget) =>
+      runMutation(
+        input.target.session,
+        async ({ signal: admitted, remaining }) => {
+          // Check sleeping state OUTSIDE `withSessionRegistryLock` to preserve the strict lock
+          // hierarchy (`profile-policy.lock -> admission.lock -> registry.lock`).
+          admitted.throwIfAborted();
+          const candidate = controlTarget(m, input.target);
+          if (candidate.archived)
+            throw refusals.errors.ARCHIVED({ message: 'Archived sessions cannot be started' });
+          if (sleepUnsettled(m, candidate)) {
+            clearLifecycleBlock(m, candidate.name);
+            await wakeSleepingSession(m, candidate, admitted, undefined, remaining);
+            return { target: input.target, accepted: true as const };
+          }
+          return withSessionRegistryLock(
+            m,
+            async () => {
               admitted.throwIfAborted();
               const session = controlTarget(m, input.target);
               if (session.archived)
                 throw refusals.errors.ARCHIVED({ message: 'Archived sessions cannot be started' });
               clearLifecycleBlock(m, session.name);
-              await startSession(m, session.name, session.dir);
+              await startSession(m, session.name, session.dir, admitted);
               return { target: input.target, accepted: true as const };
+            },
+            admitted,
+          );
+        },
+        30_000,
+        signal,
+        remainingTimeoutMs,
+      ),
+    stop: (input: TargetInput, signal?: AbortSignal, remainingTimeoutMs?: RemainingBudget) =>
+      runMutation(
+        input.target.session,
+        async ({ signal: admitted }) => {
+          admitted.throwIfAborted();
+          const session = controlTarget(m, input.target);
+          const outcome = await stopSession(m, session.name);
+          return { target: input.target, accepted: true as const, ...outcome };
+        },
+        15_000,
+        signal,
+        remainingTimeoutMs,
+      ),
+    restart: (input: TargetInput, signal?: AbortSignal, remainingTimeoutMs?: RemainingBudget) =>
+      runMutation(
+        input.target.session,
+        async ({ signal: admitted }) => {
+          admitted.throwIfAborted();
+          const session = controlTarget(m, input.target);
+          try {
+            await restartSession(m, session);
+          } catch (error) {
+            // Refused while the existing owner is still alive: nothing was stopped.
+            throw refusals.errors.PRECONDITION_FAILED({
+              message: `Cannot restart: ${error instanceof Error ? error.message : String(error)}`,
             });
-          },
-          { ...(signal ? { signal } : {}), timeoutMs: 30_000 },
-        )
-        .catch(controlRefusal),
-    stop: (input: TargetInput, signal?: AbortSignal) =>
-      mutations
-        .run(
-          input.target.session,
-          async () => {
-            const session = controlTarget(m, input.target);
-            const outcome = await stopSession(m, session.name);
-            return { target: input.target, accepted: true as const, ...outcome };
-          },
-          { ...(signal ? { signal } : {}), timeoutMs: 15_000 },
-        )
-        .catch(controlRefusal),
-    restart: (input: TargetInput, signal?: AbortSignal) =>
-      mutations
-        .run(
-          input.target.session,
-          async () => {
-            const session = controlTarget(m, input.target);
-            try {
-              await restartSession(m, session);
-            } catch (error) {
-              // Refused while the existing owner is still alive: nothing was stopped.
-              throw refusals.errors.PRECONDITION_FAILED({
-                message: `Cannot restart: ${error instanceof Error ? error.message : String(error)}`,
-              });
-            }
-            return { target: input.target, accepted: true as const };
-          },
-          { ...(signal ? { signal } : {}), timeoutMs: 15_000 },
-        )
-        .catch(controlRefusal),
-    remove: (input: TargetInput, signal?: AbortSignal) =>
-      mutations
-        .run(
-          input.target.session,
-          async () => {
-            const session = controlTarget(m, input.target);
-            const removed = await removeRegisteredSession(m, session.name);
-            if (removed === null)
-              throw refusals.errors.NOT_FOUND({ message: 'Session is not registered' });
-            return { target: input.target, accepted: true as const, stopped: true, ...removed };
-          },
-          { ...(signal ? { signal } : {}), timeoutMs: 15_000 },
-        )
-        .catch(controlRefusal),
-    keys: (input: KeysInput, principal: ChatPrincipal, signal?: AbortSignal) =>
-      mutations
-        .run(
-          input.target.session,
-          async () => {
-            const session = controlTarget(m, input.target);
-            const refused = await typeKeys(m, session, input.text, chatPrincipalKey(principal));
-            if (refused !== null)
-              throw refusals.errors[
-                refused.reason === 'menu'
-                  ? 'MENU_OPEN'
-                  : refused.reason === 'no-composer'
-                    ? 'UNSUPPORTED'
-                    : 'NOT_RUNNING'
-              ]({ message: refused.message });
-            return { target: input.target, accepted: true as const };
-          },
-          { ...(signal ? { signal } : {}), timeoutMs: 15_000 },
-        )
-        .catch(controlRefusal),
+          }
+          return { target: input.target, accepted: true as const };
+        },
+        15_000,
+        signal,
+        remainingTimeoutMs,
+      ),
+    remove: (input: TargetInput, signal?: AbortSignal, remainingTimeoutMs?: RemainingBudget) =>
+      runMutation(
+        input.target.session,
+        async ({ signal: admitted }) => {
+          const session = controlTarget(m, input.target);
+          const removed = await removeRegisteredSession(m, session.name, admitted);
+          if (removed === null)
+            throw refusals.errors.NOT_FOUND({ message: 'Session is not registered' });
+          return { target: input.target, accepted: true as const, stopped: true, ...removed };
+        },
+        15_000,
+        signal,
+        remainingTimeoutMs,
+      ),
+    keys: (
+      input: KeysInput,
+      principal: ChatPrincipal,
+      signal?: AbortSignal,
+      remainingTimeoutMs?: RemainingBudget,
+    ) =>
+      runMutation(
+        input.target.session,
+        async ({ signal: admitted }) => {
+          admitted.throwIfAborted();
+          const session = controlTarget(m, input.target);
+          const refused = await typeKeys(m, session, input.text, chatPrincipalKey(principal));
+          if (refused !== null)
+            throw refusals.errors[
+              refused.reason === 'menu'
+                ? 'MENU_OPEN'
+                : refused.reason === 'no-composer'
+                  ? 'UNSUPPORTED'
+                  : 'NOT_RUNNING'
+            ]({ message: refused.message });
+          return { target: input.target, accepted: true as const };
+        },
+        15_000,
+        signal,
+        remainingTimeoutMs,
+      ),
     interrupt: (input: InterruptInput, signal?: AbortSignal) =>
       mutations
         .run(

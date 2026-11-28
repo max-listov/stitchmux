@@ -9,6 +9,7 @@ import { readManagedRuntimeStatus } from '../../runtime/status.ts';
 import { forgetAgentPane } from '../../tmux/agentPane.ts';
 import { hasSession, killSession } from '../../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../../types.ts';
+import { hasTmuxHost, isDirectSessionRunning } from '../host.ts';
 import { clearStatus } from '../status.ts';
 import { isProviderExecutable } from './processTree.ts';
 import { listSessionPanes } from './proof.ts';
@@ -81,6 +82,9 @@ export async function tmuxSessionAlive(
   name: string,
   signal?: AbortSignal,
 ): Promise<boolean | null> {
+  if (!hasTmuxHost(m)) {
+    return isDirectSessionRunning(m, name);
+  }
   try {
     return await hasSession(m, name, signal);
   } catch (error) {
@@ -123,6 +127,7 @@ export async function releaseTuiProcesses(
   s: Session,
   row: SleepRecord,
   signal: AbortSignal,
+  budgetMs = 10_000,
 ): Promise<void> {
   const initialRows = await processSnapshotAsync(signal);
   const panes = await listSessionPanes(m, s.name, signal);
@@ -146,7 +151,7 @@ export async function releaseTuiProcesses(
       } catch {
         /* already gone */
       }
-      await awaitRelease(row, signal, 4_000);
+      await awaitRelease(row, signal, Math.min(4_000, Math.max(1, Math.floor(budgetMs * 0.4))));
     }
   }
 
@@ -157,12 +162,16 @@ export async function releaseTuiProcesses(
   if (!(await processesReleasedAsync(row, signal))) {
     const remaining = await processSnapshotAsync(signal);
     signalConfirmedProcesses(row, remaining, 'SIGTERM');
-    await awaitRelease(row, signal, 3_000);
+    await awaitRelease(row, signal, Math.min(3_000, Math.max(1, Math.floor(budgetMs * 0.3))));
   }
   if (!(await processesReleasedAsync(row, signal))) {
     const stubborn = await processSnapshotAsync(signal);
     signalConfirmedProcesses(row, stubborn, 'SIGKILL');
-    const released = await awaitRelease(row, signal, 3_000);
+    const released = await awaitRelease(
+      row,
+      signal,
+      Math.min(3_000, Math.max(1, Math.floor(budgetMs * 0.3))),
+    );
     if (!released) {
       refuse(
         'SLEEP_PENDING',

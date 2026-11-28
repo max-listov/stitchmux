@@ -87,7 +87,7 @@ export interface DoctorReport {
   bundle: { path: string; present: boolean };
   rcPrefix: string;
   bootLabel: string;
-  bins: { claude: string; codex: string | null; tmux: string };
+  bins: { claude: string | null; codex: string | null; tmux: string | null };
   deps: { claude: boolean; codex: boolean; tmux: boolean };
   fleet: Awaited<ReturnType<typeof checkFleet>>;
   fleetSelfLabelled: boolean;
@@ -149,7 +149,7 @@ export async function buildDoctorReport(m: MachineConfig): Promise<DoctorReport>
   // reports that (`deps.tmux`) instead of failing on the way to asking it something.
   let atPrompt: DoctorReport['atPrompt'] = null;
   try {
-    atPrompt = existsSync(m.tmuxBin) ? await sessionsAtPrompt(m) : null;
+    atPrompt = m.tmuxBin && existsSync(m.tmuxBin) ? await sessionsAtPrompt(m) : null;
   } catch {
     atPrompt = null;
   }
@@ -168,11 +168,15 @@ export async function buildDoctorReport(m: MachineConfig): Promise<DoctorReport>
     bundle: { path: APP_BUNDLE, present: bundlePresent() },
     rcPrefix: m.rcPrefix,
     bootLabel: m.bootLabel,
-    bins: { claude: m.claudeBin, codex: m.codexBin ?? null, tmux: m.tmuxBin },
+    bins: {
+      claude: m.claudeBin ?? null,
+      codex: m.codexBin ?? null,
+      tmux: m.tmuxBin ?? null,
+    },
     deps: {
-      claude: existsSync(m.claudeBin),
+      claude: m.claudeBin ? existsSync(m.claudeBin) : false,
       codex: m.codexBin ? existsSync(m.codexBin) : false,
-      tmux: existsSync(m.tmuxBin),
+      tmux: m.tmuxBin ? existsSync(m.tmuxBin) : false,
     },
     fleet: fleetChecks,
     fleetSelfLabelled: selfLabelled,

@@ -1,6 +1,8 @@
 import type { ExecutorDelta } from 'stitchkit/agent-executor';
 import type { ClaudeRuntimeEvent, ClaudeSdkTurnUsage } from 'stitchkit/agent-executor/claude-sdk';
 import type { ContentProducer } from '../../../content/producer.ts';
+import { buildToolPayload } from '../../../content/toolPayload.ts';
+import { observedToolName } from '../../../content/toolSchema.ts';
 import type {
   NativeSnapshot,
   NativeUsage,
@@ -98,13 +100,15 @@ export class NativeProjection {
     }
 
     if (delta.type === 'tool-call') {
-      const name = delta.toolName.slice(0, 128);
+      const name = observedToolName(delta.toolName.slice(0, 128));
+      const payload = buildToolPayload({ toolName: name ?? 'tool', input: delta.input });
       this.content?.buffer.tool(turnId, delta.callId, {
         callId: delta.callId,
         name,
         lifecycle: 'running',
         outcome: 'unknown',
         exitCode: null,
+        ...payload,
       });
       this.appendItem({
         kind: 'tool',
@@ -122,13 +126,15 @@ export class NativeProjection {
     }
 
     if (delta.type === 'tool-result') {
-      const name = delta.toolName.slice(0, 128);
+      const name = observedToolName(delta.toolName.slice(0, 128));
+      const payload = buildToolPayload({ toolName: name ?? 'tool', output: delta.output });
       this.content?.buffer.tool(turnId, delta.callId, {
         callId: delta.callId,
         name,
         lifecycle: 'completed',
         outcome: delta.outcome === 'success' ? 'succeeded' : 'failed',
         exitCode: null,
+        ...payload,
       });
       this.appendItem({
         kind: 'tool',

@@ -3,27 +3,34 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createAgentCodingTools } from 'stitchkit/agent-runtime/coding-tools';
 import { z } from 'zod';
 import { invoke, output, refused } from './custom-tool-observation';
 import { processState as sharedProcessState } from './process-state.ts';
 
 // Optional explicit packed-consumer module for qualifying the upstream mount separately.
-const mountSpecifier = process.argv[2] ?? 'stitchkit/tools/agent';
-const { mountAgent }: typeof import('stitchkit/tools/agent') = await import(mountSpecifier);
+const mountSpecifier = process.argv[2] ?? 'stitchkit/tools';
+const { mountAgentTools }: typeof import('stitchkit/tools') = await import(mountSpecifier);
 const versionSchema = z.object({ version: z.string() });
-const factoryVersion = versionSchema.parse(
-  await Bun.file(new URL('../package.json', import.meta.resolve('stitchkit'))).json(),
-).version;
+async function readNearestPackageVersion(entry: string | URL): Promise<string> {
+  let dir = dirname(fileURLToPath(entry));
+  for (let i = 0; i < 8; i++) {
+    const candidate = join(dir, 'package.json');
+    if (existsSync(candidate)) return versionSchema.parse(await Bun.file(candidate).json()).version;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  throw new Error(`Could not locate package.json for ${String(entry)}`);
+}
+const factoryVersion = await readNearestPackageVersion(import.meta.resolve('stitchkit'));
 const mountEntry =
   process.argv[2] === undefined
-    ? import.meta.resolve('stitchkit/tools/agent')
+    ? import.meta.resolve('stitchkit/tools')
     : pathToFileURL(mountSpecifier);
-const mountVersion = versionSchema.parse(
-  await Bun.file(new URL('../package.json', mountEntry)).json(),
-).version;
+const mountVersion = await readNearestPackageVersion(mountEntry);
 if (factoryVersion !== mountVersion) throw new Error('Qualification package versions differ');
 
 /** Dependency qualification, not a managed-session/model E2E or a substitute tool implementation. */
@@ -42,7 +49,7 @@ async function fileBoundary() {
   await mkdir(outside);
   await writeFile(join(workspace, 'nested', 'source.txt'), 'original');
   await writeFile(join(outside, 'source.txt'), 'outside-fixture');
-  const tools = mountAgent([], {
+  const tools = mountAgentTools({
     access: { open: 'local-operator' },
     runtimeTools: createAgentCodingTools({ root: workspace, authorize: () => true }),
   });
@@ -66,7 +73,7 @@ async function fileBoundary() {
 
   const entered = Promise.withResolvers<void>();
   const allow = Promise.withResolvers<void>();
-  const delayed = mountAgent([], {
+  const delayed = mountAgentTools({
     access: { open: 'local-operator' },
     runtimeTools: createAgentCodingTools({
       root: workspace,
@@ -97,7 +104,7 @@ async function patchBoundary() {
   await writeFile(join(workspace, 'nested', 'source.txt'), 'same-content');
   await writeFile(join(outside, 'source.txt'), 'same-content');
   const positive = await invoke(
-    mountAgent([], {
+    mountAgentTools({
       access: { open: 'local-operator' },
       runtimeTools: createAgentCodingTools({ root: workspace, authorize: () => true }),
     }),
@@ -110,7 +117,7 @@ async function patchBoundary() {
   }
   const entered = Promise.withResolvers<void>();
   const allow = Promise.withResolvers<void>();
-  const tools = mountAgent([], {
+  const tools = mountAgentTools({
     access: { open: 'local-operator' },
     runtimeTools: createAgentCodingTools({
       root: workspace,
@@ -143,7 +150,7 @@ async function patchBoundary() {
 async function cancellation() {
   const workspace = join(root, 'commands');
   await mkdir(workspace);
-  const tools = mountAgent([], {
+  const tools = mountAgentTools({
     access: { open: 'local-operator' },
     runtimeTools: createAgentCodingTools({
       root: workspace,

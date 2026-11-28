@@ -16,7 +16,6 @@ producerMetrics.register('machineFile', () => machineFile.metrics());
 function resolveDefaults(platform: NodeJS.Platform): Record<string, unknown> {
   const mac = platform === 'darwin';
   return {
-    tmuxBin: mac ? '/opt/homebrew/bin/tmux' : '/usr/bin/tmux',
     projectsDir: `${HOME}/.claude/projects`,
     codexHome: `${HOME}/.codex`,
     codexSessionsDir: `${HOME}/.codex/sessions`,
@@ -37,15 +36,13 @@ function firstExisting(candidates: Array<string | null | undefined>): string | u
   return undefined;
 }
 
-function detectClaudeBin(): string {
-  const found = firstExisting([
+function detectOptionalClaudeBin(): string | undefined {
+  return firstExisting([
     Bun.which('claude'),
     `${HOME}/.local/bin/claude`,
     '/root/.bun/bin/claude',
     '/root/.local/bin/claude',
   ]);
-  if (!found) throw new Error('claude binary not found — set claudeBin in machine.json');
-  return found;
 }
 
 /**
@@ -84,10 +81,13 @@ export function detectAntigravityBin(
   ]);
 }
 
-function detectTmuxBin(): string {
-  const found = firstExisting([Bun.which('tmux'), '/opt/homebrew/bin/tmux', '/usr/bin/tmux']);
-  if (!found) throw new Error('tmux binary not found — set tmuxBin in machine.json');
-  return found;
+function detectOptionalTmuxBin(): string | undefined {
+  return firstExisting([Bun.which('tmux'), '/opt/homebrew/bin/tmux', '/usr/bin/tmux']);
+}
+
+function envPluginMode(): boolean {
+  const raw = process.env.STITCHMUX_PLUGIN_MODE?.trim().toLowerCase();
+  return raw === '1' || raw === 'true';
 }
 
 /**
@@ -112,7 +112,11 @@ export function loadMachineConfig(): MachineConfig {
     ...file,
     ...resolveMonitoringLocation(file),
   };
-  if (merged.claudeBin === undefined) merged.claudeBin = detectClaudeBin();
+  if (envPluginMode()) merged.pluginMode = true;
+  if (merged.claudeBin === undefined) {
+    const claude = detectOptionalClaudeBin();
+    if (claude) merged.claudeBin = claude;
+  }
   if (merged.codexBin === undefined) {
     const codex = detectOptionalBin('codex');
     if (codex) merged.codexBin = codex;
@@ -125,7 +129,10 @@ export function loadMachineConfig(): MachineConfig {
     const agy = detectAntigravityBin();
     if (agy) merged.antigravityBin = agy;
   }
-  if (merged.tmuxBin === undefined) merged.tmuxBin = detectTmuxBin();
+  if (merged.tmuxBin === undefined) {
+    const tmux = detectOptionalTmuxBin();
+    if (tmux) merged.tmuxBin = tmux;
+  }
   return MachineConfigSchema.parse(merged);
 }
 
@@ -138,7 +145,9 @@ export function rcName(m: MachineConfig, name: string): string {
  *  We pin the resolved paths into machine.json rather than re-detecting every load. */
 export function scaffoldMachineConfig(rcPrefix: string): MachineConfig {
   const merged: Record<string, unknown> = { ...resolveDefaults(PLATFORM), rcPrefix };
-  merged.claudeBin = detectClaudeBin();
-  if (merged.tmuxBin === undefined) merged.tmuxBin = detectTmuxBin();
+  const claude = detectOptionalClaudeBin();
+  if (claude) merged.claudeBin = claude;
+  const tmux = detectOptionalTmuxBin();
+  if (tmux) merged.tmuxBin = tmux;
   return MachineConfigSchema.parse(merged);
 }

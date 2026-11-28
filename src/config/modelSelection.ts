@@ -1,6 +1,8 @@
+import { AppError } from 'stitchkit';
 import { z } from 'zod';
 import { nativeModelProvider, withCodexCatalogRuntime } from '../agent/codex/catalogRuntime.ts';
 import { refusals } from '../control/schema/refusals.ts';
+import { effortAccepted } from '../control/selection.ts';
 import { modelSelectionLabel } from '../runtime/selectionSchema.ts';
 import type { MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
@@ -27,7 +29,17 @@ export async function validateModelSelection(
       for (let page = 0; page < 8; page++) {
         const result = z
           .object({
-            data: z.array(z.object({ id: z.string(), model: z.string().optional() })).max(64),
+            data: z
+              .array(
+                z.object({
+                  id: z.string(),
+                  model: z.string().optional(),
+                  supportedReasoningEfforts: z
+                    .array(z.object({ reasoningEffort: z.string() }))
+                    .optional(),
+                }),
+              )
+              .max(64),
             nextCursor: z.string().nullable(),
           })
           .parse(
@@ -37,13 +49,21 @@ export async function validateModelSelection(
               ...(cursor === null ? {} : { cursor }),
             }),
           );
-        if (result.data.some((model) => (model.model ?? model.id) === selection.model)) return;
+        const matched = result.data.find((model) => (model.model ?? model.id) === selection.model);
+        if (matched !== undefined) {
+          if (!effortAccepted(matched, selection.effort))
+            throw refusals.errors.UNSUPPORTED({
+              message: `Model ${modelSelectionLabel(selection)} does not offer the requested effort`,
+            });
+          return;
+        }
         if (result.nextCursor === null || result.nextCursor === cursor) break;
         cursor = result.nextCursor;
       }
       throw new Error('Selected model is absent from the authenticated catalog');
     });
   } catch (error) {
+    if (error instanceof AppError) throw error;
     log.error({ msg: 'managed model selection refused', selection, reason: String(error) });
     // The key is the caller's own input and the catalog publishes it, so naming it discloses
     // nothing; the reason stays owner-side because it can name host launch configuration.

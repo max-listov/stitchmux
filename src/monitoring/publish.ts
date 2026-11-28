@@ -1,6 +1,6 @@
 import { rmSync } from 'node:fs';
 import { monitoringStatusPath } from '../config/paths.ts';
-import type { Observed } from '../events/observe.ts';
+import type { Observed, ObservedSessionInputs } from '../events/observe.ts';
 import type { SessionBoundary } from '../session/boundary.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { writeEphemeralSnapshot } from '../util/atomic.ts';
@@ -43,13 +43,24 @@ export class MonitoringPublisher {
     seen: Observed,
     memoryBytes?: number | null,
     boundary?: SessionBoundary | null,
+    precomputed?: ObservedSessionInputs,
   ): MonitoringRow | null => {
     if (this.rows.length >= STATUS_MAX_ITEMS) {
       this.omitted++;
       return null;
     }
     const parsed = MonitoringRowSchema.safeParse(
-      projectMonitoringRow(m, s, startedAt, pane, seen, Date.now(), memoryBytes, boundary),
+      projectMonitoringRow(
+        m,
+        s,
+        startedAt,
+        pane,
+        seen,
+        Date.now(),
+        memoryBytes,
+        boundary,
+        precomputed,
+      ),
     );
     if (!parsed.success) {
       this.omitted++;

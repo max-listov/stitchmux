@@ -5,7 +5,11 @@ import { TranscriptJsonSchema } from '../../context/transcriptJsonSchema.ts';
 import { ApplicationPolicyEvidenceSchema } from '../../policy/reference.ts';
 import { RuntimeAppliedProfileSchema } from '../../policy/runtimeProfile.ts';
 import { RuntimeCapabilitiesSchema } from '../../runtime/capabilities.ts';
-import { NativePendingRequestSchema } from '../../runtime/projectionSchema.ts';
+import {
+  NativePendingRequestSchema,
+  RuntimePlanSchema,
+  RuntimeSubagentSchema,
+} from '../../runtime/projectionSchema.ts';
 import {
   AcceptedTurnOptionsSchema,
   NativeSelectionEvidenceSchema,
@@ -31,10 +35,10 @@ export const ControlTranscriptReadSchema = ControlTargetSchema.extend({
   // Wide enough for a whole report: an agent's final answer or a task notification carrying one
   // runs past 8 KB, and a consumer that parses either needs it intact, not cut mid-tag.
   textLimit: z.number().int().min(1).max(65_536).nullable().default(null),
-  /** Read the transcript of the agent this session spawned, by the id its `Agent` call carries. */
+  /** Read the transcript of a child agent this session spawned (Claude hex id or Antigravity UUID). */
   agent: z
     .string()
-    .regex(/^[0-9a-f]{1,64}$/)
+    .regex(/^(?:[0-9a-f]{1,64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/)
     .nullable()
     .default(null),
 }).strict();
@@ -68,6 +72,8 @@ export const ControlNativeSnapshotSchema = ContentReadSchema.extend({
   nativeSession: NativeSessionSchema.optional(),
   nativeProfile: RuntimeAppliedProfileSchema.optional(),
   driverCapabilities: RuntimeCapabilitiesSchema.optional(),
+  plan: RuntimePlanSchema.nullable().optional(),
+  subagents: z.array(RuntimeSubagentSchema).max(32).optional(),
 }).strict();
 export type ControlNativeSnapshot = z.infer<typeof ControlNativeSnapshotSchema>;
 export const ControlNativeResponseSchema = ControlTargetSchema.extend({

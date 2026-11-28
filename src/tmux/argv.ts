@@ -4,6 +4,9 @@ import type { MachineConfig } from '../types.ts';
  *  goes through this, so an isolated instance (dev) is fully confined to its own tmux server. Unset
  *  socket → the default socket (prod), i.e. current behaviour. Exported for the test. */
 export function tmuxArgv(m: MachineConfig, ...args: string[]): string[] {
+  if (!m.tmuxBin) {
+    throw new Error('tmux binary is not configured (tmux-not-configured)');
+  }
   // `-u`: UTF-8 output without depending on the caller's locale. Without LANG (a launchd service, a
   // Git hook run by a GUI editor) tmux rewrites control characters in format output, and the tab
   // every `-F` line is split on arrives as `_`.

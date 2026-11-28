@@ -1,13 +1,18 @@
+import { existsSync, statSync } from 'node:fs';
 import { AppError } from 'stitchkit';
+import { antigravityTranscriptPath } from '../../agent/antigravity/transcript.ts';
 import { lastActivityMs, transcriptMtimeMs } from '../../agent/index.ts';
 import { managedPeer } from '../../chat/identity.ts';
 import { processSnapshotAsync } from '../../external/processes.ts';
+import { runtimeCapabilities } from '../../runtime/capabilities.ts';
 import { hasNativeRuntime } from '../../runtime/modes.ts';
 import { readManagedRuntimeStatus } from '../../runtime/status.ts';
+import { managedRuntimeView } from '../../runtime/view.ts';
 import { listAgentLiveness } from '../../tmux/agentPane.ts';
 import { lastClientActivityMs } from '../../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { log } from '../../util/log.ts';
+import { usesDirectHost } from '../host.ts';
 import { readLifecycleBlockForSession } from '../lifecycleBlocks.ts';
 import { loadSessions } from '../registry.ts';
 import { readLifecycle } from '../status.ts';
@@ -26,6 +31,7 @@ import { readSleepSafe, sleepBlocksStart } from './store.ts';
 export interface IdleAnchorInputs {
   readonly lastActivityMs: number | null;
   readonly transcriptMtimeMs: number | null;
+  readonly nativeActivityMs?: number | null;
   readonly startedAtMs: number | null;
   readonly awakeAtMs: number | null;
   readonly paneWorkingMs: number | null;
@@ -41,6 +47,7 @@ export function computeIdleAnchorMs(inputs: IdleAnchorInputs): number | null {
   const values = [
     inputs.lastActivityMs,
     inputs.transcriptMtimeMs,
+    inputs.nativeActivityMs ?? null,
     inputs.startedAtMs,
     inputs.awakeAtMs,
     inputs.paneWorkingMs,
@@ -67,8 +74,19 @@ const SKIP_CODES = new Set([
   'UNSUPPORTED',
 ]);
 
+function antigravityTranscriptMtimeMs(s: Session, m: MachineConfig): number | null {
+  if (s.agent !== 'antigravity') return null;
+  const path = antigravityTranscriptPath(s, m);
+  if (path === null || !existsSync(path)) return null;
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * One pass over this machine's sessions: every running, non-delegated Claude or Codex session idle
+ * One pass over this machine's sessions: every running, non-delegated sleep-capable session idle
  * at least `idleAfterMs`, oldest first, is put to sleep (or, with `dryRun`, decided without being
  * touched) under the same policy as a single `session.sleep`. Returns a receipt for each session the
  * pass considered. The daemon's opt-in auto-sleep and `session.sleep-idle` are both this pass.
@@ -89,7 +107,23 @@ export async function sleepIdleSessions(
 ): Promise<SleepIdleReceipt[]> {
   const now = options.now ?? Date.now();
   const sessions = loadSessions(m);
-  const liveness = await listAgentLiveness(m);
+  const directHost = usesDirectHost(m);
+  const needsTmuxLiveness =
+    !directHost &&
+    sessions.some(
+      (s) =>
+        !s.archived &&
+        s.delegation === undefined &&
+        runtimeCapabilities(s).sleep === true &&
+        (!hasNativeRuntime(s) || s.agent === 'codex'),
+    );
+  const liveness = needsTmuxLiveness
+    ? await listAgentLiveness(m)
+    : {
+        live: new Set<string>(),
+        startedAt: new Map<string, number>(),
+        agentGone: new Set<string>(),
+      };
   const receipts: SleepIdleReceipt[] = [];
   const receipt = (
     s: Session,
@@ -102,7 +136,7 @@ export async function sleepIdleSessions(
   for (const s of sessions) {
     options.signal?.throwIfAborted();
     if (s.archived || s.delegation !== undefined) continue;
-    if (s.agent !== 'claude' && s.agent !== 'codex') continue;
+    if (!runtimeCapabilities(s).sleep) continue;
     if (sleepBlocksStart(m, s)) continue;
 
     const native = hasNativeRuntime(s);
@@ -121,11 +155,15 @@ export async function sleepIdleSessions(
     const awakeAtMs = Number.isFinite(awakeAtRaw) ? awakeAtRaw : null;
     const startedSec = liveness.startedAt.get(s.name);
     const startedAtMs = startedSec !== undefined ? startedSec * 1000 : null;
-    const hasTerminal = !native || (s.agent === 'codex' && s.delegation === undefined);
+    const hasTerminal =
+      !directHost && (!native || (s.agent === 'codex' && s.delegation === undefined));
     const clientActivityMs = hasTerminal ? await lastClientActivityMs(m, s.name) : null;
+    const nativeActivityMs = native ? managedRuntimeView(m, s, now).activity.atMs : null;
+    const fileMtimeMs = transcriptMtimeMs(s, m) ?? antigravityTranscriptMtimeMs(s, m);
     const anchor = computeIdleAnchorMs({
       lastActivityMs: lastActivityMs(s, m),
-      transcriptMtimeMs: transcriptMtimeMs(s, m),
+      transcriptMtimeMs: fileMtimeMs,
+      nativeActivityMs,
       startedAtMs,
       awakeAtMs,
       paneWorkingMs: options.paneWorkingMs?.get(s.name) ?? null,

@@ -24,16 +24,18 @@ import { sleepBlocksStart } from '../session/sleep/store.ts';
 import { writeLaunchStamp } from '../session/status.ts';
 import { supervisorIsStale } from '../session/supervisorCode.ts';
 import { workingDirectoryIssue, workingDirectoryReason } from '../session/workingDirectory.ts';
+import { tmuxArgv } from '../tmux/argv.ts';
 import { capturePane, capturePaneScreen, sendKeysNamed } from '../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { promptInvocation } from '../util/env.ts';
 import { log, setStderrLogging } from '../util/log.ts';
+import { run } from '../util/spawn.ts';
 import { VERSION } from '../util/version.ts';
 
-const MIN_BACKOFF_MS = 2_000;
-const MAX_BACKOFF_MS = 60_000;
-const FAST_FAIL_MS = 5_000; // exited sooner than this == suspicious
-const FAST_FAILS_BEFORE_FORK = 3;
+export const MIN_BACKOFF_MS = 2_000;
+export const MAX_BACKOFF_MS = 60_000;
+export const FAST_FAIL_MS = 5_000; // exited sooner than this == suspicious
+export const FAST_FAILS_BEFORE_FORK = 3;
 
 const PICKER_WATCH_MS = 45_000; // give up watching for blocking startup menus after this
 const PICKER_POLL_MS = 1_000;
@@ -67,27 +69,63 @@ const PICKER_POLL_MS = 1_000;
  * Provider-agnostic: a no-op when the provider has no such menu or the policy is "off". Not awaited
  * by the supervisor — it self-terminates while the loop blocks on the agent's exit.
  */
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export async function settlePrompts(
   m: MachineConfig,
   s: Session,
   provider: AgentProvider,
   gone: AbortSignal,
+  expectedPaneId?: string,
 ): Promise<void> {
   const settle = provider.settleMenu;
   if (!settle) return;
+  // When bound to a specific tmux pane id (`%N`), address that exact pane directly without
+  // `onAgentPane`'s re-resolution retry so a recreated session pane can never receive an Enter.
+  const captureScreen = async (): Promise<string | null> => {
+    if (!expectedPaneId) return capturePaneScreen(m, s.name);
+    const res = await run(tmuxArgv(m, 'capture-pane', '-t', expectedPaneId, '-p'));
+    return res.code === 0 ? res.stdout : null;
+  };
+  const sendKey = async (key: string): Promise<boolean> => {
+    if (!expectedPaneId) {
+      await sendKeysNamed(m, s.name, key);
+      return true;
+    }
+    const res = await run(tmuxArgv(m, 'send-keys', '-t', expectedPaneId, key));
+    return res.code === 0;
+  };
   const deadline = Date.now() + PICKER_WATCH_MS;
   let state: MenuSettleState = initialMenuSettle;
   while (Date.now() < deadline) {
-    await Bun.sleep(PICKER_POLL_MS);
+    await sleepAbortable(PICKER_POLL_MS, gone);
     // The agent this watcher was answering for has exited: its menus are not this loop's to answer,
     // and a watcher left running would press keys at the NEXT launch beside that launch's own.
     if (gone.aborted) return;
-    let step: MenuSettleStep;
+    let screen: string | null;
     try {
-      step = settle(state, await capturePaneScreen(m, s.name), m);
+      screen = await captureScreen();
     } catch {
       continue; // pane not capturable yet (still spawning) — retry
     }
+    if (screen === null) {
+      if (expectedPaneId) return; // bound pane id no longer exists — never retry another pane
+      continue;
+    }
+    const step: MenuSettleStep = settle(state, screen, m);
     state = step.state;
     if (step.action.act === 'wait') continue;
     if (step.action.act === 'stop') {
@@ -100,7 +138,8 @@ export async function settlePrompts(
       return;
     }
     if (gone.aborted) return; // the agent exited while the screen was being read
-    await sendKeysNamed(m, s.name, step.action.key);
+    const sent = await sendKey(step.action.key);
+    if (!sent) return;
     log.info({
       msg: 'answered a blocking prompt',
       name: s.name,
@@ -172,14 +211,14 @@ export async function cmdRun(name: string | undefined): Promise<number> {
 
 /** Stop for good. The block is what keeps the daemon from starting the session again until an
  *  explicit start or restart clears it; the line says why to whoever attaches to the pane. */
-async function refuse(m: MachineConfig, s: Session, error: string): Promise<number> {
+export async function refuse(m: MachineConfig, s: Session, error: string): Promise<number> {
   await writeLifecycleBlock(m, sessionBlock(s, error));
   console.error(`stitchmux: ${error}`);
   return 1;
 }
 
 /** Leave the session to the daemon's heal, which starts it under the code installed now. */
-function handOver(name: string): number {
+export function handOver(name: string): number {
   log.info({
     msg: 'supervisor: stitchmux was updated since this process started — handing the session to heal',
     name,

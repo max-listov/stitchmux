@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { AgentKindSchema, SESSION_NAME_RE } from '../chat/identitySchema.ts';
+import {
+  AgentKindSchema,
+  AppIdSchema,
+  AppNamespaceSchema,
+  SESSION_NAME_RE,
+} from '../chat/identitySchema.ts';
 import { SessionProfileBindingSchema } from '../config/antigravityProfileSchema.ts';
 import {
   LaunchRecipeMetadataSchema,
@@ -9,6 +14,11 @@ import {
 } from '../config/launchSchema.ts';
 import { DelegationSchema } from '../delegation/schema.ts';
 import { ApplicationPolicyMetadataSchema } from '../policy/schema.ts';
+import {
+  SandboxPolicySchema,
+  SandboxUnixSocketSchema,
+  SessionResourceLimitsSchema,
+} from '../runtime/sandboxSchema.ts';
 
 /*
  * The session registry: a managed session, one still being created, and a lifecycle block. Every
@@ -135,6 +145,16 @@ export const SessionSchema = z.object({
     .min(1)
     .regex(SESSION_NAME_RE, "role: no '|', whitespace, '#' or ':' — a role is an address token")
     .optional(),
+  /** Immutable application ownership namespace pinned at creation when created by an App Grant. */
+  appNamespace: AppNamespaceSchema.optional(),
+  /** Explicit appIds granted access to this session beyond its owning appNamespace (no restart). */
+  appBindings: z.array(AppIdSchema).max(32).optional(),
+  /** Fail-closed OS process sandbox profile enforced inside `_run` around the provider process. */
+  sandbox: SandboxPolicySchema.optional(),
+  /** Host Unix sockets explicitly bind-mounted into a sandboxed provider process (per-space MCP). */
+  sandboxUnixSockets: z.array(SandboxUnixSocketSchema).max(16).optional(),
+  /** Cgroup resource limits applied outside `_run` via `stitchkit/service-host/work`. */
+  resourceLimits: SessionResourceLimitsSchema.optional(),
 });
 
 /** A fresh managed launch that has not yet produced an authoritative provider thread id. */

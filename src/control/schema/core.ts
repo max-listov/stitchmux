@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ManagedPeerSchema } from '../../chat/identitySchema.ts';
+import { AppIdSchema, AppNamespaceSchema, ManagedPeerSchema } from '../../chat/identitySchema.ts';
 import { LaunchRecipeMetadataSchema, NativeSessionSchema } from '../../config/launchSchema.ts';
 import { DelegationEvidenceSchema } from '../../delegation/schema.ts';
 import { ApplicationPolicyEvidenceSchema } from '../../policy/reference.ts';
@@ -56,6 +56,8 @@ export const ControlRowSchema = z
     applicationPolicy: ApplicationPolicyEvidenceSchema.optional(),
     delegation: DelegationEvidenceSchema.optional(),
     nativeProfile: RuntimeAppliedProfileSchema.optional(),
+    appNamespace: AppNamespaceSchema.optional(),
+    appBindings: z.array(AppIdSchema).max(32).optional(),
     capabilities: z
       .object({
         message: z.boolean(),

@@ -18,13 +18,13 @@ import {
   writeSessionsUnlocked,
 } from '../src/session/registry.ts';
 import { computeIdleAnchorMs } from '../src/session/sleep/autoSleep.ts';
-import { sleepSession } from '../src/session/sleep/operations.ts';
 import {
-  classifyTuiProcessTree,
   type DeclaredMcpSpec,
   loadDeclaredMcpSpecs,
   matchesAnyMcpSpec,
-} from '../src/session/sleep/processTree.ts';
+} from '../src/session/sleep/mcpSpecs.ts';
+import { sleepSession } from '../src/session/sleep/operations.ts';
+import { classifyTuiProcessTree } from '../src/session/sleep/processTree.ts';
 import {
   evaluateSleepPolicy,
   type SessionHealthState,

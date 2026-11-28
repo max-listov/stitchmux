@@ -19,6 +19,8 @@ import { lastSignOfLife } from '../events/observe.ts';
 import { paneWorkingSince } from '../events/paneActivity.ts';
 import { loadOutboxAcked } from '../fleet/flush.ts';
 import { loadOutbox } from '../fleet/outbox.ts';
+import { resolveSessionModel } from '../monitoring/project.ts';
+import type { ModelReason } from '../monitoring/schema.ts';
 import { freshestLimits, type ProfileView, profileViews, viewsBySession } from '../quota/view.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import type { PlanLimits } from '../runtime/planLimitsSchema.ts';
@@ -48,7 +50,6 @@ import type {
 } from '../types.ts';
 import { humanizeDuration } from '../util/duration.ts';
 import { promptInvocation } from '../util/env.ts';
-import { prettyModel } from './modelName.ts';
 
 // Last pane scan per session — lets the TUI skip the `tmux capture-pane` FORK for cards that
 // aren't visible (off-screen state is invisible anyway; it refreshes the moment it scrolls in).
@@ -68,6 +69,8 @@ export interface ListRow {
    *  cannot answer who MADE the model: `prettyModel` strips the `claude-` prefix, so a family
    *  nobody has heard of yet ("Mythos 6") would lose its vendor. The raw id keeps it. */
   modelId: string | null;
+  /** Why `model` is null, or null whenever `model` is known. Always populated by `buildRow`. */
+  modelReason?: ModelReason | null;
   /** Which account this session runs on and what it has spent, for the runtimes that report it. */
   account: NativeAccount | null;
   /** The account's plan windows, for the runtimes that report them. Null = never asked. */
@@ -119,6 +122,16 @@ async function buildRow(
     scanCache.delete(s.name); // stopped → drop stale scan so a restart re-captures
     const block = readLifecycleBlockForSession(m, s);
     const sleeping = showsAsSleeping(m, s, false);
+    const stoppedModel = resolveSessionModel({
+      agent: s.agent,
+      running: false,
+      blocked: block !== null,
+      native: native !== null,
+      nativeModelId: null,
+      transcriptModelId: null,
+      metrics: null,
+      startedAtSec: undefined,
+    });
     return {
       session: s,
       running: false,
@@ -127,8 +140,9 @@ async function buildRow(
       waitingFor: null, // nor waiting for anyone
       state: block ? 'blocked' : 'stopped',
       lifecycleError: block?.error ?? null,
-      model: null,
-      modelId: null,
+      model: stoppedModel.displayModel,
+      modelId: stoppedModel.modelId,
+      modelReason: stoppedModel.modelReason,
       account: null,
       planLimits: null,
       costUsd: null,
@@ -221,7 +235,16 @@ async function buildRow(
   }
   const uptimeSeconds = startedAt === undefined ? null : Math.floor(nowSec - startedAt);
   const restart = launchStaleReasons(readLaunchStamp(s.name), s, m, promptInvocation());
-  const modelId = native?.read.snapshot?.nativeSelection?.model.model ?? sessionModel(s, m);
+  const resolvedModel = resolveSessionModel({
+    agent: s.agent,
+    running: true,
+    blocked: state === 'blocked',
+    native: native !== null,
+    nativeModelId: native?.read.snapshot?.nativeSelection?.model.model ?? null,
+    transcriptModelId: sessionModel(s, m),
+    metrics,
+    startedAtSec: startedAt,
+  });
   return {
     session: s,
     running: true,
@@ -233,10 +256,12 @@ async function buildRow(
       native?.state === 'blocked'
         ? `native status unavailable: ${native.read.reason ?? native.read.snapshot?.reason ?? 'unknown'}`
         : null,
-    // Model from jsonl (source of truth), formatted for display — NOT scraped from the statusline,
-    // so a new family (Fable/Mythos/…) is never dropped by a name whitelist.
-    model: prettyModel(modelId),
-    modelId,
+    // Model from native selection or jsonl transcript first, with fresh status-line metrics as
+    // fallback for running interactive Claude sessions before their first assistant turn — never
+    // scraped from a rendered statusline whitelist.
+    model: resolvedModel.displayModel,
+    modelId: resolvedModel.modelId,
+    modelReason: resolvedModel.modelReason,
     // The live answer first, then the one kept from before it stopped: a blocked session still ran
     // on an account, and dropping the row made a consumer's plan bar read as "no plan".
     // What the runtime says about itself first, then what the session's PROFILE says: the same
@@ -353,6 +378,7 @@ export function toListItem(m: MachineConfig, r: ListRow): ListItem {
     lifecycleError: r.lifecycleError,
     model: r.model,
     modelId: r.modelId,
+    modelReason: r.modelReason ?? null,
     account: r.account,
     planLimits: r.planLimits,
     costUsd: r.costUsd,

@@ -1,3 +1,4 @@
+import { hasTmuxHost, listDirectSupervisors } from '../session/host.ts';
 import { agentPaneTarget, rememberAgentPane } from '../tmux/agentPane.ts';
 import { tmuxArgv } from '../tmux/argv.ts';
 import { PANE_INVENTORY_FORMAT, parsePaneInventory } from '../tmux/paneInventory.ts';
@@ -19,7 +20,8 @@ const inventories = new Map<
 >();
 /** How long an observation inventory stands in for a fresh one, for its readers outside the pass. */
 export const INVENTORY_FRESH_MS = 10_000;
-const inventoryKey = (m: MachineConfig) => JSON.stringify([m.stateDir, m.tmuxSocket, m.tmuxBin]);
+const inventoryKey = (m: MachineConfig) =>
+  JSON.stringify([m.stateDir, m.tmuxSocket, m.tmuxBin, m.pluginMode]);
 
 /** Process roots from the last inventory, or `null` when there is none fresh enough to trust. */
 export function observedProcessRoots(m: MachineConfig, nowMs = Date.now()): number[] | null {
@@ -128,29 +130,49 @@ async function invoke(
 }
 
 export async function observedSessionInventory(m: MachineConfig): Promise<Map<string, number>> {
-  // Printable separator: tmux sanitizes tab to "_" under a boot service's non-UTF-8 locale.
-  const result = await invoke(
-    tmuxArgv(
-      m,
-      'list-panes',
-      '-a',
-      '-F',
-      `${PANE_INVENTORY_FORMAT}|#{pane_pid}|#{pid}|#{pane_height}`,
-    ),
-  );
-  // A missing tmux server is positive evidence of no running panes, not an IO failure.
-  if (
-    result.code !== 0 &&
-    !/no server running|no sessions|error connecting .*No such file/.test(result.stderr)
-  ) {
-    throw new Error('tmux observation unavailable');
+  const direct = await listDirectSupervisors(m);
+  let startedAt = new Map<string, number>();
+  let roots = new Set<number>();
+  let agentPanes = new Map<string, string>();
+  let sessionPanePids = new Map<string, number[]>();
+  let peerLineLimits = new Map<string, number>();
+  if (hasTmuxHost(m)) {
+    // Printable separator: tmux sanitizes tab to "_" under a boot service's non-UTF-8 locale.
+    const result = await invoke(
+      tmuxArgv(
+        m,
+        'list-panes',
+        '-a',
+        '-F',
+        `${PANE_INVENTORY_FORMAT}|#{pane_pid}|#{pid}|#{pane_height}`,
+      ),
+    );
+    // A missing tmux server is positive evidence of no running panes, not an IO failure.
+    if (
+      result.code !== 0 &&
+      !/no server running|no sessions|error connecting .*No such file/.test(result.stderr)
+    ) {
+      throw new Error('tmux observation unavailable');
+    }
+    const parsed = parsePaneInventory(result.stdout, true);
+    // The pane each session records is the truth; this process's cache is only a memory of it. A
+    // session restarted by another process (`stitchmux restart --all` from a shell) gets a new pane, and a
+    // cache left on the old id would aim every capture at a pane that no longer exists.
+    for (const [name, pane] of parsed.agentPanes) rememberAgentPane(m, name, pane);
+    startedAt = parsed.startedAt;
+    roots = parsed.roots;
+    agentPanes = parsed.agentPanes;
+    sessionPanePids = parsed.sessionPanePids;
+    peerLineLimits = parsed.peerLineLimits;
   }
-  const parsed = parsePaneInventory(result.stdout, true);
-  // The pane each session records is the truth; this process's cache is only a memory of it. A
-  // session restarted by another process (`stitchmux restart --all` from a shell) gets a new pane, and a
-  // cache left on the old id would aim every capture at a pane that no longer exists.
-  for (const [name, pane] of parsed.agentPanes) rememberAgentPane(m, name, pane);
-  const roots = parsed.roots;
+  for (const [name, at] of direct.startedAt) {
+    if (!startedAt.has(name)) startedAt.set(name, at);
+  }
+  for (const pid of direct.roots) roots.add(pid);
+  for (const [name, pids] of direct.sessionPids) {
+    const existing = sessionPanePids.get(name);
+    sessionPanePids.set(name, existing ? [...existing, ...pids] : [...pids]);
+  }
   const rootStarts = new Map<number, string>();
   if (process.platform === 'linux')
     for (const pid of roots) {
@@ -162,14 +184,15 @@ export async function observedSessionInventory(m: MachineConfig): Promise<Map<st
     at: Date.now(),
     roots: [...roots],
     rootStarts,
-    agentPanes: parsed.agentPanes,
-    sessionPanePids: parsed.sessionPanePids,
-    peerLineLimits: parsed.peerLineLimits,
+    agentPanes,
+    sessionPanePids,
+    peerLineLimits,
   });
-  return parsed.startedAt;
+  return startedAt;
 }
 
 export async function observedPane(m: MachineConfig, name: string): Promise<string | null> {
+  if (!hasTmuxHost(m)) return null;
   const result = await invoke(
     tmuxArgv(m, 'capture-pane', '-t', await agentPaneTarget(m, name), '-p', '-S', '-40'),
   );
@@ -182,6 +205,7 @@ export async function observedPanes(
   names: string[],
 ): Promise<Map<string, string | null>> {
   const panes = new Map<string, string | null>();
+  if (names.length === 0 || !hasTmuxHost(m)) return panes;
   for (let offset = 0; offset < names.length; offset += 8) {
     const chunk = names.slice(offset, offset + 8);
     const nonce = `stitchmux-${crypto.randomUUID()}`;

@@ -19,7 +19,7 @@ export const EXTERNAL_CONTENT_LIMITS = {
 };
 export const ExternalContentTargetSchema = z
   .object({
-    provider: z.enum(['codex', 'claude']),
+    provider: z.enum(['codex', 'claude', 'antigravity']),
     machine: z.string().regex(RC_PREFIX_RE).max(128),
     threadId: z.uuid(),
   })

@@ -22,6 +22,10 @@ export interface TailActivity {
   lastMessage: TranscriptMessage | null;
   /** Epoch ms of the most recent real conversation activity, never bare file mtime. */
   lastActivityMs: number | null;
+  /** Most recent real model id observed in the same tail window, when an extractor was supplied. */
+  lastModel?: string | null;
+  /** True when the read window already spanned the full bounded ladder (or whole file). */
+  exhausted?: boolean;
 }
 
 /**
@@ -88,30 +92,61 @@ export function readTailActivity(
   path: string,
   parse: TailMessageParser,
   textLimit = LAST_MESSAGE_TEXT_LIMIT,
+  extractModel?: (lines: string[]) => string | null,
 ): TailActivity {
   const fastLines = readTailLines(path, FAST_TAIL_LINES, DEFAULT_TAIL_BYTES);
-  const fast =
+  const fastBase =
     fastLines.length === 0
       ? { lastMessage: null, lastActivityMs: null }
       : tailActivityFromMessages(parse(fastLines, 1, textLimit));
-  if (fast.lastActivityMs !== null) return fast;
-
-  let size: number;
-  try {
-    size = statSync(path).size;
-  } catch {
-    return fast;
+  const fastModel = extractModel ? extractModel(fastLines) : undefined;
+  let size: number | null = null;
+  const fitsInFast = (): boolean => {
+    if (size === null) {
+      try {
+        size = statSync(path).size;
+      } catch {
+        return true;
+      }
+    }
+    return size <= DEFAULT_TAIL_BYTES && fastLines.length < FAST_TAIL_LINES;
+  };
+  if (fastBase.lastActivityMs !== null && (extractModel === undefined || fastModel !== null)) {
+    return {
+      ...fastBase,
+      ...(extractModel ? { lastModel: fastModel ?? null } : {}),
+      exhausted: false,
+    };
   }
-  // When the whole file already fit inside the fast window, widening cannot reveal earlier lines.
-  if (size <= DEFAULT_TAIL_BYTES && fastLines.length < FAST_TAIL_LINES) return fast;
+  if (fitsInFast()) {
+    return {
+      ...fastBase,
+      ...(extractModel ? { lastModel: fastModel ?? null } : {}),
+      exhausted: true,
+    };
+  }
 
-  let widened: TailActivity = fast;
+  let widened: TailActivity = {
+    ...fastBase,
+    ...(extractModel ? { lastModel: fastModel ?? null } : {}),
+    exhausted: true,
+  };
   readTailUntil(path, WIDE_TAIL_LINES, (lines) => {
-    widened =
-      lines.length === 0
-        ? { lastMessage: null, lastActivityMs: null }
-        : tailActivityFromMessages(parse(lines, 1, textLimit));
-    return widened.lastActivityMs !== null;
+    // Reuse `fastBase` when activity was already found in the fast 120-line window so widening for
+    // `extractModel` never re-parses up to 2000 lines with the full message parser.
+    const base =
+      fastBase.lastActivityMs !== null
+        ? fastBase
+        : lines.length === 0
+          ? { lastMessage: null, lastActivityMs: null }
+          : tailActivityFromMessages(parse(lines, 1, textLimit));
+    const model = extractModel ? extractModel(lines) : undefined;
+    widened = {
+      ...base,
+      ...(extractModel ? { lastModel: model ?? null } : {}),
+      exhausted: true,
+    };
+    return base.lastActivityMs !== null && (extractModel === undefined || model !== null);
   });
   return widened;
 }

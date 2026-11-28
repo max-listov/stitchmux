@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
+import { fromAiSdkModel } from 'stitchkit/agent-runtime/ai-sdk';
 import { customArtifactStore } from '../src/agent/custom/artifacts.ts';
 import { openCustomEngine } from '../src/agent/custom/engine.ts';
 import { prepareCustomHost } from '../src/agent/custom/host.ts';
@@ -48,7 +49,7 @@ test('Custom composition resolves the accepted model and continues a signed appr
       root: join(root, 'owner'),
       session: s,
       host,
-      provider: { create: () => model },
+      provider: { create: () => fromAiSdkModel(model) },
       publish: () => undefined,
       onError: (error) => {
         throw error;

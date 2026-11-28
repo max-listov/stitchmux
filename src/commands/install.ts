@@ -88,12 +88,10 @@ export async function cmdInstall(args: string[]): Promise<number> {
     console.log(e instanceof Error ? e.message : String(e));
     return 1;
   }
-  // Rename window: the previous release's default labels give way to this release's, in the same
-  // step that retires the previous units (`installBoot`). REMOVE with the migration module.
-  const { adoptNewBootLabels } = await import('../migration/renameFromCcmux.ts');
-  if (adoptNewBootLabels(cfg)) console.log(`${cfg}: boot labels moved to this release's names`);
   const m = loadMachineConfig();
-  console.log(`detected: claude=${m.claudeBin} tmux=${m.tmuxBin} projects=${m.projectsDir}`);
+  console.log(
+    `detected: claude=${m.claudeBin ?? 'none'} tmux=${m.tmuxBin ?? 'none'} projects=${m.projectsDir}`,
+  );
   await installBoot(m, { force: flags.bool('force') });
   console.log(
     `install complete (${PLATFORM === 'darwin' ? 'launchd' : 'systemd'}). daemon running.`,

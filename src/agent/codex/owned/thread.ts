@@ -11,6 +11,7 @@ import { assertDelegatedCodexAcknowledgement } from '../../../delegation/codex.t
 import { delegationRefused } from '../../../delegation/resolve.ts';
 import { policySkillInputs } from '../../../policy/codex.ts';
 import { verifyApplicationPolicy } from '../../../policy/resolve.ts';
+import { buildCodexMcpOverlay, readMcpOverlay } from '../../../runtime/mcpOverlay.ts';
 import { readSelection } from '../../../runtime/selection.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { codexAppMessagePersisted } from '../appPickup.ts';
@@ -134,16 +135,23 @@ export async function openOwnedThread(
         return overrides;
       }
       // Preserve effective server/profile approval & sandbox defaults (e.g. `-c` flags or user
-      // config.toml) instead of overwriting them with driver defaults.
+      // config.toml) instead of overwriting them with driver defaults, and merge per-session MCP.
+      const overlay = readMcpOverlay(m, initial);
+      const overlayMcp =
+        overlay !== null && overlay.length > 0 ? buildCodexMcpOverlay(overlay).mcpServers : null;
       const read = await controls.readConfig({ includeLayers: false, cwd }).catch(() => null);
       const parsed = read === null ? null : NativeConfigReadSchema.safeParse(read);
-      if (parsed === null || !parsed.success) return undefined;
-      const approval = ApprovalPolicySchema.safeParse(parsed.data.config.approval_policy);
-      const sandbox = SandboxModeSchema.safeParse(parsed.data.config.sandbox_mode);
-      if (!approval.success && !sandbox.success) return undefined;
+      const approval = parsed?.success
+        ? ApprovalPolicySchema.safeParse(parsed.data.config.approval_policy)
+        : null;
+      const sandbox = parsed?.success
+        ? SandboxModeSchema.safeParse(parsed.data.config.sandbox_mode)
+        : null;
+      if (!approval?.success && !sandbox?.success && overlayMcp === null) return undefined;
       return {
-        ...(approval.success ? { approvalPolicy: approval.data } : {}),
-        ...(sandbox.success ? { sandbox: sandbox.data } : {}),
+        ...(approval?.success ? { approvalPolicy: approval.data } : {}),
+        ...(sandbox?.success ? { sandbox: sandbox.data } : {}),
+        ...(overlayMcp === null ? {} : { config: { mcp_servers: overlayMcp } }),
       };
     },
     verifyThread: async ({ nativeThreadId, threadContext, controls }) => {

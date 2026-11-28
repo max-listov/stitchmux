@@ -25,8 +25,11 @@ export interface MetricsStatus {
   pct: number | null;
   /** context_window.context_window_size */
   contextSizeTokens: number | null;
-  /** model.display_name */
+  /** model.display_name (or model.id fallback when display_name is absent) */
   model: string | null;
+  /** model.id as reported by Claude Code statusLine JSON; optional for backwards compatibility with
+   *  existing records written before this field existed. */
+  modelId?: string | null;
   costUsd: number | null;
   /** How often the agent asks for this line, counted where it is already writing. */
   renders: number;
@@ -47,6 +50,12 @@ export const metricsPath = (name: string): string => `${STATUS_DIR}/${safe(name)
 
 const numberOrNull = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+const stringOrNull = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed === '' ? null : trimmed;
+};
 
 function readWindow(value: unknown): RateLimitWindow | null {
   if (typeof value !== 'object' || value === null) return null;
@@ -83,7 +92,8 @@ export function readMetricsFile(name: string): MetricsStatus | null {
       ts: row.ts,
       pct: numberOrNull(row.pct),
       contextSizeTokens: numberOrNull(row.contextSizeTokens),
-      model: typeof row.model === 'string' ? row.model : null,
+      model: stringOrNull(row.model),
+      modelId: stringOrNull(row.modelId),
       costUsd: numberOrNull(row.costUsd),
       renders: numberOrNull(row.renders) ?? 0,
       rendersSince: numberOrNull(row.rendersSince) ?? 0,

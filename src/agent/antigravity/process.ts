@@ -1,10 +1,11 @@
 import { join } from 'node:path';
-import { isAntigravityProfileBinding } from '../../config/antigravityProfileSchema.ts';
+import { delegationStopped } from '../../delegation/cancel.ts';
 import { recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
 import { managedRuntimeRoot } from '../../runtime/status.ts';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
 import { nativeRuntimeWake } from '../../runtime/wake.ts';
 import { loadSessions } from '../../session/registry.ts';
+import { ownerShouldSleep } from '../../session/sleep/store.ts';
 import { writeLaunchStamp } from '../../session/status.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { promptInvocation } from '../../util/env.ts';
@@ -12,13 +13,7 @@ import { withLock } from '../../util/lock.ts';
 import { log } from '../../util/log.ts';
 import { verifySessionProfile } from '../claude/namedProfiles.ts';
 import { computeStamp } from '../launch/launchStamp.ts';
-import { antigravityLaunchOptions } from './namedProfiles.ts';
 import { AntigravityOwner } from './owner.ts';
-import {
-  ANTIGRAVITY_MIN_VERSION,
-  ANTIGRAVITY_MULTIPROFILE_MIN_VERSION,
-  preflightAntigravity,
-} from './preflight.ts';
 
 /**
  * The pane process that owns one Antigravity ACP conversation.
@@ -32,15 +27,8 @@ export async function runAntigravityProcess(
   initial: Session,
   promote?: (session: Session) => Promise<Session>,
 ): Promise<void> {
+  if (delegationStopped(m, initial)) throw new Error('Delegated work has ended');
   verifySessionProfile(m, initial);
-  const binding = isAntigravityProfileBinding(initial.profile) ? initial.profile : undefined;
-  const launch = antigravityLaunchOptions(m, binding);
-  await preflightAntigravity(m, initial.flags, {
-    minVersion: launch.forceFileStorage
-      ? ANTIGRAVITY_MULTIPROFILE_MIN_VERSION
-      : ANTIGRAVITY_MIN_VERSION,
-    dataDir: launch.dataDir,
-  });
   const root = managedRuntimeRoot(m, initial);
   privateRuntimeDirectory(root);
   await withLock(
@@ -63,6 +51,7 @@ export async function runAntigravityProcess(
         const session = promote ? await promote(owner.identity) : owner.identity;
         writeLaunchStamp(session.name, computeStamp(session, m, promptInvocation()));
         while (!abort.signal.aborted) {
+          if (ownerShouldSleep(m, owner.identity) || delegationStopped(m, owner.identity)) break;
           if (wake.changed()) {
             const current = loadSessions(m).find((row) => row.name === session.name);
             const held = owner.identity;

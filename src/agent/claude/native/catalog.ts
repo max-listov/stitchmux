@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { AppError } from 'stitchkit';
 import { z } from 'zod';
 import type { ClaudeProfileBinding } from '../../../config/claudeProfileSchema.ts';
+import type { ModelSelection } from '../../../config/modelSelectionFlags.ts';
 import { pageModelCatalog } from '../../../control/modelPage.ts';
 import type {
   ControlModel,
@@ -10,11 +11,9 @@ import type {
   ControlModelsRead,
 } from '../../../control/schema/model.ts';
 import { refusals } from '../../../control/schema/refusals.ts';
+import { effortAccepted } from '../../../control/selection.ts';
 import { hasNativeRuntime } from '../../../runtime/modes.ts';
-import {
-  modelSelectionLabel,
-  type NativeModelSelection,
-} from '../../../runtime/selectionSchema.ts';
+import { modelSelectionLabel } from '../../../runtime/selectionSchema.ts';
 import { managedRuntimeRoot, readManagedRuntimeStatus } from '../../../runtime/status.ts';
 import { privateRuntimeDirectory, readPrivateJson } from '../../../runtime/store.ts';
 import { loadSessions } from '../../../session/registry.ts';
@@ -223,14 +222,19 @@ function hostCatalog(
  */
 export function validateClaudeSelection(
   m: MachineConfig,
-  selection: NativeModelSelection,
+  selection: ModelSelection,
   profile?: ClaudeProfileBinding,
 ): void {
   const best = hostCatalog(m, profile);
   if (best === null) return;
-  if (!best.models.some((row) => (row.model ?? row.id) === selection.model))
+  const row = best.models.find((item) => (item.model ?? item.id) === selection.model);
+  if (row === undefined)
     throw refusals.errors.MODEL_UNAVAILABLE({
       message: `Model ${modelSelectionLabel(selection)} is absent from this host's catalog`,
+    });
+  if (!effortAccepted(row, selection.effort))
+    throw refusals.errors.UNSUPPORTED({
+      message: `Model ${modelSelectionLabel(selection)} does not offer the requested effort`,
     });
 }
 

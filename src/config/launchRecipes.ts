@@ -6,6 +6,12 @@ import { envFilePath, stableJson } from '../agent/launch/launchInputs.ts';
 import { isReservedEnvKey, sessionEnvRecipe } from '../agent/launch/sessionEnv.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import type {
+  SandboxPolicy,
+  SandboxUnixSocket,
+  SessionResourceLimits,
+} from '../runtime/sandboxSchema.ts';
+import type {
+  AgentKind,
   LaunchRecipeMetadata,
   LaunchRecipeReference,
   MachineConfig,
@@ -22,6 +28,9 @@ export type ResolvedControlLaunch = {
   flags: string[];
   envFile?: string;
   launchRecipe?: LaunchRecipeMetadata;
+  sandbox?: SandboxPolicy;
+  sandboxUnixSockets?: SandboxUnixSocket[];
+  resourceLimits?: SessionResourceLimits;
 };
 
 function recipeDigest(recipe: MachineLaunchRecipe, beforeServices = false): string {
@@ -38,6 +47,11 @@ function recipeDigest(recipe: MachineLaunchRecipe, beforeServices = false): stri
     ...(recipe.collaborationMode === undefined
       ? {}
       : { collaborationMode: recipe.collaborationMode }),
+    ...(recipe.sandbox === undefined ? {} : { sandbox: recipe.sandbox }),
+    ...(recipe.sandboxUnixSockets === undefined
+      ? {}
+      : { sandboxUnixSockets: recipe.sandboxUnixSockets }),
+    ...(recipe.resourceLimits === undefined ? {} : { resourceLimits: recipe.resourceLimits }),
     ...(custom === undefined ? {} : { custom }),
   };
   return createHash('sha256').update(stableJson(canonical)).digest('hex');
@@ -121,7 +135,7 @@ export function resolveControlLaunchRecipe(
   workspace: string,
   reference: LaunchRecipeReference | undefined,
   callerFlags: readonly string[],
-  runtime: 'codex' | 'custom' = 'codex',
+  runtime: AgentKind = 'codex',
   acceptedDigest?: string,
 ): ResolvedControlLaunch {
   if (reference === undefined) return { flags: [...callerFlags] };
@@ -134,8 +148,16 @@ export function resolveControlLaunchRecipe(
   const parsed = MachineLaunchRecipeSchema.safeParse(configured);
   if (!parsed.success) unavailable(reference.id, 'host recipe definition is invalid');
   const recipe = parsed.data;
-  if ((recipe.custom === undefined ? 'codex' : 'custom') !== runtime)
+  if (recipe.custom !== undefined && runtime !== 'custom')
     unavailable(reference.id, 'recipe runtime differs from requested runtime');
+  if (recipe.custom === undefined && runtime === 'custom')
+    unavailable(reference.id, 'recipe runtime differs from requested runtime');
+  if (
+    recipe.custom === undefined &&
+    runtime !== 'codex' &&
+    (recipe.flags.length > 0 || recipe.collaborationMode !== undefined)
+  )
+    unavailable(reference.id, 'Codex recipe flags or collaborationMode require runtime codex');
   if (recipe.revision !== reference.revision)
     unavailable(reference.id, `requested revision ${reference.revision} is not active`);
   verifyAvailability(m, workspace, reference.id, recipe);
@@ -152,10 +174,17 @@ export function resolveControlLaunchRecipe(
     ...(recipe.collaborationMode === undefined
       ? {}
       : { collaborationMode: recipe.collaborationMode }),
+    ...(recipe.sandbox === undefined ? {} : { sandbox: recipe.sandbox }),
+    ...(recipe.resourceLimits === undefined ? {} : { resourceLimits: recipe.resourceLimits }),
   };
   return {
     flags: [...recipe.flags],
     ...(recipe.envFile === undefined ? {} : { envFile: recipe.envFile }),
+    ...(recipe.sandbox === undefined ? {} : { sandbox: recipe.sandbox }),
+    ...(recipe.sandboxUnixSockets === undefined
+      ? {}
+      : { sandboxUnixSockets: [...recipe.sandboxUnixSockets] }),
+    ...(recipe.resourceLimits === undefined ? {} : { resourceLimits: recipe.resourceLimits }),
     launchRecipe,
   };
 }
@@ -174,7 +203,7 @@ export function verifyManagedLaunchRecipe(
     session.dir,
     { id: session.launchRecipe.id, revision: session.launchRecipe.revision },
     [],
-    session.agent === 'custom' ? 'custom' : 'codex',
+    session.agent ?? 'codex',
     session.launchRecipe.digest,
   );
   if (
@@ -183,7 +212,9 @@ export function verifyManagedLaunchRecipe(
       stableJson(session.launchRecipe.capabilities) ||
     stableJson([
       ...resolved.flags,
-      ...(session.agent === 'custom' ? [] : modelSelectionFlags(session.modelSelection)),
+      ...(session.agent === 'codex' || session.agent === undefined
+        ? modelSelectionFlags(session.modelSelection)
+        : []),
     ]) !== stableJson(session.flags) ||
     resolved.envFile !== session.envFile
   )

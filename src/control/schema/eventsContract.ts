@@ -2,6 +2,7 @@ import { defineContract } from 'stitchkit';
 import { LOG_FRAME_MAX_BYTES, LogFrameSchema } from '../../chat/feedSchema.ts';
 import { EXTERNAL_MAX_BYTES, ExternalStatusSnapshotSchema } from '../../external/residentSchema.ts';
 import { WhoisEventSchema } from '../../session/identitySchema.ts';
+import { ACCOUNT_WATCH_MAX_BYTES, AccountWatchSnapshotSchema } from '../host/schema.ts';
 import { CONTROL_MAX_BYTES, ControlSnapshotSchema } from './core.ts';
 import { ControlNativeReadSchema, ControlNativeSnapshotSchema } from './native.ts';
 import { ChatFollowReadSchema, IdentityListReadSchema } from './reading.ts';
@@ -18,6 +19,17 @@ export const controlEventsContract = defineContract(
         item: ControlSnapshotSchema,
         format: 'ndjson',
         maxFrameBytes: CONTROL_MAX_BYTES + 1024,
+        heartbeatMs: 2000,
+      },
+    },
+    watchAccounts: {
+      method: 'GET',
+      path: '/accounts',
+      desc: 'Subscribe to local account and ProjectedPlanLimits snapshots scoped to the caller grant',
+      stream: {
+        item: AccountWatchSnapshotSchema,
+        format: 'ndjson',
+        maxFrameBytes: ACCOUNT_WATCH_MAX_BYTES + 1024,
         heartbeatMs: 2000,
       },
     },

@@ -182,6 +182,55 @@ export const NativeMcpServerSchema = z
   .strict();
 export type NativeMcpServer = z.infer<typeof NativeMcpServerSchema>;
 
+export const PlanStepStatusSchema = z.enum([
+  'pending',
+  'in_progress',
+  'completed',
+  'skipped',
+  'failed',
+]);
+export type PlanStepStatus = z.infer<typeof PlanStepStatusSchema>;
+
+export const PlanStepSchema = z
+  .object({
+    title: z.string().min(1).max(256),
+    status: PlanStepStatusSchema,
+  })
+  .strict();
+export type PlanStep = z.infer<typeof PlanStepSchema>;
+
+/** Read-only checklist reported by a runtime (e.g. `update_steps` or ACP `plan`). */
+export const RuntimePlanSchema = z
+  .object({
+    steps: z.array(PlanStepSchema).max(32),
+    updatedAt: z.iso.datetime().optional(),
+  })
+  .strict();
+export type RuntimePlan = z.infer<typeof RuntimePlanSchema>;
+
+export const RuntimeSubagentStateSchema = z.enum(['working', 'idle', 'killed', 'unknown']);
+export type RuntimeSubagentState = z.infer<typeof RuntimeSubagentStateSchema>;
+
+/**
+ * One child conversation spawned inside a runtime that owns its subagents (such as Antigravity).
+ * `directInput: false` states honestly that the child lives inside the parent process and accepts
+ * coordination only through the parent rather than direct user prompts.
+ */
+export const RuntimeSubagentSchema = z
+  .object({
+    conversationId: z.uuid(),
+    parentSessionId: z.uuid(),
+    role: z.string().min(1).max(256).nullable(),
+    typeName: z.string().min(1).max(128).nullable(),
+    agentName: z.string().min(1).max(128).nullable(),
+    state: RuntimeSubagentStateSchema,
+    stepCount: z.number().int().nonnegative().nullable(),
+    nestingDepth: z.number().int().nonnegative().nullable(),
+    directInput: z.literal(false),
+  })
+  .strict();
+export type RuntimeSubagent = z.infer<typeof RuntimeSubagentSchema>;
+
 export const NativeSnapshotSchema = z
   .object({
     protocol: z.literal(1),
@@ -238,6 +287,10 @@ export const NativeSnapshotSchema = z
     fileCheckpoints: z.boolean().optional(),
     /** Absent on runtimes that do not report their MCP servers; empty means it reported none. */
     mcpServers: z.array(NativeMcpServerSchema).max(64).optional(),
+    /** Latest task checklist reported by the runtime; absent on runtimes that do not publish one. */
+    plan: RuntimePlanSchema.nullable().optional(),
+    /** Child subagents spawned by this session, observed read-only from runtime state. */
+    subagents: z.array(RuntimeSubagentSchema).max(32).optional(),
   })
   .strict();
 export type NativeSnapshot = z.infer<typeof NativeSnapshotSchema>;

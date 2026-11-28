@@ -1,6 +1,8 @@
 import { providerFor } from '../agent/index.ts';
 import { chatEnabledFor } from '../config/chat.ts';
+import { readRuntimeInput } from '../runtime/input.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
+import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { readChatHold } from '../session/status.ts';
 import type { ChatMessage, MachineConfig, Session } from '../types.ts';
 import { loadAckedIds } from './ackLog.ts';
@@ -8,7 +10,8 @@ import { loadCursors } from './cursors.ts';
 import { holdReason } from './holdReason.ts';
 import { managedPeer, managedPeerKey } from './identity.ts';
 import { loadLedger } from './ledger.ts';
-import { isDue, pendingMessage } from './settlement.ts';
+import { nativePickupSettled } from './nativeRuntime.ts';
+import { isDue, pendingMessage, pickPendingDelivery } from './settlement.ts';
 import { unreadFor } from './store.ts';
 
 /**
@@ -68,9 +71,34 @@ export function blockingInbound(m: MachineConfig, s: Session, nowMs: number): Ch
     if (hasNativeRuntime(s)) {
       if (!chatEnabledFor(s, m)) return [];
       const key = managedPeerKey(managedPeer(m.rcPrefix, s));
+      const ledger = loadLedger(m);
+      const cursors = loadCursors(m);
+      const acked = loadAckedIds(m);
+      const pickup = cursors.pickups[key];
+      if (
+        pickup !== undefined &&
+        nativePickupSettled(
+          s,
+          pickup,
+          readRuntimeInput(m, s),
+          readManagedRuntimeStatus(m, s, nowMs),
+        )
+      ) {
+        // The armed pickup's own turn is already terminal and idle; only a later due message in
+        // the ledger can still block between-turn mutations.
+        const effectiveAcked = pickup.conditional ? new Set([...acked, pickup.messageId]) : acked;
+        const next = pickPendingDelivery(
+          ledger,
+          key,
+          cursors.delivered[key] ?? 0,
+          effectiveAcked,
+          nowMs,
+        ).pick;
+        return next === null ? [] : [next.msg];
+      }
       // Reading inbox does not cancel daemon delivery. The delivery cursor, not the
       // human/read cursor, decides whether another native turn is still due.
-      const pending = pendingMessage(loadLedger(m), key, loadCursors(m), loadAckedIds(m), nowMs);
+      const pending = pendingMessage(ledger, key, cursors, acked, nowMs);
       return pending === null ? [] : [pending];
     }
     return mailBlocksSettle(

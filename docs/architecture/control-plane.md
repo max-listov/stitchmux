@@ -4,7 +4,7 @@ description: Typed same-user IPC, bounded live snapshots and managed daemon life
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-11-28 01:39 +08:00
+updated: 2026-11-29 01:26 +08:00
 ---
 
 # Terminal-меню
@@ -428,12 +428,14 @@ only cancels that wait. Deadlines never acknowledge a message or declare a runni
 
 # Resident consumption
 
-Import `stitchmux/control-client` in Bun, or download the release's immutable `control-client.js`
-and verify `control-client.sha256`. The ESM asset bundles its dependencies and starts no runtime
-on import. The command-line bundle also remains self-contained/offline.
+Install `@stitchmux/client` from npm (`zod` and `stitchkit` are peer dependencies). Import the
+browser-safe contract, schemas and helpers from `@stitchmux/client`, and the local Unix-socket
+client from `@stitchmux/client/socket`. Importing the package starts no runtime. The command-line
+bundle remains self-contained and offline.
 
 ```ts
-import { createControlClient, currentControlSnapshot } from "stitchmux/control-client";
+import { currentControlSnapshot } from '@stitchmux/client';
+import { createControlClient } from '@stitchmux/client/socket';
 
 const client = createControlClient();
 const stop = new AbortController();
@@ -557,25 +559,29 @@ absent from the service on every machine, with nothing saying so.
   descriptor carries (`test/control-service.test.ts`); a parameterised route or a stream would make
   the projection refuse the whole service.
 
-The npm package `@stitchmux/client` (built by `scripts/package-client.ts`) has three entry points.
-The root (`src/client.ts`) exports the contract, the schemas, `refusals`, the resident status frames
-and `createInjectedControlClient` for a caller's transport, and loading it runs no Node code: a
-browser imports it as it is (`test/client-browser-entry.test.ts`; `scripts/verify-client.ts` runs the
-installed root in a context with a browser's globals only). `./socket` (`src/client-socket.ts`) has
-`createControlClient` for the local daemon socket, which reads the machine's configuration and
-loads the Unix transport; `./monitoring` exports the monitoring snapshot reader. All entry points
-come from one `Bun.build` with a shared chunk, so a schema reached through any is the same object; `zod` and
-`stitchkit` are peers, and the code carries the package version, not the source's `package.json`,
-nor the command line's self re-exec (`src/util/env.ts`; the default state root takes its home
-directory from `src/util/home.ts`). `scripts/verify-client.ts` installs the archive and refuses
-either, and refuses a build in which a module both entries import is emitted twice.
-The declaration build resolves relative source imports to ESM paths. The GitHub release carries the
-same npm archive and `client.sha256`. The package includes `native-stream.json`.
-Each operation's `effect` travels with `controlContract`, and the package exports its own
-`package.json`: the package version is the service revision, so a node serving a descriptor
-from an older client says which release that is. The package grants nothing and opens no connection. The operator owns the
-transport's socket path, node binding, credentials and exact service/revision/operation/effect
-grants.
+The npm package `@stitchmux/client` (built by `scripts/package-client.ts` through Stitchkit's
+`buildClientPackage` from `stitchkit/files/packaging`) has three code entry points and two
+exported JSON files. The root (`src/client.ts`) exports the contract, the schemas, `refusals`, the
+resident status frames and `createInjectedControlClient` for a caller's transport, and loading it
+runs no Node code: a browser imports it as it is (`test/client-browser-entry.test.ts`;
+`scripts/verify-client.ts` runs the installed root in a VM context with a browser's globals only).
+`./socket` (`src/client-socket.ts`) has `createControlClient` for the local daemon socket, which
+reads the machine's configuration and loads the Unix transport; `./monitoring` exports the
+monitoring snapshot reader. `buildClientPackage` builds all entry points over one module graph with
+shared chunks, keeps `zod` and `stitchkit` as peers, replaces the root `package.json` import with
+`{ version }` via `replaceModules`, refuses CLI/daemon/self-re-exec modules (`src/util/env.ts`; the
+default state root takes its home directory from `src/util/home.ts`) via `forbiddenModules`,
+normalizes emitted declarations for ESM, and proves the installed archive in Node and Bun plus a
+strict consumer typecheck (`proof.typecheck`, including `@ts-expect-error` assertions for narrowed
+refusals and operation effects) under both `bundler` and `NodeNext`. `scripts/package-client.ts`
+also writes `client.sha256` beside the tarball, and the GitHub release carries both. The package
+exports `./native-stream.json` and its own `./package.json` via `exportedFiles`: each operation's
+`effect` travels with `controlContract`, and the package version is the service revision, so a node
+serving a descriptor from an older client says which release that is. `scripts/verify-client.ts`
+adds archive privacy inspection, the browser-VM check of root `.`, Stitchwire descriptor projection
+from the installed package, and runtime `refusal()` checks for `session.sleep`. The package grants
+nothing and opens no connection. The operator owns the transport's socket path, node binding,
+credentials and exact service/revision/operation/effect grants.
 
 `message.cancel` withdraws one letter the caller itself queued and that has not been delivered. The
 mechanism was already there — a cancel tombstone in the ack log — reachable only from the command
@@ -809,7 +815,7 @@ Run against the checksum-verified published client and installed owner for relea
 
 `scripts/control-model-selection-acceptance.ts [stitchmux-entrypoint] [published-client-module]` uses isolated
 state and an isolated tmux socket with native authentication. The optional client module is the
-extracted, checksum-verified service package's `dist/index.js`; supplying it together with the
+extracted, checksum-verified service package's `dist/src/client.js`; supplying it together with the
 installed Stitchmux entrypoint tests the published boundary rather than only source imports.
 It proves empty-inventory service discovery, directory reads,
 two catalog models under one profile, native shell execution in Plan, same-ID refusal/retry, and
@@ -825,3 +831,42 @@ before sending the resulting policy into a real native turn; the installed prese
 `session.wake` используют exact registration, native evidence и общий admission lock.
 Authority, границы поддержки, receipts и durable state machine описаны в
 [Права executors и обратимый сон](./delegation-and-sleep.md).
+
+## App Grants and local host administration
+
+Local multi-application isolation on `control/api.sock` uses scoped capability tokens carried in the
+dedicated `x-stitchmux-grant` header (mutually exclusive with `x-stitchmux-session` and
+`authorization: Bearer`). Requests without auth headers retain unrestricted local owner authority.
+
+- **Local-only `controlHostContract`:** grant issuance, listing, revocation, pairing requests,
+  inspection and session bindings (`grant.*`, `session.bind`, `session.unbind`) live in a separate
+  contract (`prefix: 'control-host'`, `scope: 'local'`) that never enters `wireControlDescriptor`.
+  `refuseOutsideService` enforces an explicit allowlist of `controlContract` operations so
+  `declared-service` callers cannot reach host-local endpoints.
+- **Durable private store:** `<stateDir>/control/grants.json` (`0600`) stores SHA-256 token hashes
+  (verified with `timingSafeEqual`) and supports pre-seeded grant lists for embedded deployments.
+- **Centralized enforcement and zero existence oracle:** `hooks.authorize` applies default-deny
+  operation allowlists per grant (`fleet.list`, `letter.*`, `directory.list`, `session.keys`,
+  `external.*`, `daemon.performance*`, `peerRead.*` and host-admin operations are denied unless
+  explicitly permitted). `forwardable(principal)` is always `false` for an App Grant. Target-scoped
+  calls verify `appNamespace` / `appBindings` via `controlTarget()` and return the same
+  `IDENTITY_MISMATCH` error for foreign and missing sessions.
+- **Workspace and profile boundaries:** `session.create` pins `appNamespace` from the grant, checks
+  `allowedWorkspaces` after `realpath` resolution (blocking symlink escapes), and validates named
+  profiles against the grant's profile allowlist.
+- **Scoped streaming and immediate revocation:** `ControlPublisher.subscribeForGrant()` filters rows
+  per subscriber, recomputes `omitted` inside scope, suppresses idle ticks from foreign sessions,
+  and registers active `watch`/`watchNative`/`watchAccounts` streams in `GrantStreamRegistry` so
+  `grant.revoke` immediately aborts every stream owned by that grant.
+- **Host-local accounts, doctor and profile management (`controlHostContract` + `watchAccounts`):**
+  `account.list`, `account.probe` and `watchAccounts` project local `FleetAccount` rows with
+  `ProjectedPlanLimits` without exposing `fleet.list`; sessions and configured profiles are filtered
+  by the caller's App Grant scope and `profiles` allowlist strictly before calling `fleetAccounts()`.
+  `account.probe` enforces fail-closed non-invasive auth checks (never triggering interactive OAuth)
+  and refreshes `AccountPublisher`. `host.doctor` reports daemon version, operating mode
+  (`system` / `plugin`), provider binaries, `PATH` version conflicts and explicit
+  `unconfiguredReasons`. `profile.list`, `profile.doctor`, `profile.authStatus` (default-allowed for
+  App Grants within their `profiles` allowlist) and opt-in/owner mutations `profile.create`,
+  `profile.authStart` (non-hanging discriminated outcomes) and `profile.setProviderBin` allow GUI
+  onboarding without CLI commands or manual `machine.json` edits. None of these `controlHostContract`
+  operations are exported by `wireControlDescriptor`.

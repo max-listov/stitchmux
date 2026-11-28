@@ -4,7 +4,7 @@ description: The launch recipe — argv plus the external inputs an agent reads 
 type: architecture
 status: active
 created: 2026-08-25
-updated: 2026-11-27 14:41 +08:00
+updated: 2026-11-29 02:30 +08:00
 ---
 
 # What shapes a session
@@ -13,6 +13,37 @@ A running agent never re-reads what it was configured with. Everything below is 
 startup, and lands only on the next restart. So "would relaunching this session give it something
 different?" is the question `stitchmux list` answers in its `RESTART` column, and the launch stamp is
 what makes it answerable an hour later rather than something the operator has to remember.
+
+## Interactive TUI supervisor wrapper
+
+Interactive `claude` and `codex` tmux panes are supervised by a minimal POSIX `/bin/sh` wrapper
+(`<stateDir>/tui-supervisor.sh`, mode `0700`) rather than a resident Bun process. Keeping the pane
+root as `/bin/sh` cuts resident supervisor memory from ~38–45 MiB per session to ~0.15–1.5 MiB
+while preserving autonomous restarts even when the daemon is stopped, foreground PTY ownership,
+sibling tmux windows, and Linux OOM spine lowering (`isRunner` and `oomPlan` recognise both
+`tui-supervisor.sh` and legacy `_run`).
+
+Each launch iteration runs short-lived one-shot Stitchmux subcommands only around launch and exit:
+
+1. `_tui-prepare` runs every preflight guard (`supervisorIsStale`, `delegationStopped`,
+   `sleepBlocksStart`, `workingDirectoryIssue`, `missingConversation`, dead SSH-agent filtering,
+   identity grant, `writeLaunchStamp`) and atomically writes a `0600` shell plan under
+   `<stateDir>/tui-plans/` (mode `0700`).
+2. The wrapper sources the plan and deletes it immediately before starting the provider. Provider
+   environment variables flow through a POSIX assignment prefix (`K='V' /usr/bin/env -u ...`) so
+   values stay in `envp` rather than `argv`, and no subshell wraps the provider (`ppid(agent) ===
+   panePid`).
+3. When the provider declares startup menu settlement (`settleMenu`), the wrapper spawns a bounded
+   one-shot `_tui-settle` helper (`<= 45 s`) that checks pane generation (`TMUX_PANE` vs
+   `agentPaneTarget`) before every key press and exits as soon as the agent or supervisor exits.
+4. On provider exit, `_tui-after-exit` checks `sleepBlocksStart`, `delegationStopped`,
+   `supervisorIsStale`, exponential fast-fail backoff, Claude `--fork-session` recovery, and Codex
+   writer-conflict lifecycle blocks, printing the next `exit` or `retry` action.
+5. Fresh interactive Codex launches (`--bootstrap <generation>`) use `_tui-bootstrap-prepare` and a
+   one-shot `_tui-bootstrap-correlate` helper that completes CAS promotion to the minted rollout
+   UUID (or blocks and rolls back on failure) and exits immediately, leaving only `/bin/sh` and
+   `codex` resident in the pane. Native runtime drivers and `DirectSessionHost` continue using `_run`
+   and `_bootstrap` directly.
 
 ## Four layers, one recipe
 
@@ -66,6 +97,44 @@ uses that TUI's explicit interactive selector; it does not pass through the cont
 The control projections show only `{ id, revision, digest, capabilities, collaborationMode? }`. They do not show recipe
 flags, paths, required environment names, file contents or values. See the
 [control launch recipe decision](../decisions/2026-08-29-server-owned-control-launch-recipes.md).
+
+## Process sandbox and resource limits
+
+A server-owned launch recipe or an App Grant can bind an OS process sandbox policy
+(`sandbox: 'workspace-strict' | 'workspace-readonly'`), an optional list of allowlisted host Unix
+sockets (`sandboxUnixSockets`) and optional outer cgroup resource limits
+(`resourceLimits: { memoryMaxMb?, memorySwapMaxMb?, cpuQuotaPercent?, cpuWeight?, runtimeMaxSeconds? }`).
+Callers cannot specify or widen these fields on `session.create`. When multiple host policies apply
+(launch recipe, App Grant, or a sandboxed managed parent delegating a child), Stitchmux intersects
+them toward the stricter boundary (`workspace-readonly` > `workspace-strict`; smallest numeric
+resource cap wins) and persists the effective policy in the session registration and create receipt.
+Forks inherit the source session's sandbox, Unix socket allowlist and resource limits without
+widening them. OS process sandboxing requires a supported native runtime (`antigravity`, `codex`,
+`opencode`, or `claude`); `custom` and interactive terminal modes fail closed if a sandbox policy
+applies.
+
+Enforcement splits across two boundaries so every native provider child is confined without
+trapping the Stitchmux supervisor itself:
+
+1. **Outer cgroup scope (outside `_run`).** On Linux hosts with systemd user scopes,
+   `prepareSessionWorkCommand` and `TmuxSessionHost` attach `WorkScopeLimits` (`MemoryMax`,
+   `MemorySwapMax`, `CPUQuota`, `CPUWeight`, `RuntimeMaxSec`) to the session's
+   `systemd-run --user --scope` unit.
+2. **Inner OS process sandbox (inside `_run`).** Each supported native runtime owner (`antigravity`,
+   `codex`, `opencode`, `claude`) wraps its spawned provider child through
+   `stitchkit/agent-runtime/sandbox` (`bwrap` on Linux, `sandbox-exec` Seatbelt on macOS).
+   `workspace-strict` mounts only the session's canonical workspace writable (plus provider home
+   directories, system toolchains and a private per-session `/tmp`); `workspace-readonly` mounts
+   the workspace read-only so workspace writes are blocked at the kernel boundary. Both profiles
+   keep outbound network access enabled for provider APIs while denying sibling workspaces and
+   Stitchmux's entire `stateDir` (including outbound Unix-socket connects to Stitchmux control
+   sockets). Only explicitly declared session env keys and allowlisted runtime env keys pass
+   through; explicit `sandboxUnixSockets` entries outside `stateDir` are bound individually.
+
+Admission probes host sandbox availability before reserving a registration. If an effective policy
+requires `workspace-strict` or `workspace-readonly` and the host cannot create an OS sandbox,
+`session.create` fails closed with HTTP 409 `SANDBOX_UNAVAILABLE` rather than falling back to an
+unsandboxed process.
 
 An optional typed `modelSelection: { provider, model }` is independently fingerprinted and persisted
 with the session. It composes with the resolved flags using the existing native configuration path,
@@ -211,10 +280,10 @@ session whose file was removed that way is blocked at restart and says where it 
 
 `stitchmux env-file` warns when a profile change moves the place the conversation is looked for.
 
-Поиск возвращает вместе найденную историю, все корни проектов, в которых он пытался её найти,
-и причины недоступности. Текущий профиль сессии входит в область поиска даже до записи в реестр.
-Отказ supervisor перечисляет эти корни и найденный путь; ошибка чтения обозначается как
-`Search incomplete`, а не как отсутствие разговора. При неполном поиске новый разговор не
-создаётся даже без отметки `seen`. Отсутствующий корень (`ENOENT`) допускает первый запуск;
-нечитаемый или некорректный корень требует восстановления доступа перед `stitchmux start`.
+The search returns the located history alongside every project root that was inspected and any
+unavailability reasons. The session's current profile is included in the search scope even before a
+registry write. A supervisor refusal lists those roots and the located path; a read failure is
+reported as `Search incomplete` rather than as missing history. Under an incomplete search no new
+conversation is created even without a `seen` marker. A missing root (`ENOENT`) allows a first
+launch; an unreadable or invalid root requires restoring access before running `stitchmux start`.
 

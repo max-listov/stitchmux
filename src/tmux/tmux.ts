@@ -56,8 +56,11 @@ export async function listSessionsCreated(m: MachineConfig): Promise<Map<string,
 // dies. Prod sets none of these (uses defaults) → nothing is passed, behaviour unchanged.
 const INSTANCE_ENV_KEYS = [
   'STITCHMUX_STATE_DIR',
+  'STITCHMUX_DATA_DIR',
   'STITCHMUX_CACHE_DIR',
   'STITCHMUX_CONFIG',
+  'STITCHMUX_PLUGIN_MODE',
+  'BUN_BE_BUN',
 ] as const;
 
 function instanceEnvArgs(): string[] {
@@ -220,6 +223,37 @@ export async function setPaneOption(
   signal?: AbortSignal,
 ): Promise<void> {
   await onAgentPane(m, name, (target) => ['set-option', '-p', '-t', target, key, value], signal); // best-effort
+}
+
+/**
+ * Apply session-local and pane-local options in one chained tmux invocation instead of one fork
+ * per option on every session start.
+ */
+export async function applySessionOptionsBatch(
+  m: MachineConfig,
+  name: string,
+  sessionOptions: readonly (readonly [string, string])[],
+  paneOptions: readonly (readonly [string, string])[],
+  signal?: AbortSignal,
+): Promise<void> {
+  const sessionTarget = sessionOptionTarget(name);
+  await onAgentPane(
+    m,
+    name,
+    (paneTarget) => {
+      const args: string[] = [];
+      for (const [key, value] of sessionOptions) {
+        if (args.length > 0) args.push(';');
+        args.push('set-option', '-t', sessionTarget, key, value);
+      }
+      for (const [key, value] of paneOptions) {
+        if (args.length > 0) args.push(';');
+        args.push('set-option', '-p', '-t', paneTarget, key, value);
+      }
+      return args;
+    },
+    signal,
+  );
 }
 
 /** Literal text (`-l`) — for sending user/prompt text. */

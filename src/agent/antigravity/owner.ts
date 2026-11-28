@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import type { AgentEngineTurn } from 'stitchkit/agent-executor';
 import {
   type AcpConfigOption,
@@ -6,37 +5,56 @@ import {
   type AcpSession,
   createAcpDriver,
 } from 'stitchkit/agent-executor/acp';
-import type { AgentMessagePart } from 'stitchkit/agent-runtime';
-import { resolveMessageAttachments } from '../../attachments/pins.ts';
 import { isAntigravityProfileBinding } from '../../config/antigravityProfileSchema.ts';
+import { verifyManagedLaunchRecipe } from '../../config/launchRecipes.ts';
 import { ContentProducer } from '../../content/producer.ts';
+import { antigravityContextApi } from '../../context/antigravity.ts';
 import { applyContextCommands, NativeContextPump } from '../../context/pump.ts';
+import { contextMutationPending } from '../../context/store.ts';
+import { delegatedAntigravityOptions } from '../../delegation/antigravity.ts';
+import { delegationStopped } from '../../delegation/cancel.ts';
+import { recordDelegationApplied } from '../../delegation/evidence.ts';
 import { withNativeAdmission } from '../../runtime/admission.ts';
-import { type RuntimeInput, readRuntimeInput, writeRuntimeInput } from '../../runtime/input.ts';
-import {
-  isCancellableTurn,
-  readRuntimeInterrupt,
-  writeRuntimeInterrupt,
-} from '../../runtime/interrupt.ts';
-import { answerNativeCommand } from '../../runtime/response.ts';
-import { readSelection, seedNativeSelection } from '../../runtime/selection.ts';
-import { readRuntimeMode, shouldRestoreMode, writeRuntimeMode } from '../../runtime/sessionMode.ts';
+import { assertInferenceFreeCreate } from '../../runtime/creation.ts';
+import { readRuntimeInput, writeRuntimeInput } from '../../runtime/input.ts';
+import { registerRuntimeOwnership } from '../../runtime/ownership.ts';
+import { assertHostProcessSandboxAvailable } from '../../runtime/processSandbox.ts';
+import { mergeStricterSandboxPolicy } from '../../runtime/sandboxSchema.ts';
+import { seedNativeSelection } from '../../runtime/selection.ts';
 import { ManagedRuntimeStatusWriter } from '../../runtime/status.ts';
+import { nativeContextWake } from '../../runtime/wake.ts';
+import { sleepBlocksStart } from '../../session/sleep/store.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
+import { log } from '../../util/log.ts';
 import { verifySessionProfile } from '../claude/namedProfiles.ts';
+import { buildAntigravityDriverConfig } from './acpMeta.ts';
 import { writeAntigravityCatalog } from './catalog.ts';
+import {
+  type AntigravityMailboxes,
+  applyAntigravityInterrupt,
+  applyAntigravityMode,
+  applyAntigravityResponse,
+  applyAntigravitySelectionForTurn,
+  buildAntigravityTurnParts,
+} from './mailboxes.ts';
 import { antigravityLaunchOptions } from './namedProfiles.ts';
+import { restoreAntigravityPlanFromTranscript } from './plan.ts';
 import {
   ANTIGRAVITY_MIN_VERSION,
   ANTIGRAVITY_MULTIPROFILE_MIN_VERSION,
   fromAcpMode,
   preflightAntigravity,
   readAntigravityVersion,
-  toAcpMode,
 } from './preflight.ts';
 import { AntigravityProjection } from './projection.ts';
-import { antigravityContextApi } from './transcript.ts';
+import {
+  antigravitySessionDataDir,
+  discoverAntigravitySubagents,
+  extractSubagentInvocationsFromTranscript,
+  subagentDbStamp,
+} from './subagents.ts';
+import { antigravityTranscriptPath } from './transcript.ts';
 
 /**
  * The single-writer owner of one Antigravity ACP session, built on `stitchkit/agent-executor/acp`.
@@ -56,6 +74,7 @@ export class AntigravityOwner {
   private dispatched: string | null = null;
   private lastPublished = 0;
   private lastSequence = -1;
+  private lastSubagentStamp = '';
   private resolvedFiles = new Map<string, Uint8Array>();
   private abort = new AbortController();
   private contextPump: NativeContextPump;
@@ -79,6 +98,21 @@ export class AntigravityOwner {
     return this.admitted;
   }
 
+  private get mailboxes(): AntigravityMailboxes {
+    return {
+      m: this.m,
+      session: this.session,
+      generation: this.generation,
+      acpSession: this.acpSession,
+      activeTurn: () => this.activeTurn,
+      projection: this.observation.projection,
+      resolvedFiles: this.resolvedFiles,
+      syncConfigState: (options, source, turnId) => this.syncConfigState(options, source, turnId),
+      publishNow: () => this.publishNow(),
+      report: this.report,
+    };
+  }
+
   /** The session after ACP admission — carries the real `nativeSession.id` from `session/new`. */
   get identity(): Session {
     return this.session;
@@ -92,7 +126,20 @@ export class AntigravityOwner {
   async open(): Promise<void> {
     if (!this.session.registrationGeneration)
       throw new Error('Antigravity runtime requires a managed registration');
+    verifyManagedLaunchRecipe(this.m, this.session);
     verifySessionProfile(this.m, this.session);
+    const delegated = delegatedAntigravityOptions(this.session);
+    const sandboxProfile = mergeStricterSandboxPolicy(
+      this.session.sandbox,
+      delegated?.sandboxProfile,
+    );
+    if (sandboxProfile !== undefined) {
+      await assertHostProcessSandboxAvailable(this.m, { signal: this.abort.signal });
+    }
+    assertInferenceFreeCreate(
+      this.session,
+      sandboxProfile === undefined ? {} : { processSandboxAvailable: true },
+    );
     const binding = isAntigravityProfileBinding(this.session.profile)
       ? this.session.profile
       : undefined;
@@ -106,36 +153,24 @@ export class AntigravityOwner {
     const probe = await readAntigravityVersion(executable);
     const version = probe.ok ? probe.version : 'unknown';
 
-    const savedMode = readRuntimeMode(this.m, this.session);
-    const desiredMode =
-      shouldRestoreMode(savedMode, this.session.registrationGeneration) && savedMode !== null
-        ? toAcpMode(savedMode.mode)
-        : undefined;
-    const savedSelection = readSelection(this.m, this.session)?.options;
-    const desiredModel =
-      savedSelection?.runtime === 'antigravity'
-        ? savedSelection.model.model
-        : this.session.modelSelection?.model;
-    const desiredEffort =
-      savedSelection?.runtime === 'antigravity' ? savedSelection.effort : undefined;
-
-    this.driver = this.driverFactory({
-      executable,
-      args: ['acp', '--stdio', '--process-per-session', '--sandbox', ...launch.dirFlags],
-      ...(desiredModel === undefined ? {} : { model: desiredModel }),
-      ...(desiredEffort === undefined ? {} : { thoughtLevel: desiredEffort }),
-      ...(desiredMode === undefined ? {} : { mode: desiredMode }),
-      ...(this.m.antigravityMcpServers === undefined
-        ? {}
-        : { mcpServers: this.m.antigravityMcpServers }),
-      resolveFile: async (reference) => {
-        const bytes = this.resolvedFiles.get(reference);
-        if (bytes === undefined)
-          throw new Error(`Attached image ${reference} is not retained for this turn`);
-        return bytes;
-      },
-      requestTimeoutMs: 45_000,
-    });
+    this.driver = this.driverFactory(
+      buildAntigravityDriverConfig({
+        m: this.m,
+        session: this.session,
+        executable,
+        dirFlags: launch.dirFlags,
+        dataDir: launch.dataDir,
+        extraEnv: launch.extraEnv,
+        delegated,
+        sandboxProfile,
+        resolveFile: async (reference) => {
+          const bytes = this.resolvedFiles.get(reference);
+          if (bytes === undefined)
+            throw new Error(`Attached image ${reference} is not retained for this turn`);
+          return bytes;
+        },
+      }),
+    );
 
     const resumedId =
       this.session.nativeSession?.runtime === 'antigravity'
@@ -163,11 +198,29 @@ export class AntigravityOwner {
     };
     const admitted = { ...this.session, nativeSession };
     this.session = admitted;
+    const providerPid = acpSession.providerPid ?? process.pid;
     const content = new ContentProducer(this.m, admitted, this.generation);
     this.admitted = {
       content,
-      projection: new AntigravityProjection(this.m, admitted, content.buffer, this.generation),
+      projection: new AntigravityProjection(
+        this.m,
+        admitted,
+        content.buffer,
+        this.generation,
+        providerPid,
+      ),
     };
+    if (admitted.delegation !== undefined) {
+      await registerRuntimeOwnership(this.m, admitted, providerPid);
+    } else if (acpSession.providerPid !== undefined) {
+      await registerRuntimeOwnership(this.m, admitted, acpSession.providerPid).catch((error) => {
+        log.warn({
+          msg: 'native antigravity ownership registration skipped',
+          name: admitted.name,
+          err: String(error),
+        });
+      });
+    }
     // Clients may read native items immediately on observing ready.
     await content.writer.flushPending();
 
@@ -181,19 +234,29 @@ export class AntigravityOwner {
       await writeRuntimeInput(this.m, this.session, { ...priorInput, phase: 'uncertain' });
     }
 
+    const transcriptPath = antigravityTranscriptPath(admitted, this.m);
+    const restoredPlan = restoreAntigravityPlanFromTranscript(transcriptPath);
+    if (restoredPlan !== null) this.observation.projection.setPlan(restoredPlan);
+    this.observation.projection.seedSubagentMeta(
+      extractSubagentInvocationsFromTranscript(transcriptPath),
+    );
+    this.refreshSubagents(true);
+
     this.observation.projection.ready();
+    await recordDelegationApplied(this.m, admitted);
     await this.publishNow();
-    this.startContextPump();
+    this.serveContext(this.abort.signal);
   }
 
   async tick(): Promise<void> {
     if (this.failure !== null) throw this.failure;
     await withNativeAdmission(this.m, this.session, async () => {
-      await this.applyMode();
-      await this.applyResponse();
-      await this.applyInterrupt();
+      await applyAntigravityMode(this.mailboxes);
+      await applyAntigravityResponse(this.mailboxes);
+      await applyAntigravityInterrupt(this.mailboxes);
       await this.applyInput();
     });
+    this.refreshSubagents(false);
     const snap = this.observation.projection.snapshot();
     if (Date.now() - this.lastPublished >= 1_000 || snap.sequence !== this.lastSequence) {
       this.observation.projection.touch();
@@ -226,22 +289,51 @@ export class AntigravityOwner {
 
   private async publishNow(): Promise<void> {
     const snap = this.observation.projection.snapshot();
+    this.observation.content.publish();
+    // Never publish a terminal turn status to status.json before content.json is durably flushed,
+    // so any caller waking on turn completion always observes the turn's final content records.
+    if (snap.turn !== null && snap.turn.status !== 'inProgress') {
+      await this.observation.content.writer.flushPending();
+    }
     this.lastPublished = Date.now();
     this.lastSequence = snap.sequence;
     await this.writer.write(snap);
-    this.observation.content.publish();
   }
 
-  private startContextPump(): void {
-    this.contextPump.start(this.abort.signal, (signal) =>
-      applyContextCommands(
-        this.m,
-        this.session,
-        this.generation,
-        antigravityContextApi(this.m, this.session),
-        signal,
-      ),
+  private serveContext(signal: AbortSignal): void {
+    this.contextPump.start(signal, async (contextSignal) => {
+      const api = antigravityContextApi(this.m, this.session);
+      const wake = nativeContextWake(this.m, this.session, contextSignal);
+      let pending = false;
+      try {
+        while (!contextSignal.aborted) {
+          if (wake.changed() || pending) {
+            await applyContextCommands(this.m, this.session, this.generation, api, contextSignal);
+            pending = contextMutationPending(this.m, this.session);
+          }
+          await wake.wait(pending ? 200 : 60_000);
+        }
+      } finally {
+        wake.close();
+      }
+    });
+  }
+
+  private refreshSubagents(force: boolean): void {
+    const parentId = this.session.nativeSession?.id;
+    if (!parentId || !this.admitted) return;
+    const dataDir = antigravitySessionDataDir(this.session, this.m);
+    const stamp = subagentDbStamp(dataDir);
+    if (!force && stamp === this.lastSubagentStamp) return;
+    this.lastSubagentStamp = stamp;
+    const subagents = discoverAntigravitySubagents(
+      dataDir,
+      parentId,
+      this.admitted.projection.knownSubagents,
     );
+    if (subagents.length > 0 || (this.admitted.projection.snapshot().subagents?.length ?? 0) > 0) {
+      this.admitted.projection.setSubagents(subagents);
+    }
   }
 
   private async syncConfigState(
@@ -249,14 +341,11 @@ export class AntigravityOwner {
     source: 'admission' | 'settings',
     turnId: string | null,
   ): Promise<void> {
-    // What this owner's driver passes as images; whether the agent declared them is checked by the
-    // driver per prompt. The session API does not carry the agent's `promptCapabilities` itself —
-    // requested from Stitchkit.
     await writeAntigravityCatalog(
       this.m,
       this.session,
       configOptions,
-      this.driver?.capabilities.images === true,
+      this.acpSession?.initialized.agentCapabilities?.promptCapabilities?.image === true,
       this.acpSession?.sessionMeta,
     );
     const modelOpt = configOptions.find((option) => option.category === 'model');
@@ -285,127 +374,18 @@ export class AntigravityOwner {
     });
   }
 
-  private async applyMode(): Promise<void> {
-    const session = this.acpSession;
-    if (!session || this.activeTurn !== null) return;
-    const request = readRuntimeMode(this.m, this.session);
-    if (request === null || request.phase !== 'queued') return;
-    if (request.generation !== this.session.registrationGeneration) return;
-    try {
-      const updated = await session.setConfigOption('mode', toAcpMode(request.mode));
-      await this.syncConfigState(updated, 'settings', null);
-      this.observation.projection.setPermissionMode(request.mode);
-      await writeRuntimeMode(this.m, this.session, { ...request, phase: 'complete', reason: null });
-      await this.publishNow();
-    } catch (error) {
-      await writeRuntimeMode(this.m, this.session, {
-        ...request,
-        phase: 'failed',
-        reason: 'The runtime refused this permission mode',
-      });
-      await this.report(error);
-    }
-  }
-
-  private async applyResponse(): Promise<void> {
-    await answerNativeCommand(this.m, this.session.name, {
-      generation: this.generation,
-      pending: (requestId) => this.observation.projection.pendingRequest(requestId),
-      submit: async (command) => {
-        const turn = this.activeTurn;
-        if (turn === null || command.decision === null)
-          throw new Error('Validated approval disappeared');
-        const reply =
-          command.decision === 'accept' || command.decision === 'acceptForSession'
-            ? ({ kind: 'approve' } as const)
-            : ({ kind: 'deny', message: 'Denied by operator' } as const);
-        await turn.respond(command.requestId, reply);
-        this.observation.projection.resolvePending(command.requestId, command.decision);
-        await this.publishNow();
-      },
-    });
-  }
-
-  private async applyInterrupt(): Promise<void> {
-    const command = readRuntimeInterrupt(this.m, this.session);
-    if (command === null || !['queued', 'uncertain'].includes(command.phase)) return;
-    const cancellable = () =>
-      isCancellableTurn(this.observation.projection.snapshot(), command.generation, command.turnId);
-    if (!cancellable() || this.activeTurn === null) {
-      await writeRuntimeInterrupt(this.m, this.session, { ...command, phase: 'rejected' });
-      return;
-    }
-    await writeRuntimeInterrupt(this.m, this.session, { ...command, phase: 'uncertain' });
-    if (!cancellable() || this.activeTurn === null) {
-      await writeRuntimeInterrupt(this.m, this.session, { ...command, phase: 'rejected' });
-      return;
-    }
-    try {
-      await this.activeTurn.interrupt();
-    } catch (error) {
-      await writeRuntimeInterrupt(this.m, this.session, { ...command, phase: 'rejected' });
-      await this.report(error);
-      return;
-    }
-    await writeRuntimeInterrupt(this.m, this.session, { ...command, phase: 'accepted' });
-    await this.publishNow();
-  }
-
-  private async applySelectionForTurn(input: RuntimeInput): Promise<void> {
-    const session = this.acpSession;
-    if (!session) return;
-    const desired = input.turnOptions?.options ?? readSelection(this.m, this.session)?.options;
-    if (desired?.runtime !== 'antigravity') return;
-    let currentOptions = session.configOptions;
-    const currentModel = currentOptions.find((o) => o.category === 'model')?.currentValue;
-    if (desired.model.model !== currentModel) {
-      currentOptions = await session.setConfigOption('model', desired.model.model);
-    }
-    const currentEffort = currentOptions.find((o) => o.category === 'thought_level')?.currentValue;
-    if (desired.effort !== undefined && desired.effort !== currentEffort) {
-      currentOptions = await session.setConfigOption('thought_level', desired.effort);
-    }
-    await this.syncConfigState(currentOptions, 'settings', input.nativeId);
-  }
-
-  private async buildTurnParts(input: RuntimeInput): Promise<AgentMessagePart[]> {
-    this.resolvedFiles.clear();
-    const parts: AgentMessagePart[] = [{ type: 'text', text: input.text }];
-    const references = input.images ?? [];
-    if (references.length === 0) return parts;
-    const resolved = await resolveMessageAttachments(
-      this.m,
-      this.session,
-      input.messageId,
-      references,
-      AbortSignal.timeout(10_000),
-    );
-    if (resolved.length !== references.length)
-      throw new Error(
-        `Attached images are not retained: ${references.length} sent, ${resolved.length} resolved`,
-      );
-    for (const item of resolved) {
-      this.resolvedFiles.set(item.reference.id, new Uint8Array(readFileSync(item.path)));
-      parts.push({
-        type: 'file',
-        reference: item.reference.id,
-        mediaType: item.reference.mediaType,
-      });
-    }
-    return parts;
-  }
-
   private async applyInput(): Promise<void> {
     const session = this.acpSession;
     if (!session || this.activeTurn !== null) return;
+    if (sleepBlocksStart(this.m, this.session) || delegationStopped(this.m, this.session)) return;
     const input = readRuntimeInput(this.m, this.session);
     if (input?.phase !== 'queued' || input.nativeId === this.dispatched) return;
     if (this.observation.projection.snapshot().state !== 'idle') return;
 
     this.dispatched = input.nativeId;
     const startedAt = new Date().toISOString();
-    await this.applySelectionForTurn(input);
-    const parts = await this.buildTurnParts(input);
+    await applyAntigravitySelectionForTurn(this.mailboxes, input);
+    const parts = await buildAntigravityTurnParts(this.mailboxes, input);
 
     await writeRuntimeInput(this.m, this.session, {
       ...input,
@@ -434,18 +414,47 @@ export class AntigravityOwner {
     try {
       for await (const delta of turn.deltas) {
         if (this.abort.signal.aborted) return;
-        if (delta.type === 'turn-end') sawTerminal = true;
+        const isTerminal = delta.type === 'turn-end';
+        if (isTerminal) {
+          sawTerminal = true;
+          if (this.activeTurn === turn) {
+            this.activeTurn = null;
+          }
+        }
         this.observation.projection.applyDelta(delta);
+        if (
+          isTerminal ||
+          (delta.type === 'tool-result' &&
+            (delta.toolName === 'invoke_subagent' ||
+              delta.toolName === 'manage_subagents' ||
+              delta.toolName === 'send_message'))
+        ) {
+          this.refreshSubagents(true);
+        }
+        if (isTerminal) {
+          this.observation.content.publish();
+          await this.observation.content.writer.flushPending();
+        }
         await this.publishNow();
       }
       if (!sawTerminal && !this.abort.signal.aborted) {
+        if (this.activeTurn === turn) {
+          this.activeTurn = null;
+        }
         this.observation.projection.failTurn(turnId, 'failed');
+        this.observation.content.publish();
+        await this.observation.content.writer.flushPending();
         await this.publishNow();
       }
     } catch (error) {
       if (this.abort.signal.aborted) return;
+      if (this.activeTurn === turn) {
+        this.activeTurn = null;
+      }
       if (!sawTerminal) {
         this.observation.projection.failTurn(turnId, 'failed');
+        this.observation.content.publish();
+        await this.observation.content.writer.flushPending().catch(() => undefined);
         await this.publishNow().catch(() => undefined);
       }
       this.failure = error;

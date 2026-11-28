@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
   createDefaultLaunchdHostAdapter,
@@ -6,7 +6,6 @@ import {
   type LaunchdHostAdapter,
   reloadLaunchdJob,
 } from 'stitchkit/service-host';
-import { PREVIOUS_BOOT_UNITS } from '../migration/renameFromCcmux.ts';
 import type { MachineConfig } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
 import { bootArgv } from '../util/env.ts';
@@ -46,8 +45,8 @@ function pathEnv(m: MachineConfig): string {
     dirname(process.execPath), // the bun binary's dir (e.g. ~/.bun/bin) — so the daemon's restricted
     // launchd/systemd PATH can still find `bun` for any bare-name spawn. Defense-in-depth alongside
     // spawning bun by absolute path in code; without it, auto-update preflight failed silently.
-    dirname(m.claudeBin),
-    dirname(m.tmuxBin),
+    ...(m.claudeBin ? [dirname(m.claudeBin)] : []),
+    ...(m.tmuxBin ? [dirname(m.tmuxBin)] : []),
     '/usr/local/bin',
     '/usr/bin',
     '/bin',
@@ -72,6 +71,7 @@ function context(m: MachineConfig, macosLauncher?: string): BootContext {
 }
 
 function tmuxContext(m: MachineConfig, macosLauncher: string): TmuxBootContext {
+  if (!m.tmuxBin) throw new Error('tmux binary is not configured (tmux-not-configured)');
   return {
     label: tmuxBootLabel(m),
     tmuxBin: m.tmuxBin,
@@ -99,99 +99,10 @@ export async function applyLaunchAgent(
   await reloadLaunchdJob({ label, uid: UID, plistPath, content, expectedProgram, adapter });
 }
 
-/**
- * Rename window: retire the boot units the previous release installed before this one installs its
- * own, so two daemons never manage the same sessions. The old daemon unit is stopped and removed —
- * its tmux server and sessions survive (`KillMode=process` on Linux; on macOS the daemon is not their
- * parent). The old tmux LaunchAgent is NOT booted out: that would end the live server and every
- * session on it. Only its plist goes, so the next login starts the new agent alone. REMOVE with
- * `src/migration/renameFromCcmux.ts`.
- */
-export async function retirePreviousBootUnits(
-  m: MachineConfig,
-  deps: {
-    readonly mac: boolean;
-    readonly run: (argv: string[]) => Promise<unknown>;
-    readonly exists: (path: string) => boolean;
-    readonly unlink: (path: string) => void;
-    readonly plistPath: (label: string) => string;
-    readonly unitPath: (unit: string) => string;
-  } = {
-    mac: isMac,
-    run,
-    exists: existsSync,
-    unlink: unlinkSync,
-    plistPath: launchdPlistPath,
-    unitPath: systemdUnitPath,
-  },
-): Promise<string[]> {
-  const retired: string[] = [];
-  if (deps.mac) {
-    const daemon = PREVIOUS_BOOT_UNITS.launchdDaemon;
-    const daemonPlist = deps.plistPath(daemon);
-    if (m.bootLabel !== daemon && deps.exists(daemonPlist)) {
-      await deps.run(['launchctl', 'bootout', `gui/${UID}/${daemon}`]);
-      deps.unlink(daemonPlist);
-      retired.push(daemon);
-    }
-    const tmux = PREVIOUS_BOOT_UNITS.launchdTmux;
-    const tmuxPlist = deps.plistPath(tmux);
-    if (tmuxBootLabel(m) !== tmux && deps.exists(tmuxPlist)) {
-      deps.unlink(tmuxPlist);
-      retired.push(`${tmux} (plist only; the running server is kept)`);
-    }
-  } else {
-    const daemon = PREVIOUS_BOOT_UNITS.systemdDaemon;
-    const unit = deps.unitPath(daemon);
-    if (m.bootLabel !== daemon && deps.exists(unit)) {
-      await deps.run(['systemctl', 'disable', '--now', daemon]);
-      deps.unlink(unit);
-      await deps.run(['systemctl', 'daemon-reload']);
-      retired.push(daemon);
-    }
-  }
-  for (const unit of retired) console.log(`retired the previous release's boot unit ${unit}`);
-  return retired;
-}
-
-/**
- * Rename window, Linux: the machine's own settings for the daemon — a fleet resource slice, a memory
- * ceiling, an OOM score — live in the previous unit's drop-in directory, and they belong to the
- * daemon, not to its name. They are carried once the new unit is installed: installing refuses a
- * unit that already has drop-ins it did not write (0.96.2 on a development host: the copy made
- * before the install stopped it, and the machine ran without a daemon until it was moved aside).
- * Then the unit restarts so its slice applies. REMOVE with `src/migration/renameFromCcmux.ts`.
- */
-export async function carryPreviousDropIns(
-  m: MachineConfig,
-  deps: {
-    readonly run: (argv: string[]) => Promise<unknown>;
-    readonly exists: (path: string) => boolean;
-    readonly copyDir: (from: string, to: string) => void;
-    readonly unitPath: (unit: string) => string;
-  } = {
-    run,
-    exists: existsSync,
-    copyDir: (from, to) => cpSync(from, to, { recursive: true, force: false }),
-    unitPath: systemdUnitPath,
-  },
-): Promise<boolean> {
-  const previous = `${deps.unitPath(PREVIOUS_BOOT_UNITS.systemdDaemon)}.d`;
-  const next = `${deps.unitPath(m.bootLabel)}.d`;
-  if (m.bootLabel === PREVIOUS_BOOT_UNITS.systemdDaemon) return false;
-  if (!deps.exists(previous) || deps.exists(next)) return false;
-  deps.copyDir(previous, next);
-  await deps.run(['systemctl', 'daemon-reload']);
-  await deps.run(['systemctl', 'restart', m.bootLabel]);
-  console.log(`carried the previous unit's drop-ins to ${next} and restarted ${m.bootLabel}`);
-  return true;
-}
-
 export async function installBoot(
   m: MachineConfig,
   options: { force?: boolean } = {},
 ): Promise<void> {
-  await retirePreviousBootUnits(m);
   if (isMac) {
     const app = ensureMacosAppBundle({
       ...(options.force ? { force: true } : {}),
@@ -257,7 +168,6 @@ export async function installBoot(
       content: renderSystemdUnit(ctx),
     });
     console.log(`wrote ${unit} and enabled systemd ${m.bootLabel}`);
-    await carryPreviousDropIns(m);
   }
 }
 

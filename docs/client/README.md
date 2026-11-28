@@ -1,12 +1,12 @@
 # @stitchmux/client
 
-The Stitchmux client: typed control of Stitchmux sessions and monitoring snapshots (ESM, TypeScript
-declarations included). `zod` and `stitchkit` are peer dependencies — the client takes and returns
-their schemas and contracts.
+The Stitchmux client: typed control of Stitchmux sessions, resumable event streams, client-side
+freshness/error helpers, and monitoring snapshots (ESM, TypeScript declarations included). `zod`
+and `stitchkit` are peer dependencies — the client takes and returns their schemas and contracts.
 
 | Entry | What | Runs in |
 |---|---|---|
-| `@stitchmux/client` | `controlContract`, every schema, `refusals`, `createInjectedControlClient` | a browser, Bun, Node.js — loading it runs no Node code |
+| `@stitchmux/client` | `controlContract`, `controlEventsContract`, `controlHostContract`, schemas, `refusals`, `createInjectedControlClient`, `createUnaryControlClient`, failure classification, clock freshness, and delivery reconciliation helpers | a browser, Bun, Node.js — loading it runs no Node code |
 | `@stitchmux/client/socket` | `createControlClient` over the local daemon's socket | Bun, Node.js |
 | `@stitchmux/client/monitoring` | `readMonitoringStatus` and the snapshot schemas | Bun, Node.js |
 
@@ -26,21 +26,61 @@ const fleet = await client['fleet.list']({});
 await client.close();
 ```
 
-## Control over your own transport
+## Control and streams over your own transport
 
-From another machine or service, run the same operations over a transport you supply — for
-example a Stitchwire service caller. The function receives the operation's URL and request, and
-returns its `Response`:
+From another machine, service, relay proxy, or browser, run the same unary operations, host
+operations, contract identity check, and NDJSON event streams over a `fetch`-compatible transport
+you supply:
 
 ```ts
 import { createInjectedControlClient } from '@stitchmux/client';
 
-const client = createInjectedControlClient((url, init) => myTransport(url, init));
+const client = createInjectedControlClient((url, init) => myTransport(url, init), {
+  grantToken: myAppGrantToken,
+  timeoutMs: 30_000,
+});
+
+const identity = await client.identity();
 const directory = await client['directory.list']({ path: '/srv' });
+
+const abort = new AbortController();
+const stream = await client.watchNative.withOptions(
+  { target, cursor: null },
+  { signal: abort.signal },
+);
+for await (const frame of stream) {
+  // frame is validated against ControlNativeSnapshotSchema
+}
 ```
 
-Every operation and its schemas are in `controlContract`; each refusal a call can return is in
-`refusals`, with its code, HTTP status and whether a retry can succeed.
+When `grantToken` is provided, the client attaches `x-stitchmux-grant` to every unary, host,
+stream, and `identity()` request without mutating caller-supplied headers. Retries are disabled
+(`retry: { limit: 0 }`) so uncertain writes are never silently replayed.
+
+For consumers that only call unary `controlContract` operations without streams, use
+`createUnaryControlClient` and `ControlUnaryClient`.
+
+Every operation and its schemas are in `controlContract`, `controlEventsContract`, and
+`controlHostContract`; each refusal a call can return is in `refusals`, with its code, HTTP status,
+and whether a retry can succeed.
+
+## Failure classification, clock freshness, and delivery reconciliation
+
+The root `@stitchmux/client` entry exports pure browser-safe helpers shared by remote consumers:
+
+- `classifyControlFailure(errorOrLine)` / `isNonRetryableControlFailure(errorOrLine)` and
+  `NON_RETRYABLE_CONTROL_CODES` — classify both HTTP `ApiError` refusals and CLI/NDJSON stream
+  error lines so consumers stop reconnecting on deterministic refusals (`UNAUTHORIZED`,
+  `FORBIDDEN`, `IDENTITY_MISMATCH`, `NOT_FOUND`, `STREAM_UNAVAILABLE`, `FRAME_UNREPRESENTABLE`,
+  `STREAM_ITEM_INVALID`, `STREAM_PROTOCOL_ERROR`, oversized frames) while retrying transient
+  failures (`UNAVAILABLE`, `BUSY`, `TIMEOUT`, 502/503/504, `ECONNRESET`, EOF).
+- `sampleExternalClock(...)`, `externalClockNow(...)`, `projectValidUntil(...)`, and
+  `defaultMonotonicNow()` — map producer-domain `expiresAt` leases into the receiver's local
+  wall-clock domain with conservative round-trip and monotonic-drift bounds so stale snapshots are
+  never marked fresh under host clock skew.
+- `reconcileUnknownDelivery(client, input, options?)` — poll `message.operation` with bounded
+  attempts, deadline, and `AbortSignal` to settle an uncertain message delivery without
+  resubmitting it, short-circuiting immediately on non-retryable failures.
 
 ## Monitoring snapshots
 

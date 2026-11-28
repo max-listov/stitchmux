@@ -12,7 +12,6 @@ import { ChatMessageSchema } from '../chat/messageSchema.ts';
 import { principalOrigin } from '../chat/origin.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { loadMachineConfig } from '../config/machine.ts';
-import { adoptPreviousSource } from '../migration/renameFromCcmux.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import type { ChatMessage } from '../types.ts';
 
@@ -32,9 +31,7 @@ export async function cmdReceiveChat(
   }
   let message: ChatMessage;
   try {
-    message = ChatMessageSchema.parse(
-      adoptPreviousSource(JSON.parse(rawInput ?? (await Bun.stdin.text()))),
-    );
+    message = ChatMessageSchema.parse(JSON.parse(rawInput ?? (await Bun.stdin.text())));
   } catch {
     console.error('chat receive: invalid v2 envelope');
     return 1;

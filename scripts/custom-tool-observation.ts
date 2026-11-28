@@ -1,4 +1,4 @@
-import type { ToolSet } from 'ai';
+import type { AgentToolSet } from 'stitchkit/tools';
 import { z } from 'zod';
 
 const MountedFailureSchema = z.object({
@@ -13,7 +13,7 @@ export type ToolObservation =
 
 /** Observe the actual Promise channel; successful business data may contain an error field. */
 export async function invoke(
-  tools: ToolSet,
+  tools: AgentToolSet,
   name: string,
   input: unknown,
   signal?: AbortSignal,
@@ -24,7 +24,6 @@ export async function invoke(
     const value = await execute(input, {
       toolCallId: crypto.randomUUID(),
       messages: [],
-      context: undefined,
       ...(signal === undefined ? {} : { abortSignal: signal }),
     });
     return { kind: 'returned', value };

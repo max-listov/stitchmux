@@ -442,8 +442,8 @@ function scanForward(
     if (read <= 0) break;
     offset += read;
     let from = 0;
-    for (let at = 0; at < read; at++) {
-      if (buffer[at] !== 0x0a) continue;
+    let at = buffer.indexOf(0x0a, from);
+    while (at !== -1 && at < read) {
       // The byte just after the newline is where the next line starts, and therefore the only
       // offset a checkpoint may hold.
       const tail = buffer.subarray(from, at);
@@ -463,6 +463,7 @@ function scanForward(
       if (index.lines % CHECKPOINT_LINES === 0) index.checkpoints.push(lineEnd);
       from = at + 1;
       if (batch.length >= 4096) flush();
+      at = buffer.indexOf(0x0a, from);
     }
     if (from < read && !index.skipping) {
       pendingBytes += read - from;

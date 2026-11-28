@@ -1,7 +1,6 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DATA_DIR, DEFAULT_DATA_DIR, NATIVE_BACKEND_DIR } from '../config/paths.ts';
-import { PREVIOUS_COMMAND } from '../migration/renameFromCcmux.ts';
 import type { MachineConfig } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
 import { bootArgv, IS_DEV, SHIM_PATH } from '../util/env.ts';
@@ -39,7 +38,13 @@ export function shimContents(): string {
  * full test run as root on a systemd host rewrote the live unit at a temporary bundle that was gone
  * by the next restart.
  */
-export function ownsInstallation(dataDir: string = DATA_DIR, isDev: boolean = IS_DEV): boolean {
+export function ownsInstallation(
+  dataDir: string = DATA_DIR,
+  isDev: boolean = IS_DEV,
+  pluginMode: boolean = process.env.STITCHMUX_PLUGIN_MODE === '1' ||
+    process.env.STITCHMUX_PLUGIN_MODE === 'true',
+): boolean {
+  if (pluginMode) return false;
   return !isDev && dataDir === DEFAULT_DATA_DIR;
 }
 
@@ -50,21 +55,6 @@ export async function ensureShim(path = SHIM_PATH, want = shimContents()): Promi
   await atomicWrite(path, want, 0o755);
   log.info({ msg: 'installed PATH shim written', path });
   return true;
-}
-
-/**
- * Rename window: the previous release's command runs this installation. The machine's move from
- * the previous name deletes the code that command pointed at, and every session started before the
- * update — and every machine still on the previous release — keeps calling it. Only a command that
- * is already there is replaced, and only once the program it will run exists. REMOVE with the window.
- */
-export async function bridgePreviousCommand(
-  previous = PREVIOUS_COMMAND,
-  want = shimContents(),
-  program: string | undefined = bootArgv()[1] ?? bootArgv()[0],
-): Promise<boolean> {
-  if (!existsSync(previous) || program === undefined || !existsSync(program)) return false;
-  return ensureShim(previous, want);
 }
 
 async function installNativeBackend(): Promise<PackagedInstall | 'not-needed'> {
@@ -90,9 +80,8 @@ export async function ensureEmbeddedArtifacts(): Promise<PackagedInstall> {
 export async function ensureInstalledApp(m: MachineConfig): Promise<void> {
   // Before anything takes a lock: without the backend a lock cannot record who holds it.
   await installNativeBackend();
-  if (!ownsInstallation()) return;
+  if (!ownsInstallation(DATA_DIR, IS_DEV, m.pluginMode)) return;
   await installRoutedPrograms();
   await ensureShim();
-  await bridgePreviousCommand();
   await convergeBootUnit(m);
 }

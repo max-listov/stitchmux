@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
+import { fromAiSdkModel } from 'stitchkit/agent-runtime/ai-sdk';
 import { openCustomEngine } from '../src/agent/custom/engine.ts';
 import { prepareCustomHost } from '../src/agent/custom/host.ts';
 import { CustomProfile } from '../src/agent/custom/profile.ts';
@@ -36,7 +37,7 @@ test('Custom declared resources, lazy skill and applied profile retain pinned pr
     root: join(root, 'engine'),
     session: s,
     host,
-    provider: { create: () => model },
+    provider: { create: () => fromAiSdkModel(model) },
     publish: () => undefined,
     onError: (error) => {
       throw error;

@@ -34,10 +34,11 @@ export function tmuxBootLabel(m: Pick<MachineConfig, 'bootLabel' | 'tmuxBootLabe
  * never touch the production `com.stitchmux.tmux` LaunchAgent. Linux uses systemd and never uses one.
  */
 export function usesManagedTmuxAgent(
-  m: Pick<MachineConfig, 'tmuxSocket' | 'tmuxBootLabel'>,
+  m: Pick<MachineConfig, 'tmuxSocket' | 'tmuxBootLabel' | 'pluginMode' | 'tmuxBin'>,
   platform: NodeJS.Platform = PLATFORM,
 ): boolean {
   if (platform !== 'darwin') return false;
+  if (m.pluginMode === true || m.tmuxBin === undefined) return false;
   if (m.tmuxBootLabel !== undefined) return true;
   return m.tmuxSocket === undefined;
 }
@@ -55,7 +56,7 @@ export function managedTmuxPlistPath(
 
 /** True when this macOS instance has a managed tmux LaunchAgent plist installed on disk. */
 export function hasManagedTmuxUnit(
-  m: Pick<MachineConfig, 'bootLabel' | 'tmuxBootLabel' | 'tmuxSocket'>,
+  m: Pick<MachineConfig, 'bootLabel' | 'tmuxBootLabel' | 'tmuxSocket' | 'pluginMode' | 'tmuxBin'>,
   home: string = HOME,
   platform: NodeJS.Platform = PLATFORM,
 ): boolean {

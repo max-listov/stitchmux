@@ -4,7 +4,7 @@ description: Process ownership, identity, state, delivery, recovery and the resi
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-10-02 00:13 +07:00
+updated: 2026-11-29 01:26 +08:00
 ---
 
 # Ownership and admission
@@ -189,7 +189,7 @@ the reader cannot interrupt a blocked JavaScript event loop or forcibly cancel a
 or an event-window gap. Otherwise it returns only new events. Polling cadence belongs to the
 consumer; imports create no timers, processes, provider connections or subscriptions.
 
-The richer same-user control surface lives in `stitchmux/control-client`. `create` uses the existing
+The richer same-user control surface lives in `@stitchmux/client/socket`. `create` uses the existing
 pending/promotion registry transaction with an immutable request receipt and normalized workspace;
 retries cannot create a second writer. `archive` retains the provider rollout and ready row while
 stopping healing and the owned process group. `native` and `watchNative` expose the bounded item

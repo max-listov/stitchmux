@@ -39,18 +39,25 @@ export async function loadCatalog(d: Discovery): Promise<void> {
       throw new Error('No-inference admission could not verify the explicit model');
     await writeClaudeCatalog(d.m, d.session, models);
     const current = models.find((model) => model.isDefault) ?? models[0];
+    const requested = d.session.modelSelection;
+    const requestedEffort =
+      requested !== undefined && current?.id === requested.model ? requested.effort : undefined;
     if (current)
       d.projection.selection = {
         model: { provider: 'claude', model: current.id },
-        options: { runtime: 'claude', model: { provider: 'claude', model: current.id } },
+        options: {
+          runtime: 'claude',
+          model: { provider: 'claude', model: current.id },
+          ...(requestedEffort === undefined ? {} : { effort: requestedEffort }),
+        },
         source: d.session.modelSelection === undefined ? 'settings' : 'admission',
         turnId: null,
       };
-    const requested = d.session.modelSelection;
     if (requested !== undefined && models.some((model) => model.id === requested.model))
       await seedNativeSelection(d.m, d.session, {
         runtime: 'claude',
         model: { provider: 'claude', model: requested.model },
+        ...(requested.effort === undefined ? {} : { effort: requested.effort }),
       });
   } catch (error) {
     if (d.session.initialization === 'no-inference') throw error;

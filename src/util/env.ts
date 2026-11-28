@@ -5,26 +5,66 @@ import { APP_BUNDLE } from '../config/paths.ts';
 import { HOME } from './home.ts';
 
 /**
- * A spawnable invocation of THIS tool as an argv prefix — prepend a verb to re-exec
- * stitchmux (used by the tmux `_run` pane command and the injected prompt's <SELF>).
+ * True when running inside a `bun build --compile` single-file executable whose modules live in
+ * Bun's virtual `/$bunfs/` filesystem.
  *
- * P0-11: inside a `bun build --compile` binary, `import.meta.url` resolves to a
- * virtual bunfs path that is NOT a spawnable file. `process.execPath` IS the on-disk
- * executable there, so it's the correct primary. In dev (`bun run src/cli.ts`),
- * `process.execPath` is the `bun` binary, so we must re-exec as `bun <cli.ts>`.
+ * Checking `basename(process.execPath) !== 'bun'` broke when a host app ran the signed
+ * `stitchmux.js` bundle through a renamed compiled Bun binary with `BUN_BE_BUN=1` (e.g.
+ * `BUN_BE_BUN=1 /Applications/Host.app/.../desktop-runtime stitchmux.js`): that process is NOT
+ * a compiled Stitchmux binary, and dropping the script argument broke every internal re-exec
+ * (`_run`, `_bootstrap`, `_restart-worker`, `bundleVersion`).
  */
-function resolveSelfArgv(): string[] {
-  const exec = process.execPath;
-  const compiled = basename(exec).toLowerCase() !== 'bun';
-  if (compiled) return [exec]; // single-file compiled binary
-  // Running under bun. This module is either src/util/env.ts (dev → the entry is src/cli.ts, one
-  // level up) or it's been bundled into the single prod file (→ that file IS the entry to re-exec).
-  const self = fileURLToPath(import.meta.url);
-  const entry = basename(self) === 'env.ts' ? join(dirname(self), '..', 'cli.ts') : self;
-  return [exec, entry];
+export function isCompiledBinaryUrl(moduleUrl: string = import.meta.url): boolean {
+  return moduleUrl.includes('/$bunfs/') || moduleUrl.includes('\\$bunfs\\');
 }
 
-export const SELF_ARGV: readonly string[] = resolveSelfArgv();
+/**
+ * Resolve a spawnable invocation of THIS tool as an argv prefix — prepend a verb to re-exec
+ * stitchmux (used by `_run`, `_bootstrap`, `_restart-worker` and the injected prompt's <SELF>).
+ */
+export function resolveSelfArgvFor(
+  execPath: string = process.execPath,
+  moduleUrl: string = import.meta.url,
+): string[] {
+  if (isCompiledBinaryUrl(moduleUrl)) return [execPath];
+  const self = fileURLToPath(moduleUrl);
+  const entry = basename(self) === 'env.ts' ? join(dirname(self), '..', 'cli.ts') : self;
+  return [execPath, entry];
+}
+
+export const SELF_ARGV: readonly string[] = resolveSelfArgvFor();
+
+/**
+ * The on-disk `stitchmux.js` bundle path this process was loaded from, or `null` when running
+ * from live TypeScript source (`IS_DEV`) or from a compiled single-file `/$bunfs/` binary.
+ */
+export function runningBundlePath(moduleUrl: string = import.meta.url): string | null {
+  if (isCompiledBinaryUrl(moduleUrl)) return null;
+  const self = fileURLToPath(moduleUrl);
+  return self.endsWith('.ts') ? null : self;
+}
+
+/**
+ * Environment for spawning Stitchmux itself (`_run`, `_bootstrap`, `_restart-worker`,
+ * `bundleVersion`, `preflightBundle`). Propagates `BUN_BE_BUN=1` whenever this process is running
+ * a script through a renamed Bun host runner (or already has `BUN_BE_BUN=1` set), so every child
+ * re-exec executes the Stitchmux script instead of entering the host runner's default entrypoint.
+ */
+export function selfExecEnv(
+  base: Record<string, string | undefined> = process.env,
+  execPath: string = process.execPath,
+  moduleUrl: string = import.meta.url,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(base)) {
+    if (value !== undefined) out[key] = value;
+  }
+  const needsBunBeBun =
+    out.BUN_BE_BUN === '1' ||
+    (!isCompiledBinaryUrl(moduleUrl) && basename(execPath).toLowerCase() !== 'bun');
+  if (needsBunBeBun) out.BUN_BE_BUN = '1';
+  return out;
+}
 
 /**
  * The same re-exec, with the runtime told NOT to load `.env` from wherever it lands.
@@ -88,7 +128,8 @@ export function promptInvocation(): string {
 /** Running from live source (`stitchmux-dev` → bun src/cli.ts) vs the frozen prod bundle/binary.
  *  Source modules are `.ts`; the prod bundle is a single `.js` (compiled binary is neither).
  *  Used to badge the TUI header so dev is never confused with prod at the same version. */
-export const IS_DEV: boolean = fileURLToPath(import.meta.url).endsWith('.ts');
+export const IS_DEV: boolean =
+  !isCompiledBinaryUrl() && fileURLToPath(import.meta.url).endsWith('.ts');
 
 /**
  * Installed boot units and PATH commands use the durable application root.
@@ -97,6 +138,6 @@ export const IS_DEV: boolean = fileURLToPath(import.meta.url).endsWith('.ts');
 export function bootArgv(): readonly string[] {
   if (IS_DEV) return SELF_ARGV;
   const exec = process.execPath;
-  // A compiled single-file binary IS the thing to launch; under bun, the bundle is.
-  return basename(exec).toLowerCase() === 'bun' ? [exec, APP_BUNDLE] : [exec];
+  // A compiled single-file binary IS the thing to launch; under a Bun runner, the bundle is.
+  return isCompiledBinaryUrl() ? [exec] : [exec, APP_BUNDLE];
 }

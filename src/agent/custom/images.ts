@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import type { AgentHistoryProjectionOptions } from 'stitchkit/agent-runtime';
 import { resolveMessageAttachments } from '../../attachments/pins.ts';
 import type { MachineConfig, Session } from '../../types.ts';
@@ -23,12 +24,12 @@ export function customImageResolver(
       data.messageId,
       data.images,
       signal,
-      'data-url',
+      'path',
     );
     const image = images.find(
       ({ reference }) => reference.id === part.reference && reference.mediaType === part.mediaType,
     );
-    if (!image?.dataUrl) throw new Error('Custom attachment is not retained');
-    return image.dataUrl;
+    if (!image?.path) throw new Error('Custom attachment is not retained');
+    return { type: 'data', data: new Uint8Array(await readFile(image.path, { signal })) };
   };
 }

@@ -2,19 +2,15 @@
   "name": "stitchmux",
   "private": true,
   "version": "0.97.1",
-  "description": "Persistent, self-healing Claude and Codex tmux sessions with deterministic resume across a fleet of machines.",
+  "description": "Persistent, self-healing Claude Code, Codex, Antigravity and OpenCode sessions across a fleet of machines — typed control, fleet messaging, sleep and wake, signed self-update.",
   "type": "module",
   "license": "MIT",
   "bin": {
     "stitchmux": "./dist/stitchmux"
   },
   "exports": {
-    "./client": "./src/client.ts",
-    "./client-socket": "./src/client-socket.ts",
     "./session-reader": "./src/session-reader.ts",
-    "./monitoring-reader": "./src/monitoring-reader.ts",
-    "./codex-runtime-reader": "./src/codex-runtime-reader.ts",
-    "./control-client": "./src/control-client.ts"
+    "./codex-runtime-reader": "./src/codex-runtime-reader.ts"
   },
   "scripts": {
     "prepare": "git config core.hooksPath .githooks || true",
@@ -42,7 +38,7 @@
     "@types/react": "^19.3.3",
     "ink-testing-library": "^4.0.0",
     "socket.io": "4.8.4",
-    "stitchkit": "0.133.2",
+    "stitchkit": "0.134.0",
     "typescript": "^7.0.2"
   },
   "dependencies": {
@@ -61,7 +57,7 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "stitchkit": ">=0.133.2 <1"
+    "stitchkit": ">=0.134.0 <1"
   },
   "packageManager": "bun@1.4.5"
 }

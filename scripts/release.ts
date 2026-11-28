@@ -37,7 +37,6 @@ import { releaseDocument } from '../src/release/document.ts';
 import { RELEASE_KEYS } from '../src/release/trust.ts';
 import { compareSemver, VERSION } from '../src/util/version.ts';
 import { buildCodexRuntimeReader } from './build-codex-runtime-reader.ts';
-import { buildControlClient } from './build-control-client.ts';
 import { buildMonitoringReader } from './build-monitoring-reader.ts';
 import { buildBundle } from './bundle.ts';
 import { rollChangelogText } from './changelog.ts';
@@ -138,7 +137,6 @@ async function doCiAssets(url: string): Promise<number> {
   const hex = await writeManifest(url, notes.split('\n')[0] ?? '', signingKey);
   await buildMonitoringReader(RELEASES_DIR);
   await buildCodexRuntimeReader(RELEASES_DIR);
-  await buildControlClient(RELEASES_DIR);
   await packageClient(RELEASES_DIR);
   packageSource(RELEASES_DIR, VERSION);
   console.log(

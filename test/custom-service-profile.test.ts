@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
+import { fromAiSdkModel } from 'stitchkit/agent-runtime/ai-sdk';
 import {
   CustomLaunchConfigSchema,
   declaredCustomToolNames,
@@ -25,7 +26,7 @@ test('a session declaring a service survives the profile its own composition pro
     root: join(root, 'engine'),
     session: s,
     host,
-    provider: { create: () => new MockLanguageModelV4({ doStream: textStream() }) },
+    provider: { create: () => fromAiSdkModel(new MockLanguageModelV4({ doStream: textStream() })) },
     publish: () => undefined,
     onError: (error) => {
       throw error;

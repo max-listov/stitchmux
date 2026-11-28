@@ -1,20 +1,48 @@
 import { serviceCaller } from '@stitchwire/client';
-import { OperationEffectSchema } from 'stitchkit/contract';
 import { setRequestDimensions } from 'stitchkit/observability';
 import { createAuthHook } from 'stitchkit/server';
 import { hasChatCredential } from '../../chat/auth.ts';
-import { chatPrincipalKey, managedPeer, servicePrincipal } from '../../chat/identity.ts';
+import {
+  appGrantPrincipal,
+  chatPrincipalKey,
+  managedPeer,
+  servicePrincipal,
+} from '../../chat/identity.ts';
 import { ChatPrincipalSchema } from '../../chat/identitySchema.ts';
 import { chatEnabledFor } from '../../config/chat.ts';
 import { findSession, loadSessions } from '../../session/registry.ts';
 import type { ChatPrincipal, MachineConfig } from '../../types.ts';
+import { APP_GRANT_HEADER } from '../grants/schema.ts';
+import { resolveActiveAppGrant } from '../grants/store.ts';
+import { controlContract } from '../schema/contract.ts';
 import { refusals } from '../schema/refusals.ts';
 import { ControlTransportCallerSchema } from './boundary.ts';
 
-/** The socket authenticates the local OS user; a managed claim additionally needs its capability. */
+export { APP_GRANT_HEADER };
+
+/** Exact allowlist of operations exposed through the declared Stitchwire service. */
+const DECLARED_SERVICE_OPERATIONS = new Set<string>(Object.keys(controlContract.endpoints));
+
+/**
+ * The socket authenticates the local OS user.
+ * - No auth headers → unrestricted local owner (`service/local`).
+ * - `x-stitchmux-grant` → resource-scoped `app-grant` principal (mutually exclusive with managed headers).
+ * - `x-stitchmux-session` + `authorization: Bearer` → managed session capability principal.
+ */
 export function controlPrincipal(m: MachineConfig, headers: Headers): ChatPrincipal {
+  const grantToken = headers.get(APP_GRANT_HEADER);
   const sessionName = headers.get('x-stitchmux-session');
   const credential = headers.get('authorization');
+  if (grantToken !== null) {
+    if (sessionName !== null || credential !== null) {
+      throw refusals.errors.UNAUTHORIZED({ message: 'Conflicting caller authentication headers' });
+    }
+    const grant = resolveActiveAppGrant(m, grantToken);
+    if (grant === null) {
+      throw refusals.errors.UNAUTHORIZED({ message: 'Invalid, expired or revoked app grant' });
+    }
+    return appGrantPrincipal(m.rcPrefix, grant.grantId, grant.appId, grant.appNamespace);
+  }
   if (sessionName === null && credential === null) return servicePrincipal(m.rcPrefix, 'local');
   if (sessionName === null || credential === null || !credential.startsWith('Bearer ')) {
     throw refusals.errors.UNAUTHORIZED({ message: 'Invalid managed caller credentials' });
@@ -31,17 +59,21 @@ export function controlPrincipal(m: MachineConfig, headers: Headers): ChatPrinci
 }
 
 /**
- * A caller of the declared service reaches the control operations — each declares its effect in
- * `effect`, the same word a transport's descriptor is projected from —
- * and nothing else on this socket: not the contract identity, the event streams or the peer reads,
- * whatever a transport forwards.
+ * A caller of the declared service reaches ONLY the exact allowlisted `controlContract` operations
+ * and nothing else on this socket: not `controlHostContract`, not contract identity, not event
+ * streams, and not peer reads, regardless of declared `effect` metadata.
  */
-export function refuseOutsideService(principal: unknown, effect: unknown): void {
+export function refuseOutsideService(
+  principal: unknown,
+  serviceName: string,
+  endpointKey: string,
+): void {
   const parsed = ChatPrincipalSchema.safeParse(principal);
   if (!parsed.success) return;
   const caller = parsed.data;
   if (caller.kind !== 'service' || caller.transport !== 'declared-service') return;
-  if (OperationEffectSchema.safeParse(effect).success) return;
+  if (serviceName === controlContract.meta.prefix && DECLARED_SERVICE_OPERATIONS.has(endpointKey))
+    return;
   throw refusals.errors.FORBIDDEN({
     message: 'This operation is not part of the declared service',
   });

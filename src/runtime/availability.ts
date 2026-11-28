@@ -24,9 +24,13 @@ export async function runtimeAvailability(
   agent: Session['agent'],
   mode: RuntimeMode,
 ): Promise<RuntimeAvailability> {
+  const isNative = mode === runtimeModes[agent].native;
+  if (!isNative && (m.pluginMode === true || !m.tmuxBin || !existsSync(m.tmuxBin))) {
+    return answer(false, 'tmux-not-configured');
+  }
   if (agent === 'claude') {
-    const installed = existsSync(m.claudeBin);
-    if (mode !== runtimeModes.claude.native) return answer(installed, 'runtime-not-configured');
+    const installed = Boolean(m.claudeBin && existsSync(m.claudeBin));
+    if (!isNative) return answer(installed, 'runtime-not-configured');
     // Three different answers because they call for three different actions: install the CLI,
     // decide to enable the mode, or point at an SDK that is actually there. Taken from the
     // resolver that already distinguishes them rather than rebuilt from its boolean.

@@ -1,14 +1,16 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { buildControlClient } from '../scripts/build-control-client.ts';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { packageClient } from '../scripts/package-client.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
 import { CONTROL_MAX_READERS } from '../src/control/schema/core.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
 import { VERSION } from '../src/util/version.ts';
 import { makeMachine } from './helpers.ts';
 
-test('published control asset discovers IPC without provider binaries and streams offline with no process spawn', async () => {
+const REPO_ROOT = resolve(import.meta.dir, '..');
+
+test('packed @stitchmux/client discovers IPC without provider binaries and streams offline with no process spawn', async () => {
   const root = mkdtempSync('/tmp/stitchmux-control-asset-');
   const m = makeMachine({ stateDir: root, rcPrefix: 'host-a' });
   const p = new ControlPublisher(m),
@@ -16,25 +18,43 @@ test('published control asset discovers IPC without provider binaries and stream
   try {
     const config = join(root, 'machine.json');
     writeFileSync(config, JSON.stringify({ stateDir: root, rcPrefix: m.rcPrefix }));
-    await buildControlClient(root);
-    const asset = join(root, 'control-client.js');
-    const hash = new Bun.CryptoHasher('sha256').update(readFileSync(asset)).digest('hex');
-    expect(readFileSync(join(root, 'control-client.sha256'), 'utf8')).toBe(
-      `${hash}  control-client.js\n`,
+    const packed = await packageClient(root);
+    const hash = new Bun.CryptoHasher('sha256').update(readFileSync(packed.artifact)).digest('hex');
+    expect(readFileSync(join(root, 'client.sha256'), 'utf8')).toBe(
+      `${hash}  stitchmux-client-${VERSION}.tgz\n`,
     );
+
+    const consumer = join(root, 'consumer');
+    const pkgDir = join(consumer, 'node_modules', '@stitchmux', 'client');
+    mkdirSync(pkgDir, { recursive: true });
+    const untar = Bun.spawnSync(
+      ['tar', '-xzf', packed.artifact, '-C', pkgDir, '--strip-components=1'],
+      {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    );
+    expect(untar.exitCode).toBe(0);
+    symlinkSync(join(REPO_ROOT, 'node_modules', 'zod'), join(consumer, 'node_modules', 'zod'));
+    symlinkSync(
+      join(REPO_ROOT, 'node_modules', 'stitchkit'),
+      join(consumer, 'node_modules', 'stitchkit'),
+    );
+
     const source = `
       import { spyOn } from "bun:test";
       spyOn(Bun,"spawn").mockImplementation(()=>{throw Error("spawn forbidden")});
       spyOn(Bun,"spawnSync").mockImplementation(()=>{throw Error("spawnSync forbidden")});
       spyOn(Bun,"serve").mockImplementation(()=>{throw Error("server forbidden")});
-      const api = await import(${JSON.stringify(asset)});
-      if(api.CONTROL_CLIENT_VERSION !== ${JSON.stringify(VERSION)}) throw Error("version");
-      const client = api.createControlClient();
+      const rootApi = await import("@stitchmux/client");
+      const socketApi = await import("@stitchmux/client/socket");
+      if(rootApi.CONTROL_CLIENT_VERSION !== ${JSON.stringify(VERSION)}) throw Error("version");
+      const client = socketApi.createControlClient();
       try {
         const reads = await Promise.all(Array.from({length:100},()=>client['session.list']()));
         if(!reads.every(r=>r.machine==="host-a"&&r.status==="unavailable")) throw Error("snapshot");
         const external = await Promise.all(Array.from({length:100},()=>client['external.list']()));
-        if(!external.every(r=>api.ExternalStatusSnapshotSchema.parse(r).reason==="observation-pending")) throw Error("external snapshot");
+        if(!external.every(r=>rootApi.ExternalStatusSnapshotSchema.parse(r).reason==="observation-pending")) throw Error("external snapshot");
         for (const watch of [client.watch, client.watchExternal]) for (let round = 0; round <= ${CONTROL_MAX_READERS}; round++) {
           const abort = new AbortController();
           const stream = await watch.withOptions({signal:abort.signal});
@@ -47,10 +67,10 @@ test('published control asset discovers IPC without provider binaries and stream
           await stream.return();
         }
       } finally { await client.close(); }
-      console.log("control asset OK");
+      console.log("control package OK");
     `;
     const child = Bun.spawn([process.execPath, '--no-env-file', '--no-install', '--eval', source], {
-      cwd: root,
+      cwd: consumer,
       env: {
         ...process.env,
         STITCHMUX_CONFIG: config,
@@ -65,7 +85,7 @@ test('published control asset discovers IPC without provider binaries and stream
       new Response(child.stderr).text(),
       child.exited,
     ]);
-    expect({ out, err, code }).toEqual({ out: 'control asset OK\n', err: '', code: 0 });
+    expect({ out, err, code }).toEqual({ out: 'control package OK\n', err: '', code: 0 });
     for (let i = 0; i < 100 && p.subscribers; i++) await Bun.sleep(10);
     expect(p.subscribers).toBe(0);
     expect(owned.external.subscribers).toBe(0);
@@ -76,4 +96,4 @@ test('published control asset discovers IPC without provider binaries and stream
     await owned.observability.close();
     rmSync(root, { recursive: true, force: true });
   }
-}, 15_000);
+}, 45_000);

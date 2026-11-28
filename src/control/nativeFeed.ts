@@ -64,6 +64,8 @@ function nativeFrame(
     driverCapabilities: runtimeCapabilities(session),
     ...sessionApplicationPolicy(m, session, session.applicationPolicy, read),
     ...(snapshot.nativeSession === undefined ? {} : { nativeSession: snapshot.nativeSession }),
+    ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }),
+    ...(snapshot.subagents === undefined ? {} : { subagents: snapshot.subagents }),
   };
 }
 
@@ -91,6 +93,8 @@ export async function* subscribeControlNative(
       frame.selection,
       frame.nativeSelection,
       frame.applicationPolicy,
+      frame.plan,
+      frame.subagents,
     ]);
     if (stamp === last) continue;
     last = stamp;
@@ -115,6 +119,10 @@ export async function respondControlNative(
   if (session.delegation?.applicationAuthority !== undefined)
     throw refusals.errors.DELEGATION_REFUSED({
       message: 'Application child input requires its attested message route',
+    });
+  if (session.delegation !== undefined && session.agent === 'antigravity')
+    throw refusals.errors.DELEGATION_REFUSED({
+      message: 'Delegated read-only Antigravity runtime does not accept interactive responses',
     });
   if (!hasNativeRuntime(session))
     throw refusals.errors.UNSUPPORTED({

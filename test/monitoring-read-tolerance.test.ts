@@ -40,7 +40,7 @@ const snapshot = (sessions: unknown[]) => ({
   sessions,
 });
 
-test('a snapshot from a newer daemon reads: unknown state and agent become unknown, unknown fields drop', () => {
+test('a snapshot from a newer daemon reads: unknown state, agent and modelReason become unknown, unknown fields drop', () => {
   const read = validateSnapshot(
     JSON.stringify(
       snapshot([
@@ -48,18 +48,38 @@ test('a snapshot from a newer daemon reads: unknown state and agent become unkno
           name: 'agent-new',
           state: 'hibernating',
           agent: 'gemini-cli',
+          modelReason: 'provider-warming-up',
           futureField: { x: 1 },
         }),
+        row({ name: 'agent-known', modelReason: 'metrics-unavailable' }),
+        row({ name: 'agent-resolved', model: 'claude-opus-5-5', modelReason: null }),
         row({ name: 'agent-old' }),
       ]),
     ),
     'host-a',
   );
   expect(read.status).toBe('live');
-  const [future, known] = read.snapshot?.sessions ?? [];
-  expect(future).toMatchObject({ name: 'agent-new', state: 'unknown', agent: 'unknown' });
+  const [future, known, resolved, legacy] = read.snapshot?.sessions ?? [];
+  expect(future).toMatchObject({
+    name: 'agent-new',
+    state: 'unknown',
+    agent: 'unknown',
+    modelReason: 'unknown',
+  });
   expect(future !== undefined && 'futureField' in future).toBe(false);
-  expect(known).toMatchObject({ name: 'agent-old', state: 'idle', agent: 'claude' });
+  expect(known).toMatchObject({
+    name: 'agent-known',
+    state: 'idle',
+    agent: 'claude',
+    modelReason: 'metrics-unavailable',
+  });
+  expect(resolved).toMatchObject({
+    name: 'agent-resolved',
+    model: 'claude-opus-5-5',
+    modelReason: null,
+  });
+  expect(legacy).toMatchObject({ name: 'agent-old', state: 'idle', agent: 'claude' });
+  expect(legacy?.modelReason).toBeUndefined();
 });
 
 test('a row that breaks a required field or bound is still refused, not read as unknown', () => {

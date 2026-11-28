@@ -22,6 +22,7 @@ export async function readExternalUsage(
   query: UsageQuery,
   advance: boolean,
   signal?: AbortSignal,
+  sliceBytes?: number,
 ) {
   const identity = createHash('sha256')
     .update(JSON.stringify([m.stateDir, m.codexSessionsDir]))
@@ -34,7 +35,7 @@ export async function readExternalUsage(
       { provider: 'codex', threadId },
       (path) => ({
         path,
-        summary: readUsageFile(exact, path, 'codex', query, advance),
+        summary: readUsageFile(exact, path, 'codex', query, advance, sliceBytes),
       }),
       signal,
     );

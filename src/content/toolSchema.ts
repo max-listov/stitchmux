@@ -1,5 +1,19 @@
 import { z } from 'zod';
 
+export const TOOL_PAYLOAD_LIMITS = {
+  titleMaxChars: 256,
+  summaryMaxChars: 512,
+  kindMaxChars: 64,
+  locationPathMaxChars: 1024,
+  maxLocations: 16,
+  locationsTotalMaxBytes: 1536,
+  inputMaxBytes: 2048,
+  outputMaxBytes: 2048,
+} as const;
+
+const utf8Encoder = new TextEncoder();
+const utf8ByteLength = (value: string) => utf8Encoder.encode(value).byteLength;
+
 export const ToolNameSchema = z.string().min(1).max(128);
 export const ToolLifecycleSchema = z.enum(['pending', 'running', 'completed', 'unknown']);
 export const ToolOutcomeSchema = z.enum([
@@ -9,6 +23,14 @@ export const ToolOutcomeSchema = z.enum([
   'interrupted',
   'declined',
 ]);
+export const ToolLocationSchema = z
+  .object({
+    path: z.string().min(1).max(TOOL_PAYLOAD_LIMITS.locationPathMaxChars),
+    line: z.number().int().positive().nullable().optional(),
+  })
+  .strict();
+export type ToolLocation = z.infer<typeof ToolLocationSchema>;
+
 export const ToolObservationSchema = z
   .object({
     callId: z.string().min(1).max(256).nullable(),
@@ -16,6 +38,30 @@ export const ToolObservationSchema = z
     lifecycle: ToolLifecycleSchema,
     outcome: ToolOutcomeSchema,
     exitCode: z.number().int().nullable(),
+    title: z.string().max(TOOL_PAYLOAD_LIMITS.titleMaxChars).nullable().optional(),
+    summary: z.string().max(TOOL_PAYLOAD_LIMITS.summaryMaxChars).nullable().optional(),
+    kind: z.string().min(1).max(TOOL_PAYLOAD_LIMITS.kindMaxChars).nullable().optional(),
+    locations: z.array(ToolLocationSchema).max(TOOL_PAYLOAD_LIMITS.maxLocations).optional(),
+    input: z
+      .string()
+      .max(TOOL_PAYLOAD_LIMITS.inputMaxBytes)
+      .refine(
+        (v) => utf8ByteLength(v) <= TOOL_PAYLOAD_LIMITS.inputMaxBytes,
+        'Tool input exceeds byte budget',
+      )
+      .nullable()
+      .optional(),
+    inputTruncated: z.boolean().optional(),
+    output: z
+      .string()
+      .max(TOOL_PAYLOAD_LIMITS.outputMaxBytes)
+      .refine(
+        (v) => utf8ByteLength(v) <= TOOL_PAYLOAD_LIMITS.outputMaxBytes,
+        'Tool output exceeds byte budget',
+      )
+      .nullable()
+      .optional(),
+    outputTruncated: z.boolean().optional(),
   })
   .strict()
   .refine(

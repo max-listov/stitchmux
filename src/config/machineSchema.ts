@@ -37,13 +37,16 @@ export const MachineConfigSchema = z.object({
   // Host-owned finite workload launcher; absent means resource admission is not activated.
   finiteWorkloads: FiniteWorkloadsSchema.optional(),
   // Absolute binaries — differ per machine (ordered-fallback-detected, overridable).
-  claudeBin: z.string().startsWith('/'),
+  // Optional: a host or embedded plugin may start with zero providers configured and no tmux.
+  claudeBin: z.string().startsWith('/').optional(),
   /** Locally declared names for existing Claude Code configuration directories. */
   claudeProfiles: z.record(ProfileNameSchema, ProfileDirectorySchema).optional(),
   // Codex CLI binary — optional; only required for agent="codex" sessions.
   codexBin: z.string().startsWith('/').optional(),
   opencodeBin: z.string().startsWith('/').optional(),
   antigravityBin: z.string().startsWith('/').optional(),
+  bwrapBin: z.string().startsWith('/').optional(),
+  sandboxExecBin: z.string().startsWith('/').optional(),
   antigravityDataDir: z.string().startsWith('/').optional(),
   /** Locally declared named Antigravity CLI profiles (`dataDir` per profile, file-backed tokens). */
   antigravityProfiles: z.record(ProfileNameSchema, AntigravityProfileConfigSchema).optional(),
@@ -66,7 +69,13 @@ export const MachineConfigSchema = z.object({
    * this project last cut a release.
    */
   claudeNativeSdk: z.string().startsWith('/').optional(),
-  tmuxBin: z.string().startsWith('/'),
+  tmuxBin: z.string().startsWith('/').optional(),
+  /**
+   * Embedded plugin mode: confines Stitchmux strictly to caller-provided `STITCHMUX_*` paths,
+   * uses `DirectSessionHost` for native runtimes without requiring `tmux`, and never modifies
+   * launchd/systemd units, `stitchmux.app`, `com.stitchmux.tmux`, or `~/.local/bin/stitchmux`.
+   */
+  pluginMode: z.boolean().default(false),
   // Optional dedicated tmux SOCKET (`tmux -L <socket>`). Unset → the default socket (prod). Set →
   // every tmux call is scoped to this socket, so an ISOLATED instance gets its OWN tmux server:
   // own panes, no name collisions, and — key — that server inherits the launching env, so `_run`

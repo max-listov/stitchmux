@@ -4,7 +4,7 @@ description: One daemon-owned observer exposes bounded external thread snapshots
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-09-09 13:21 +0700
+updated: 2026-11-29 01:26 +08:00
 ---
 
 # Authority and coverage
@@ -110,7 +110,7 @@ snapshot's own, to the new ones. A quiet machine therefore sends a few hundred b
 instead of the whole snapshot.
 
 The encoder emits a renewal only when `applyExternalStatusFrame` — the reader's own function,
-exported from `stitchmux/control-client` with `ExternalStatusFrameSchema` — reproduces the new snapshot
+exported from `@stitchmux/client` with `ExternalStatusFrameSchema` — reproduces the new snapshot
 exactly; otherwise it sends the snapshot. A renewal whose `generation` or `after` does not match
 what the reader holds returns null: the reader missed a line and reopens, and a reopened stream
 starts with a snapshot. The in-process `watchExternal()` stream keeps absolute snapshots.
@@ -137,8 +137,8 @@ and rediscover the IPC location. A changed Codex home reconnects the observer wi
 
 # Resident example and fleet use
 
-The release's self-contained `control-client.js` includes this API and Zod schemas; verify its
-SHA-256 asset before loading. A Bun consumer can also import the package entry point:
+Install `@stitchmux/client` from npm (with `zod` and `stitchkit` as peer dependencies) and import
+the contract helpers from `@stitchmux/client` and the socket client from `@stitchmux/client/socket`:
 
 ```ts
 import { currentExternalStatus } from '@stitchmux/client';
@@ -183,7 +183,7 @@ hosts. Aggregation and rendering are consumer responsibilities.
 100 concurrent reads without source work, event/list races, approval/input states, unknown flags,
 expiry, absent/invalid sources, cancelled passes, changed roots, reconnect generations, independent
 hosts, bounded/coalescing queues and real daemon restart while the provider survives.
-`test/control-client-bundle.test.ts` verifies the published asset offline, both read surfaces and
+`test/control-client-bundle.test.ts` verifies the packed `@stitchmux/client` package offline, both read surfaces and
 both stream types through 33 successive cancellation/reconnect cycles each.
 
 The opt-in `bun scripts/external-resident-e2e.ts --run` uses an accessible existing provider and

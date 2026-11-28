@@ -59,6 +59,7 @@ export function readUsageFile(
   runtime: string,
   query: UsageQuery,
   advance = false,
+  sliceBytes = USAGE_SLICE_BYTES,
 ): UsageSummary {
   const result = unavailableUsage(address, runtime, 'missing', 'source-missing');
   result.timezone = query.timezone;
@@ -88,7 +89,7 @@ export function readUsageFile(
         path,
         runtime,
         (lines) => countStats(provider, lines),
-        USAGE_SLICE_BYTES,
+        sliceBytes,
       );
       if (!indexed) return { ...result, source: 'unreadable', reason: 'source-unreadable' };
     }

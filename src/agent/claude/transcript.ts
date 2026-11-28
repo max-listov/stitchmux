@@ -363,7 +363,7 @@ export function lastModel(lines: string[]): string | null {
   const floor = Math.max(0, lines.length - 400);
   for (let i = lines.length - 1; i >= floor; i--) {
     const line = lines[i]?.trim();
-    if (!line) continue;
+    if (!line?.includes('"model"') || !line.includes('"assistant"')) continue;
     try {
       const msg = rec(rec(JSON.parse(line))?.message);
       if (msg?.role !== 'assistant') continue;
@@ -381,7 +381,7 @@ export function usedTokens(lines: string[]): number | null {
   const floor = Math.max(0, lines.length - 400);
   for (let i = lines.length - 1; i >= floor; i--) {
     const line = lines[i]?.trim();
-    if (!line) continue;
+    if (!line?.includes('"usage"') || !line.includes('"assistant"')) continue;
     try {
       const entry = rec(JSON.parse(line));
       const msg = rec(entry?.message);

@@ -4,7 +4,7 @@ description: Provider-neutral identity, advisory writer evidence and atomic Code
 type: architecture
 status: active
 created: 2026-08-10
-updated: 2026-09-30 10:52 +07:00
+updated: 2026-11-29 01:26 +08:00
 ---
 
 # External session discovery and ownership
@@ -151,8 +151,8 @@ the existing inventory's ownership/metadata discovery cost is unchanged. This is
 replacement for the full external inventory scan, nor permission for consumers to parse transcripts.
 
 For resident consumers, use the separate [external native status contract](external-resident-status.md):
-`stitchmux control external --json`, `stitchmux control watch-external`, or `stitchmux/control-client`'s
-`external`/`watchExternal`. One existing-daemon connection publishes prepared facts independently
+`stitchmux control external --json`, `stitchmux control watch-external`, or `@stitchmux/client/socket`'s
+`external.list`/`watchExternal`. One existing-daemon connection publishes prepared facts independently
 of this slower discovery inventory. The native runtime-access prerequisite is unchanged.
 
 Validation covers lifecycle mappings, shared writer independence, lost/reconnected/missing/stale

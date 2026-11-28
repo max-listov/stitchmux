@@ -1,8 +1,11 @@
 import { loadCursors } from '../chat/cursors.ts';
 import { managedPeerKey } from '../chat/identity.ts';
 import { blockingInbound } from '../chat/inboundHold.ts';
+import { nativePickupSettled } from '../chat/nativeRuntime.ts';
+import { readRuntimeInput } from '../runtime/input.ts';
 import { requestRuntimeInterrupt } from '../runtime/interrupt.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
+import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { withSessionRegistryLock } from '../session/registryLock.ts';
 import type { MachineConfig, ManagedPeer } from '../types.ts';
 import type { ControlPublisher } from './publisher.ts';
@@ -56,11 +59,21 @@ export async function waitControlSession(
       continue;
     if (state.turn?.status === 'failed')
       return ControlWaitResultSchema.parse({ target, outcome: 'failed', state });
+    const now = Date.now();
+    const pickup = loadCursors(m).pickups[managedPeerKey(target)];
+    const pickupSettled =
+      pickup === undefined ||
+      nativePickupSettled(
+        session,
+        pickup,
+        readRuntimeInput(m, session),
+        readManagedRuntimeStatus(m, session, now),
+      );
     if (
       state.state === 'idle' &&
       state.turn?.status !== 'inProgress' &&
-      loadCursors(m).pickups[managedPeerKey(target)] === undefined &&
-      blockingInbound(m, session, Date.now()).length === 0
+      pickupSettled &&
+      blockingInbound(m, session, now).length === 0
     ) {
       return ControlWaitResultSchema.parse({
         target,

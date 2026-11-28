@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { AgentKindSchema, ManagedPeerSchema, SESSION_NAME_RE } from '../../chat/identitySchema.ts';
+import {
+  AgentKindSchema,
+  AppNamespaceSchema,
+  ManagedPeerSchema,
+  SESSION_NAME_RE,
+} from '../../chat/identitySchema.ts';
 import { ProfileNameSchema } from '../../config/claudeProfileSchema.ts';
 import {
   LaunchRecipeMetadataSchema,
@@ -13,6 +18,8 @@ import {
   ApplicationPolicyReferenceSchema,
 } from '../../policy/reference.ts';
 import { RuntimeCapabilitiesSchema } from '../../runtime/capabilities.ts';
+import { SessionMcpServersSchema } from '../../runtime/mcpOverlaySchema.ts';
+import { SandboxPolicySchema, SessionResourceLimitsSchema } from '../../runtime/sandboxSchema.ts';
 
 export const ControlCreateSchema = z
   .object({
@@ -36,6 +43,8 @@ export const ControlCreateSchema = z
     modelSelection: ModelSelectionSchema.optional(),
     applicationPolicy: ApplicationPolicyReferenceSchema.optional(),
     delegation: DelegationRequestSchema.optional(),
+    appNamespace: AppNamespaceSchema.optional(),
+    mcpServers: SessionMcpServersSchema.optional(),
   })
   .strict();
 export type ControlCreate = z.input<typeof ControlCreateSchema>;
@@ -53,6 +62,9 @@ export const ControlCreateReceiptSchema = z
     delegation: DelegationEvidenceSchema.optional(),
     nativeSession: NativeSessionSchema.optional(),
     driverCapabilities: RuntimeCapabilitiesSchema.optional(),
+    appNamespace: AppNamespaceSchema.optional(),
+    sandbox: SandboxPolicySchema.optional(),
+    resourceLimits: SessionResourceLimitsSchema.optional(),
   })
   .strict();
 export type ControlCreateReceipt = z.infer<typeof ControlCreateReceiptSchema>;

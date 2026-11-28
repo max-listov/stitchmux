@@ -42,6 +42,7 @@ function monitoring(name: keyof typeof UUIDS, patch: Partial<MonitoringRow> = {}
     running: false,
     state: 'stopped',
     model: null,
+    modelReason: 'stopped',
     contextPercent: null,
     statusLineRendersPerMinute: null,
     uptimeSeconds: null,

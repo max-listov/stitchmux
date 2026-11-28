@@ -225,7 +225,9 @@ function lastTail(session: Session, m: MachineConfig): TailActivity | null {
   const provider = providerFor(session);
   const path = provider.historyFile(session, m);
   if (!path) return null;
-  return lastTailCache.get(path, () => readTailActivity(path, provider.parse));
+  return lastTailCache.get(path, () =>
+    readTailActivity(path, provider.parse, undefined, provider.lastModel),
+  );
 }
 
 /** The single most-recent parsed message — for `list --json` lastMessage, step, and turn state.
@@ -291,21 +293,13 @@ export function sessionUsedTokens(session: Session, m: MachineConfig): number | 
   );
 }
 
-// mtime-keyed like usedTokens: an idle session's model is read once per write, not per poll.
-const modelCache = new MtimeCache<string | null>();
-
 /** The session's current model as a RAW id (from jsonl, the source of truth) — the model banner
  *  no longer comes from the statusline whitelist, so a new family is never dropped. null when the
  *  history has no assistant turn yet. Format for display with prettyModel. */
 export function sessionModel(session: Session, m: MachineConfig): string | null {
-  const provider = providerFor(session);
-  const path = provider.historyFile(session, m);
-  if (!path) return null;
-  return modelCache.get(path, () =>
-    provider.lastModel(
-      readTailUntil(path, USED_TOKENS_WINDOW, (lines) => provider.lastModel(lines) !== null),
-    ),
-  );
+  // Share the already-cached tail read (`lastTail`) so observation and monitoring never read and
+  // decode the same 512 KiB–4 MiB transcript window twice on an mtime change.
+  return lastTail(session, m)?.lastModel ?? null;
 }
 
 /** Where the session's conversation lives NOW, if the agent forked it away from the

@@ -3,6 +3,7 @@ import { createHttpClient } from 'stitchkit';
 import { createUnixClientTransport } from 'stitchkit/server';
 import { z } from 'zod';
 import { machineConfigPath, resolveMonitoringLocation } from '../../config/location.ts';
+import { APP_GRANT_HEADER } from '../grants/schema.ts';
 import { CONTROL_MAX_READERS, CONTROL_RESPONSE_MAX_BYTES } from '../schema/core.ts';
 import { controlSocket } from './socketPath.ts';
 
@@ -11,19 +12,26 @@ export const ControlClientOptionsSchema = z
     socket: z.string().startsWith('/').optional(),
     session: z.string().min(1).optional(),
     credential: z.string().min(1).optional(),
+    grantToken: z.string().min(1).max(512).optional(),
     timeoutMs: z.number().int().min(1).max(65_000).default(65_000),
   })
   .strict()
   .refine(
     (value) => (value.session === undefined) === (value.credential === undefined),
     'Managed session and credential must be supplied together',
+  )
+  .refine(
+    (value) => value.grantToken === undefined || value.session === undefined,
+    'grantToken cannot be combined with managed session credentials',
   );
 export type ControlClientOptions = z.input<typeof ControlClientOptionsSchema>;
 
 export function createControlConnection(options: ControlClientOptions) {
   const config = ControlClientOptionsSchema.parse(options);
   const headers: Record<string, string> = {};
-  if (config.session && config.credential) {
+  if (config.grantToken) {
+    headers[APP_GRANT_HEADER] = config.grantToken;
+  } else if (config.session && config.credential) {
     headers['x-stitchmux-session'] = config.session;
     headers.authorization = `Bearer ${config.credential}`;
   }
@@ -51,6 +59,7 @@ export function createControlConnection(options: ControlClientOptions) {
       baseUrl: 'http://stitchmux.local',
       fetch: unary.fetch,
       timeout: config.timeoutMs,
+      ...(options.timeoutMs === undefined ? {} : { propagateDeadline: true }),
       retry: { limit: 0 },
       headers,
     }),

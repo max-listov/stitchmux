@@ -206,13 +206,23 @@ async function dispatch(verb: string | undefined, rest: string[]): Promise<numbe
     case 'uninstall':
       return (await import('./commands/install.ts')).cmdUninstall();
     case 'daemon':
-      return (await import('./commands/daemon.ts')).cmdDaemon(); // never returns
+      return (await import('./commands/daemon.ts')).cmdDaemon(rest); // never returns
     case '_attachment-validate':
       return (await import('./attachments/decoderCommand.ts')).cmdValidateAttachment();
     case '_run':
-      return (await import('./commands/run.ts')).cmdRun(rest[0]); // hidden: in-session relaunch loop (tmux invokes this)
+      return (await import('./commands/run.ts')).cmdRun(rest[0]); // hidden: in-session relaunch loop (direct/native host)
     case '_bootstrap':
-      return (await import('./commands/bootstrap.ts')).cmdBootstrap(rest[0]); // hidden: pending Codex first-launch transaction
+      return (await import('./commands/bootstrap.ts')).cmdBootstrap(rest[0]); // hidden: pending first-launch transaction
+    case '_tui-prepare':
+      return (await import('./commands/tuiSupervisor.ts')).cmdTuiPrepare(rest);
+    case '_tui-after-exit':
+      return (await import('./commands/tuiSupervisor.ts')).cmdTuiAfterExit(rest);
+    case '_tui-settle':
+      return (await import('./commands/tuiSupervisor.ts')).cmdTuiSettle(rest);
+    case '_tui-bootstrap-prepare':
+      return (await import('./commands/tuiBootstrap.ts')).cmdTuiBootstrapPrepare(rest);
+    case '_tui-bootstrap-correlate':
+      return (await import('./commands/tuiBootstrap.ts')).cmdTuiBootstrapCorrelate(rest);
     case '_restart-worker':
       return (await import('./commands/lifecycle.ts')).cmdRestartWorker(rest[0]); // hidden: detached restart helper
     case '_restart-all-worker':
@@ -227,11 +237,9 @@ async function dispatch(verb: string | undefined, rest: string[]): Promise<numbe
       return (await import('./commands/controlNativeStream.ts')).cmdControlNativeStream();
     case 'version':
     case '-v':
-    case '--version': {
-      const { reportedName } = await import('./migration/renameFromCcmux.ts');
-      console.log(`${reportedName()} ${VERSION}`);
+    case '--version':
+      console.log(`stitchmux ${VERSION}`);
       return 0;
-    }
     case 'help':
     case '-h':
     case '--help':
@@ -263,17 +271,7 @@ try {
   // Let Bun drain stdout/stderr before exiting. `process.exit()` can discard a large JSON response
   // while a pipeline is still reading it; assigning the code preserves command failures without
   // terminating the event loop ahead of its pending writes.
-  // Rename window (one release): only the starting daemon and `install` move this machine's state
-  // from the previous product name, and every other command refuses until it has moved
-  // (`renameGate`). REMOVE with `src/migration/renameFromCcmux.ts`.
-  const { adoptPreviousEnv, renameGate } = await import('./migration/renameFromCcmux.ts');
-  adoptPreviousEnv();
-  const refusal = await renameGate(Bun.argv[2]);
-  if (refusal !== null) {
-    console.error(`stitchmux: ${refusal}`);
-    process.exitCode = 1;
-  } else if (!bootstrapPackageProcess())
-    process.exitCode = await dispatch(Bun.argv[2], Bun.argv.slice(3));
+  if (!bootstrapPackageProcess()) process.exitCode = await dispatch(Bun.argv[2], Bun.argv.slice(3));
 } catch (error) {
   // Loaded here and not at the top: this file evaluates nothing eagerly, because the two Claude
   // hooks and the status-line tee run it on every turn. A failure has already cost more than an

@@ -1,12 +1,15 @@
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { writeFileAtomicSync } from 'stitchkit/files';
+import { z } from 'zod';
+import { CACHE_DIR } from '../../config/paths.ts';
 import type { PermissionMode } from '../../runtime/projectionSchema.ts';
 import type { MachineConfig } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
 import { run } from '../../util/spawn.ts';
 import { compareSemver } from '../../util/version.ts';
 
-/** Minimum Antigravity CLI version verified with `agy acp --stdio --process-per-session`. */
+/** Minimum Antigravity CLI version verified with `agy acp --stdio --sandbox`. */
 export const ANTIGRAVITY_MIN_VERSION = '1.5.14';
 
 /** Minimum Antigravity CLI version supporting `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` for named profiles. */
@@ -21,8 +24,78 @@ interface CachedVersion {
   version: string;
 }
 
+const VersionDiskCacheSchema = z.record(
+  z.string().min(1),
+  z.object({ stamp: z.string().min(1), version: z.string().min(1) }).strict(),
+);
+
 const versionCache = new Map<string, CachedVersion>();
 const inFlightProbes = new Map<string, Promise<AntigravityVersionProbe>>();
+
+const versionCachePath = () => join(CACHE_DIR, 'antigravity-version-cache.json');
+
+function readDiskVersionCache(executable: string, stamp: string): string | null {
+  try {
+    const raw = JSON.parse(readFileSync(versionCachePath(), 'utf8'));
+    const parsed = VersionDiskCacheSchema.safeParse(raw);
+    if (!parsed.success) return null;
+    const entry = parsed.data[executable];
+    if (!entry || entry.stamp !== stamp) return null;
+    return parseAntigravityVersion(entry.version);
+  } catch {
+    return null;
+  }
+}
+
+function writeDiskVersionCache(executable: string, stamp: string, version: string): void {
+  try {
+    const file = versionCachePath();
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    let entries: Record<string, { stamp: string; version: string }> = {};
+    try {
+      const parsed = VersionDiskCacheSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+      if (parsed.success) entries = parsed.data;
+    } catch {
+      // Missing or corrupt cache is rebuilt from the fresh probe.
+    }
+    entries[executable] = { stamp, version };
+    // Bound cache size so transient test paths cannot grow it without limit.
+    const keys = Object.keys(entries);
+    if (keys.length > 32) {
+      for (const oldest of keys.slice(0, keys.length - 32)) delete entries[oldest];
+    }
+    writeFileAtomicSync(file, JSON.stringify(entries), { mode: 0o600 });
+  } catch {
+    // Disk cache is an optimization; a read-only cache dir never breaks preflight.
+  }
+}
+
+/** Clear in-memory version cache (tests verifying disk-cache fallback / invalidation). */
+export function resetAntigravityVersionMemoryCache(): void {
+  versionCache.clear();
+}
+
+/**
+ * Canonical `agy acp` argv for one isolated Stitchmux session or metadata probe.
+ *
+ * Stitchmux already supervises one dedicated owner process per session inside its own tmux pane,
+ * so `--process-per-session` would spawn a redundant front-router + worker pair per session (which
+ * also exhibited 15–42s `session/new` stalls on live hosts).
+ */
+export function antigravityAcpArgs(
+  dirFlags: readonly string[],
+  options: { includeDefaultCustomizations?: boolean } = {},
+): string[] {
+  return [
+    'acp',
+    '--stdio',
+    '--sandbox',
+    ...(options.includeDefaultCustomizations === false
+      ? ['--include-default-customizations=false']
+      : []),
+    ...dirFlags,
+  ];
+}
 
 /** Where Antigravity CLI keeps its settings, cached auth state and conversation transcripts. */
 export function antigravityDataDir(
@@ -142,13 +215,22 @@ export async function readAntigravityVersion(
   const cached = versionCache.get(executable);
   if (cached?.stamp === stamp) return { ok: true, version: cached.version };
 
+  const diskVersion = readDiskVersionCache(executable, stamp);
+  if (diskVersion !== null) {
+    versionCache.set(executable, { stamp, version: diskVersion });
+    return { ok: true, version: diskVersion };
+  }
+
   const flightKey = `${executable}:${stamp}`;
   const existing = inFlightProbes.get(flightKey);
   if (existing) return existing;
 
   const task = probeVersionOnce(executable, timeoutMs)
     .then((result) => {
-      if (result.ok) versionCache.set(executable, { stamp, version: result.version });
+      if (result.ok) {
+        versionCache.set(executable, { stamp, version: result.version });
+        writeDiskVersionCache(executable, stamp, result.version);
+      }
       return result;
     })
     .finally(() => {

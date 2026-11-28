@@ -57,7 +57,7 @@ export function resumingUuids(procs: PsProc[]): Set<string> {
   return out;
 }
 
-const RUN_SUPERVISOR_RE = /(?:^|\s)_run\s/;
+const RUN_SUPERVISOR_RE = /(?:^|\s)_run\s|(?:^|[\s/])tui-supervisor\.sh(?:\s|$)/;
 
 /** Like resumingUuids, but only uuids carried by at least one process OUTSIDE any
  *  stitchmux-managed pane. A pane's own process tree — the `stitchmux _run` supervisor and

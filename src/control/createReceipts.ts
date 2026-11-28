@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { stableJson } from '../agent/launch/launchInputs.ts';
-import { AgentKindSchema } from '../chat/identitySchema.ts';
+import { AgentKindSchema, AppNamespaceSchema } from '../chat/identitySchema.ts';
 import { SessionProfileBindingSchema } from '../config/antigravityProfileSchema.ts';
 import type { ResolvedControlLaunch } from '../config/launchRecipes.ts';
 import { LaunchRecipeMetadataSchema, ModelSelectionSchema } from '../config/launchSchema.ts';
@@ -13,10 +13,27 @@ import {
   type ApplicationPolicyMetadata,
   ApplicationPolicyMetadataSchema,
 } from '../policy/schema.ts';
+import { assertInferenceFreeCreate } from '../runtime/creation.ts';
+import { hasNativeRuntime, type RuntimeMode } from '../runtime/modes.ts';
+import {
+  assertHostProcessSandboxAvailable,
+  probeHostProcessSandbox,
+} from '../runtime/processSandbox.ts';
+import {
+  mergeStricterResourceLimits,
+  mergeStricterSandboxPolicy,
+  type SandboxPolicy,
+  SandboxPolicySchema,
+  type SandboxUnixSocket,
+  SandboxUnixSocketSchema,
+  type SessionResourceLimits,
+  SessionResourceLimitsSchema,
+} from '../runtime/sandboxSchema.ts';
 import { privateRuntimeDirectory } from '../runtime/store.ts';
 import { loadSessions } from '../session/registry.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
+import { withLock } from '../util/lock.ts';
 import { refusals } from './schema/refusals.ts';
 import type { ControlCreateSchema } from './schema/session.ts';
 
@@ -41,6 +58,10 @@ export const CreateRowSchema = z
     delegationRequest: DelegationRequestSchema.optional(),
     /** The execution mode the caller asked for, where the agent offers a choice. */
     mode: z.enum(['tui', 'native']).optional(),
+    appNamespace: AppNamespaceSchema.optional(),
+    sandbox: SandboxPolicySchema.optional(),
+    sandboxUnixSockets: z.array(SandboxUnixSocketSchema).max(16).optional(),
+    resourceLimits: SessionResourceLimitsSchema.optional(),
     forkSource: NativeForkSourceSchema.optional(),
     status: z.enum(['pending', 'complete', 'failed']),
     threadId: z.uuid().nullable(),
@@ -100,6 +121,26 @@ export async function saveCreateReceipts(m: MachineConfig, rows: CreateRow[]): P
   await atomicWrite(storePath(m), JSON.stringify(StoreSchema.parse(rows)), 0o600);
 }
 
+export async function updateCreateReceipt(
+  m: MachineConfig,
+  requestId: string,
+  patch: Partial<Pick<CreateRow, 'status' | 'threadId' | 'error'>>,
+): Promise<void> {
+  await withLock(
+    storeLockPath(m),
+    async () =>
+      saveCreateReceipts(
+        m,
+        loadCreateReceipts(m).map((item) =>
+          item.requestId === requestId
+            ? { ...item, ...patch, updatedAt: new Date().toISOString() }
+            : item,
+        ),
+      ),
+    'control create receipt',
+  );
+}
+
 export const fingerprint = (input: {
   name: string;
   workspace: string;
@@ -143,4 +184,129 @@ export function settledCreateRequest(m: MachineConfig, requestId: string): boole
   return loadCreateReceipts(m).some(
     (row) => row.requestId === requestId && row.status === 'complete',
   );
+}
+
+/** Verify inference-free creation and Antigravity sandbox prerequisites before workspace discovery. */
+export async function preflightCreateInference(input: {
+  m: MachineConfig;
+  agent: z.infer<typeof AgentKindSchema>;
+  mode: RuntimeMode;
+  initialization?: 'allow-inference' | 'no-inference' | undefined;
+  delegation?: unknown;
+  modelSelection?: { provider: string; model: string } | undefined;
+  signal: AbortSignal;
+}): Promise<void> {
+  const needsProbe =
+    input.agent === 'antigravity' &&
+    (input.initialization === 'no-inference' || input.delegation !== undefined);
+  const sandboxAvailable = needsProbe
+    ? (await probeHostProcessSandbox(input.m, { signal: input.signal })).available
+    : undefined;
+  if (
+    input.agent === 'antigravity' &&
+    input.delegation !== undefined &&
+    sandboxAvailable === false
+  ) {
+    await assertHostProcessSandboxAvailable(input.m, { signal: input.signal });
+  }
+  assertInferenceFreeCreate(
+    {
+      agent: input.agent,
+      runtime: input.mode,
+      initialization: input.initialization,
+      delegation: input.delegation,
+      modelSelection: input.modelSelection,
+    },
+    sandboxAvailable === undefined ? {} : { processSandboxAvailable: sandboxAvailable },
+  );
+}
+
+/**
+ * Resolve and preflight OS process sandbox and cgroup resource limits for `session.create`.
+ * Fails closed with `SANDBOX_UNAVAILABLE` before any receipt or registry mutation occurs.
+ */
+export async function resolveCreateExecutionPolicy(input: {
+  m: MachineConfig;
+  agent: z.infer<typeof AgentKindSchema>;
+  mode: RuntimeMode;
+  initialization?: 'allow-inference' | 'no-inference' | undefined;
+  delegated: boolean;
+  recipeSandbox?: SandboxPolicy | undefined;
+  recipeUnixSockets?: SandboxUnixSocket[] | undefined;
+  recipeLimits?: SessionResourceLimits | undefined;
+  grantSandbox?: SandboxPolicy | undefined;
+  grantLimits?: SessionResourceLimits | undefined;
+  parentSandbox?: SandboxPolicy | undefined;
+  parentLimits?: SessionResourceLimits | undefined;
+  signal: AbortSignal;
+}): Promise<{
+  sandbox?: SandboxPolicy;
+  sandboxUnixSockets?: SandboxUnixSocket[];
+  resourceLimits?: SessionResourceLimits;
+  processSandboxAvailable?: boolean;
+}> {
+  const delegatedSandbox: SandboxPolicy | undefined =
+    input.agent === 'antigravity' && input.delegated ? 'workspace-readonly' : undefined;
+  const sandbox = mergeStricterSandboxPolicy(
+    mergeStricterSandboxPolicy(input.recipeSandbox, input.grantSandbox),
+    mergeStricterSandboxPolicy(input.parentSandbox, delegatedSandbox),
+  );
+  const resourceLimits = mergeStricterResourceLimits(
+    mergeStricterResourceLimits(input.recipeLimits, input.grantLimits),
+    input.parentLimits,
+  );
+  const sandboxUnixSockets = input.recipeUnixSockets;
+  const requiresSandbox = sandbox !== undefined;
+  if (
+    sandbox !== undefined &&
+    (!hasNativeRuntime({ agent: input.agent, runtime: input.mode }) || input.agent === 'custom')
+  ) {
+    throw refusals.errors.PRECONDITION_FAILED({
+      message:
+        input.agent === 'custom'
+          ? 'OS process sandbox is not supported for the custom runtime'
+          : 'OS process sandbox requires a native runtime',
+    });
+  }
+  const shouldProbe =
+    requiresSandbox || (input.agent === 'antigravity' && input.initialization === 'no-inference');
+  let processSandboxAvailable: boolean | undefined;
+  if (shouldProbe) {
+    const verdict = await probeHostProcessSandbox(input.m, { signal: input.signal });
+    processSandboxAvailable = verdict.available;
+    if (requiresSandbox && !verdict.available) {
+      await assertHostProcessSandboxAvailable(input.m, { signal: input.signal });
+    }
+  }
+  return {
+    ...(sandbox === undefined ? {} : { sandbox }),
+    ...(sandboxUnixSockets === undefined ? {} : { sandboxUnixSockets }),
+    ...(resourceLimits === undefined ? {} : { resourceLimits }),
+    ...(processSandboxAvailable === undefined ? {} : { processSandboxAvailable }),
+  };
+}
+
+/** Verify the promoted session matches every durable identity/policy field recorded in its receipt. */
+export function assertCreateSessionMatchesReceipt(session: Session, row: CreateRow): void {
+  if (
+    session.initialization !== row.initialization ||
+    session.agent !== (row.runtime ?? 'codex') ||
+    session.dir !== row.workspace ||
+    (row.threadId !== null && session.uuid !== row.threadId) ||
+    stableJson(session.flags) !== stableJson(row.flags) ||
+    stableJson(session.delegation ?? null) !== stableJson(row.delegation ?? null) ||
+    session.envFile !== row.envFile ||
+    stableJson(session.profile ?? null) !== stableJson(row.profile ?? null) ||
+    stableJson(session.launchRecipe ?? null) !== stableJson(row.launchRecipe ?? null) ||
+    stableJson(session.modelSelection ?? null) !== stableJson(row.modelSelection ?? null) ||
+    session.appNamespace !== row.appNamespace ||
+    session.sandbox !== row.sandbox ||
+    stableJson(session.sandboxUnixSockets ?? null) !== stableJson(row.sandboxUnixSockets ?? null) ||
+    stableJson(session.resourceLimits ?? null) !== stableJson(row.resourceLimits ?? null) ||
+    stableJson(session.applicationPolicy ?? null) !== stableJson(row.applicationPolicy ?? null)
+  ) {
+    throw refusals.errors.CORRUPT_STATE({
+      message: 'Managed create identity does not match its receipt',
+    });
+  }
 }

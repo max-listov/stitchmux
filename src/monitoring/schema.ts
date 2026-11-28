@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { AgentKindSchema } from '../chat/identitySchema.ts';
 import { SessionBoundarySchema } from '../session/boundary.ts';
+import { type ModelReason, ModelReasonSchema } from './modelReasonSchema.ts';
+
+export { type ModelReason, ModelReasonSchema };
 
 export const STATUS_MAX_ITEMS = 256;
 export const STATUS_MAX_BYTES = 512 * 1024;
@@ -37,6 +40,8 @@ export const MonitoringRowSchema = z.object({
   running: z.boolean(),
   state: z.enum(['working', 'idle', 'prompt', 'stopped', 'blocked', 'unknown']),
   model: z.string().max(512).nullable(),
+  /** Why `model` is null, or null whenever `model` is known. */
+  modelReason: ModelReasonSchema.nullable(),
   contextPercent: z.number().min(0).max(100).nullable(),
   /**
    * How many times a minute this session's status line is being rendered.
@@ -82,6 +87,11 @@ export type MonitoringRow = z.infer<typeof MonitoringRowSchema>;
 export const MonitoringRowReadSchema = MonitoringRowSchema.extend({
   agent: z.union([AgentKindSchema, z.literal('unknown')]).catch('unknown'),
   state: MonitoringRowSchema.shape.state.catch('unknown'),
+  modelReason: z
+    .union([ModelReasonSchema, z.literal('unknown')])
+    .nullable()
+    .catch('unknown')
+    .optional(),
   startedAt: MonitoringRowSchema.shape.startedAt.optional(),
   step: MonitoringRowSchema.shape.step.optional(),
   atPrompt: MonitoringRowSchema.shape.atPrompt.optional(),

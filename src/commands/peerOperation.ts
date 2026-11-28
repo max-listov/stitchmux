@@ -18,10 +18,19 @@ export async function cmdPeerOperation(args: string[]): Promise<number> {
   const raw = await Bun.stdin.text();
   const client = createControlClient(controlIdentity());
   try {
-    const answer = await answerPeerOperation(key, raw, (operation, input) =>
+    const answer = await answerPeerOperation(key, raw, (operation, input, timeoutMs) => {
       // The operation's own input schema validated `input` above; the client checks it again.
-      (client[operation] as (value: unknown) => Promise<unknown>)(input),
-    );
+      const endpoint = client[operation] as {
+        (value: unknown): Promise<unknown>;
+        withOptions: (
+          value: unknown,
+          options: { timeout: number; propagateDeadline: boolean },
+        ) => Promise<unknown>;
+      };
+      return timeoutMs === undefined
+        ? endpoint(input)
+        : endpoint.withOptions(input, { timeout: timeoutMs, propagateDeadline: true });
+    });
     await writeOut(`${JSON.stringify(answer)}\n`);
     return 0;
   } finally {

@@ -1,10 +1,10 @@
 import { verifyManagedLaunchRecipe } from '../config/launchRecipes.ts';
-import { killSession } from '../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { SELF_ARGV } from '../util/env.ts';
 import { log } from '../util/log.ts';
 import { runDetached } from '../util/spawn.ts';
 import { clearConversationSeen } from './conversationSeen.ts';
+import { stopSessionHost } from './host.ts';
 import { clearLifecycleBlock } from './lifecycleBlocks.ts';
 import { removeSession } from './registry.ts';
 
@@ -21,7 +21,7 @@ export interface StopOutcome {
 }
 
 export async function stopSession(m: MachineConfig, name: string): Promise<StopOutcome> {
-  const { killed, lingering } = await killSession(m, name);
+  const { killed, lingering } = await stopSessionHost(m, name);
   if (killed) log.info({ msg: 'session stopped', name });
   return { stopped: killed, lingering };
 }
@@ -36,7 +36,7 @@ export async function stopSession(m: MachineConfig, name: string): Promise<StopO
  */
 export async function restartSession(m: MachineConfig, session: Session): Promise<void> {
   verifyManagedLaunchRecipe(m, session);
-  await killSession(m, session.name);
+  await stopSessionHost(m, session.name);
   runDetached([...SELF_ARGV, '_restart-worker', session.name]);
 }
 
@@ -44,9 +44,10 @@ export async function restartSession(m: MachineConfig, session: Session): Promis
 export async function removeRegisteredSession(
   m: MachineConfig,
   name: string,
+  signal?: AbortSignal,
 ): Promise<{ lingering: number | null } | null> {
-  if (!(await removeSession(m, name))) return null;
-  const { lingering } = await killSession(m, name);
+  if (!(await removeSession(m, name, signal))) return null;
+  const { lingering } = await stopSessionHost(m, name);
   // A block outlives nothing: it describes a session that no longer exists. Leaving the file behind
   // means a later session of the same name inherits a verdict passed on someone else — harmless
   // today only because neither its generation nor its uuid could match.

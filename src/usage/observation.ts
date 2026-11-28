@@ -6,7 +6,7 @@ import type { MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
 import { UsagePreparation } from './preparation.ts';
 import { pendingUsageIndexes } from './queue.ts';
-import { UsageQuerySchema } from './schema.ts';
+import { BACKGROUND_USAGE_SLICE_BYTES, UsageQuerySchema } from './schema.ts';
 import { readSessionUsage } from './service.ts';
 
 /** Requested queries share three ticks, inventory gets the fourth, with round-robin fairness. */
@@ -69,6 +69,7 @@ export function createUsageObservation(
           true,
           signal,
           managed,
+          BACKGROUND_USAGE_SLICE_BYTES,
         );
         work?.complete(result);
         if (result.state === 'failed') throw new Error(result.reason ?? 'Usage observation failed');

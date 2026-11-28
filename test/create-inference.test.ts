@@ -28,7 +28,10 @@ test('catalog names the inference boundary of every creatable runtime and mode',
   const rows = (await readRuntimeCatalog(m)).runtimes;
   expect(rows).toHaveLength(6);
   for (const row of rows) {
-    if (row.runtime === 'claude' && row.mode === 'native') {
+    if (
+      (row.runtime === 'claude' && row.mode === 'native') ||
+      (row.runtime === 'antigravity' && row.mode === 'native' && row.capabilities.delegation)
+    ) {
       expect(row.capabilities.creation).toEqual({
         noInference: true,
         inference: 'deferred',
@@ -98,10 +101,9 @@ test('typed no-inference create refuses unsupported modes and missing requiremen
     });
     for (let retry = 0; retry < 2; retry++)
       await expect(client['session.create'](input)).rejects.toMatchObject({
-        code:
-          row.runtime === 'claude' && row.mode === 'native'
-            ? 'NO_INFERENCE_CREATE_REQUIREMENTS'
-            : 'NO_INFERENCE_CREATE_UNSUPPORTED',
+        code: row.capabilities.creation.noInference
+          ? 'NO_INFERENCE_CREATE_REQUIREMENTS'
+          : 'NO_INFERENCE_CREATE_UNSUPPORTED',
       });
   }
   await expect(

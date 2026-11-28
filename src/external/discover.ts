@@ -1,10 +1,11 @@
 import type { AgentKind, ExternalSession, MachineConfig } from '../types.ts';
+import { discoverAntigravity } from './antigravity.ts';
 import { discoverClaude } from './claude.ts';
 import { discoverCodex } from './codex.ts';
 import { ExternalSessionSchema } from './sessionSchema.ts';
 
 export function discoverExternal(m: MachineConfig): ExternalSession[] {
-  const rows = [...discoverClaude(m), ...discoverCodex(m)].sort(
+  const rows = [...discoverAntigravity(m), ...discoverClaude(m), ...discoverCodex(m)].sort(
     (a, b) => a.provider.localeCompare(b.provider) || a.threadId.localeCompare(b.threadId),
   );
   return ExternalSessionSchema.array().parse(rows);
@@ -16,7 +17,14 @@ export function discoverOne(
   provider: AgentKind,
   threadId: string,
 ): ExternalSession | null {
-  const rows = provider === 'claude' ? discoverClaude(m) : discoverCodex(m);
+  const rows =
+    provider === 'claude'
+      ? discoverClaude(m)
+      : provider === 'antigravity'
+        ? discoverAntigravity(m)
+        : provider === 'codex'
+          ? discoverCodex(m)
+          : [];
   const row = rows.find((item) => item.threadId === threadId);
   return row ? ExternalSessionSchema.parse(row) : null;
 }

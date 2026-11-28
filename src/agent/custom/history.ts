@@ -78,6 +78,10 @@ export function customContextApi(
             kind: 'reasoning-summary',
             text: reasoning,
           });
+        const inputByCallId = new Map<string, unknown>();
+        for (const part of message.parts) {
+          if (part.type === 'tool-call') inputByCallId.set(part.callId, part.input);
+        }
         for (const part of message.parts)
           if (part.type === 'tool-result')
             append({
@@ -93,6 +97,7 @@ export function customContextApi(
                     ? 'interrupted'
                     : 'failed',
                 part.output,
+                inputByCallId.get(part.callId),
               ),
             });
       }

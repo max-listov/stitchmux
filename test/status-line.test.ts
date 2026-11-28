@@ -27,6 +27,7 @@ test("extractMetrics reads Claude's OWN context fields (no regex over rendered t
     pct: 12,
     contextSizeTokens: 1_000_000,
     model: 'Opus 5',
+    modelId: null,
     costUsd: 1.24,
     renders: 1,
     rendersSince: 7,
@@ -44,12 +45,43 @@ test('extractMetrics tolerates trivial/missing usage — null pct, never invente
     pct: null,
     contextSizeTokens: 1_000_000,
     model: 'claude-opus-5',
+    modelId: 'claude-opus-5',
     costUsd: null,
     renders: 1,
     rendersSince: 7,
     rateLimits: null,
   });
   expect(extractMetrics('garbage', 7)).toBeNull();
+});
+
+test('extractMetrics persists modelId beside display_name and normalizes blank strings to null', () => {
+  const fable = extractMetrics(
+    L({
+      model: { id: 'claude-fable-5-2', display_name: 'Fable 5.2' },
+      context_window: { used_percentage: 0, context_window_size: 1_000_000 },
+    }),
+    42,
+  );
+  expect(fable).toEqual({
+    ts: 42,
+    pct: 0,
+    contextSizeTokens: 1_000_000,
+    model: 'Fable 5.2',
+    modelId: 'claude-fable-5-2',
+    costUsd: null,
+    renders: 1,
+    rendersSince: 42,
+    rateLimits: null,
+  });
+  const blankId = extractMetrics(L({ model: { id: '   ', display_name: 'Opus 5.5' } }), 42);
+  expect(blankId?.model).toBe('Opus 5.5');
+  expect(blankId?.modelId).toBeNull();
+  const blankDisplay = extractMetrics(
+    L({ model: { id: 'claude-opus-5-5', display_name: '' } }),
+    42,
+  );
+  expect(blankDisplay?.model).toBe('claude-opus-5-5');
+  expect(blankDisplay?.modelId).toBe('claude-opus-5-5');
 });
 
 test("originalCommand resolves project → user precedence (so a project statusline isn't dropped)", () => {
@@ -126,6 +158,19 @@ test('minimalStatusline: a useful default (model + context%) when the user has n
       rateLimits: null,
     }),
   ).toBe('✳ Opus 5');
+  expect(
+    minimalStatusline({
+      ts: 1,
+      pct: null,
+      contextSizeTokens: null,
+      model: 'Mythos 6',
+      modelId: 'claude-mythos-6',
+      costUsd: null,
+      renders: 1,
+      rendersSince: 7,
+      rateLimits: null,
+    }),
+  ).toBe('✳ Mythos 6');
   expect(
     minimalStatusline({
       ts: 1,

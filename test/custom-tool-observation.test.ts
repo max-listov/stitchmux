@@ -1,10 +1,15 @@
 import { expect, test } from 'bun:test';
-import type { ToolSet } from 'ai';
+import { type AgentToolSet, defineAgentTool } from 'stitchkit/tools';
 import { z } from 'zod';
 import { invoke, output, refused } from '../scripts/custom-tool-observation';
 
-function tool(execute: () => unknown): ToolSet {
-  return { probe: { inputSchema: z.object({}), execute } };
+function tool(execute: () => unknown): AgentToolSet {
+  return {
+    probe: defineAgentTool({
+      input: z.object({}),
+      execute,
+    }),
+  };
 }
 
 test('tool qualification distinguishes successful error-shaped data from rejection', async () => {

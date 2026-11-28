@@ -1,4 +1,5 @@
-import { createControlClient } from 'stitchmux/client-socket';
+// In a consuming package: import { createControlClient } from '@stitchmux/client/socket';
+import { createControlClient } from '../src/client-socket.ts';
 
 /** Mutating example: call only after choosing a real local workspace and stable request UUID. */
 export async function createAndWatch(workspace: string, requestId: string, signal: AbortSignal) {

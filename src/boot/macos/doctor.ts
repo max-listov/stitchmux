@@ -48,7 +48,7 @@ export async function macosRuntimeState(m: MachineConfig): Promise<MacosRuntimeD
     const plistPath = managedTmuxPlistPath(m);
     const plistPresent = existsSync(plistPath);
     const job = await inspectLaunchdJob(label);
-    const serverPid = existsSync(m.tmuxBin) ? await tmuxServerPid(m) : null;
+    const serverPid = m.tmuxBin && existsSync(m.tmuxBin) ? await tmuxServerPid(m) : null;
     const responsiblePid = serverPid !== null ? responsiblePidOf(serverPid) : null;
     let responsibleMatchesApp: boolean | null = null;
     if (responsiblePid !== null) {

@@ -140,6 +140,7 @@ async function claudeAuthStatus(
 
 /** Reads the vendor's login status without making an inference or asking about usage. */
 export function profileAuthStatus(m: MachineConfig, home: string | null): Promise<AuthResult> {
+  if (!m.claudeBin) return Promise.resolve({ ok: false, error: 'claude binary is not configured' });
   const env = childEnv({ provider: 'claude', key: home ?? 'default', home, envFile: null });
   return claudeAuthStatus(m.claudeBin, env, probeDirectory());
 }
@@ -149,6 +150,7 @@ export async function probeClaude(
   target: ProbeTarget,
   signal?: AbortSignal,
 ): Promise<ProbeOutcome> {
+  if (!m.claudeBin) return { ok: false, error: 'claude binary is not configured' };
   const env = childEnv(target);
   const cwd = probeDirectory();
   const auth = await claudeAuthStatus(m.claudeBin, env, cwd, signal);

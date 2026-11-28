@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import { CustomLaunchConfigSchema } from '../agent/custom/config.ts';
+import {
+  SandboxPolicySchema,
+  SandboxUnixSocketSchema,
+  SessionResourceLimitsSchema,
+} from '../runtime/sandboxSchema.ts';
 import { NativeModelSelectionSchema } from '../runtime/selectionSchema.ts';
 
 /*
@@ -53,11 +58,16 @@ export const LaunchRecipeReferenceSchema = z
     revision: LaunchRecipeRevisionSchema,
   })
   .strict();
-export const ModelSelectionSchema = NativeModelSelectionSchema;
+export const ModelSelectionSchema = NativeModelSelectionSchema.extend({
+  /** Optional initial reasoning effort selected at session creation (validated per runtime catalog). */
+  effort: z.string().min(1).max(64).optional(),
+}).strict();
 export const LaunchRecipeMetadataSchema = LaunchRecipeReferenceSchema.extend({
   digest: z.string().regex(/^[0-9a-f]{64}$/),
   capabilities: z.array(LaunchRecipeCapabilitySchema).max(32),
   collaborationMode: CodexCollaborationModeSchema.optional(),
+  sandbox: SandboxPolicySchema.optional(),
+  resourceLimits: SessionResourceLimitsSchema.optional(),
 }).strict();
 
 /** Private host configuration. Values stay on the execution host; only LaunchRecipeMetadata is
@@ -76,6 +86,9 @@ export const MachineLaunchRecipeSchema = z
     /** Select the provider's installed preset on every turn. Model, effort and built-in instructions
      * are resolved from the provider; the recipe stores no caller-authored prompt. */
     collaborationMode: CodexCollaborationModeSchema.optional(),
+    sandbox: SandboxPolicySchema.optional(),
+    sandboxUnixSockets: z.array(SandboxUnixSocketSchema).max(16).optional(),
+    resourceLimits: SessionResourceLimitsSchema.optional(),
     custom: CustomLaunchConfigSchema.optional(),
   })
   .strict();

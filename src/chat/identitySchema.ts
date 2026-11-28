@@ -4,6 +4,17 @@ import { z } from 'zod';
 export const SESSION_NAME_RE = /^[^|\s#:]+$/;
 /** Machine identity is an extensible lowercase slug, not a fixed fleet enum. */
 export const RC_PREFIX_RE = /^[a-z][a-z0-9-]*$/;
+/** Scoped local application identifier and session ownership namespace. */
+export const AppIdSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9][a-z0-9._-]*$/, 'App id must be lowercase alphanumeric with . _ -');
+export const AppNamespaceSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9][a-z0-9._-]*$/, 'App namespace must be lowercase alphanumeric with . _ -');
 /** Execution runtime is independent of the selected model provider. */
 export const AgentKindSchema = z.enum(['claude', 'codex', 'opencode', 'custom', 'antigravity']);
 
@@ -32,6 +43,16 @@ export const ServicePrincipalSchema = z
     transport: z.enum(['local', 'declared-service']),
   })
   .strict();
+export const AppGrantPrincipalSchema = z
+  .object({
+    kind: z.literal('app-grant'),
+    source: z.literal('stitchmux'),
+    machine: z.string().regex(RC_PREFIX_RE),
+    grantId: z.uuid(),
+    appId: AppIdSchema,
+    appNamespace: AppNamespaceSchema,
+  })
+  .strict();
 export const CodexAppPeerSchema = z
   .object({
     kind: z.literal('codex-app'),
@@ -48,6 +69,7 @@ export const ChatPrincipalSchema = z.union([
   CodexAppPeerSchema,
   CliPrincipalSchema,
   ServicePrincipalSchema,
+  AppGrantPrincipalSchema,
 ]);
 /** Out-of-band destinations never masquerade as managed sessions. */
 export const OwnerTargetSchema = z.object({ kind: z.literal('owner') }).strict();

@@ -61,17 +61,23 @@ async function updateSession(
   m: MachineConfig,
   name: string,
   change: (session: Session) => Session,
+  signal?: AbortSignal,
 ): Promise<boolean> {
-  return withSessionRegistryLock(m, async () => {
-    await recoverPromotionsUnlocked(m);
-    const current = loadSessions(m);
-    if (!findSession(current, name)) return false;
-    await writeSessionsUnlocked(
-      m,
-      current.map((s) => (s.name === name ? change(s) : s)),
-    );
-    return true;
-  });
+  return withSessionRegistryLock(
+    m,
+    async () => {
+      signal?.throwIfAborted();
+      await recoverPromotionsUnlocked(m);
+      const current = loadSessions(m);
+      if (!findSession(current, name)) return false;
+      await writeSessionsUnlocked(
+        m,
+        current.map((s) => (s.name === name ? change(s) : s)),
+      );
+      return true;
+    },
+    signal,
+  );
 }
 
 /** The session with `key` set to `value`, or without it when `value` is undefined: a cleared
@@ -181,8 +187,60 @@ export async function setSessionPinned(
   m: MachineConfig,
   name: string,
   pinned: boolean,
+  signal?: AbortSignal,
 ): Promise<boolean> {
-  return updateSession(m, name, (s) => withField(s, 'pinned', pinned ? true : undefined));
+  return updateSession(m, name, (s) => withField(s, 'pinned', pinned ? true : undefined), signal);
+}
+
+/**
+ * Bind an existing managed session to an `appId` so that application's grant can observe and
+ * control it without recreating the conversation. Policy metadata (like `role`/`pinned`) — takes
+ * effect immediately with no restart. Returns the updated bindings list, or null when absent.
+ */
+export async function bindSessionApp(
+  m: MachineConfig,
+  name: string,
+  appId: string,
+): Promise<string[] | null> {
+  return withSessionRegistryLock(m, async () => {
+    await recoverPromotionsUnlocked(m);
+    const current = loadSessions(m);
+    const target = findSession(current, name);
+    if (!target) return null;
+    const existing = target.appBindings ?? [];
+    if (existing.includes(appId)) return existing;
+    if (existing.length >= 32) throw new Error('Session appBindings capacity reached');
+    const bindings = [...existing, appId];
+    await writeSessionsUnlocked(
+      m,
+      current.map((s) => (s.name === name ? withField(s, 'appBindings', bindings) : s)),
+    );
+    return bindings;
+  });
+}
+
+/** Remove an explicit `appId` binding from a managed session. Returns updated bindings or null. */
+export async function unbindSessionApp(
+  m: MachineConfig,
+  name: string,
+  appId: string,
+): Promise<string[] | null> {
+  return withSessionRegistryLock(m, async () => {
+    await recoverPromotionsUnlocked(m);
+    const current = loadSessions(m);
+    const target = findSession(current, name);
+    if (!target) return null;
+    const existing = target.appBindings ?? [];
+    const bindings = existing.filter((id) => id !== appId);
+    if (bindings.length === existing.length) return bindings;
+    await writeSessionsUnlocked(
+      m,
+      current.map((s) =>
+        s.name === name ? withField(s, 'appBindings', bindings.length ? bindings : undefined) : s,
+      ),
+    );
+    return bindings;
+  });
 }
 
 /**
@@ -247,17 +305,26 @@ export async function setSessionRouter(
 }
 
 /** Returns false if the name wasn't present. Never touches the jsonl history. */
-export async function removeSession(m: MachineConfig, name: string): Promise<boolean> {
-  return withSessionRegistryLock(m, async () => {
-    await recoverPromotionsUnlocked(m);
-    const current = loadSessions(m);
-    if (!findSession(current, name)) return false;
-    await writeSessionsUnlocked(
-      m,
-      current.filter((s) => s.name !== name),
-    );
-    return true;
-  });
+export async function removeSession(
+  m: MachineConfig,
+  name: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return withSessionRegistryLock(
+    m,
+    async () => {
+      signal?.throwIfAborted();
+      await recoverPromotionsUnlocked(m);
+      const current = loadSessions(m);
+      if (!findSession(current, name)) return false;
+      await writeSessionsUnlocked(
+        m,
+        current.filter((s) => s.name !== name),
+      );
+      return true;
+    },
+    signal,
+  );
 }
 
 export async function removeSessionIfUuid(

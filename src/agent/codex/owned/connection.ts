@@ -13,6 +13,7 @@ import { nativePolicySkillsAcknowledged } from '../../../policy/codex.ts';
 import { applicationPolicyEvidence, verifyApplicationPolicy } from '../../../policy/resolve.ts';
 import type { MaterializedPolicy } from '../../../policy/schema.ts';
 import { emitRuntimeBoundaries } from '../../../runtime/events.ts';
+import { migrateMcpOverlay, removeMcpOverlay } from '../../../runtime/mcpOverlay.ts';
 import { registerRuntimeOwnership } from '../../../runtime/ownership.ts';
 import {
   codexPlanLimits,
@@ -203,6 +204,9 @@ export class OwnedCodexConnection {
     const currentSelection = readSelection(this.m, this.initial);
     const desiredOptions = currentSelection?.options ?? fork?.source.selection;
     const session = SessionSchema.parse({ ...this.initial, uuid: response.thread.id });
+    if (session.delegation === undefined && session.uuid !== this.initial.uuid) {
+      await migrateMcpOverlay(this.m, this.initial, session);
+    }
     if (session.delegation !== undefined) {
       await registerRuntimeOwnership(this.m, session, this.providerPid);
     } else if (session.registrationGeneration !== undefined) {
@@ -249,20 +253,28 @@ export class OwnedCodexConnection {
     this.backlog.clear();
     this.content.publish();
     projection.reconcile(response.thread.status, 0);
-    if (fresh && fork === null)
-      await bootstrapOwnedThread({
-        executor,
-        m: this.m,
-        session,
-        clientId: this.initial.uuid,
-        response,
-        signal,
-        alive: () => this.liveExecutor(),
-        started: () => {
-          if (application !== null)
-            projection.policyEvidence(applicationPolicyEvidence(application, 'applied'));
-        },
-      });
+    if (fresh && fork === null) {
+      try {
+        await bootstrapOwnedThread({
+          executor,
+          m: this.m,
+          session,
+          clientId: this.initial.uuid,
+          response,
+          signal,
+          alive: () => this.liveExecutor(),
+          started: () => {
+            if (application !== null)
+              projection.policyEvidence(applicationPolicyEvidence(application, 'applied'));
+          },
+        });
+      } catch (error) {
+        if (session.delegation === undefined && session.uuid !== this.initial.uuid) {
+          removeMcpOverlay(this.m, session);
+        }
+        throw error;
+      }
+    }
     // A newly created thread has no historical turn to restore. Its bootstrap is already observed
     // on this connection. Asking the experimental history reader here can race native thread-store
     // materialization (some installed stores refuse list_turns before it is available).

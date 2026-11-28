@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
-import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
+import { buildClientPackage } from 'stitchkit/files/packaging';
 import { z } from 'zod';
 import {
   STITCHMUX_NATIVE_STREAM_COMMAND,
@@ -10,7 +12,6 @@ import {
   STITCHMUX_NATIVE_STREAM_PROFILE,
 } from '../src/control/schema/nativeStreamContract.ts';
 import { VERSION } from '../src/util/version.ts';
-import { normalizeClientDeclarations } from './client-declarations.ts';
 import { CLIENT_NAME, NPM_REGISTRY } from './control-client-archive.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -24,33 +25,124 @@ const PackageSchema = z.looseObject({
  * the client over the local daemon's socket, and the monitoring snapshot reader.
  */
 const ENTRIES = {
-  index: 'src/client.ts',
-  socket: 'src/client-socket.ts',
-  monitoring: 'src/monitoring-reader.ts',
+  '.': join(ROOT, 'src/client.ts'),
+  './socket': join(ROOT, 'src/client-socket.ts'),
+  './monitoring': join(ROOT, 'src/monitoring-reader.ts'),
 } as const;
 
+/** Modules the client package must never reach, directly or transitively. */
+const FORBIDDEN_MODULES = [
+  'src/util/env.ts',
+  'src/commands/',
+  'src/daemon/',
+  'src/tmux/',
+  'bun:sqlite',
+  'node:child_process',
+] as const;
+
 /**
- * `src/util/version.ts` imports the whole root `package.json` for one field; in the published client
- * that would ship the source's scripts and dev dependencies. Only the version goes in.
+ * Strict consumer typecheck proof executed by `buildClientPackage` under both `bundler` and
+ * `NodeNext` module resolution. Includes negative `@ts-expect-error` assertions so narrowed
+ * refusal and effect unions cannot silently widen to `string` or `any`.
  */
-const versionOnly: Bun.BunPlugin = {
-  name: 'version-only',
-  setup(build) {
-    build.onLoad({ filter: /[\\/]package\.json$/ }, () => ({
-      contents: `export default ${JSON.stringify({ version: VERSION })};`,
-      loader: 'js',
-    }));
-  },
-};
+const CONSUMER_TYPECHECK_PROOF = `import {
+  AccountWatchSnapshotSchema,
+  classifyControlFailure,
+  controlContract,
+  controlHostContract,
+  type ControlUnaryClient,
+  createExternalStatusEncoder,
+  createInjectedControlClient,
+  createUnaryControlClient,
+  currentExternalStatus,
+  ExternalStatusSnapshotSchema,
+  FleetAnswerSchema,
+  HostDoctorResultSchema,
+  isNonRetryableControlFailure,
+  LogPayloadSchema,
+  type OperationEffect,
+  projectValidUntil,
+  reconcileUnknownDelivery,
+  refusals,
+  sampleExternalClock,
+  SessionMcpServerSchema,
+  type UsageSummary,
+} from '@stitchmux/client';
+import { MonitoringSnapshotReadSchema, readMonitoringStatus } from '@stitchmux/client/monitoring';
+import nativeStream from '@stitchmux/client/native-stream.json' with { type: 'json' };
+import packageManifest from '@stitchmux/client/package.json' with { type: 'json' };
+import { createControlClient } from '@stitchmux/client/socket';
 
-function sha256(bytes: Uint8Array): string {
-  return new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
-}
+const resident = createControlClient({ socket: '/unused-consumer-test.sock', grantToken: 'smg_test' });
+const readStatus: () => Promise<ReturnType<typeof ExternalStatusSnapshotSchema.parse>> =
+  resident['external.list'];
+// A lifecycle operation declares its refusals: the published types narrow a refusal of
+// session.sleep to the codes it declares, not to the whole catalog and not to any string.
+type SleepRefusalCode = NonNullable<
+  ReturnType<(typeof resident)['session.sleep']['refusal']>
+>['code'];
+const declaredSleepRefusal: SleepRefusalCode = 'NOT_IDLE';
+// @ts-expect-error A catalog code session.sleep does not declare must be rejected by the published types.
+const wakeOnlyRefusal: SleepRefusalCode = 'WAKE_CAPACITY';
+// @ts-expect-error A code outside the catalog must be rejected by the published types.
+const unknownRefusal: SleepRefusalCode = 'NOT_A_REFUSAL';
+
+// Each operation's effect travels with the contract the package exports.
+const stopEffect: OperationEffect = controlContract.endpoints['session.stop'].effect;
+// @ts-expect-error An unknown operation effect must be rejected by the published types.
+const invalidEffect: OperationEffect = 'not-a-control-effect';
+
+const injected = createInjectedControlClient(async () => new Response('{}'), {
+  grantToken: 'smg_injected_test',
+});
+const unary: ControlUnaryClient = createUnaryControlClient(async () => new Response('{}'));
+const readUsage: (input: { address: string }) => Promise<UsageSummary> = injected['usage.read'];
+const watchAccountsStream = injected.watchAccounts;
+const inspectHost = injected['host.doctor'];
+const readIdentity = injected.identity;
+const clockSample = sampleExternalClock(1_000, 10);
+const validUntil = projectValidUntil(5_000, clockSample);
+const failure = classifyControlFailure('STREAM_UNAVAILABLE');
+
+const version: string = packageManifest.version;
+const profile: string = nativeStream.profile;
+
+export {
+  AccountWatchSnapshotSchema,
+  controlHostContract,
+  createExternalStatusEncoder,
+  currentExternalStatus,
+  declaredSleepRefusal,
+  failure,
+  FleetAnswerSchema,
+  HostDoctorResultSchema,
+  inspectHost,
+  invalidEffect,
+  isNonRetryableControlFailure,
+  LogPayloadSchema,
+  MonitoringSnapshotReadSchema,
+  profile,
+  readIdentity,
+  readMonitoringStatus,
+  readStatus,
+  readUsage,
+  reconcileUnknownDelivery,
+  refusals,
+  SessionMcpServerSchema,
+  stopEffect,
+  unary,
+  unknownRefusal,
+  validUntil,
+  version,
+  wakeOnlyRefusal,
+  watchAccountsStream,
+};
+`;
 
 /**
- * One build of both entry points with a shared chunk, so a schema imported from `.` and from
- * `./monitoring` is the same object. `zod` and `stitchkit` are peers: callers pass and receive their
- * schemas and contracts.
+ * Build `@stitchmux/client` over one module graph via Stitchkit's `buildClientPackage`, keeping
+ * `zod` and `stitchkit` as peers, replacing the root `package.json` import with `{ version }`,
+ * proving Node + Bun imports and Bundler + NodeNext consumer types, and writing `client.sha256`.
  */
 export async function packageClient(directory: string): Promise<{
   artifact: string;
@@ -58,121 +150,100 @@ export async function packageClient(directory: string): Promise<{
   bytes: number;
 }> {
   const destination = resolve(directory);
-  const stage = join(destination, 'client-package');
-  await rm(stage, { recursive: true, force: true });
-  await mkdir(join(stage, 'dist'), { recursive: true });
   const sourcePackage = PackageSchema.parse(
     JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8')),
   );
-  const build = await Bun.build({
-    entrypoints: Object.values(ENTRIES).map((entry) => join(ROOT, entry)),
-    outdir: join(stage, 'dist'),
-    root: join(ROOT, 'src'),
-    target: 'bun',
-    format: 'esm',
-    splitting: true,
-    external: ['zod', 'stitchkit', 'stitchkit/*'],
-    naming: { entry: '[name].js', chunk: 'chunk-[hash].js' },
-    plugins: [versionOnly],
-  });
-  if (!build.success) throw new Error(`Client build failed: ${build.logs.join('\n')}`);
-  await rename(join(stage, 'dist', 'client.js'), join(stage, 'dist', 'index.js'));
-  await rename(join(stage, 'dist', 'client-socket.js'), join(stage, 'dist', 'socket.js'));
-  await rename(join(stage, 'dist', 'monitoring-reader.js'), join(stage, 'dist', 'monitoring.js'));
+  const work = await mkdtemp(join(tmpdir(), 'stitchmux-client-stage-'));
+  try {
+    const nativeStreamPath = join(work, 'native-stream.json');
+    await writeFile(
+      nativeStreamPath,
+      `${JSON.stringify(
+        {
+          profile: STITCHMUX_NATIVE_STREAM_PROFILE,
+          command: STITCHMUX_NATIVE_STREAM_COMMAND,
+          protocol: 'stable-cursor-ndjson/v1',
+          stdinBytes: STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES,
+          frameBytes: STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
+          heartbeatMs: STITCHMUX_NATIVE_STREAM_HEARTBEAT_MS,
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const consumerProofPath = join(work, 'consumer-proof.ts');
+    await writeFile(consumerProofPath, CONSUMER_TYPECHECK_PROOF);
 
-  const types = Bun.spawn(
-    [
-      join(ROOT, 'node_modules/.bin/tsc'),
-      '--ignoreConfig',
-      '--declaration',
-      '--emitDeclarationOnly',
-      '--noEmit',
-      'false',
-      '--outDir',
-      join(stage, 'types'),
-      '--rootDir',
-      ROOT,
-      '--module',
-      'esnext',
-      '--moduleResolution',
-      'bundler',
-      '--target',
-      'es2022',
-      '--strict',
-      '--allowImportingTsExtensions',
-      '--skipLibCheck',
-      'false',
-      ...Object.values(ENTRIES).map((entry) => join(ROOT, entry)),
-    ],
-    { cwd: ROOT, stdout: 'inherit', stderr: 'inherit' },
-  );
-  if ((await types.exited) !== 0) throw new Error('Client declarations failed');
-  await normalizeClientDeclarations(join(stage, 'types'));
-  await copyFile(join(ROOT, 'LICENSE'), join(stage, 'LICENSE'));
-  await writeFile(
-    join(stage, 'package.json'),
-    `${JSON.stringify(
-      {
-        name: CLIENT_NAME,
-        version: VERSION,
+    const built = await buildClientPackage({
+      name: CLIENT_NAME,
+      version: VERSION,
+      entries: ENTRIES,
+      tsconfig: join(ROOT, 'tsconfig.json'),
+      peerDependencies: {
+        ...sourcePackage.peerDependencies,
+        zod: sourcePackage.dependencies.zod,
+      },
+      forbiddenModules: FORBIDDEN_MODULES,
+      runtime: 'node',
+      outDir: destination,
+      manifest: {
         description:
           'The Stitchmux client: the control contract and schemas with an injected-transport client (browser-safe), a client over the local daemon socket, and monitoring snapshots.',
         license: 'MIT',
         repository: { type: 'git', url: 'git+https://github.com/max-listov/stitchmux.git' },
         publishConfig: { access: 'public', registry: NPM_REGISTRY },
-        type: 'module',
-        files: ['dist', 'types', 'native-stream.json', 'README.md', 'LICENSE'],
+      },
+      files: {
+        LICENSE: join(ROOT, 'LICENSE'),
+        'README.md': join(ROOT, 'docs/client/README.md'),
+        'native-stream.json': nativeStreamPath,
+      },
+      exportedFiles: ['./native-stream.json', './package.json'],
+      // `src/util/version.ts` imports the root `package.json` for one field; ship only `version`.
+      replaceModules: {
+        [join(ROOT, 'package.json')]: JSON.stringify({ version: VERSION }),
+      },
+      proof: {
+        typecheck: [consumerProofPath],
         exports: {
-          '.': { types: './types/src/client.d.ts', import: './dist/index.js' },
-          './socket': { types: './types/src/client-socket.d.ts', import: './dist/socket.js' },
-          './monitoring': {
-            types: './types/src/monitoring-reader.d.ts',
-            import: './dist/monitoring.js',
-          },
-          './native-stream.json': './native-stream.json',
-          // A descriptor projected from this package names its version as the service revision.
-          './package.json': './package.json',
-        },
-        peerDependencies: {
-          ...sourcePackage.peerDependencies,
-          zod: sourcePackage.dependencies.zod,
+          '.': [
+            'CONTROL_CLIENT_VERSION',
+            'classifyControlFailure',
+            'controlContract',
+            'controlEventsContract',
+            'controlHostContract',
+            'createInjectedControlClient',
+            'createUnaryControlClient',
+            'externalClockNow',
+            'isNonRetryableControlFailure',
+            'projectValidUntil',
+            'reconcileUnknownDelivery',
+            'refusals',
+            'sampleExternalClock',
+          ],
+          './socket': ['ControlClientOptionsSchema', 'createControlClient', 'createControlProxy'],
+          './monitoring': [
+            'MONITORING_READER_VERSION',
+            'MonitoringSnapshotReadSchema',
+            'readMonitoringStatus',
+          ],
         },
       },
-      null,
-      2,
-    )}\n`,
-  );
-  await writeFile(
-    join(stage, 'native-stream.json'),
-    `${JSON.stringify(
-      {
-        profile: STITCHMUX_NATIVE_STREAM_PROFILE,
-        command: STITCHMUX_NATIVE_STREAM_COMMAND,
-        protocol: 'stable-cursor-ndjson/v1',
-        stdinBytes: STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES,
-        frameBytes: STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
-        heartbeatMs: STITCHMUX_NATIVE_STREAM_HEARTBEAT_MS,
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  await copyFile(join(ROOT, 'docs/client/README.md'), join(stage, 'README.md'));
+      executables: { bun: process.execPath },
+    });
 
-  const pack = Bun.spawn(['bun', 'pm', 'pack', '--quiet', '--destination', destination], {
-    cwd: stage,
-    stdout: 'pipe',
-    stderr: 'inherit',
-  });
-  const packedName = (await new Response(pack.stdout).text()).trim();
-  if ((await pack.exited) !== 0) throw new Error('Client packing failed');
-  const name = `stitchmux-client-${VERSION}.tgz`;
-  if (basename(packedName) !== name) throw new Error(`Unexpected client archive: ${packedName}`);
-  const artifact = join(destination, name);
-  const bytes = new Uint8Array(await Bun.file(artifact).arrayBuffer());
-  const hash = sha256(bytes);
-  await writeFile(join(destination, 'client.sha256'), `${hash}  ${basename(artifact)}\n`);
-  return { artifact, sha256: hash, bytes: bytes.byteLength };
+    const expectedName = `stitchmux-client-${VERSION}.tgz`;
+    if (basename(built.tarball) !== expectedName) {
+      throw new Error(`Unexpected client archive: ${built.tarball}`);
+    }
+    await writeFile(
+      join(destination, 'client.sha256'),
+      `${built.sha256}  ${basename(built.tarball)}\n`,
+    );
+    return { artifact: built.tarball, sha256: built.sha256, bytes: built.bytes };
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 }
 
 if (import.meta.main) {

@@ -11,6 +11,7 @@ import type {
 } from 'stitchkit/agent-executor/claude-sdk';
 import { isClaudeProfileBinding } from '../../../config/antigravityProfileSchema.ts';
 import { delegatedClaudeOptions } from '../../../delegation/claude.ts';
+import { readMcpOverlay, toClaudeSdkMcpServers } from '../../../runtime/mcpOverlay.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { HOME } from '../../../util/home.ts';
 import { executorProfileEnv } from '../../launch/sessionEnv.ts';
@@ -73,9 +74,17 @@ export function claudeSdkDriverConfig(input: {
   onTurnUsage?: (usage: ClaudeSdkTurnUsage) => void;
   onEvent?: (event: ClaudeRuntimeEvent) => void;
   resolveFile?: (reference: string) => Promise<Uint8Array>;
+  spawnClaudeCodeProcess?: ClaudeSdkDriverConfig['spawnClaudeCodeProcess'];
 }): ClaudeSdkDriverConfig {
   const { m, session, sdk } = input;
   const delegated = delegatedClaudeOptions(session);
+  const overlay = session.delegation === undefined ? readMcpOverlay(m, session) : null;
+  const mcpServers =
+    delegated.mcpServers !== undefined
+      ? delegated.mcpServers
+      : overlay !== null && overlay.length > 0
+        ? toClaudeSdkMcpServers(overlay)
+        : undefined;
   return {
     query: sdk.query,
     sdkVersion: session.nativeSession?.version ?? 'unknown',
@@ -93,7 +102,7 @@ export function claudeSdkDriverConfig(input: {
     ...(delegated.tools === undefined ? {} : { tools: delegated.tools }),
     ...(delegated.allowedTools === undefined ? {} : { allowedTools: delegated.allowedTools }),
     ...(delegated.settingSources === undefined ? {} : { settingSources: delegated.settingSources }),
-    ...(delegated.mcpServers === undefined ? {} : { mcpServers: delegated.mcpServers }),
+    ...(mcpServers === undefined ? {} : { mcpServers }),
     ...(delegated.plugins === undefined ? {} : { plugins: delegated.plugins }),
     ...(delegated.agents === undefined ? {} : { agents: delegated.agents }),
     ...(delegated.extraArgs === undefined ? {} : { extraArgs: delegated.extraArgs }),
@@ -111,5 +120,8 @@ export function claudeSdkDriverConfig(input: {
     ...(input.onTurnUsage === undefined ? {} : { onTurnUsage: input.onTurnUsage }),
     ...(input.onEvent === undefined ? {} : { onEvent: input.onEvent }),
     ...(input.resolveFile === undefined ? {} : { resolveFile: input.resolveFile }),
+    ...(input.spawnClaudeCodeProcess === undefined
+      ? {}
+      : { spawnClaudeCodeProcess: input.spawnClaudeCodeProcess }),
   };
 }

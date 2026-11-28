@@ -2,11 +2,10 @@ import { forkedUuid } from '../agent/index.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { delegationStopped } from '../delegation/cancel.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
-import { listAgentLiveness } from '../tmux/agentPane.ts';
-import { killSession } from '../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { log } from '../util/log.ts';
 import { VERSION } from '../util/version.ts';
+import { observeSessionHostLiveness, stopSessionHost } from './host.ts';
 import { clearBlockOfOlderVersion, readLifecycleBlockForSession } from './lifecycleBlocks.ts';
 import {
   backfillRegistrationGenerations,
@@ -100,11 +99,11 @@ export async function healOnce(): Promise<void> {
   }
   await ensureOnce({
     sessions: () => loadSessions(m), // fresh — no module-level cache
-    observe: () => listAgentLiveness(m), // one fork per tick (P3-15)
+    observe: () => observeSessionHostLiveness(m), // direct supervisors + one tmux fork per tick
     shouldSkip: (s) => sleepBlocksStart(m, s),
     retire: async (name) => {
       log.warn({ msg: 'heal: agent pane gone while the session lived on — taking it down', name });
-      await killSession(m, name);
+      await stopSessionHost(m, name);
     },
     followFork: async (s) => {
       const next = forkedUuid(s, m, loadSessions(m));

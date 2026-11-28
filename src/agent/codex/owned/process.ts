@@ -1,18 +1,25 @@
 import net from 'node:net';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { verifyManagedLaunchRecipe } from '../../../config/launchRecipes.ts';
 import { contextMutationPending } from '../../../context/store.ts';
 import { delegationStopped } from '../../../delegation/cancel.ts';
 import { verifyApplicationPolicy } from '../../../policy/resolve.ts';
 import { ManagedRuntimeExit } from '../../../runtime/exit.ts';
 import { readRuntimeInput } from '../../../runtime/input.ts';
+import { buildCodexMcpOverlay, readMcpOverlay } from '../../../runtime/mcpOverlay.ts';
+import {
+  createSessionProcessSandbox,
+  declaredSessionEnvKeys,
+} from '../../../runtime/processSandbox.ts';
 import { privateRuntimeDirectory } from '../../../runtime/store.ts';
 import { nativeRuntimeWake } from '../../../runtime/wake.ts';
+import { usesDirectHost } from '../../../session/host.ts';
 import { loadSessions } from '../../../session/registry.ts';
 import { ownerShouldSleep } from '../../../session/sleep/store.ts';
 import { writeLaunchStamp } from '../../../session/status.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { promptInvocation } from '../../../util/env.ts';
+import { HOME } from '../../../util/home.ts';
 import { withLock } from '../../../util/lock.ts';
 import { log } from '../../../util/log.ts';
 import { grantIdentity } from '../../launch/identityEnv.ts';
@@ -90,6 +97,10 @@ async function run(
 ): Promise<void> {
   const env = launchEnv(m, initial);
   grantIdentity(env, m, initial);
+  const mcpOverlay = initial.delegation === undefined ? readMcpOverlay(m, initial) : null;
+  const mcpOverlayEnv =
+    mcpOverlay !== null && mcpOverlay.length > 0 ? buildCodexMcpOverlay(mcpOverlay).env : {};
+  const serverEnv = Object.keys(mcpOverlayEnv).length > 0 ? { ...env, ...mcpOverlayEnv } : env;
   const abort = new AbortController();
   let stopping = false;
   const stop = () => {
@@ -106,9 +117,36 @@ async function run(
   let drain: Promise<void> = Promise.resolve();
   let wake: ReturnType<typeof nativeRuntimeWake> | null = null;
   try {
-    const child = Bun.spawn(ownedCodexArgv(initial, m), {
-      cwd: initial.dir,
-      env,
+    const rawArgv = ownedCodexArgv(initial, m);
+    let spawnArgv = rawArgv;
+    let spawnCwd = initial.dir;
+    let spawnEnv: Record<string, string | undefined> = serverEnv;
+    if (initial.sandbox !== undefined) {
+      const executable = rawArgv[0];
+      if (executable === undefined) throw new Error('Owned Codex argv is empty');
+      const socket = ownedCodexSocket(m, initial.name);
+      const sandbox = createSessionProcessSandbox(m, initial, {
+        profile: initial.sandbox,
+        executable,
+        writableDirs: [m.codexHome ?? join(HOME, '.codex'), dirname(socket)],
+        extraEnvKeys: [...declaredSessionEnvKeys(m, initial), ...Object.keys(mcpOverlayEnv)],
+      });
+      const cleanEnv: Record<string, string> = {};
+      for (const [k, v] of Object.entries(serverEnv)) if (v !== undefined) cleanEnv[k] = v;
+      const wrapped = await sandbox.wrapCommand({
+        executable,
+        args: rawArgv.slice(1),
+        cwd: initial.dir,
+        env: cleanEnv,
+        signal: abort.signal,
+      });
+      spawnArgv = [wrapped.executable, ...wrapped.args];
+      spawnCwd = wrapped.cwd;
+      spawnEnv = wrapped.env;
+    }
+    const child = Bun.spawn(spawnArgv, {
+      cwd: spawnCwd,
+      env: spawnEnv,
       detached: true,
       stdin: 'ignore',
       stdout: 'ignore',
@@ -157,6 +195,8 @@ async function run(
         throw new ManagedRuntimeExit('Native provider launcher exited');
       if (
         session.delegation === undefined &&
+        !usesDirectHost(m) &&
+        process.stdout.isTTY === true &&
         (client === null || client.exitCode !== null) &&
         Date.now() >= clientAt
       ) {

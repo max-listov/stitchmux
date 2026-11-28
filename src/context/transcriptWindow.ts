@@ -1,3 +1,4 @@
+import { resolveAntigravitySubagentTranscript } from '../agent/antigravity/subagents.ts';
 import {
   antigravityTranscriptPath,
   parseAntigravityTranscript,
@@ -101,13 +102,17 @@ function readAntigravityNative(
   session: Session,
   window: TranscriptWindowOptions,
 ): TranscriptRead {
-  if (window.agent !== undefined)
-    return unavailableTranscript(
-      'antigravity',
-      '',
-      'this runtime keeps no agent transcripts',
-      'native',
+  if (window.agent !== undefined) {
+    const resolved = resolveAntigravitySubagentTranscript(m, session, window.agent);
+    if (!resolved.ok) {
+      return unavailableTranscript('antigravity', '', resolved.message, 'native');
+    }
+    return readTranscriptFile(
+      resolved.path,
+      { id: 'antigravity', parse: parseAntigravityTranscript },
+      window,
     );
+  }
   const path = antigravityTranscriptPath(session, m);
   if (path === null)
     return unavailableTranscript(
@@ -269,18 +274,16 @@ function nativeEntryMessage(
     createdAt: null,
     role: nativeRole(entry.kind),
     kind: tool !== null ? 'tool_call' : hasText ? nativeKind(entry.kind) : 'image',
-    text,
-    title: tool !== null ? (tool.name ?? 'tool') : null,
+    text: text ?? (tool?.summary ? clip(tool.summary, textLimit) : null),
+    title: tool !== null ? (tool.title ?? tool.name ?? 'tool') : null,
     toolName: tool?.name ?? null,
     toolCallId: tool?.callId ?? null,
     status: entry.status === 'failed' ? 'error' : null,
     rawType: entry.kind,
     done: tool !== null && terminal,
     result: tool !== null && terminal ? tool.outcome : null,
-    // A tool observation carries lifecycle and outcome, not the request body; claiming `input`
-    // would mean reconstructing arguments the feed never carried.
-    input: null,
-    resultText: null,
+    input: tool?.input ? clip(tool.input, textLimit) : null,
+    resultText: tool?.output ? clip(tool.output, textLimit) : null,
     // The feed addresses images to its own attachment store, which this transcript path does not
     // resolve; the entry stays visible as an image without a fetchable address.
     image: null,

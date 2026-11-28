@@ -77,14 +77,14 @@ const codexCases = [
   { type: 'webSearch', outcome: 'unknown' },
 ];
 
-test('Codex live/history separate native tool lifecycle from exact known or unknown outcome', async () => {
+test('Codex live/history separate native tool lifecycle from exact known or unknown outcome while redacting secrets', async () => {
   const f = fixture('codex');
   const items = codexCases.map(({ outcome: _expected, ...item }, index) => ({
     ...item,
     id: `tool-${index}`,
-    command: 'PRIVATE_PAYLOAD',
-    arguments: { token: 'PRIVATE_PAYLOAD' },
-    aggregatedOutput: 'PRIVATE_PAYLOAD',
+    command: 'ls -la /Users/u/project',
+    arguments: { token: 'SECRET_TOKEN_VALUE', path: '/Users/u/project/src/a.ts' },
+    aggregatedOutput: 'ok Authorization: Bearer SECRET_BEARER_VALUE',
   }));
   for (const item of items)
     observeCodexContent(f.buffer, f.s.uuid, {
@@ -108,13 +108,17 @@ test('Codex live/history separate native tool lifecycle from exact known or unkn
       name: 'tool' in expected ? expected.tool : expected.type,
       lifecycle: 'completed',
       outcome: expected.outcome,
+      summary: '/Users/u/project/src/a.ts',
     });
     expect(stored?.itemId).toBe(live?.itemId);
     // History without a native status cannot infer lifecycle from an item/completed event it never saw.
     if ('status' in expected) expect(stored?.tool).toEqual(live?.tool);
     else expect(stored?.tool).toMatchObject({ lifecycle: 'unknown', outcome: 'unknown' });
   }
-  expect(JSON.stringify({ frame, history })).not.toContain('PRIVATE_PAYLOAD');
+  const serialized = JSON.stringify({ frame, history });
+  expect(serialized).not.toContain('SECRET_TOKEN_VALUE');
+  expect(serialized).not.toContain('SECRET_BEARER_VALUE');
+  expect(serialized).toContain('[REDACTED]');
 });
 
 const openCodeCases = [
@@ -128,7 +132,7 @@ const openCodeCases = [
   { status: 'pending', metadata: {}, outcome: 'unknown' },
 ];
 
-test('OpenCode stream, native history and reconnect retain part/call IDs, tool name and outcomes', async () => {
+test('OpenCode stream, native history and reconnect retain part/call IDs, bounded redacted payload and outcomes', async () => {
   const f = fixture('opencode');
   const info = {
     id: 'assistant-a',
@@ -148,10 +152,10 @@ test('OpenCode stream, native history and reconnect retain part/call IDs, tool n
     tool: 'bash',
     state: {
       ...state,
-      input: { command: 'PRIVATE_PAYLOAD' },
-      output: 'PRIVATE_PAYLOAD',
-      error: 'PRIVATE_PAYLOAD',
-      metadata: { ...state.metadata, private: 'PRIVATE_PAYLOAD' },
+      input: { command: 'echo ok', apiKey: 'SECRET_API_KEY' },
+      output: 'ok API_TOKEN=SECRET_ENV_TOKEN',
+      error: 'PRIVATE_PROVIDER_ERROR',
+      metadata: { ...state.metadata, private: 'PRIVATE_METADATA' },
     },
   }));
   const cursor = { generation: f.generation, sequence: f.buffer.snapshot().sequence };
@@ -179,13 +183,19 @@ test('OpenCode stream, native history and reconnect retain part/call IDs, tool n
       callId: `call-${index}`,
       outcome: expected.outcome,
       lifecycle: expected.status === 'error' ? 'completed' : expected.status,
+      summary: 'echo ok',
+      kind: 'execute',
     });
     expect(live?.itemId).toBe(`part-${index}`);
     expect(history.entries[index]?.itemId).toBe(live?.itemId);
     expect(history.entries[index]?.tool).toEqual(live?.tool);
     expect(reconnect.baseline[index]?.tool).toEqual(live?.tool);
   }
-  expect(JSON.stringify({ replay, reconnect, history })).not.toContain('PRIVATE_PAYLOAD');
+  const serialized = JSON.stringify({ replay, reconnect, history });
+  expect(serialized).not.toContain('SECRET_API_KEY');
+  expect(serialized).not.toContain('SECRET_ENV_TOKEN');
+  expect(serialized).not.toContain('PRIVATE_PROVIDER_ERROR');
+  expect(serialized).not.toContain('PRIVATE_METADATA');
 });
 
 test('bounded tool observations do not infer outcome from completion, output text or parent turn', () => {
@@ -223,6 +233,7 @@ test('bounded tool observations do not infer outcome from completion, output tex
     lifecycle: 'completed',
     outcome: 'unknown',
     exitCode: null,
+    output: 'Success exit code 0',
   });
   expect(
     ToolObservationSchema.safeParse({

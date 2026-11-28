@@ -3,7 +3,7 @@ import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   type AgentHistoryProjectionOptions,
-  type AgentLanguageModelProvider,
+  type AgentModelDriverFactory,
   type AgentRuntimeEvent,
   createAgentObservability,
   defineAgentProtocol,
@@ -15,8 +15,7 @@ import {
   createHeadlessAgentHarness,
 } from 'stitchkit/agent-runtime/harness';
 import { createBunSqliteAgentRuntimeStore } from 'stitchkit/agent-runtime/sqlite/bun';
-import type { RuntimeToolDefinition } from 'stitchkit/tools';
-import { mountAgent } from 'stitchkit/tools/agent';
+import { mountAgentTools, type RuntimeToolDefinition } from 'stitchkit/tools';
 import { z } from 'zod';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
 import { finiteWorkloadSandbox } from '../../runtime/workloadSandbox.ts';
@@ -41,7 +40,7 @@ export async function openCustomEngine(input: {
   onProfile?(event: AgentHarnessProfileEvent): void | Promise<void>;
   resolveFile?: AgentHistoryProjectionOptions['resolveFile'];
   commandIdentity?: Readonly<Record<string, string>>;
-  provider?: AgentLanguageModelProvider;
+  provider?: AgentModelDriverFactory;
 }) {
   const { root, session, host } = input;
   const registration = session.registrationGeneration;
@@ -187,7 +186,7 @@ export async function openCustomEngine(input: {
       },
       resources: { load: () => resources.load() },
       tools: (run) =>
-        mountAgent([], { runtimeTools: tools, access: { gate: run.toolFenceLifecycle } }),
+        mountAgentTools({ runtimeTools: tools, access: { gate: run.toolFenceLifecycle } }),
       promptBudget: ({ contextWindow }) => ({
         contextWindow,
         reservedOutput: Math.min(4096, Math.floor(contextWindow / 4)),

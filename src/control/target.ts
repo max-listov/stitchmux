@@ -1,8 +1,13 @@
 import { findSession, loadSessions } from '../session/registry.ts';
-import type { MachineConfig, ManagedPeer, Session } from '../types.ts';
+import type { ChatPrincipal, MachineConfig, ManagedPeer, Session } from '../types.ts';
+import { assertSessionInPrincipalScope } from './grants/policy.ts';
 import { refusals } from './schema/refusals.ts';
 
-export function controlTarget(m: MachineConfig, target: ManagedPeer): Session {
+export function controlTarget(
+  m: MachineConfig,
+  target: ManagedPeer,
+  principal?: ChatPrincipal,
+): Session {
   const session = findSession(loadSessions(m), target.session);
   if (
     m.rcPrefix !== target.machine ||
@@ -14,5 +19,6 @@ export function controlTarget(m: MachineConfig, target: ManagedPeer): Session {
       message: 'The exact managed session is unavailable',
     });
   }
+  assertSessionInPrincipalScope(m, principal, session);
   return session;
 }

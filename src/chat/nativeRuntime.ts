@@ -2,14 +2,16 @@ import { contextMutationPending } from '../context/store.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
 import {
   inputTurnId,
+  type RuntimeInput,
   readRuntimeInput,
   runtimeInputId,
   writeRuntimeInput,
 } from '../runtime/input.ts';
+import type { ManagedRuntimeRead } from '../runtime/schema.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { loadSessions } from '../session/registry.ts';
 import { clearChatHold, readChatHold, writeChatHold } from '../session/status.ts';
-import type { MachineConfig, Session } from '../types.ts';
+import type { ChatCursors, MachineConfig, Session } from '../types.ts';
 import { promptInvocation } from '../util/env.ts';
 import { appendAck } from './ackLog.ts';
 import { type loadCursors, saveCursors } from './cursors.ts';
@@ -23,6 +25,32 @@ import { armPickup } from './turnProgress.ts';
 
 /** How long a queued letter may sit untaken beside an idle runtime before the owner is named. */
 const OWNER_SILENT_MS = 30_000;
+
+/**
+ * Single source of truth for whether an armed native pickup's own turn has already reached a
+ * terminal state and returned the runtime to `idle`.
+ *
+ * Shared by both delivery reaping (`deliverNativeRuntimePending`) and idle gates
+ * (`blockingInbound` / `requireNativeIdle`) so a caller observing `terminal` in `native.read` or
+ * `watchNative` is never rejected with a stale `409 NOT_IDLE` while waiting for the daemon's
+ * periodic delivery pass to delete `cursors.pickups[key]`.
+ */
+export function nativePickupSettled(
+  s: Session,
+  pickup: NonNullable<ChatCursors['pickups'][string]>,
+  input: RuntimeInput | null,
+  read: ManagedRuntimeRead,
+): boolean {
+  if (read.status !== 'live' || read.snapshot === null || read.snapshot.state !== 'idle')
+    return false;
+  if (input === null || input.messageId !== pickup.messageId || input.phase !== 'accepted')
+    return false;
+  const turnId = inputTurnId(input);
+  const currentTurnId = input.continuations.at(-1)?.turnId ?? turnId;
+  return s.agent === 'custom'
+    ? input.terminal !== undefined
+    : read.snapshot.turn?.id === currentTurnId && read.snapshot.turn.status !== 'inProgress';
+}
 
 /** Existing chat ledger is the only queue. The runtime mailbox is one durable dispatch receipt. */
 export async function deliverNativeRuntimePending(
@@ -138,31 +166,50 @@ async function deliverLocked(
     const turnId = inputTurnId(input);
     pickup.native = { phase: 'accepted', turnId };
     advanceMessageOperation(m, s, pickup.messageId, 'admitted', turnId, now);
-    const currentTurnId = input.continuations.at(-1)?.turnId ?? turnId;
-    const terminal =
-      s.agent === 'custom'
-        ? input.terminal !== undefined
-        : read.snapshot.turn?.id === currentTurnId && read.snapshot.turn.status !== 'inProgress';
-    if (terminal && read.snapshot.state === 'idle') {
+    const settled = nativePickupSettled(s, pickup, input, read);
+    if (settled) {
       const turn = read.snapshot.turn;
       if (turn !== null && turn.status !== 'inProgress')
         advanceMessageOperation(m, s, pickup.messageId, input.terminal ?? turn.status, turnId, now);
       if (pickup.conditional) appendAck(m, pickup.messageId, 'daemon', recipient);
       delete cursors.pickups[key];
       clearChatHold(s.name);
+      await saveCursors(m, cursors);
+      const nextAcked = pickup.conditional ? new Set([...acked, pickup.messageId]) : acked;
+      const nextPick = pickPendingDelivery(
+        ledger,
+        key,
+        cursors.delivered[key] ?? 0,
+        nextAcked,
+        now,
+      ).pick;
+      if (nextPick === null) return 0;
+      return await dispatchNativePick(m, s, key, nextPick, cursors, read.snapshot, rateHeld, now);
     }
     await saveCursors(m, cursors);
     return 0;
   }
   if (pick === null) return 0;
+  return await dispatchNativePick(m, s, key, pick, cursors, read.snapshot, rateHeld, now);
+}
+
+async function dispatchNativePick(
+  m: MachineConfig,
+  s: Session,
+  key: string,
+  pick: NonNullable<ReturnType<typeof pickPendingDelivery>['pick']>,
+  cursors: ReturnType<typeof loadCursors>,
+  snapshot: NonNullable<ManagedRuntimeRead['snapshot']>,
+  rateHeld: boolean,
+  now: number,
+): Promise<number> {
+  const hold = (reason: string) => writeChatHold(s.name, pick.msg.id, reason);
   if (contextMutationPending(m, s)) {
     await hold('native context operation is unresolved');
     return 0;
   }
-  if (rateHeld || read.snapshot.state !== 'idle' || read.snapshot.turn?.status === 'inProgress') {
-    await hold(
-      rateHeld ? 'native chat inbound rate limit' : `native runtime is ${read.snapshot.state}`,
-    );
+  if (rateHeld || snapshot.state !== 'idle' || snapshot.turn?.status === 'inProgress') {
+    await hold(rateHeld ? 'native chat inbound rate limit' : `native runtime is ${snapshot.state}`);
     return 0;
   }
   advanceMessageOperation(m, s, pick.msg.id, 'uncertain', null, now);

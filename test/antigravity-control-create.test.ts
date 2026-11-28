@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
@@ -58,7 +58,21 @@ test.skipIf(!Bun.which('tmux'))(
         workspace: f.workspace,
         runtime: 'antigravity',
         mode: 'native',
+        modelSelection: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'low' },
       });
+      // Immediately after session.create resolves, session.get returns `live` on the first call
+      // without waiting for the periodic daemon observation tick (no 503 UNAVAILABLE window).
+      const got = await client['session.get']({ target: created.target });
+      expect(got.availability).toBe('live');
+      expect(got.state).toBe('idle');
+      expect(got.identity).toEqual(created.target);
+      expect(got.selection?.options).toEqual({
+        runtime: 'antigravity',
+        model: { provider: 'antigravity', model: 'gemini-4-neon' },
+        effort: 'low',
+      });
+      const spawns = readFileSync(join(f.dir, 'acp-spawns.log'), 'utf8');
+      expect(spawns).not.toContain('--process-per-session');
       const result = Bun.spawn(
         [
           ...cli,

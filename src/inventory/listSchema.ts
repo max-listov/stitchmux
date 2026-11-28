@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { TranscriptMessageSchema } from '../agent/transcript/messageSchema.ts';
 import { AgentKindSchema } from '../chat/identitySchema.ts';
 import { InventorySnapshotSchema } from '../events/schema.ts';
+import { ModelReasonSchema } from '../monitoring/modelReasonSchema.ts';
 import { PlanLimitsSchema } from '../runtime/planLimitsSchema.ts';
 import { NativeAccountSchema } from '../runtime/projectionSchema.ts';
 
@@ -72,6 +73,9 @@ export const ListItemSchema = z.object({
   // MADE the model — the display transform drops the vendor prefix — and a peer that predates this
   // field simply has no mark, which is the honest answer rather than a guessed one.
   modelId: z.string().nullable().default(null),
+  // Why `model` is null, or null whenever `model` is known. Defaults to null for peers that predate
+  // this field so mixed-version fleet reads stay valid.
+  modelReason: ModelReasonSchema.nullable().default(null),
   context: ContextInfoSchema,
   uptime: z.object({ text: z.string().nullable(), seconds: z.number().nullable() }),
   // What a restart would change for this session; empty = nothing (or launched before stamping).

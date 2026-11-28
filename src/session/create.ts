@@ -21,7 +21,15 @@ import {
   runtimeModeIsValid,
   runtimeModes,
 } from '../runtime/modes.ts';
-import { killSessionIfGeneration } from '../tmux/tmux.ts';
+import {
+  assertHostProcessSandboxAvailable,
+  probeHostProcessSandbox,
+} from '../runtime/processSandbox.ts';
+import type {
+  SandboxPolicy,
+  SandboxUnixSocket,
+  SessionResourceLimits,
+} from '../runtime/sandboxSchema.ts';
 import type {
   AgentKind,
   LaunchRecipeMetadata,
@@ -29,6 +37,7 @@ import type {
   PendingSession,
   Session,
 } from '../types.ts';
+import { stopSessionHostIfGeneration, usesDirectHost } from './host.ts';
 import { clearLifecycleBlockIfGeneration, readLifecycleBlock } from './lifecycleBlocks.ts';
 import { loadPendingSessions, removePendingSession, reservePendingSession } from './pending.ts';
 import {
@@ -61,6 +70,14 @@ export type CreateManagedInput = {
   delegation?: Delegation;
   /** Whether the runtime keeps a copy of every file this session modifies. Off unless asked. */
   fileCheckpoints?: boolean;
+  /** Immutable application ownership namespace pinned at create time. */
+  appNamespace?: string;
+  /** Fail-closed OS process sandbox profile enforced inside `_run`. */
+  sandbox?: SandboxPolicy;
+  /** Explicit host Unix sockets exposed inside the sandbox (e.g. per-space MCP). */
+  sandboxUnixSockets?: SandboxUnixSocket[];
+  /** Cgroup resource limits applied outside `_run` via `WorkScopeLimits`. */
+  resourceLimits?: SessionResourceLimits;
 };
 
 export type NativeBootstrapOperation =
@@ -98,6 +115,12 @@ function sessionFields(input: CreateManagedInput): Omit<Session, 'uuid'> {
     ...(input.launchRecipe === undefined ? {} : { launchRecipe: input.launchRecipe }),
     ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
     ...(input.fileCheckpoints === undefined ? {} : { fileCheckpoints: input.fileCheckpoints }),
+    ...(input.appNamespace === undefined ? {} : { appNamespace: input.appNamespace }),
+    ...(input.sandbox === undefined ? {} : { sandbox: input.sandbox }),
+    ...(input.sandboxUnixSockets === undefined
+      ? {}
+      : { sandboxUnixSockets: input.sandboxUnixSockets }),
+    ...(input.resourceLimits === undefined ? {} : { resourceLimits: input.resourceLimits }),
     ...(input.applicationPolicy === undefined
       ? {}
       : { applicationPolicy: input.applicationPolicy }),
@@ -144,7 +167,7 @@ async function rollbackPending(
   const fork = pending.operation.kind === 'fork' ? readNativeForkIntent(m, provisional) : null;
   // Provider fork has no idempotency key. Preserve its reserved registration after uncertain admission.
   if (fork !== null && fork.state !== 'reserved') throw new Error(error);
-  await killSessionIfGeneration(m, pending.session.name, pending.generation);
+  await stopSessionHostIfGeneration(m, pending.session.name, pending.generation);
   await removePendingSession(m, pending.generation);
   await removeSessionIfGeneration(m, pending.session.name, pending.generation);
   await clearLifecycleBlockIfGeneration(m, pending.session.name, pending.generation);
@@ -155,18 +178,36 @@ export async function createNativeBootstrap(
   m: MachineConfig,
   input: CreateManagedInput,
   operation: NativeBootstrapOperation,
+  opts: { preflighted?: boolean } = {},
 ): Promise<Session> {
-  verifySessionProfile(m, input);
-  assertInferenceFreeCreate({ ...input, runtime: storedRuntime(input) });
-  verifyCreatePolicy(m, input);
-  verifyDelegatedSession(
-    SessionSchema.parse({
-      ...sessionFields(input),
-      uuid: input.registrationGeneration ?? randomUUID(),
-    }),
-  );
-  await nativeDriver(sessionFields(input))?.preflight(m, input.flags, input.profile);
-  await getProvider(input.agent).preflight(m, input.profile);
+  if (!opts.preflighted) {
+    verifySessionProfile(m, input);
+    const runtime = storedRuntime(input);
+    const needsSandbox =
+      input.sandbox !== undefined ||
+      (input.agent === 'antigravity' && input.delegation !== undefined);
+    const probeSandbox =
+      needsSandbox || (input.agent === 'antigravity' && input.initialization === 'no-inference');
+    const processSandboxAvailable = probeSandbox
+      ? (await probeHostProcessSandbox(m)).available
+      : undefined;
+    if (needsSandbox && !processSandboxAvailable) {
+      await assertHostProcessSandboxAvailable(m);
+    }
+    assertInferenceFreeCreate(
+      { ...input, runtime },
+      processSandboxAvailable === undefined ? {} : { processSandboxAvailable },
+    );
+    verifyCreatePolicy(m, input);
+    verifyDelegatedSession(
+      SessionSchema.parse({
+        ...sessionFields(input),
+        uuid: input.registrationGeneration ?? randomUUID(),
+      }),
+    );
+    await nativeDriver(sessionFields(input))?.preflight(m, input.flags, input.profile);
+    await getProvider(input.agent).preflight(m, input.profile);
+  }
   if (
     findSession(loadSessions(m), input.name) ||
     loadPendingSessions(m).some((item) => item.session.name === input.name)
@@ -282,7 +323,22 @@ export async function createManagedSession(
   input: CreateManagedInput,
 ): Promise<Session> {
   verifySessionProfile(m, input);
-  assertInferenceFreeCreate({ ...input, runtime: storedRuntime(input) });
+  const runtime = storedRuntime(input);
+  const needsSandbox =
+    input.sandbox !== undefined ||
+    (input.agent === 'antigravity' && input.delegation !== undefined);
+  const probeSandbox =
+    needsSandbox || (input.agent === 'antigravity' && input.initialization === 'no-inference');
+  const processSandboxAvailable = probeSandbox
+    ? (await probeHostProcessSandbox(m)).available
+    : undefined;
+  if (needsSandbox && !processSandboxAvailable) {
+    await assertHostProcessSandboxAvailable(m);
+  }
+  assertInferenceFreeCreate(
+    { ...input, runtime },
+    processSandboxAvailable === undefined ? {} : { processSandboxAvailable },
+  );
   verifyCreatePolicy(m, input);
   verifyDelegatedSession(
     SessionSchema.parse({
@@ -291,6 +347,14 @@ export async function createManagedSession(
     }),
   );
   const fields = sessionFields(input);
+  if (fields.sandbox !== undefined && (!hasNativeRuntime(fields) || fields.agent === 'custom')) {
+    throw refusals.errors.PRECONDITION_FAILED({
+      message:
+        fields.agent === 'custom'
+          ? 'OS process sandbox is not supported for the custom runtime'
+          : 'OS process sandbox requires a native runtime',
+    });
+  }
   if (fields.runtime !== undefined && !runtimeModeIsValid(fields.agent, fields.runtime))
     throw new Error(`${fields.agent} has no ${fields.runtime} runtime`);
   // Asked of the host, not derived from the agent's name: whether a mode is enabled here is what
@@ -304,6 +368,12 @@ export async function createManagedSession(
     });
   if (fields.runtime === undefined && runtimeModes[fields.agent].interactive === null)
     throw new Error('This provider requires a native runtime');
+  if (!hasNativeRuntime(fields) && usesDirectHost(m)) {
+    throw refusals.errors.PRECONDITION_FAILED({
+      message:
+        'Interactive terminal sessions require tmux (tmux-not-configured); choose a native runtime or configure tmuxBin',
+    });
+  }
   await nativeDriver(fields)?.preflight(m, input.flags, input.profile);
   if (fields.agent === 'custom')
     customModel(prepareCustomHost(m, fields).config, fields.modelSelection);
@@ -319,5 +389,5 @@ export async function createManagedSession(
   // is, rather than as a list of the agents that are not it.
   return fields.agent === 'claude' && !hasNativeRuntime(fields)
     ? createClaude(m, input)
-    : createNativeBootstrap(m, input, { kind: 'create' });
+    : createNativeBootstrap(m, input, { kind: 'create' }, { preflighted: true });
 }

@@ -153,7 +153,9 @@ const SHARED_SESSION_REFUSALS = [
   refuse.FORBIDDEN,
   refuse.IDENTITY_MISMATCH,
   refuse.ORIGIN_REFUSED,
+  refuse.SANDBOX_UNAVAILABLE,
   refuse.TIMEOUT,
+  refuse.UNAUTHORIZED,
   refuse.UNAVAILABLE,
 ] as const;
 
@@ -500,6 +502,7 @@ export const controlContract = defineContract(
         refuse.SESSION_BLOCKED,
         refuse.SLEEP_PENDING,
         refuse.SLEEP_SUPERSEDED,
+        refuse.UNSUPPORTED,
         refuse.WAKE_CAPACITY,
         refuse.WAKE_FAILED,
         refuse.WAKE_PENDING,
@@ -640,8 +643,7 @@ export const controlContract = defineContract(
       desc: 'Read the prepared managed-session snapshot',
       expose: ['HTTP', 'CLI', 'MCP'],
       output: ControlSnapshotSchema,
-      // A prepared snapshot: nothing on its path refuses with a code of ours.
-      refuses: [],
+      refuses: [refuse.FORBIDDEN, refuse.UNAUTHORIZED],
       tool: { name: 'sessions' },
     },
     'session.get': {
@@ -695,6 +697,7 @@ export const controlContract = defineContract(
       effect: 'write',
       desc: 'Start an existing registered session without changing its identity',
       expose: ['HTTP', 'CLI', 'MCP'],
+      timeout: 30_000,
       input: ControlTargetSchema,
       output: ControlActionReceiptSchema,
       tool: { name: 'start' },

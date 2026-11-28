@@ -4,7 +4,7 @@ description: Capability-aware native session supervision with exact continuation
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-28 07:32 +08:00
+updated: 2026-11-28 09:56 +08:00
 ---
 
 # Managed runtime drivers
@@ -81,9 +81,12 @@ ceilings. Startup reconciles the most recent message and its exact parent, not l
 Admission buffering is 128 events/512 KiB, status projection 128 items/128 KiB, pending requests 16.
 Content/history have separate [bounded current contracts](native-content-and-turn-controls.md).
 Question responses preserve native option labels, multiplicity and exact question/request IDs.
-The native process owns its full transcript; the control feed intentionally omits tool inputs,
-outputs and provider error payloads. Last private native diagnostics are bounded owner-only files
-under `native-diagnostics/`, not streamed metadata or stderr mirrors.
+The native process owns its full transcript; the control feed carries bounded, secret-redacted
+tool summaries, locations, inputs and outputs (`ToolObservationSchema`, capped at 2 KiB each for
+`input` and `output` so records remain safely inside the 32 KiB / 64 KiB native stream ceilings)
+while still omitting raw private reasoning text and provider error payloads. Last private native
+diagnostics are bounded owner-only files under `native-diagnostics/`, not streamed metadata or
+stderr mirrors.
 
 A cursor intent is durable before dispatch. Recovery may materialize a missing queued mailbox only
 when no unresolved old native receipt exists. Corrupt state and uncertain native admission hold;
@@ -100,8 +103,11 @@ fixtures. Its optional coexistence, coding and resident lanes report independent
 ## Antigravity ACP runtime
 
 `src/agent/antigravity/` implements the fifth managed runtime (`runtime: 'antigravity'`,
-`mode: 'native'`) on top of `stitchkit/agent-executor/acp` (`agy acp --stdio --process-per-session
---sandbox`). Stitchmux does not duplicate ACP v1 JSON-RPC framing or delta classification.
+`mode: 'native'`) on top of `stitchkit/agent-executor/acp` (`agy acp --stdio --sandbox`).
+Stitchmux already supervises one isolated owner process per session inside its own tmux pane, so
+`--process-per-session` is deliberately omitted: it spawned a redundant front-router plus worker
+pair per session and introduced multi-second `session/new` stalls. Stitchmux does not duplicate
+ACP v1 JSON-RPC framing or delta classification.
 
 - **Preflight and availability (`preflight.ts`):** `antigravityBin` (auto-detected by checking
   `~/.local/bin/agy` and `~/.gemini/bin/agy` before `PATH` so a native user install wins over an
@@ -109,9 +115,13 @@ fixtures. Its optional coexistence, coding and resident lanes report independent
   profiles), and cached host auth state under `antigravityDataDir` (default
   `~/.gemini/antigravity-cli`) are checked asynchronously and fail-closed without triggering
   interactive OAuth. `readAntigravityVersion` uses the bounded async process helper with in-flight
-  deduplication and caches only positive version probes by `(mtimeMs:size)`: a transient timeout or
-  launch failure is never cached permanently and reports `runtime-version-probe-failed` separately
-  from `runtime-version-unsupported` (`< 1.5.14`), with the resolved executable path in diagnostics.
+  deduplication and caches only positive version probes by `(executable, mtimeMs:size)` in both
+  memory and a private disk cache (`CACHE_DIR/antigravity-version-cache.json`, mode `0o600`,
+  bounded to 32 entries) so freshly spawned owner/bootstrap processes reuse the verified version
+  without re-running `agy --version`; a transient timeout or launch failure is never cached and
+  reports `runtime-version-probe-failed` separately from `runtime-version-unsupported` (`< 1.5.14`),
+  with the resolved executable path in diagnostics. Session creation runs `preflightAntigravity`
+  once per create rather than repeating it across provider, bootstrap and process-entry layers.
 - **Named Antigravity profiles (`namedProfiles.ts`, `antigravityProfileSchema.ts`):** Hosts declare
   additional profiles in `machine.json` under `antigravityProfiles` (`<name> -> { dataDir }`),
   alongside the reserved `default` profile (`antigravityDataDir`). Named profiles require
@@ -121,31 +131,117 @@ fixtures. Its optional coexistence, coding and resident lanes report independent
   restarts refuse if the directory is retargeted or the signed-in account changes. `stitchmux
   profiles list|doctor|login --agent antigravity` inspects readiness and runs native
   `agy acp ... --login` for file-backed profiles.
-- **Model catalog (`catalog.ts`):** Host `models.read({ runtime: 'antigravity', profile? })` opens
-  an ephemeral private workspace session (`session/new` → `configOptions` → `session/close`) with
-  zero inference and caches per profile for `HOST_CATALOG_TTL_MS` in
-  `native-runtime/antigravity-host-models.json` (default) or
-  `native-runtime/antigravity-host-models-<profileId>.json` (named profile). Both host probes and
-  live sessions record `sessionMeta._meta.antigravity.tier.name` as `tierName` in their catalog
-  files so quota probes populate `plan` without spawning a second ACP process.
+- **Model catalog and create-time effort (`catalog.ts`, `config/launchSchema.ts`):** Host
+  `models.read({ runtime: 'antigravity', profile? })` opens an ephemeral private workspace session
+  (`session/new` → `configOptions` → `session/close`) with zero inference and caches per profile
+  for `HOST_CATALOG_TTL_MS` in `native-runtime/antigravity-host-models.json` (default) or
+  `native-runtime/antigravity-host-models-<profileId>.json` (named profile). The daemon pre-warms
+  the default profile's host catalog in the background at startup when `antigravityBin` and cached
+  auth are present so the first `session.create` hits the fresh catalog immediately. Both host
+  probes and live sessions record `sessionMeta._meta.antigravity.tier.name` as `tierName` in their
+  catalog files so quota probes populate `plan` without spawning a second ACP process.
   The agent describes `thought_level` only for the selected model, so the probe runs with
   `eachModel` and selects every model in turn before closing and deleting the session: each row
   carries that model's own reasoning efforts, and a model answered without `thought_level` carries
-  none. A live session's catalog knows only its active model's levels and gives them to that row. Live sessions write `models.json` beside their
-  status file and refresh it on `setConfigOption` updates. Unknown model IDs are rejected before
-  session creation (`MODEL_UNAVAILABLE`).
-- **Owner and mailboxes (`owner.ts`, `projection.ts`, `process.ts`):** `AntigravityOwner` maps
-  `ExecutorDelta` streams (`text`, `reasoning`, `tool-call`, `tool-result`, `request`,
-  `request-resolved`, `usage`, `context-usage`, `turn-end`, `error`) onto `ManagedRuntimeSnapshot`
-  and `ContentBuffer`, supports `selection.update` (`model` + `effort` → `thought_level`),
-  `permissionModes` (`default` ↔ `default`, `acceptEdits` ↔ `accept-edits`, `bypassPermissions` ↔
-  `auto`, `plan` ↔ `plan`), pinned `imageInput`, `approval` (`approvalEnforcement:
-  'agent-initiated'`), `interrupt` (`session/cancel`), host `antigravityMcpServers` forwarding, and
-  process restart resume via `session/resume` / `session/load` preserving `threadId` and
-  `nativeSession.id`. Because ACP declares `reconcile: 'none'`, an interrupted `dispatching`
-  receipt settles as `uncertain` on startup rather than re-sending automatically.
-- **Transcript and history (`transcript.ts`):** Reads `<profileDataDir>/brain/<nativeSession.id>/.system_generated/logs/transcript.jsonl`
-  with monotonic line cursors for both `transcript.read` and `context.history`.
+  none. A live session's catalog knows only its active model's levels and gives them to that row.
+  Live sessions write `models.json` beside their status file and refresh it on `setConfigOption`
+  updates. Unknown model IDs are rejected before session creation (`MODEL_UNAVAILABLE`). Callers
+  may pass an optional `modelSelection.effort` at `session.create`: runtimes that support reasoning
+  effort (`antigravity`, `claude`, `codex`) validate it against the model's advertised efforts
+  (rejecting unsupported levels with `UNSUPPORTED`) and seed the initial turn selection directly so
+  the first turn needs no separate `selection.update`; runtimes without effort (`opencode`,
+  `custom`) reject `modelSelection.effort` with `UNSUPPORTED`.
+- **Readiness, delivery and between-turn idle boundary (`publisher.ts`, `nativeRuntime.ts`, `inboundHold.ts`):**
+  Once a native session is promoted and its status file is `live`, `ControlPublisher.upsertNativeSession`
+  projects the row immediately into the live snapshot (and `session.get` performs the same bounded
+  on-demand projection before returning `503 UNAVAILABLE`) while waking `observation`, removing the
+  post-create readiness gap. Due `message.send` calls wake `delivery` immediately instead of waiting
+  for the periodic 3 s tick, and `deliverNativeRuntimePending` reaps a settled pickup and dispatches
+  the next due message in one pass. `nativePickupSettled` is shared by delivery reaping,
+  `blockingInbound` (`requireNativeIdle`), and `waitControlSession`, so a caller observing
+  `terminal` can immediately call `selection.update` without receiving a spurious `409 NOT_IDLE`
+  while the periodic delivery pass has not yet deleted the settled pickup from `chat-cursors.json`
+  (while any active turn, queued input, or newer due ledger message still blocks as `NOT_IDLE`).
+- **Owner, tool payloads, plan and mailboxes (`owner.ts`, `mailboxes.ts`, `projection.ts`,
+  `acpUpdates.ts`, `plan.ts`, `process.ts`):** `AntigravityOwner` maps `ExecutorDelta` streams
+  (`text`, `reasoning`, `tool-call`, `tool-result`, `request`, `request-resolved`, `usage`,
+  `context-usage`, `turn-end`, `error`) onto `ManagedRuntimeSnapshot` and `ContentBuffer`, clears
+  `activeTurn` before publishing `terminal` and flushes `content.json` immediately at terminal
+  boundaries, reads image support directly from
+  `acpSession.initialized.agentCapabilities?.promptCapabilities?.image`, supports
+  `selection.update` (`model` + `effort` → `thought_level`), `permissionModes` (`default` ↔
+  `default`, `acceptEdits` ↔ `accept-edits`, `bypassPermissions` ↔ `auto`, `plan` ↔ `plan`),
+  pinned `imageInput`, `approval` (`approvalEnforcement: 'agent-initiated'`), `interrupt`
+  (`session/cancel`), host `antigravityMcpServers` forwarding, and process restart resume via
+  `session/resume` / `session/load` preserving `threadId` and `nativeSession.id`. Because ACP
+  declares `reconcile: 'none'`, an interrupted `dispatching` receipt settles as `uncertain` on
+  startup rather than re-sending automatically.
+  All five native drivers (`antigravity`, `claude`, `codex`, `opencode`, `custom`) populate bounded,
+  secret-redacted `ToolObservation` fields (`title`, `summary`, `kind`, `locations`,
+  `input`/`inputTruncated`, `output`/`outputTruncated`) through the single sanitizer in
+  `src/content/toolPayload.ts`, while `ContentBuffer.tool()` merges `running` metadata into
+  `completed` transitions and keeps its 256-slot eviction index (`positions`) free of tool payloads.
+  A temporary `AcpUpdateTracker` (`acpUpdates.ts`) bridges raw ACP `session/update` tool metadata
+  (`title`, `kind`, `locations`, `in_progress`) and optional ACP `plan` updates until the executor
+  publishes them directly on `ExecutorDelta`.
+  `AntigravityProjection` extracts a read-only `plan` (`RuntimePlan`, max 32 steps, normalizing
+  `done` → `completed` while keeping `pending`, `in_progress`, `skipped`, `failed`) from
+  `update_steps` calls (and optional ACP `plan` updates), restores the newest `update_steps`
+  checklist from `transcript.jsonl` on resume, and publishes it on `ManagedRuntimeSnapshot` →
+  `ControlNativeSnapshot` (included in `subscribeControlNative` change detection).
+- **Subagents visibility and single-writer boundary (`subagents.ts`, `subagentDb.ts`):** Child
+  subagents spawned via `invoke_subagent` are discovered read-only from
+  `<profileDataDir>/conversation_summaries.db` (`parent_conversation_id` hierarchy) using a WAL-safe
+  read-only SQLite URI (`file:...?mode=ro` with `PRAGMA query_only = ON` and
+  `PRAGMA busy_timeout = 1000` — never `immutable=1`, which misses uncheckpointed `-wal` rows),
+  enriched with `Role` / `TypeName` metadata from live `invoke_subagent` calls and the parent
+  `transcript.jsonl`, and published as bounded `subagents[]` (max 32) on `ControlNativeSnapshot`.
+  Antigravity subagents execute inside the parent `agy acp` process (single-writer invariant), so
+  opening a second ACP writer against a child UUID is unsafe; `driverCapabilities.subagents` and
+  every `RuntimeSubagent` entry explicitly report `directInput: false`, and operator coordination
+  goes through the parent session's `send_message` / `manage_subagents` tools.
+- **Transcript and history (`transcript.ts`, `src/context/antigravity.ts`):** Reads
+  `<profileDataDir>/brain/<nativeSession.id>/.system_generated/logs/transcript.jsonl`, decoding
+  Antigravity's JSON-encoded `tool_calls[].args`, populating concise tool target summaries on
+  `text`, folding `type: "GENERIC"` tool outputs into their paired `tool_call` entries (including
+  `invoke_subagent` `TranscriptAgent` links), and parsing `type: "SYSTEM_MESSAGE"` entries.
+  `transcript.read({ agent: childUuid })` accepts standard lowercase UUIDs alongside Claude's hex
+  subagent IDs (Claude's `subagentFile` retains its strict hex-only guard), verifying strict
+  descendant lineage to `session.nativeSession.id` via `conversation_summaries.db` and/or recorded
+  `invoke_subagent` history before opening the child's `transcript.jsonl` and refusing unrelated
+  UUIDs even when present on disk. `AntigravityOwner` serves `history.read` over a continuous
+  `nativeContextWake` background loop backed by `src/context/antigravity.ts`, which parses the
+  transcript once in `O(N)` and paginates by entry index so multi-tool `PLANNER_RESPONSE` blocks
+  never drop records at the 64-entry page boundary.
+- **Per-session MCP overlays (`src/runtime/mcpOverlaySchema.ts`, `src/runtime/mcpOverlay.ts`):**
+  Non-delegated native sessions (`antigravity`, native `claude`, `codex`, `opencode`) accept
+  bounded per-session `mcpServers` (stdio, HTTP, SSE) on `session.create` (`ControlCreateSchema`)
+  and endpoint/token rotation on `session.wake` (`WakeRequestSchema`, written inside
+  `withNativeAdmission` before `startSession`). Delegated sessions (`session.delegation !==
+  undefined`) refuse caller-supplied `mcpServers` with `FORBIDDEN`. Secrets live exclusively in
+  `<managedRuntimeRoot>/mcp-overlay.json` (`0o600`, atomic write, `lstat`/uid/`0o077` validation on
+  read) — never in `sessions.jsonl`, `create-requests.json`, `LaunchStamp`, `ControlCreateReceipt`,
+  `monitoring-status.json`, argv, or logs. Antigravity merges the overlay over host
+  `antigravityMcpServers` by `name`; native Claude wires `mcpServers` on `ClaudeSdkDriverConfig`;
+  Codex injects HTTP bearer tokens and custom headers via child-process env
+  (`bearer_token_env_var` and `env_http_headers`) so raw credentials never enter `rollout-*.jsonl`
+  or `config.mcp_servers` payloads; OpenCode merges the overlay into its dedicated child server's
+  `OPENCODE_CONFIG_CONTENT`.
+- **Idle sleep/wake and read-only external discovery (`owner.ts`, `process.ts`, `proof.ts`,
+  `autoSleep.ts`, `src/external/antigravity.ts`):** `AntigravityOwner` passes the real
+  `acpSession.providerPid` into `AntigravityProjection`, calls `registerRuntimeOwnership`, guards
+  `applyInput` with `sleepBlocksStart`, and exits cleanly when `ownerShouldSleep` triggers — with
+  zero `tmux` dependency. `idleProof` inspects `conversation_summaries.db` read-only (WAL-safe) and
+  fails closed with `reason: 'owned-children'` whenever `not_fully_idle === 1`, any descendant
+  subagent is running, or an existing DB cannot be read; `loadDeclaredMcpSpecs` allowlists stdio
+  children from both `antigravityMcpServers` and `mcp-overlay.json`; `computeIdleAnchorMs` factors
+  in `managedRuntimeView(m, s).activity.atMs` and `antigravityTranscriptPath` mtime so freshly
+  active sessions are never auto-slept. External discovery (`discoverAntigravity`) scans default
+  and named Antigravity profiles strictly read-only (`attemptAdopt: false`, `fork: false`, never
+  spawning `agy acp`), enforces `storage: 'missing' => dir: null`, excludes managed sessions by
+  both `uuid` and `nativeSession.id` in discovery and in `authorizeExternalRead`, and serves
+  `external.history` from `brain/<id>/.system_generated/logs/transcript.jsonl` via
+  `parseAntigravityTranscript`.
 
 ## Custom execution owner
 

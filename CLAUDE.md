@@ -176,9 +176,10 @@ Default to using Bun instead of Node.js.
 A folder is a domain; a module lives with the domain that owns its meaning, and its schema lives beside
 it — `config/` holds configuration only, not every schema. `src/` root holds entry points and nothing
 else: `cli.ts`, one file per published package export named exactly as the export
-(`session-reader.ts`, `monitoring-reader.ts`, `codex-runtime-reader.ts`, `control-client.ts`,
+(`session-reader.ts`, `monitoring-reader.ts`, `codex-runtime-reader.ts`,
 `client.ts` — the root of the npm package `@stitchmux/client`, which loads in a browser, and
-`client-socket.ts` — its `./socket` entry, built by `scripts/package-client.ts`) and the shared `types.ts`.
+`client-socket.ts` — its `./socket` entry, built by `scripts/package-client.ts` via Stitchkit's
+`buildClientPackage`) and the shared `types.ts`.
 
 - `agent/` — providers (`claude/`, `codex/` with the App Server owner in `codex/owned/`, `opencode/`,
   `custom/`), transcript reading (`transcript/`), launch inputs and environment (`launch/`), the
@@ -189,8 +190,6 @@ else: `cli.ts`, one file per published package export named exactly as the expor
   `transport/` (the socket server, its authentication and clients), `wire/` (the declared
   `stitchmux.control` service: descriptor and ingress), with the handlers beside them.
 - `commands/` reads command lines and prints; nothing but `cli.ts` imports it (`test/layering.test.ts`).
-- `migration/` — one-release moves of a machine's state between releases (today: the rename from the
-  previous product name); each module names the release that removes it.
 - `util/` — domain-free helpers (JSONL, locks, spawn, ANSI, tables, the platform and home directory in
   `home.ts`, the command line's self re-exec in `env.ts` — which the client package never imports).
 

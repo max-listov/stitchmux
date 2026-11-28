@@ -13,9 +13,12 @@ const key = (m: Pick<MachineConfig, 'stateDir'>, name: string): string =>
     .digest('hex')
     .slice(0, 24);
 
-/** Short Unix paths work on macOS too; instance identity prevents cross-checkout collisions. */
+/**
+ * Per-session short Unix socket directory under `/tmp` (keeps paths < 100 bytes on macOS while
+ * isolating each sandboxed Codex App Server so sibling sessions cannot access each other's socket).
+ */
 export function ownedCodexSocket(m: Pick<MachineConfig, 'stateDir'>, name: string): string {
-  return join('/tmp', `stitchmux-codex-${process.getuid?.() ?? 0}`, `${key(m, name)}.sock`);
+  return join('/tmp', `stitchmux-codex-${process.getuid?.() ?? 0}`, key(m, name), 'app.sock');
 }
 
 export function ownedCodexStatusPath(m: Pick<MachineConfig, 'stateDir'>, name: string): string {

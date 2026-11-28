@@ -299,7 +299,7 @@ function foldResults(
 export function lastModel(lines: string[]): string | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]?.trim();
-    if (!line) continue;
+    if (!line?.includes('"model"')) continue;
     try {
       const entry = rec(JSON.parse(line));
       const model = str(rec(entry?.payload)?.model);
@@ -315,7 +315,7 @@ export function lastModel(lines: string[]): string | null {
 export function usedTokens(lines: string[]): number | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]?.trim();
-    if (!line) continue;
+    if (!line?.includes('"token_count"')) continue;
     try {
       const entry = rec(JSON.parse(line));
       if (str(entry?.type) !== 'event_msg') continue;

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { buildToolPayload } from '../../content/toolPayload.ts';
 import { observedToolName, type ToolObservation } from '../../content/toolSchema.ts';
 
 const present = z.unknown().transform((value) => value !== undefined && value !== null);
@@ -8,9 +9,16 @@ export const CodexToolFieldsSchema = z.object({
   tool: z.string().optional(),
   exitCode: z.number().int().nullable().optional(),
   success: z.boolean().nullable().optional(),
-  result: z.object({}).nullable().optional(),
+  result: z.record(z.string(), z.unknown()).nullable().optional(),
   error: present.optional(),
   failure: present.optional(),
+  command: z.union([z.string(), z.array(z.string())]).optional(),
+  cwd: z.string().optional(),
+  arguments: z.unknown().optional(),
+  aggregatedOutput: z.string().nullable().optional(),
+  changes: z.array(z.object({ path: z.string().optional() })).optional(),
+  path: z.string().optional(),
+  query: z.string().optional(),
 });
 const toolTypes = new Set([
   'commandExecution',
@@ -22,6 +30,17 @@ const toolTypes = new Set([
   'imageGeneration',
   'collabAgentToolCall',
 ]);
+
+function codexInputPayload(item: z.infer<typeof CodexToolFieldsSchema>): unknown {
+  if (item.arguments !== undefined) return item.arguments;
+  const input: Record<string, unknown> = {};
+  if (item.command !== undefined) input.command = item.command;
+  if (item.cwd !== undefined) input.cwd = item.cwd;
+  if (item.changes !== undefined) input.changes = item.changes;
+  if (item.path !== undefined) input.path = item.path;
+  if (item.query !== undefined) input.query = item.query;
+  return Object.keys(input).length > 0 ? input : undefined;
+}
 
 /** Native outcome fields are evidence; item/completed alone only ends the observation lifecycle. */
 export function codexToolObservation(
@@ -55,11 +74,15 @@ export function codexToolObservation(
     else if (item.type === 'mcpToolCall' && item.status === 'completed' && item.result != null)
       outcome = 'succeeded';
   }
+  const name = observedToolName(item.tool ?? item.type);
+  const input = codexInputPayload(item);
+  const output = terminal ? (item.aggregatedOutput ?? item.result ?? undefined) : undefined;
   return {
     callId: item.id,
-    name: observedToolName(item.tool ?? item.type),
+    name,
     lifecycle,
     outcome,
     exitCode,
+    ...buildToolPayload({ toolName: name ?? item.type, input, output }),
   };
 }

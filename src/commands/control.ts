@@ -3,10 +3,27 @@ import { createExternalStatusEncoder } from '../external/residentFrames.ts';
 import { writeOut } from '../util/stdout.ts';
 import { VERSION } from '../util/version.ts';
 import { controlIdentity, runControlExternal } from './controlExternal.ts';
+import { cmdControlBind, cmdControlGrant } from './controlGrant.ts';
 
 export async function cmdControl(args: string[]): Promise<number> {
   if (args.length === 2 && args[0] === 'external' && args[1] === '--json')
     return runControlExternal();
+  if (args[0] === 'grant') {
+    try {
+      return await cmdControlGrant(args.slice(1));
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      return 1;
+    }
+  }
+  if (args[0] === 'bind' || args[0] === 'unbind') {
+    try {
+      return await cmdControlBind(args[0], args.slice(1));
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      return 1;
+    }
+  }
   const controller = new AbortController();
   const abort = () => controller.abort();
   process.on('SIGINT', abort);

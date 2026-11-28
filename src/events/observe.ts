@@ -1,4 +1,9 @@
-import { lastTranscriptMessage, providerFor, transcriptMtimeMs } from '../agent/index.ts';
+import {
+  lastTranscriptMessage,
+  type PaneScan,
+  providerFor,
+  transcriptMtimeMs,
+} from '../agent/index.ts';
 import { assistantEndedCurrentTurn, turnState } from '../chat/turnState.ts';
 import { eventsEnabledFor } from '../config/events.ts';
 import {
@@ -11,10 +16,22 @@ import { hasNativeRuntime } from '../runtime/modes.ts';
 import { managedRuntimeView } from '../runtime/view.ts';
 import { readLifecycleBlockForSession } from '../session/lifecycleBlocks.ts';
 import { loadSessions } from '../session/registry.ts';
-import { closeLifecycleTurn, readLifecycle } from '../session/status.ts';
-import type { MachineConfig, Session } from '../types.ts';
+import { closeLifecycleTurn, type LifecycleStatus, readLifecycle } from '../session/status.ts';
+import type { MachineConfig, Session, TranscriptMessage } from '../types.ts';
 import { appendEvent, type EmitInput } from './feed.ts';
 import { readPaneActivity, writePaneActivity } from './paneActivity.ts';
+
+/** Per-session facts already computed during `observe`, reused by `projectMonitoringRow` to avoid duplicate I/O and pane scanning. */
+export interface ObservedSessionInputs {
+  readonly scan: PaneScan | null;
+  readonly lifecycle: LifecycleStatus | null;
+  readonly blocked: boolean;
+  readonly fileMtime: number | null;
+  readonly lastMessage: TranscriptMessage | null;
+}
+
+/** Sessions processed between cooperative event-loop yields in `observeOnce`. */
+const OBSERVE_YIELD_BATCH = 8;
 
 /**
  * The half of the feed the turn hook cannot write.
@@ -194,24 +211,26 @@ export function shouldCloseTurn(prev: Observed, next: Observed): boolean {
  * thing here that a single glance cannot supply, and the difference between "quiet because the turn
  * is dead" and "quiet because a tool has been running for four minutes".
  */
-export function observe(
+function observeWithInputs(
   m: MachineConfig,
   s: Session,
   running: boolean,
   pane: string | null,
   nowMs: number,
   lastPaneWorkingMs: number | null = null,
-): Observed {
-  if (!running) return { ...UNSEEN, running: false };
+): { observed: Observed; inputs?: ObservedSessionInputs } {
+  if (!running) return { observed: { ...UNSEEN, running: false } };
   if (hasNativeRuntime(s)) {
     const native = managedRuntimeView(m, s, nowMs);
     return {
-      ...UNSEEN,
-      running: true,
-      waitingAt: native.atPrompt,
-      blocked:
-        native.read.status === 'live' ? null : `native status unavailable: ${native.read.reason}`,
-      turnStartedMs: native.turnStartedAt === null ? null : Date.parse(native.turnStartedAt),
+      observed: {
+        ...UNSEEN,
+        running: true,
+        waitingAt: native.atPrompt,
+        blocked:
+          native.read.status === 'live' ? null : `native status unavailable: ${native.read.reason}`,
+        turnStartedMs: native.turnStartedAt === null ? null : Date.parse(native.turnStartedAt),
+      },
     };
   }
   const provider = providerFor(s);
@@ -240,20 +259,40 @@ export function observe(
   // which is correctly no proof of anything.
   const over = claimed !== null && state?.settled === true;
   return {
-    running: true,
-    // Carried forward by the caller after each pass; an observation cannot know it on its own.
-    turnClosedFor: null,
-    paneWorkingMs,
-    waitingAt: scan?.atPrompt ?? null,
-    blocked: block?.error ?? null,
-    turnStartedMs: claimed,
-    // When the work actually stopped: the transcript's last write. Clamped into [start, now] so a
-    // frozen or forked transcript can never produce a negative duration or one that runs into the
-    // future; a session that never spoke has no transcript instant to use, so the pass's own clock
-    // stands in.
-    turnOverMs: over ? Math.round(Math.min(nowMs, Math.max(claimed, fileMtime ?? nowMs))) : null,
-    turnInterrupted: over && state?.why === 'idle-after-interrupt',
+    observed: {
+      running: true,
+      // Carried forward by the caller after each pass; an observation cannot know it on its own.
+      turnClosedFor: null,
+      paneWorkingMs,
+      waitingAt: scan?.atPrompt ?? null,
+      blocked: block?.error ?? null,
+      turnStartedMs: claimed,
+      // When the work actually stopped: the transcript's last write. Clamped into [start, now] so a
+      // frozen or forked transcript can never produce a negative duration or one that runs into the
+      // future; a session that never spoke has no transcript instant to use, so the pass's own clock
+      // stands in.
+      turnOverMs: over ? Math.round(Math.min(nowMs, Math.max(claimed, fileMtime ?? nowMs))) : null,
+      turnInterrupted: over && state?.why === 'idle-after-interrupt',
+    },
+    inputs: {
+      scan,
+      lifecycle,
+      blocked: block !== null,
+      fileMtime,
+      lastMessage: lm,
+    },
   };
+}
+
+export function observe(
+  m: MachineConfig,
+  s: Session,
+  running: boolean,
+  pane: string | null,
+  nowMs: number,
+  lastPaneWorkingMs: number | null = null,
+): Observed {
+  return observeWithInputs(m, s, running, pane, nowMs, lastPaneWorkingMs).observed;
 }
 
 /**
@@ -280,6 +319,7 @@ export async function observeOnce(
     startedAt: number | undefined,
     pane: string | null,
     seen: Observed,
+    inputs?: ObservedSessionInputs,
   ) => void,
   captured?: (observation: {
     created: ReadonlyMap<string, number>;
@@ -299,14 +339,17 @@ export async function observeOnce(
   const paneWorking = new Map<string, number>();
   const seen = new Set<string>();
   let emitted = 0;
+  let processed = 0;
   for (const s of sessions) {
+    if (processed > 0 && processed % OBSERVE_YIELD_BATCH === 0) await Bun.sleep(0);
+    processed++;
     seen.add(s.name);
     const isRunning = running.has(s.name);
     // Capture only what is running: a stopped session has no pane, and asking for one is a fork per
     // session per pass spent to be told so.
     const pane = isRunning && !hasNativeRuntime(s) ? (panes.get(s.name) ?? null) : null;
     const prev = previous.get(s.name) ?? UNSEEN;
-    const next = observe(
+    const { observed: next, inputs } = observeWithInputs(
       m,
       s,
       isRunning,
@@ -314,7 +357,7 @@ export async function observeOnce(
       nowMs,
       prev.paneWorkingMs ?? onDisk[s.name] ?? null,
     );
-    sample?.(m, s, running.get(s.name), pane, next);
+    sample?.(m, s, running.get(s.name), pane, next, inputs);
     if (s.archived) continue;
     if (next.paneWorkingMs !== null) paneWorking.set(s.name, next.paneWorkingMs);
     // The stamp is repaired whether or not the ending is announced — `transitions` stays silent

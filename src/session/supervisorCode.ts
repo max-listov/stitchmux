@@ -11,7 +11,7 @@ import { fileStamp } from '../util/fileStamp.ts';
 
 /** The deployed bundle this process was loaded from; null when running from sources (dev), where a
  *  file changing on disk is an edit and not an update. */
-function bundleStamp(): string | null {
+export function currentBundleStamp(): string | null {
   const entry = SELF_ARGV[SELF_ARGV.length - 1];
   if (entry === undefined || entry.endsWith('.ts')) return null;
   try {
@@ -23,7 +23,7 @@ function bundleStamp(): string | null {
 }
 
 /** Taken while this module loads, which is when the process reads its bundle. */
-const LOADED = bundleStamp();
+const LOADED = currentBundleStamp();
 
 /** Pure: the installed bundle differs from the loaded one. A bundle that is missing at this instant
  *  (an update replacing the file) or unknown is never "different" — the next check will see it. */
@@ -39,5 +39,5 @@ export function installedCodeDiffers(loaded: string | null, installed: string | 
 
 /** True when this process is running code older than what is installed. */
 export function supervisorIsStale(): boolean {
-  return installedCodeDiffers(LOADED, bundleStamp());
+  return installedCodeDiffers(LOADED, currentBundleStamp());
 }

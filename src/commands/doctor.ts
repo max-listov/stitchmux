@@ -29,11 +29,15 @@ export function doctorText(r: DoctorReport): string[] {
   say(`cache:      ${r.cacheDir}`);
   say(`rc prefix:  ${r.rcPrefix}`);
   say(`boot label: ${r.bootLabel}`);
-  say(`claude: ${r.bins.claude} (${r.deps.claude ? 'ok' : 'missing'})`);
+  say(
+    `claude: ${r.bins.claude ?? '—'} (${r.bins.claude ? (r.deps.claude ? 'ok' : 'missing') : 'not set'})`,
+  );
   say(
     `codex:  ${r.bins.codex ?? '—'} (${r.bins.codex ? (r.deps.codex ? 'ok' : 'missing') : 'not set'})`,
   );
-  say(`tmux:   ${r.bins.tmux} (${r.deps.tmux ? 'ok' : 'missing'})`);
+  say(
+    `tmux:   ${r.bins.tmux ?? '—'} (${r.bins.tmux ? (r.deps.tmux ? 'ok' : 'missing') : 'not set'})`,
+  );
   if (r.fleet.length > 0) {
     say('fleet:');
     for (const c of r.fleet) {

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ManagedPeerSchema } from '../../chat/identitySchema.ts';
+import { SessionMcpServersSchema } from '../../runtime/mcpOverlaySchema.ts';
 
 const ProcessIdentitySchema = z
   .object({ pid: z.number().int().positive(), startTime: z.string() })
@@ -27,7 +28,10 @@ export const SleepRequestSchema = SleepTargetSchema.extend({
   /** Bypass `pinned` and `minAwakePerProfile` policy checks while keeping idle/safety guards. */
   forcePolicy: z.boolean().optional(),
 }).strict();
-export const WakeRequestSchema = SleepTargetSchema.extend({ operationId: z.uuid() }).strict();
+export const WakeRequestSchema = SleepTargetSchema.extend({
+  operationId: z.uuid(),
+  mcpServers: SessionMcpServersSchema.optional(),
+}).strict();
 export const PinRequestSchema = z
   .object({
     target: ManagedPeerSchema,

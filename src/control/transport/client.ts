@@ -1,12 +1,13 @@
 import { createClient, readContractIdentity } from 'stitchkit';
 import { implementRemote } from 'stitchkit/remote';
+import { controlHostContract } from '../grants/hostContract.ts';
 import { controlContract } from '../schema/contract.ts';
 import { controlEventsContract } from '../schema/eventsContract.ts';
 import { type ControlClientOptions, createControlConnection } from './connection.ts';
 
 export { type ControlClientOptions, ControlClientOptionsSchema } from './connection.ts';
 
-const CONTRACTS = [controlContract, controlEventsContract] as const;
+const CONTRACTS = [controlContract, controlEventsContract, controlHostContract] as const;
 
 /** Connect again after a daemon/root change; watch always begins with a full baseline. */
 export function createControlClient(options: ControlClientOptions = {}) {
@@ -14,6 +15,7 @@ export function createControlClient(options: ControlClientOptions = {}) {
   return {
     ...createClient(controlContract, transport.http),
     ...createClient(controlEventsContract, transport.stream),
+    ...createClient(controlHostContract, transport.http),
     /**
      * This client's contract and the daemon's, side by side. The daemon updates itself on its own
      * clock, so a client is often newer than what it talks to: an operation absent from

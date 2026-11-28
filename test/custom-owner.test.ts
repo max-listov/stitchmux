@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
+import { fromAiSdkModel } from 'stitchkit/agent-runtime/ai-sdk';
 import { CustomOwner } from '../src/agent/custom/owner.ts';
 import { prepareMessageOperation, readMessageJournal } from '../src/chat/messageOperationStore.ts';
 import { readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
@@ -43,7 +44,7 @@ test('managed Custom owner retains original turn, exact approval successor and o
   let owner = new CustomOwner(m, s, async (error) => {
     errors.push(error);
   });
-  const provider = { create: () => model };
+  const provider = { create: () => fromAiSdkModel(model) };
   const messageId = crypto.randomUUID();
   await seedNativeSelection(m, s, { runtime: 'custom', model: host.config.defaultModel });
   const tickUntil = async (predicate: () => boolean) => {

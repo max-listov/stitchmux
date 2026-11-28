@@ -2,10 +2,13 @@ import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
 import { providerFor } from '../../agent/index.ts';
 import { managedPeer } from '../../chat/identity.ts';
+import { innerBudgetMs, type RemainingBudget } from '../../control/operations/refusal.ts';
 import { type RefusalCode, refusals } from '../../control/schema/refusals.ts';
 import { controlTarget } from '../../control/target.ts';
 import { delegationStopped } from '../../delegation/cancel.ts';
 import { withNativeAdmission } from '../../runtime/admission.ts';
+import { mcpOverlayFingerprint, writeMcpOverlay } from '../../runtime/mcpOverlay.ts';
+import { type SessionMcpServers, SessionMcpServersSchema } from '../../runtime/mcpOverlaySchema.ts';
 import { hasNativeRuntime } from '../../runtime/modes.ts';
 import { capturePaneStyled } from '../../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../../types.ts';
@@ -106,6 +109,7 @@ async function wakeSleepingSessionWithinBudget(
   s: Session,
   signal: AbortSignal,
   expectedSleepOperationId?: string,
+  mcpServers?: SessionMcpServers,
 ): Promise<boolean> {
   if (delegationStopped(m, s)) refuse('DELEGATION_REFUSED', 'Delegated work has ended');
   const row = readSleep(m, s);
@@ -128,6 +132,9 @@ async function wakeSleepingSessionWithinBudget(
         refuse('SLEEP_SUPERSEDED', 'Sleep changed before executor start');
       }
       if (current === null || current.phase === 'awake') return;
+      if (mcpServers !== undefined) {
+        await writeMcpOverlay(m, s, mcpServers);
+      }
       await writeSleep(m, s, { ...current, phase: 'waking', updatedAt: new Date().toISOString() });
       await startSession(m, s.name, s.dir, signal);
     },
@@ -174,10 +181,21 @@ async function wakeSleepingSessionWithinBudget(
 
 async function wakeSessionWithinBudget(
   m: MachineConfig,
-  input: z.infer<typeof WakeRequestSchema>,
+  input: z.input<typeof WakeRequestSchema>,
   signal: AbortSignal,
 ) {
   const s = assertWakeTarget(m, input);
+  const mcpServers =
+    input.mcpServers === undefined ? undefined : SessionMcpServersSchema.parse(input.mcpServers);
+  if (mcpServers !== undefined) {
+    if (s.delegation !== undefined) {
+      refuse('FORBIDDEN', 'Delegated sessions cannot accept caller-supplied MCP servers');
+    }
+    if (!hasNativeRuntime(s) || s.agent === 'custom') {
+      refuse('UNSUPPORTED', 'Per-session MCP overlays require a supported native runtime');
+    }
+  }
+  const mcpOverlayDigest = mcpServers === undefined ? null : mcpOverlayFingerprint(mcpServers);
   const admitted = await withNativeAdmission(
     m,
     s,
@@ -187,14 +205,31 @@ async function wakeSessionWithinBudget(
       const journal = readWakeOperations(m, s);
       const prior = journal.find((record) => record.operationId === input.operationId);
       if (prior !== undefined) {
+        if ((prior.mcpOverlayDigest ?? null) !== mcpOverlayDigest) {
+          refuse(
+            'IDEMPOTENCY_CONFLICT',
+            'Wake operationId was already used with a different MCP overlay',
+          );
+        }
         if (prior.result !== null) return { row, result: prior.result };
         if (prior.sleepOperationId !== row.operationId) {
           refuse('SLEEP_SUPERSEDED', 'The sleep addressed by this wake has been superseded');
         }
       } else {
+        if (mcpServers !== undefined && row.phase === 'awake') {
+          refuse(
+            'NOT_SLEEPING',
+            'Session is already awake; cannot rotate per-session MCP overlay via wake',
+          );
+        }
         const nextJournal = appendWakeOperation(
           journal,
-          { operationId: input.operationId, sleepOperationId: row.operationId, result: null },
+          {
+            operationId: input.operationId,
+            sleepOperationId: row.operationId,
+            mcpOverlayDigest,
+            result: null,
+          },
           row.operationId,
         );
         if (nextJournal === null) refuse('WAKE_CAPACITY', 'Wake receipt capacity reached');
@@ -205,7 +240,7 @@ async function wakeSessionWithinBudget(
     signal,
   );
   if (admitted.result !== null) return { ...admitted.result, duplicate: true };
-  await wakeSleepingSessionWithinBudget(m, s, signal, admitted.row.operationId);
+  await wakeSleepingSessionWithinBudget(m, s, signal, admitted.row.operationId, mcpServers);
   return withNativeAdmission(
     m,
     s,
@@ -237,15 +272,15 @@ async function withinWakeBudget<T>(
   m: MachineConfig,
   caller: AbortSignal,
   work: (signal: AbortSignal) => Promise<T>,
+  remainingTimeoutMs?: RemainingBudget,
 ): Promise<T> {
   const controller = new AbortController();
   const pending = refusals.errors.WAKE_PENDING({
     message: 'Session has not acknowledged wake; retry',
   });
-  const timer = setTimeout(
-    () => controller.abort(pending),
-    Math.min(m.codexCorrelationTimeoutMs + 1000, 25000),
-  );
+  const baseMs = Math.min(m.codexCorrelationTimeoutMs + 1000, 25000);
+  const wakeBudgetMs = innerBudgetMs(baseMs, remainingTimeoutMs);
+  const timer = setTimeout(() => controller.abort(pending), wakeBudgetMs);
   const signal = AbortSignal.any([caller, controller.signal]);
   try {
     return await work(signal);
@@ -259,18 +294,28 @@ export function wakeSleepingSession(
   s: Session,
   signal: AbortSignal,
   expectedSleepOperationId?: string,
+  remainingTimeoutMs?: RemainingBudget,
 ) {
-  return withinWakeBudget(m, signal, (bounded) =>
-    wakeSleepingSessionWithinBudget(m, s, bounded, expectedSleepOperationId),
+  return withinWakeBudget(
+    m,
+    signal,
+    (bounded) => wakeSleepingSessionWithinBudget(m, s, bounded, expectedSleepOperationId),
+    remainingTimeoutMs,
   );
 }
 
 export function wakeSession(
   m: MachineConfig,
-  input: z.infer<typeof WakeRequestSchema>,
+  input: z.input<typeof WakeRequestSchema>,
   signal: AbortSignal,
+  remainingTimeoutMs?: RemainingBudget,
 ) {
-  return withinWakeBudget(m, signal, (bounded) => wakeSessionWithinBudget(m, input, bounded));
+  return withinWakeBudget(
+    m,
+    signal,
+    (bounded) => wakeSessionWithinBudget(m, input, bounded),
+    remainingTimeoutMs,
+  );
 }
 
 /** Convenience CLI/daemon wake by session name (idempotent if already awake; strict on corrupt journal). */
