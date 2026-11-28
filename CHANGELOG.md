@@ -6,6 +6,10 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.98.0] — 2026-11-28
+
+Embedded plugin mode, strict workspace sandbox, app grants, Antigravity MCP/sleep/external discovery, POSIX TUI supervisor wrapper, monitoring snapshot freshness, and retired ccmux migration window.
+
 - Replaced the resident `bun _run` TUI supervisor in Claude and Codex tmux panes with a minimal POSIX `/bin/sh` wrapper plus short-lived helper subcommands (`_tui-prepare`, `_tui-after`, `_tui-settle`, `_tui-oom`, `_tui-bootstrap`, `_tui-correlate`), saving ~37–49 MiB per live TUI session on macOS and ~45 MiB on Linux while preserving restart backoff, `--fork-session`, prompt settling, `lifecycleBlock`, and Linux `oom_score_adj`.
 - Kept monitoring status snapshots fresh under heavy multi-session load by replacing byte-by-byte newline scans with native `Buffer.indexOf`, unifying tail activity and model caches, reusing per-session observe inputs with cooperative event-loop yields, and capping speculative background usage pre-indexing slices to 512 KiB.
 - Closed the one-release `ccmux` → `stitchmux` migration window: removed `src/migration/renameFromCcmux.ts`, legacy `CCMUX_*` environment adoption, previous boot-unit/symlink bridges, and legacy `ccmux` peer-source fallbacks.
