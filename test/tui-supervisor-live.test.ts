@@ -127,7 +127,7 @@ while :; do sleep 1; done
       // Poll briefly so Linux's one-shot `_tui-oom` background helper exits and is proven non-resident.
       const snapshotRows = await waitFor(
         async () => {
-          const psOut = await run(['ps', '-axo', 'pid=,ppid=,command=']);
+          const psOut = await run(['ps', '-axww', '-o', 'pid=,ppid=,command=']);
           return psOut.stdout
             .split('\n')
             .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
@@ -325,7 +325,7 @@ while :; do sleep 1; done
       const shPid = Number(shPidStr);
       expect(Number(codexPidStr)).toBeGreaterThan(1);
       await Bun.sleep(300);
-      const psOut = await run(['ps', '-axo', 'pid=,ppid=,command=']);
+      const psOut = await run(['ps', '-axww', '-o', 'pid=,ppid=,command=']);
       const rows = psOut.stdout
         .split('\n')
         .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
