@@ -6,6 +6,10 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.98.1] — 2026-11-28
+
+Fix Linux Antigravity WAL SQLite opening, inotify grant.revoke stream count race, and Linux CI portability.
+
 - Fixed Linux WAL read-only opening for Antigravity `conversation_summaries.db` (removed `SQLITE_OPEN_URI`-dependent `file:...?mode=ro` URI in favor of `{ readonly: true }` with `{ create: false }` + `PRAGMA query_only = ON` fallback).
 - Prevented Linux `inotify` watch callbacks from draining `GrantStreamRegistry` before `grant.revoke` reports `abortedStreams`.
 
