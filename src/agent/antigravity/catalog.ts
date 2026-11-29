@@ -163,7 +163,7 @@ export function cachedAntigravityTier(m: MachineConfig, profileId = 'default'): 
 }
 
 /**
- * Project ACP `configOptions` (`model` + `thought_level`) into Stitchmux's unified model catalog rows.
+ * Project ACP `configOptions` (`model` + `thought_level`) into StitchMux's unified model catalog rows.
  *
  * `images` is the agent's own `promptCapabilities.image` from `initialize`. ACP declares input
  * modalities for the agent, not per model, so every row carries what the agent declared — nothing

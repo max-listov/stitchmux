@@ -17,6 +17,7 @@ export interface ReleaseDocumentInput {
   commit: string;
   builtAt: string;
   signing?: { keyId: string; privateKey: string | Uint8Array };
+  installScript?: { url: string; bytes: Uint8Array };
 }
 
 /**
@@ -28,18 +29,32 @@ export interface ReleaseDocumentInput {
  */
 export function releaseDocument(input: ReleaseDocumentInput): Record<string, unknown> {
   const sha256 = new Bun.CryptoHasher('sha256').update(input.bundle).digest('hex');
+  const assets = RELEASE_TARGETS.map((target) => ({
+    ...target,
+    url: input.url,
+    compression: 'none' as const,
+    size: input.bundle.length,
+    sha256,
+  }));
+  if (input.installScript !== undefined) {
+    const installSha = new Bun.CryptoHasher('sha256')
+      .update(input.installScript.bytes)
+      .digest('hex');
+    assets.push({
+      platform: 'installer',
+      arch: 'any',
+      url: input.installScript.url,
+      compression: 'none' as const,
+      size: input.installScript.bytes.length,
+      sha256: installSha,
+    });
+  }
   const manifest: CliBuildManifest = {
     name: 'stitchmux',
     version: input.version,
     commit: input.commit,
     builtAt: input.builtAt,
-    assets: RELEASE_TARGETS.map((target) => ({
-      ...target,
-      url: input.url,
-      compression: 'none' as const,
-      size: input.bundle.length,
-      sha256,
-    })),
+    assets,
   };
   return {
     ...manifest,

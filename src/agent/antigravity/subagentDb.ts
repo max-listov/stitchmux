@@ -274,6 +274,7 @@ export interface AntigravityIdleCheck {
   readonly status: 'idle' | 'active' | 'unreadable' | 'absent';
   readonly notFullyIdle: boolean;
   readonly activeChildren: number;
+  readonly observedDescendantIds: ReadonlySet<string>;
 }
 
 interface RawIdleRow {
@@ -281,6 +282,12 @@ interface RawIdleRow {
   not_fully_idle: unknown;
   killed: unknown;
 }
+
+interface RawDescendantIdleRow extends RawIdleRow {
+  conversation_id: string;
+}
+
+const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 function isRowActive(row: RawIdleRow): boolean {
   if (isTruthyFlag(row.killed)) return false;
@@ -300,10 +307,20 @@ export function inspectAntigravityConversationIdle(
 ): AntigravityIdleCheck {
   const normalized = conversationId.toLowerCase();
   if (!ANTIGRAVITY_UUID_RE.test(normalized)) {
-    return { status: 'absent', notFullyIdle: false, activeChildren: 0 };
+    return {
+      status: 'absent',
+      notFullyIdle: false,
+      activeChildren: 0,
+      observedDescendantIds: EMPTY_IDS,
+    };
   }
   if (!existsSync(dbPath)) {
-    return { status: 'absent', notFullyIdle: false, activeChildren: 0 };
+    return {
+      status: 'absent',
+      notFullyIdle: false,
+      activeChildren: 0,
+      observedDescendantIds: EMPTY_IDS,
+    };
   }
   const result = withReadOnlySummariesDb(dbPath, (db) => {
     const selfRow = db
@@ -313,7 +330,7 @@ export function inspectAntigravityConversationIdle(
       .get(normalized);
     const notFullyIdle = selfRow !== null && isRowActive(selfRow);
     const descendants = db
-      .query<RawIdleRow, [string, number]>(`
+      .query<RawDescendantIdleRow, [string, number]>(`
         WITH RECURSIVE tree(conversation_id, status, not_fully_idle, killed, depth) AS (
           SELECT conversation_id, status, not_fully_idle, killed, 1
           FROM conversation_summaries
@@ -324,20 +341,30 @@ export function inspectAntigravityConversationIdle(
           JOIN tree t ON cs.parent_conversation_id = t.conversation_id
           WHERE t.depth < ?2
         )
-        SELECT status, not_fully_idle, killed FROM tree
+        SELECT conversation_id, status, not_fully_idle, killed FROM tree
       `)
       .all(normalized, MAX_LINEAGE_DEPTH);
     let activeChildren = 0;
+    const observedDescendantIds = new Set<string>();
     for (const child of descendants) {
+      observedDescendantIds.add(child.conversation_id.toLowerCase());
       if (isRowActive(child)) activeChildren++;
     }
     return {
       status: notFullyIdle || activeChildren > 0 ? ('active' as const) : ('idle' as const),
       notFullyIdle,
       activeChildren,
+      observedDescendantIds,
     };
   });
-  return result ?? { status: 'unreadable', notFullyIdle: false, activeChildren: 0 };
+  return (
+    result ?? {
+      status: 'unreadable',
+      notFullyIdle: false,
+      activeChildren: 0,
+      observedDescendantIds: EMPTY_IDS,
+    }
+  );
 }
 
 export interface AntigravityConversationSummaryRow {

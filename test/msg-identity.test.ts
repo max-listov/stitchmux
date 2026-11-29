@@ -115,7 +115,7 @@ test('an anonymous msg invoked through a remote adapter gets the same return-add
   expect(result.stdout).toContain('sent stitchmux/cli@host-a');
   expect(result.stderr).toContain('warning');
   expect(result.stderr).toContain(
-    'instead of invoking remote stitchmux msg through the Stitchwire agent',
+    'instead of invoking remote stitchmux msg through the StitchWire agent',
   );
   expect(loadLedger(machine)).toHaveLength(1);
 });

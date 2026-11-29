@@ -64,7 +64,7 @@ only, so chat, transcript, list, and fleet code cannot accidentally address a bo
 
 Native App Server creation uses the same bounded correlation budget with a different provider
 boundary. `thread/start` supplies the UUID, but the rollout is not readable until its first
-newline-terminated `session_meta` record is committed. Stitchmux waits for that exact UUID and record
+newline-terminated `session_meta` record is committed. StitchMux waits for that exact UUID and record
 before issuing the initialization turn. An empty, partial, malformed or mismatched rollout remains
 pending only until the existing correlation deadline; it is never promoted or replaced by a second
 writer.

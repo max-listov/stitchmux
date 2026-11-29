@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { invoke, output } from './custom-tool-observation.ts';
 
 const packageDirectory = process.argv[2];
-if (!packageDirectory) throw new Error('Pass the installed Stitchkit package directory');
+if (!packageDirectory) throw new Error('Pass the installed StitchKit package directory');
 const entry = (name: string) =>
   pathToFileURL(join(packageDirectory, 'dist', 'entrypoints', name)).href;
 const { createAgentCodingTools }: typeof import('stitchkit/agent-runtime/coding-tools') =

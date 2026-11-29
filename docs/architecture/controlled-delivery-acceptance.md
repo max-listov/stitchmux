@@ -19,7 +19,7 @@ tmux server. Только внешний Codex provider заменён явны�
 
 Тест не записывает hold, cursor, ack или operation receipt вручную. Их создаёт production
 код после настоящего чтения панели и обработки provider-ответа. Этот сценарий проверяет
-Stitchmux, а не поведение реального провайдера или готовность конкретного consumer UI.
+StitchMux, а не поведение реального провайдера или готовность конкретного consumer UI.
 
 Native menu hold публикуется как `kind: other` с причиной меню в `text`. На стадии удержания
 `state: uncertain`, `turnId: null`: mailbox уже создан, provider turn ещё не начат.

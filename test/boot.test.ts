@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
-import { applyLaunchAgent, bootUnitNeedsWrite } from '../src/boot/install.ts';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { applyLaunchAgent, bootUnitNeedsWrite, restartBoot } from '../src/boot/install.ts';
 import { shimContents } from '../src/boot/installedApp.ts';
 import {
   launchdJobMatchesPlist,
@@ -12,6 +15,7 @@ import {
   renderLaunchdTmuxPlist,
   renderSystemdUnit,
 } from '../src/boot/render.ts';
+import { makeMachine } from './helpers.ts';
 
 const ctx: BootContext = {
   selfArgv: ['/usr/local/bin/stitchmux'],
@@ -59,6 +63,8 @@ test('launchd plist: valid structure, KeepAlive SuccessfulExit false, daemon arg
   expect(p).toContain('<string>/Users/u/.local/bin/stitchmux</string>');
   expect(p).toContain('<string>daemon</string>');
   expect(p).toMatch(/<key>SuccessfulExit<\/key>\s*<false\/>/);
+  // Without a signed macOS launcher bundle, AssociatedBundleIdentifiers is omitted.
+  expect(p).not.toContain('AssociatedBundleIdentifiers');
 });
 
 test('render is deterministic (install compares-then-writes relies on this)', () => {
@@ -128,9 +134,33 @@ test('launchd plist wraps ProgramArguments with stitchmux.app launcher only (nev
   expect(idxBun).toBeGreaterThan(idxLauncher);
   expect(idxBundle).toBeGreaterThan(idxBun);
   expect(idxDaemon).toBeGreaterThan(idxBundle);
-  expect(plist).toMatch(/<key>ProcessType<\/key>\s*<string>Background<\/string>/);
-  // Linux systemd unit never uses the macOS launcher.
-  expect(renderSystemdUnit(mac)).not.toContain('stitchmux-launcher');
+  expect(plist).toMatch(/<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
+  expect(plist.replace(/>\s+</g, '><')).toContain(
+    '<key>AssociatedBundleIdentifiers</key><array><string>com.stitchmux.app</string></array>',
+  );
+  // Custom bundle ID override flows through to AssociatedBundleIdentifiers.
+  const customPlist = renderLaunchdPlist({ ...mac, macosAppBundleId: 'com.example.custom' });
+  expect(customPlist.replace(/>\s+</g, '><')).toContain(
+    '<key>AssociatedBundleIdentifiers</key><array><string>com.example.custom</string></array>',
+  );
+  expect(customPlist).not.toContain('com.stitchmux.app');
+  // Convergence detects a pre-existing plist missing AssociatedBundleIdentifiers or throttled as Background.
+  const legacyPlist = plist.replace(
+    /\s*<key>AssociatedBundleIdentifiers<\/key>\s*<array>[\s\S]*?<\/array>/,
+    '',
+  );
+  const backgroundPlist = plist.replace(
+    '<string>Interactive</string>',
+    '<string>Background</string>',
+  );
+  expect(legacyPlist).not.toContain('AssociatedBundleIdentifiers');
+  expect(bootUnitNeedsWrite(legacyPlist, plist)).toBe(true);
+  expect(bootUnitNeedsWrite(backgroundPlist, plist)).toBe(true);
+  expect(bootUnitNeedsWrite(customPlist, plist)).toBe(true);
+  // Linux systemd unit never uses the macOS launcher or AssociatedBundleIdentifiers.
+  const unit = renderSystemdUnit(mac);
+  expect(unit).not.toContain('stitchmux-launcher');
+  expect(unit).not.toContain('AssociatedBundleIdentifiers');
   // CLI PATH shim never wraps through stitchmux-launcher.
   expect(shimContents()).not.toContain('stitchmux-launcher');
 });
@@ -154,6 +184,10 @@ test('launchd tmux plist runs tmux -u [-L socket] -D under stitchmux.app with Ke
   expect(prod).not.toContain('<string>-L</string>');
   expect(prod).toMatch(/<key>KeepAlive<\/key>\s*<true\/>/);
   expect(prod).toMatch(/<key>ThrottleInterval<\/key>\s*<integer>10<\/integer>/);
+  expect(prod).toMatch(/<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
+  expect(prod.replace(/>\s+</g, '><')).toContain(
+    '<key>AssociatedBundleIdentifiers</key><array><string>com.stitchmux.app</string></array>',
+  );
   expect(prod.replace(/>\s+</g, '><')).toContain(
     '<key>STITCHMUX_CONFIG</key><string>/Users/u/.config/stitchmux/machine.json</string>',
   );
@@ -167,8 +201,12 @@ test('launchd tmux plist runs tmux -u [-L socket] -D under stitchmux.app with Ke
     pathEnv: '/opt/homebrew/bin:/usr/bin:/bin',
     logDir: '/Users/u/Library/Logs',
     macosLauncher: launcher,
+    macosAppBundleId: 'com.example.custom',
   });
   expect(scoped).toMatch(/<string>-L<\/string>\s*<string>custom-sock<\/string>/);
+  expect(scoped.replace(/>\s+</g, '><')).toContain(
+    '<key>AssociatedBundleIdentifiers</key><array><string>com.example.custom</string></array>',
+  );
 });
 
 test('launchctl print parser detects plist migration mismatch and reloadLaunchdJob runs bootout + bootstrap', async () => {
@@ -182,24 +220,34 @@ gui/501/com.stitchmux.daemon = {
 \t\t/Users/u/.local/share/stitchmux/app/stitchmux.js
 \t\tdaemon
 \t}
+\tspawn type = background (5)
 }
 `);
   expect(loadedOld.running).toBe(true);
   expect(loadedOld.pid).toBe(2346);
+  expect(loadedOld.spawnType).toBe('background');
   const newArgs = [
     '/Users/u/Applications/stitchmux.app/Contents/MacOS/stitchmux-launcher',
     '/Users/u/.bun/bin/bun',
     '/Users/u/.local/share/stitchmux/app/stitchmux.js',
     'daemon',
   ];
+  const oldArgs = [
+    '/Users/u/.bun/bin/bun',
+    '/Users/u/.local/share/stitchmux/app/stitchmux.js',
+    'daemon',
+  ];
   expect(launchdJobMatchesPlist(loadedOld, newArgs)).toBe(false);
-  expect(
-    launchdJobMatchesPlist(loadedOld, [
-      '/Users/u/.bun/bin/bun',
-      '/Users/u/.local/share/stitchmux/app/stitchmux.js',
-      'daemon',
-    ]),
-  ).toBe(true);
+  expect(launchdJobMatchesPlist(loadedOld, oldArgs)).toBe(true);
+  // Same ProgramArguments but plist migrated to ProcessType=Interactive while launchd still runs background (5):
+  expect(launchdJobMatchesPlist(loadedOld, oldArgs, 'Interactive')).toBe(false);
+  expect(launchdJobMatchesPlist(loadedOld, oldArgs, 'Background')).toBe(true);
+  const loadedInteractive = parseLaunchctlPrint(
+    `gui/501/com.stitchmux.daemon = {\n\tstate = running\n\tpid = 2346\n\tprogram = /Users/u/.bun/bin/bun\n\tspawn type = interactive (4)\n}\n`,
+  );
+  expect(loadedInteractive.spawnType).toBe('interactive');
+  expect(launchdJobMatchesPlist(loadedInteractive, oldArgs, 'Interactive')).toBe(true);
+  expect(launchdJobMatchesPlist(loadedInteractive, oldArgs, null)).toBe(false);
 
   const plist = '/test/agent.plist';
   const content = renderLaunchdPlist({ ...ctx, label: 'com.example.daemon' });
@@ -231,4 +279,142 @@ gui/501/com.stitchmux.daemon = {
   });
   expect(calls.filter((v) => v !== 'print')).toEqual(['enable', '-lint', 'bootout', 'bootstrap']);
   expect(now).toBeGreaterThanOrEqual(5000);
+});
+
+test('restartBoot uses bootout + bootstrap when convergence rewrites plist (e.g. AssociatedBundleIdentifiers) even with identical ProgramArguments', async () => {
+  const fakeHome = mkdtempSync(join(tmpdir(), 'stitchmux-restart-boot-'));
+  try {
+    const launcher = join(
+      fakeHome,
+      'Applications',
+      'stitchmux.app',
+      'Contents',
+      'MacOS',
+      'stitchmux-launcher',
+    );
+    const plistDir = join(fakeHome, 'Library', 'LaunchAgents');
+    mkdirSync(plistDir, { recursive: true });
+    const plistPath = join(plistDir, 'com.stitchmux.daemon.plist');
+    const programArgs = [
+      launcher,
+      '/Users/u/.bun/bin/bun',
+      '/Users/u/.local/share/stitchmux/app/stitchmux.js',
+      'daemon',
+    ];
+    const rendered = renderLaunchdPlist({
+      ...ctx,
+      label: 'com.stitchmux.daemon',
+      home: fakeHome,
+      logDir: join(fakeHome, 'Library', 'Logs'),
+      selfArgv: programArgs.slice(1, 3),
+      macosLauncher: launcher,
+    });
+    writeFileSync(plistPath, rendered);
+
+    const m = makeMachine({ bootLabel: 'com.stitchmux.daemon' });
+    const matchingLaunchctl = `gui/501/com.stitchmux.daemon = {\n\tstate = running\n\tpid = 4200\n\tprogram = ${launcher}\n\targuments = {\n${programArgs.map((arg) => `\t\t${arg}`).join('\n')}\n\t}\n\tspawn type = interactive (4)\n}\n`;
+    const staleSpawnLaunchctl = matchingLaunchctl.replace(
+      'spawn type = interactive (4)',
+      'spawn type = background (5)',
+    );
+    const applied: { label: string; plistPath: string; program: string; content: string }[] = [];
+    const kickstarted: string[][] = [];
+    let launchctlStdout = matchingLaunchctl;
+
+    const mockRun = async (argv: string[]) => {
+      if (argv[0] === 'launchctl' && argv[1] === 'print') {
+        return { code: 0, stdout: launchctlStdout, stderr: '' };
+      }
+      if (argv[0] === 'plutil' && argv[1] === '-extract' && argv[2] === 'ProgramArguments') {
+        return { code: 0, stdout: JSON.stringify(programArgs), stderr: '' };
+      }
+      if (argv[0] === 'plutil' && argv[1] === '-convert' && argv[2] === 'json') {
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            ProgramArguments: programArgs,
+            AssociatedBundleIdentifiers: ['com.stitchmux.app'],
+            ProcessType: 'Interactive',
+          }),
+          stderr: '',
+        };
+      }
+      if (argv[0] === 'launchctl' && argv[1] === 'kickstart') {
+        kickstarted.push(argv);
+        return { code: 0, stdout: '', stderr: '' };
+      }
+      return { code: 1, stdout: '', stderr: `unexpected: ${argv.join(' ')}` };
+    };
+
+    // Case 1: converge reports rewrite (e.g. AssociatedBundleIdentifiers / ProcessType updated) while ProgramArguments stayed identical -> must reload via apply (bootout + bootstrap).
+    await restartBoot(m, {
+      platform: 'darwin',
+      home: fakeHome,
+      uid: 501,
+      ownsInstall: true,
+      converge: async () => true,
+      runCmd: mockRun,
+      apply: async (label, path, content, program) => {
+        applied.push({ label, plistPath: path, content, program });
+      },
+    });
+    expect(applied).toHaveLength(1);
+    expect(applied[0]?.label).toBe('com.stitchmux.daemon');
+    expect(applied[0]?.program).toBe(launcher);
+    expect(applied[0]?.content).toContain('AssociatedBundleIdentifiers');
+    expect(applied[0]?.content).toContain('<string>Interactive</string>');
+    expect(kickstarted).toHaveLength(0);
+
+    // Case 2: converge reports no change (plist was already updated on disk earlier) but launchd still runs stale spawn type = background (5) -> must reload via bootout + bootstrap.
+    launchctlStdout = staleSpawnLaunchctl;
+    await restartBoot(m, {
+      platform: 'darwin',
+      home: fakeHome,
+      uid: 501,
+      ownsInstall: true,
+      converge: async () => false,
+      runCmd: mockRun,
+      apply: async (label, path, content, program) => {
+        applied.push({ label, plistPath: path, content, program });
+      },
+    });
+    expect(applied).toHaveLength(2);
+    expect(kickstarted).toHaveLength(0);
+
+    // Case 3: converge reports no change and loaded ProgramArguments + spawn type match -> fast kickstart -k.
+    launchctlStdout = matchingLaunchctl;
+    await restartBoot(m, {
+      platform: 'darwin',
+      home: fakeHome,
+      uid: 501,
+      ownsInstall: true,
+      converge: async () => false,
+      runCmd: mockRun,
+      apply: async () => {
+        throw new Error('must not bootout+bootstrap when unchanged');
+      },
+    });
+    expect(kickstarted).toEqual([['launchctl', 'kickstart', '-k', 'gui/501/com.stitchmux.daemon']]);
+
+    // Case 4: ownsInstall false skips convergence completely.
+    let convergeCalled = false;
+    await restartBoot(m, {
+      platform: 'darwin',
+      home: fakeHome,
+      uid: 501,
+      ownsInstall: false,
+      converge: async () => {
+        convergeCalled = true;
+        return true;
+      },
+      runCmd: mockRun,
+      apply: async () => {
+        throw new Error('must not bootout+bootstrap when unowned and args match');
+      },
+    });
+    expect(convergeCalled).toBe(false);
+    expect(kickstarted).toHaveLength(2);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
 });

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { RemoteTransportSchema } from '../src/config/remoteTransport.ts';
 
-test('the remote transport is the Stitchwire agent, and a route without its kind is refused by name', () => {
+test('the remote transport is the StitchWire agent, and a route without its kind is refused by name', () => {
   expect(RemoteTransportSchema.parse({ kind: 'stitchwire', peers: ['host-b'] })).toMatchObject({
     kind: 'stitchwire',
     peers: ['host-b'],

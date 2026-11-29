@@ -164,7 +164,13 @@ export class NativeStreamFrameUnrepresentable extends Error {
  */
 export function controlNativeStreamFrame(snapshot: unknown) {
   const native = ControlNativeSnapshotSchema.parse(snapshot);
-  const { plan: initialPlan, subagents: initialSubagents, ...nativeBase } = native;
+  const {
+    plan: initialPlan,
+    subagents: initialSubagents,
+    backgroundTasks: initialBackgroundTasks,
+    scheduledWaits: initialScheduledWaits,
+    ...nativeBase
+  } = native;
   const cursor = encodeControlNativeStreamCursor(native.target, {
     generation: native.generation,
     sequence: native.sequence,
@@ -175,6 +181,8 @@ export function controlNativeStreamFrame(snapshot: unknown) {
     pending: typeof native.pending,
     plan: typeof native.plan = initialPlan,
     subagents: typeof native.subagents = initialSubagents,
+    backgroundTasks: typeof native.backgroundTasks = initialBackgroundTasks,
+    scheduledWaits: typeof native.scheduledWaits = initialScheduledWaits,
   ) => ({
     channel: 'data' as const,
     data: JSON.stringify({
@@ -184,6 +192,8 @@ export function controlNativeStreamFrame(snapshot: unknown) {
       pending,
       ...(plan === undefined ? {} : { plan }),
       ...(subagents === undefined ? {} : { subagents }),
+      ...(backgroundTasks === undefined ? {} : { backgroundTasks }),
+      ...(scheduledWaits === undefined ? {} : { scheduledWaits }),
       omittedRecords:
         native.omittedRecords +
         (native.records.length - records.length) +
@@ -200,8 +210,18 @@ export function controlNativeStreamFrame(snapshot: unknown) {
     pending: typeof native.pending,
     plan: typeof native.plan = native.plan,
     subagents: typeof native.subagents = native.subagents,
+    backgroundTasks: typeof native.backgroundTasks = native.backgroundTasks,
+    scheduledWaits: typeof native.scheduledWaits = native.scheduledWaits,
   ) => {
-    const candidate = build(records, baseline, pending, plan, subagents);
+    const candidate = build(
+      records,
+      baseline,
+      pending,
+      plan,
+      subagents,
+      backgroundTasks,
+      scheduledWaits,
+    );
     return (
       controlNativeStreamFrameBytes(candidate) <= STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES &&
       new TextEncoder().encode(candidate.data).byteLength <= STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES
@@ -228,20 +248,48 @@ export function controlNativeStreamFrame(snapshot: unknown) {
 
   let plan = native.plan;
   let subagents = native.subagents;
+  let backgroundTasks = native.backgroundTasks;
+  let scheduledWaits = native.scheduledWaits;
   const shedObservation = (pending: typeof native.pending) => {
-    if (fits(native.records, native.baseline, pending, plan, subagents))
+    if (
+      fits(
+        native.records,
+        native.baseline,
+        pending,
+        plan,
+        subagents,
+        backgroundTasks,
+        scheduledWaits,
+      )
+    )
       return { records: native.records, baseline: native.baseline };
     const records = keepNewest(
       native.records,
       largestFitting(native.records.length, (count) =>
-        fits(keepNewest(native.records, count), native.baseline, pending, plan, subagents),
+        fits(
+          keepNewest(native.records, count),
+          native.baseline,
+          pending,
+          plan,
+          subagents,
+          backgroundTasks,
+          scheduledWaits,
+        ),
       ),
     );
     if (records.length > 0) return { records, baseline: native.baseline };
     const baseline = keepNewest(
       native.baseline,
       largestFitting(native.baseline.length, (count) =>
-        fits(records, keepNewest(native.baseline, count), pending, plan, subagents),
+        fits(
+          records,
+          keepNewest(native.baseline, count),
+          pending,
+          plan,
+          subagents,
+          backgroundTasks,
+          scheduledWaits,
+        ),
       ),
     );
     return { records, baseline };
@@ -249,16 +297,70 @@ export function controlNativeStreamFrame(snapshot: unknown) {
 
   let pending = native.pending;
   let { records, baseline } = shedObservation(pending);
-  // Shed observational plan/subagents metadata before dropping actionable pending approvals so
-  // max-sized plans + subagent lists never trip `NativeStreamFrameUnrepresentable`.
-  if (!fits(records, baseline, pending, plan, subagents) && subagents && subagents.length > 0) {
+  // Shed observational metadata before dropping actionable pending approvals so max-sized plans,
+  // subagents, background tasks or scheduled waits never trip `NativeStreamFrameUnrepresentable`.
+  if (
+    !fits(records, baseline, pending, plan, subagents, backgroundTasks, scheduledWaits) &&
+    scheduledWaits &&
+    scheduledWaits.length > 0
+  ) {
+    const keepWaits = largestFitting(scheduledWaits.length, (count) =>
+      fits(
+        [],
+        [],
+        pending,
+        plan,
+        subagents,
+        backgroundTasks,
+        keepOldest(scheduledWaits ?? [], count),
+      ),
+    );
+    scheduledWaits = keepOldest(scheduledWaits, keepWaits);
+    ({ records, baseline } = shedObservation(pending));
+  }
+  if (
+    !fits(records, baseline, pending, plan, subagents, backgroundTasks, scheduledWaits) &&
+    backgroundTasks &&
+    backgroundTasks.length > 0
+  ) {
+    const keepTasks = largestFitting(backgroundTasks.length, (count) =>
+      fits(
+        [],
+        [],
+        pending,
+        plan,
+        subagents,
+        keepOldest(backgroundTasks ?? [], count),
+        scheduledWaits,
+      ),
+    );
+    backgroundTasks = keepOldest(backgroundTasks, keepTasks);
+    ({ records, baseline } = shedObservation(pending));
+  }
+  if (
+    !fits(records, baseline, pending, plan, subagents, backgroundTasks, scheduledWaits) &&
+    subagents &&
+    subagents.length > 0
+  ) {
     const keepSubagents = largestFitting(subagents.length, (count) =>
-      fits([], [], pending, plan, keepOldest(subagents ?? [], count)),
+      fits(
+        [],
+        [],
+        pending,
+        plan,
+        keepOldest(subagents ?? [], count),
+        backgroundTasks,
+        scheduledWaits,
+      ),
     );
     subagents = keepOldest(subagents, keepSubagents);
     ({ records, baseline } = shedObservation(pending));
   }
-  if (!fits(records, baseline, pending, plan, subagents) && plan !== undefined && plan !== null) {
+  if (
+    !fits(records, baseline, pending, plan, subagents, backgroundTasks, scheduledWaits) &&
+    plan !== undefined &&
+    plan !== null
+  ) {
     const activePlan = plan;
     const keepSteps = largestFitting(activePlan.steps.length, (count) =>
       fits(
@@ -267,12 +369,14 @@ export function controlNativeStreamFrame(snapshot: unknown) {
         pending,
         { ...activePlan, steps: keepOldest(activePlan.steps, count) },
         subagents,
+        backgroundTasks,
+        scheduledWaits,
       ),
     );
     plan = keepSteps > 0 ? { ...activePlan, steps: keepOldest(activePlan.steps, keepSteps) } : null;
     ({ records, baseline } = shedObservation(pending));
   }
-  if (!fits(records, baseline, pending, plan, subagents)) {
+  if (!fits(records, baseline, pending, plan, subagents, backgroundTasks, scheduledWaits)) {
     // Nothing observational is left and the frame is still over: what does not fit is the pending
     // list itself. Drop the newest requests and keep the oldest — the runtime blocks on the
     // earliest — then search again, so whatever content the freed budget now allows comes back
@@ -280,21 +384,33 @@ export function controlNativeStreamFrame(snapshot: unknown) {
     pending = keepOldest(
       native.pending,
       largestFitting(native.pending.length, (count) =>
-        fits([], [], keepOldest(native.pending, count), plan, subagents),
+        fits(
+          [],
+          [],
+          keepOldest(native.pending, count),
+          plan,
+          subagents,
+          backgroundTasks,
+          scheduledWaits,
+        ),
       ),
     );
     ({ records, baseline } = shedObservation(pending));
   }
-  if (!fits(records, baseline, pending, plan, subagents))
+  if (!fits(records, baseline, pending, plan, subagents, backgroundTasks, scheduledWaits))
     // The size of the frame that could not be reduced further — not of the empty one, which is a
     // different quantity and would name a number nothing in this path ever measured.
     throw new NativeStreamFrameUnrepresentable(
-      controlNativeStreamFrameBytes(build(records, baseline, pending, plan, subagents)),
+      controlNativeStreamFrameBytes(
+        build(records, baseline, pending, plan, subagents, backgroundTasks, scheduledWaits),
+      ),
     );
-  return ControlNativeStreamFrameSchema.parse(build(records, baseline, pending, plan, subagents));
+  return ControlNativeStreamFrameSchema.parse(
+    build(records, baseline, pending, plan, subagents, backgroundTasks, scheduledWaits),
+  );
 }
 
-export const StitchmuxNativeStreamProfileSchema = z
+export const StitchMuxNativeStreamProfileSchema = z
   .object({
     bin: z.string().startsWith('/'),
     argv: z.tuple([z.literal(STITCHMUX_NATIVE_STREAM_COMMAND)]),
@@ -316,8 +432,8 @@ export const StitchmuxNativeStreamProfileSchema = z
 /** Operator supplies only the standard installed `stitchmux` executable path. The installer publishes
  * a PATH-independent POSIX shim with absolute runtime and bundle paths, so the fixed empty
  * environment is executable without weakening the profile. argv and framing remain owner-fixed. */
-export function createStitchmuxNativeStreamProfile(bin: string) {
-  return StitchmuxNativeStreamProfileSchema.parse({
+export function createStitchMuxNativeStreamProfile(bin: string) {
+  return StitchMuxNativeStreamProfileSchema.parse({
     bin,
     argv: [STITCHMUX_NATIVE_STREAM_COMMAND],
     callerArgs: { mode: 'none' },

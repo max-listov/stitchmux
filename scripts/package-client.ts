@@ -140,7 +140,7 @@ export {
 `;
 
 /**
- * Build `@stitchmux/client` over one module graph via Stitchkit's `buildClientPackage`, keeping
+ * Build `@stitchmux/client` over one module graph via StitchKit's `buildClientPackage`, keeping
  * `zod` and `stitchkit` as peers, replacing the root `package.json` import with `{ version }`,
  * proving Node + Bun imports and Bundler + NodeNext consumer types, and writing `client.sha256`.
  */
@@ -188,7 +188,7 @@ export async function packageClient(directory: string): Promise<{
       outDir: destination,
       manifest: {
         description:
-          'The Stitchmux client: the control contract and schemas with an injected-transport client (browser-safe), a client over the local daemon socket, and monitoring snapshots.',
+          'The StitchMux client: the control contract and schemas with an injected-transport client (browser-safe), a client over the local daemon socket, and monitoring snapshots.',
         license: 'MIT',
         repository: { type: 'git', url: 'git+https://github.com/max-listov/stitchmux.git' },
         publishConfig: { access: 'public', registry: NPM_REGISTRY },

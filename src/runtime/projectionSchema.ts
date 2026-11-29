@@ -17,11 +17,16 @@ export const NativeStateSchema = z.enum([
   'waiting-input',
   'unknown',
 ]);
+export const TurnWakeupReasonSchema = z.enum(['timer', 'background-task', 'subagent', 'unknown']);
+export type TurnWakeupReason = z.infer<typeof TurnWakeupReasonSchema>;
+
 export const NativeTurnSchema = z
   .object({
     id: z.string().min(1).max(256),
     status: z.enum(['inProgress', 'completed', 'interrupted', 'failed']),
     startedAt: z.iso.datetime().nullable(),
+    autonomous: z.boolean().optional(),
+    wakeupReason: TurnWakeupReasonSchema.optional(),
   })
   .strict();
 export const NativeEventSchema = z
@@ -231,6 +236,46 @@ export const RuntimeSubagentSchema = z
   .strict();
 export type RuntimeSubagent = z.infer<typeof RuntimeSubagentSchema>;
 
+export const RuntimeBackgroundTaskStateSchema = z.enum(['running', 'exited', 'stopped', 'unknown']);
+export type RuntimeBackgroundTaskState = z.infer<typeof RuntimeBackgroundTaskStateSchema>;
+
+/** Background shell command or daemon launched by a runtime that outlives its originating tool call. */
+export const RuntimeBackgroundTaskSchema = z
+  .object({
+    callId: z.string().min(1).max(256),
+    taskId: z.string().min(1).max(256).nullable(),
+    command: z.string().min(1).max(1_024),
+    cwd: z.string().min(1).max(1_024).nullable(),
+    isDaemon: z.boolean(),
+    startedAt: z.iso.datetime(),
+    state: RuntimeBackgroundTaskStateSchema,
+    endedAt: z.iso.datetime().nullable(),
+    exitCode: z.number().int().nullable(),
+    outputPath: z.string().max(1_024).nullable(),
+    outputPreview: z.string().max(2_048).nullable(),
+    pid: z.number().int().positive().nullable(),
+  })
+  .strict();
+export type RuntimeBackgroundTask = z.infer<typeof RuntimeBackgroundTaskSchema>;
+
+export const RuntimeScheduleWaitStateSchema = z.enum(['waiting', 'fired', 'cancelled']);
+export type RuntimeScheduleWaitState = z.infer<typeof RuntimeScheduleWaitStateSchema>;
+
+/** Scheduled timer or recurring wait opened by the runtime between turns. */
+export const RuntimeScheduleWaitSchema = z
+  .object({
+    callId: z.string().min(1).max(256),
+    prompt: z.string().max(1_024).nullable(),
+    durationSeconds: z.number().int().positive().nullable(),
+    cronExpression: z.string().max(128).nullable(),
+    startedAt: z.iso.datetime(),
+    expectedAt: z.iso.datetime().nullable(),
+    state: RuntimeScheduleWaitStateSchema,
+    firedAt: z.iso.datetime().nullable(),
+  })
+  .strict();
+export type RuntimeScheduleWait = z.infer<typeof RuntimeScheduleWaitSchema>;
+
 export const NativeSnapshotSchema = z
   .object({
     protocol: z.literal(1),
@@ -291,6 +336,10 @@ export const NativeSnapshotSchema = z
     plan: RuntimePlanSchema.nullable().optional(),
     /** Child subagents spawned by this session, observed read-only from runtime state. */
     subagents: z.array(RuntimeSubagentSchema).max(32).optional(),
+    /** Background commands/daemons started by this runtime that may outlive a single turn. */
+    backgroundTasks: z.array(RuntimeBackgroundTaskSchema).max(32).optional(),
+    /** Timers and scheduled waits opened by this runtime between turns. */
+    scheduledWaits: z.array(RuntimeScheduleWaitSchema).max(32).optional(),
   })
   .strict();
 export type NativeSnapshot = z.infer<typeof NativeSnapshotSchema>;

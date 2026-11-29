@@ -74,7 +74,7 @@ export function claudeSdkDriverConfig(input: {
   onTurnUsage?: (usage: ClaudeSdkTurnUsage) => void;
   onEvent?: (event: ClaudeRuntimeEvent) => void;
   resolveFile?: (reference: string) => Promise<Uint8Array>;
-  spawnClaudeCodeProcess?: ClaudeSdkDriverConfig['spawnClaudeCodeProcess'];
+  wrapCommand?: ClaudeSdkDriverConfig['wrapCommand'];
 }): ClaudeSdkDriverConfig {
   const { m, session, sdk } = input;
   const delegated = delegatedClaudeOptions(session);
@@ -120,8 +120,6 @@ export function claudeSdkDriverConfig(input: {
     ...(input.onTurnUsage === undefined ? {} : { onTurnUsage: input.onTurnUsage }),
     ...(input.onEvent === undefined ? {} : { onEvent: input.onEvent }),
     ...(input.resolveFile === undefined ? {} : { resolveFile: input.resolveFile }),
-    ...(input.spawnClaudeCodeProcess === undefined
-      ? {}
-      : { spawnClaudeCodeProcess: input.spawnClaudeCodeProcess }),
+    ...(input.wrapCommand === undefined ? {} : { wrapCommand: input.wrapCommand }),
   };
 }

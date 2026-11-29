@@ -57,7 +57,7 @@ binding (`applicationId/channelId/actor: agent/revision`), максимальн�
 Trusted backend приложения вызывает `delegation.application.open` после проверки active
 аутентифицированного run и реальной цитаты human input в своём журнале. Эти поля не
 должны приходить из model tool arguments. Запрос несёт conversationId, runId,
-sourceMessageRef, authorizationQuote и operationId. Stitchmux хранит их с явным assurance
+sourceMessageRef, authorizationQuote и operationId. StitchMux хранит их с явным assurance
 `application-attested`: он доверяет объявленному service backend, не утверждает, что
 сам проверил чужой журнал или владеет процессом native parent. Same-user IPC и
 аутентифицированный caller узла — граница доверия; поля application не отдельные credentials.

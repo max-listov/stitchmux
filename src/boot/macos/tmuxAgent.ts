@@ -4,6 +4,7 @@ import { tmuxArgv } from '../../tmux/argv.ts';
 import type { MachineConfig } from '../../types.ts';
 import { HOME, PLATFORM, UID } from '../../util/home.ts';
 import { type RunResult, run } from '../../util/spawn.ts';
+import { MACOS_LAUNCHD_PROCESS_TYPE } from './launcherSource.ts';
 
 export type SpawnRunner = (argv: string[], opts?: { signal?: AbortSignal }) => Promise<RunResult>;
 
@@ -13,7 +14,23 @@ export interface LaunchdJobInfo {
   pid: number | null;
   program: string | null;
   arguments: string[];
+  /** Parsed `spawn type` name from `launchctl print` (e.g. `interactive`, `daemon`, `background`), or `null`. */
+  spawnType: string | null;
 }
+
+export interface LaunchAgentPlistSettings {
+  programArguments: string[] | null;
+  associatedBundleIds: string[] | null;
+  /** `ProcessType` key from the plist, or `null` when omitted (launchd treats omitted as `Standard`). */
+  processType: string | null;
+}
+
+const LAUNCHD_PROCESS_TYPE_TO_SPAWN_TYPE: Readonly<Record<string, string>> = {
+  Background: 'background',
+  Standard: 'daemon',
+  Interactive: 'interactive',
+  Adaptive: 'adaptive',
+};
 
 export interface ManagedTmuxReadyResult {
   pid: number;
@@ -132,6 +149,7 @@ export function parseLaunchctlPrint(stdout: string): LaunchdJobInfo {
   const pid = pidMatch?.[1] ? Number.parseInt(pidMatch[1], 10) : null;
   const program = /^\s*program = (.+)$/m.exec(stdout)?.[1]?.trim() ?? null;
   const state = /^\s*state = (.+)$/m.exec(stdout)?.[1]?.trim() ?? '';
+  const spawnType = /^\s*spawn type = ([a-z]+)/m.exec(stdout)?.[1]?.trim() ?? null;
   const argsBlock = /^\s*arguments = \{\n([\s\S]*?)\n\s*\}/m.exec(stdout)?.[1] ?? '';
   const args = argsBlock
     .split('\n')
@@ -143,6 +161,7 @@ export function parseLaunchctlPrint(stdout: string): LaunchdJobInfo {
     pid: pid !== null && Number.isInteger(pid) && pid > 0 ? pid : null,
     program,
     arguments: args,
+    spawnType,
   };
 }
 
@@ -154,7 +173,14 @@ export async function inspectLaunchdJob(
 ): Promise<LaunchdJobInfo> {
   const printed = await runCmd(['launchctl', 'print', `gui/${uid}/${label}`]);
   if (printed.code !== 0) {
-    return { loaded: false, running: false, pid: null, program: null, arguments: [] };
+    return {
+      loaded: false,
+      running: false,
+      pid: null,
+      program: null,
+      arguments: [],
+      spawnType: null,
+    };
   }
   return parseLaunchctlPrint(printed.stdout);
 }
@@ -185,16 +211,84 @@ export async function readPlistProgramArguments(
   }
 }
 
-/** Whether launchd's currently loaded job matches the on-disk plist's ProgramArguments. */
+/** Read launchd settings (`ProgramArguments`, `AssociatedBundleIdentifiers`, `ProcessType`) in one `plutil` call. */
+export async function readLaunchAgentPlist(
+  plistPath: string,
+  runCmd: SpawnRunner = run,
+): Promise<LaunchAgentPlistSettings | null> {
+  if (!existsSync(plistPath)) return null;
+  const converted = await runCmd(['plutil', '-convert', 'json', '-o', '-', plistPath]);
+  if (converted.code !== 0) return null;
+  try {
+    const parsed: unknown = JSON.parse(converted.stdout);
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    const rawArgs = Reflect.get(parsed, 'ProgramArguments');
+    const programArguments =
+      Array.isArray(rawArgs) && rawArgs.every((item) => typeof item === 'string') ? rawArgs : null;
+
+    const rawAssoc = Reflect.get(parsed, 'AssociatedBundleIdentifiers');
+    let associatedBundleIds: string[] | null;
+    if (rawAssoc === undefined) associatedBundleIds = [];
+    else if (typeof rawAssoc === 'string') associatedBundleIds = [rawAssoc];
+    else if (Array.isArray(rawAssoc) && rawAssoc.every((item) => typeof item === 'string'))
+      associatedBundleIds = rawAssoc;
+    else associatedBundleIds = null;
+
+    const rawProcessType = Reflect.get(parsed, 'ProcessType');
+    const processType = typeof rawProcessType === 'string' ? rawProcessType : null;
+
+    return { programArguments, associatedBundleIds, processType };
+  } catch {
+    return null;
+  }
+}
+
+/** Read `AssociatedBundleIdentifiers` from a launchd XML/binary plist via `plutil`.
+ *  Returns `null` when the plist is missing or unreadable, `[]` when the key is absent,
+ *  and the normalized string list otherwise. */
+export async function readPlistAssociatedBundleIdentifiers(
+  plistPath: string,
+  runCmd: SpawnRunner = run,
+): Promise<string[] | null> {
+  const settings = await readLaunchAgentPlist(plistPath, runCmd);
+  return settings === null ? null : settings.associatedBundleIds;
+}
+
+/** Whether a plist's `AssociatedBundleIdentifiers` matches the signed app bundle identifier. */
+export function associatedBundleIdsMatch(
+  actual: readonly string[] | null,
+  expectedBundleId: string,
+): boolean | null {
+  if (actual === null) return null;
+  return actual.length === 1 && actual[0] === expectedBundleId;
+}
+
+/** Whether a plist's `ProcessType` matches the unthrottled macOS LaunchAgent policy (`Interactive`). */
+export function launchdProcessTypeMatches(
+  actual: string | null | undefined,
+  readable: boolean,
+  expected: string = MACOS_LAUNCHD_PROCESS_TYPE,
+): boolean | null {
+  if (!readable) return null;
+  return actual === expected;
+}
+
+/** Whether launchd's currently loaded job matches the on-disk plist's `ProgramArguments` and `ProcessType`. */
 export function launchdJobMatchesPlist(
   job: LaunchdJobInfo,
   plistArgs: readonly string[] | null,
+  plistProcessType?: string | null,
 ): boolean {
   if (!job.loaded || plistArgs === null || plistArgs.length === 0) return false;
   if (job.program !== plistArgs[0]) return false;
   if (job.arguments.length > 0) {
     if (job.arguments.length !== plistArgs.length) return false;
-    return job.arguments.every((arg, index) => arg === plistArgs[index]);
+    if (!job.arguments.every((arg, index) => arg === plistArgs[index])) return false;
+  }
+  if (plistProcessType !== undefined && job.spawnType !== null) {
+    const expectedSpawn = LAUNCHD_PROCESS_TYPE_TO_SPAWN_TYPE[plistProcessType ?? 'Standard'];
+    if (expectedSpawn !== undefined && job.spawnType !== expectedSpawn) return false;
   }
   return true;
 }

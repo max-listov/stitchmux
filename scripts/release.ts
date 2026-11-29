@@ -34,7 +34,7 @@ import {
   STAGED_BUNDLE,
 } from '../src/config/paths.ts';
 import { releaseDocument } from '../src/release/document.ts';
-import { RELEASE_KEYS } from '../src/release/trust.ts';
+import { RELEASE_KEY_ID, RELEASE_KEYS } from '../src/release/trust.ts';
 import { compareSemver, VERSION } from '../src/util/version.ts';
 import { buildCodexRuntimeReader } from './build-codex-runtime-reader.ts';
 import { buildMonitoringReader } from './build-monitoring-reader.ts';
@@ -53,7 +53,7 @@ function sha256(path: string): { bytes: number; hex: string } {
 }
 
 /** The key id the CI secret `STITCHMUX_RELEASE_SIGNING_KEY` belongs to — see `src/release/trust.ts`. */
-const SIGNING_KEY_ID = 'stitchmux-2026-11';
+const SIGNING_KEY_ID = RELEASE_KEY_ID;
 
 /** `release.json` for the bundle just built: a signed build manifest, plus the flat fields earlier
  *  stitchmux and the install script read (`src/release/document.ts`). Unsigned only when no key is
@@ -64,6 +64,13 @@ async function writeManifest(
   signingKey: string | undefined,
 ): Promise<string> {
   const bundle = readFileSync(RELEASE_BUNDLE);
+  const installScriptPath = join(ROOT, 'scripts', 'install.sh');
+  const installScript = existsSync(installScriptPath)
+    ? {
+        url: new URL('install.sh', url).href,
+        bytes: readFileSync(installScriptPath),
+      }
+    : undefined;
   const commit = (await git(['rev-parse', 'HEAD'], true)).out;
   // Stamped at publish time, so a machine can say how OLD its lag is rather than only how many
   // version components it spans. "Three days behind" is what decides whether anyone cares.
@@ -74,6 +81,7 @@ async function writeManifest(
     bundle,
     commit,
     builtAt: new Date().toISOString(),
+    ...(installScript === undefined ? {} : { installScript }),
     ...(signingKey === undefined
       ? {}
       : { signing: { keyId: SIGNING_KEY_ID, privateKey: signingKey } }),

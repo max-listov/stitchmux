@@ -4,7 +4,7 @@ import { z } from 'zod';
  * OS process isolation profile for a managed native runtime.
  *
  * - `workspace-strict`: read/write confined to the session's workspace, provider profile dir and
- *   private tmp; hides sibling workspaces, host secrets and Stitchmux's own control socket.
+ *   private tmp; hides sibling workspaces, host secrets and StitchMux's own control socket.
  * - `workspace-readonly`: read-only workspace mount + zero workspace writes (used by delegated
  *   read-only runtimes such as Antigravity managed-child).
  */

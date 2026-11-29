@@ -5,7 +5,7 @@ import { loadMachineConfig } from '../src/config/machine.ts';
 import {
   ControlNativeStreamFrameSchema,
   type ControlNativeStreamRequest,
-  createStitchmuxNativeStreamProfile,
+  createStitchMuxNativeStreamProfile,
 } from '../src/control/schema/nativeStreamContract.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
@@ -35,7 +35,7 @@ const hash = (value: string): string =>
   createHash('sha256').update(value).digest('hex').slice(0, 16);
 
 async function oneStreamFrame(request: ControlNativeStreamRequest) {
-  const profile = createStitchmuxNativeStreamProfile(executable);
+  const profile = createStitchMuxNativeStreamProfile(executable);
   const command = profile.bin.endsWith('.ts')
     ? [process.execPath, '--no-env-file', profile.bin, ...profile.argv]
     : [profile.bin, ...profile.argv];

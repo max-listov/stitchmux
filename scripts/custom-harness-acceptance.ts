@@ -16,7 +16,7 @@ import { z } from 'zod';
 // A deterministic provider is deliberate: this qualifies the actual published engine/store and
 // real filesystem effects under lost acknowledgements and restart, not model availability.
 const toolsPath = process.argv[2];
-if (!toolsPath) throw new Error('Pass the peer-complete published Stitchkit tools entrypoint');
+if (!toolsPath) throw new Error('Pass the peer-complete published StitchKit tools entrypoint');
 const loadedTools: Partial<typeof import('stitchkit/tools')> = await import(
   pathToFileURL(toolsPath).href
 );

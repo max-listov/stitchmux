@@ -1,6 +1,6 @@
 # @stitchmux/client
 
-The Stitchmux client: typed control of Stitchmux sessions, resumable event streams, client-side
+The StitchMux client: typed control of StitchMux sessions, resumable event streams, client-side
 freshness/error helpers, and monitoring snapshots (ESM, TypeScript declarations included). `zod`
 and `stitchkit` are peer dependencies — the client takes and returns their schemas and contracts.
 
@@ -16,7 +16,7 @@ bun add @stitchmux/client zod stitchkit
 
 ## Control over the local daemon
 
-On the machine running Stitchmux, connect to its daemon's socket:
+On the machine running StitchMux, connect to its daemon's socket:
 
 ```ts
 import { createControlClient } from '@stitchmux/client/socket';
@@ -88,5 +88,5 @@ The root `@stitchmux/client` entry exports pure browser-safe helpers shared by r
 import { MonitoringSnapshotReadSchema, readMonitoringStatus } from '@stitchmux/client/monitoring';
 ```
 
-The read schema accepts snapshots from newer Stitchmux releases: a value it does not know reads as
+The read schema accepts snapshots from newer StitchMux releases: a value it does not know reads as
 `unknown` instead of failing the whole snapshot.

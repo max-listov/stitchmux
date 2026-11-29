@@ -40,7 +40,7 @@ export function isShellExecutable(command: string): boolean {
   return SHELL_NAMES.has(executableBase(commandArgv0(command)));
 }
 
-/** True for short-lived Stitchmux one-shot helper children of `tui-supervisor.sh` (compiled or bundle). */
+/** True for short-lived StitchMux one-shot helper children of `tui-supervisor.sh` (compiled or bundle). */
 function isSupervisorHelper(command: string): boolean {
   const trimmed = command.trim();
   const tokens = trimmed.split(/\s+/);

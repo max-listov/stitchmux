@@ -19,6 +19,7 @@ import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
 import {
   antigravityChildTranscriptPath,
   antigravitySummariesDbPath,
+  checkAntigravitySleepChildren,
 } from '../src/agent/antigravity/subagents.ts';
 import { antigravityTranscriptPath } from '../src/agent/antigravity/transcript.ts';
 import { claudeSdkDriverConfig } from '../src/agent/claude/native/driver.ts';
@@ -780,7 +781,8 @@ await runAntigravityProcess(m, session);
     expect(proofRunningChild.eligible).toBe(false);
     expect(proofRunningChild.reason).toBe('owned-children');
 
-    // 3. Mark child idle -> idleProof succeeds (`eligible: true`) and revision changes!
+    // 3. Mark child idle -> idleProof succeeds (`eligible: true`) and revision changes, even if the
+    // owner's cached status snapshot still carries a stale `working` row for that same child!
     upsertRow.run(
       childSubagentId,
       nativeId,
@@ -790,6 +792,36 @@ await runAntigravityProcess(m, session);
       0,
       '2026-11-28T04:00:03Z',
     );
+    expect(
+      checkAntigravitySleepChildren(m, session, [
+        {
+          conversationId: childSubagentId,
+          parentSessionId: nativeId,
+          role: 'worker',
+          typeName: 'self',
+          agentName: 'worker',
+          state: 'working',
+          stepCount: 1,
+          nestingDepth: 1,
+          directInput: false,
+        },
+      ]),
+    ).toMatchObject({ blocked: false, count: 0 });
+    expect(
+      checkAntigravitySleepChildren(m, session, [
+        {
+          conversationId: '33333333-3333-4333-8333-333333333333',
+          parentSessionId: nativeId,
+          role: 'unflushed',
+          typeName: 'self',
+          agentName: 'unflushed',
+          state: 'working',
+          stepCount: 1,
+          nestingDepth: 1,
+          directInput: false,
+        },
+      ]),
+    ).toMatchObject({ blocked: true, count: 1 });
     const proofClean = await idleProof(m, session);
     expect(proofClean.eligible).toBe(true);
     expect(proofClean.reason).toBeNull();

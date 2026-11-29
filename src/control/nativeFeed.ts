@@ -66,6 +66,10 @@ function nativeFrame(
     ...(snapshot.nativeSession === undefined ? {} : { nativeSession: snapshot.nativeSession }),
     ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }),
     ...(snapshot.subagents === undefined ? {} : { subagents: snapshot.subagents }),
+    ...(snapshot.backgroundTasks === undefined
+      ? {}
+      : { backgroundTasks: snapshot.backgroundTasks }),
+    ...(snapshot.scheduledWaits === undefined ? {} : { scheduledWaits: snapshot.scheduledWaits }),
   };
 }
 
@@ -95,6 +99,8 @@ export async function* subscribeControlNative(
       frame.applicationPolicy,
       frame.plan,
       frame.subagents,
+      frame.backgroundTasks,
+      frame.scheduledWaits,
     ]);
     if (stamp === last) continue;
     last = stamp;

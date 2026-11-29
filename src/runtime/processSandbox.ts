@@ -1,9 +1,5 @@
-import { spawn as nodeSpawn } from 'node:child_process';
-import { EventEmitter } from 'node:events';
-import { existsSync, realpathSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { PassThrough } from 'node:stream';
-import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import {
   createProcessSandbox,
   type ProcessSandbox,
@@ -24,7 +20,7 @@ import { HOME } from '../util/home.ts';
 import type { SandboxPolicy, SandboxUnixSocket } from './sandboxSchema.ts';
 import { privateRuntimeDirectory } from './store.ts';
 
-/** Stitchmux session identity variables safely passed into sandboxed provider children. */
+/** StitchMux session identity variables safely passed into sandboxed provider children. */
 const SESSION_IDENTITY_ENV_KEYS = [
   'STITCHMUX_SESSION',
   'STITCHMUX_ADDRESS',
@@ -35,7 +31,7 @@ const SESSION_IDENTITY_ENV_KEYS = [
 
 /**
  * Collect ONLY the explicitly declared environment variable names for a sandboxed session
- * (`session.envFile`, host launch recipe `requiredEnv`, and Stitchmux identity vars) — never
+ * (`session.envFile`, host launch recipe `requiredEnv`, and StitchMux identity vars) — never
  * ambient host `process.env` keys.
  */
 export function declaredSessionEnvKeys(
@@ -212,7 +208,7 @@ export function buildSessionProcessSandboxSpec(
     const resolvedHost = canonicalOrResolved(sock.hostPath);
     if (resolvedHost === stateRoot || resolvedHost.startsWith(`${stateRoot}/`)) {
       throw refusals.errors.INVALID_INPUT({
-        message: 'Sandbox Unix socket allowlist cannot expose paths inside Stitchmux stateDir',
+        message: 'Sandbox Unix socket allowlist cannot expose paths inside StitchMux stateDir',
       });
     }
   }
@@ -240,7 +236,7 @@ export function buildSessionProcessSandboxSpec(
 
 /**
  * Create a fail-closed OS process sandbox wrapper for one managed native provider process.
- * Any `SandboxError('SANDBOX_UNAVAILABLE')` is mapped to Stitchmux's `SANDBOX_UNAVAILABLE` refusal.
+ * Any `SandboxError('SANDBOX_UNAVAILABLE')` is mapped to StitchMux's `SANDBOX_UNAVAILABLE` refusal.
  */
 export function createSessionProcessSandbox(
   m: Pick<MachineConfig, 'stateDir' | 'bwrapBin' | 'sandboxExecBin'>,
@@ -258,33 +254,7 @@ export function createSessionProcessSandbox(
     probe: inner.probe,
     wrapCommand: async (command: ProcessSandboxCommandSpec): Promise<ProcessSandboxCommandSpec> => {
       try {
-        const wrapped = await inner.wrapCommand(command);
-        // Temporary defense-in-depth on macOS Seatbelt: with `network: 'allow'`, Seatbelt checks
-        // Unix-socket `connect()` against `network-outbound` rather than `file-read*`/`file-write*`.
-        // Append explicit unix-socket deny rules for `denyPaths` until stitchkit's Seatbelt builder
-        // emits them directly.
-        if (
-          inner.backend === 'seatbelt' &&
-          wrapped.args[0] === '-p' &&
-          typeof wrapped.args[1] === 'string' &&
-          (spec.denyPaths?.length ?? 0) > 0
-        ) {
-          const extraLines: string[] = [];
-          for (const denied of spec.denyPaths ?? []) {
-            const variants = new Set([denied, canonicalOrResolved(denied)]);
-            for (const variant of variants) {
-              const escaped = variant.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
-              extraLines.push(
-                `(deny network-outbound (remote unix-socket (path-literal "${escaped}")))`,
-                `(deny network-outbound (remote unix-socket (subpath "${escaped}")))`,
-              );
-            }
-          }
-          const nextArgs = [...wrapped.args];
-          nextArgs[1] = `${wrapped.args[1]}${extraLines.join('\n')}\n`;
-          return { ...wrapped, args: nextArgs };
-        }
-        return wrapped;
+        return await inner.wrapCommand(command);
       } catch (error) {
         if (error instanceof SandboxError && error.code === 'SANDBOX_UNAVAILABLE') {
           throw refusals.errors.SANDBOX_UNAVAILABLE({ message: error.message });
@@ -292,134 +262,5 @@ export function createSessionProcessSandbox(
         throw error;
       }
     },
-  };
-}
-
-/**
- * Temporary adapter bridging Stitchkit's async `ProcessSandbox.wrapCommand` onto the Claude Agent
- * SDK's synchronous `spawnClaudeCodeProcess` hook until `stitchkit/agent-executor/claude-sdk`
- * exposes `wrapCommand` natively.
- *
- * Fail-closed: never spawns the unsandboxed binary if wrapping or probing fails.
- */
-export function createSandboxedClaudeSpawner(
-  sandbox: ProcessSandbox,
-  defaultCwd: string,
-  onStderr?: (chunk: string) => void,
-): (options: SpawnOptions) => SpawnedProcess {
-  return (options: SpawnOptions): SpawnedProcess => {
-    const emitter = new EventEmitter();
-    const stdin = new PassThrough();
-    const stdout = new PassThrough();
-    let child: ReturnType<typeof nodeSpawn> | null = null;
-    let killed = false;
-    let exitCode: number | null = null;
-    let signalCode: NodeJS.Signals | null = null;
-    let exited = false;
-
-    const emitExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      if (exited) return;
-      exited = true;
-      exitCode = code;
-      signalCode = signal;
-      emitter.emit('exit', code, signal);
-    };
-
-    const killChild = (signal: NodeJS.Signals): boolean => {
-      killed = true;
-      if (child === null || child.pid === undefined) return false;
-      if (process.platform !== 'win32') {
-        try {
-          process.kill(-child.pid, signal);
-          return true;
-        } catch {
-          // Fallback to direct child signal when process group already dissolved.
-        }
-      }
-      return child.kill(signal);
-    };
-
-    const onAbort = () => {
-      killChild('SIGTERM');
-    };
-    options.signal.addEventListener('abort', onAbort, { once: true });
-
-    const cleanEnv: Record<string, string> = {};
-    for (const [key, value] of Object.entries(options.env)) {
-      if (value !== undefined) cleanEnv[key] = value;
-    }
-
-    void sandbox
-      .wrapCommand({
-        executable: options.command,
-        args: options.args,
-        cwd: options.cwd ?? defaultCwd,
-        env: cleanEnv,
-        signal: options.signal,
-      })
-      .then((wrapped) => {
-        if (killed || options.signal.aborted) {
-          stdin.end();
-          stdout.end();
-          emitExit(null, 'SIGTERM');
-          return;
-        }
-        const spawned = nodeSpawn(wrapped.executable, [...wrapped.args], {
-          cwd: existsSync(wrapped.cwd) ? wrapped.cwd : defaultCwd,
-          env: wrapped.env,
-          stdio: ['pipe', 'pipe', 'pipe'],
-          detached: process.platform !== 'win32',
-        });
-        child = spawned;
-        if (spawned.stdin) stdin.pipe(spawned.stdin);
-        if (spawned.stdout) spawned.stdout.pipe(stdout);
-        if (spawned.stderr && onStderr) {
-          spawned.stderr.setEncoding('utf8');
-          spawned.stderr.on('data', (chunk: string) => onStderr(chunk));
-        }
-        spawned.on('error', (error) => {
-          options.signal.removeEventListener('abort', onAbort);
-          stdout.end();
-          emitter.emit('error', error);
-          emitExit(1, null);
-        });
-        spawned.on('exit', (code, signal) => {
-          options.signal.removeEventListener('abort', onAbort);
-          emitExit(code, signal);
-        });
-      })
-      .catch((error) => {
-        options.signal.removeEventListener('abort', onAbort);
-        const err = error instanceof Error ? error : new Error(String(error));
-        stdin.destroy(err);
-        stdout.destroy(err);
-        emitter.emit('error', err);
-        emitExit(1, null);
-      });
-
-    const handle: SpawnedProcess = {
-      stdin,
-      stdout,
-      get killed() {
-        return killed || (child?.killed ?? false);
-      },
-      get exitCode() {
-        return exitCode;
-      },
-      get signalCode() {
-        return signalCode;
-      },
-      kill: killChild,
-      on: ((event: 'exit' | 'error', listener: (...args: unknown[]) => void) => {
-        emitter.on(event, listener);
-      }) as SpawnedProcess['on'],
-      once: ((event: 'exit' | 'error', listener: (...args: unknown[]) => void) => {
-        emitter.once(event, listener);
-      }) as SpawnedProcess['once'],
-      off: ((event: 'exit' | 'error', listener: (...args: unknown[]) => void) => {
-        emitter.off(event, listener);
-      }) as SpawnedProcess['off'],
-    };
-    return handle;
   };
 }

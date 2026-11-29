@@ -1,12 +1,13 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { DATA_DIR, DEFAULT_DATA_DIR, NATIVE_BACKEND_DIR } from '../config/paths.ts';
+import { DATA_DIR, NATIVE_BACKEND_DIR } from '../config/paths.ts';
 import type { MachineConfig } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
 import { bootArgv, IS_DEV, SHIM_PATH } from '../util/env.ts';
 import { log } from '../util/log.ts';
 import { convergeBootUnit } from './install.ts';
 import { ensureNativeBackend } from './nativeBackendInstall.ts';
+import { ownsInstallation } from './ownership.ts';
 import type { PackagedInstall } from './packagedFile.ts';
 import { ensureRoutedPrograms } from './routedInstall.ts';
 import { ROUTED_PROGRAMS } from './routedPrograms.ts';
@@ -28,24 +29,6 @@ export function shimContents(): string {
     return `if ${match}; then\n  exec "${exec}" "${join(dirname(entry), file)}" "$@"\nfi\n`;
   }).join('');
   return `#!/bin/sh\n${routes}exec "${exec}" "${entry}" "$@"\n`;
-}
-
-/**
- * Only the default installation may change what the machine shares with it: the PATH command and
- * the boot unit. Both are written to point at THIS process's program, so a daemon started from an
- * isolated data root or from source would aim them at a bundle the next boot cannot rely on. The
- * boot unit's name alone does not protect it — a test machine carried the production label, and a
- * full test run as root on a systemd host rewrote the live unit at a temporary bundle that was gone
- * by the next restart.
- */
-export function ownsInstallation(
-  dataDir: string = DATA_DIR,
-  isDev: boolean = IS_DEV,
-  pluginMode: boolean = process.env.STITCHMUX_PLUGIN_MODE === '1' ||
-    process.env.STITCHMUX_PLUGIN_MODE === 'true',
-): boolean {
-  if (pluginMode) return false;
-  return !isDev && dataDir === DEFAULT_DATA_DIR;
 }
 
 export async function ensureShim(path = SHIM_PATH, want = shimContents()): Promise<boolean> {

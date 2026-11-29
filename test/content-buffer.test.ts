@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { AntigravityProjection } from '../src/agent/antigravity/projection.ts';
+import { NativeProjection as ClaudeNativeProjection } from '../src/agent/claude/native/projection.ts';
 import { CODEX_CONTENT_METHODS, observeCodexContent } from '../src/agent/codex/content.ts';
 import { OpenCodeContentObserver } from '../src/agent/opencode/content.ts';
 import { ContentBuffer } from '../src/content/buffer.ts';
@@ -231,4 +233,171 @@ test('Codex native Plan deltas reconcile to the authoritative completed plan', (
     params: { ...params, delta: 'late' },
   });
   expect(buffer.snapshot().sequence).toBe(sequence);
+});
+
+test('ContentBuffer.completeText finalizes open streaming text and preserves honest false on truncated baselines', () => {
+  const { buffer } = fixture();
+  buffer.text('assistant', 't1', 't1:msg', 'hello ', 'append');
+  buffer.text('assistant', 't1', 't1:msg', 'world', 'append');
+  expect(buffer.snapshot().baseline[0]).toMatchObject({
+    itemId: 't1:msg',
+    text: 'hello world',
+    prefixKnown: true,
+    omittedBytes: 0,
+    complete: false,
+  });
+
+  buffer.completeText('t1');
+  const afterComplete = buffer.snapshot();
+  expect(afterComplete.baseline[0]).toMatchObject({
+    itemId: 't1:msg',
+    text: 'hello world',
+    prefixKnown: true,
+    omittedBytes: 0,
+    complete: true,
+  });
+  expect(afterComplete.records.at(-1)).toMatchObject({
+    itemId: 't1:msg',
+    operation: 'append',
+    text: '',
+    complete: true,
+  });
+  // Idempotent on repeat and rejects late deltas after completion.
+  const seq = afterComplete.sequence;
+  buffer.completeText('t1');
+  buffer.text('assistant', 't1', 't1:msg', ' late', 'append');
+  expect(buffer.snapshot().sequence).toBe(seq);
+
+  // Truncated baseline keeps complete: false honestly, yet marks stream terminal against late deltas.
+  for (let i = 0; i < 1000; i++) {
+    buffer.text('assistant', 't2', 't2:long', 'x'.repeat(1024), 'append');
+  }
+  buffer.completeText('t2');
+  const truncated = buffer.snapshot();
+  const longBaseline = truncated.baseline.find((item) => item.itemId === 't2:long');
+  expect(longBaseline?.omittedBytes).toBeGreaterThan(0);
+  expect(longBaseline?.prefixKnown).toBe(false);
+  expect(longBaseline?.complete).toBe(false);
+  const seq2 = truncated.sequence;
+  buffer.completeText('t2');
+  buffer.text('assistant', 't2', 't2:long', 'late', 'append');
+  expect(buffer.snapshot().sequence).toBe(seq2);
+});
+
+test('AntigravityProjection and ClaudeNativeProjection finalize assistant items on completed turn-end but not on failed/interrupted', () => {
+  const m = makeMachine({ rcPrefix: 'host-a' });
+  const gen = crypto.randomUUID();
+  const agySession = makeSession({
+    name: 'agy-complete',
+    agent: 'antigravity',
+    runtime: 'native',
+    registrationGeneration: gen,
+    nativeSession: {
+      runtime: 'antigravity',
+      id: '11111111-1111-4111-8111-111111111111',
+      version: '1.5.19',
+    },
+  });
+  const agyBuf = new ContentBuffer(m, agySession, gen);
+  const agyProj = new AntigravityProjection(m, agySession as never, agyBuf, gen);
+  const raw = { source: 'acp', type: 'agent_message_chunk' };
+
+  agyProj.startTurn('turn-ok', new Date().toISOString());
+  agyProj.applyDelta({ type: 'text', turnId: 'turn-ok', itemId: 'message:1', text: 'first', raw });
+  agyProj.applyDelta({
+    type: 'tool-call',
+    turnId: 'turn-ok',
+    itemId: 'call:1',
+    callId: 'c1',
+    toolName: 'read_file',
+    input: { Path: '/tmp/a' },
+    raw: { source: 'acp', type: 'tool_call' },
+  });
+  // Previous segment finalized as soon as tool call began.
+  expect(agyBuf.snapshot().baseline.find((r) => r.itemId === 'turn-ok:message:1')?.complete).toBe(
+    true,
+  );
+  agyProj.applyDelta({
+    type: 'tool-result',
+    turnId: 'turn-ok',
+    itemId: 'result:1',
+    callId: 'c1',
+    toolName: 'read_file',
+    outcome: 'success',
+    output: 'ok',
+    raw: { source: 'acp', type: 'tool_call_update' },
+  });
+  agyProj.applyDelta({ type: 'text', turnId: 'turn-ok', itemId: 'message:3', text: 'final', raw });
+  expect(agyBuf.snapshot().baseline.find((r) => r.itemId === 'turn-ok:message:3')?.complete).toBe(
+    false,
+  );
+  agyProj.applyDelta({
+    type: 'turn-end',
+    turnId: 'turn-ok',
+    itemId: 'end',
+    outcome: 'completed',
+    raw: { source: 'acp', type: 'turn_end' },
+  });
+  const okAssistants = agyBuf
+    .snapshot()
+    .baseline.filter((r) => r.kind === 'assistant' && r.turnId === 'turn-ok');
+  expect(okAssistants.map((r) => ({ id: r.itemId, complete: r.complete, text: r.text }))).toEqual([
+    { id: 'turn-ok:message:1', complete: true, text: 'first' },
+    { id: 'turn-ok:message:3', complete: true, text: 'final' },
+  ]);
+
+  // Negative control: interrupted turn leaves its active streaming assistant item complete: false.
+  agyProj.startTurn('turn-int', new Date().toISOString());
+  agyProj.applyDelta({
+    type: 'text',
+    turnId: 'turn-int',
+    itemId: 'message:1',
+    text: 'partial',
+    raw,
+  });
+  agyProj.applyDelta({
+    type: 'turn-end',
+    turnId: 'turn-int',
+    itemId: 'end',
+    outcome: 'interrupted',
+    raw: { source: 'acp', type: 'turn_end' },
+  });
+  expect(agyBuf.snapshot().baseline.find((r) => r.itemId === 'turn-int:message:1')?.complete).toBe(
+    false,
+  );
+
+  // Same defect class in ClaudeNativeProjection: completed turn finalizes text, failed does not.
+  const claudeSession = makeSession({
+    name: 'claude-complete',
+    agent: 'claude',
+    runtime: 'native',
+    registrationGeneration: gen,
+  });
+  const claudeBuf = new ContentBuffer(m, claudeSession, gen);
+  const claudeProj = new ClaudeNativeProjection();
+  claudeProj.content = { buffer: claudeBuf, publish: () => undefined } as never;
+  claudeProj.turnId = 'c-ok';
+  claudeProj.applyDelta({ type: 'text', turnId: 'c-ok', itemId: 't', text: 'done', raw });
+  expect(claudeBuf.snapshot().baseline.find((r) => r.itemId === 'c-ok:text')?.complete).toBe(false);
+  claudeProj.applyDelta({
+    type: 'turn-end',
+    turnId: 'c-ok',
+    itemId: 'end',
+    outcome: 'completed',
+    raw,
+  });
+  expect(claudeBuf.snapshot().baseline.find((r) => r.itemId === 'c-ok:text')?.complete).toBe(true);
+
+  claudeProj.turnId = 'c-fail';
+  claudeProj.applyDelta({ type: 'text', turnId: 'c-fail', itemId: 't', text: 'cut', raw });
+  claudeProj.applyDelta({
+    type: 'turn-end',
+    turnId: 'c-fail',
+    itemId: 'end',
+    outcome: 'failed',
+    raw,
+  });
+  expect(claudeBuf.snapshot().baseline.find((r) => r.itemId === 'c-fail:text')?.complete).toBe(
+    false,
+  );
 });

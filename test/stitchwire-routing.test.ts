@@ -72,12 +72,12 @@ test('direct Wire command calls use the agent and do not switch to SSH after ref
   }
 });
 
-test('a Stitchwire failure counts as not sent only when it stopped before dispatch', () => {
+test('a StitchWire failure counts as not sent only when it stopped before dispatch', () => {
   expect(deliveryOf('exec')).toBe('received');
   for (const failure of ['timeout', 'transport', 'cancelled'] as const)
     expect([failure, deliveryOf(failure)]).toEqual([failure, 'unknown']);
   for (const failure of ['offline', 'denied', 'rejected'] as const)
     expect([failure, deliveryOf(failure)]).toEqual([failure, 'not-sent']);
-  // A kind a newer Stitchwire adds is not a licence to retry a mutation.
+  // A kind a newer StitchWire adds is not a licence to retry a mutation.
   expect(deliveryOf('lane-migrated' as never)).toBe('unknown');
 });

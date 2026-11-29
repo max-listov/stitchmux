@@ -1,4 +1,9 @@
 import { escalationRefusal } from '../agent/claude/launch.ts';
+import {
+  MACOS_APP_DISPLAY_NAME,
+  MACOS_DEFAULT_BUNDLE_ID,
+  MACOS_LAUNCHD_PROCESS_TYPE,
+} from '../boot/macos/launcherSource.ts';
 import { STALLED_HOLD_MS } from '../chat/holdReason.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { printLine } from '../util/stdout.ts';
@@ -158,17 +163,50 @@ export function doctorText(r: DoctorReport): string[] {
   }
   if (r.macos !== null) {
     const app = r.macos.appBundle;
+    const expectedBundleId = app.bundleId ?? MACOS_DEFAULT_BUNDLE_ID;
+    const formatBundleIds = (ids: readonly string[] | null): string =>
+      ids === null ? '(unreadable)' : ids.length === 0 ? '(missing)' : `[${ids.join(', ')}]`;
     if (app.valid) {
-      say(`macos app: ${app.path} (ok, ${app.bundleId ?? 'verified'})`);
+      if (app.displayName !== null && app.displayName !== MACOS_APP_DISPLAY_NAME) {
+        say(
+          `macos app: PROBLEM — ${app.path} (display name '${app.displayName}', expected '${MACOS_APP_DISPLAY_NAME}'; run 'stitchmux install')`,
+        );
+      } else {
+        say(`macos app: ${app.path} (ok, ${app.bundleId ?? 'verified'})`);
+      }
     } else {
       say(`macos app: PROBLEM — ${app.path} (${app.error ?? 'unverified'})`);
     }
+    const da = r.macos.daemonAgent;
+    if (da.plistPresent) {
+      const daemonProblems: string[] = [];
+      if (da.associatedBundleMatchesApp === false) {
+        daemonProblems.push(
+          `plist AssociatedBundleIdentifiers ${formatBundleIds(da.associatedBundleIds)} does not match ${expectedBundleId}`,
+        );
+      }
+      if (da.processTypeMatches === false) {
+        daemonProblems.push(
+          `plist ProcessType is ${da.processType ?? '(unspecified)'}, expected ${MACOS_LAUNCHD_PROCESS_TYPE}`,
+        );
+      }
+      if (da.loadedMatchesPlist === false) {
+        const spawnNote = da.spawnType ? ` (spawn type: ${da.spawnType})` : '';
+        daemonProblems.push(`loaded launchd definition${spawnNote} differs from ${da.plistPath}`);
+      }
+      if (daemonProblems.length > 0) {
+        say(
+          `daemon agent: PROBLEM — ${da.label} ${daemonProblems.join('; ')}; run 'stitchmux install'`,
+        );
+      } else if (da.associatedBundleMatchesApp === true) {
+        say(
+          `daemon agent: ${da.label} (ok, AssociatedBundleIdentifiers: ${da.associatedBundleIds?.join(', ')}, ProcessType: ${da.processType ?? MACOS_LAUNCHD_PROCESS_TYPE})`,
+        );
+      }
+    }
     const ta = r.macos.tmuxAgent;
     if (ta !== null) {
-      if (ta.state === 'active' && ta.responsibleMatchesApp !== false) {
-        const pidPart = ta.serverPid !== null ? `, tmux pid ${ta.serverPid}` : '';
-        say(`tmux agent: ${ta.label} (active${pidPart})`);
-      } else if (!ta.plistPresent) {
+      if (!ta.plistPresent) {
         say(
           `tmux agent: PROBLEM — ${ta.label} plist missing (${ta.plistPath}); run 'stitchmux install'`,
         );
@@ -176,12 +214,36 @@ export function doctorText(r: DoctorReport): string[] {
         say(
           `tmux agent: PROBLEM — ${ta.label} is ${ta.state} while unmanaged tmux pid ${ta.serverPid} holds the socket (cut over via planned tmux restart or reboot)`,
         );
-      } else if (ta.responsibleMatchesApp === false) {
-        say(
-          `tmux agent: PROBLEM — tmux pid ${ta.serverPid} is attributed to pid ${ta.responsiblePid}, not stitchmux.app`,
-        );
       } else {
-        say(`tmux agent: PROBLEM — ${ta.label} is ${ta.state}`);
+        const tmuxProblems: string[] = [];
+        if (ta.state !== 'active') tmuxProblems.push(`state is ${ta.state}`);
+        if (ta.responsibleMatchesApp === false) {
+          tmuxProblems.push(
+            `tmux pid ${ta.serverPid} is attributed to pid ${ta.responsiblePid}, not stitchmux.app`,
+          );
+        }
+        if (ta.associatedBundleMatchesApp === false) {
+          tmuxProblems.push(
+            `plist AssociatedBundleIdentifiers ${formatBundleIds(ta.associatedBundleIds)} does not match ${expectedBundleId}`,
+          );
+        }
+        if (ta.processTypeMatches === false) {
+          tmuxProblems.push(
+            `plist ProcessType is ${ta.processType ?? '(unspecified)'}, expected ${MACOS_LAUNCHD_PROCESS_TYPE}`,
+          );
+        }
+        if (ta.loadedMatchesPlist === false) {
+          const spawnNote = ta.spawnType ? ` (spawn type: ${ta.spawnType})` : '';
+          tmuxProblems.push(`loaded launchd definition${spawnNote} differs from ${ta.plistPath}`);
+        }
+        if (tmuxProblems.length > 0) {
+          say(
+            `tmux agent: PROBLEM — ${ta.label} ${tmuxProblems.join('; ')} (reloads on next planned tmux restart or reboot)`,
+          );
+        } else {
+          const pidPart = ta.serverPid !== null ? `, tmux pid ${ta.serverPid}` : '';
+          say(`tmux agent: ${ta.label} (active${pidPart})`);
+        }
       }
     }
   }

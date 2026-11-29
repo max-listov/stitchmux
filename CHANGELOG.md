@@ -6,6 +6,13 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+- Added `AssociatedBundleIdentifiers` (`com.stitchmux.app`) and `ProcessType: Interactive` to macOS LaunchAgents (`com.stitchmux.daemon` and `com.stitchmux.tmux`), set the signed app bundle display name to `StitchMux`, added `spawn type` and plist drift checks in `stitchmux doctor` / `stitchmux install` (reloading the daemon via `bootout + bootstrap` without disrupting a live `tmux` server), and added cooperative yielding to transcript index pruning.
+- Added `stitchmux rename <old> <new>` and the `session.rename` control operation to rename managed sessions in place (registry, tmux session, Remote Control identity, metadata, and history).
+- Added Ed25519 manifest signature verification and orchestrator flags (`--version`, `--pubkey`, `--no-install-bun`, `--rc-prefix`, `--json`) to `scripts/install.sh`, plus the lightweight `stitchmux status --brief --json` probe without a full session dump.
+- Exposed Antigravity background tasks and between-turns events (timers, autonomous turns, cancellation, cleanup) in native projections, set `complete: true` on finished Antigravity ACP assistant entries, populated subagent `role` and `typeName`, avoided moving live Antigravity sessions into `blocked` on transient native-admission lock contention, and fixed a sleep eligibility race where stale subagent snapshots could override fresh WAL SQLite `IDLE` rows.
+- Updated dependencies to `stitchkit` `0.135.0`, `@stitchwire/client` `0.32.0`, and `ai` `7.0.184`; switched native Claude Code sandboxing to `stitchkit/agent-executor/claude-sdk` `wrapCommand` and native Seatbelt unix-socket deny rules, removing temporary adapter workarounds.
+- Standardized UI, CLI output, and documentation casing to `StitchMux`, `StitchKit`, and `StitchWire`.
+
 ## [0.98.2] — 2026-11-28
 
 Use wide-column ps -axww in live TUI supervisor integration test on Linux.

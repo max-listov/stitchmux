@@ -15,7 +15,7 @@ import { advanceTurn, initialTurn, type TurnState } from './turn.ts';
 /** Bounded so a long session cannot grow the published observation without limit. */
 const MAX_ITEMS = 256;
 
-/** Sum per-model additive turn deltas from `ClaudeSdkTurnUsage` into Stitchmux's `NativeUsage`. */
+/** Sum per-model additive turn deltas from `ClaudeSdkTurnUsage` into StitchMux's `NativeUsage`. */
 export function nativeUsageFromTurn(usage: ClaudeSdkTurnUsage): NativeUsage | null {
   const entries = Object.values(usage.modelUsageDelta ?? {});
   if (entries.length === 0) return null;
@@ -168,6 +168,16 @@ export class NativeProjection {
     }
 
     if (delta.type === 'turn-end') {
+      if (delta.outcome === 'completed') {
+        this.content?.buffer.completeText(turnId);
+        const at = this.textItem.get(`${turnId}:text`);
+        if (at !== undefined) {
+          const existing = this.items[at];
+          if (existing && existing.stage === 'updated') {
+            this.items[at] = { ...existing, stage: 'completed' };
+          }
+        }
+      }
       const terminalStatus = delta.outcome === 'failed' ? 'failed' : 'completed';
       this.content?.buffer.lifecycle('terminal', turnId, `${turnId}:end`, terminalStatus);
       this.appendItem({
@@ -185,7 +195,7 @@ export class NativeProjection {
     }
   }
 
-  /** Publish per-turn additive spend into the content stream from Stitchkit's `onTurnUsage`. */
+  /** Publish per-turn additive spend into the content stream from StitchKit's `onTurnUsage`. */
   applyTurnUsage(usage: ClaudeSdkTurnUsage): void {
     const spent = nativeUsageFromTurn(usage);
     if (spent === null) return;
@@ -200,7 +210,7 @@ export class NativeProjection {
     this.content?.publish();
   }
 
-  /** Record non-delta subagent/tool progress runtime events from Stitchkit's `onEvent`. */
+  /** Record non-delta subagent/tool progress runtime events from StitchKit's `onEvent`. */
   applyRuntimeEvent(event: ClaudeRuntimeEvent): void {
     const turnId = this.turnId ?? 'unknown';
     if (event.type === 'tool_progress') {

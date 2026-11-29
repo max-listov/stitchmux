@@ -11,6 +11,9 @@ import {
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Options, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { createClaudeSdkDriver } from 'stitchkit/agent-executor/claude-sdk';
+import { claudeExecutorProfile, claudeSdkDriverConfig } from '../src/agent/claude/native/driver.ts';
 import { loadCreateReceipts } from '../src/control/createReceipts.ts';
 import { issueAppGrant } from '../src/control/grants/store.ts';
 import { createControlSession } from '../src/control/lifecycle.ts';
@@ -18,7 +21,6 @@ import { controlSocket, prepareControlDirectory } from '../src/control/transport
 import {
   assertHostProcessSandboxAvailable,
   buildSessionProcessSandboxSpec,
-  createSandboxedClaudeSpawner,
   createSessionProcessSandbox,
   declaredSessionEnvKeys,
   probeHostProcessSandbox,
@@ -130,7 +132,7 @@ test('workspace-strict OS sandbox allows workspace IO while blocking sibling spa
         }
         // Negative control 2: ambient backend secret env var is stripped.
         out.hostSecret = process.env.HOST_BACKEND_SECRET ?? null;
-        // Negative control 3: connecting to Stitchmux control/api.sock fails.
+        // Negative control 3: connecting to StitchMux control/api.sock fails.
         await new Promise((resolve) => {
           const sock = net.createConnection(${JSON.stringify(apiSock)});
           sock.once('connect', () => { out.sockConnected = true; sock.destroy(); resolve(); });
@@ -411,12 +413,12 @@ test('launchInBoundary emits systemd WorkScopeLimits properties outside _run', (
   expect(argv.slice(-3)).toEqual(['/usr/bin/bun', '_run', 'space-a']);
 });
 
-test('temporary Claude SDK sandbox spawner runs child inside OS sandbox and streams stdio', async () => {
+test('Claude SDK driver runs child inside OS sandbox via native wrapCommand and observes providerPid', async () => {
   const verdict = await probeHostProcessSandbox();
   if (!verdict.available) {
     throw new Error(`Expected OS process sandbox on this host, got: ${verdict.reason}`);
   }
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'stitchmux-claude-sandbox-spawner-')));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'stitchmux-claude-sandbox-wrap-')));
   const workspace = join(root, 'workspace');
   const stateDir = join(root, 'state');
   mkdirSync(workspace, { recursive: true });
@@ -430,44 +432,99 @@ test('temporary Claude SDK sandbox spawner runs child inside OS sandbox and stre
     runtime: 'native',
     sandbox: 'workspace-strict',
   });
+  let observedPid: number | undefined;
+  let capturedOutput = '';
   try {
     const sandbox = createSessionProcessSandbox(m, session, {
       profile: 'workspace-strict',
       executable: process.execPath,
     });
-    const spawner = createSandboxedClaudeSpawner(sandbox, workspace);
-    const controller = new AbortController();
-    const proc = spawner({
-      command: process.execPath,
-      args: [
-        '--no-env-file',
-        '-e',
-        `
-          const fs = require('node:fs');
-          let stateBlocked = false;
-          try { fs.readFileSync(${JSON.stringify(join(stateDir, 'sessions.jsonl'))}, 'utf8'); }
-          catch { stateBlocked = true; }
-          process.stdin.once('data', (chunk) => {
-            process.stdout.write(JSON.stringify({ echo: chunk.toString().trim(), stateBlocked }) + '\\n');
-            process.exit(0);
+    const fakeSdk = {
+      query: ({ options }: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) => {
+        const spawner = options?.spawnClaudeCodeProcess;
+        if (!spawner) {
+          throw new Error(
+            'Expected StitchKit createClaudeSdkDriver to provide spawnClaudeCodeProcess',
+          );
+        }
+        const controller = new AbortController();
+        const proc = spawner({
+          command: process.execPath,
+          args: [
+            '--no-env-file',
+            '-e',
+            `
+              const fs = require('node:fs');
+              let stateBlocked = false;
+              try { fs.readFileSync(${JSON.stringify(join(stateDir, 'sessions.jsonl'))}, 'utf8'); }
+              catch { stateBlocked = true; }
+              process.stdin.once('data', (chunk) => {
+                process.stdout.write(JSON.stringify({ echo: chunk.toString().trim(), stateBlocked }) + '\\n');
+                process.exit(0);
+              });
+            `,
+          ],
+          cwd: workspace,
+          env: { PATH: process.env.PATH, HOME: process.env.HOME },
+          signal: controller.signal,
+        });
+        const outputPromise = new Promise<string>((resolve, reject) => {
+          let buf = '';
+          proc.stdout.on('data', (chunk) => {
+            buf += chunk.toString();
           });
-        `,
-      ],
+          proc.once('error', reject);
+          proc.once('exit', () => resolve(buf.trim()));
+          proc.stdin.write('ping\n');
+          proc.stdin.end();
+        });
+        const query = {
+          [Symbol.asyncIterator]: () => ({
+            next: async () => {
+              capturedOutput = await outputPromise;
+              return { value: undefined, done: true as const };
+            },
+          }),
+          interrupt: async () => undefined,
+          close: () => {
+            controller.abort();
+          },
+          initializationResult: async () => {
+            capturedOutput = await outputPromise;
+            return {
+              commands: [],
+              models: [],
+              account: {},
+              output_style: 'default',
+              available_output_styles: ['default'],
+            };
+          },
+        };
+        return query as unknown as Query;
+      },
+    };
+    const driver = createClaudeSdkDriver(
+      claudeSdkDriverConfig({
+        m,
+        session,
+        sdk: fakeSdk,
+        wrapCommand: sandbox.wrapCommand,
+        onProviderPid: (pid) => {
+          observedPid = pid;
+        },
+      }),
+    );
+    const opened = await driver.open({
+      profile: claudeExecutorProfile(m, session, {}),
       cwd: workspace,
-      env: { PATH: process.env.PATH, HOME: process.env.HOME },
-      signal: controller.signal,
     });
-    const output = await new Promise<string>((resolve, reject) => {
-      let buf = '';
-      proc.stdout.on('data', (chunk) => {
-        buf += chunk.toString();
-      });
-      proc.once('error', reject);
-      proc.once('exit', () => resolve(buf.trim()));
-      proc.stdin.write('ping\n');
-      proc.stdin.end();
-    });
-    expect(JSON.parse(output)).toEqual({ echo: 'ping', stateBlocked: true });
+    try {
+      await opened.initializationResult();
+    } finally {
+      await opened.close();
+    }
+    expect(JSON.parse(capturedOutput)).toEqual({ echo: 'ping', stateBlocked: true });
+    expect(typeof observedPid).toBe('number');
     expect(existsSync(join(stateDir, 'sessions.jsonl'))).toBe(true);
   } finally {
     rmSync(root, { recursive: true, force: true });

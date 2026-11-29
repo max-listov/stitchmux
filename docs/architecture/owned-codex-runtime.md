@@ -32,7 +32,7 @@ The local endpoint is derived from the state-root/session identity and placed in
 0700 directory under the platform temporary root. It is not the official Desktop control socket.
 The same-user boundary is trusted; this is not isolation against another program running as
 that user. Raw native clients can control their own turns and must not be treated as concurrent
-Stitchmux delivery schedulers: the provider does not promise a conditional idle-to-start transaction.
+StitchMux delivery schedulers: the provider does not promise a conditional idle-to-start transaction.
 
 # Native state and recovery
 
@@ -68,7 +68,7 @@ starts the host's configured MCP servers: a fresh server answered `thread/start`
 them and in 0.3 s without, and from cold not within 10 s, which made a Codex session impossible to
 create on a loaded host.
 
-The provider process and interactive client survive a Stitchmux daemon restart. A lost observer
+The provider process and interactive client survive a StitchMux daemon restart. A lost observer
 reconnects without restarting the writer. A provider crash terminates its owned process group
 and resumes the same UUID with supervisor backoff. An explicit session stop/restart disposes the
 client and provider, retaining native history. If the supervisor itself is forcibly killed and
@@ -140,7 +140,7 @@ neither reader extends the other's lease.
 
 `stitchmux runtime <name> --json` reads the prepared session snapshot. It does not connect to Codex,
 capture tmux or scan transcripts. Exit codes are 0 live, 2 stale, 3 unavailable, 1 invalid usage.
-Ordinary sessions are rejected. Remote selectors use the existing configured Stitchmux transport.
+Ordinary sessions are rejected. Remote selectors use the existing configured StitchMux transport.
 
 Import `readCodexRuntime` and `codexRuntimeUpdates` from `stitchmux/codex-runtime-reader` in a Bun
 consumer. Releases publish self-contained `codex-runtime-reader.js` and `codex-runtime-reader.sha256`;

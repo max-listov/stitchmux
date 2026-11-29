@@ -3,17 +3,28 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  buildMacosInfoPlist,
   buildSignedMacosBundle,
   findDeveloperId,
   installVerifiedBundle,
 } from '../src/boot/macos/bundle.ts';
-import { MACOS_LAUNCHER_C } from '../src/boot/macos/launcherSource.ts';
+import { macosRuntimeState } from '../src/boot/macos/doctor.ts';
 import {
+  MACOS_APP_DISPLAY_NAME,
+  MACOS_DEFAULT_BUNDLE_ID,
+  MACOS_LAUNCHER_C,
+  MACOS_LAUNCHER_NAME,
+} from '../src/boot/macos/launcherSource.ts';
+import {
+  associatedBundleIdsMatch,
+  readPlistAssociatedBundleIdentifiers,
   tmuxBootLabel,
   tmuxServerPid,
   usesManagedTmuxAgent,
   waitForManagedTmuxReady,
 } from '../src/boot/macos/tmuxAgent.ts';
+import { doctorText } from '../src/commands/doctor.ts';
+import type { DoctorReport } from '../src/commands/doctorChecks.ts';
 import { makeMachine } from './helpers.ts';
 
 const work = mkdtempSync(join(tmpdir(), 'stitchmux-macos-bundle-test-'));
@@ -74,6 +85,285 @@ describe('macOS bundle signing and atomic install contracts', () => {
 
     expect(readFileSync(join(installed, 'version.txt'), 'utf8')).toBe('old');
     expect(readFileSync(join(staged, 'version.txt'), 'utf8')).toBe('new');
+  });
+
+  test('buildMacosInfoPlist uses StitchMux display name while preserving bundle path and launcher executable', () => {
+    const info = buildMacosInfoPlist(MACOS_DEFAULT_BUNDLE_ID, '1.2.3');
+    expect(info.CFBundleIdentifier).toBe('com.stitchmux.app');
+    expect(info.CFBundleDisplayName).toBe(MACOS_APP_DISPLAY_NAME);
+    expect(info.CFBundleName).toBe(MACOS_APP_DISPLAY_NAME);
+    expect(info.CFBundleDisplayName).toBe('StitchMux');
+    expect(info.CFBundleExecutable).toBe(MACOS_LAUNCHER_NAME);
+    expect(info.CFBundleIconFile).toBe('AppIcon');
+    expect(info.LSBackgroundOnly).toBe(true);
+    expect(info.NSLocalNetworkUsageDescription).toContain('StitchMux ');
+    expect(info.NSAppleEventsUsageDescription).toContain('StitchMux ');
+  });
+});
+
+describe('AssociatedBundleIdentifiers plist inspection and macOS doctor checks', () => {
+  test('readPlistAssociatedBundleIdentifiers distinguishes missing file, missing key, string, array, and mismatch', async () => {
+    const missingPath = join(work, 'does-not-exist.plist');
+    expect(await readPlistAssociatedBundleIdentifiers(missingPath)).toBeNull();
+    expect(associatedBundleIdsMatch(null, MACOS_DEFAULT_BUNDLE_ID)).toBeNull();
+
+    const plistPath = join(work, 'sample.plist');
+    writeFileSync(plistPath, '<plist/>');
+
+    const absent = await readPlistAssociatedBundleIdentifiers(plistPath, async () => ({
+      code: 0,
+      stdout: JSON.stringify({ Label: 'com.stitchmux.daemon' }),
+      stderr: '',
+    }));
+    expect(absent).toEqual([]);
+    expect(associatedBundleIdsMatch(absent, MACOS_DEFAULT_BUNDLE_ID)).toBe(false);
+
+    const singleString = await readPlistAssociatedBundleIdentifiers(plistPath, async () => ({
+      code: 0,
+      stdout: JSON.stringify({ AssociatedBundleIdentifiers: 'com.stitchmux.app' }),
+      stderr: '',
+    }));
+    expect(singleString).toEqual(['com.stitchmux.app']);
+    expect(associatedBundleIdsMatch(singleString, MACOS_DEFAULT_BUNDLE_ID)).toBe(true);
+
+    const arrayMatch = await readPlistAssociatedBundleIdentifiers(plistPath, async () => ({
+      code: 0,
+      stdout: JSON.stringify({ AssociatedBundleIdentifiers: ['com.stitchmux.app'] }),
+      stderr: '',
+    }));
+    expect(arrayMatch).toEqual(['com.stitchmux.app']);
+    expect(associatedBundleIdsMatch(arrayMatch, MACOS_DEFAULT_BUNDLE_ID)).toBe(true);
+
+    const mismatched = await readPlistAssociatedBundleIdentifiers(plistPath, async () => ({
+      code: 0,
+      stdout: JSON.stringify({ AssociatedBundleIdentifiers: ['com.example.other'] }),
+      stderr: '',
+    }));
+    expect(associatedBundleIdsMatch(mismatched, MACOS_DEFAULT_BUNDLE_ID)).toBe(false);
+
+    const extra = await readPlistAssociatedBundleIdentifiers(plistPath, async () => ({
+      code: 0,
+      stdout: JSON.stringify({
+        AssociatedBundleIdentifiers: ['com.stitchmux.app', 'com.example.other'],
+      }),
+      stderr: '',
+    }));
+    expect(associatedBundleIdsMatch(extra, MACOS_DEFAULT_BUNDLE_ID)).toBe(false);
+
+    const unreadable = await readPlistAssociatedBundleIdentifiers(plistPath, async () => ({
+      code: 1,
+      stdout: '',
+      stderr: 'plutil failed',
+    }));
+    expect(unreadable).toBeNull();
+  });
+
+  test('macosRuntimeState and doctorText detect missing/mismatched AssociatedBundleIdentifiers and outdated displayName', async () => {
+    const fakeHome = join(work, 'home-doctor');
+    const appDir = join(fakeHome, 'Applications', 'stitchmux.app');
+    const launcher = join(appDir, 'Contents', 'MacOS', 'stitchmux-launcher');
+    const agentsDir = join(fakeHome, 'Library', 'LaunchAgents');
+    const fakeTmux = join(fakeHome, 'tmux');
+    mkdirSync(join(appDir, 'Contents', 'MacOS'), { recursive: true });
+    mkdirSync(agentsDir, { recursive: true });
+    writeFileSync(fakeTmux, '');
+    const daemonPlist = join(agentsDir, 'com.stitchmux.daemon.plist');
+    const tmuxPlist = join(agentsDir, 'com.stitchmux.tmux.plist');
+    writeFileSync(daemonPlist, '<plist/>');
+    writeFileSync(tmuxPlist, '<plist/>');
+
+    const m = makeMachine({ bootLabel: 'com.stitchmux.daemon', tmuxBin: fakeTmux });
+    // Non-Darwin returns null.
+    expect(await macosRuntimeState(m, { platform: 'linux', home: fakeHome })).toBeNull();
+
+    const daemonArgs = [
+      launcher,
+      '/Users/u/.bun/bin/bun',
+      '/Users/u/.local/share/stitchmux/app/stitchmux.js',
+      'daemon',
+    ];
+    const tmuxArgs = [launcher, fakeTmux, '-u', '-D'];
+    const makeRunner =
+      (
+        daemonAssoc: string[] | undefined,
+        tmuxAssoc: string[] | undefined,
+        opts: {
+          daemonProcessType?: string;
+          tmuxProcessType?: string;
+          daemonSpawnType?: string;
+          tmuxSpawnType?: string;
+        } = {},
+      ) =>
+      async (argv: string[]) => {
+        if (argv[0] === 'launchctl' && argv[1] === 'print') {
+          const isTmux = argv[2]?.endsWith('.tmux');
+          const args = isTmux ? tmuxArgs : daemonArgs;
+          const pid = isTmux ? 2002 : 2001;
+          const spawnType = isTmux
+            ? (opts.tmuxSpawnType ?? 'interactive (4)')
+            : (opts.daemonSpawnType ?? 'interactive (4)');
+          return {
+            code: 0,
+            stdout: `${argv[2]} = {\n\tstate = running\n\tpid = ${pid}\n\tprogram = ${launcher}\n\targuments = {\n${args.map((a) => `\t\t${a}`).join('\n')}\n\t}\n\tspawn type = ${spawnType}\n}\n`,
+            stderr: '',
+          };
+        }
+        if (argv[0] === 'plutil' && argv[1] === '-extract' && argv[2] === 'ProgramArguments') {
+          const isTmux = argv.at(-1) === tmuxPlist;
+          return { code: 0, stdout: JSON.stringify(isTmux ? tmuxArgs : daemonArgs), stderr: '' };
+        }
+        if (argv[0] === 'plutil' && argv[1] === '-convert' && argv[2] === 'json') {
+          const isTmux = argv.at(-1) === tmuxPlist;
+          const assoc = isTmux ? tmuxAssoc : daemonAssoc;
+          const processType = isTmux ? opts.tmuxProcessType : opts.daemonProcessType;
+          const payload: Record<string, unknown> = {
+            ProgramArguments: isTmux ? tmuxArgs : daemonArgs,
+          };
+          if (assoc !== undefined) payload.AssociatedBundleIdentifiers = assoc;
+          if (processType !== undefined) payload.ProcessType = processType;
+          return { code: 0, stdout: JSON.stringify(payload), stderr: '' };
+        }
+        if (argv[0] === 'ps') {
+          return { code: 0, stdout: `${launcher}\n`, stderr: '' };
+        }
+        return { code: 1, stdout: '', stderr: `unexpected: ${argv.join(' ')}` };
+      };
+
+    const baseReport = (macos: Awaited<ReturnType<typeof macosRuntimeState>>): DoctorReport => ({
+      version: '0.0.0-test',
+      generatedAt: '2026-01-01T00:00:00.000Z',
+      os: 'darwin',
+      self: 'bun stitchmux.js',
+      promptInvocation: 'stitchmux',
+      configFile: '/Users/u/.config/stitchmux/machine.json',
+      mutedChat: [],
+      unhonourableModes: [],
+      stateDir: '/Users/u/.local/state/stitchmux',
+      dataDir: '/Users/u/.local/share/stitchmux',
+      cacheDir: '/Users/u/.cache/stitchmux',
+      bundle: { path: '/Users/u/.local/share/stitchmux/app/stitchmux.js', present: true },
+      rcPrefix: 'host-a',
+      bootLabel: 'com.stitchmux.daemon',
+      bins: { claude: null, codex: null, tmux: fakeTmux },
+      deps: { claude: false, codex: false, tmux: true },
+      fleet: [],
+      fleetSelfLabelled: false,
+      remoteTransport: null,
+      sessionEnv: [],
+      sessionEnvMigrationPending: 0,
+      launchInputs: [],
+      daemon: { manager: 'launchd', state: 'active' },
+      macos,
+      chat: { stalled: [], unreadableRecords: 0, problems: [] },
+      atPrompt: [],
+    });
+
+    // Negative case: missing AssociatedBundleIdentifiers on daemon, mismatched on tmux, Background ProcessType on both, old displayName on bundle.
+    const drifted = await macosRuntimeState(m, {
+      platform: 'darwin',
+      home: fakeHome,
+      uid: 501,
+      runCmd: makeRunner(undefined, ['com.example.other'], {
+        daemonProcessType: 'Background',
+        tmuxProcessType: 'Background',
+        daemonSpawnType: 'background (5)',
+        tmuxSpawnType: 'background (5)',
+      }),
+      verifyBundle: () => ({
+        ok: true,
+        bundleId: 'com.stitchmux.app',
+        displayName: 'stitchmux',
+        authority: 'Developer ID Application: Example',
+        teamId: 'EXAMPLE123',
+        error: null,
+      }),
+      findServerPid: async () => 2002,
+      getResponsiblePid: () => 2000,
+    });
+    expect(drifted?.appBundle.displayName).toBe('stitchmux');
+    expect(drifted?.daemonAgent.associatedBundleIds).toEqual([]);
+    expect(drifted?.daemonAgent.associatedBundleMatchesApp).toBe(false);
+    expect(drifted?.daemonAgent.processType).toBe('Background');
+    expect(drifted?.daemonAgent.processTypeMatches).toBe(false);
+    expect(drifted?.tmuxAgent?.associatedBundleIds).toEqual(['com.example.other']);
+    expect(drifted?.tmuxAgent?.associatedBundleMatchesApp).toBe(false);
+    expect(drifted?.tmuxAgent?.processType).toBe('Background');
+    expect(drifted?.tmuxAgent?.processTypeMatches).toBe(false);
+    const driftedLines = doctorText(baseReport(drifted)).join('\n');
+    expect(driftedLines).toContain('macos app: PROBLEM —');
+    expect(driftedLines).toContain("display name 'stitchmux', expected 'StitchMux'");
+    expect(driftedLines).toContain(
+      'daemon agent: PROBLEM — com.stitchmux.daemon plist AssociatedBundleIdentifiers (missing)',
+    );
+    expect(driftedLines).toContain('plist ProcessType is Background, expected Interactive');
+    expect(driftedLines).toContain(
+      'tmux agent: PROBLEM — com.stitchmux.tmux plist AssociatedBundleIdentifiers [com.example.other]',
+    );
+
+    // Loaded-vs-disk drift: disk plist says Interactive, but live launchd still runs background (5).
+    const staleLoaded = await macosRuntimeState(m, {
+      platform: 'darwin',
+      home: fakeHome,
+      uid: 501,
+      runCmd: makeRunner(['com.stitchmux.app'], ['com.stitchmux.app'], {
+        daemonProcessType: 'Interactive',
+        tmuxProcessType: 'Interactive',
+        daemonSpawnType: 'background (5)',
+        tmuxSpawnType: 'background (5)',
+      }),
+      verifyBundle: () => ({
+        ok: true,
+        bundleId: 'com.stitchmux.app',
+        displayName: 'StitchMux',
+        authority: 'Developer ID Application: Example',
+        teamId: 'EXAMPLE123',
+        error: null,
+      }),
+      findServerPid: async () => 2002,
+      getResponsiblePid: () => 2000,
+    });
+    expect(staleLoaded?.daemonAgent.processTypeMatches).toBe(true);
+    expect(staleLoaded?.daemonAgent.loadedMatchesPlist).toBe(false);
+    expect(staleLoaded?.tmuxAgent?.loadedMatchesPlist).toBe(false);
+    const staleLines = doctorText(baseReport(staleLoaded)).join('\n');
+    expect(staleLines).toContain('loaded launchd definition (spawn type: background) differs');
+
+    // Positive case: both plists match com.stitchmux.app, ProcessType Interactive, spawn type interactive, and displayName is StitchMux.
+    const healthy = await macosRuntimeState(m, {
+      platform: 'darwin',
+      home: fakeHome,
+      uid: 501,
+      runCmd: makeRunner(['com.stitchmux.app'], ['com.stitchmux.app'], {
+        daemonProcessType: 'Interactive',
+        tmuxProcessType: 'Interactive',
+        daemonSpawnType: 'interactive (4)',
+        tmuxSpawnType: 'interactive (4)',
+      }),
+      verifyBundle: () => ({
+        ok: true,
+        bundleId: 'com.stitchmux.app',
+        displayName: 'StitchMux',
+        authority: 'Developer ID Application: Example',
+        teamId: 'EXAMPLE123',
+        error: null,
+      }),
+      findServerPid: async () => 2002,
+      getResponsiblePid: () => 2000,
+    });
+    expect(healthy?.daemonAgent.associatedBundleMatchesApp).toBe(true);
+    expect(healthy?.daemonAgent.processTypeMatches).toBe(true);
+    expect(healthy?.daemonAgent.loadedMatchesPlist).toBe(true);
+    expect(healthy?.tmuxAgent?.associatedBundleMatchesApp).toBe(true);
+    expect(healthy?.tmuxAgent?.processTypeMatches).toBe(true);
+    expect(healthy?.tmuxAgent?.loadedMatchesPlist).toBe(true);
+    const healthyLines = doctorText(baseReport(healthy)).join('\n');
+    expect(healthyLines).not.toContain('PROBLEM');
+    expect(healthyLines).toContain('macos app:');
+    expect(healthyLines).toContain('(ok, com.stitchmux.app)');
+    expect(healthyLines).toContain(
+      'daemon agent: com.stitchmux.daemon (ok, AssociatedBundleIdentifiers: com.stitchmux.app, ProcessType: Interactive)',
+    );
+    expect(healthyLines).toContain('tmux agent: com.stitchmux.tmux (active, tmux pid 2002)');
   });
 });
 

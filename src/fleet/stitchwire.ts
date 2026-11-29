@@ -17,7 +17,7 @@ type WireFailure = Exclude<
 /**
  * Whether a failed call reached the far side. `not-sent` licenses a retry of a mutation, so only a
  * failure that by its definition stopped before dispatch earns it; the switch is exhaustive over
- * Stitchwire's vocabulary, and a failure kind added there fails this module's typecheck instead of
+ * StitchWire's vocabulary, and a failure kind added there fails this module's typecheck instead of
  * silently becoming "safe to retry".
  */
 export function deliveryOf(failure: WireFailure): RemoteResult['delivery'] {
@@ -83,8 +83,8 @@ export async function callStitchwire(
       transportFailed: true,
       delivery: known ? error.delivery : 'unknown',
       failureDetail: known
-        ? `Stitchwire ${error.code}: ${error.message}`
-        : 'Stitchwire returned no complete result',
+        ? `StitchWire ${error.code}: ${error.message}`
+        : 'StitchWire returned no complete result',
       ...(known && ['permission', 'invalid-request', 'unsupported', 'version'].includes(error.code)
         ? { permanent: true }
         : {}),

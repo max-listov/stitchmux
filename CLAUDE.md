@@ -178,7 +178,7 @@ it — `config/` holds configuration only, not every schema. `src/` root holds e
 else: `cli.ts`, one file per published package export named exactly as the export
 (`session-reader.ts`, `monitoring-reader.ts`, `codex-runtime-reader.ts`,
 `client.ts` — the root of the npm package `@stitchmux/client`, which loads in a browser, and
-`client-socket.ts` — its `./socket` entry, built by `scripts/package-client.ts` via Stitchkit's
+`client-socket.ts` — its `./socket` entry, built by `scripts/package-client.ts` via StitchKit's
 `buildClientPackage`) and the shared `types.ts`.
 
 - `agent/` — providers (`claude/`, `codex/` with the App Server owner in `codex/owned/`, `opencode/`,

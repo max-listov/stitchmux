@@ -5,6 +5,7 @@ import { HOME, PLATFORM } from '../../util/home.ts';
 import { VERSION } from '../../util/version.ts';
 import { buildMacosIcns } from './icon.ts';
 import {
+  MACOS_APP_DISPLAY_NAME,
   MACOS_DEFAULT_BUNDLE_ID,
   MACOS_LAUNCHER_C,
   MACOS_LAUNCHER_NAME,
@@ -18,9 +19,67 @@ const LSREGISTER =
 export interface MacosBundleVerification {
   ok: boolean;
   bundleId: string | null;
+  displayName: string | null;
   authority: string | null;
   teamId: string | null;
   error: string | null;
+}
+
+export interface MacosBundleInfoPlist {
+  CFBundleIdentifier: string;
+  CFBundleName: string;
+  CFBundleDisplayName: string;
+  CFBundleExecutable: string;
+  CFBundlePackageType: 'APPL';
+  CFBundleShortVersionString: string;
+  CFBundleVersion: string;
+  CFBundleIconFile: string;
+  NSHighResolutionCapable: true;
+  LSBackgroundOnly: true;
+  NSLocalNetworkUsageDescription: string;
+  NSAppleEventsUsageDescription: string;
+}
+
+/** Build the Info.plist dictionary for `stitchmux.app` (pure and cross-platform testable). */
+export function buildMacosInfoPlist(bundleId: string, version: string): MacosBundleInfoPlist {
+  return {
+    CFBundleIdentifier: bundleId,
+    CFBundleName: MACOS_APP_DISPLAY_NAME,
+    CFBundleDisplayName: MACOS_APP_DISPLAY_NAME,
+    CFBundleExecutable: MACOS_LAUNCHER_NAME,
+    CFBundlePackageType: 'APPL',
+    CFBundleShortVersionString: version,
+    CFBundleVersion: version,
+    CFBundleIconFile: 'AppIcon',
+    NSHighResolutionCapable: true,
+    LSBackgroundOnly: true,
+    NSLocalNetworkUsageDescription:
+      'StitchMux runs supervised agent sessions and adapters that reach devices on the local network.',
+    NSAppleEventsUsageDescription:
+      'StitchMux runs supervised agent sessions that automate local macOS applications.',
+  };
+}
+
+/** Read `CFBundleDisplayName` (or `CFBundleName` fallback) from an installed bundle's Info.plist. */
+export function readBundleDisplayName(appPath: string): string | null {
+  const infoPlistPath = join(appPath, 'Contents', 'Info.plist');
+  if (!existsSync(infoPlistPath)) return null;
+  const converted = Bun.spawnSync(['plutil', '-convert', 'json', '-o', '-', infoPlistPath], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  if (converted.exitCode !== 0) return null;
+  try {
+    const parsed: unknown = JSON.parse(converted.stdout.toString());
+    if (!parsed || typeof parsed !== 'object') return null;
+    const display = Reflect.get(parsed, 'CFBundleDisplayName');
+    if (typeof display === 'string' && display.trim().length > 0) return display.trim();
+    const name = Reflect.get(parsed, 'CFBundleName');
+    if (typeof name === 'string' && name.trim().length > 0) return name.trim();
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export interface MacosBundleInstallResult {
@@ -69,7 +128,14 @@ export function resolveMacosBundleId(explicit?: string): string {
 /** Verify an installed `.app` bundle's code signature and extract its signing metadata. */
 export function verifyMacosBundle(appPath: string): MacosBundleVerification {
   if (!existsSync(appPath)) {
-    return { ok: false, bundleId: null, authority: null, teamId: null, error: 'bundle missing' };
+    return {
+      ok: false,
+      bundleId: null,
+      displayName: null,
+      authority: null,
+      teamId: null,
+      error: 'bundle missing',
+    };
   }
   const verify = Bun.spawnSync(['codesign', '--verify', '--strict', appPath], {
     stdout: 'pipe',
@@ -77,7 +143,14 @@ export function verifyMacosBundle(appPath: string): MacosBundleVerification {
   });
   if (verify.exitCode !== 0) {
     const err = verify.stderr.toString().trim() || `codesign --verify exit ${verify.exitCode}`;
-    return { ok: false, bundleId: null, authority: null, teamId: null, error: err };
+    return {
+      ok: false,
+      bundleId: null,
+      displayName: readBundleDisplayName(appPath),
+      authority: null,
+      teamId: null,
+      error: err,
+    };
   }
   const detail = Bun.spawnSync(['codesign', '-dvv', appPath], {
     stdout: 'pipe',
@@ -87,17 +160,19 @@ export function verifyMacosBundle(appPath: string): MacosBundleVerification {
   const bundleId = /^Identifier=(.+)$/m.exec(text)?.[1]?.trim() ?? null;
   const authority = /^Authority=(.+)$/m.exec(text)?.[1]?.trim() ?? null;
   const teamId = /^TeamIdentifier=(.+)$/m.exec(text)?.[1]?.trim() ?? null;
+  const displayName = readBundleDisplayName(appPath);
   const isDeveloperId = authority?.startsWith('Developer ID Application:') === true;
   if (!isDeveloperId || !teamId || teamId === 'not set') {
     return {
       ok: false,
       bundleId,
+      displayName,
       authority,
       teamId,
       error: `bundle is not signed with Developer ID Application (authority=${authority ?? 'none'}, team=${teamId ?? 'none'})`,
     };
   }
-  return { ok: true, bundleId, authority, teamId, error: null };
+  return { ok: true, bundleId, displayName, authority, teamId, error: null };
 }
 
 /** Atomically swap two bundles on APFS/HFS+ using Darwin `renameatx_np(RENAME_SWAP)`. */
@@ -201,22 +276,7 @@ export function buildSignedMacosBundle(
 
   const version = options.version ?? VERSION;
   const bundleId = resolveMacosBundleId(options.bundleId);
-  const infoPlist = {
-    CFBundleIdentifier: bundleId,
-    CFBundleName: 'stitchmux',
-    CFBundleDisplayName: 'stitchmux',
-    CFBundleExecutable: MACOS_LAUNCHER_NAME,
-    CFBundlePackageType: 'APPL',
-    CFBundleShortVersionString: version,
-    CFBundleVersion: version,
-    CFBundleIconFile: 'AppIcon',
-    NSHighResolutionCapable: true,
-    LSBackgroundOnly: true,
-    NSLocalNetworkUsageDescription:
-      'stitchmux runs supervised agent sessions and adapters that reach devices on the local network.',
-    NSAppleEventsUsageDescription:
-      'stitchmux runs supervised agent sessions that automate local macOS applications.',
-  };
+  const infoPlist = buildMacosInfoPlist(bundleId, version);
   const jsonPath = join(contents, 'Info.json');
   writeFileSync(jsonPath, JSON.stringify(infoPlist));
   try {
@@ -288,7 +348,7 @@ export function installMacosAppBundle(
   };
 }
 
-/** Keep a valid installed `stitchmux.app` untouched unless missing, invalid, or `--force`. */
+/** Keep a valid installed `stitchmux.app` untouched unless missing, invalid, outdated display name, or `--force`. */
 export function ensureMacosAppBundle(
   options: {
     home?: string;
@@ -305,7 +365,12 @@ export function ensureMacosAppBundle(
   const expectedBundleId = resolveMacosBundleId(options.bundleId);
   if (options.force !== true && existsSync(launcher)) {
     const verified = verifyMacosBundle(installed);
-    if (verified.ok && verified.bundleId === expectedBundleId) {
+    const displayCurrent = verified.displayName === MACOS_APP_DISPLAY_NAME;
+    if (
+      verified.ok &&
+      verified.bundleId === expectedBundleId &&
+      (displayCurrent || resolveSigningIdentity(options.identity) === null)
+    ) {
       return {
         state: 'current',
         appPath: installed,

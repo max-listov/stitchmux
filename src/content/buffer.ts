@@ -150,6 +150,24 @@ export class ContentBuffer {
     this.rememberPosition({ ...record, complete });
     this.boundStates();
   }
+  /**
+   * Finalize open streaming text records (`assistant` / `reasoning-summary`) for a turn.
+   * Preserves honest `complete: false` on baselines that already omitted bytes, while marking
+   * their stream terminal so no late deltas append after completion.
+   */
+  completeText(turnId: string, itemId?: string): void {
+    const targets: Array<{ kind: 'assistant' | 'reasoning-summary'; itemId: string }> = [];
+    for (const [key, record] of this.states) {
+      if (record.turnId !== turnId) continue;
+      if (record.kind !== 'assistant' && record.kind !== 'reasoning-summary') continue;
+      if (itemId !== undefined && record.itemId !== itemId) continue;
+      if (record.complete || this.positions.get(key)?.complete) continue;
+      targets.push({ kind: record.kind, itemId: record.itemId });
+    }
+    for (const target of targets) {
+      this.text(target.kind, turnId, target.itemId, '', 'append', true);
+    }
+  }
   lifecycle(
     kind: Exclude<Kind, 'assistant' | 'reasoning-summary' | 'tool'>,
     turnId: string | null,

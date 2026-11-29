@@ -14,7 +14,7 @@ import { shimContents } from '../src/boot/installedApp.ts';
 import {
   ControlNativeStreamFrameSchema,
   controlNativeStreamFrame,
-  createStitchmuxNativeStreamProfile,
+  createStitchMuxNativeStreamProfile,
 } from '../src/control/schema/nativeStreamContract.ts';
 import { replaceBundle } from '../src/release/update.ts';
 import { makePeer } from './helpers.ts';
@@ -45,7 +45,7 @@ function bundle(path: string, sequence: number): void {
 }
 
 async function firstFrame(executable: string) {
-  const profile = createStitchmuxNativeStreamProfile(executable);
+  const profile = createStitchMuxNativeStreamProfile(executable);
   const child = Bun.spawn([profile.bin, ...profile.argv], {
     env: profile.env.set,
     stdin: new TextEncoder().encode(
@@ -85,7 +85,7 @@ test('standard installed executable runs the native profile with an empty enviro
     expect(JSON.parse((await firstFrame(executable)).data).sequence).toBe(1);
     expect(readFileSync(executable, 'utf8')).toStartWith('#!/bin/sh\n');
     expect(shimContents()).toStartWith('#!/bin/sh\n');
-    expect(createStitchmuxNativeStreamProfile(executable).env).toEqual({ inherit: [], set: {} });
+    expect(createStitchMuxNativeStreamProfile(executable).env).toEqual({ inherit: [], set: {} });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

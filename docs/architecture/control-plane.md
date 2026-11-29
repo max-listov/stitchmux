@@ -4,7 +4,7 @@ description: Typed same-user IPC, bounded live snapshots and managed daemon life
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-11-29 01:26 +08:00
+updated: 2026-11-29 12:38 +08:00
 ---
 
 # Terminal-меню
@@ -32,8 +32,8 @@ Message admission, application attribution and notification suppression follow t
 [message origin and audience contract](message-origin.md). Transport identity alone never proves
 a human author, and conversation receipt is not a notification request.
 
-Stitchmux owns session identity, the durable chat journal, delivery receipts, native provider adapters
-and supervisor restart policy. Stitchkit owns the typed request contract, HTTP/CLI/tool execution,
+StitchMux owns session identity, the durable chat journal, delivery receipts, native provider adapters
+and supervisor restart policy. StitchKit owns the typed request contract, HTTP/CLI/tool execution,
 bounded Unix transport, stream framing, operation admission and process-local resource ordering.
 It does not replace the Codex/Claude inference loop, authentication or conversation history.
 
@@ -67,7 +67,7 @@ Provider account credentials are neither copied nor returned. Every target inclu
 `kind=managed`, `source=stitchmux`, `machine`, `agent`, `session` and exact `threadId`. Commands refuse
 replacement UUIDs, providers and machine identities, even if the name matches.
 
-`createControlClient()` discovers the configured socket using Stitchmux's shared configuration
+`createControlClient()` discovers the configured socket using StitchMux's shared configuration
 selection and location rules. Discovery needs no provider binary. An explicit local `socket`
 option selects another isolated instance; it is deployment configuration, never a request-body
 path to make the daemon read. A client captures its location at construction. After root/identity
@@ -134,7 +134,7 @@ normalization nor path-prefix matching establishes product membership or grants 
 
 Product-to-repository membership is explicit and many-to-many. A private companion repository may
 belong to the same product; consuming a dependency does not automatically make it a member.
-The consumer owns that private catalogue, independently of harness project labels. Stitchmux exposes
+The consumer owns that private catalogue, independently of harness project labels. StitchMux exposes
 execution facts and exact session identities, not a project registry or inferred membership.
 
 An optional `runtime` selects Claude, Codex or native OpenCode independently of inference selection.
@@ -201,7 +201,7 @@ the native default and existing known-model recipe behavior. Custom-provider con
 host-owned; this interface does not aggregate or proxy external inference services.
 
 An optional recipe `collaborationMode` selects only an installed App Server preset. Before each
-managed `turn/start`—bootstrap, immediate or deferred delivery, and delivery after restart—Stitchmux
+managed `turn/start`—bootstrap, immediate or deferred delivery, and delivery after restart—StitchMux
 reads `collaborationMode/list`, verifies the requested mode and combines the preset with the loaded
 thread model. It sends `developer_instructions: null`, which delegates instructions to the
 provider's built-in preset. Missing support returns generic `COLLABORATION_MODE_UNAVAILABLE` before
@@ -247,7 +247,7 @@ first frame immediately after `create_session`. A different native conversation 
 
 `models({})` reads the native App Server catalog before the first conversation, with no managed
 target or registry row. An optional `launchRecipe: { id, revision }` selects host-owned configuration;
-a host-catalog env source must be absolute or home-relative, not workspace-relative. Stitchmux starts
+a host-catalog env source must be absolute or home-relative, not workspace-relative. StitchMux starts
 one short-lived metadata App Server with the existing native flags/session-environment mechanism,
 connects once it accepts connections — the socket path appears at `bind()` before the server
 listens, so a refused or vanished endpoint is retried until the caller's signal or the provider's
@@ -374,7 +374,7 @@ only cancels that wait. Deadlines never acknowledge a message or declare a runni
 что было опрошено, и не вправе считать полученное ответом.
 
 **Поиск исполняется не в цикле демона.** Демон отвечает о состоянии всех сессий из одного цикла;
-чтение гигабайтов внутри него — ожидание для всех остальных. Обработчик — Stitchkit
+чтение гигабайтов внутри него — ожидание для всех остальных. Обработчик — StitchKit
 `createOperationProcesses(...).stream(searchContract, 'search')`: на вызов запускается этот же
 бинарь со скрытой командой `_operation`, которая исполняет `searchContract` через
 `runOperationProcess`. Отмена вызывающим завершает процесс; одновременно идут не больше двух
@@ -510,33 +510,33 @@ control service accepts the new definition.
 
 `close()` releases this client's connections. Iterator return and `AbortSignal` also release a
 subscription, including a quiet stream or an iterator not yet consumed. Both contracts use
-Stitchkit's configured HTTP client. Unary calls use a finite Unix transport; subscriptions use
+StitchKit's configured HTTP client. Unary calls use a finite Unix transport; subscriptions use
 a separate streaming Unix transport. The header deadline ends at response headers, while caller
 cancellation remains attached through body ownership. Both retain framework validation and framing;
 there is no custom HTTP parser, stream decoder, cancellation shim or application event engine.
 
-`createControlProxy()` exposes the same unary contract as a peer-free Stitchkit `ServiceDef`.
+`createControlProxy()` exposes the same unary contract as a peer-free StitchKit `ServiceDef`.
 `createToolInvoker(proxy, { transport: 'MCP' })` exercises canonical tool dispatch; an application
 can pass the proxy to its own MCP/agent mount. Authorization is always checked at the daemon,
-not trusted from an in-process tool context. Close the proxy with `proxy.close()`. Stitchmux does not
+not trusted from an in-process tool context. Close the proxy with `proxy.close()`. StitchMux does not
 install an MCP server into existing provider sessions or change Desktop configuration.
 
 # Declared service and native stream binding
 
-When the Stitchwire route has a `serviceDirectory`, the Stitchmux daemon serves
+When the StitchWire route has a `serviceDirectory`, the StitchMux daemon serves
 `stitchmux.control` at `POST /invoke` on its existing, same-user control socket. The local Wire
 agent authenticates the calling node. The public SDK validates the envelope and attaches
-the caller to the request. Stitchmux checks the local grant and dispatches as a
+the caller to the request. StitchMux checks the local grant and dispatches as a
 `declared-service` principal through the ordinary control handlers and mutation admission.
 The envelope is the only way a request becomes a service call: no header on the socket names a
 caller, so a same-user process that sends one is still this machine's local caller.
 
 Configure the agent's `services.descriptors` with the absolute path to
-`stitchmux.control.declaration.json` inside the private service directory. Stitchmux writes the
+`stitchmux.control.declaration.json` inside the private service directory. StitchMux writes the
 declaration and the sibling `stitchmux.control.json` from its running version and contract.
 The operator owns the sibling `stitchmux.control.callers.json`. For example,
 `[{"caller":"host-a","scope":{"kind":"service-read"}}]` grants reads. A write requires
-an entry with `"scope":{"kind":"operation","operation":"letter.send"}`. Stitchmux rereads the
+an entry with `"scope":{"kind":"operation","operation":"letter.send"}`. StitchMux rereads the
 file every five seconds. A missing or invalid policy withdraws the grants. Stopping the daemon
 withdraws its declaration. Outbound command routing works independently of this service.
 
@@ -559,7 +559,7 @@ absent from the service on every machine, with nothing saying so.
   descriptor carries (`test/control-service.test.ts`); a parameterised route or a stream would make
   the projection refuse the whole service.
 
-The npm package `@stitchmux/client` (built by `scripts/package-client.ts` through Stitchkit's
+The npm package `@stitchmux/client` (built by `scripts/package-client.ts` through StitchKit's
 `buildClientPackage` from `stitchkit/files/packaging`) has three code entry points and two
 exported JSON files. The root (`src/client.ts`) exports the contract, the schemas, `refusals`, the
 resident status frames and `createInjectedControlClient` for a caller's transport, and loading it
@@ -578,7 +578,7 @@ also writes `client.sha256` beside the tarball, and the GitHub release carries b
 exports `./native-stream.json` and its own `./package.json` via `exportedFiles`: each operation's
 `effect` travels with `controlContract`, and the package version is the service revision, so a node
 serving a descriptor from an older client says which release that is. `scripts/verify-client.ts`
-adds archive privacy inspection, the browser-VM check of root `.`, Stitchwire descriptor projection
+adds archive privacy inspection, the browser-VM check of root `.`, StitchWire descriptor projection
 from the installed package, and runtime `refusal()` checks for `session.sleep`. The package grants
 nothing and opens no connection. The operator owns the transport's socket path, node binding,
 credentials and exact service/revision/operation/effect grants.
@@ -608,7 +608,7 @@ service itself and projects its descriptor from the contract (`src/control/wire/
 delivery is unknown, the caller retains that uncertainty.
 
 **Refusals come from one table.** `src/control/schema/refusals.ts` declares every refusal with
-Stitchkit's `defineErrors`: its code, its one HTTP status, `retryable` and a default sentence. A
+StitchKit's `defineErrors`: its code, its one HTTP status, `retryable` and a default sentence. A
 throw site raises `refusals.errors.<CODE>()` and may give its own `message`; no code is typed as a
 string where it is thrown (`test/refusals.test.ts`). The table is exported to clients, so a consumer
 shows a code's sentence and branches on its `retryable` without a dictionary of its own.
@@ -617,7 +617,7 @@ shows a code's sentence and branches on its `retryable` without a dictionary of 
 `session.wake`, `session.pin` and `session.list` carry `refuses` in `controlContract`: the catalog
 codes each handler can reach, on the local path, through the hand-over to the target machine and
 through the mutation and admission wrappers. A typed client's `client['session.sleep'].refusal(error)`
-narrows `code` to those codes plus Stitchkit's own, and a code the operation does not declare does
+narrows `code` to those codes plus StitchKit's own, and a code the operation does not declare does
 not type-check (`scripts/verify-client.ts`, under `Bundler` and `NodeNext`). The server holds the
 handler to the list: an undeclared code leaves as `INTERNAL_SERVER_ERROR` (500), and the daemon logs
 `control operation refused with a code it does not declare` with the code it replaced
@@ -631,10 +631,10 @@ idempotency identity or an authoritative read before any caller-selected retry.
 Operation IDs are dot-delimited authorization identifiers and satisfy
 `^[a-z0-9][a-z0-9._-]*$`. The published client is generated directly from `controlContract` and accepts
 an injected fetch implementation. There is no second operation catalog, descriptor copy or legacy
-translation path inside Stitchmux.
+translation path inside StitchMux.
 
 Native updates use a separate fixed stream producer, not unary polling. An allowlisted profile is
-created with `createStitchmuxNativeStreamProfile(<absolute standard stitchmux executable>)`. The standard
+created with `createStitchMuxNativeStreamProfile(<absolute standard stitchmux executable>)`. The standard
 installer writes that executable as a POSIX `/bin/sh` shim with absolute Bun and bundle paths and
 replaces it atomically. It therefore runs with the profile's empty environment; `PATH`, a
 caller-authored wrapper and copied argv are not prerequisites. Bundle upgrades and rollback retain
@@ -704,10 +704,10 @@ fetches the same line again.
   call retains its admission lease until its underlying operation really settles; retries must
   reconcile an immutable message ID. Capacity refusal is `BUSY`/429; draining is 503.
 
-With `remoteTransport.kind` set to `stitchwire`, Stitchmux sends the peer, argv, stdin and
+With `remoteTransport.kind` set to `stitchwire`, StitchMux sends the peer, argv, stdin and
 deadline directly to the local Wire agent through `@stitchwire/client`. The agent owns the
 broker connection, credentials and node policy. A custom command transport can implement the
-public Stitchkit Unix adapter contract. Both return the same delivery and refusal information.
+public StitchKit Unix adapter contract. Both return the same delivery and refusal information.
 
 `RemoteResult.delivery` is independent of command exit: `not-sent` requires local pre-dispatch
 evidence or a structured pre-execution refusal; timeout, malformed reply and after-dispatch loss
@@ -725,7 +725,7 @@ cleanup. SIGINT/SIGTERM retain exit codes 130/143 for boot-unit restart policy. 
 provider writers and tmux sessions are not application resources and survive daemon shutdown.
 Operation audit records contain action/outcome/duration, never payloads or capability headers.
 
-Процессный ledger принадлежит Stitchkit: `createProcessLifecycleLedger` с atomic
+Процессный ledger принадлежит StitchKit: `createProcessLifecycleLedger` с atomic
 `createFileStateStore` сохраняет до 20 запусков в `native-diagnostics/daemon-lifecycle.json`.
 `lifecycleLedgerResource` запускается после получения lifetime-lock диагностического журнала;
 ready отмечается после готовности required resource graph. Штатное закрытие, forced cleanup
@@ -736,18 +736,18 @@ ready отмечается после готовности required resource gra
 В журнал попадает проекция этих же lifecycle facts, а не независимо вычисленная причина рестарта.
 Процессные факты не дают права объявлять готовыми provider sessions: те наблюдаются отдельно.
 
-Структурные логи проходят через Stitchkit `createBoundedLogger`: секретные поля, URL с query,
+Структурные логи проходят через StitchKit `createBoundedLogger`: секретные поля, URL с query,
 fragment или userinfo маскируются, Error и циклические значения безопасно сериализуются.
 Запись вместе с envelope ограничена 16 KiB; `ts`, `pid`, `src`, `level` назначает sink.
-Stitchmux сохраняет свой JSONL sink, rotation, динамический threshold и выключаемое stderr mirror.
+StitchMux сохраняет свой JSONL sink, rotation, динамический threshold и выключаемое stderr mirror.
 Логгер не заменяет metadata-only audit и не делает произвольный текст безопасным для публикации.
 
 `RuntimeWake` использует `createRevisionSignal` для единственного ожидающего runtime owner:
 монотонная revision сохраняет уведомление во время работы, deadline допускает reconciliation,
 abort/close освобождает ожидание. Наблюдение точных файлов команд и фильтрация output-only
-filesystem events остаются в Stitchmux; provider outputs не будят собственного producer.
+filesystem events остаются в StitchMux; provider outputs не будят собственного producer.
 
-Stitchkit 0.70.5 owns cooperative HTTP stream cancellation when admission closes. Native feed
+StitchKit 0.70.5 owns cooperative HTTP stream cancellation when admission closes. Native feed
 sources receive their existing signal and finish before the server resource reports closed;
 consumers do not have to abort first or install a separate shutdown wrapper. Finite requests keep
 their drain budget, and uncooperative cleanup is still reported as pending/failed. The native
@@ -816,7 +816,7 @@ Run against the checksum-verified published client and installed owner for relea
 `scripts/control-model-selection-acceptance.ts [stitchmux-entrypoint] [published-client-module]` uses isolated
 state and an isolated tmux socket with native authentication. The optional client module is the
 extracted, checksum-verified service package's `dist/src/client.js`; supplying it together with the
-installed Stitchmux entrypoint tests the published boundary rather than only source imports.
+installed StitchMux entrypoint tests the published boundary rather than only source imports.
 It proves empty-inventory service discovery, directory reads,
 two catalog models under one profile, native shell execution in Plan, same-ID refusal/retry, and
 provider/daemon restart. Tool acceptance requires a completed native `commandExecution` item and

@@ -347,6 +347,15 @@ export function controlServices(
           true,
         ),
       ),
+    'session.rename': (call) =>
+      atTarget('session.rename', addressOf(call.input.target), call, () =>
+        mutate(
+          call.principal,
+          call.input.target,
+          () => operations.rename(call.input, call.signal, call.remainingTimeoutMs),
+          true,
+        ),
+      ),
     'session.keys': (call) =>
       atTarget('session.keys', addressOf(call.input.target), call, () =>
         mutate(call.principal, call.input.target, () =>
@@ -374,6 +383,8 @@ export function controlServices(
     },
     'mcp.control': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.mcpControl(input, signal)),
+    'background.stop': ({ input, signal, principal }) =>
+      mutate(principal, input.target, () => operations.backgroundStop(input, signal)),
     'session.rewind': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.rewind(input, signal)),
     'command.run': ({ input, signal, principal }) =>

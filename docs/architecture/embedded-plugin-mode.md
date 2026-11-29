@@ -1,6 +1,6 @@
 # Embedded Plugin Mode, `DirectSessionHost`, and Signed Bundle Delivery
 
-Stitchmux can run either as a machine-level system supervisor (with `launchd`/`systemd` units and
+StitchMux can run either as a machine-level system supervisor (with `launchd`/`systemd` units and
 optional `tmux` panes) or as an **embedded plugin** launched on demand by a host desktop application
 with zero pre-installed CLI prerequisites (`tmux`, `claude`, or Xcode Command Line Tools).
 
@@ -36,7 +36,7 @@ When `pluginMode: true` or `tmuxBin` is not configured, `src/session/host.ts` se
   restarts**.
 - Each supervisor's `(pid, ProcessInstance)` identity (`stitchkit/process`) is persisted atomically
   (`0o600`) in `<stateDir>/direct-supervisors/<name>.json`. On observation, heal, stop, and sleep
-  reconciliation, Stitchmux verifies the live process against the recorded `ProcessInstance`
+  reconciliation, StitchMux verifies the live process against the recorded `ProcessInstance`
   (`pid` + `startTime`), preventing PID-reuse collisions.
 - `OwnedCodex` runs headless (omitting the interactive `codex resume --remote` TUI client) under
   `DirectSessionHost` or when stdout is not a TTY.
@@ -75,7 +75,7 @@ STITCHMUX_CONFIG="<app-support>/stitchmux/machine.json" \
 
 ### Required macOS Hardened Runtime entitlement
 
-Stitchkit's macOS native process addon (`stitchkit/native/darwin-arm64.node`, extracted under
+StitchKit's macOS native process addon (`stitchkit/native/darwin-arm64.node`, extracted under
 `<STITCHMUX_DATA_DIR>/native/`) is ad-hoc signed without the host application's Team ID. Any
 signed, notarized macOS host `.app` with Hardened Runtime enabled that launches `stitchmux.js` via
 its embedded Bun runtime **must** include:

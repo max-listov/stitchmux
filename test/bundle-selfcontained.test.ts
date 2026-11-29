@@ -35,7 +35,7 @@ test('the shipped bundle carries no react-devtools-core import (the specific reg
   expect(readFileSync(out, 'utf8')).not.toContain('from "react-devtools-core"');
 }, 60_000);
 
-// Stitchkit refuses the Darwin addon inside a bundle built without its packaging plugin, and then
+// StitchKit refuses the Darwin addon inside a bundle built without its packaging plugin, and then
 // the daemon has no exclusive lock and no process identity on macOS. The classification reads the
 // marker the plugin's loader carries, so it answers without running the bundle.
 test('the shipped bundle carries the packaged native loader, not the refusing default', async () => {

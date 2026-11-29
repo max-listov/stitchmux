@@ -74,7 +74,7 @@ export async function admitOpenCode(
     await server.client.session.update(
       {
         sessionID: nativeId,
-        title: `Stitchmux ${generation}`,
+        title: `StitchMux ${generation}`,
         metadata: { stitchmuxRegistration: generation },
       },
       { signal },
@@ -126,7 +126,7 @@ export async function admitOpenCode(
       (
         await server.client.session.create(
           {
-            title: `Stitchmux ${generation}`,
+            title: `StitchMux ${generation}`,
             metadata: { stitchmuxRegistration: generation },
             ...(initial.modelSelection === undefined
               ? {}

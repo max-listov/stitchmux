@@ -42,7 +42,7 @@ export function replyRouteFor(m: MachineConfig, machine: string, session: string
     if (!existsSync(socket))
       return {
         replyable: false,
-        reason: `the Stitchwire agent is not running here — no socket at ${socket}`,
+        reason: `the StitchWire agent is not running here — no socket at ${socket}`,
       };
   }
   return { replyable: true };

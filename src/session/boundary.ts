@@ -78,7 +78,7 @@ export function systemdScopeArgs(
   return result;
 }
 
-/** Probe Stitchkit's transient-scope work-boundary capability once per process (cached). */
+/** Probe StitchKit's transient-scope work-boundary capability once per process (cached). */
 export async function sessionWorkScopeManager(): Promise<'system' | 'user' | null> {
   if (probedScopeManager !== undefined) return probedScopeManager;
   if (process.platform !== 'linux') {

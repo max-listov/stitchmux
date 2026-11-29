@@ -81,7 +81,7 @@ export const DEFAULT_CONFIG_PATH = join(
 export const APP_DIR = join(DATA_DIR, 'app');
 /** The bundle the boot daemon and the `stitchmux` command run; `stitchmux update` swaps it atomically. */
 export const APP_BUNDLE = join(APP_DIR, 'stitchmux.js');
-/** Stitchkit's Darwin native backend, where its loader looks relative to the bundle (`app/../native`). */
+/** StitchKit's Darwin native backend, where its loader looks relative to the bundle (`app/../native`). */
 export const NATIVE_BACKEND_DIR = join(DATA_DIR, 'native');
 
 // ── cache: what a download or a build can rebuild ────────────────────────────────────────────────

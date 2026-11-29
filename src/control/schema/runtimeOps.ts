@@ -116,6 +116,28 @@ export const ControlMcpControlReceiptSchema = z
   })
   .strict();
 
+export const ControlBackgroundStopSchema = ControlTargetSchema.extend({
+  operationId: z.uuid(),
+  callId: z.string().min(1).max(256).optional(),
+  taskId: z.string().min(1).max(256).optional(),
+})
+  .strict()
+  .refine(
+    (value) => value.callId !== undefined || value.taskId !== undefined,
+    'Specify callId or taskId to stop a background task',
+  );
+export const ControlBackgroundStopReceiptSchema = z
+  .object({
+    target: ManagedPeerSchema,
+    operationId: z.uuid(),
+    callId: z.string().min(1).max(256).nullable(),
+    taskId: z.string().min(1).max(256).nullable(),
+    stopped: z.boolean(),
+    killedPids: z.array(z.number().int().positive()).max(64),
+    remainingPids: z.array(z.number().int().positive()).max(64),
+  })
+  .strict();
+
 export const ControlWaitSchema = ControlTargetSchema.extend({
   timeoutMs: z.number().int().min(1).max(60_000).default(30_000),
 }).strict();

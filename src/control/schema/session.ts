@@ -74,6 +74,24 @@ export const ControlArchiveReceiptSchema = z
     archived: z.literal(true),
     duplicate: z.boolean(),
     stopped: z.boolean(),
+    remainingBackgroundPids: z.array(z.number().int().positive()).max(64).optional(),
   })
   .strict();
 export type ControlArchiveReceipt = z.infer<typeof ControlArchiveReceiptSchema>;
+
+export const ControlRenameSchema = z
+  .object({
+    target: ManagedPeerSchema,
+    newName: z.string().min(1).max(256).regex(SESSION_NAME_RE),
+  })
+  .strict();
+export type ControlRename = z.input<typeof ControlRenameSchema>;
+
+export const ControlRenameReceiptSchema = z
+  .object({
+    previousTarget: ManagedPeerSchema,
+    target: ManagedPeerSchema,
+    restarted: z.boolean(),
+  })
+  .strict();
+export type ControlRenameReceipt = z.infer<typeof ControlRenameReceiptSchema>;

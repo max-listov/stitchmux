@@ -23,7 +23,7 @@ while preserving autonomous restarts even when the daemon is stopped, foreground
 sibling tmux windows, and Linux OOM spine lowering (`isRunner` and `oomPlan` recognise both
 `tui-supervisor.sh` and legacy `_run`).
 
-Each launch iteration runs short-lived one-shot Stitchmux subcommands only around launch and exit:
+Each launch iteration runs short-lived one-shot StitchMux subcommands only around launch and exit:
 
 1. `_tui-prepare` runs every preflight guard (`supervisorIsStale`, `delegationStopped`,
    `sleepBlocksStart`, `workingDirectoryIssue`, `missingConversation`, dead SSH-agent filtering,
@@ -70,7 +70,7 @@ session so create retry and restart can prove they are applying the same recipe.
 The definition can require environment variable names and configure a native model provider through
 the existing allowed `-c key=value` argv. A provider config names an environment key; the secret
 value remains in the declared env file or host environment and never becomes argv. Missing inputs,
-reserved Stitchmux names, refused native flags and revision/digest drift fail before provider spawn.
+reserved StitchMux names, refused native flags and revision/digest drift fail before provider spawn.
 
 A Custom recipe additionally names which adapter answers for its model registry. `openrouter`
 requires a credential environment name; `local` carries an OpenAI-compatible endpoint and an
@@ -86,7 +86,7 @@ The local kind may also name its server with an optional `label`, reported besid
 and never used to select anything.
 
 A recipe may additionally pin `collaborationMode: "plan"` (or the explicit provider default). This
-is turn policy, not caller-authored prompt text: before every managed turn it starts, Stitchmux asks the installed
+is turn policy, not caller-authored prompt text: before every managed turn it starts, StitchMux asks the installed
 App Server for its collaboration-mode catalog, selects the named preset and uses the provider's
 effort and built-in instructions while preserving the loaded thread's model, even if the preset
 names another model. The check happens before a delivery pickup is persisted.
@@ -105,7 +105,7 @@ A server-owned launch recipe or an App Grant can bind an OS process sandbox poli
 sockets (`sandboxUnixSockets`) and optional outer cgroup resource limits
 (`resourceLimits: { memoryMaxMb?, memorySwapMaxMb?, cpuQuotaPercent?, cpuWeight?, runtimeMaxSeconds? }`).
 Callers cannot specify or widen these fields on `session.create`. When multiple host policies apply
-(launch recipe, App Grant, or a sandboxed managed parent delegating a child), Stitchmux intersects
+(launch recipe, App Grant, or a sandboxed managed parent delegating a child), StitchMux intersects
 them toward the stricter boundary (`workspace-readonly` > `workspace-strict`; smallest numeric
 resource cap wins) and persists the effective policy in the session registration and create receipt.
 Forks inherit the source session's sandbox, Unix socket allowlist and resource limits without
@@ -114,7 +114,7 @@ widening them. OS process sandboxing requires a supported native runtime (`antig
 applies.
 
 Enforcement splits across two boundaries so every native provider child is confined without
-trapping the Stitchmux supervisor itself:
+trapping the StitchMux supervisor itself:
 
 1. **Outer cgroup scope (outside `_run`).** On Linux hosts with systemd user scopes,
    `prepareSessionWorkCommand` and `TmuxSessionHost` attach `WorkScopeLimits` (`MemoryMax`,
@@ -127,7 +127,7 @@ trapping the Stitchmux supervisor itself:
    directories, system toolchains and a private per-session `/tmp`); `workspace-readonly` mounts
    the workspace read-only so workspace writes are blocked at the kernel boundary. Both profiles
    keep outbound network access enabled for provider APIs while denying sibling workspaces and
-   Stitchmux's entire `stateDir` (including outbound Unix-socket connects to Stitchmux control
+   StitchMux's entire `stateDir` (including outbound Unix-socket connects to StitchMux control
    sockets). Only explicitly declared session env keys and allowlisted runtime env keys pass
    through; explicit `sandboxUnixSockets` entries outside `stateDir` are bound individually.
 

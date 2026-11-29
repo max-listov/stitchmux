@@ -2,13 +2,13 @@ import { z } from 'zod';
 import type { PlanLimits, PlanWindow } from '../runtime/planLimitsSchema.ts';
 
 /**
- * What `agy -p "/usage" --output-format json` prints, read into Stitchmux's unified plan windows.
+ * What `agy -p "/usage" --output-format json` prints, read into StitchMux's unified plan windows.
  *
  * The `/usage` slash command is handled locally by `agy` without running a model turn
  * (`num_turns: 0`, `command.name: "usage"`). Any answer that ran a turn or executed another command
  * is refused fail-closed so an unexpected prompt response can never be stored as quota data.
  *
- * Sign convention: `agy` reports `remaining_fraction` (fraction LEFT, 0..1), whereas Stitchmux's
+ * Sign convention: `agy` reports `remaining_fraction` (fraction LEFT, 0..1), whereas StitchMux's
  * `PlanWindow.percent` is percentage USED (0..100). An unstarted window reports epoch zero
  * (`1970-01-01T00:00:00Z`), which is normalized to `resetsAt: null` so staleness checks do not
  * mistake it for a decades-expired reset. Disabled buckets (such as an inactive 5h sub-window when

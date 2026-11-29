@@ -246,7 +246,7 @@ export async function openOwnedThread(
   return { session, response };
 }
 
-/** Start a managed turn through a live Stitchkit `CodexSession`, enforcing `beforeStart` first. */
+/** Start a managed turn through a live StitchKit `CodexSession`, enforcing `beforeStart` first. */
 export async function startOwnedCodexTurn(
   session: Pick<CodexSession, 'startTurn'>,
   messageId: string,

@@ -1,4 +1,5 @@
 import { verifyManagedLaunchRecipe } from '../config/launchRecipes.ts';
+import { cleanupSessionBackgroundProcesses } from '../runtime/backgroundProcesses.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { SELF_ARGV } from '../util/env.ts';
 import { log } from '../util/log.ts';
@@ -6,7 +7,7 @@ import { runDetached } from '../util/spawn.ts';
 import { clearConversationSeen } from './conversationSeen.ts';
 import { stopSessionHost } from './host.ts';
 import { clearLifecycleBlock } from './lifecycleBlocks.ts';
-import { removeSession } from './registry.ts';
+import { findSession, loadSessions, removeSession } from './registry.ts';
 
 /**
  * Stopping, restarting and removing a registered session — what the commands and the control
@@ -18,12 +19,43 @@ export interface StopOutcome {
   stopped: boolean;
   /** A straggler's process group. The session IS down; this is a fact an operator can act on. */
   lingering: number | null;
+  /** Any session background process PIDs that remained alive after cleanup. */
+  remainingBackgroundPids?: number[];
 }
 
 export async function stopSession(m: MachineConfig, name: string): Promise<StopOutcome> {
+  const session = findSession(loadSessions(m), name);
+  const bgBefore =
+    session !== undefined
+      ? await cleanupSessionBackgroundProcesses(m, session).catch(() => ({
+          killedPids: [],
+          remainingPids: [],
+        }))
+      : { killedPids: [], remainingPids: [] };
   const { killed, lingering } = await stopSessionHost(m, name);
+  const bgAfter =
+    session !== undefined
+      ? await cleanupSessionBackgroundProcesses(m, session).catch(() => ({
+          killedPids: [],
+          remainingPids: [],
+        }))
+      : { killedPids: [], remainingPids: [] };
+  const remainingBackgroundPids = [
+    ...new Set([...bgBefore.remainingPids, ...bgAfter.remainingPids]),
+  ].filter((pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  });
   if (killed) log.info({ msg: 'session stopped', name });
-  return { stopped: killed, lingering };
+  return {
+    stopped: killed,
+    lingering,
+    ...(remainingBackgroundPids.length === 0 ? {} : { remainingBackgroundPids }),
+  };
 }
 
 /**

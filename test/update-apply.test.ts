@@ -146,25 +146,25 @@ test('a rollback refuses a backup that is not the one it recorded', async () => 
   expect(readFileSync(APP_BUNDLE, 'utf8')).toBe(bundleFor('1.1.0'));
 });
 
-test('compiled release trust accepts stitchmux-2026-11 and rejects the retired legacy key id', () => {
+test('compiled release trust accepts stitchmux-2026-11 and rejects unknown key ids', () => {
   const keys = releaseTrust(m).keys;
   const active = keys['stitchmux-2026-11'];
   expect(active).toBe(RELEASE_KEYS['stitchmux-2026-11']);
   expect(Buffer.from(active ?? '', 'base64').length).toBe(32);
   expect(Object.keys(keys)).toEqual(['stitchmux-2026-11']);
 
-  const retiredManifest = CliBuildManifestSchema.parse(
+  const untrustedManifest = CliBuildManifestSchema.parse(
     releaseDocument({
       version: '1.1.0',
-      notes: 'retired key check',
-      url: `${server.url}retired.js`,
+      notes: 'unknown key check',
+      url: `${server.url}untrusted.js`,
       bundle: Buffer.from(bundleFor('1.1.0')),
       commit: '1'.repeat(40),
       builtAt: '2026-11-28T00:00:00.000Z',
-      signing: { keyId: ['cc', 'mux-2026-09'].join(''), privateKey: theirs.privateKey },
+      signing: { keyId: 'stitchmux-2026-09', privateKey: theirs.privateKey },
     }),
   );
-  expect(verifyCliManifest(retiredManifest, retiredManifest.signature, releaseTrust(m))).toBe(
+  expect(verifyCliManifest(untrustedManifest, untrustedManifest.signature, releaseTrust(m))).toBe(
     'unknown-key',
   );
 });

@@ -18,7 +18,7 @@ import { SELF_ARGV_NO_ENV_FILE } from '../util/env.ts';
  *
  * Interactive `claude` and `codex` tmux panes spend >99.9% of their life waiting on the foreground
  * provider process. This wrapper stays resident as a bare POSIX `/bin/sh` loop and invokes
- * short-lived one-shot Stitchmux subcommands only around launch and exit (`_tui-prepare`,
+ * short-lived one-shot StitchMux subcommands only around launch and exit (`_tui-prepare`,
  * `_tui-settle`, `_tui-after-exit`, and `_tui-bootstrap-prepare` / `_tui-bootstrap-correlate`).
  *
  * Security & process-tree invariants:
@@ -121,7 +121,7 @@ export function sweepStaleTuiPlans(plansDir: string, nowMs = Date.now()): number
 }
 
 export const TUI_SUPERVISOR_SCRIPT = `#!/bin/sh
-# Stitchmux minimal POSIX TUI supervisor (auto-maintained; do not edit).
+# StitchMux minimal POSIX TUI supervisor (auto-maintained; do not edit).
 # Usage:
 #   tui-supervisor.sh <name> <stitchmux-argv...>
 #   tui-supervisor.sh --bootstrap <generation> <name> <stitchmux-argv...>

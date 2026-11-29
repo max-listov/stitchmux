@@ -39,7 +39,7 @@ export function anonymousRemoteWarning(
   transport: RemoteTransport | null,
 ): string | null {
   if (from.kind !== 'cli' || transport === null) return null;
-  const transportLabel = transport === 'ssh' ? 'ssh' : 'the Stitchwire agent';
+  const transportLabel = transport === 'ssh' ? 'ssh' : 'the StitchWire agent';
   return (
     `msg: warning — this command is running under ${transportLabel} without a managed sender; sent as ${principalLabel(from)}, ` +
     'so the recipient cannot reply to the originating agent. Run stitchmux msg <machine>:<session> from the managed ' +

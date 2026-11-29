@@ -47,7 +47,7 @@ test('a remote peer whose local agent is down gets an honest fallback that NAMES
   );
   expect(route.replyable).toBe(false);
   if (!route.replyable) {
-    expect(route.reason).toContain('Stitchwire agent is not running here');
+    expect(route.reason).toContain('StitchWire agent is not running here');
     expect(route.reason).toContain(dead); // the exact thing to look at, not a verdict to believe
   }
 });

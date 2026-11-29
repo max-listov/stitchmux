@@ -102,6 +102,8 @@ import {
 } from './reading.ts';
 import { refusals } from './refusals.ts';
 import {
+  ControlBackgroundStopReceiptSchema,
+  ControlBackgroundStopSchema,
   ControlCommandCatalogSchema,
   ControlCommandsReadSchema,
   ControlMcpControlReceiptSchema,
@@ -125,6 +127,8 @@ import {
   ControlArchiveReceiptSchema,
   ControlCreateReceiptSchema,
   ControlCreateSchema,
+  ControlRenameReceiptSchema,
+  ControlRenameSchema,
 } from './session.ts';
 import {
   TerminalPromptReadSchema,
@@ -733,6 +737,17 @@ export const controlContract = defineContract(
       output: ControlStopReceiptSchema,
       tool: { name: 'remove_session' },
     },
+    'session.rename': {
+      method: 'POST',
+      path: '/rename',
+      effect: 'write',
+      desc: 'Atomically rename a registered session and its Remote Control identity without losing history or settings',
+      expose: ['HTTP', 'CLI', 'MCP'],
+      timeout: 15_000,
+      input: ControlRenameSchema,
+      output: ControlRenameReceiptSchema,
+      tool: { name: 'rename_session' },
+    },
     'session.keys': {
       method: 'POST',
       path: '/keys',
@@ -853,6 +868,18 @@ export const controlContract = defineContract(
       input: ControlMcpControlSchema,
       output: ControlMcpControlReceiptSchema,
       tool: { name: 'mcp_control' },
+    },
+    'background.stop': {
+      method: 'POST',
+      path: '/background/stop',
+      effect: 'write',
+      desc: 'Stop one background task owned by a managed session and return a termination receipt',
+      expose: ['HTTP', 'CLI', 'MCP'],
+      idempotent: true,
+      timeout: 15_000,
+      input: ControlBackgroundStopSchema,
+      output: ControlBackgroundStopReceiptSchema,
+      tool: { name: 'background_stop' },
     },
     'session.rewind': {
       method: 'POST',

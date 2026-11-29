@@ -5,7 +5,7 @@ import { contextMutationPending } from '../../context/store.ts';
 import { policyUnavailable } from '../../policy/errors.ts';
 import { selectOpenCodePolicyAgent } from '../../policy/opencode.ts';
 import { applicationPolicyEvidence, verifyApplicationPolicy } from '../../policy/resolve.ts';
-import { withNativeAdmission } from '../../runtime/admission.ts';
+import { tryNativeAdmission } from '../../runtime/admission.ts';
 import { recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
 import { readRuntimeInput, writeRuntimeInput } from '../../runtime/input.ts';
 import { readSelection } from '../../runtime/selection.ts';
@@ -21,7 +21,16 @@ export async function applyOpenCodeInput(
   projection: OpenCodeProjection,
   signal: AbortSignal,
 ): Promise<void> {
-  return withNativeAdmission(m, session, () => applyLocked(m, session, client, projection, signal));
+  const input = readRuntimeInput(m, session);
+  const sessionID = session.nativeSession?.id;
+  if (input === null || sessionID === undefined) return;
+  if (
+    input.phase === 'accepted' &&
+    (session.applicationPolicy === undefined ||
+      projection.snapshot().applicationPolicy?.state === 'applied')
+  )
+    return;
+  await tryNativeAdmission(m, session, () => applyLocked(m, session, client, projection, signal));
 }
 
 async function applyLocked(

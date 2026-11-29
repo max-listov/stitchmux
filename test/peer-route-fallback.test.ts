@@ -75,7 +75,7 @@ async function fleetThrough(socket: string) {
 test('a peer whose remote route is down is asked over ssh, and the row says why', async () => {
   const { peer, sshCalled, err } = await fleetThrough('/nonexistent/stitchwire-agent.sock');
   expect(sshCalled).toBe(true);
-  expect(peer?.fallback).toContain('Stitchwire');
+  expect(peer?.fallback).toContain('StitchWire');
   // The row names the path it actually took, not the one configured.
   expect(peer?.alias).toBe('user@host-b.invalid');
   expect(err).toContain('remote route fell back to ssh');

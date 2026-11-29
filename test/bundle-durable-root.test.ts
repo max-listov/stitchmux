@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as bootUnit from '../src/boot/install.ts';
-import { ensureInstalledApp, ownsInstallation } from '../src/boot/installedApp.ts';
+import { ensureInstalledApp } from '../src/boot/installedApp.ts';
 import * as nativeBackend from '../src/boot/nativeBackendInstall.ts';
+import { ownsInstallation } from '../src/boot/ownership.ts';
 import { DEFAULT_DATA_DIR } from '../src/config/paths.ts';
 import { makeMachine, shortTempDir } from './helpers.ts';
 

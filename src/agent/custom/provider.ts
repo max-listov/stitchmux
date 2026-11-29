@@ -12,7 +12,7 @@ import type { PreparedCustomHost } from './host.ts';
  * is only who answers and under whose identity, which is exactly the distinction the registry is
  * asked to preserve.
  *
- * The local adapter bridges the published OpenAI-compatible provider through Stitchkit's
+ * The local adapter bridges the published OpenAI-compatible provider through StitchKit's
  * `fromAiSdkModel` rather than a request path written here: a local model server speaks that
  * protocol, and writing our own client for it would add a transport to maintain and a second place
  * for streaming and tool-call decoding to disagree.

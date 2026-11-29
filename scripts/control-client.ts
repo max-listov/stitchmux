@@ -13,7 +13,7 @@ const operationByPath = new Map(
  * A `ClientFetch` that delivers each call of the public contract client to a daemon's declared
  * `stitchmux.control` service as `caller`, the one way a caller from another machine reaches it: an
  * envelope naming the operation and the node-authenticated caller, posted to `/invoke` on the
- * daemon's socket — what the Stitchwire node does. The daemon must own the service
+ * daemon's socket — what the StitchWire node does. The daemon must own the service
  * (`remoteTransport.kind: 'stitchwire'` with a `serviceDirectory`) and grant `caller` the operation.
  */
 export function declaredServiceFetch(

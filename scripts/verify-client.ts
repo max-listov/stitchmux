@@ -63,7 +63,7 @@ try {
       },
     })}\n`,
   );
-  // Runtime checks beyond Stitchkit's buildClientPackage proof: refusal() on session.sleep,
+  // Runtime checks beyond StitchKit's buildClientPackage proof: refusal() on session.sleep,
   // injected client behavior without retries, monitoring schema forward compatibility, and
   // exported JSON files.
   await Bun.write(
@@ -252,7 +252,7 @@ if (typeof createUnaryControlClient !== 'function' || !controlHostContract.endpo
   throw new Error('unary client or host contract missing');
 `,
   );
-  // Stitchwire descriptor projection from the packed package.
+  // StitchWire descriptor projection from the packed package.
   await Bun.write(
     join(consumer, 'wire.mjs'),
     `import assert from 'node:assert/strict';
@@ -310,7 +310,7 @@ assert.throws(
 
   // The installed root loads in a browser: built for it with its peers and run with a browser's
   // globals only — no process, require or SharedArrayBuffer (a page without cross-origin isolation).
-  // Stitchkit's buildClientPackage proves Node and Bun runtimes, not a browser VM.
+  // StitchKit's buildClientPackage proves Node and Bun runtimes, not a browser VM.
   const installedManifest = JSON.parse(
     readFileSync(join(consumer, 'node_modules/@stitchmux/client/package.json'), 'utf8'),
   ) as { exports?: Record<string, { import?: string }> };

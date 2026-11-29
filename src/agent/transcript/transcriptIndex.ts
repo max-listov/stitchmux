@@ -120,6 +120,8 @@ const SOURCE_KEY = 'source';
 const QUIET_MS = 24 * 60 * 60 * 1000;
 /** Indexes examined between yields, so a prune of thousands never holds the daemon's loop. */
 const PRUNE_BATCH = 100;
+/** Wall-clock budget for a synchronous prune slice before yielding back to the event loop. */
+export const PRUNE_YIELD_BUDGET_MS = 15;
 
 /**
  * What an index says about itself: the transcript path it records (null when it records none —
@@ -165,6 +167,11 @@ function recorded(index: string): { source: string | null; retired: boolean } {
 export async function pruneTranscriptIndexes(
   now = Date.now(),
   dir = INDEX_DIR(),
+  options: {
+    yieldBudgetMs?: number;
+    nowMs?: () => number;
+    yieldControl?: () => Promise<void>;
+  } = {},
 ): Promise<{ removed: number; bytes: number }> {
   let names: string[];
   try {
@@ -172,9 +179,19 @@ export async function pruneTranscriptIndexes(
   } catch {
     return { removed: 0, bytes: 0 };
   }
+  const yieldBudgetMs = options.yieldBudgetMs ?? PRUNE_YIELD_BUDGET_MS;
+  const nowMs = options.nowMs ?? (() => performance.now());
+  const yieldControl = options.yieldControl ?? (() => Bun.sleep(0));
+  let sliceStartedAt = nowMs();
   let removed = 0;
   let bytes = 0;
   let examined = 0;
+  const maybeYield = async (): Promise<void> => {
+    if (examined % PRUNE_BATCH === 0 || nowMs() - sliceStartedAt >= yieldBudgetMs) {
+      await yieldControl();
+      sliceStartedAt = nowMs();
+    }
+  };
   const drop = (name: string): void => {
     try {
       const path = join(dir, name);
@@ -188,6 +205,8 @@ export async function pruneTranscriptIndexes(
     if (name.endsWith('.json')) {
       drop(name);
       removed++;
+      examined++;
+      await maybeYield();
       continue;
     }
     if (!name.endsWith('.sqlite')) continue;
@@ -207,16 +226,22 @@ export async function pruneTranscriptIndexes(
       continue;
     }
     examined++;
-    if (examined % PRUNE_BATCH === 0) await Bun.sleep(0);
     const age = now - idleSince;
     const idle = age >= INDEX_IDLE_MS;
     if (!idle) {
-      if (age < QUIET_MS) continue;
+      if (age < QUIET_MS) {
+        await maybeYield();
+        continue;
+      }
       const { source, retired } = recorded(join(dir, name));
-      if (!retired && (source === null || existsSync(source))) continue;
+      if (!retired && (source === null || existsSync(source))) {
+        await maybeYield();
+        continue;
+      }
     }
     for (const part of [name, `${name}-wal`, `${name}-shm`]) drop(part);
     removed++;
+    await maybeYield();
   }
   return { removed, bytes };
 }

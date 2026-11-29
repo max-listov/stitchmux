@@ -30,7 +30,7 @@ const SelectionStoreSchema = z
 const selectionPath = (m: MachineConfig, s: Session) =>
   join(managedRuntimeRoot(m, s), 'selection.json');
 
-/** Create-time model/flags remain immutable; this register only describes future Stitchmux turns. */
+/** Create-time model/flags remain immutable; this register only describes future StitchMux turns. */
 function readStore(m: MachineConfig, s: Session) {
   const path = selectionPath(m, s);
   const row = readPrivateJson(path, SelectionStoreSchema, 256 * 1024);

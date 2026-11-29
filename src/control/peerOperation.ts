@@ -35,6 +35,7 @@ export const FORWARDED_OPERATIONS = [
   'session.stop',
   'session.restart',
   'session.remove',
+  'session.rename',
   'session.keys',
   'message.read',
 ] as const satisfies readonly (keyof typeof controlContract.endpoints)[];

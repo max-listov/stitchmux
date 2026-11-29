@@ -1,7 +1,7 @@
 import type { AgentModelDriverFactory } from 'stitchkit/agent-runtime';
 import { ContentProducer } from '../../content/producer.ts';
 import { applyContextCommands, NativeContextPump } from '../../context/pump.ts';
-import { withNativeAdmission } from '../../runtime/admission.ts';
+import { tryNativeAdmission } from '../../runtime/admission.ts';
 import { readRuntimeInput, writeRuntimeInput } from '../../runtime/input.ts';
 import { type OwnedRuntimeJournal, openOwnedRuntimeJournal } from '../../runtime/journalOwner.ts';
 import { readSelection } from '../../runtime/selection.ts';
@@ -212,7 +212,7 @@ export class CustomOwner {
 
   async tick(): Promise<void> {
     if (this.failure !== null) throw this.failure;
-    await withNativeAdmission(this.m, this.session, async () => {
+    await tryNativeAdmission(this.m, this.session, async () => {
       await this.input();
       const control = {
         m: this.m,

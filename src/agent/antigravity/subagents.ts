@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isAntigravityProfileBinding } from '../../config/antigravityProfileSchema.ts';
 import { type RuntimeSubagent, RuntimeSubagentSchema } from '../../runtime/projectionSchema.ts';
@@ -14,6 +14,7 @@ import {
   isDescendantInDb,
   MAX_SUBAGENTS,
   querySubagentsFromDb,
+  subagentDbStamp,
 } from './subagentDb.ts';
 
 export {
@@ -52,16 +53,35 @@ export class SubagentMetaTracker {
 
   seed(entries: ReadonlyMap<string, SubagentInvocationMeta>): void {
     for (const [id, meta] of entries) {
-      if (!this.known.has(id)) this.known.set(id, meta);
+      const existing = this.known.get(id);
+      if (existing === undefined) {
+        this.known.set(id, meta);
+        continue;
+      }
+      const merged: SubagentInvocationMeta = {
+        role: existing.role ?? meta.role,
+        typeName: existing.typeName ?? meta.typeName,
+        model: existing.model ?? meta.model,
+        startedAt: existing.startedAt ?? meta.startedAt,
+      };
+      if (
+        merged.role !== existing.role ||
+        merged.typeName !== existing.typeName ||
+        merged.model !== existing.model ||
+        merged.startedAt !== existing.startedAt
+      ) {
+        this.known.set(id, merged);
+      }
     }
   }
 
   recordCall(callId: string, rawInput: unknown): void {
-    if (!isRecord(rawInput)) return;
+    const decoded = decodeAntigravityArgs(rawInput);
+    if (!isRecord(decoded)) return;
     this.pending.set(callId, {
-      role: (str(rawInput.Role) ?? str(rawInput.role))?.slice(0, 256) ?? null,
-      typeName: (str(rawInput.TypeName) ?? str(rawInput.typeName))?.slice(0, 128) ?? null,
-      model: (str(rawInput.Model) ?? str(rawInput.model))?.slice(0, 128) ?? null,
+      role: (str(decoded.Role) ?? str(decoded.role))?.slice(0, 256) ?? null,
+      typeName: (str(decoded.TypeName) ?? str(decoded.typeName))?.slice(0, 128) ?? null,
+      model: (str(decoded.Model) ?? str(decoded.model))?.slice(0, 128) ?? null,
       startedAt: new Date().toISOString(),
     });
     while (this.pending.size > 128) {
@@ -89,6 +109,17 @@ export function antigravitySessionDataDir(
   return isAntigravityProfileBinding(s.profile)
     ? antigravityProfileDataDir(m, s.profile)
     : antigravityDataDir(m);
+}
+
+/** Fast filesystem stamp for a session's `transcript.jsonl` to skip unchanged idle re-scans. */
+export function subagentTranscriptStamp(transcriptPath: string | null): string {
+  if (transcriptPath === null) return 'absent';
+  try {
+    const s = statSync(transcriptPath);
+    return `${s.mtimeMs}:${s.size}`;
+  } catch {
+    return 'absent';
+  }
 }
 
 /** Path to a conversation's JSONL transcript under a profile data directory. */
@@ -178,19 +209,20 @@ export function extractSubagentInvocationsFromTranscript(
     }
     if (type === 'GENERIC') {
       const resultCallId = str(entry.tool_call_id) ?? str(entry.call_id) ?? null;
-      const matchIndex =
+      const childId = extractSubagentConversationId(entry.content);
+      let matchIndex =
         resultCallId !== null ? pending.findIndex((item) => item.callId === resultCallId) : -1;
+      if (matchIndex < 0 && childId !== null && pending[0]?.name !== 'invoke_subagent') {
+        matchIndex = pending.findIndex((item) => item.name === 'invoke_subagent');
+      }
       const next = matchIndex >= 0 ? pending.splice(matchIndex, 1)[0] : pending.shift();
-      if (next?.name === 'invoke_subagent') {
-        const childId = extractSubagentConversationId(entry.content);
-        if (childId !== null) {
-          map.set(childId, {
-            role: next.role,
-            typeName: next.typeName,
-            model: next.model,
-            startedAt: next.startedAt,
-          });
-        }
+      if (next?.name === 'invoke_subagent' && childId !== null) {
+        map.set(childId, {
+          role: next.role,
+          typeName: next.typeName,
+          model: next.model,
+          startedAt: next.startedAt,
+        });
       }
       continue;
     }
@@ -250,6 +282,53 @@ export function discoverAntigravitySubagents(
   }
 
   return [...byId.values()].slice(0, MAX_SUBAGENTS);
+}
+
+/**
+ * Reconcile live `subagents[]` from `conversation_summaries.db` and, only when a discovered
+ * child still lacks confirmed `role`/`typeName` and `transcript.jsonl` has changed, re-scan the
+ * parent transcript (live ACP `tool_call_update` for `invoke_subagent` may omit `rawOutput`).
+ */
+export function syncAntigravitySubagents(input: {
+  dataDir: string;
+  parentId: string;
+  transcriptPath: string | null;
+  force: boolean;
+  stamps: { db: string; transcript: string };
+  current: readonly RuntimeSubagent[];
+  known: ReadonlyMap<string, SubagentInvocationMeta>;
+  seed: (entries: ReadonlyMap<string, SubagentInvocationMeta>) => void;
+}): RuntimeSubagent[] | null {
+  const dbStamp = subagentDbStamp(input.dataDir);
+  const transcriptStamp = subagentTranscriptStamp(input.transcriptPath);
+  const hasMissingMeta = input.current.some((sub) => sub.role === null && sub.typeName === null);
+  const transcriptChanged = transcriptStamp !== input.stamps.transcript;
+  if (!input.force && dbStamp === input.stamps.db && (!hasMissingMeta || !transcriptChanged)) {
+    return null;
+  }
+  input.stamps.db = dbStamp;
+  let subagents = discoverAntigravitySubagents(input.dataDir, input.parentId, input.known);
+  if (
+    input.transcriptPath !== null &&
+    transcriptChanged &&
+    subagents.some((sub) => sub.role === null && sub.typeName === null)
+  ) {
+    input.stamps.transcript = transcriptStamp;
+    const recovered = extractSubagentInvocationsFromTranscript(input.transcriptPath);
+    if (recovered.size > 0) {
+      input.seed(recovered);
+      subagents = subagents.map((sub) => {
+        const meta = input.known.get(sub.conversationId);
+        if (!meta) return sub;
+        return {
+          ...sub,
+          role: sub.role ?? meta.role,
+          typeName: sub.typeName ?? meta.typeName,
+        };
+      });
+    }
+  }
+  return subagents.length > 0 || input.current.length > 0 ? subagents : null;
 }
 
 export type AntigravitySubagentResolution =
@@ -378,8 +457,18 @@ export function checkAntigravitySleepChildren(
   if (check.status === 'unreadable') {
     return { blocked: true, count: null, state: 'db-unreadable' };
   }
-  const activeCount = Math.max(check.activeChildren, liveWorking, check.notFullyIdle ? 1 : 0);
-  const blocked = check.status === 'active' || liveWorking > 0;
+  // `liveSubagents` comes from the cached status snapshot, which can lag live WAL SQLite writes by
+  // up to one owner tick. Only count a `working` snapshot entry when SQLite does not already hold
+  // an authoritative row for that descendant (before first DB flush or when the DB is absent).
+  const unconfirmedLiveWorking = (liveSubagents ?? []).filter(
+    (sub) =>
+      sub.state === 'working' && !check.observedDescendantIds.has(sub.conversationId.toLowerCase()),
+  ).length;
+  const activeCount = Math.max(
+    check.activeChildren + unconfirmedLiveWorking,
+    check.notFullyIdle ? 1 : 0,
+  );
+  const blocked = check.status === 'active' || unconfirmedLiveWorking > 0;
   return {
     blocked,
     count: activeCount,

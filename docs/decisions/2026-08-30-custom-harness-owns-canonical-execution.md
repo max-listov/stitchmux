@@ -10,7 +10,7 @@ updated: 2026-08-30
 ## Decision
 
 The existing supervisor, registry, immutable host recipe and chat admission remain the control
-authority. A single per-registration Stitchkit Harness and SQLite store own Custom execution.
+authority. A single per-registration StitchKit Harness and SQLite store own Custom execution.
 Provider choice, tools, resources and executable authority are execution-host declarations;
 the public client never sends credentials, paths or module loading instructions.
 
@@ -31,7 +31,7 @@ The normal checkout remains the only release source. No runtime imports a depend
 
 Real managed creation, first signed approval/reopen, images and three-runtime messaging pass
 against the current working tree. Sequential signed approvals are blocked by the published
-Stitchkit 0.70.1 history validator. The failing regression stays enabled; removing signatures,
+StitchKit 0.70.1 history validator. The failing regression stays enabled; removing signatures,
 patching provider history in this adapter or shipping partial approval support is not accepted.
 Publication and rollout require the corrected dependency and complete integrated acceptance.
 

@@ -2,7 +2,7 @@ import { type InteractionReply, JsonRpcRecordSchema } from 'stitchkit/agent-exec
 import type { NativeSnapshot } from '../../../runtime/projectionSchema.ts';
 
 /**
- * Turning a tool permission request from `stitchkit/agent-executor/claude-sdk` into Stitchmux's
+ * Turning a tool permission request from `stitchkit/agent-executor/claude-sdk` into StitchMux's
  * answerable pending-request snapshot and mapping operator decisions back to `InteractionReply`.
  */
 
@@ -31,7 +31,7 @@ export function summarise(toolName: string, input: unknown): string {
   return detail === null ? toolName : `${toolName}: ${detail.slice(0, 400)}`;
 }
 
-/** Translate an operator decision into a Stitchkit `InteractionReply['reply']`. */
+/** Translate an operator decision into a StitchKit `InteractionReply['reply']`. */
 export function toInteractionReply(
   decision: Decision,
   input: { toolName: string; updatedInput?: Record<string, unknown> },

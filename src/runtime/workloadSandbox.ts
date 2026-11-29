@@ -4,7 +4,7 @@ import { type FiniteWorkloads, WorkloadProtocolSchema } from './workloadContract
 
 export function finiteWorkloadSandbox(config: FiniteWorkloads): AgentProcessSandbox {
   return {
-    // Any failure to describe the launcher is "unavailable", never an exception: Stitchkit calls
+    // Any failure to describe the launcher is "unavailable", never an exception: StitchKit calls
     // probe() before it is inside a promise, so a throw here escapes as a raw error with a path in it.
     probe: async () => {
       if (process.platform !== 'linux')

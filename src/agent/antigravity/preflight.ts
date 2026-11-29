@@ -76,9 +76,9 @@ export function resetAntigravityVersionMemoryCache(): void {
 }
 
 /**
- * Canonical `agy acp` argv for one isolated Stitchmux session or metadata probe.
+ * Canonical `agy acp` argv for one isolated StitchMux session or metadata probe.
  *
- * Stitchmux already supervises one dedicated owner process per session inside its own tmux pane,
+ * StitchMux already supervises one dedicated owner process per session inside its own tmux pane,
  * so `--process-per-session` would spawn a redundant front-router + worker pair per session (which
  * also exhibited 15–42s `session/new` stalls on live hosts).
  */
@@ -317,7 +317,7 @@ export async function preflightAntigravity(
   return executable;
 }
 
-/** Map Stitchmux's unified permission modes onto Antigravity ACP `mode` config values. */
+/** Map StitchMux's unified permission modes onto Antigravity ACP `mode` config values. */
 export function toAcpMode(mode: PermissionMode): string {
   switch (mode) {
     case 'default':
@@ -331,7 +331,7 @@ export function toAcpMode(mode: PermissionMode): string {
   }
 }
 
-/** Map an Antigravity ACP `mode` config value back to Stitchmux's unified permission mode. */
+/** Map an Antigravity ACP `mode` config value back to StitchMux's unified permission mode. */
 export function fromAcpMode(value: string | undefined): PermissionMode {
   switch (value) {
     case 'plan':

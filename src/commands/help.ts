@@ -34,10 +34,13 @@ export const COMMANDS: HelpEntry[] = [
   },
   {
     verb: 'status',
-    flags: [{ name: 'json', kind: 'boolean' }],
-    args: '[--json]',
-    desc: 'bounded daemon monitoring snapshot; managed-only, no per-reader pane/transcript scans; exit 2 stale, 3 unavailable',
-    example: 'stitchmux status --json',
+    flags: [
+      { name: 'json', kind: 'boolean' },
+      { name: 'brief', kind: 'boolean' },
+    ],
+    args: '[--brief] [--json]',
+    desc: 'bounded daemon monitoring snapshot (--brief returns lightweight local host/daemon probe without session dump); exit 2 stale, 3 unavailable',
+    example: 'stitchmux status --brief --json',
   },
   {
     verb: 'runtime',
@@ -163,6 +166,16 @@ export const COMMANDS: HelpEntry[] = [
     args: '<name|machine:name> <path> | <name> (read) | (no args to list)',
     desc: "move a session's registered directory without losing its conversation — the checkout moved, the session should not be recreated to follow it. Applies on the next start, because a running agent's cwd belongs to its process; `list` marks it 'dir' until then",
     example: 'stitchmux dir cc-api /Users/u/work/api/src',
+  },
+  {
+    verb: 'rename',
+    flags: [
+      { name: 'json', kind: 'boolean' },
+      { name: 'force', kind: 'boolean' },
+    ],
+    args: '<old-name|machine:old-name> <new-name> [--json] [--force]',
+    desc: 'atomically rename a registered session and its Remote Control identity while preserving dir, profile/envFile, pinned, chat cursors and history (unlike rm, which unregisters while keeping provider .jsonl history on disk)',
+    example: 'stitchmux rename old-worker new-worker',
   },
   {
     verb: 'role',

@@ -44,7 +44,7 @@ export interface ControlHostServiceOptions {
   doctorMode?: HostMode;
 }
 
-/** Local-only host administration service (`controlHostContract`), never exported on Stitchwire. */
+/** Local-only host administration service (`controlHostContract`), never exported on StitchWire. */
 export function createControlHostService(
   m: MachineConfig,
   grantStreams: GrantStreamRegistry,

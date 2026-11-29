@@ -720,3 +720,216 @@ test('controlNativeStreamFrame sheds oversized plan and subagents cleanly instea
   const parsed = JSON.parse(frame.data) as { subagents?: unknown[]; plan?: { steps: unknown[] } };
   expect((parsed.subagents ?? []).length).toBeLessThan(32);
 });
+
+test('AntigravityOwner marks assistant items complete on turn-end and resolves live subagent role/typeName when ACP omits rawOutput', async () => {
+  const f = antigravityFixture();
+  const dbPath = antigravitySummariesDbPath(f.dataDir);
+  const db = new Database(dbPath);
+  db.exec('PRAGMA journal_mode = WAL;');
+  createSummariesTable(db);
+  db.close();
+
+  const original = readFileSync(f.binPath, 'utf8');
+  const patched = original.replace(
+    `    if (text.includes('HOLD_FOR_CANCEL')) {`,
+    `    if (text.includes('RUN_SUBAGENT_LIVE')) {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: state.sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Step 1 preface.' } },
+        },
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: state.sessionId,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'sub-call-1',
+            name: 'invoke_subagent',
+            title: 'Run invoke_subagent',
+            rawInput: { Role: 'README Inspector', TypeName: 'research', Prompt: 'Inspect README' },
+          },
+        },
+      });
+      // Mirrors live Antigravity ACP 1.5.19: completed tool_call_update omits rawOutput/content,
+      // while SQLite conversation_summaries and transcript.jsonl carry the spawned conversationId.
+      const { Database } = await import('bun:sqlite');
+      const liveDb = new Database(join(dataDir, 'conversation_summaries.db'));
+      liveDb.query(\`
+        INSERT INTO conversation_summaries (
+          conversation_id, parent_conversation_id, nesting_depth, agent_name,
+          status, not_fully_idle, killed, step_count, last_modified_time
+        ) VALUES (?1, ?2, 1, 'research', 'CASCADE_RUN_STATUS_IDLE', 0, 0, 6, '2026-11-29T06:45:00Z')
+      \`).run('${CHILD_A}', state.sessionId);
+      liveDb.close();
+      writeTranscript({
+        step_index: 4,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-11-29T06:44:49Z',
+        tool_calls: [
+          { name: 'update_steps', args: { steps: '[{"title":"Inspect","status":"in_progress"}]' } },
+          {
+            name: 'invoke_subagent',
+            args: {
+              Role: '"README Inspector"',
+              TypeName: '"research"',
+              Prompt: '"Inspect README"',
+            },
+          },
+        ],
+      });
+      writeTranscript({
+        step_index: 5,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-11-29T06:44:54Z',
+        content: 'OK',
+      });
+      writeTranscript({
+        step_index: 6,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-11-29T06:44:55Z',
+        content: 'Created the following subagent:\\n{"conversationId":"${CHILD_A}"}',
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: state.sessionId,
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'sub-call-1',
+            status: 'completed',
+          },
+        },
+      });
+    }
+    if (text.includes('HOLD_FOR_CANCEL')) {`,
+  );
+  writeFileSync(f.binPath, patched, 'utf8');
+  chmodSync(f.binPath, 0o755);
+
+  const errors: unknown[] = [];
+  const owner = new AntigravityOwner(f.m, f.session, async (err) => {
+    errors.push(err);
+  });
+  try {
+    await owner.open();
+    const admitted = owner.identity;
+    await appendSession(f.m, admitted);
+
+    const turnId = crypto.randomUUID();
+    await writeRuntimeInput(f.m, admitted, {
+      messageId: turnId,
+      nativeId: turnId,
+      text: 'RUN_SUBAGENT_LIVE',
+      phase: 'queued',
+    });
+    await owner.tick();
+    for (let i = 0; i < 80; i++) {
+      const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
+      if (snap?.turn?.id === turnId && snap.turn.status === 'completed' && snap.state === 'idle') {
+        break;
+      }
+      await Bun.sleep(25);
+    }
+
+    const native = readControlNative(f.m, managedPeer(f.m.rcPrefix, admitted), null);
+    const assistants = native.baseline.filter(
+      (item) => item.kind === 'assistant' && item.turnId === turnId,
+    );
+    expect(assistants.length).toBe(2);
+    for (const item of assistants) {
+      expect(item.complete).toBe(true);
+      expect(item.prefixKnown).toBe(true);
+      expect(item.omittedBytes).toBe(0);
+    }
+    expect(native.subagents).toEqual([
+      {
+        conversationId: CHILD_A,
+        parentSessionId: PARENT_ID,
+        role: 'README Inspector',
+        typeName: 'research',
+        agentName: 'research',
+        state: 'idle',
+        stepCount: 6,
+        nestingDepth: 1,
+        directInput: false,
+      },
+    ]);
+
+    // Late transcript flush case: child row appears in DB before transcript.jsonl catches up,
+    // and an uninvoked grandchild row stays honestly null without inventing role/typeName.
+    const lateDb = new Database(dbPath);
+    lateDb
+      .query(
+        `INSERT INTO conversation_summaries (
+          conversation_id, parent_conversation_id, nesting_depth, agent_name,
+          status, not_fully_idle, killed, step_count, last_modified_time
+        ) VALUES (?1, ?2, 1, 'self', 'CASCADE_RUN_STATUS_IDLE', 0, 0, 2, '2026-11-29T06:46:00Z')`,
+      )
+      .run(CHILD_B, PARENT_ID);
+    lateDb
+      .query(
+        `INSERT INTO conversation_summaries (
+          conversation_id, parent_conversation_id, nesting_depth, agent_name,
+          status, not_fully_idle, killed, step_count, last_modified_time
+        ) VALUES (?1, ?2, 2, 'research', 'CASCADE_RUN_STATUS_IDLE', 0, 0, 1, '2026-11-29T06:46:01Z')`,
+      )
+      .run(GRANDCHILD, CHILD_B);
+    lateDb.close();
+
+    await owner.tick();
+    const beforeFlush = readControlNative(f.m, managedPeer(f.m.rcPrefix, admitted), null);
+    expect(beforeFlush.subagents?.find((s) => s.conversationId === CHILD_B)?.role).toBeNull();
+
+    // Now transcript.jsonl flushes CHILD_B's invocation (with out-of-order GENERIC lacking tool_call_id).
+    const transcriptPath = antigravityChildTranscriptPath(f.dataDir, PARENT_ID);
+    const prevTranscript = readFileSync(transcriptPath, 'utf8');
+    writeFileSync(
+      transcriptPath,
+      `${prevTranscript}${JSON.stringify({
+        step_index: 9,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-11-29T06:45:55Z',
+        tool_calls: [
+          { name: 'read_file', args: { Path: '"a.txt"' } },
+          { name: 'invoke_subagent', args: { Role: '"Late Worker"', TypeName: '"self"' } },
+        ],
+      })}\n${JSON.stringify({
+        step_index: 10,
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-11-29T06:45:56Z',
+        content: `Created the following subagent:\n{"conversationId":"${CHILD_B}"}`,
+      })}\n`,
+    );
+
+    await owner.tick();
+    const afterFlush = readControlNative(f.m, managedPeer(f.m.rcPrefix, admitted), null);
+    expect(afterFlush.subagents?.find((s) => s.conversationId === CHILD_B)).toMatchObject({
+      role: 'Late Worker',
+      typeName: 'self',
+      agentName: 'self',
+    });
+    expect(afterFlush.subagents?.find((s) => s.conversationId === GRANDCHILD)).toMatchObject({
+      role: null,
+      typeName: null,
+      agentName: 'research',
+    });
+    expect(errors).toEqual([]);
+  } finally {
+    await owner.close().catch(() => undefined);
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});

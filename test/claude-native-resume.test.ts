@@ -6,7 +6,7 @@ import { createClaudeSdkDriver } from 'stitchkit/agent-executor/claude-sdk';
 import { histFile } from '../src/agent/claude/resume.ts';
 
 /**
- * Stitchkit's Claude SDK driver decides `sessionId` vs `resume` from whether the transcript file
+ * StitchKit's Claude SDK driver decides `sessionId` vs `resume` from whether the transcript file
  * actually exists on disk, so a session that never persisted a turn starts fresh while an existing
  * conversation resumes cleanly.
  */

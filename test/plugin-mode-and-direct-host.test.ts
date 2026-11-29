@@ -12,8 +12,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ownsInstallation } from '../src/boot/installedApp.ts';
 import { usesManagedTmuxAgent } from '../src/boot/macos/tmuxAgent.ts';
+import { ownsInstallation } from '../src/boot/ownership.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { assertPluginIsolation, parseDaemonArgs } from '../src/commands/daemon.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';

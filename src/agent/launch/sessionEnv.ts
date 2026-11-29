@@ -133,7 +133,7 @@ export const isReservedEnvKey = (key: string): boolean =>
  * The environment a session runs with is inherited, and an inherited environment holds names the
  * executor profile schema refuses (`npm_config_*`, `http_proxy`, …) and unset entries. Refusing the
  * profile over one of them would stop a session for a variable nobody declared for the engine, so
- * dropping them is the decision here; Stitchkit itself refuses a bad name instead of dropping it.
+ * dropping them is the decision here; StitchKit itself refuses a bad name instead of dropping it.
  */
 export function executorProfileEnv(
   env: Readonly<Record<string, string | undefined>>,

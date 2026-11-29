@@ -11,7 +11,7 @@ import { HOME } from './home.ts';
  * Checking `basename(process.execPath) !== 'bun'` broke when a host app ran the signed
  * `stitchmux.js` bundle through a renamed compiled Bun binary with `BUN_BE_BUN=1` (e.g.
  * `BUN_BE_BUN=1 /Applications/Host.app/.../desktop-runtime stitchmux.js`): that process is NOT
- * a compiled Stitchmux binary, and dropping the script argument broke every internal re-exec
+ * a compiled StitchMux binary, and dropping the script argument broke every internal re-exec
  * (`_run`, `_bootstrap`, `_restart-worker`, `bundleVersion`).
  */
 export function isCompiledBinaryUrl(moduleUrl: string = import.meta.url): boolean {
@@ -45,10 +45,10 @@ export function runningBundlePath(moduleUrl: string = import.meta.url): string |
 }
 
 /**
- * Environment for spawning Stitchmux itself (`_run`, `_bootstrap`, `_restart-worker`,
+ * Environment for spawning StitchMux itself (`_run`, `_bootstrap`, `_restart-worker`,
  * `bundleVersion`, `preflightBundle`). Propagates `BUN_BE_BUN=1` whenever this process is running
  * a script through a renamed Bun host runner (or already has `BUN_BE_BUN=1` set), so every child
- * re-exec executes the Stitchmux script instead of entering the host runner's default entrypoint.
+ * re-exec executes the StitchMux script instead of entering the host runner's default entrypoint.
  */
 export function selfExecEnv(
   base: Record<string, string | undefined> = process.env,

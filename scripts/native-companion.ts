@@ -16,7 +16,7 @@ export function requireUniversalNativePackaging(entryPath: string) {
 }
 
 /**
- * Application-owned destinations. Stitchkit compares each addon with the digest it published and
+ * Application-owned destinations. StitchKit compares each addon with the digest it published and
  * hands back the verified `bytes`, so a packer embeds those bytes and their published `sha256`.
  * Packaging is read once per build: pass its result here instead of requiring it again.
  */

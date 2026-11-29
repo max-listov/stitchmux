@@ -7,7 +7,9 @@ import { RuntimeAppliedProfileSchema } from '../../policy/runtimeProfile.ts';
 import { RuntimeCapabilitiesSchema } from '../../runtime/capabilities.ts';
 import {
   NativePendingRequestSchema,
+  RuntimeBackgroundTaskSchema,
   RuntimePlanSchema,
+  RuntimeScheduleWaitSchema,
   RuntimeSubagentSchema,
 } from '../../runtime/projectionSchema.ts';
 import {
@@ -74,6 +76,8 @@ export const ControlNativeSnapshotSchema = ContentReadSchema.extend({
   driverCapabilities: RuntimeCapabilitiesSchema.optional(),
   plan: RuntimePlanSchema.nullable().optional(),
   subagents: z.array(RuntimeSubagentSchema).max(32).optional(),
+  backgroundTasks: z.array(RuntimeBackgroundTaskSchema).max(32).optional(),
+  scheduledWaits: z.array(RuntimeScheduleWaitSchema).max(32).optional(),
 }).strict();
 export type ControlNativeSnapshot = z.infer<typeof ControlNativeSnapshotSchema>;
 export const ControlNativeResponseSchema = ControlTargetSchema.extend({

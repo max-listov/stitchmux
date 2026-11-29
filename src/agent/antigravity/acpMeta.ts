@@ -7,6 +7,11 @@ import {
   createSessionProcessSandbox,
   declaredSessionEnvKeys,
 } from '../../runtime/processSandbox.ts';
+import type {
+  NativePendingRequest,
+  NativeSnapshot,
+  NativeUsage,
+} from '../../runtime/projectionSchema.ts';
 import type { SandboxPolicy } from '../../runtime/sandboxSchema.ts';
 import { readSelection } from '../../runtime/selection.ts';
 import { readRuntimeMode, shouldRestoreMode } from '../../runtime/sessionMode.ts';
@@ -50,6 +55,74 @@ export function extractAcpToolMeta(
   return { title, kind, locations, status };
 }
 
+/** Build a bounded `NativePendingRequest` from an ACP `request` executor delta. */
+export function buildAcpPendingRequest(
+  delta: Extract<ExecutorDelta, { type: 'request' }>,
+): NativePendingRequest {
+  return {
+    requestId: delta.interactionId,
+    rpcId: delta.interactionId,
+    kind: delta.kind,
+    approvalKind: delta.kind === 'approval' ? 'tool' : null,
+    turnId: delta.turnId,
+    itemId: (delta.callId ?? delta.itemId).slice(0, 256),
+    reason: (
+      delta.prompt ??
+      (delta.toolName ? `Permission required: ${delta.toolName}` : 'Permission required')
+    ).slice(0, 2_048),
+    scope: null,
+    decisions: ['accept', 'decline'],
+    questions: [],
+    requestedAt: new Date().toISOString(),
+  };
+}
+
+/** Normalize an ACP `usage` delta into the shared content-stream payload and native usage record. */
+export function buildAcpUsageRecord(delta: Extract<ExecutorDelta, { type: 'usage' }>): {
+  body: Record<string, unknown>;
+  usage: NativeUsage;
+} {
+  const input = delta.inputTokens ?? null;
+  const output = delta.outputTokens ?? null;
+  const totalTokens = input === null || output === null ? null : input + output;
+  const cachedInputTokens = delta.cachedInputTokens ?? null;
+  const body = {
+    scope: 'run',
+    totalTokens,
+    inputTokens: input,
+    outputTokens: output,
+    cachedInputTokens,
+    reasoningOutputTokens: null,
+    ...(delta.costUsd === undefined ? {} : { costValue: delta.costUsd, costCurrency: 'USD' }),
+  };
+  return {
+    body,
+    usage: {
+      totalTokens,
+      inputTokens: input,
+      cachedInputTokens,
+      outputTokens: output,
+      reasoningOutputTokens: null,
+    },
+  };
+}
+
+/** Normalize an ACP `context-usage` delta onto `NativeSnapshot['contextUsage']`. */
+export function buildAcpContextUsage(
+  delta: Extract<ExecutorDelta, { type: 'context-usage' }>,
+): NonNullable<NativeSnapshot['contextUsage']> | null {
+  if (delta.windowTokens <= 0) return null;
+  const percent = Math.min(100, Math.round((delta.usedTokens / delta.windowTokens) * 1000) / 10);
+  return {
+    usedTokens: delta.usedTokens,
+    limitTokens: delta.windowTokens,
+    rawLimitTokens: delta.windowTokens,
+    percent,
+    window: 'model-limit',
+    observedAt: new Date().toISOString(),
+  };
+}
+
 /** Build the `stitchkit/agent-executor/acp` driver configuration for one managed Antigravity session. */
 export function buildAntigravityDriverConfig(input: {
   m: MachineConfig;
@@ -61,6 +134,7 @@ export function buildAntigravityDriverConfig(input: {
   delegated: DelegatedAntigravityOptions | null;
   sandboxProfile: SandboxPolicy | undefined;
   resolveFile: (reference: string) => Promise<Uint8Array>;
+  onUpdate?: AcpDriverConfig['onUpdate'];
 }): AcpDriverConfig {
   const { m, session, executable, dirFlags, dataDir, extraEnv, delegated, sandboxProfile } = input;
   const savedMode = delegated === null ? readRuntimeMode(m, session) : null;
@@ -117,6 +191,7 @@ export function buildAntigravityDriverConfig(input: {
         ? {}
         : { mcpServers: toAcpMcpServers(mergedMcp) }),
     resolveFile: input.resolveFile,
+    ...(input.onUpdate === undefined ? {} : { onUpdate: input.onUpdate }),
     requestTimeoutMs: 45_000,
   };
 }

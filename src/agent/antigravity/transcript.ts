@@ -92,7 +92,7 @@ interface PendingToolEntry {
 }
 
 /**
- * Parse Antigravity CLI `transcript.jsonl` lines into Stitchmux's unified `TranscriptMessage[]`.
+ * Parse Antigravity CLI `transcript.jsonl` lines into StitchMux's unified `TranscriptMessage[]`.
  *
  * Keeps line-based `seq` monotonic, decodes Antigravity's JSON-encoded `tool_calls[].args`,
  * populates concise tool target summaries on `text`, folds `type: "GENERIC"` tool outputs into

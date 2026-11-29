@@ -24,6 +24,7 @@ import {
   parseAntigravityTranscript,
 } from '../src/agent/antigravity/transcript.ts';
 import { managedPeer } from '../src/chat/identity.ts';
+import { deliverNativeRuntimePending } from '../src/chat/nativeRuntime.ts';
 import { detectAntigravityBin } from '../src/config/machine.ts';
 import { readContent } from '../src/content/read.ts';
 import { readTranscriptWindow } from '../src/context/transcriptWindow.ts';
@@ -31,8 +32,9 @@ import { ControlPublisher } from '../src/control/publisher.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { withNativeAdmission } from '../src/runtime/admission.ts';
 import { readRuntimeCatalog } from '../src/runtime/catalog.ts';
-import { writeRuntimeInput } from '../src/runtime/input.ts';
+import { readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
 import { readRuntimeInterrupt, writeRuntimeInterrupt } from '../src/runtime/interrupt.ts';
 import {
   nativeResponseFingerprint,
@@ -529,6 +531,80 @@ test('antigravity owner full lifecycle: approval, selection update, permission m
     await server.observability.close();
     if (prevDataDir === undefined) delete process.env.FAKE_AGY_DATA_DIR;
     else process.env.FAKE_AGY_DATA_DIR = prevDataDir;
+    await owner.close().catch(() => undefined);
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('AntigravityOwner.tick survives native admission lock contention and idle delivery skips the lock', async () => {
+  const f = antigravityFixture();
+  const errors: unknown[] = [];
+  const owner = new AntigravityOwner(f.m, f.session, async (err) => {
+    errors.push(err);
+  });
+  let releaseLock!: () => void;
+  const lockReleased = new Promise<void>((resolve) => {
+    releaseLock = resolve;
+  });
+  let lockAcquired!: () => void;
+  const acquired = new Promise<void>((resolve) => {
+    lockAcquired = resolve;
+  });
+  try {
+    await owner.open();
+    const admitted = owner.identity;
+    await appendSession(f.m, admitted);
+
+    const holder = withNativeAdmission(f.m, admitted, async () => {
+      lockAcquired();
+      await lockReleased;
+    });
+    await acquired;
+
+    // 1. Daemon delivery with nothing pending for this session must not contend on admission.lock.
+    const delivered = await deliverNativeRuntimePending(
+      f.m,
+      admitted,
+      [],
+      { read: {}, delivered: {}, pickups: {}, telegram: null },
+      new Set(),
+      false,
+    );
+    expect(delivered).toBe(0);
+
+    // 2. Idle tick completes immediately without touching admission.lock.
+    await owner.tick();
+    expect(owner.failed).toBeNull();
+
+    // 3. Queued input while admission.lock is held backs off cleanly instead of throwing.
+    const turnId = crypto.randomUUID();
+    await writeRuntimeInput(f.m, admitted, {
+      messageId: turnId,
+      nativeId: turnId,
+      text: 'AFTER_LOCK_RELEASE',
+      phase: 'queued',
+    });
+    await owner.tick();
+    expect(owner.failed).toBeNull();
+    expect(readRuntimeInput(f.m, admitted)?.phase).toBe('queued');
+
+    // 4. Once the holder releases admission.lock, the next tick admits and completes the turn.
+    releaseLock();
+    await holder;
+    await owner.tick();
+    for (let i = 0; i < 60; i++) {
+      const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
+      if (snap?.turn?.id === turnId && snap.turn.status === 'completed' && snap.state === 'idle') {
+        break;
+      }
+      await Bun.sleep(25);
+    }
+    const finalSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
+    expect(finalSnap?.turn?.id).toBe(turnId);
+    expect(finalSnap?.turn?.status).toBe('completed');
+    expect(errors).toEqual([]);
+  } finally {
+    releaseLock();
     await owner.close().catch(() => undefined);
     rmSync(f.dir, { recursive: true, force: true });
   }

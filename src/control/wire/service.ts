@@ -149,8 +149,8 @@ export class WireControlService {
   private report(problem: string | null): void {
     if (this.problem === problem) return;
     this.problem = problem;
-    if (problem === null) log.info({ msg: 'Stitchwire caller policy restored' });
-    else log.warn({ msg: 'Stitchwire caller policy unavailable', err: problem });
+    if (problem === null) log.info({ msg: 'StitchWire caller policy restored' });
+    else log.warn({ msg: 'StitchWire caller policy unavailable', err: problem });
   }
 
   async close(): Promise<void> {

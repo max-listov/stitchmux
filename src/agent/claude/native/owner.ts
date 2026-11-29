@@ -23,7 +23,6 @@ import { registerRuntimeOwnership } from '../../../runtime/ownership.ts';
 import { planLimitsDue } from '../../../runtime/planLimits.ts';
 import {
   assertHostProcessSandboxAvailable,
-  createSandboxedClaudeSpawner,
   createSessionProcessSandbox,
   declaredSessionEnvKeys,
 } from '../../../runtime/processSandbox.ts';
@@ -147,7 +146,7 @@ export class ClaudeNativeOwner {
     const recordStderr = (chunk: string) => {
       this.providerDiagnostic = (this.providerDiagnostic + chunk).slice(-8192);
     };
-    let spawnClaudeCodeProcess: ReturnType<typeof createSandboxedClaudeSpawner> | undefined;
+    let wrapCommand: ReturnType<typeof createSessionProcessSandbox>['wrapCommand'] | undefined;
     if (this.session.sandbox !== undefined) {
       await assertHostProcessSandboxAvailable(this.m, { signal: this.sessionAbort.signal });
       const sandbox = createSessionProcessSandbox(this.m, this.session, {
@@ -156,11 +155,7 @@ export class ClaudeNativeOwner {
         writableDirs: [profile.home],
         extraEnvKeys: declaredSessionEnvKeys(this.m, this.session),
       });
-      spawnClaudeCodeProcess = createSandboxedClaudeSpawner(
-        sandbox,
-        this.session.dir,
-        recordStderr,
-      );
+      wrapCommand = sandbox.wrapCommand;
     }
 
     this.driver = createClaudeSdkDriver(
@@ -168,7 +163,7 @@ export class ClaudeNativeOwner {
         m: this.m,
         session: this.session,
         sdk,
-        ...(spawnClaudeCodeProcess === undefined ? {} : { spawnClaudeCodeProcess }),
+        ...(wrapCommand === undefined ? {} : { wrapCommand }),
         onProviderPid: (pid) => {
           this.providerPid = pid;
         },

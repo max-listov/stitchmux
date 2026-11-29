@@ -139,6 +139,8 @@ async function dispatch(verb: string | undefined, rest: string[]): Promise<numbe
       return (await import('./commands/envFile.ts')).cmdEnvFile(rest);
     case 'dir':
       return (await import('./commands/dir.ts')).cmdDir(rest);
+    case 'rename':
+      return (await import('./commands/rename.ts')).cmdRename(rest);
     case 'role':
       return (await import('./commands/role.ts')).cmdRole(rest);
     case 'relay':

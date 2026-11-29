@@ -72,7 +72,7 @@ async function routedProgramsPlugin(): Promise<BunPlugin> {
  * `native/` beside the bundle's directory (see `src/boot/nativeBackendInstall.ts`).
  */
 function nativeBackendPlugin(packaging: UniversalNativePackaging): BunPlugin {
-  // The digest the daemon checks on install is the one Stitchkit published for these bytes.
+  // The digest the daemon checks on install is the one StitchKit published for these bytes.
   const packaged = (architecture: 'arm64' | 'x64') => {
     const { bytes, sha256 } = nativeCompanion(packaging, architecture);
     return { data: gzipSync(bytes, { level: 9 }).toString('base64'), sha256 };

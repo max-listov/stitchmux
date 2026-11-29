@@ -102,6 +102,8 @@ export const ControlStopReceiptSchema = z
     stopped: z.boolean(),
     /** A process group that outlived the session; null when nothing did. */
     lingering: z.int().nullable(),
+    /** Background task PIDs that outlived session stop cleanup, when any remain. */
+    remainingBackgroundPids: z.array(z.number().int().positive()).max(64).optional(),
   })
   .strict();
 export const ControlActionReceiptSchema = z

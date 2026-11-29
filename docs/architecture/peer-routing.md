@@ -228,7 +228,7 @@ process/routing provenance, not security against a hostile process with the same
 read stitchmux state; provider metadata never increases trust.
 
 An outbound `msg` invoked directly beneath an authenticated remote transport (`sshd` or the local
-Stitchwire agent) without managed identity remains legal and keeps exit code zero after a successful
+StitchWire agent) without managed identity remains legal and keeps exit code zero after a successful
 send, but it is never silent: stderr warns that the envelope was sent as `cli`, has no route back to
 the originating agent, and must instead be addressed through `stitchmux msg <machine>:<session>` from
 that managed session. A local human CLI is intentionally quiet; the distinction comes from process
@@ -370,10 +370,10 @@ optional, and it is the same one the event feed already follows: the consumer's 
 | Transport | Reaches | Requires | Configured by |
 |---|---|---|---|
 | ssh | a machine with an address and a key | the receiver to be reachable | `fleet: { <machine>: <alias> }` |
-| Stitchwire | a peer connected to the broker | a local Wire agent | `remoteTransport: { kind: "stitchwire", peers: [<machine>] }` |
+| StitchWire | a peer connected to the broker | a local Wire agent | `remoteTransport: { kind: "stitchwire", peers: [<machine>] }` |
 
 ssh cannot address a roaming laptop, and never will: it has no stable address, and giving it an
-inbound port plus a server-held key would change the trust model. With Stitchwire,
+inbound port plus a server-held key would change the trust model. With StitchWire,
 every node dials out to a broker and keeps that link, so
 `dev:<session>` reaching `host-C:<session>` becomes possible while no node holds a credential to another
 node.
@@ -565,7 +565,7 @@ A machine listed in `remoteTransport.peers` is reached over the remote transport
 what makes the remote transport adoptable one direction at a time: a fleet-wide flag would make "which path did
 that call take" unanswerable exactly while it matters.
 
-When that machine has an SSH alias and the primary route is temporarily unavailable, Stitchmux
+When that machine has an SSH alias and the primary route is temporarily unavailable, StitchMux
 can use SSH only with confirmed `not-sent` delivery. A permanent policy refusal, cancellation
 or uncertain delivery ends the call. The fallback is logged as `remote route fell back to ssh` with the
 machine and the route's reason, and `fleet` names it on that machine's row: `→ <alias> (ssh fallback:
@@ -644,13 +644,13 @@ When the hint does fall back to `msg owner`, it names the reason the resolver ga
 no transport configured, local agent down. A bare "no route" is the one shape a reader cannot act on:
 it names nothing to check, so it can only be believed.
 
-**Invariant: a Stitchwire node id IS a stitchmux `rcPrefix`.** One label names one machine in both
+**Invariant: a StitchWire node id IS a stitchmux `rcPrefix`.** One label names one machine in both
 systems. `stitchmux doctor` proves it per peer by asking the far side which prefix it reports — a
 mismatch would deliver correctly-addressed mail to the wrong box, which is the failure fleet
 addressing exists to remove.
 
 Admission is transport-shaped, not transport-specific. An inbound chat receiver must descend from an
-authenticated remote transport: **sshd**, or **the local Stitchwire agent** — the daemon that
+authenticated remote transport: **sshd**, or **the local StitchWire agent** — the daemon that
 authenticated to the broker with this machine's own token and runs only what this machine's
 allowlist names. Both are proved by walking the process tree, because ancestry is kernel truth while
 an environment variable is a claim the caller writes. an outbound call through that agent is explicitly NOT admitted:
@@ -682,9 +682,9 @@ The required capability is a reachable provider-owned Unix WebSocket control end
 failures distinguish `endpoint-absent`, `endpoint-not-listening`, `upgrade-refused` and
 `connection-lost`; sender resolution refuses before ledger admission in every case.
 An App Server owned by a Desktop host over stdio alone does not expose this capability. Native
-Desktop tools may still work, but their success does not prove Stitchmux chat delivery or produce a
-Stitchmux message receipt. Stitchmux never starts a second App Server or reads a stored transcript as a
-replacement for live sender verification. Testing a consumer's Stitchmux ledger path requires an
+Desktop tools may still work, but their success does not prove StitchMux chat delivery or produce a
+StitchMux message receipt. StitchMux never starts a second App Server or reads a stored transcript as a
+replacement for live sender verification. Testing a consumer's StitchMux ledger path requires an
 already verified managed sender or an App host that exposes the required endpoint.
 
 Exact remote resolution uses one discriminated result from `_codex-app-resolve`: success carries

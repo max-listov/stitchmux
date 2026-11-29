@@ -11,23 +11,35 @@ import {
   type PermissionMode,
   type RuntimePlan,
   type RuntimeSubagent,
+  type TurnWakeupReason,
 } from '../../runtime/projectionSchema.ts';
 import { type ManagedRuntimeSnapshot, ManagedRuntimeSnapshotSchema } from '../../runtime/schema.ts';
 import type { NativeModelSelection } from '../../runtime/selectionSchema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { VERSION } from '../../util/version.ts';
-import { extractAcpToolMeta } from './acpMeta.ts';
+import {
+  buildAcpContextUsage,
+  buildAcpPendingRequest,
+  buildAcpUsageRecord,
+  extractAcpToolMeta,
+} from './acpMeta.ts';
+import { AntigravityBackgroundTracker, type LiveBackgroundProcess } from './background.ts';
 import { extractPlanFromExecutorDelta, extractPlanFromUpdateSteps } from './plan.ts';
 import { type SubagentInvocationMeta, SubagentMetaTracker } from './subagents.ts';
 
 /**
- * Pure projection of `stitchkit/agent-executor/acp` deltas onto Stitchmux's unified native snapshot
+ * Pure projection of `stitchkit/agent-executor/acp` deltas onto StitchMux's unified native snapshot
  * and bounded live content buffer.
  */
 export class AntigravityProjection {
   private value: ManagedRuntimeSnapshot;
   private textItems = new Map<string, number>();
+  private activeTextItem: { turnId: string; itemId: string } | null = null;
   private subagents = new SubagentMetaTracker();
+  private background = new AntigravityBackgroundTracker();
+  private sessionDir: string;
+  private autonomousTurnId: string | null = null;
+  private autonomousSeq = 0;
 
   constructor(
     m: MachineConfig,
@@ -36,6 +48,7 @@ export class AntigravityProjection {
     generation: string,
     providerPid = process.pid,
   ) {
+    this.sessionDir = session.dir;
     const at = new Date().toISOString();
     this.value = {
       protocol: 1,
@@ -92,6 +105,115 @@ export class AntigravityProjection {
     return true;
   }
 
+  hasRunningBackgroundTasks(): boolean {
+    return this.background.hasRunningTasks();
+  }
+
+  hasOpenAutonomousTurn(): boolean {
+    return this.autonomousTurnId !== null;
+  }
+
+  reconcileBackgroundProcesses(
+    liveProcesses: readonly LiveBackgroundProcess[],
+    nowMs = Date.now(),
+  ): boolean {
+    if (!this.background.reconcileProcesses(liveProcesses, nowMs)) return false;
+    this.syncBackgroundFields(true, false);
+    this.touch();
+    return true;
+  }
+
+  markBackgroundTaskStopped(
+    selector: { callId?: string | null; taskId?: string | null },
+    nowIso = new Date().toISOString(),
+  ): boolean {
+    if (!this.background.markStopped(selector, nowIso)) return false;
+    this.syncBackgroundFields(true, false);
+    this.touch();
+    return true;
+  }
+
+  /** Apply one post-settle delta arriving between turns (no active `startTurn`). */
+  applyPostSettleDelta(delta: ExecutorDelta): { openedAutonomousTurn: boolean } {
+    if (delta.type === 'tool-result') {
+      const turnId = this.autonomousTurnId ?? this.value.turn?.id ?? 'post-settle';
+      this.applyDelta({ ...delta, turnId });
+      return { openedAutonomousTurn: false };
+    }
+    if (
+      delta.type === 'text' ||
+      delta.type === 'reasoning' ||
+      delta.type === 'tool-call' ||
+      delta.type === 'usage' ||
+      delta.type === 'plan'
+    ) {
+      let opened = false;
+      if (this.autonomousTurnId === null) {
+        const reason = this.background.consumeWakeupReason(Date.now());
+        this.startAutonomousTurn(reason);
+        opened = true;
+      }
+      const turnId = this.autonomousTurnId ?? 'post-settle';
+      this.applyDelta({ ...delta, turnId });
+      return { openedAutonomousTurn: opened };
+    }
+    this.applyDelta(delta);
+    return { openedAutonomousTurn: false };
+  }
+
+  /** Close an open autonomous between-turns turn once post-settle output stops arriving. */
+  finalizeAutonomousTurn(): boolean {
+    const turnId = this.autonomousTurnId;
+    if (turnId === null) return false;
+    this.autonomousTurnId = null;
+    this.finishActiveText();
+    this.content.completeText(turnId);
+    this.markTurnTextItemsCompleted(turnId);
+    if (this.background.onTurnEnd()) this.syncBackgroundFields(true, false);
+    this.value.turn = {
+      id: turnId,
+      status: 'completed',
+      startedAt: this.value.turn?.startedAt ?? new Date().toISOString(),
+      autonomous: true,
+      ...(this.value.turn?.wakeupReason === undefined
+        ? {}
+        : { wakeupReason: this.value.turn.wakeupReason }),
+    };
+    this.value.pendingRequests = [];
+    this.content.lifecycle('terminal', turnId, `${turnId}:end`, 'completed');
+    this.appendItem({
+      kind: 'terminal',
+      stage: 'completed',
+      nativeId: `${turnId}:end`,
+      turnId,
+      requestId: null,
+      status: 'completed',
+      text: null,
+      tool: null,
+      usage: null,
+    });
+    this.syncState();
+    this.touch('turn-end');
+    return true;
+  }
+
+  private startAutonomousTurn(wakeupReason: TurnWakeupReason): void {
+    this.autonomousSeq += 1;
+    const turnId = `auto:${this.value.generation.slice(0, 8)}:${this.autonomousSeq}`;
+    const startedAt = new Date().toISOString();
+    this.autonomousTurnId = turnId;
+    this.activeTextItem = null;
+    this.value.turn = {
+      id: turnId,
+      status: 'inProgress',
+      startedAt,
+      autonomous: true,
+      wakeupReason,
+    };
+    this.syncState();
+    this.touch('turn-start');
+  }
+
   setSelection(
     model: NativeModelSelection,
     effort: string | undefined,
@@ -130,19 +252,36 @@ export class AntigravityProjection {
   }
 
   startTurn(turnId: string, startedAt: string): void {
+    this.finalizeAutonomousTurn();
+    this.activeTextItem = null;
     this.value.turn = { id: turnId, status: 'inProgress', startedAt };
     this.syncState();
     this.touch('turn-start');
   }
 
-  failTurn(turnId: string, status: 'failed' | 'interrupted'): void {
+  failTurn(turnId: string, status: 'failed' | 'interrupted', reason?: string): void {
+    this.activeTextItem = null;
     this.value.turn = {
       id: turnId,
       status,
       startedAt: this.value.turn?.startedAt ?? new Date().toISOString(),
     };
+    if (reason !== undefined) {
+      this.value.reason = reason.slice(0, 256);
+    }
     this.value.pendingRequests = [];
-    this.content.lifecycle('terminal', turnId, `${turnId}:end`, status);
+    this.content.lifecycle('terminal', turnId, `${turnId}:end`, status, reason);
+    this.appendItem({
+      kind: 'terminal',
+      stage: 'completed',
+      nativeId: `${turnId}:end`,
+      turnId,
+      requestId: null,
+      status,
+      text: reason?.slice(0, 8_192) ?? null,
+      tool: null,
+      usage: null,
+    });
     this.syncState();
     this.touch('turn-end');
   }
@@ -152,20 +291,28 @@ export class AntigravityProjection {
     switch (delta.type) {
       case 'text': {
         const itemId = `${delta.turnId}:${delta.itemId}`;
+        const stopped = this.background.observeSystemText(delta.text, new Date().toISOString());
+        if (stopped.changedTasks || stopped.changedWaits) {
+          this.syncBackgroundFields(stopped.changedTasks, stopped.changedWaits);
+        }
+        this.switchTextSegment(delta.turnId, itemId);
         this.content.text('assistant', delta.turnId, itemId, delta.text, 'append');
         this.appendTextItem('assistant', delta.turnId, itemId, delta.text);
         return;
       }
       case 'reasoning': {
         const itemId = `${delta.turnId}:${delta.itemId}`;
+        this.switchTextSegment(delta.turnId, itemId);
         this.content.text('reasoning-summary', delta.turnId, itemId, delta.text, 'append');
         this.appendTextItem('reasoning', delta.turnId, itemId, delta.text);
         return;
       }
       case 'tool-call':
+        this.finishActiveText();
         this.applyToolCall(delta);
         return;
       case 'tool-result':
+        this.finishActiveText();
         this.applyToolResult(delta);
         return;
       case 'plan': {
@@ -176,22 +323,7 @@ export class AntigravityProjection {
         return;
       }
       case 'request': {
-        const request: NativePendingRequest = {
-          requestId: delta.interactionId,
-          rpcId: delta.interactionId,
-          kind: delta.kind,
-          approvalKind: delta.kind === 'approval' ? 'tool' : null,
-          turnId: delta.turnId,
-          itemId: (delta.callId ?? delta.itemId).slice(0, 256),
-          reason: (
-            delta.prompt ??
-            (delta.toolName ? `Permission required: ${delta.toolName}` : 'Permission required')
-          ).slice(0, 2_048),
-          scope: null,
-          decisions: ['accept', 'decline'],
-          questions: [],
-          requestedAt: new Date().toISOString(),
-        };
+        const request = buildAcpPendingRequest(delta);
         if (this.value.pendingRequests.length < 16) {
           this.value.pendingRequests = [
             ...this.value.pendingRequests.filter((item) => item.requestId !== request.requestId),
@@ -219,17 +351,7 @@ export class AntigravityProjection {
         return;
       }
       case 'usage': {
-        const input = delta.inputTokens ?? null;
-        const output = delta.outputTokens ?? null;
-        const body = {
-          scope: 'run',
-          totalTokens: input === null || output === null ? null : input + output,
-          inputTokens: input,
-          outputTokens: output,
-          cachedInputTokens: delta.cachedInputTokens ?? null,
-          reasoningOutputTokens: null,
-          ...(delta.costUsd === undefined ? {} : { costValue: delta.costUsd, costCurrency: 'USD' }),
-        };
+        const { body, usage } = buildAcpUsageRecord(delta);
         this.content.lifecycle(
           'usage',
           delta.turnId,
@@ -246,36 +368,30 @@ export class AntigravityProjection {
           status: 'updated',
           text: null,
           tool: null,
-          usage: {
-            totalTokens: body.totalTokens,
-            inputTokens: input,
-            cachedInputTokens: body.cachedInputTokens,
-            outputTokens: output,
-            reasoningOutputTokens: null,
-          },
+          usage,
         });
         this.touch();
         return;
       }
       case 'context-usage': {
-        if (delta.windowTokens > 0) {
-          const percent = Math.min(
-            100,
-            Math.round((delta.usedTokens / delta.windowTokens) * 1000) / 10,
-          );
-          this.value.contextUsage = {
-            usedTokens: delta.usedTokens,
-            limitTokens: delta.windowTokens,
-            rawLimitTokens: delta.windowTokens,
-            percent,
-            window: 'model-limit',
-            observedAt: new Date().toISOString(),
-          };
+        const usage = buildAcpContextUsage(delta);
+        if (usage !== null) {
+          this.value.contextUsage = usage;
           this.touch();
         }
         return;
       }
       case 'turn-end': {
+        if (delta.outcome === 'completed') {
+          this.finishActiveText();
+          this.content.completeText(delta.turnId);
+          this.markTurnTextItemsCompleted(delta.turnId);
+        } else {
+          this.activeTextItem = null;
+        }
+        if (this.background.onTurnEnd()) {
+          this.syncBackgroundFields(true, false);
+        }
         this.value.turn = {
           id: delta.turnId,
           status: delta.outcome,
@@ -345,11 +461,22 @@ export class AntigravityProjection {
     const name = observedToolName(delta.toolName.slice(0, 128));
     const meta = extractAcpToolMeta(delta.provider);
     const rawInput = delta.input;
+    const nowIso = new Date().toISOString();
     if (name === 'update_steps') {
-      const plan = extractPlanFromUpdateSteps(rawInput, new Date().toISOString());
+      const plan = extractPlanFromUpdateSteps(rawInput, nowIso);
       if (plan !== null) this.value.plan = plan;
     }
     if (name === 'invoke_subagent') this.subagents.recordCall(delta.callId, rawInput);
+    const tracked = this.background.recordToolCall(
+      delta.callId,
+      name,
+      rawInput,
+      this.sessionDir,
+      nowIso,
+    );
+    if (tracked.changedTasks || tracked.changedWaits) {
+      this.syncBackgroundFields(tracked.changedTasks, tracked.changedWaits);
+    }
     const lifecycle = meta?.status?.toLowerCase() === 'pending' ? 'pending' : 'running';
     const payload = buildToolPayload({
       toolName: name ?? 'tool',
@@ -372,14 +499,34 @@ export class AntigravityProjection {
         : delta.outcome === 'interrupted'
           ? 'interrupted'
           : 'failed';
+    const tracked = this.background.recordToolResult(
+      delta.callId,
+      name,
+      rawOutput,
+      outcome,
+      new Date().toISOString(),
+      this.value.subagents ?? [],
+    );
+    if (tracked.changedTasks || tracked.changedWaits) {
+      this.syncBackgroundFields(tracked.changedTasks, tracked.changedWaits);
+    }
     const payload = buildToolPayload({
       toolName: name ?? 'tool',
       title: meta?.title,
       kind: meta?.kind,
       locations: meta?.locations,
-      output: rawOutput,
+      output: tracked.enrichedOutput,
     });
     this.recordTool(delta.turnId, delta.callId, name, 'completed', outcome, 'completed', payload);
+  }
+
+  private syncBackgroundFields(changedTasks: boolean, changedWaits: boolean): void {
+    if (changedTasks) {
+      this.value.backgroundTasks = this.background.backgroundTasks;
+    }
+    if (changedWaits) {
+      this.value.scheduledWaits = this.background.scheduledWaits;
+    }
   }
 
   private recordTool(
@@ -424,6 +571,44 @@ export class AntigravityProjection {
       return;
     }
     this.value.state = this.value.turn?.status === 'inProgress' ? 'working' : 'idle';
+  }
+
+  private switchTextSegment(turnId: string, itemId: string): void {
+    if (
+      this.activeTextItem !== null &&
+      (this.activeTextItem.turnId !== turnId || this.activeTextItem.itemId !== itemId)
+    ) {
+      this.finishActiveText();
+    }
+    this.activeTextItem = { turnId, itemId };
+  }
+
+  private finishActiveText(): void {
+    if (this.activeTextItem === null) return;
+    const { turnId, itemId } = this.activeTextItem;
+    this.activeTextItem = null;
+    this.content.completeText(turnId, itemId);
+    const index = this.textItems.get(itemId);
+    if (index !== undefined) {
+      const existing = this.value.nativeItems[index];
+      if (existing && existing.stage === 'updated') {
+        this.value.nativeItems[index] = { ...existing, stage: 'completed' };
+      }
+    }
+  }
+
+  private markTurnTextItemsCompleted(turnId: string): void {
+    for (let i = 0; i < this.value.nativeItems.length; i++) {
+      const item = this.value.nativeItems[i];
+      if (
+        item &&
+        item.turnId === turnId &&
+        (item.kind === 'assistant' || item.kind === 'reasoning') &&
+        item.stage === 'updated'
+      ) {
+        this.value.nativeItems[i] = { ...item, stage: 'completed' };
+      }
+    }
   }
 
   private appendTextItem(

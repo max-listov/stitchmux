@@ -1,4 +1,5 @@
 import * as serviceHost from 'stitchkit/service-host';
+import { MACOS_DEFAULT_BUNDLE_ID, MACOS_LAUNCHD_PROCESS_TYPE } from './macos/launcherSource.ts';
 
 // Pure boot-unit template builders — no I/O, fully unit-testable. Both render the
 // SAME `<self> daemon` invocation; `selfArgv` comes from process.execPath (P1-6:
@@ -15,6 +16,9 @@ export type BootContext = {
   /** macOS signed app-bundle launcher (`~/Applications/stitchmux.app/Contents/MacOS/stitchmux-launcher`).
    *  Prepended ONLY inside `renderLaunchdPlist`, never in `bootArgv()` or the PATH shim. */
   macosLauncher?: string;
+  /** macOS `CFBundleIdentifier` of the signed app bundle for LaunchAgent `AssociatedBundleIdentifiers`.
+   *  Emitted only when `macosLauncher` is set; defaults to `MACOS_DEFAULT_BUNDLE_ID`. */
+  macosAppBundleId?: string;
 };
 
 export type TmuxBootContext = {
@@ -26,6 +30,9 @@ export type TmuxBootContext = {
   pathEnv: string;
   logDir: string;
   macosLauncher: string;
+  /** macOS `CFBundleIdentifier` of the signed app bundle for LaunchAgent `AssociatedBundleIdentifiers`.
+   *  Defaults to `MACOS_DEFAULT_BUNDLE_ID`. */
+  macosAppBundleId?: string;
 };
 
 export function renderSystemdUnit(ctx: BootContext): string {
@@ -64,13 +71,23 @@ function launchAgent(
   programArguments: string[],
   tmux: boolean,
 ): string {
+  const associatedBundleId = ctx.macosLauncher
+    ? (ctx.macosAppBundleId ?? MACOS_DEFAULT_BUNDLE_ID)
+    : undefined;
+  // launchd.plist(5): `Background` (PRI=4T) and even unspecified `Standard` (PRI=20) apply CPU
+  // and I/O throttling on macOS. Both the supervisor daemon and managed `tmux` sessions serve live
+  // interactive work and must run unthrottled (`Interactive`, PRI=31) so host load does not starve
+  // the event loop, admission locks, shutdown drain, or supervised agent sessions.
   return serviceHost.renderLaunchdPlist({
     label: ctx.label,
+    ...(associatedBundleId !== undefined
+      ? { associatedBundleIdentifiers: [associatedBundleId] }
+      : {}),
     programArguments,
     environmentVariables: { HOME: ctx.home, STITCHMUX_CONFIG: ctx.configPath, PATH: ctx.pathEnv },
     standardOutPath: `${ctx.logDir}/${ctx.label}.log`,
     standardErrorPath: `${ctx.logDir}/${ctx.label}.err`,
-    processType: 'Background',
+    processType: MACOS_LAUNCHD_PROCESS_TYPE,
     runAtLoad: true,
     keepAlive: tmux ? true : { successfulExit: false },
     ...(tmux ? { throttleInterval: 10 } : {}),

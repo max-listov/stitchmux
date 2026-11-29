@@ -23,6 +23,7 @@ import { readDelegationEvidence } from '../delegation/evidence.ts';
 import { resolveDelegation } from '../delegation/resolve.ts';
 import { sessionApplicationPolicy } from '../policy/projection.ts';
 import { resolveApplicationPolicy } from '../policy/resolve.ts';
+import { cleanupSessionBackgroundProcesses } from '../runtime/backgroundProcesses.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
 import { recordRuntimeDiagnostic } from '../runtime/diagnostics.ts';
 import {
@@ -488,9 +489,40 @@ export async function archiveControlSession(
   m: MachineConfig,
   target: z.infer<typeof ManagedPeerSchema>,
 ) {
+  const existing = findSession(loadSessions(m), target.session);
   const result = await archiveSessionExact(m, target.session, target.threadId);
   if (result === 'missing')
     throw refusals.errors.IDENTITY_MISMATCH({ message: 'Managed identity changed or disappeared' });
+  const bgBefore =
+    existing !== undefined
+      ? await cleanupSessionBackgroundProcesses(m, existing).catch(() => ({
+          killedPids: [],
+          remainingPids: [],
+        }))
+      : { killedPids: [], remainingPids: [] };
   const { killed: stopped } = await stopSessionHost(m, target.session);
-  return { target, archived: true as const, duplicate: result === 'duplicate', stopped };
+  const bgAfter =
+    existing !== undefined
+      ? await cleanupSessionBackgroundProcesses(m, existing).catch(() => ({
+          killedPids: [],
+          remainingPids: [],
+        }))
+      : { killedPids: [], remainingPids: [] };
+  const remainingBackgroundPids = [
+    ...new Set([...bgBefore.remainingPids, ...bgAfter.remainingPids]),
+  ].filter((pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  return {
+    target,
+    archived: true as const,
+    duplicate: result === 'duplicate',
+    stopped,
+    ...(remainingBackgroundPids.length === 0 ? {} : { remainingBackgroundPids }),
+  };
 }

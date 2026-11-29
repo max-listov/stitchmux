@@ -239,7 +239,7 @@ export async function resumeCodexAppThreadContext(
   return response;
 }
 
-/** Convert stitchmux turn inputs + managed policy into a Stitchkit `CodexTurnInput` payload. */
+/** Convert stitchmux turn inputs + managed policy into a StitchKit `CodexTurnInput` payload. */
 export function buildCodexExecutorTurnInput(
   messageId: string,
   input: CodexTurnInput[],

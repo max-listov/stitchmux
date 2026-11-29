@@ -85,3 +85,31 @@ test('gone, idle and retired indexes go; one in use or with a live transcript st
   expect(result.removed).toBe(4);
   expect(existsSync(join(dir, 'idle.sqlite-shm'))).toBe(false);
 });
+
+test('pruneTranscriptIndexes yields back to the event loop when the synchronous slice budget is exceeded', async () => {
+  mkdirSync(CACHE_DIR, { recursive: true });
+  const dir = mkdtempSync(join(CACHE_DIR, 'prune-budget-'));
+  const now = Date.now();
+  const old = INDEX_IDLE_MS + 60_000;
+  for (let i = 0; i < 6; i++) {
+    const p = join(dir, `old-${i}.sqlite`);
+    writeFileSync(p, 'x');
+    const t = (now - old) / 1000;
+    utimesSync(p, t, t);
+  }
+  let clock = 0;
+  let yields = 0;
+  const result = await pruneTranscriptIndexes(now, dir, {
+    yieldBudgetMs: 15,
+    nowMs: () => {
+      clock += 10;
+      return clock;
+    },
+    yieldControl: async () => {
+      yields++;
+    },
+  });
+  expect(result.removed).toBe(6);
+  // 6 files < PRUNE_BATCH (100), so without the time budget there would be 0 yields.
+  expect(yields).toBeGreaterThanOrEqual(2);
+});

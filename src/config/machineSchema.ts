@@ -71,7 +71,7 @@ export const MachineConfigSchema = z.object({
   claudeNativeSdk: z.string().startsWith('/').optional(),
   tmuxBin: z.string().startsWith('/').optional(),
   /**
-   * Embedded plugin mode: confines Stitchmux strictly to caller-provided `STITCHMUX_*` paths,
+   * Embedded plugin mode: confines StitchMux strictly to caller-provided `STITCHMUX_*` paths,
    * uses `DirectSessionHost` for native runtimes without requiring `tmux`, and never modifies
    * launchd/systemd units, `stitchmux.app`, `com.stitchmux.tmux`, or `~/.local/bin/stitchmux`.
    */

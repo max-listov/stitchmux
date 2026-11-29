@@ -4,7 +4,7 @@ import { HOME } from '../util/home.ts';
 import { callStitchwire } from './stitchwire.ts';
 import type { RemoteResult } from './transport.ts';
 
-/** The Stitchwire agent's socket this machine reaches its peers through. */
+/** The StitchWire agent's socket this machine reaches its peers through. */
 export function remoteSocketPath(m: MachineConfig): string {
   return m.remoteTransport?.agentSocket ?? defaultWireSocketPath({ homeDir: HOME });
 }
@@ -23,7 +23,7 @@ function failed(delivery: RemoteResult['delivery'], failureDetail: string): Remo
 
 const MIN_WIRE_TIMEOUT_MS = 1_000;
 
-/** Run one command on `machine` through the Stitchwire agent, keeping its delivery evidence. */
+/** Run one command on `machine` through the StitchWire agent, keeping its delivery evidence. */
 export async function runRemoteTransport(
   m: MachineConfig,
   machine: string,

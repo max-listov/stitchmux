@@ -19,7 +19,7 @@ const RpcSchema = z.object({
   params: z.unknown().optional(),
 });
 
-test('real resolve CLI through the Stitchwire agent refuses before admission, and accepts only the exact App identity', async () => {
+test('real resolve CLI through the StitchWire agent refuses before admission, and accepts only the exact App identity', async () => {
   const root = mkdtempSync('/tmp/car-');
   const home = join(root, 'c');
   const directory = join(home, 'app-server-control');
@@ -79,7 +79,7 @@ test('real resolve CLI through the Stitchwire agent refuses before admission, an
     'CODEX_INTERNAL_ORIGINATOR_OVERRIDE',
   ])
     delete env[name];
-  // The Stitchwire agent on the sending machine: it runs each call on the receiver and answers.
+  // The StitchWire agent on the sending machine: it runs each call on the receiver and answers.
   const adapter = Bun.serve({
     unix: join(root, 'agent.sock'),
     async fetch(request) {

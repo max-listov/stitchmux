@@ -20,7 +20,7 @@ import { ControlTransportCallerSchema } from './boundary.ts';
 
 export { APP_GRANT_HEADER };
 
-/** Exact allowlist of operations exposed through the declared Stitchwire service. */
+/** Exact allowlist of operations exposed through the declared StitchWire service. */
 const DECLARED_SERVICE_OPERATIONS = new Set<string>(Object.keys(controlContract.endpoints));
 
 /**

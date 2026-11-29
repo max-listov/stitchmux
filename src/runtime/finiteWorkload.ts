@@ -131,7 +131,7 @@ export function spawnFiniteWorkload(config: FiniteWorkloads, input: FiniteWorklo
     get signalCode() {
       return signalCode;
     },
-    // Stitchkit requests SIGKILL for abort; the launcher needs SIGTERM to await tree cleanup, and
+    // StitchKit requests SIGKILL for abort; the launcher needs SIGTERM to await tree cleanup, and
     // gets a bounded grace before the SIGKILL that was asked for.
     kill(_signal: 'SIGKILL') {
       return cancel();

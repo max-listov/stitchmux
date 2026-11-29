@@ -21,7 +21,7 @@ Antigravity runs over its native ACP driver.
 └─────────────────────────────────────────────────────────────────────────┘
         ▲ CLI (`stitchmux list / new / sleep / wake / msg …`)
         ▲ Interactive TUI (bare `stitchmux`)
-        ▲ Typed control SDK (`@stitchmux/client`) — local socket, or fleet via Stitchwire/SSH
+        ▲ Typed control SDK (`@stitchmux/client`) — local socket, or fleet via StitchWire/SSH
 ```
 
 ## Install
@@ -45,20 +45,20 @@ changed. On a healthy machine it prints *nothing to do* and writes no files. Poi
 whose bundle was deleted and it comes back whole.
 
 Requires macOS (launchd) or Linux (systemd) and `tmux`. Single-machine installations work standalone
-and do not require SSH fleet config or Stitchwire.
+and do not require SSH fleet config or StitchWire.
 
 ## The Stitch ecosystem
 
-Stitchmux is the agent operating plane of the Stitch family — focused, independently usable tools
+StitchMux is the agent operating plane of the Stitch family — focused, independently usable tools
 for autonomous software engineering:
 
-| Project | Role | Relationship to Stitchmux |
+| Project | Role | Relationship to StitchMux |
 |---|---|---|
-| **[Stitchmux](https://github.com/max-listov/stitchmux)** | **Runs the agents.** Persistent, self-healing session supervisor and typed control plane. | This repository — runs standalone on one machine, behind a local app, or across a fleet. |
-| **[Stitchkit](https://github.com/max-listov/stitchkit)** | **Building blocks agents build projects from.** Contract-first TypeScript framework for Bun and Node (HTTP API, MCP tools, AI-agent tools, CLI, typed clients, agent runtime primitives). | Stitchmux is built on Stitchkit contracts and runtime executors; agents running here build apps from the same blocks. |
-| **[Stitchwire](https://github.com/max-listov/stitchwire)** | **Links machines into a fleet.** Outbound-only broker-mediated transport for declared services, bounded streams and volatile events across NAT — no inbound ports, no reverse SSH tunnels. | Optional multi-machine transport (`@stitchwire/client`). Not needed on a single machine. |
-| **[Stitch DevKit](https://github.com/max-listov/stitch-devkit)** | **Keeps agents accurate and organized.** Typed project gates, task discipline and verified release workflows. | Companion verification and release tooling in the public Stitch family (`stitch-devkit` on npm). |
-| **Fleet observability & monitoring** *(coming soon)* | **Watches agents work and visualizes the fleet.** Live operational oversight across sessions, progress and nodes. | Consumes Stitchmux monitoring snapshots, event feeds and control plane — locally or over Stitchwire. |
+| **[StitchMux](https://github.com/max-listov/stitchmux)** | **Runs the agents.** Persistent, self-healing session supervisor and typed control plane. | This repository — runs standalone on one machine, behind a local app, or across a fleet. |
+| **[StitchKit](https://github.com/max-listov/stitchkit)** | **Building blocks agents build projects from.** Contract-first TypeScript framework for Bun and Node (HTTP API, MCP tools, AI-agent tools, CLI, typed clients, agent runtime primitives). | StitchMux is built on StitchKit contracts and runtime executors; agents running here build apps from the same blocks. |
+| **[StitchWire](https://github.com/max-listov/stitchwire)** | **Links machines into a fleet.** Outbound-only broker-mediated transport for declared services, bounded streams and volatile events across NAT — no inbound ports, no reverse SSH tunnels. | Optional multi-machine transport (`@stitchwire/client`). Not needed on a single machine. |
+| **[StitchDevKit](https://github.com/max-listov/stitchdevkit)** | **Keeps agents accurate and organized.** Typed project gates, task discipline and verified release workflows. | Companion verification and release tooling in the public Stitch family (`stitchdevkit` on npm). |
+| **Fleet observability & monitoring** *(coming soon)* | **Watches agents work and visualizes the fleet.** Live operational oversight across sessions, progress and nodes. | Consumes StitchMux monitoring snapshots, event feeds and control plane — locally or over StitchWire. |
 
 See [docs/VISION.md](docs/VISION.md) for the full product direction and deliberate limits.
 
@@ -125,13 +125,13 @@ capabilities, limits, selection semantics and runnable examples.
 `models({ runtime: "opencode" })` reads the host's configured native provider catalog before a chat.
 OpenCode requires an existing authenticated native installation (1.18.20 or newer). It stores its
 native session ID separately, reuses the existing chat/control plane, and preserves it on resume.
-The optional custom Stitchkit harness is explicitly unavailable until its published adapter passes
+The optional custom StitchKit harness is explicitly unavailable until its published adapter passes
 acceptance. See [runtime drivers](docs/architecture/managed-runtime-drivers.md) for setup and limits.
 
 Managed Codex create may select a host-defined launch recipe with only `{ id, revision }`. The host keeps
 the env file, native model-provider flags and required environment names; receipts/status expose only
 the recipe digest and safe capabilities. A recipe may also pin an installed Codex collaboration
-preset; Stitchmux verifies provider support before every turn it starts and never accepts caller-authored mode
+preset; StitchMux verifies provider support before every turn it starts and never accepts caller-authored mode
 settings or instructions. Recipe-less create remains the default. See
 [server-owned control recipes](docs/decisions/2026-08-29-server-owned-control-launch-recipes.md).
 
@@ -157,7 +157,7 @@ supervisor. Its native terminal client attaches to the same writer with `resume 
 Codex CLI 0.147.0 or newer, Unix transport and native remote resume support are required; use
 your existing provider login and permission settings. Ordinary TUI sessions are unchanged.
 
-Stitchmux reads bounded native user/assistant/reasoning/tool/usage/terminal and approval/input events,
+StitchMux reads bounded native user/assistant/reasoning/tool/usage/terminal and approval/input events,
 preserves the same conversation UUID
 across restart, and routes `msg`/`--defer`/`wait` through native turn boundaries. It never
 submits over a partial composer or approval dialog. A disconnected/expired observation is
@@ -231,15 +231,15 @@ An address is `<machine>:<session>`. Each machine chooses its route to a peer in
 | Transport | Use it for | Configured by |
 |---|---|---|
 | ssh | machines that can address each other | `fleet: { <machine>: <alias> }` |
-| [Stitchwire](https://github.com/max-listov/stitchwire) | peers behind NAT connected to a Stitchwire broker (no inbound ports or reverse SSH) | `remoteTransport: { kind: "stitchwire", peers: [<machine>] }` |
+| [StitchWire](https://github.com/max-listov/stitchwire) | peers behind NAT connected to a StitchWire broker (no inbound ports or reverse SSH) | `remoteTransport: { kind: "stitchwire", peers: [<machine>] }` |
 | external adapter | a custom implementation of the remote command contract | `remoteTransport: { peers: [<machine>], socket: <path> }` |
 
-Stitchmux talks directly to the local [Stitchwire](https://github.com/max-listov/stitchwire) agent using the public npm package
+StitchMux talks directly to the local [StitchWire](https://github.com/max-listov/stitchwire) agent using the public npm package
 `@stitchwire/client`. Set `agentSocket` in `remoteTransport` when the agent uses a custom Unix
 socket. To offer the control service as well, set `serviceDirectory` to an absolute, private
 directory, put the grants in `stitchmux.control.callers.json` there and add the full path to
-`stitchmux.control.declaration.json` to the agent's `services.descriptors`. Restart Stitchmux after
-changing the service directory. Single-machine and SSH-only installations need no Stitchwire agent.
+`stitchmux.control.declaration.json` to the agent's `services.descriptors`. Restart StitchMux after
+changing the service directory. Single-machine and SSH-only installations need no StitchWire agent.
 See the [service and grants](docs/architecture/control-plane.md#declared-service-and-native-stream-binding).
 
 Two things are worth knowing before diagnosing a route:
@@ -913,7 +913,7 @@ The fleet tracks `releases/latest/download/release.json`.
 ## Documentation
 
 - [Vision](docs/VISION.md) — product direction, Stitch ecosystem roles and deliberate limits
-- [Control plane](docs/architecture/control-plane.md) — typed local Unix control server, `@stitchmux/client` and Stitchwire declared service
+- [Control plane](docs/architecture/control-plane.md) — typed local Unix control server, `@stitchmux/client` and StitchWire declared service
 - [Managed runtime drivers](docs/architecture/managed-runtime-drivers.md) — Claude Code, Codex, OpenCode, Antigravity and optional custom harness
 - [Monitoring status](docs/architecture/monitoring-status.md) — bounded snapshots, `@stitchmux/client/monitoring` and account quotas
 - [Delegation and sleep](docs/architecture/delegation-and-sleep.md) — create-time delegation authority and reversible sleep/wake

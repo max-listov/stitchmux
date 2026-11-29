@@ -38,7 +38,10 @@ test('a completed turn reports its per-turn spend into the content stream and ke
   const projection = new NativeProjection();
   projection.turnId = 'turn-1';
   projection.content = {
-    buffer: { lifecycle: (...args: unknown[]) => calls.push(args) },
+    buffer: {
+      lifecycle: (...args: unknown[]) => calls.push(args),
+      completeText: () => undefined,
+    },
     publish: () => undefined,
   } as never;
   projection.applyTurnUsage({

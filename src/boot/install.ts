@@ -6,9 +6,10 @@ import {
   type LaunchdHostAdapter,
   reloadLaunchdJob,
 } from 'stitchkit/service-host';
+import { DATA_DIR } from '../config/paths.ts';
 import type { MachineConfig } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
-import { bootArgv } from '../util/env.ts';
+import { bootArgv, IS_DEV } from '../util/env.ts';
 import { HOME, PLATFORM, UID } from '../util/home.ts';
 import { log } from '../util/log.ts';
 import { run } from '../util/spawn.ts';
@@ -18,11 +19,13 @@ import {
   macosLauncherPath,
   verifyMacosBundle,
 } from './macos/bundle.ts';
+import { MACOS_DEFAULT_BUNDLE_ID } from './macos/launcherSource.ts';
 import {
   inspectLaunchdJob,
   launchdJobMatchesPlist,
   launchdPlistPath,
   managedTmuxPlistPath,
+  readLaunchAgentPlist,
   readPlistProgramArguments,
   type SpawnRunner,
   tmuxBootLabel,
@@ -30,6 +33,7 @@ import {
   usesManagedTmuxAgent,
   waitForManagedTmuxReady,
 } from './macos/tmuxAgent.ts';
+import { ownsInstallation } from './ownership.ts';
 import {
   type BootContext,
   renderLaunchdPlist,
@@ -57,7 +61,7 @@ function pathEnv(m: MachineConfig): string {
   return [...new Set(dirs)].join(':');
 }
 
-function context(m: MachineConfig, macosLauncher?: string): BootContext {
+function context(m: MachineConfig, macosLauncher?: string, macosAppBundleId?: string): BootContext {
   return {
     selfArgv: bootArgv(),
     label: m.bootLabel,
@@ -67,10 +71,15 @@ function context(m: MachineConfig, macosLauncher?: string): BootContext {
     pathEnv: pathEnv(m),
     logDir: isMac ? `${HOME}/Library/Logs` : '/var/log',
     ...(macosLauncher ? { macosLauncher } : {}),
+    ...(macosLauncher && macosAppBundleId ? { macosAppBundleId } : {}),
   };
 }
 
-function tmuxContext(m: MachineConfig, macosLauncher: string): TmuxBootContext {
+function tmuxContext(
+  m: MachineConfig,
+  macosLauncher: string,
+  macosAppBundleId?: string,
+): TmuxBootContext {
   if (!m.tmuxBin) throw new Error('tmux binary is not configured (tmux-not-configured)');
   return {
     label: tmuxBootLabel(m),
@@ -81,6 +90,7 @@ function tmuxContext(m: MachineConfig, macosLauncher: string): TmuxBootContext {
     pathEnv: pathEnv(m),
     logDir: `${HOME}/Library/Logs`,
     macosLauncher,
+    ...(macosAppBundleId ? { macosAppBundleId } : {}),
   };
 }
 
@@ -116,7 +126,7 @@ export async function installBoot(
     if (usesManagedTmuxAgent(m)) {
       const tmuxLabel = tmuxBootLabel(m);
       const tmuxPlist = managedTmuxPlistPath(m);
-      const renderedTmux = renderLaunchdTmuxPlist(tmuxContext(m, app.launcherPath));
+      const renderedTmux = renderLaunchdTmuxPlist(tmuxContext(m, app.launcherPath, app.bundleId));
       let previousTmux: string | null = null;
       try {
         previousTmux = readFileSync(tmuxPlist, 'utf8');
@@ -126,8 +136,8 @@ export async function installBoot(
       mkdirSync(dirname(tmuxPlist), { recursive: true });
       const tmuxJob = await inspectLaunchdJob(tmuxLabel);
       if (tmuxJob.running) {
-        if (previousTmux !== renderedTmux) await atomicWrite(tmuxPlist, renderedTmux);
-        if (previousTmux !== null && previousTmux !== renderedTmux) {
+        if (previousTmux !== renderedTmux) {
+          await atomicWrite(tmuxPlist, renderedTmux);
           console.log(
             `updated ${tmuxPlist}; existing ${tmuxLabel} left running to preserve live sessions (takes effect on next planned tmux restart or reboot)`,
           );
@@ -153,7 +163,7 @@ export async function installBoot(
       }
     }
 
-    const ctx = context(m, app.launcherPath);
+    const ctx = context(m, app.launcherPath, app.bundleId);
     const plist = launchdPlistPath(m.bootLabel);
     mkdirSync(dirname(plist), { recursive: true });
     await applyLaunchAgent(m.bootLabel, plist, renderLaunchdPlist(ctx), app.launcherPath);
@@ -186,21 +196,23 @@ export function bootUnitNeedsWrite(current: string | null, rendered: string): bo
   return current !== null && current !== rendered;
 }
 
-function installedMacosLauncher(): string | undefined {
-  const launcher = macosLauncherPath(HOME);
-  if (!existsSync(launcher)) return undefined;
-  return verifyMacosBundle(macosAppPath(HOME)).ok ? launcher : undefined;
+function installedMacosBundle(): { launcherPath: string; bundleId: string } | undefined {
+  const launcherPath = macosLauncherPath(HOME);
+  if (!existsSync(launcherPath)) return undefined;
+  const verified = verifyMacosBundle(macosAppPath(HOME));
+  if (!verified.ok) return undefined;
+  return { launcherPath, bundleId: verified.bundleId ?? MACOS_DEFAULT_BUNDLE_ID };
 }
 
 export async function convergeBootUnit(m: MachineConfig): Promise<boolean> {
-  const macosLauncher = isMac ? installedMacosLauncher() : undefined;
-  if (isMac && macosLauncher === undefined) {
+  const macosBundle = isMac ? installedMacosBundle() : undefined;
+  if (isMac && macosBundle === undefined) {
     log.warn({
       msg: "stitchmux.app is not installed or failed codesign verification — run 'stitchmux install' to enable signed bundle launch",
       appPath: macosAppPath(HOME),
     });
   }
-  const ctx = context(m, macosLauncher);
+  const ctx = context(m, macosBundle?.launcherPath, macosBundle?.bundleId);
   const path = isMac ? launchdPlistPath(m.bootLabel) : systemdUnitPath(m.bootLabel);
   const rendered = isMac ? renderLaunchdPlist(ctx) : renderSystemdUnit(ctx);
   let current: string | null = null;
@@ -221,9 +233,11 @@ export async function convergeBootUnit(m: MachineConfig): Promise<boolean> {
     });
     changed = true;
   }
-  if (isMac && macosLauncher !== undefined && usesManagedTmuxAgent(m)) {
+  if (isMac && macosBundle !== undefined && usesManagedTmuxAgent(m)) {
     const tmuxPlist = managedTmuxPlistPath(m);
-    const renderedTmux = renderLaunchdTmuxPlist(tmuxContext(m, macosLauncher));
+    const renderedTmux = renderLaunchdTmuxPlist(
+      tmuxContext(m, macosBundle.launcherPath, macosBundle.bundleId),
+    );
     let currentTmux: string | null = null;
     try {
       currentTmux = readFileSync(tmuxPlist, 'utf8');
@@ -269,26 +283,53 @@ export async function uninstallBoot(m: MachineConfig): Promise<void> {
 /**
  * Bounce the daemon in place — sessions outlive it, so this never drops a conversation.
  *
- * On macOS, if the on-disk plist was migrated (e.g. wrapped with `stitchmux.app`) and differs from
- * launchd's loaded job definition, performs `bootout` + `bootstrap` so launchd actually picks up
- * the updated plist (`kickstart -k` alone reuses the cached definition).
+ * On macOS, converges the installed plist when this process owns the installation, and performs
+ * `bootout` + `bootstrap` whenever the plist changed (for example, adding
+ * `AssociatedBundleIdentifiers`) or differs from launchd's loaded job definition (`kickstart -k`
+ * alone reuses launchd's cached definition).
  */
 export async function restartBoot(
   m: MachineConfig,
-  options: { runCmd?: SpawnRunner; sleep?: (ms: number) => Promise<void> } = {},
+  options: {
+    runCmd?: SpawnRunner;
+    sleep?: (ms: number) => Promise<void>;
+    apply?: (
+      label: string,
+      plistPath: string,
+      content: string,
+      expectedProgram: string,
+    ) => Promise<void>;
+    converge?: (machine: MachineConfig) => Promise<boolean>;
+    ownsInstall?: boolean;
+    home?: string;
+    uid?: number;
+    platform?: NodeJS.Platform;
+  } = {},
 ): Promise<void> {
   const runCmd = options.runCmd ?? run;
-  if (isMac) {
-    const domain = `gui/${UID}`;
-    const plist = launchdPlistPath(m.bootLabel);
-    const [job, plistArgs] = await Promise.all([
-      inspectLaunchdJob(m.bootLabel, UID, runCmd),
+  const apply = options.apply ?? applyLaunchAgent;
+  const platform = options.platform ?? PLATFORM;
+  const home = options.home ?? HOME;
+  const uid = options.uid ?? UID;
+  if (platform === 'darwin') {
+    const domain = `gui/${uid}`;
+    const plist = launchdPlistPath(m.bootLabel, home);
+    const shouldConverge = options.ownsInstall ?? ownsInstallation(DATA_DIR, IS_DEV, m.pluginMode);
+    const converged = shouldConverge ? await (options.converge ?? convergeBootUnit)(m) : false;
+    const [job, plistArgs, plistSettings] = await Promise.all([
+      inspectLaunchdJob(m.bootLabel, uid, runCmd),
       readPlistProgramArguments(plist, runCmd),
+      readLaunchAgentPlist(plist, runCmd),
     ]);
-    if (plistArgs !== null && !launchdJobMatchesPlist(job, plistArgs)) {
-      const program = plistArgs[0];
+    const effectiveArgs = plistArgs ?? plistSettings?.programArguments ?? null;
+    const expectedProcessType = plistSettings !== null ? plistSettings.processType : undefined;
+    if (
+      effectiveArgs !== null &&
+      (converged || !launchdJobMatchesPlist(job, effectiveArgs, expectedProcessType))
+    ) {
+      const program = effectiveArgs[0];
       if (!program) throw new Error('Daemon plist has no executable');
-      await applyLaunchAgent(m.bootLabel, plist, readFileSync(plist, 'utf8'), program);
+      await apply(m.bootLabel, plist, readFileSync(plist, 'utf8'), program);
       return;
     }
     await runCmd(['launchctl', 'kickstart', '-k', `${domain}/${m.bootLabel}`]);

@@ -1,8 +1,10 @@
 import { join } from 'node:path';
 
 export const MACOS_APP_NAME = 'stitchmux.app';
+export const MACOS_APP_DISPLAY_NAME = 'StitchMux';
 export const MACOS_LAUNCHER_NAME = 'stitchmux-launcher';
 export const MACOS_DEFAULT_BUNDLE_ID = 'com.stitchmux.app';
+export const MACOS_LAUNCHD_PROCESS_TYPE = 'Interactive' as const;
 
 /** Installed path of the signed background `.app` bundle on macOS. */
 export function macosAppPath(home: string): string {

@@ -62,18 +62,14 @@ export async function deliverNativeRuntimePending(
   rateHeld: boolean,
   now = Date.now(),
 ): Promise<number> {
+  const recipientKey = managedPeerKey(managedPeer(m.rcPrefix, s));
+  if (pendingMessageId(ledger, recipientKey, cursors, acked, now) === undefined) return 0;
   try {
     return await withNativeAdmission(m, s, () =>
       deliverLocked(m, s, ledger, cursors, acked, rateHeld, now),
     );
   } catch (error) {
-    const held = pendingMessageId(
-      ledger,
-      managedPeerKey(managedPeer(m.rcPrefix, s)),
-      cursors,
-      acked,
-      now,
-    );
+    const held = pendingMessageId(ledger, recipientKey, cursors, acked, now);
     if (held !== undefined) await writeChatHold(s.name, held, nativeDeliveryHold(error));
     throw error;
   }

@@ -34,11 +34,12 @@
     "@biomejs/biome": "2.6.9",
     "@socket.io/bun-engine": "0.1.2",
     "@types/bun": "^1.4.5",
+    "@types/node": "^26.6.11",
     "@types/pngjs": "6.0.5",
     "@types/react": "^19.3.3",
     "ink-testing-library": "^4.0.0",
     "socket.io": "4.8.4",
-    "stitchkit": "0.134.0",
+    "stitchkit": "0.135.0",
     "typescript": "^7.0.2"
   },
   "dependencies": {
@@ -48,8 +49,8 @@
     "@modelcontextprotocol/server": "2.4.0",
     "@opencode-ai/sdk": "1.19.6",
     "@openrouter/ai-sdk-provider": "3.1.0",
-    "@stitchwire/client": "0.31.1",
-    "ai": "7.0.183",
+    "@stitchwire/client": "0.32.0",
+    "ai": "7.0.184",
     "ink": "^8.0.0",
     "jpeg-js": "0.4.4",
     "pngjs": "7.0.0",
@@ -57,7 +58,7 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "stitchkit": ">=0.134.0 <1"
+    "stitchkit": ">=0.135.0 <1"
   },
   "packageManager": "bun@1.4.5"
 }

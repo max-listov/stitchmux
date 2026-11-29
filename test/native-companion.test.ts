@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { nativeCompanion, requireUniversalNativePackaging } from '../scripts/native-companion.ts';
 
-// The manifest is the owner's published digest, read here without Stitchkit's own packaging
+// The manifest is the owner's published digest, read here without StitchKit's own packaging
 // reader, so agreement is two independent paths to the same bytes.
 const manifestPath = join(
   dirname(Bun.resolveSync('stitchkit/package.json', import.meta.dir)),
@@ -46,7 +46,7 @@ test('a changed byte no longer matches the published digest', () => {
   expect(sha256(changed)).not.toBe(asset.sha256);
 });
 
-// Stitchkit's own refusal, exercised on a copy of the installed package whose addon has one byte
+// StitchKit's own refusal, exercised on a copy of the installed package whose addon has one byte
 // changed after the manifest was written — the substitution the published digest exists to catch.
 const roots: string[] = [];
 afterAll(() => {
@@ -62,7 +62,7 @@ function packagingOutcome(tamper: boolean) {
   mkdirSync(modules);
   const copy = join(modules, 'stitchkit');
   cpSync(installed, copy, { recursive: true });
-  // Everything else Stitchkit needs resolves from this copy's own node_modules.
+  // Everything else StitchKit needs resolves from this copy's own node_modules.
   const manifestOfPackage = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')) as {
     dependencies?: Record<string, string>;
     peerDependencies?: Record<string, string>;
@@ -92,7 +92,7 @@ function packagingOutcome(tamper: boolean) {
   return JSON.parse(out.stdout.toString().trim().split('\n').pop() ?? '{}');
 }
 
-test('Stitchkit packaging refuses an addon changed after its digest was published', () => {
+test('StitchKit packaging refuses an addon changed after its digest was published', () => {
   // Positive control: the untouched copy is ready, so the refusal below is the byte change.
   expect(packagingOutcome(false)).toMatchObject({ state: 'ready' });
   expect(packagingOutcome(true)).toMatchObject({

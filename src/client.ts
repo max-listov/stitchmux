@@ -1,7 +1,7 @@
 /**
- * `@stitchmux/client`: the Stitchmux control contract, its schemas, the refusal catalog, the resident
+ * `@stitchmux/client`: the StitchMux control contract, its schemas, the refusal catalog, the resident
  * status frames and `createInjectedControlClient`, which runs the contract over a transport the
- * caller supplies (a Stitchwire service caller, a browser's fetch, a test double). Loading it runs no
+ * caller supplies (a StitchWire service caller, a browser's fetch, a test double). Loading it runs no
  * Node code, so a browser imports it as it is (`test/client-browser-entry.test.ts`). The client over
  * the local daemon's socket is `@stitchmux/client/socket`; monitoring snapshots are read from
  * `@stitchmux/client/monitoring`.
@@ -52,7 +52,7 @@ export {
   type ControlNativeStreamRequest,
   ControlNativeStreamRequestSchema,
   controlNativeStreamFrame,
-  createStitchmuxNativeStreamProfile,
+  createStitchMuxNativeStreamProfile,
   encodeControlNativeStreamCursor,
   readControlNativeStreamCursor,
   STITCHMUX_NATIVE_STREAM_COMMAND,
@@ -60,7 +60,7 @@ export {
   STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
   STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES,
   STITCHMUX_NATIVE_STREAM_PROFILE,
-  StitchmuxNativeStreamProfileSchema,
+  StitchMuxNativeStreamProfileSchema,
 } from './control/schema/nativeStreamContract.ts';
 export * from './control/schema/public.ts';
 export { ControlWaitResultSchema, currentControlSnapshot } from './control/schema/runtimeOps.ts';

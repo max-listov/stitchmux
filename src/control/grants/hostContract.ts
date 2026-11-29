@@ -55,7 +55,7 @@ const HOST_REFUSALS = [
  * Local-only host administration and pairing contract on `control/api.sock`.
  *
  * Deliberately separate from `controlContract` so `wireControlDescriptor` never exports
- * host-local grant administration, pairing or session-binding operations over Stitchwire.
+ * host-local grant administration, pairing or session-binding operations over StitchWire.
  */
 export const controlHostContract = defineContract(
   { prefix: 'control-host', scope: 'local' },

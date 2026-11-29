@@ -9,7 +9,7 @@ updated: 2026-11-29 01:26 +08:00
 
 # Authority and coverage
 
-The existing Stitchmux daemon observes the configured Codex App Server through its existing Unix
+The existing StitchMux daemon observes the configured Codex App Server through its existing Unix
 control socket. It never starts the provider, resumes a thread, answers an approval, or imports
 external identities into the managed registry. The observer is independent of the full external
 inventory's process/lock/transcript discovery. Multiple consumers share one connection and one
@@ -179,7 +179,7 @@ hosts. Aggregation and rendering are consumer responsibilities.
 
 # Verification and rollback
 
-`test/external-resident.test.ts` uses real native WebSocket and Stitchmux HTTP Unix sockets. It covers
+`test/external-resident.test.ts` uses real native WebSocket and StitchMux HTTP Unix sockets. It covers
 100 concurrent reads without source work, event/list races, approval/input states, unknown flags,
 expiry, absent/invalid sources, cancelled passes, changed roots, reconnect generations, independent
 hosts, bounded/coalescing queues and real daemon restart while the provider survives.

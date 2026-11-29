@@ -4,7 +4,7 @@ description: Capability-aware native session supervision with exact continuation
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-28 09:56 +08:00
+updated: 2026-11-29 08:07 +08:00
 ---
 
 # Managed runtime drivers
@@ -24,7 +24,7 @@ absence or ambiguity fails closed, never creates a replacement conversation.
 The supervisor owns only children it launches. An owned OpenCode server binds authenticated
 loopback on an ephemeral port. Its credential exists in process memory/environment, not argv,
 receipts or projections. No endpoint or executable is accepted from a control caller. The server's
-native store remains authoritative; Stitchmux does not import that store into a second transcript DB.
+native store remains authoritative; StitchMux does not import that store into a second transcript DB.
 
 `reserved → starting → ready → working → waiting-input/approval → terminal` describes admission
 and turns. Disconnection changes availability, not the last terminal outcome. Only native terminal
@@ -104,9 +104,9 @@ fixtures. Its optional coexistence, coding and resident lanes report independent
 
 `src/agent/antigravity/` implements the fifth managed runtime (`runtime: 'antigravity'`,
 `mode: 'native'`) on top of `stitchkit/agent-executor/acp` (`agy acp --stdio --sandbox`).
-Stitchmux already supervises one isolated owner process per session inside its own tmux pane, so
+StitchMux already supervises one isolated owner process per session inside its own tmux pane, so
 `--process-per-session` is deliberately omitted: it spawned a redundant front-router plus worker
-pair per session and introduced multi-second `session/new` stalls. Stitchmux does not duplicate
+pair per session and introduced multi-second `session/new` stalls. StitchMux does not duplicate
 ACP v1 JSON-RPC framing or delta classification.
 
 - **Preflight and availability (`preflight.ts`):** `antigravityBin` (auto-detected by checking
@@ -163,9 +163,12 @@ ACP v1 JSON-RPC framing or delta classification.
   while the periodic delivery pass has not yet deleted the settled pickup from `chat-cursors.json`
   (while any active turn, queued input, or newer due ledger message still blocks as `NOT_IDLE`).
 - **Owner, tool payloads, plan and mailboxes (`owner.ts`, `mailboxes.ts`, `projection.ts`,
-  `acpUpdates.ts`, `plan.ts`, `process.ts`):** `AntigravityOwner` maps `ExecutorDelta` streams
+  `acpMeta.ts`, `plan.ts`, `process.ts`):** `AntigravityOwner` maps `ExecutorDelta` streams
   (`text`, `reasoning`, `tool-call`, `tool-result`, `request`, `request-resolved`, `usage`,
-  `context-usage`, `turn-end`, `error`) onto `ManagedRuntimeSnapshot` and `ContentBuffer`, clears
+  `context-usage`, `turn-end`, `error`) onto `ManagedRuntimeSnapshot` and `ContentBuffer`,
+  finalizes open streaming `assistant` and `reasoning-summary` content items via
+  `ContentBuffer.completeText()` when segments switch and on completed `turn-end` (leaving
+  interrupted, failed or byte-truncated baselines honestly `complete: false`), clears
   `activeTurn` before publishing `terminal` and flushes `content.json` immediately at terminal
   boundaries, reads image support directly from
   `acpSession.initialized.agentCapabilities?.promptCapabilities?.image`, supports
@@ -181,9 +184,8 @@ ACP v1 JSON-RPC framing or delta classification.
   `input`/`inputTruncated`, `output`/`outputTruncated`) through the single sanitizer in
   `src/content/toolPayload.ts`, while `ContentBuffer.tool()` merges `running` metadata into
   `completed` transitions and keeps its 256-slot eviction index (`positions`) free of tool payloads.
-  A temporary `AcpUpdateTracker` (`acpUpdates.ts`) bridges raw ACP `session/update` tool metadata
-  (`title`, `kind`, `locations`, `in_progress`) and optional ACP `plan` updates until the executor
-  publishes them directly on `ExecutorDelta`.
+  `acpMeta.ts` extracts structured ACP tool metadata (`title`, `kind`, `locations`, `status`) and
+  normalizes `request`, `usage` and `context-usage` deltas from `stitchkit/agent-executor/acp`.
   `AntigravityProjection` extracts a read-only `plan` (`RuntimePlan`, max 32 steps, normalizing
   `done` → `completed` while keeping `pending`, `in_progress`, `skipped`, `failed`) from
   `update_steps` calls (and optional ACP `plan` updates), restores the newest `update_steps`
@@ -191,15 +193,32 @@ ACP v1 JSON-RPC framing or delta classification.
   `ControlNativeSnapshot` (included in `subscribeControlNative` change detection).
 - **Subagents visibility and single-writer boundary (`subagents.ts`, `subagentDb.ts`):** Child
   subagents spawned via `invoke_subagent` are discovered read-only from
-  `<profileDataDir>/conversation_summaries.db` (`parent_conversation_id` hierarchy) using a WAL-safe
-  read-only SQLite URI (`file:...?mode=ro` with `PRAGMA query_only = ON` and
-  `PRAGMA busy_timeout = 1000` — never `immutable=1`, which misses uncheckpointed `-wal` rows),
-  enriched with `Role` / `TypeName` metadata from live `invoke_subagent` calls and the parent
-  `transcript.jsonl`, and published as bounded `subagents[]` (max 32) on `ControlNativeSnapshot`.
+  `<profileDataDir>/conversation_summaries.db` (`parent_conversation_id` hierarchy) using WAL-safe
+  read-only SQLite access (`{ readonly: true }`, with `{ create: false }` + `PRAGMA query_only = ON`
+  fallback for cold WAL files — never `immutable=1`, which misses uncheckpointed `-wal` rows),
+  enriched with confirmed `Role` / `TypeName` metadata from live `invoke_subagent` calls and
+  stamp-gated re-scans of the parent `transcript.jsonl` whenever ACP `tool_call_update` omits
+  `rawOutput` or flushes after SQLite, and published as bounded `subagents[]` (max 32) on
+  `ControlNativeSnapshot`.
   Antigravity subagents execute inside the parent `agy acp` process (single-writer invariant), so
   opening a second ACP writer against a child UUID is unsafe; `driverCapabilities.subagents` and
   every `RuntimeSubagent` entry explicitly report `directInput: false`, and operator coordination
   goes through the parent session's `send_message` / `manage_subagents` tools.
+- **Background tasks, scheduled waits, between-turns wakeups and quota failures (`background.ts`,
+  `src/runtime/backgroundProcesses.ts`):** `AntigravityProjection` tracks `run_command` calls with
+  `IsDaemon: true`, async `run_command` outputs carrying a background task id, and non-daemon
+  `run_command` calls that remain open across `turn-end` as bounded `backgroundTasks[]` (max 32),
+  never closing running tasks on `turn-end`, and tracks `schedule` calls as bounded
+  `scheduledWaits[]` (max 32) with computed `expectedAt`. `AntigravityOwner` subscribes to
+  `stitchkit/agent-executor/acp`'s `onUpdate` hook to process post-settle `session/update` frames
+  outside an active `startTurn()` — closing late `run_command` completions and fired `schedule`
+  waits, opening separate autonomous turns (`turn.autonomous: true`, `turn.wakeupReason`) for
+  post-wakeup assistant output, enriching empty `manage_task` (`Action: list`) and `invoke_subagent`
+  results from projection state, classifying quota-exhaustion notices masked behind
+  `stopReason: "end_turn"` as failed turns (`quota-exceeded`), and reconciling live OS background
+  processes on ticks. External callers can stop a background task with an idempotent receipt via
+  `background.stop`, and `stopSession`/`archiveControlSession` clean up tracked background
+  processes and report any survivors in `remainingBackgroundPids`.
 - **Transcript and history (`transcript.ts`, `src/context/antigravity.ts`):** Reads
   `<profileDataDir>/brain/<nativeSession.id>/.system_generated/logs/transcript.jsonl`, decoding
   Antigravity's JSON-encoded `tool_calls[].args`, populating concise tool target summaries on
@@ -356,7 +375,7 @@ archive and are not deleted to make an incompatible rollback appear successful.
 
 ## Diagnostic journal boundary
 
-`src/runtime/journal.ts` provides a metadata-only factory over the published Stitchkit journal.
+`src/runtime/journal.ts` provides a metadata-only factory over the published StitchKit journal.
 Its strict schema accepts lifecycle categories, registration/message UUIDs and hashed native
 correlation, not names, prompts, tool arguments or raw failures. Raw causes remain in the separate
 private diagnostic facility. Daemon and worker identities resolve distinct fixed journal paths.
@@ -368,7 +387,7 @@ Startup inspects the last line of every retained generation under the writer loc
 reports corrupt rows with their file and byte position while preserving the evidence. A file the
 journal cannot keep in place — an unreadable generation, a name that is not a regular file, a torn
 active file with no retention slot — is renamed to `<file>.quarantined-<epoch>` beside the journal
-and never deleted, and the journal starts (Stitchkit's default `onStartupRefusal: 'quarantine'`):
+and never deleted, and the journal starts (StitchKit's default `onStartupRefusal: 'quarantine'`):
 the daemon's control server depends on the journal, so a diagnostic facility must not stop it.
 Four retained slots allow a torn active generation to rotate intact. The status the journal writes
 beside itself (`<journal>.status.json`) is read by `stitchmux doctor`, which names how many records were
@@ -389,10 +408,10 @@ At build time the public `stitchkit/files/packaging` (`createNativePackaging`) r
 native assets come from; stitchmux decides where the installed files go. One JS bundle carries both
 Darwin targets through one multi-target plugin. The main bundle, the routed programs and the Custom
 driver set an exact `naming.entry`, disable splitting, refuse a build that produces more than one
-artifact, and go through `scripts/native-companion.ts`. Stitchkit compares each addon with the digest
+artifact, and go through `scripts/native-companion.ts`. StitchKit compares each addon with the digest
 it published at its own build and hands back the verified bytes; the bundle embeds those bytes and
 that digest, and the installer checks the same digest. A substituted addon fails the build with
-Stitchkit's `NATIVE_ASSET_DIGEST_MISMATCH` (`test/native-companion.test.ts` holds the embedded
+StitchKit's `NATIVE_ASSET_DIGEST_MISMATCH` (`test/native-companion.test.ts` holds the embedded
 digests equal to the published manifest). Packaging is read once per build and reused.
 The main installer materialises only the current machine's addon; the Custom package lays down both,
 and its loader picks by `process.arch`. A missing, corrupt or foreign-architecture addon is never
@@ -452,12 +471,12 @@ forward fix instead. Never delete native history or silently relabel a row as Co
 the external reference harness
 separates its provider registry, owned-server lifetime and native continuation cursor. Its OpenCode
 adapter handles prompt-admission races and correlates assistant messages with native parent IDs.
-Stitchmux uses those ownership principles, not its UI, orchestration framework or application loop.
+StitchMux uses those ownership principles, not its UI, orchestration framework or application loop.
 
 [OpenCode 1.18.20](https://github.com/anomalyco/opencode/tree/7248bc1964b13fa67e601733f89ee9dc6dfa0563)
 provides authenticated HTTP control and structured SSE. `prompt_async` acknowledges admission, not
 completion. `message.updated` carries assistant terminal evidence; `session.status` alone does not
-prove that a particular prompt completed. Native session deletion is not Stitchmux archive.
+prove that a particular prompt completed. Native session deletion is not StitchMux archive.
 
 
 ## Native Claude execution mode
@@ -469,7 +488,7 @@ deployment leans on and that decision is the operator's. `claudeNativeRuntime` p
 drives that SDK exclusively through `stitchkit/agent-executor/claude-sdk` (`createClaudeSdkDriver`,
 `probeCapabilities`, `forkSession`, `findInput`, `readUsage`, `onPermissionRequest`, `onTurnUsage`,
 `onEvent`, `onQueryExit`, `verifyDelegation`), without maintaining a duplicate SDK classifier,
-prompt queue, permission mapper or cumulative usage differencer in Stitchmux. `runtime.list`
+prompt queue, permission mapper or cumulative usage differencer in StitchMux. `runtime.list`
 reports both Claude modes and separates three answers that call for three different actions:
 the CLI is not configured, the mode is not enabled here, or no SDK is present at the configured path.
 
@@ -553,7 +572,7 @@ both consumed: the pull answers "how full is it now" and the push — including 
 names one window and merges onto the reading rather than replacing it. Codex is asked on the account,
 not on the thread, so a session that has taken no turn can still answer.
 
-Stitchkit normalizes the native usage response. Stitchmux stores each window's label, model scope,
+StitchKit normalizes the native usage response. StitchMux stores each window's label, model scope,
 percentage and UTC reset time. The Codex account plan and its windows can accompany per-model
 limits in the same sample. Claude model windows with a measured zero keep that value even when
 the provider omits the display name.

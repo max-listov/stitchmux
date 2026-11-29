@@ -1,14 +1,16 @@
 import type { z } from 'zod';
-import { chatPrincipalKey } from '../../chat/identity.ts';
+import { chatPrincipalKey, managedPeer } from '../../chat/identity.ts';
 import { ChatPrincipalSchema } from '../../chat/identitySchema.ts';
 import { cancelDelegation } from '../../delegation/cancel.ts';
 import type { DelegationCancelSchema } from '../../delegation/schema.ts';
+import { stopControlBackgroundTask } from '../../runtime/backgroundProcesses.ts';
 import { readRuntimeCatalog } from '../../runtime/catalog.ts';
 import { typeKeys } from '../../session/keys.ts';
 import { removeRegisteredSession, restartSession, stopSession } from '../../session/lifecycle.ts';
 import { clearLifecycleBlock } from '../../session/lifecycleBlocks.ts';
 import { loadSessions, setSessionPinned } from '../../session/registry.ts';
 import { withSessionRegistryLock } from '../../session/registryLock.ts';
+import { renameRegisteredSession } from '../../session/rename.ts';
 import { sleepIdleSessions } from '../../session/sleep/autoSleep.ts';
 import {
   assertSleepTarget,
@@ -54,6 +56,7 @@ import type { ControlModelsReadSchema } from '../schema/model.ts';
 import type { ControlNativeReadSchema, ControlNativeResponseSchema } from '../schema/native.ts';
 import { refusals } from '../schema/refusals.ts';
 import type {
+  ControlBackgroundStopSchema,
   ControlCommandsReadSchema,
   ControlMcpControlSchema,
   ControlMcpReadSchema,
@@ -64,7 +67,7 @@ import type {
   ControlRunCommandSchema,
   ControlWaitSchema,
 } from '../schema/runtimeOps.ts';
-import type { ControlCreateSchema } from '../schema/session.ts';
+import type { ControlCreateSchema, ControlRenameSchema } from '../schema/session.ts';
 import { controlTarget } from '../target.ts';
 import type { OperationContext } from './context.ts';
 import {
@@ -367,6 +370,29 @@ export function sessionOperations(context: OperationContext) {
         signal,
         remainingTimeoutMs,
       ),
+    rename: (
+      input: z.output<typeof ControlRenameSchema>,
+      signal?: AbortSignal,
+      remainingTimeoutMs?: RemainingBudget,
+    ) =>
+      runMutation(
+        input.target.session,
+        async ({ signal: admitted }) => {
+          const session = controlTarget(m, input.target);
+          const result = await renameRegisteredSession(m, session.name, input.newName, {
+            signal: admitted,
+            expectedThreadId: input.target.threadId,
+          });
+          return {
+            previousTarget: input.target,
+            target: managedPeer(m.rcPrefix, result.renamed),
+            restarted: result.restarted,
+          };
+        },
+        15_000,
+        signal,
+        remainingTimeoutMs,
+      ),
     keys: (
       input: KeysInput,
       principal: ChatPrincipal,
@@ -465,6 +491,17 @@ export function sessionOperations(context: OperationContext) {
           ...(signal ? { signal } : {}),
           timeoutMs: 30_000,
         })
+        .catch(controlRefusal),
+    backgroundStop: (input: z.output<typeof ControlBackgroundStopSchema>, signal?: AbortSignal) =>
+      mutations
+        .run(
+          input.target.session,
+          ({ signal: admitted }) => stopControlBackgroundTask(m, input, admitted),
+          {
+            ...(signal ? { signal } : {}),
+            timeoutMs: 15_000,
+          },
+        )
         .catch(controlRefusal),
     rewind: (input: z.output<typeof ControlRewindSchema>, signal?: AbortSignal) =>
       mutations

@@ -3,7 +3,7 @@ import { RC_PREFIX_RE } from '../chat/identitySchema.ts';
 
 const path = z.string().startsWith('/');
 
-/** The machine's route to its peers: the Stitchwire agent on this machine. */
+/** The machine's route to its peers: the StitchWire agent on this machine. */
 export const RemoteTransportSchema = z.strictObject({
   kind: z.literal('stitchwire'),
   peers: z.array(z.string().regex(RC_PREFIX_RE)).default([]),

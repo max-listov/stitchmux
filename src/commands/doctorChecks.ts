@@ -47,7 +47,7 @@ function bundlePresent(): boolean {
 }
 
 /** Is the boot daemon registered + running? launchd on macOS, systemd on Linux. */
-async function daemonState(
+export async function daemonState(
   os: NodeJS.Platform,
   bootLabel: string,
 ): Promise<{ manager: string | null; state: string }> {

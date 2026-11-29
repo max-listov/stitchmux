@@ -30,7 +30,7 @@ export type CodexAppFailureKind =
   | 'upgrade-refused'
   | 'connection-lost';
 
-/** Map Stitchkit's Unix socket error kinds to stitchmux's public diagnostic classification. */
+/** Map StitchKit's Unix socket error kinds to stitchmux's public diagnostic classification. */
 export function codexFailureKind(kind: CodexUnixSocketErrorKind): CodexAppFailureKind {
   return kind === 'target-refused' ? 'endpoint-not-listening' : kind;
 }
