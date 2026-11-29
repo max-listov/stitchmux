@@ -6,6 +6,10 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.99.0] — 2026-11-29
+
+macOS Interactive LaunchAgents with AssociatedBundleIdentifiers, session rename, Antigravity background/between-turns projections, signed install.sh and brief status, StitchKit 0.135.0 and StitchWire 0.32.0.
+
 - Added `AssociatedBundleIdentifiers` (`com.stitchmux.app`) and `ProcessType: Interactive` to macOS LaunchAgents (`com.stitchmux.daemon` and `com.stitchmux.tmux`), set the signed app bundle display name to `StitchMux`, added `spawn type` and plist drift checks in `stitchmux doctor` / `stitchmux install` (reloading the daemon via `bootout + bootstrap` without disrupting a live `tmux` server), and added cooperative yielding to transcript index pruning.
 - Added `stitchmux rename <old> <new>` and the `session.rename` control operation to rename managed sessions in place (registry, tmux session, Remote Control identity, metadata, and history).
 - Added Ed25519 manifest signature verification and orchestrator flags (`--version`, `--pubkey`, `--no-install-bun`, `--rc-prefix`, `--json`) to `scripts/install.sh`, plus the lightweight `stitchmux status --brief --json` probe without a full session dump.
