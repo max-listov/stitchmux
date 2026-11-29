@@ -6,6 +6,10 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.100.0] — 2026-11-29
+
+Antigravity ACP compaction, runtime command catalog, subagent telemetry, mid-turn restart recovery, immediate cancel settlement, and stream frame compaction
+
 - Added Antigravity ACP manual compaction (`context.compact`, rejecting empty conversations with `PRECONDITION_FAILED`) and live runtime slash-command catalog discovery (`available_commands_update` persisted to `commands.json` and exposed via `command.list` / `command.run`), and passed `--sandbox` to `agy acp` only when workspace sandboxing is requested.
 - Added measured Antigravity subagent telemetry (`context`, `activeStep`, `updatedAt`) to `ControlNativeSnapshot.subagents[]` and `@stitchmux/client` (`RuntimeSubagentSchema`), along with Antigravity native session identity, cache-token usage, and live turn metrics.
 - Fixed stale accepted `input.json` recovery after mid-turn Antigravity restarts so interrupted turns no longer leave the owner wedged on restart.
