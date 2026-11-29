@@ -38,6 +38,7 @@ const FORBIDDEN_MODULES = [
   'src/tmux/',
   'bun:sqlite',
   'node:child_process',
+  'stitchdevkit',
 ] as const;
 
 /**

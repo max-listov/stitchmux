@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+- Replaced the local npm OIDC publishing, registry inspection, and SLSA v1 provenance verification logic in `scripts/publish-control-client.ts` with `stitchdevkit/release/npm` (`stitchdevkit@0.296.0` in `devDependencies`), adding abbreviated-packument visibility checks and isolated `npm audit signatures` verification.
+
 ## [0.100.0] — 2026-11-29
 
 Antigravity ACP compaction, runtime command catalog, subagent telemetry, mid-turn restart recovery, immediate cancel settlement, and stream frame compaction
