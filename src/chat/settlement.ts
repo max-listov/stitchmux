@@ -50,7 +50,10 @@ export function letterState(
     msg.to.kind === 'owner'
       ? (cursors.telegram ?? 0) > index
       : (cursors.delivered[chatTargetKey(msg.to)] ?? 0) > index;
-  return passed ? 'delivered' : 'pending';
+  if (passed) return 'delivered';
+  const ack = acks.get(msg.id);
+  if (ack === 'cancelled' || ack === 'undeliverable') return ack;
+  return 'pending';
 }
 
 /** Immediate mail retains order; deferred/not-before mail cannot head-of-line block a reply. */
@@ -63,7 +66,7 @@ export function pickPendingDelivery(
 ): { pick: { msg: ChatMessage; idx: number } | null; cursor: number } {
   for (let idx = delivered; idx < ledger.length; idx++) {
     const msg = ledger[idx];
-    if (msg && chatTargetKey(msg.to) === recipientKey && !isConditional(msg))
+    if (msg && chatTargetKey(msg.to) === recipientKey && !isConditional(msg) && !acked.has(msg.id))
       return { pick: { msg, idx }, cursor: idx };
   }
   for (let idx = 0; idx < ledger.length; idx++) {

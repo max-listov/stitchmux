@@ -64,6 +64,10 @@ const CONSUMER_TYPECHECK_PROOF = `import {
   projectValidUntil,
   reconcileUnknownDelivery,
   refusals,
+  type RuntimeSubagent,
+  RuntimeSubagentActiveStepSchema,
+  RuntimeSubagentContextSchema,
+  RuntimeSubagentSchema,
   sampleExternalClock,
   SessionMcpServerSchema,
   type UsageSummary,
@@ -106,6 +110,15 @@ const failure = classifyControlFailure('STREAM_UNAVAILABLE');
 
 const version: string = packageManifest.version;
 const profile: string = nativeStream.profile;
+const sampleSubagentContext: RuntimeSubagent['context'] = RuntimeSubagentContextSchema.parse({
+  usedTokens: 120_000,
+  limitTokens: 1_048_576,
+});
+const sampleSubagentStep: RuntimeSubagent['activeStep'] = RuntimeSubagentActiveStepSchema.parse({
+  kind: 'tool',
+  toolName: 'read_file',
+  summary: 'src/index.ts',
+});
 
 export {
   AccountWatchSnapshotSchema,
@@ -128,6 +141,9 @@ export {
   readUsage,
   reconcileUnknownDelivery,
   refusals,
+  RuntimeSubagentSchema,
+  sampleSubagentContext,
+  sampleSubagentStep,
   SessionMcpServerSchema,
   stopEffect,
   unary,

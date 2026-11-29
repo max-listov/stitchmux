@@ -4,7 +4,7 @@ description: Current image, content replay, selection, steering and context cont
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-08-30
+updated: 2026-11-29 19:40 +08:00
 ---
 
 # One current control surface
@@ -69,6 +69,20 @@ truncated or missed prefixes. Terminal lifecycle completes a turn; EOF never doe
 The cache retains 512 records within 192 KiB replay, 64 baseline items within 192 KiB, 64 KiB text
 per item and a 512 KiB serialized snapshot. Each text record is at most 4096 bytes; UTF-8 boundaries
 are preserved. Request/terminal baseline entries receive retention preference during text floods.
+When a remote stream frame exceeds the 32 KiB chunk or 64 KiB line ceiling, `controlNativeStreamFrame`
+losslessly compacts contiguous `append` deltas and superseded `replace`/`lifecycle` updates per
+`(turnId, itemId)` before shedding so per-delta JSON overhead does not drop message prefixes;
+`controlNativeStreamFrames` (used by `control-native-stream`) paginates multi-chunk catch-up runs
+and multi-item baselines forward in ascending `sequence` order with real cursors and sends empty-content
+metadata heartbeats instead of re-streaming prior pages.
+
+Native runtime heartbeats carry a 5-second fresh lease (`NATIVE_RUNTIME_TTL_MS`). When both the
+owner and provider PIDs remain alive and `connected: true`, expiry within the bounded 30-second
+grace window (`NATIVE_RUNTIME_EXPIRED_GRACE_MS`) is marked `transient: true`: `validateRuntimeLiveness`
+still drops the stale snapshot (`status: 'stale'`, `snapshot: null`), while inventory and event
+observation report `state: 'unknown'` with `lifecycleError: null` instead of terminal `blocked`.
+Dead processes (`producer-stopped`), explicit disconnects, clock skew, and hangs past the grace
+window remain `blocked` with `lifecycleError`.
 There are at most 32 readers with one coalesced notice each, a 50 ms write interval and shared
 filesystem watchers and a shared one-second lease check. A stable notification inode is updated only after atomic snapshot publication.
 Readers add no provider connection, token queue, transcript poll or observer pass.

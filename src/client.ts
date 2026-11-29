@@ -52,6 +52,7 @@ export {
   type ControlNativeStreamRequest,
   ControlNativeStreamRequestSchema,
   controlNativeStreamFrame,
+  controlNativeStreamFrames,
   createStitchMuxNativeStreamProfile,
   encodeControlNativeStreamCursor,
   readControlNativeStreamCursor,

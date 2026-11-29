@@ -3,6 +3,7 @@ import {
   type AcpConfigOption,
   type AcpDriver,
   type AcpSession,
+  type AcpSessionUpdate,
   type AcpUpdateEvent,
   createAcpDriver,
 } from 'stitchkit/agent-executor/acp';
@@ -21,21 +22,32 @@ import {
   listSessionBackgroundProcesses,
 } from '../../runtime/backgroundProcesses.ts';
 import { assertInferenceFreeCreate } from '../../runtime/creation.ts';
-import { readRuntimeInput, writeRuntimeInput } from '../../runtime/input.ts';
+import { inputTurnId, readRuntimeInput, writeRuntimeInput } from '../../runtime/input.ts';
 import { registerRuntimeOwnership } from '../../runtime/ownership.ts';
 import { assertHostProcessSandboxAvailable } from '../../runtime/processSandbox.ts';
 import { mergeStricterSandboxPolicy } from '../../runtime/sandboxSchema.ts';
 import { seedNativeSelection } from '../../runtime/selection.ts';
-import { ManagedRuntimeStatusWriter } from '../../runtime/status.ts';
+import {
+  ManagedRuntimeStatusWriter,
+  readPriorManagedRuntimeSnapshot,
+} from '../../runtime/status.ts';
 import { nativeContextWake } from '../../runtime/wake.ts';
 import { sleepBlocksStart } from '../../session/sleep/store.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
 import { log } from '../../util/log.ts';
 import { verifySessionProfile } from '../claude/namedProfiles.ts';
+import type { ControlCommand } from '../claude/native/commandSchema.ts';
+import {
+  claudeCommands,
+  type SupportedCommand,
+  writeClaudeCommands,
+} from '../claude/native/commands.ts';
+import { grantIdentity } from '../launch/identityEnv.ts';
 import { buildAntigravityDriverConfig } from './acpMeta.ts';
 import { detectAntigravityQuotaError } from './background.ts';
 import { writeAntigravityCatalog } from './catalog.ts';
+import { LiveTurnUsageTracker } from './liveUsage.ts';
 import {
   type AntigravityMailboxes,
   applyAntigravityInterrupt,
@@ -54,12 +66,13 @@ import {
   readAntigravityVersion,
 } from './preflight.ts';
 import { AntigravityProjection } from './projection.ts';
+import { syncAntigravitySubagents } from './subagentDiscovery.ts';
 import {
   antigravitySessionDataDir,
   extractSubagentInvocationsFromTranscript,
   subagentTranscriptStamp,
-  syncAntigravitySubagents,
 } from './subagents.ts';
+import { SubagentTelemetryCache } from './subagentTelemetry.ts';
 import { antigravityTranscriptPath } from './transcript.ts';
 
 /**
@@ -73,19 +86,59 @@ import { antigravityTranscriptPath } from './transcript.ts';
 const DEFAULT_AUTONOMOUS_SETTLE_MS = 1_500;
 const BG_PROCESS_RECONCILE_MS = 2_000;
 
+/** Extract normalized slash commands from an ACP `available_commands_update` notification. */
+export function extractAcpAvailableCommands(update: AcpSessionUpdate): ControlCommand[] | null {
+  if (update.sessionUpdate !== 'available_commands_update') return null;
+  if (!Array.isArray(update.availableCommands)) return null;
+  const list: SupportedCommand[] = [];
+  const seen = new Set<string>();
+  for (const raw of update.availableCommands) {
+    if (!raw || typeof raw !== 'object') continue;
+    const entry = raw as {
+      name?: unknown;
+      description?: unknown;
+      input?: { hint?: unknown } | null;
+    };
+    const normalized = typeof entry.name === 'string' ? entry.name.trim().replace(/^\/+/, '') : '';
+    if (normalized.length === 0) continue;
+    const key = normalized.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const description = typeof entry.description === 'string' ? entry.description : undefined;
+    const argumentHint =
+      entry.input && typeof entry.input === 'object' && typeof entry.input.hint === 'string'
+        ? entry.input.hint
+        : undefined;
+    list.push({
+      name: normalized,
+      ...(description !== undefined ? { description } : {}),
+      ...(argumentHint !== undefined ? { argumentHint } : {}),
+    });
+  }
+  return claudeCommands(list);
+}
+
 export class AntigravityOwner {
   private admitted: { content: ContentProducer; projection: AntigravityProjection } | null = null;
   private writer: ManagedRuntimeStatusWriter;
   private driver: AcpDriver | null = null;
   private acpSession: AcpSession | null = null;
   private activeTurn: AgentEngineTurn | null = null;
+  private availableCommands: ControlCommand[] | null = null;
   private failure: unknown = null;
   private dispatched: string | null = null;
   private lastPublished = 0;
   private lastSequence = -1;
   private lastBgReconcile = 0;
   private autonomousTimer: ReturnType<typeof setTimeout> | null = null;
-  private subagentStamps = { db: '', transcript: '' };
+  private subagentStamps: {
+    db: string;
+    transcript: string;
+    children?: string;
+    parentContext?: string;
+  } = { db: '', transcript: '' };
+  private subagentTelemetry = new SubagentTelemetryCache();
+  private liveUsage = new LiveTurnUsageTracker();
   private resolvedFiles = new Map<string, Uint8Array>();
   private abort = new AbortController();
   private contextPump: NativeContextPump;
@@ -165,6 +218,17 @@ export class AntigravityOwner {
     const probe = await readAntigravityVersion(executable);
     const version = probe.ok ? probe.version : 'unknown';
 
+    const sessionEnv: Record<string, string> = {
+      ...launch.extraEnv,
+      ...Object.fromEntries(
+        ['STITCHMUX_CONFIG', 'STITCHMUX_CACHE_DIR', 'STITCHMUX_DATA_DIR'].flatMap((name) =>
+          process.env[name] === undefined ? [] : [[name, process.env[name]]],
+        ),
+      ),
+      STITCHMUX_STATE_DIR: this.m.stateDir,
+    };
+    grantIdentity(sessionEnv, this.m, this.session);
+
     this.driver = this.driverFactory(
       buildAntigravityDriverConfig({
         m: this.m,
@@ -172,7 +236,7 @@ export class AntigravityOwner {
         executable,
         dirFlags: launch.dirFlags,
         dataDir: launch.dataDir,
-        extraEnv: launch.extraEnv,
+        extraEnv: sessionEnv,
         delegated,
         sandboxProfile,
         resolveFile: async (reference) => {
@@ -194,7 +258,7 @@ export class AntigravityOwner {
         engine: 'acp',
         profileId: launch.profileId,
         home: HOME,
-        ...(Object.keys(launch.extraEnv).length === 0 ? {} : { env: launch.extraEnv }),
+        env: sessionEnv,
       },
       cwd: this.session.dir,
       ...(resumedId === undefined ? {} : { nativeThreadId: resumedId }),
@@ -237,14 +301,47 @@ export class AntigravityOwner {
     // Clients may read native items immediately on observing ready.
     await content.writer.flushPending();
 
+    if (admitted.delegation === undefined) {
+      if (this.availableCommands !== null) {
+        await writeClaudeCommands(this.m, admitted, this.availableCommands);
+      } else if (acpSession.commands.length > 0) {
+        await writeClaudeCommands(
+          this.m,
+          admitted,
+          claudeCommands(acpSession.commands.map((name) => ({ name }))),
+        );
+      }
+    }
+
     await this.syncConfigState(acpSession.configOptions, 'admission', null);
     await this.seedInitialSelection(acpSession.configOptions);
 
-    // ACP has `reconcile: 'none'`, so a dispatch interrupted before `accepted` cannot be safely
-    // re-sent automatically: mark it `uncertain` on startup so no duplicate turn is emitted.
+    // Reconcile any mailbox entry left behind by a previous owner process before going ready:
+    // - `dispatching` (interrupted before `accepted`) stays `uncertain` so no duplicate turn runs.
+    // - `accepted` without `terminal` belongs to a dead ACP process and would otherwise deadlock
+    //   all future mail delivery once this fresh owner starts with `turn: null`.
     const priorInput = readRuntimeInput(this.m, this.session);
     if (priorInput?.phase === 'dispatching') {
       await writeRuntimeInput(this.m, this.session, { ...priorInput, phase: 'uncertain' });
+    } else if (priorInput?.phase === 'accepted' && priorInput.terminal === undefined) {
+      const priorTurnId = inputTurnId(priorInput);
+      const priorSnapshot = readPriorManagedRuntimeSnapshot(this.m, admitted);
+      if (priorSnapshot?.turn?.id === priorTurnId && priorSnapshot.turn.status !== 'inProgress') {
+        await writeRuntimeInput(this.m, this.session, {
+          ...priorInput,
+          terminal: priorSnapshot.turn.status,
+        });
+      } else {
+        await writeRuntimeInput(this.m, this.session, {
+          ...priorInput,
+          terminal: 'interrupted',
+        });
+        if (priorSnapshot?.turn?.id === priorTurnId && priorSnapshot.turn.status === 'inProgress') {
+          this.observation.projection.failTurn(priorTurnId, 'interrupted', 'owner-restarted');
+          this.observation.content.publish();
+          await content.writer.flushPending();
+        }
+      }
     }
 
     const transcriptPath = antigravityTranscriptPath(admitted, this.m);
@@ -274,6 +371,7 @@ export class AntigravityOwner {
     }
     this.applyBackgroundStopHint();
     await this.reconcileBackgroundTasks();
+    this.pollLiveTurnUsage();
     this.refreshSubagents(false);
     const snap = this.observation.projection.snapshot();
     if (Date.now() - this.lastPublished >= 1_000 || snap.sequence !== this.lastSequence) {
@@ -328,13 +426,20 @@ export class AntigravityOwner {
 
   private serveContext(signal: AbortSignal): void {
     this.contextPump.start(signal, async (contextSignal) => {
-      const api = antigravityContextApi(this.m, this.session);
+      const api = antigravityContextApi(this.m, this.session, (inner) => this.compactTurn(inner));
       const wake = nativeContextWake(this.m, this.session, contextSignal);
       let pending = false;
       try {
         while (!contextSignal.aborted) {
           if (wake.changed() || pending) {
-            await applyContextCommands(this.m, this.session, this.generation, api, contextSignal);
+            await applyContextCommands(
+              this.m,
+              this.session,
+              this.generation,
+              api,
+              contextSignal,
+              () => this.publishContextBoundary(),
+            );
             pending = contextMutationPending(this.m, this.session);
           }
           await wake.wait(pending ? 200 : 60_000);
@@ -345,19 +450,64 @@ export class AntigravityOwner {
     });
   }
 
+  private async compactTurn(signal: AbortSignal): Promise<void> {
+    const session = this.acpSession;
+    if (!session || this.activeTurn !== null) {
+      throw new Error('Antigravity session is not idle for compaction');
+    }
+    const nativeId = `compact-${Date.now()}`;
+    const startedAt = new Date().toISOString();
+    this.liveUsage.beginTurn(nativeId, antigravityTranscriptPath(this.session, this.m));
+    this.observation.projection.startTurn(nativeId, startedAt);
+    await this.publishNow();
+    const turn = await session.startTurn({
+      turnId: nativeId,
+      clientId: crypto.randomUUID(),
+      input: [{ type: 'text', text: '/compact' }],
+    });
+    this.activeTurn = turn;
+    await this.drainTurn(turn, nativeId);
+    signal.throwIfAborted();
+  }
+
+  private async publishContextBoundary(): Promise<void> {
+    if (!this.admitted) return;
+    this.admitted.content.buffer.resetContext();
+    this.admitted.content.publish();
+    await this.admitted.content.writer.flushPending();
+  }
+
+  private pollLiveTurnUsage(): void {
+    if (!this.admitted) return;
+    const update = this.liveUsage.poll(antigravityTranscriptPath(this.session, this.m));
+    if (update !== null) {
+      this.admitted.projection.recordTurnUsage(update.turnId, update.body, update.usage);
+    }
+  }
+
   private refreshSubagents(force: boolean): void {
     const parentId = this.session.nativeSession?.id;
     if (!parentId || !this.admitted) return;
     const projection = this.admitted.projection;
+    const snap = projection.snapshot();
+    const parentContext =
+      snap.contextUsage !== undefined
+        ? {
+            model: snap.nativeSelection?.model.model ?? this.session.modelSelection?.model ?? null,
+            limitTokens: snap.contextUsage.limitTokens,
+          }
+        : null;
     const subagents = syncAntigravitySubagents({
       dataDir: antigravitySessionDataDir(this.session, this.m),
       parentId,
       transcriptPath: antigravityTranscriptPath(this.session, this.m),
       force,
       stamps: this.subagentStamps,
-      current: projection.snapshot().subagents ?? [],
+      current: snap.subagents ?? [],
       known: projection.knownSubagents,
       seed: (entries) => projection.seedSubagentMeta(entries),
+      parentContext,
+      cache: this.subagentTelemetry,
     });
     if (subagents !== null) projection.setSubagents(subagents);
   }
@@ -419,7 +569,15 @@ export class AntigravityOwner {
   }
 
   private handleAcpUpdate(event: AcpUpdateEvent): void {
-    if (event.duringActiveTurn || this.abort.signal.aborted || !this.admitted) return;
+    if (this.abort.signal.aborted) return;
+    const advertisedCommands = extractAcpAvailableCommands(event.update);
+    if (advertisedCommands !== null) {
+      this.availableCommands = advertisedCommands;
+      if (this.admitted && this.session.delegation === undefined) {
+        void writeClaudeCommands(this.m, this.session, advertisedCommands).catch(() => undefined);
+      }
+    }
+    if (event.duringActiveTurn || !this.admitted) return;
     if (event.deltas.length === 0) return;
     const projection = this.admitted.projection;
     let touchedAutonomous = false;
@@ -485,6 +643,7 @@ export class AntigravityOwner {
       phase: 'dispatching',
       dispatchedAt: startedAt,
     });
+    this.liveUsage.beginTurn(input.nativeId, antigravityTranscriptPath(this.session, this.m));
     this.observation.projection.startTurn(input.nativeId, startedAt);
     await this.publishNow();
 
@@ -523,6 +682,7 @@ export class AntigravityOwner {
               : null;
           if (quotaError !== null) {
             this.observation.projection.failTurn(turnId, 'failed', quotaError);
+            await this.markInputTerminal(turnId, 'failed');
             this.observation.content.publish();
             await this.observation.content.writer.flushPending();
             await this.publishNow();
@@ -530,6 +690,18 @@ export class AntigravityOwner {
           }
         }
         this.observation.projection.applyDelta(delta);
+        if (isTerminal) {
+          await this.markInputTerminal(turnId, delta.outcome);
+        }
+        if (delta.type === 'usage' || isTerminal) {
+          this.liveUsage.clear();
+        } else if (
+          delta.type === 'context-usage' ||
+          delta.type === 'tool-call' ||
+          delta.type === 'tool-result'
+        ) {
+          this.pollLiveTurnUsage();
+        }
         if (
           isTerminal ||
           (delta.type === 'tool-result' &&
@@ -550,6 +722,7 @@ export class AntigravityOwner {
           this.activeTurn = null;
         }
         this.observation.projection.failTurn(turnId, 'failed');
+        await this.markInputTerminal(turnId, 'failed');
         this.observation.content.publish();
         await this.observation.content.writer.flushPending();
         await this.publishNow();
@@ -561,6 +734,7 @@ export class AntigravityOwner {
       }
       if (!sawTerminal) {
         this.observation.projection.failTurn(turnId, 'failed');
+        await this.markInputTerminal(turnId, 'failed').catch(() => undefined);
         this.observation.content.publish();
         await this.observation.content.writer.flushPending().catch(() => undefined);
         await this.publishNow().catch(() => undefined);
@@ -568,6 +742,7 @@ export class AntigravityOwner {
       this.failure = error;
       await this.report(error);
     } finally {
+      this.liveUsage.clear();
       if (this.activeTurn === turn) {
         this.activeTurn = null;
       }
@@ -577,6 +752,20 @@ export class AntigravityOwner {
           () => undefined,
         );
       }
+    }
+  }
+
+  private async markInputTerminal(
+    turnId: string,
+    terminal: 'completed' | 'interrupted' | 'failed',
+  ): Promise<void> {
+    const current = readRuntimeInput(this.m, this.session);
+    if (
+      current?.phase === 'accepted' &&
+      inputTurnId(current) === turnId &&
+      current.terminal === undefined
+    ) {
+      await writeRuntimeInput(this.m, this.session, { ...current, terminal });
     }
   }
 }

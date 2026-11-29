@@ -2,6 +2,7 @@ import type { ControlNativeSnapshot } from '../control/schema/native.ts';
 import {
   ControlNativeStreamRequestSchema,
   controlNativeStreamFrame,
+  controlNativeStreamFrames,
   NativeStreamFrameUnrepresentable,
   readControlNativeStreamCursor,
   STITCHMUX_NATIVE_STREAM_HEARTBEAT_MS,
@@ -38,8 +39,25 @@ async function boundedStdin(maxBytes: number): Promise<string> {
 }
 
 /** False when the reader is gone, which ends the stream rather than feeding a closed pipe. */
-function writeFrame(snapshot: ControlNativeSnapshot): Promise<boolean> {
-  return writeOut(`${JSON.stringify(controlNativeStreamFrame(snapshot))}\n`);
+async function writeFrames(snapshot: ControlNativeSnapshot): Promise<boolean> {
+  for (const frame of controlNativeStreamFrames(snapshot)) {
+    if (!(await writeOut(`${JSON.stringify(frame)}\n`))) return false;
+  }
+  return true;
+}
+
+/** Re-emit only fresh lease/metadata on idle heartbeats instead of re-sending prior content pages. */
+function writeHeartbeat(snapshot: ControlNativeSnapshot): Promise<boolean> {
+  return writeOut(
+    `${JSON.stringify(
+      controlNativeStreamFrame({
+        ...snapshot,
+        reset: null,
+        records: [],
+        baseline: [],
+      }),
+    )}\n`,
+  );
 }
 
 /**
@@ -89,13 +107,13 @@ export async function cmdControlNativeStream(): Promise<number> {
         if (last !== null) {
           if (Date.parse(last.expiresAt) <= Date.now())
             throw new Error('Native stream lease expired');
-          if (!(await writeFrame(last))) break;
+          if (!(await writeHeartbeat(last))) break;
         }
         continue;
       }
       if (outcome.value.done) break;
       last = outcome.value.value;
-      if (!(await writeFrame(last))) break;
+      if (!(await writeFrames(last))) break;
       pending = iterator.next();
     }
     return 0;

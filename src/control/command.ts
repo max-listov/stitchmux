@@ -27,6 +27,10 @@ import { controlTarget } from './target.ts';
  */
 export function readControlCommands(m: MachineConfig, target: ManagedPeer) {
   const session = controlTarget(m, target);
+  if (!runtimeCapabilities(session).commandCatalog)
+    throw refusals.errors.UNSUPPORTED({
+      message: 'This runtime does not expose a command catalog',
+    });
   return { target, data: readClaudeCommands(m, session) };
 }
 
@@ -38,7 +42,7 @@ export async function runControlCommand(
   const session = controlTarget(m, input.target);
   if (session.delegation !== undefined)
     delegationRefused('Delegated execution policy is immutable');
-  if (!hasNativeRuntime(session))
+  if (!hasNativeRuntime(session) || !runtimeCapabilities(session).commandCatalog)
     throw refusals.errors.UNSUPPORTED({ message: 'This runtime does not accept commands' });
   const commands = readClaudeCommands(m, session);
   const command = resolveCommand(commands, input.command);

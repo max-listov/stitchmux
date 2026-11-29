@@ -1,4 +1,6 @@
 import type { z } from 'zod';
+import { antigravityTranscriptPath } from '../agent/antigravity/transcript.ts';
+import { antigravityHasCompactionHistory } from '../context/antigravity.ts';
 import {
   compactNativeContext,
   readContextOperation,
@@ -57,6 +59,14 @@ export async function compactControlContext(
   const session = exactTarget(m, input);
   if (!runtimeCapabilities(session).compaction)
     throw refusals.errors.UNSUPPORTED({ message: 'Native compaction is unavailable' });
+  if (
+    session.agent === 'antigravity' &&
+    !antigravityHasCompactionHistory(antigravityTranscriptPath(session, m))
+  ) {
+    throw refusals.errors.PRECONDITION_FAILED({
+      message: 'Conversation has no history to compact yet',
+    });
+  }
   const operation = await compactNativeContext(
     m,
     session,

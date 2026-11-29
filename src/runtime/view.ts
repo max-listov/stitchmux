@@ -63,7 +63,8 @@ export function managedRuntimeView(
   now = Date.now(),
 ): {
   read: ManagedRuntimeRead;
-  state: 'working' | 'idle' | 'blocked';
+  state: 'working' | 'idle' | 'blocked' | 'unknown';
+  lifecycleError: string | null;
   atPrompt: string | null;
   turnStartedAt: string | null;
   activity: NativeActivity;
@@ -75,11 +76,22 @@ export function managedRuntimeView(
   // The runtime's own measurement, not a pane scrape: a native session has no pane to read, which is
   // why it reported no context at all before this.
   const context = nativeContextInfo(read.snapshot);
+  const transientExpired = read.status === 'stale' && read.transient === true;
   const state =
-    native === 'working' ? 'working' : native === 'idle' || atPrompt !== null ? 'idle' : 'blocked';
+    native === 'working'
+      ? 'working'
+      : native === 'idle' || atPrompt !== null
+        ? 'idle'
+        : transientExpired
+          ? 'unknown'
+          : 'blocked';
   return {
     read,
     state,
+    lifecycleError:
+      state === 'blocked'
+        ? `native status unavailable: ${read.reason ?? read.snapshot?.reason ?? 'unknown'}`
+        : null,
     atPrompt,
     turnStartedAt: native === 'working' ? (read.snapshot?.turn?.startedAt ?? null) : null,
     activity:

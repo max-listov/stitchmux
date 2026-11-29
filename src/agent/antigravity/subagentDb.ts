@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RuntimeSubagentState } from '../../runtime/projectionSchema.ts';
+import { normalizeIsoTimestamp } from './subagentTelemetry.ts';
 
 export const ANTIGRAVITY_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -15,6 +16,7 @@ export interface SubagentDbRow {
   agentName: string | null;
   state: RuntimeSubagentState;
   stepCount: number | null;
+  lastModifiedTime: string | null;
 }
 
 /** Path to Antigravity's live SQLite summary index under a profile data directory. */
@@ -77,6 +79,7 @@ interface RawSummaryRow {
   not_fully_idle: unknown;
   killed: unknown;
   step_count: number | null;
+  last_modified_time: string | null;
 }
 
 function toDbRow(raw: RawSummaryRow): SubagentDbRow | null {
@@ -100,6 +103,7 @@ function toDbRow(raw: RawSummaryRow): SubagentDbRow | null {
       typeof raw.step_count === 'number' && Number.isInteger(raw.step_count) && raw.step_count >= 0
         ? raw.step_count
         : null,
+    lastModifiedTime: normalizeIsoTimestamp(raw.last_modified_time),
   };
 }
 
@@ -160,7 +164,8 @@ export function querySubagentsFromDb(
         status,
         not_fully_idle,
         killed,
-        step_count
+        step_count,
+        last_modified_time
       FROM tree
       ORDER BY last_modified_time DESC, conversation_id ASC
       LIMIT ?3
@@ -200,7 +205,8 @@ export function querySubagentStatesById(
         status,
         not_fully_idle,
         killed,
-        step_count
+        step_count,
+        last_modified_time
       FROM conversation_summaries
       WHERE conversation_id = ?1
       LIMIT 1
@@ -226,6 +232,7 @@ export function querySubagentStatesById(
           raw.step_count >= 0
             ? raw.step_count
             : null,
+        lastModifiedTime: normalizeIsoTimestamp(raw.last_modified_time),
       });
     }
   });

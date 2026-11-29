@@ -6,6 +6,11 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+- Added Antigravity ACP manual compaction (`context.compact`, rejecting empty conversations with `PRECONDITION_FAILED`) and live runtime slash-command catalog discovery (`available_commands_update` persisted to `commands.json` and exposed via `command.list` / `command.run`), and passed `--sandbox` to `agy acp` only when workspace sandboxing is requested.
+- Added measured Antigravity subagent telemetry (`context`, `activeStep`, `updatedAt`) to `ControlNativeSnapshot.subagents[]` and `@stitchmux/client` (`RuntimeSubagentSchema`), along with Antigravity native session identity, cache-token usage, and live turn metrics.
+- Fixed stale accepted `input.json` recovery after mid-turn Antigravity restarts so interrupted turns no longer leave the owner wedged on restart.
+- Fixed immediate `message.cancel` and superseded pickup settlement, compacted oversized native-stream frames without chunk-gap drops, and eliminated transient `expired` status blips during active lease renewal.
+
 ## [0.99.0] — 2026-11-29
 
 macOS Interactive LaunchAgents with AssociatedBundleIdentifiers, session rename, Antigravity background/between-turns projections, signed install.sh and brief status, StitchKit 0.135.0 and StitchWire 0.32.0.

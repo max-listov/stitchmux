@@ -118,7 +118,10 @@ async function buildRow(
   const native = hasNativeRuntime(s) ? managedRuntimeView(m, s) : null;
   const activity = latestActivityMs(lastActivityMs(s, m), native?.activity.atMs ?? null);
   const fileMtime = transcriptMtimeMs(s, m);
-  if (startedAt === undefined && native?.read.status !== 'live') {
+  const nativeAlive =
+    native?.read.status === 'live' ||
+    (native?.read.status === 'stale' && native.read.transient === true);
+  if (startedAt === undefined && !nativeAlive) {
     scanCache.delete(s.name); // stopped → drop stale scan so a restart re-captures
     const block = readLifecycleBlockForSession(m, s);
     const sleeping = showsAsSleeping(m, s, false);
@@ -252,10 +255,7 @@ async function buildRow(
     state,
     atPrompt: scan.atPrompt,
     waitingFor: readWaiting(s.name)?.target ?? null,
-    lifecycleError:
-      native?.state === 'blocked'
-        ? `native status unavailable: ${native.read.reason ?? native.read.snapshot?.reason ?? 'unknown'}`
-        : null,
+    lifecycleError: native?.lifecycleError ?? null,
     // Model from native selection or jsonl transcript first, with fresh status-line metrics as
     // fallback for running interactive Claude sessions before their first assistant turn — never
     // scraped from a rendered statusline whitelist.

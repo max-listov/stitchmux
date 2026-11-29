@@ -9,7 +9,7 @@ import { HOME } from '../../util/home.ts';
 import { run } from '../../util/spawn.ts';
 import { compareSemver } from '../../util/version.ts';
 
-/** Minimum Antigravity CLI version verified with `agy acp --stdio --sandbox`. */
+/** Minimum Antigravity CLI version verified with `agy acp --stdio`. */
 export const ANTIGRAVITY_MIN_VERSION = '1.5.14';
 
 /** Minimum Antigravity CLI version supporting `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` for named profiles. */
@@ -81,15 +81,19 @@ export function resetAntigravityVersionMemoryCache(): void {
  * StitchMux already supervises one dedicated owner process per session inside its own tmux pane,
  * so `--process-per-session` would spawn a redundant front-router + worker pair per session (which
  * also exhibited 15–42s `session/new` stalls on live hosts).
+ *
+ * `--sandbox` enables Antigravity's terminal sandbox restrictions and is passed only when the
+ * session requests sandbox isolation, runs as a delegated read-only child, or performs an
+ * ephemeral catalog probe.
  */
 export function antigravityAcpArgs(
   dirFlags: readonly string[],
-  options: { includeDefaultCustomizations?: boolean } = {},
+  options: { includeDefaultCustomizations?: boolean; sandbox?: boolean } = {},
 ): string[] {
   return [
     'acp',
     '--stdio',
-    '--sandbox',
+    ...(options.sandbox ? ['--sandbox'] : []),
     ...(options.includeDefaultCustomizations === false
       ? ['--include-default-customizations=false']
       : []),

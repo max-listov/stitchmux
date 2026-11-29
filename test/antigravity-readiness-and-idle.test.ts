@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { buildAntigravityDriverConfig } from '../src/agent/antigravity/acpMeta.ts';
 import {
   readAntigravityModels,
   validateAntigravitySelection,
@@ -34,6 +35,7 @@ import {
   STATUS_MAX_ITEMS,
 } from '../src/monitoring/schema.ts';
 import { readRuntimeInput } from '../src/runtime/input.ts';
+import { nativeProvider } from '../src/runtime/provider.ts';
 import { initialTurnOptions, readSelection } from '../src/runtime/selection.ts';
 import { NativeTurnOptionsSchema } from '../src/runtime/selectionSchema.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
@@ -141,10 +143,15 @@ exit 1
     resetAntigravityVersionMemoryCache();
     expect(await readAntigravityVersion(failBin)).toEqual({ ok: true, version: '1.5.18' });
 
-    // ACP launch args never include `--process-per-session`.
+    // ACP launch args omit `--sandbox` by default (full-access sessions), include it when requested,
+    // and never include `--process-per-session`.
     const args = antigravityAcpArgs(['--data-dir', '/tmp/agy']);
-    expect(args).toEqual(['acp', '--stdio', '--sandbox', '--data-dir', '/tmp/agy']);
+    expect(args).toEqual(['acp', '--stdio', '--data-dir', '/tmp/agy']);
+    expect(args).not.toContain('--sandbox');
     expect(args).not.toContain('--process-per-session');
+
+    const sandboxedArgs = antigravityAcpArgs(['--data-dir', '/tmp/agy'], { sandbox: true });
+    expect(sandboxedArgs).toEqual(['acp', '--stdio', '--sandbox', '--data-dir', '/tmp/agy']);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -550,6 +557,67 @@ test('modelSelection.effort at session.create applies directly on open and refus
     expect(hostModels.data.length).toBe(3);
   } finally {
     await owner.close().catch(() => undefined);
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity ACP omits --sandbox for unsandboxed full-access sessions and preserves it for sandboxed/delegated sessions', () => {
+  const f = antigravityFixture();
+  try {
+    const baseInput = {
+      m: f.m,
+      session: f.session,
+      executable: f.m.antigravityBin ?? '/usr/bin/agy',
+      dirFlags: [] as readonly string[],
+      dataDir: f.m.antigravityDataDir ?? f.dir,
+      extraEnv: {},
+      resolveFile: async () => new Uint8Array(),
+    };
+    const fullAccess = buildAntigravityDriverConfig({
+      ...baseInput,
+      delegated: null,
+      sandboxProfile: undefined,
+    });
+    expect(fullAccess.args).toEqual(['acp', '--stdio']);
+    const providerArgv = nativeProvider('antigravity').buildArgv(
+      f.session,
+      f.m,
+      baseInput.executable,
+      false,
+    );
+    expect(providerArgv.slice(0, 3)).toEqual([baseInput.executable, 'acp', '--stdio']);
+    expect(providerArgv).not.toContain('--sandbox');
+
+    const sandboxed = buildAntigravityDriverConfig({
+      ...baseInput,
+      delegated: null,
+      sandboxProfile: 'workspace-strict',
+    });
+    expect(sandboxed.args).toEqual(['acp', '--stdio', '--sandbox']);
+    expect(
+      nativeProvider('antigravity').buildArgv(
+        { ...f.session, sandbox: 'workspace-strict' },
+        f.m,
+        baseInput.executable,
+        false,
+      ),
+    ).toContain('--sandbox');
+
+    const delegated = buildAntigravityDriverConfig({
+      ...baseInput,
+      delegated: {
+        includeDefaultCustomizations: false,
+        sandboxProfile: 'workspace-readonly',
+      },
+      sandboxProfile: undefined,
+    });
+    expect(delegated.args).toEqual([
+      'acp',
+      '--stdio',
+      '--sandbox',
+      '--include-default-customizations=false',
+    ]);
+  } finally {
     rmSync(f.dir, { recursive: true, force: true });
   }
 });

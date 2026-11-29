@@ -56,7 +56,7 @@ export async function msgCancel(
       );
     }
   }
-  const carried = pendingImmediate(ledger, loadCursors(machine), { from, task: cancelTask });
+  const carried = pendingImmediate(ledger, loadCursors(machine), { from, task: cancelTask }, acked);
   if (carried.length > 0) {
     console.log(
       `${carried.length} immediate message(s) for '${cancelTask}' are still on their way — immediate mail has no withdrawal, it is handed over at the recipient's next opportunity`,

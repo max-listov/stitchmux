@@ -6,6 +6,11 @@ import { PlanLimitsSchema } from './planLimitsSchema.ts';
 import { NativeSelectionEvidenceSchema } from './selectionSchema.ts';
 
 export const NATIVE_RUNTIME_TTL_MS = 5_000;
+/**
+ * Bounded grace window past `expiresAt` during which an alive, connected runtime process whose
+ * heartbeat briefly lagged under host CPU load reports `unknown` instead of terminal `blocked`.
+ */
+export const NATIVE_RUNTIME_EXPIRED_GRACE_MS = 30_000;
 export const NATIVE_RUNTIME_MAX_BYTES = 128 * 1024;
 export const NATIVE_RUNTIME_MAX_EVENTS = 128;
 export const NATIVE_RUNTIME_MAX_NATIVE_ITEMS = 128;
@@ -43,6 +48,7 @@ export const NativeUsageSchema = z
     totalTokens: z.number().int().nonnegative().nullable(),
     inputTokens: z.number().int().nonnegative().nullable(),
     cachedInputTokens: z.number().int().nonnegative().nullable(),
+    cacheCreationInputTokens: z.number().int().nonnegative().nullable().optional(),
     outputTokens: z.number().int().nonnegative().nullable(),
     reasoningOutputTokens: z.number().int().nonnegative().nullable(),
   })
@@ -216,6 +222,33 @@ export type RuntimePlan = z.infer<typeof RuntimePlanSchema>;
 export const RuntimeSubagentStateSchema = z.enum(['working', 'idle', 'killed', 'unknown']);
 export type RuntimeSubagentState = z.infer<typeof RuntimeSubagentStateSchema>;
 
+/** Measured context window fill of a child subagent, absent/null when unmeasured. */
+export const RuntimeSubagentContextSchema = z
+  .object({
+    usedTokens: z.number().int().nonnegative(),
+    limitTokens: z.number().int().positive(),
+  })
+  .strict();
+export type RuntimeSubagentContext = z.infer<typeof RuntimeSubagentContextSchema>;
+
+export const RuntimeSubagentActiveStepKindSchema = z.enum([
+  'thinking',
+  'tool',
+  'responding',
+  'waiting',
+]);
+export type RuntimeSubagentActiveStepKind = z.infer<typeof RuntimeSubagentActiveStepKindSchema>;
+
+/** Short description of the step a working subagent is currently executing. */
+export const RuntimeSubagentActiveStepSchema = z
+  .object({
+    kind: RuntimeSubagentActiveStepKindSchema,
+    toolName: z.string().min(1).max(128).nullable(),
+    summary: z.string().min(1).max(256).nullable(),
+  })
+  .strict();
+export type RuntimeSubagentActiveStep = z.infer<typeof RuntimeSubagentActiveStepSchema>;
+
 /**
  * One child conversation spawned inside a runtime that owns its subagents (such as Antigravity).
  * `directInput: false` states honestly that the child lives inside the parent process and accepts
@@ -232,6 +265,9 @@ export const RuntimeSubagentSchema = z
     stepCount: z.number().int().nonnegative().nullable(),
     nestingDepth: z.number().int().nonnegative().nullable(),
     directInput: z.literal(false),
+    context: RuntimeSubagentContextSchema.nullable().optional(),
+    activeStep: RuntimeSubagentActiveStepSchema.nullable().optional(),
+    updatedAt: z.iso.datetime().nullable().optional(),
   })
   .strict();
 export type RuntimeSubagent = z.infer<typeof RuntimeSubagentSchema>;

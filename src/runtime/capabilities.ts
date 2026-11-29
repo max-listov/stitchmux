@@ -214,8 +214,10 @@ const capabilities = {
     selectionDefaults: true,
     turnOptions: true,
     imageInput: true,
+    commandCatalog: true,
     permissionModes: true,
     history: true,
+    compaction: true,
     subagents: {
       observe: true,
       transcript: true,
@@ -270,7 +272,14 @@ export function runtimeCapabilities(
       ? {}
       : { turnSteering: false, approval: false, input: false }),
     ...(delegatedAntigravity
-      ? { turnSteering: false, approval: false, input: false, permissionModes: false }
+      ? {
+          turnSteering: false,
+          approval: false,
+          input: false,
+          permissionModes: false,
+          commandCatalog: false,
+          compaction: false,
+        }
       : {}),
     sleep: ['codex', 'claude', 'antigravity'].includes(session.agent),
   };

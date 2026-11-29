@@ -227,8 +227,7 @@ function observeWithInputs(
         ...UNSEEN,
         running: true,
         waitingAt: native.atPrompt,
-        blocked:
-          native.read.status === 'live' ? null : `native status unavailable: ${native.read.reason}`,
+        blocked: native.lifecycleError,
         turnStartedMs: native.turnStartedAt === null ? null : Date.parse(native.turnStartedAt),
       },
     };

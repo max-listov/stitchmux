@@ -22,6 +22,30 @@ export function managedRuntimeRoot(
   return join(m.stateDir, 'native-runtime', key);
 }
 
+/** Read the last on-disk snapshot for this exact session regardless of liveness (for startup recovery). */
+export function readPriorManagedRuntimeSnapshot(
+  m: MachineConfig,
+  s: Session,
+): ManagedRuntimeSnapshot | null {
+  const snapshot = readPrivateJson(
+    join(managedRuntimeRoot(m, s), 'status.json'),
+    ManagedRuntimeSnapshotSchema,
+    NATIVE_RUNTIME_MAX_BYTES,
+  );
+  if (
+    snapshot === null ||
+    snapshot.provider !== s.agent ||
+    snapshot.machine !== m.rcPrefix ||
+    snapshot.session !== s.name ||
+    snapshot.threadId !== s.uuid ||
+    snapshot.registrationGeneration !== s.registrationGeneration ||
+    snapshot.nativeSession?.id !== s.nativeSession?.id ||
+    snapshot.nativeSession?.runtime !== s.agent
+  )
+    return null;
+  return snapshot;
+}
+
 export function readManagedRuntimeStatus(
   m: MachineConfig,
   s: Session,

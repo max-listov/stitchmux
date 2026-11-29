@@ -45,11 +45,20 @@ export function nativePickupSettled(
     return false;
   if (input === null || input.messageId !== pickup.messageId || input.phase !== 'accepted')
     return false;
+  if (input.terminal !== undefined) return true;
+  if (s.agent === 'custom') return false;
+  const turn = read.snapshot.turn;
+  if (turn === null || turn.status === 'inProgress') return false;
   const turnId = inputTurnId(input);
   const currentTurnId = input.continuations.at(-1)?.turnId ?? turnId;
-  return s.agent === 'custom'
-    ? input.terminal !== undefined
-    : read.snapshot.turn?.id === currentTurnId && read.snapshot.turn.status !== 'inProgress';
+  if (turn.id === currentTurnId) return true;
+  // A later turn (such as an autonomous background-task wakeup) that started strictly after this
+  // pickup was injected and has finished proves the earlier turn already ended even when the
+  // runtime did not record `input.terminal`.
+  if (turn.startedAt === null) return false;
+  const turnStarted = Date.parse(turn.startedAt);
+  const injected = Date.parse(pickup.injectedAt);
+  return Number.isFinite(turnStarted) && Number.isFinite(injected) && turnStarted > injected;
 }
 
 /** Existing chat ledger is the only queue. The runtime mailbox is one durable dispatch receipt. */
@@ -109,10 +118,10 @@ async function deliverLocked(
       const previousComplete =
         input === null ||
         (input.phase === 'accepted' &&
-          (s.agent === 'custom'
-            ? input.terminal !== undefined
-            : read.snapshot.turn?.id === inputTurnId(input) &&
-              read.snapshot.turn.status !== 'inProgress'));
+          (input.terminal !== undefined ||
+            (s.agent !== 'custom' &&
+              read.snapshot.turn?.id === inputTurnId(input) &&
+              read.snapshot.turn.status !== 'inProgress')));
       const slot = pickup.ledgerIndex === null ? null : ledger[pickup.ledgerIndex];
       if (
         pickup.native?.phase === 'intent' &&
@@ -165,8 +174,14 @@ async function deliverLocked(
     const settled = nativePickupSettled(s, pickup, input, read);
     if (settled) {
       const turn = read.snapshot.turn;
-      if (turn !== null && turn.status !== 'inProgress')
-        advanceMessageOperation(m, s, pickup.messageId, input.terminal ?? turn.status, turnId, now);
+      const currentTurnId = input.continuations.at(-1)?.turnId ?? turnId;
+      const terminalStatus =
+        input.terminal ??
+        (turn !== null && turn.id === currentTurnId && turn.status !== 'inProgress'
+          ? turn.status
+          : null);
+      if (terminalStatus !== null)
+        advanceMessageOperation(m, s, pickup.messageId, terminalStatus, turnId, now);
       if (pickup.conditional) appendAck(m, pickup.messageId, 'daemon', recipient);
       delete cursors.pickups[key];
       clearChatHold(s.name);

@@ -3,8 +3,10 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appendAck, loadAcks } from '../src/chat/ackLog.ts';
-import { cliPrincipal, managedPeer } from '../src/chat/identity.ts';
-import { appendMessage } from '../src/chat/ledger.ts';
+import { loadCursors, saveCursors } from '../src/chat/cursors.ts';
+import { chatTargetKey, cliPrincipal, managedPeer } from '../src/chat/identity.ts';
+import { appendMessage, loadLedger } from '../src/chat/ledger.ts';
+import { pickPendingDelivery } from '../src/chat/settlement.ts';
 import { chatAckPath } from '../src/config/paths.ts';
 import { cancelControlMessage } from '../src/control/messageCancel.ts';
 import type { ChatMessage, MachineConfig } from '../src/types.ts';
@@ -56,13 +58,36 @@ test('a letter that already arrived says delivered, not cancelled', () => {
   expect(cancelControlMessage(m, { messageId: message.id }, me).outcome).toBe('delivered');
 });
 
-test('an immediate letter has no interval in which to be taken back', () => {
+test('an undelivered immediate letter can be withdrawn and is skipped by delivery', () => {
   const { m } = setup();
   const me = cliPrincipal(m.rcPrefix);
   const message = letter(m, me, false);
-  expect(cancelControlMessage(m, { messageId: message.id }, me).outcome).toBe('delivered');
-  // And nothing was written: a tombstone for a letter that never waits is a lie in an append-only log.
-  expect(loadAcks(m).has(message.id)).toBe(false);
+  expect(cancelControlMessage(m, { messageId: message.id }, me).outcome).toBe('cancelled');
+  expect(loadAcks(m).get(message.id)).toBe('cancelled');
+  const key = chatTargetKey(message.to);
+  const acked = new Set(loadAcks(m).keys());
+  expect(pickPendingDelivery(loadLedger(m), key, 0, acked, Date.now()).pick).toBeNull();
+});
+
+test('an immediate letter already passed by the cursor or armed in a pickup says delivered', async () => {
+  const { m } = setup();
+  const me = cliPrincipal(m.rcPrefix);
+  const passed = letter(m, me, false);
+  const armed = letter(m, me, false);
+  const key = chatTargetKey(passed.to);
+  const cursors = loadCursors(m);
+  cursors.delivered[key] = 1;
+  cursors.pickups[key] = {
+    messageId: armed.id,
+    injectedAt: new Date().toISOString(),
+    ledgerIndex: 1,
+    conditional: false,
+  };
+  await saveCursors(m, cursors);
+  expect(cancelControlMessage(m, { messageId: passed.id }, me).outcome).toBe('delivered');
+  expect(cancelControlMessage(m, { messageId: armed.id }, me).outcome).toBe('delivered');
+  expect(loadAcks(m).has(passed.id)).toBe(false);
+  expect(loadAcks(m).has(armed.id)).toBe(false);
 });
 
 test("another party's letter is refused by name, not reported as missing", () => {

@@ -301,7 +301,7 @@ export async function probeAntigravityHostModels(
   }
   const driver = createAcpDriver({
     executable,
-    args: antigravityAcpArgs(launch.dirFlags),
+    args: antigravityAcpArgs(launch.dirFlags, { sandbox: true }),
     requestTimeoutMs: 25_000,
   });
   // The metadata worker gets an empty workspace, never the whole shared temp directory.

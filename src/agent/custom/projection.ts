@@ -9,6 +9,7 @@ import type { AgentHarnessPendingApproval } from 'stitchkit/agent-runtime/harnes
 import type { ContentBuffer } from '../../content/buffer.ts';
 import type { RuntimeAppliedProfile } from '../../policy/runtimeProfile.ts';
 import type { NativePendingRequest } from '../../runtime/projectionSchema.ts';
+import { NATIVE_RUNTIME_TTL_MS } from '../../runtime/projectionSchema.ts';
 import type { ManagedRuntimeSnapshot } from '../../runtime/schema.ts';
 import type { NativeModelSelection } from '../../runtime/selectionSchema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
@@ -109,7 +110,7 @@ export class CustomProjection {
   touch(kind: ManagedRuntimeSnapshot['events'][number]['kind'] = 'state'): void {
     const now = Date.now();
     this.value.observedAt = new Date(now).toISOString();
-    this.value.expiresAt = new Date(now + 5000).toISOString();
+    this.value.expiresAt = new Date(now + NATIVE_RUNTIME_TTL_MS).toISOString();
     this.value.events.push({
       sequence: ++this.value.sequence,
       at: this.value.observedAt,

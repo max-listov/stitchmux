@@ -74,8 +74,47 @@ const offsetOf = (cursor: string | undefined): number => {
   return value;
 };
 
+/** Extract a stable marker from one completed Antigravity `CHECKPOINT` transcript line. */
+export function antigravityCheckpointMarker(raw: string | undefined): string | null {
+  if (!raw?.includes('CHECKPOINT')) return null;
+  try {
+    const entry = JSON.parse(raw) as {
+      type?: unknown;
+      status?: unknown;
+      step_index?: unknown;
+      created_at?: unknown;
+    };
+    if (entry.type !== 'CHECKPOINT' || entry.status !== 'DONE') return null;
+    const step = typeof entry.step_index === 'number' ? String(entry.step_index) : '';
+    const createdAt = typeof entry.created_at === 'string' ? entry.created_at : '';
+    return step || createdAt ? `${step}:${createdAt}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the Antigravity transcript already has at least one completed model turn to compact. */
+export function antigravityHasCompactionHistory(transcriptPath: string | null): boolean {
+  if (transcriptPath === null || !existsSync(transcriptPath)) return false;
+  const lines = readFileSync(transcriptPath, 'utf8').split('\n');
+  for (const raw of lines) {
+    if (!raw.includes('PLANNER_RESPONSE')) continue;
+    try {
+      const entry = JSON.parse(raw) as { type?: unknown };
+      if (entry.type === 'PLANNER_RESPONSE') return true;
+    } catch {
+      // Ignore malformed/partial lines.
+    }
+  }
+  return false;
+}
+
 /** Context API for Antigravity native sessions backed by `brain/<id>/.../transcript.jsonl`. */
-export function antigravityContextApi(m: MachineConfig, s: Session): NativeContextApi {
+export function antigravityContextApi(
+  m: MachineConfig,
+  s: Session,
+  compactTurn?: (signal: AbortSignal) => Promise<void>,
+): NativeContextApi {
   const path = antigravityTranscriptPath(s, m);
   return {
     async history(query) {
@@ -102,12 +141,25 @@ export function antigravityContextApi(m: MachineConfig, s: Session): NativeConte
       );
     },
     async compactionMarker() {
-      return null;
+      if (path === null || !existsSync(path)) return null;
+      let marker: string | null = null;
+      for (const raw of readFileSync(path, 'utf8').split('\n')) {
+        marker = antigravityCheckpointMarker(raw) ?? marker;
+      }
+      return marker;
     },
-    async compact() {
-      throw refusals.errors.UNSUPPORTED({
-        message: 'Antigravity runtime does not support manual compaction',
-      });
+    async compact(signal) {
+      if (!compactTurn) {
+        throw refusals.errors.UNSUPPORTED({
+          message: 'Antigravity runtime does not support manual compaction',
+        });
+      }
+      if (!antigravityHasCompactionHistory(path)) {
+        throw refusals.errors.PRECONDITION_FAILED({
+          message: 'Conversation has no history to compact yet',
+        });
+      }
+      await compactTurn(signal);
     },
   };
 }

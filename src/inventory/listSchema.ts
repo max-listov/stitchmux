@@ -14,7 +14,14 @@ import { NativeAccountSchema } from '../runtime/projectionSchema.ts';
 /** Live state of a session. working/idle resolve pane, lifecycle and bounded turn evidence;
  *  stopped = not running;
  *  external = a live Claude session running OUTSIDE stitchmux (discovered, read-only). */
-export const SessionStateSchema = z.enum(['working', 'idle', 'stopped', 'blocked', 'external']);
+export const SessionStateSchema = z.enum([
+  'working',
+  'idle',
+  'stopped',
+  'blocked',
+  'external',
+  'unknown',
+]);
 
 /** Context-window fill. Tokens are null when claude surfaces no statusline AND no
  *  transcript usage exists yet — we never invent a window. */

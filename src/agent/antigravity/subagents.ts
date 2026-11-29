@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { isAntigravityProfileBinding } from '../../config/antigravityProfileSchema.ts';
-import { type RuntimeSubagent, RuntimeSubagentSchema } from '../../runtime/projectionSchema.ts';
+import type { RuntimeSubagent } from '../../runtime/projectionSchema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { isRecord, str } from '../transcript/normalize.ts';
 import { antigravityProfileDataDir } from './namedProfiles.ts';
@@ -12,9 +12,6 @@ import {
   antigravitySummariesDbPath,
   inspectAntigravityConversationIdle,
   isDescendantInDb,
-  MAX_SUBAGENTS,
-  querySubagentsFromDb,
-  subagentDbStamp,
 } from './subagentDb.ts';
 
 export {
@@ -231,104 +228,6 @@ export function extractSubagentInvocationsFromTranscript(
     }
   }
   return map;
-}
-
-/**
- * Discover bounded child subagent summaries for a parent Antigravity session by merging live
- * WAL-safe `conversation_summaries.db` state with `invoke_subagent` role/typeName metadata.
- */
-export function discoverAntigravitySubagents(
-  dataDir: string,
-  parentSessionId: string,
-  knownMeta: ReadonlyMap<string, SubagentInvocationMeta>,
-): RuntimeSubagent[] {
-  if (!ANTIGRAVITY_UUID_RE.test(parentSessionId)) return [];
-  const dbPath = antigravitySummariesDbPath(dataDir);
-  const dbRows = querySubagentsFromDb(dbPath, parentSessionId);
-  const byId = new Map<string, RuntimeSubagent>();
-
-  for (const row of dbRows) {
-    const meta = knownMeta.get(row.conversationId);
-    const parsed = RuntimeSubagentSchema.safeParse({
-      conversationId: row.conversationId,
-      parentSessionId: row.parentConversationId,
-      role: meta?.role ?? null,
-      typeName: meta?.typeName ?? null,
-      agentName: row.agentName,
-      state: row.state,
-      stepCount: row.stepCount,
-      nestingDepth: row.nestingDepth,
-      directInput: false,
-    });
-    if (parsed.success) byId.set(row.conversationId, parsed.data);
-  }
-
-  // Include freshly spawned subagents observed from `invoke_subagent` before SQLite flushes.
-  for (const [conversationId, meta] of knownMeta) {
-    if (byId.size >= MAX_SUBAGENTS) break;
-    if (byId.has(conversationId) || !ANTIGRAVITY_UUID_RE.test(conversationId)) continue;
-    const parsed = RuntimeSubagentSchema.safeParse({
-      conversationId,
-      parentSessionId,
-      role: meta.role,
-      typeName: meta.typeName,
-      agentName: null,
-      state: 'unknown',
-      stepCount: null,
-      nestingDepth: 1,
-      directInput: false,
-    });
-    if (parsed.success) byId.set(conversationId, parsed.data);
-  }
-
-  return [...byId.values()].slice(0, MAX_SUBAGENTS);
-}
-
-/**
- * Reconcile live `subagents[]` from `conversation_summaries.db` and, only when a discovered
- * child still lacks confirmed `role`/`typeName` and `transcript.jsonl` has changed, re-scan the
- * parent transcript (live ACP `tool_call_update` for `invoke_subagent` may omit `rawOutput`).
- */
-export function syncAntigravitySubagents(input: {
-  dataDir: string;
-  parentId: string;
-  transcriptPath: string | null;
-  force: boolean;
-  stamps: { db: string; transcript: string };
-  current: readonly RuntimeSubagent[];
-  known: ReadonlyMap<string, SubagentInvocationMeta>;
-  seed: (entries: ReadonlyMap<string, SubagentInvocationMeta>) => void;
-}): RuntimeSubagent[] | null {
-  const dbStamp = subagentDbStamp(input.dataDir);
-  const transcriptStamp = subagentTranscriptStamp(input.transcriptPath);
-  const hasMissingMeta = input.current.some((sub) => sub.role === null && sub.typeName === null);
-  const transcriptChanged = transcriptStamp !== input.stamps.transcript;
-  if (!input.force && dbStamp === input.stamps.db && (!hasMissingMeta || !transcriptChanged)) {
-    return null;
-  }
-  input.stamps.db = dbStamp;
-  let subagents = discoverAntigravitySubagents(input.dataDir, input.parentId, input.known);
-  if (
-    input.transcriptPath !== null &&
-    transcriptChanged &&
-    subagents.some((sub) => sub.role === null && sub.typeName === null)
-  ) {
-    input.stamps.transcript = transcriptStamp;
-    const recovered = extractSubagentInvocationsFromTranscript(input.transcriptPath);
-    if (recovered.size > 0) {
-      input.seed(recovered);
-      subagents = subagents.map((sub) => {
-        const meta = input.known.get(sub.conversationId);
-        if (!meta) return sub;
-        return {
-          ...sub,
-          role: sub.role ?? meta.role,
-          typeName: sub.typeName ?? meta.typeName,
-        };
-      });
-    }
-  }
-  return subagents.length > 0 || input.current.length > 0 ? subagents : null;
 }
 
 export type AntigravitySubagentResolution =

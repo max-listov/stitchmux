@@ -4,7 +4,7 @@ description: Capability-aware native session supervision with exact continuation
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-29 08:07 +08:00
+updated: 2026-11-29 23:25 +08:00
 ---
 
 # Managed runtime drivers
@@ -103,7 +103,8 @@ fixtures. Its optional coexistence, coding and resident lanes report independent
 ## Antigravity ACP runtime
 
 `src/agent/antigravity/` implements the fifth managed runtime (`runtime: 'antigravity'`,
-`mode: 'native'`) on top of `stitchkit/agent-executor/acp` (`agy acp --stdio --sandbox`).
+`mode: 'native'`) on top of `stitchkit/agent-executor/acp` (`agy acp --stdio`, adding `--sandbox`
+for sandbox-isolated sessions, delegated read-only children and ephemeral host catalog probes).
 StitchMux already supervises one isolated owner process per session inside its own tmux pane, so
 `--process-per-session` is deliberately omitted: it spawned a redundant front-router plus worker
 pair per session and introduced multi-second `session/new` stalls. StitchMux does not duplicate
@@ -174,11 +175,32 @@ ACP v1 JSON-RPC framing or delta classification.
   `acpSession.initialized.agentCapabilities?.promptCapabilities?.image`, supports
   `selection.update` (`model` + `effort` → `thought_level`), `permissionModes` (`default` ↔
   `default`, `acceptEdits` ↔ `accept-edits`, `bypassPermissions` ↔ `auto`, `plan` ↔ `plan`),
+  `commandCatalog` (`available_commands_update` persisted to `commands.json` and served via
+  `command.list` / `command.run`), `compaction` (`/compact` turn verified by `CHECKPOINT` records
+  in `transcript.jsonl`, rejecting empty conversations with `PRECONDITION_FAILED`),
   pinned `imageInput`, `approval` (`approvalEnforcement: 'agent-initiated'`), `interrupt`
   (`session/cancel`), host `antigravityMcpServers` forwarding, and process restart resume via
   `session/resume` / `session/load` preserving `threadId` and `nativeSession.id`. Because ACP
   declares `reconcile: 'none'`, an interrupted `dispatching` receipt settles as `uncertain` on
   startup rather than re-sending automatically.
+- **Session identity (`owner.ts`):** like every other native owner, `AntigravityOwner.open()` calls
+  `grantIdentity` and passes `STITCHMUX_SESSION`, `STITCHMUX_ADDRESS`, a freshly rotated
+  `STITCHMUX_CHAT_CREDENTIAL` and the stitchmux root variables into the ACP process environment
+  (`profile.env`, also forwarded through the optional process sandbox). Tools the agent runs inherit
+  them, so `stitchmux msg` from inside the session is signed as that session and carries a reply
+  route, and `doctor` stops listing it under `mutedChat`. A running session gets its identity at its
+  next start.
+- **Usage and cache (`acpMeta.ts`, `liveUsage.ts`):** `agy acp` reports `inputTokens` without the
+  cache-read part, so the driver runs with `usageInputIncludesCachedRead: false` and the published
+  `inputTokens` is the full input with `cachedInputTokens <= inputTokens`. `cacheCreationInputTokens`
+  (ACP `cachedWriteTokens`) and `reasoningOutputTokens` (ACP `thoughtTokens`) are carried when the
+  agent names them; a counter it does not name stays `null`, a named zero stays `0`. ACP delivers a
+  prompt's usage only when the prompt ends, so during a turn `LiveTurnUsageTracker` reads the
+  `PLANNER_RESPONSE` rows appended to the conversation's `transcript.jsonl` since the turn began
+  (`input_tokens`, `cache_read_tokens`, `output_tokens`) and publishes running totals on the same
+  `<turnId>:usage` item; the authoritative ACP usage replaces them at the end of the turn. The
+  transcript row format belongs to the Antigravity CLI and is not a documented interface: a row it
+  stops writing leaves the live figure absent, never a fabricated one.
   All five native drivers (`antigravity`, `claude`, `codex`, `opencode`, `custom`) populate bounded,
   secret-redacted `ToolObservation` fields (`title`, `summary`, `kind`, `locations`,
   `input`/`inputTruncated`, `output`/`outputTruncated`) through the single sanitizer in

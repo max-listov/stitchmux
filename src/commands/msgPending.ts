@@ -19,11 +19,13 @@ export function msgPending(
   wanted: string | undefined,
 ): number {
   const ledger = loadLedger(machine);
+  const acks = loadAcks(machine);
+  const cursors = loadCursors(machine);
   const live = deliverableTargets(machine);
   const waiting = [
     ...pendingConditional(
       ledger,
-      loadAcks(machine),
+      acks,
       wanted === undefined ? { live } : { task: wanted, live },
     ).map((msg) => ({
       msg,
@@ -31,8 +33,9 @@ export function msgPending(
     })),
     ...pendingImmediate(
       ledger,
-      loadCursors(machine),
+      cursors,
       wanted === undefined ? { live } : { task: wanted, live },
+      acks,
     ).map((msg) => ({
       msg,
       kind: 'immediate',
@@ -43,8 +46,8 @@ export function msgPending(
   // Folding it into "waiting" said a colleague was owed an answer; dropping it silently would
   // hide that a letter was lost. It is history now, and history is what the ledger keeps.
   const stranded = [
-    ...pendingConditional(ledger, loadAcks(machine), wanted === undefined ? {} : { task: wanted }),
-    ...pendingImmediate(ledger, loadCursors(machine), wanted === undefined ? {} : { task: wanted }),
+    ...pendingConditional(ledger, acks, wanted === undefined ? {} : { task: wanted }),
+    ...pendingImmediate(ledger, cursors, wanted === undefined ? {} : { task: wanted }, acks),
   ].filter((msg) => msg.to.kind === 'managed' && !live.has(chatTargetKey(msg.to))).length;
   const strandedLine =
     stranded === 0

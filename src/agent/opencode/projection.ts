@@ -3,6 +3,7 @@ import type { ApplicationPolicyEvidence } from '../../policy/reference.ts';
 import { ApplicationPolicyEvidenceSchema } from '../../policy/reference.ts';
 import { openCodePermissionScope } from '../../runtime/permissionScope.ts';
 import type { NativeItem, NativePendingRequest } from '../../runtime/projectionSchema.ts';
+import { NATIVE_RUNTIME_TTL_MS } from '../../runtime/projectionSchema.ts';
 import type { ManagedRuntimeSnapshot } from '../../runtime/schema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { openCodeUsage, recordUsage } from '../../usage/live.ts';
@@ -82,7 +83,7 @@ export class OpenCodeProjection {
     const now = Date.now();
     this.value.sequence++;
     this.value.observedAt = new Date(now).toISOString();
-    this.value.expiresAt = new Date(now + 5_000).toISOString();
+    this.value.expiresAt = new Date(now + NATIVE_RUNTIME_TTL_MS).toISOString();
     this.value.events.push({
       sequence: this.value.sequence,
       kind,

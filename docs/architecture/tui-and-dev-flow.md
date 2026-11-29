@@ -4,7 +4,7 @@ description: Как устроен терминальный UI (Ink) и как �
 type: architecture
 status: active
 created: 2026-06-09
-updated: 2026-11-27 18:09 +08:00
+updated: 2026-11-29 19:40 +08:00
 ---
 
 # TUI (Ink) и dev-флоу
@@ -39,13 +39,13 @@ Bun-stitchmux **заменил** bash-stitchmux локально (bash-демо�
   бандл они не попадают): `bun run stage` → `bun build --target=bun --external react-devtools-core` →
   `~/.stitchmux/staged/stitchmux.js` (для локального теста апдейта). Логика — `scripts/release.ts`.
   (`react-devtools-core` external: Ink тянет его только в СВОЁМ dev-режиме, в проде не нужен.)
-- **Апдейт**: `stitchmux update` — **локальный staged ПЕРВЫМ** (тестим сборку локально), иначе remote: `release.json` —
+- **Апдейт**: `stitchmux update` — **локальный staged ПЕРВЫМ** (тестим сборку локально без релиза и коммита), иначе remote: `release.json` —
   подписанный Ed25519 `CliBuildManifest` (ключ в `src/release/trust.ts`, закрытый — секрет CI
   `STITCHMUX_RELEASE_SIGNING_KEY`; плоские `version`/`url`/`sha256` — для прежних stitchmux и `install.sh`) →
   подпись до скачивания → `applyCliUpdate` stitchkit (только https и публичные хосты, если нет
   `releaseAllowPrivateHosts`; лимиты размера и времени; кандидат запускается `bun <кандидат> version` ДО подмены).
-  Atomic swap `~/.stitchmux/app/stitchmux.js` (+`.bak` и его digest `.bak.sha256`) → bounce демона (`kickstart -k`). **Сессии переживают** (tmux
-  независим от демона); каждый `_run` подхватывает новый код на следующем рестарте. Откат: `stitchmux update --rollback` (`rollbackCliUpdate` сверяет `.bak` с записанным digest).
+  Atomic swap `~/.local/share/stitchmux/app/stitchmux.js` (+`.bak` и его digest `.bak.sha256`) → bounce демона (`kickstart -k` / `systemctl restart`).
+  При старте демон по точному SHA-256 пересобирает рядом встроенные routed-программы (`peer-read.js`, `status-line.js`, `control-external.js`) и нативный бэкенд, даже если semver в `package.json` не менялся; пока `VERSION >= latest`, фоновый `autoUpdate` не затирает локально применённую dev-сборку, а `bootGuard` автоматически откатывает её на `.bak` при краш-лупе. **Сессии переживают** (tmux и direct-супервизоры независимы от демона); каждый `_run` подхватывает новый код на следующем рестарте. Откат на предыдущий бандл: `stitchmux update --rollback`; возврат на подписанный релиз: `stitchmux update --force` при пустом `staged/`.
 - Версия — в шапке TUI (`stitchmux vX.Y.Z · fleet`). Пути: `src/config/paths.ts`. SELF_ARGV (`src/util/env.ts`)
   различает compiled-бинарь / dev-исходник / bundle → плист печёт `bun ~/.stitchmux/app/stitchmux.js daemon`.
 

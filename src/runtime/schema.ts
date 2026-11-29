@@ -13,6 +13,8 @@ export const ManagedRuntimeReadSchema = z
     protocol: z.literal(1),
     status: z.enum(['live', 'stale', 'unavailable']),
     reason: z.string().nullable(),
+    /** Present and true only during a bounded transient lease lag while both runtime PIDs remain alive. */
+    transient: z.boolean().optional(),
     snapshot: ManagedRuntimeSnapshotSchema.nullable(),
     /**
      * What stays true after the runtime stops, kept when the live snapshot is dropped.

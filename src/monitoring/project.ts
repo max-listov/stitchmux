@@ -159,7 +159,10 @@ function projectMonitoringRowImpl(
   precomputed?: ObservedSessionInputs,
 ): MonitoringRow {
   const native = hasNativeRuntime(s) ? managedRuntimeView(m, s, now) : null;
-  const running = startedAt !== undefined || native?.read.status === 'live';
+  const running =
+    startedAt !== undefined ||
+    native?.read.status === 'live' ||
+    (native?.read.status === 'stale' && native.read.transient === true);
   const provider = providerFor(s);
   const scan =
     precomputed !== undefined ? precomputed.scan : pane === null ? null : provider.scanPane(pane);

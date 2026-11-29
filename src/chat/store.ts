@@ -108,6 +108,7 @@ export function pendingImmediate(
   ledger: readonly LedgerSlot[],
   cursors: ChatCursors,
   filter: { from?: ChatPrincipal; task?: string; live?: ReadonlySet<string> },
+  acks: ReadonlyMap<string, AckOutcome> = NO_ACKS,
 ): ChatMessage[] {
   return ledger.filter((msg, index): msg is ChatMessage => {
     if (msg === null) return false;
@@ -115,7 +116,7 @@ export function pendingImmediate(
     if (isConditional(msg)) return false;
     if (filter.from !== undefined && !sameSender(msg.from, filter.from)) return false;
     if (filter.task !== undefined && msg.task !== filter.task) return false;
-    return letterState(msg, index, NO_ACKS, cursors) === 'pending';
+    return letterState(msg, index, acks, cursors) === 'pending';
   });
 }
 

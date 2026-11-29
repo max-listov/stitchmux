@@ -2,7 +2,11 @@ import { dirname } from 'node:path';
 import type { z } from 'zod';
 import { writeEphemeralSnapshot } from '../util/atomic.ts';
 import { type RuntimeLease, readRuntimeLease } from './lease.ts';
-import { NATIVE_RUNTIME_MAX_BYTES, NATIVE_RUNTIME_TTL_MS } from './projectionSchema.ts';
+import {
+  NATIVE_RUNTIME_EXPIRED_GRACE_MS,
+  NATIVE_RUNTIME_MAX_BYTES,
+  NATIVE_RUNTIME_TTL_MS,
+} from './projectionSchema.ts';
 import type { ManagedRuntimeRead, ManagedRuntimeSnapshot } from './schema.ts';
 import { privateRuntimeDirectory } from './store.ts';
 
@@ -21,11 +25,18 @@ export function validateRuntimeLiveness<Snapshot extends ManagedRuntimeSnapshot>
   snapshot: Snapshot,
   now: number,
 ): Omit<ManagedRuntimeRead, 'snapshot'> & { snapshot: Snapshot | null } {
-  const lease = readRuntimeLease(snapshot, now, NATIVE_RUNTIME_TTL_MS);
+  const lease = readRuntimeLease(
+    snapshot,
+    now,
+    NATIVE_RUNTIME_TTL_MS,
+    NATIVE_RUNTIME_EXPIRED_GRACE_MS,
+  );
   const live = lease.status === 'live';
   return {
     protocol: 1,
-    ...lease,
+    status: lease.status,
+    reason: lease.reason,
+    ...(lease.transient ? { transient: true } : {}),
     snapshot: live ? snapshot : null,
     // The state goes, the identity stays. Everything a stale projection could lie about is dropped
     // above; which account this session was signed into is not one of those things.

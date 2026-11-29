@@ -5,6 +5,8 @@ import { IDENTITY_ENV_KEYS, pinIdentity } from '../agent/launch/identityEnv.ts';
 import { sessionEnvRecipe } from '../agent/launch/sessionEnv.ts';
 import { preflightOpenCode } from '../agent/opencode/server.ts';
 import { isAntigravityProfileBinding } from '../config/antigravityProfileSchema.ts';
+import { delegatedAntigravityOptions } from '../delegation/antigravity.ts';
+import { mergeStricterSandboxPolicy } from './sandboxSchema.ts';
 
 /** Native runtimes have no JSONL/pane parser. Their observations use the prepared native feed. */
 export function nativeProvider(
@@ -24,7 +26,17 @@ export function nativeProvider(
         if (!bin) throw new Error('Antigravity CLI (agy) is not configured on this host');
         const binding = isAntigravityProfileBinding(s.profile) ? s.profile : undefined;
         const launch = antigravityLaunchOptions(m, binding);
-        return [bin, ...antigravityAcpArgs(launch.dirFlags)];
+        const delegated = delegatedAntigravityOptions(s);
+        const sandboxProfile = mergeStricterSandboxPolicy(s.sandbox, delegated?.sandboxProfile);
+        return [
+          bin,
+          ...antigravityAcpArgs(launch.dirFlags, {
+            sandbox: sandboxProfile !== undefined || delegated !== null,
+            ...(delegated === null
+              ? {}
+              : { includeDefaultCustomizations: delegated.includeDefaultCustomizations }),
+          }),
+        ];
       }
       if (id !== 'opencode' || m.opencodeBin === undefined)
         throw new Error('Native executable is unavailable');

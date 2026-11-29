@@ -9,10 +9,10 @@ import {
   extractPlanFromUpdateSteps,
   restoreAntigravityPlanFromTranscript,
 } from '../src/agent/antigravity/plan.ts';
+import { discoverAntigravitySubagents } from '../src/agent/antigravity/subagentDiscovery.ts';
 import {
   antigravityChildTranscriptPath,
   antigravitySummariesDbPath,
-  discoverAntigravitySubagents,
   extractSubagentInvocationsFromTranscript,
   querySubagentsFromDb,
   resolveAntigravitySubagentTranscript,
@@ -440,6 +440,9 @@ test('WAL-safe read-only conversation_summaries.db reader sees uncheckpointed -w
       stepCount: 12,
       nestingDepth: 1,
       directInput: false,
+      context: null,
+      activeStep: null,
+      updatedAt: '2026-11-28T03:00:00.000Z',
     });
     expect(merged.every((item) => item.directInput === false)).toBe(true);
     expect(runtimeCapabilities({ agent: 'antigravity', runtime: 'native' }).subagents).toEqual({
@@ -864,6 +867,9 @@ test('AntigravityOwner marks assistant items complete on turn-end and resolves l
         stepCount: 6,
         nestingDepth: 1,
         directInput: false,
+        context: null,
+        activeStep: null,
+        updatedAt: expect.any(String),
       },
     ]);
 

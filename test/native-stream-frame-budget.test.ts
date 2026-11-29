@@ -4,7 +4,9 @@ import { streamRefusal } from '../src/commands/controlNativeStream.ts';
 import {
   controlNativeStreamFrame,
   controlNativeStreamFrameBytes,
+  controlNativeStreamFrames,
   NativeStreamFrameUnrepresentable,
+  readControlNativeStreamCursor,
   STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
   STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
   STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES,
@@ -273,4 +275,298 @@ test('the producer prints that refusal on stderr and exits non-zero', async () =
   const [err, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
   expect(code).toBe(1);
   expect(JSON.parse(err)).toEqual({ error: 'INPUT_TOO_LARGE', retryable: false });
+});
+
+test('many small append records for one assistant item coalesce instead of dropping the start under reset null', () => {
+  // Reproduces the reconnect catch-up incident: 141 small append deltas (~14.5 KiB UTF-8 total,
+  // > 32 KiB in JSON because of per-record envelope overhead) for a single assistant message.
+  const chunks = Array.from(
+    { length: 141 },
+    (_, i) => `chunk-${String(i).padStart(3, '0')}: ${'абвгд '.repeat(8)}\n`,
+  );
+  let offset = 0;
+  const appendRecords = chunks.map((chunk, i) => {
+    const start = offset;
+    offset += Buffer.byteLength(chunk, 'utf8');
+    return {
+      sequence: 92 + i,
+      at: '2026-11-29T10:55:00.000Z',
+      kind: 'assistant' as const,
+      operation: 'append' as const,
+      turnId: 'turn-1',
+      itemId: 'message:9',
+      revision: 1,
+      offsetBytes: start,
+      prefixKnown: true,
+      text: chunk,
+      totalBytes: offset,
+      omittedBytes: 0,
+      complete: i === chunks.length - 1,
+      status: null,
+      tool: null,
+    };
+  });
+  const fullText = chunks.join('');
+  const fullBytes = Buffer.byteLength(fullText, 'utf8');
+  expect(fullBytes).toBeLessThan(16 * 1024);
+
+  const value = {
+    ...snapshot(0, 0),
+    sequence: 92 + chunks.length - 1,
+    records: appendRecords,
+    baseline: [],
+    reset: null,
+  };
+  expect(new TextEncoder().encode(JSON.stringify(value)).byteLength).toBeGreaterThan(
+    STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
+  );
+
+  const frame = controlNativeStreamFrame(value);
+  expect(controlNativeStreamFrameBytes(frame)).toBeLessThanOrEqual(
+    STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
+  );
+  expect(new TextEncoder().encode(frame.data).byteLength).toBeLessThanOrEqual(
+    STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
+  );
+
+  const sent = JSON.parse(frame.data) as {
+    reset: string | null;
+    omittedRecords: number;
+    records: Array<{
+      itemId: string;
+      offsetBytes: number;
+      omittedBytes: number;
+      prefixKnown: boolean;
+      text: string | null;
+      totalBytes: number;
+      complete: boolean;
+      sequence: number;
+    }>;
+    baseline: Array<{
+      itemId: string;
+      offsetBytes: number;
+      omittedBytes: number;
+      prefixKnown: boolean;
+      text: string | null;
+      totalBytes: number;
+      complete: boolean;
+      sequence: number;
+    }>;
+  };
+  const delivered = sent.reset === null ? sent.records : sent.baseline;
+  expect(delivered).toHaveLength(1);
+  expect(delivered[0]).toMatchObject({
+    itemId: 'message:9',
+    offsetBytes: 0,
+    omittedBytes: 0,
+    prefixKnown: true,
+    text: fullText,
+    totalBytes: fullBytes,
+    complete: true,
+    sequence: 92 + chunks.length - 1,
+  });
+  expect(sent.omittedRecords).toBe(0);
+});
+
+test('mid-message reconnect preserves the starting byte offset when coalescing append deltas', () => {
+  const initialOffset = 1_024;
+  const chunks = Array.from(
+    { length: 120 },
+    (_, i) => `seg-${String(i).padStart(3, '0')}:${'x'.repeat(80)}\n`,
+  );
+  let offset = initialOffset;
+  const appendRecords = chunks.map((chunk, i) => {
+    const start = offset;
+    offset += Buffer.byteLength(chunk, 'utf8');
+    return {
+      sequence: 200 + i,
+      at: '2026-11-29T10:55:00.000Z',
+      kind: 'assistant' as const,
+      operation: 'append' as const,
+      turnId: 'turn-1',
+      itemId: 'message:9',
+      revision: 1,
+      offsetBytes: start,
+      prefixKnown: true,
+      text: chunk,
+      totalBytes: offset,
+      omittedBytes: 0,
+      complete: i === chunks.length - 1,
+      status: null,
+      tool: null,
+    };
+  });
+  const value = {
+    ...snapshot(0, 0),
+    sequence: 200 + chunks.length - 1,
+    records: appendRecords,
+    baseline: [],
+    reset: null,
+  };
+  expect(new TextEncoder().encode(JSON.stringify(value)).byteLength).toBeGreaterThan(
+    STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
+  );
+  const frame = controlNativeStreamFrame(value);
+  const sent = JSON.parse(frame.data) as {
+    reset: string | null;
+    omittedRecords: number;
+    records: Array<{
+      operation: string;
+      offsetBytes: number;
+      omittedBytes: number;
+      prefixKnown: boolean;
+      text: string | null;
+      totalBytes: number;
+      complete: boolean;
+    }>;
+  };
+  expect(sent.reset).toBeNull();
+  expect(sent.omittedRecords).toBe(0);
+  expect(sent.records).toHaveLength(1);
+  expect(sent.records[0]).toMatchObject({
+    operation: 'append',
+    offsetBytes: initialOffset,
+    omittedBytes: 0,
+    prefixKnown: true,
+    text: chunks.join(''),
+    totalBytes: offset,
+    complete: true,
+  });
+});
+
+test('controlNativeStreamFrames paginates >32 KiB coalesced messages without skipping sequences or losing prefix', () => {
+  // 50 KiB single assistant message (> 32 KiB chunk limit, <= 64 KiB CONTENT_ITEM_BYTES).
+  const chunks = Array.from(
+    { length: 160 },
+    (_, i) => `line-${String(i).padStart(3, '0')}: ${'abcdefghij'.repeat(30)}\n`,
+  );
+  let offset = 0;
+  const appendRecords = chunks.map((chunk, i) => {
+    const start = offset;
+    offset += Buffer.byteLength(chunk, 'utf8');
+    return {
+      sequence: 100 + i,
+      at: '2026-11-29T10:55:00.000Z',
+      kind: 'assistant' as const,
+      operation: 'append' as const,
+      turnId: 'turn-1',
+      itemId: 'message:big',
+      revision: 1,
+      offsetBytes: start,
+      prefixKnown: true,
+      text: chunk,
+      totalBytes: offset,
+      omittedBytes: 0,
+      complete: i === chunks.length - 1,
+      status: null,
+      tool: null,
+    };
+  });
+  const fullText = chunks.join('');
+  expect(Buffer.byteLength(fullText, 'utf8')).toBeGreaterThan(45 * 1024);
+
+  const value = {
+    ...snapshot(0, 0),
+    sequence: 100 + chunks.length - 1,
+    records: appendRecords,
+    baseline: [],
+    reset: null,
+  };
+  const frames = controlNativeStreamFrames(value);
+  expect(frames.length).toBeGreaterThanOrEqual(2);
+
+  // Replay pages through a consumer reducer matching byte-offset append materialization.
+  let assembledText = '';
+  let assembledBytes = 0;
+  let lastSequence = -1;
+  let finalComplete = false;
+  for (const frame of frames) {
+    expect(controlNativeStreamFrameBytes(frame)).toBeLessThanOrEqual(
+      STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
+    );
+    expect(new TextEncoder().encode(frame.data).byteLength).toBeLessThanOrEqual(
+      STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
+    );
+    const parsed = JSON.parse(frame.data) as {
+      generation: string;
+      sequence: number;
+      reset: string | null;
+      omittedRecords: number;
+      records: Array<{
+        operation: string;
+        offsetBytes: number;
+        omittedBytes: number;
+        prefixKnown: boolean;
+        text: string | null;
+        complete: boolean;
+      }>;
+    };
+    const decodedCursor = readControlNativeStreamCursor(frame.cursor, target);
+    expect(decodedCursor).toEqual({
+      generation: parsed.generation,
+      sequence: parsed.sequence,
+    });
+    expect(parsed.sequence).toBeGreaterThan(lastSequence);
+    lastSequence = parsed.sequence;
+    expect(parsed.reset).toBeNull();
+    expect(parsed.omittedRecords).toBe(0);
+    expect(parsed.records).toHaveLength(1);
+    const rec = parsed.records[0];
+    if (rec === undefined) throw new Error('expected compacted page record');
+    expect(rec.offsetBytes).toBe(assembledBytes);
+    expect(rec.omittedBytes).toBe(0);
+    expect(rec.prefixKnown).toBe(true);
+    assembledText += rec.text ?? '';
+    assembledBytes = Buffer.byteLength(assembledText, 'utf8');
+    finalComplete = rec.complete;
+  }
+  expect(lastSequence).toBe(value.sequence);
+  expect(assembledText).toBe(fullText);
+  expect(finalComplete).toBe(true);
+});
+
+test('controlNativeStreamFrames paginates multi-item baseline across initial + gap frames without dropping items', () => {
+  const baselineItems = Array.from({ length: 6 }, (_, i) => ({
+    sequence: 10 * (i + 1),
+    at: '2026-11-29T10:55:00.000Z',
+    kind: 'assistant' as const,
+    operation: 'replace' as const,
+    turnId: 'turn-1',
+    itemId: `message:${i}`,
+    revision: 1,
+    offsetBytes: 0,
+    prefixKnown: true,
+    text: `item-${i}-${'z'.repeat(8_000)}`,
+    totalBytes: 8_007,
+    omittedBytes: 0,
+    complete: true,
+    status: null,
+    tool: null,
+  }));
+  const value = {
+    ...snapshot(0, 0),
+    sequence: 60,
+    records: [],
+    baseline: baselineItems,
+    reset: 'initial' as const,
+  };
+  expect(new TextEncoder().encode(JSON.stringify(value)).byteLength).toBeGreaterThan(
+    STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
+  );
+  const frames = controlNativeStreamFrames(value);
+  expect(frames.length).toBeGreaterThanOrEqual(2);
+  const receivedIds: string[] = [];
+  frames.forEach((frame, index) => {
+    const parsed = JSON.parse(frame.data) as {
+      reset: string | null;
+      baseline: Array<{ itemId: string; offsetBytes: number; omittedBytes: number }>;
+    };
+    expect(parsed.reset).toBe(index === 0 ? 'initial' : 'gap');
+    for (const item of parsed.baseline) {
+      expect(item.offsetBytes).toBe(0);
+      expect(item.omittedBytes).toBe(0);
+      receivedIds.push(item.itemId);
+    }
+  });
+  expect(receivedIds).toEqual(baselineItems.map((item) => item.itemId));
 });

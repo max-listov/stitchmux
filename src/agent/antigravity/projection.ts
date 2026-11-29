@@ -8,6 +8,7 @@ import {
   NATIVE_RUNTIME_TTL_MS,
   type NativePendingRequest,
   type NativeSnapshot,
+  type NativeUsage,
   type PermissionMode,
   type RuntimePlan,
   type RuntimeSubagent,
@@ -103,6 +104,23 @@ export class AntigravityProjection {
     this.value.subagents = subagents;
     this.touch();
     return true;
+  }
+
+  /** Publish an intermediate or authoritative usage record onto `${turnId}:usage`. */
+  recordTurnUsage(turnId: string, body: Record<string, unknown>, usage: NativeUsage): void {
+    this.content.lifecycle('usage', turnId, `${turnId}:usage`, 'updated', JSON.stringify(body));
+    this.appendItem({
+      kind: 'usage',
+      stage: 'updated',
+      nativeId: `${turnId}:usage`,
+      turnId,
+      requestId: null,
+      status: 'updated',
+      text: null,
+      tool: null,
+      usage,
+    });
+    this.touch();
   }
 
   hasRunningBackgroundTasks(): boolean {
@@ -352,25 +370,7 @@ export class AntigravityProjection {
       }
       case 'usage': {
         const { body, usage } = buildAcpUsageRecord(delta);
-        this.content.lifecycle(
-          'usage',
-          delta.turnId,
-          `${delta.turnId}:usage`,
-          'updated',
-          JSON.stringify(body),
-        );
-        this.appendItem({
-          kind: 'usage',
-          stage: 'updated',
-          nativeId: `${delta.turnId}:usage`,
-          turnId: delta.turnId,
-          requestId: null,
-          status: 'updated',
-          text: null,
-          tool: null,
-          usage,
-        });
-        this.touch();
+        this.recordTurnUsage(delta.turnId, body, usage);
         return;
       }
       case 'context-usage': {

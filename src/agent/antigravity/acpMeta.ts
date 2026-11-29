@@ -84,15 +84,19 @@ export function buildAcpUsageRecord(delta: Extract<ExecutorDelta, { type: 'usage
 } {
   const input = delta.inputTokens ?? null;
   const output = delta.outputTokens ?? null;
-  const totalTokens = input === null || output === null ? null : input + output;
   const cachedInputTokens = delta.cachedInputTokens ?? null;
+  const cacheCreationInputTokens = delta.cacheCreationInputTokens ?? null;
+  const reasoningOutputTokens = delta.thinkingTokens ?? null;
+  const totalTokens =
+    input !== null && output !== null ? input + output : (delta.totalTokens ?? null);
   const body = {
     scope: 'run',
     totalTokens,
     inputTokens: input,
     outputTokens: output,
     cachedInputTokens,
-    reasoningOutputTokens: null,
+    cacheCreationInputTokens,
+    reasoningOutputTokens,
     ...(delta.costUsd === undefined ? {} : { costValue: delta.costUsd, costCurrency: 'USD' }),
   };
   return {
@@ -101,8 +105,9 @@ export function buildAcpUsageRecord(delta: Extract<ExecutorDelta, { type: 'usage
       totalTokens,
       inputTokens: input,
       cachedInputTokens,
+      cacheCreationInputTokens,
       outputTokens: output,
-      reasoningOutputTokens: null,
+      reasoningOutputTokens,
     },
   };
 }
@@ -168,6 +173,7 @@ export function buildAntigravityDriverConfig(input: {
   return {
     executable,
     args: antigravityAcpArgs(dirFlags, {
+      sandbox: sandboxProfile !== undefined || delegated !== null,
       ...(delegated === null
         ? {}
         : { includeDefaultCustomizations: delegated.includeDefaultCustomizations }),
@@ -192,6 +198,7 @@ export function buildAntigravityDriverConfig(input: {
         : { mcpServers: toAcpMcpServers(mergedMcp) }),
     resolveFile: input.resolveFile,
     ...(input.onUpdate === undefined ? {} : { onUpdate: input.onUpdate }),
+    usageInputIncludesCachedRead: false,
     requestTimeoutMs: 45_000,
   };
 }

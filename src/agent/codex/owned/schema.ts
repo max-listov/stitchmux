@@ -10,6 +10,7 @@ export const OwnedCodexReadSchema = z
     protocol: z.literal(1),
     status: z.enum(['live', 'stale', 'unavailable']),
     reason: z.string().nullable(),
+    transient: z.boolean().optional(),
     snapshot: OwnedCodexSnapshotSchema.nullable(),
     /** What stays true after the runtime stops — see `ManagedRuntimeReadSchema.retained`. */
     retained: z.object({ account: NativeAccountSchema.nullable() }).strict().nullable().optional(),
