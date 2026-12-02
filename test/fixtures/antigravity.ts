@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Session } from '../../src/types.ts';
 import { makeMachine } from '../helpers.ts';
 
@@ -13,7 +13,7 @@ if (process.argv.includes('--version')) {
   process.exit(0);
 }
 // One line per ACP process, so a test can count how often the CLI was started.
-appendFileSync(join(import.meta.dir, 'acp-spawns.log'), process.argv.slice(2).join(' ') + '\\n');
+appendFileSync(join(import.meta.dir, '..', 'acp-spawns.log'), process.argv.slice(2).join(' ') + '\\n');
 
 const dataDirMarker = join(process.cwd(), '.fake-data-dir');
 const dataDir = existsSync(dataDirMarker) ? readFileSync(dataDirMarker, 'utf8').trim() : undefined;
@@ -132,9 +132,9 @@ async function handle(msg) {
   if (method === 'session/new') {
     // A test holds a host catalog probe (it runs in an empty stitchmux-acp-* workspace) open while
     // probe-gate exists, and sees it start through probe-started.
-    const gate = join(import.meta.dir, 'probe-gate');
+    const gate = join(import.meta.dir, '..', 'probe-gate');
     if (process.cwd().includes('stitchmux-acp-') && existsSync(gate)) {
-      appendFileSync(join(import.meta.dir, 'probe-started'), 'started\\n');
+      appendFileSync(join(import.meta.dir, '..', 'probe-started'), 'started\\n');
       while (existsSync(gate)) await Bun.sleep(20);
     }
     send({ jsonrpc: '2.0', id, result: { sessionId: state.sessionId, configOptions: configOptions() } });
@@ -277,13 +277,16 @@ async function handle(msg) {
 
 export function antigravityFixture() {
   const dir = mkdtempSync(join(tmpdir(), 'stitchmux-agy-test-'));
-  const binPath = join(dir, 'agy');
+  // The sandbox mounts the executable's directory read-only; beside `state/` it would mount the
+  // control socket too, and StitchKit refuses a denied path inside a mounted tree.
+  const binPath = join(dir, 'agy-bin', 'agy');
   const dataDir = join(dir, 'agy-data');
   const stateDir = join(dir, 'state');
   const workspace = join(dir, 'work');
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(stateDir, { recursive: true });
   mkdirSync(workspace, { recursive: true });
+  mkdirSync(dirname(binPath), { recursive: true });
   writeFileSync(join(dataDir, 'installation_id'), 'test-install-id\n');
   writeFileSync(join(workspace, '.fake-data-dir'), dataDir);
   writeFileSync(binPath, FAKE_ACP_SCRIPT, 'utf8');

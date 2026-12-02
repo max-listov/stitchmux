@@ -68,7 +68,7 @@ test('delegated Antigravity session creates without inference, blocks workspace 
   const original = readFileSync(f.binPath, 'utf8');
   const patched = original
     .replace(
-      `appendFileSync(join(import.meta.dir, 'acp-spawns.log'), process.argv.slice(2).join(' ') + '\\n');`,
+      `appendFileSync(join(import.meta.dir, '..', 'acp-spawns.log'), process.argv.slice(2).join(' ') + '\\n');`,
       `appendFileSync(${JSON.stringify(capturedArgsFile)}, JSON.stringify(process.argv.slice(2)) + '\\n');`,
     )
     .replace(
@@ -129,6 +129,9 @@ test('delegated Antigravity session creates without inference, blocks workspace 
     }
     if (text.includes('HOLD_FOR_CANCEL')) {`,
     );
+  // A replace whose anchor no longer matches is silent: the fake would run unpatched.
+  expect(patched).toContain(JSON.stringify(capturedArgsFile));
+  expect(patched).toContain('TRY_WRITE_WORKSPACE');
   writeFileSync(f.binPath, patched, 'utf8');
   chmodSync(f.binPath, 0o755);
 

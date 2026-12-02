@@ -28,8 +28,8 @@ test('AntigravityOwner.open grants chat identity to spawned ACP process and clea
   const envLog = join(f.dir, 'acp-env.json');
   const original = readFileSync(f.binPath, 'utf8');
   const patched = original.replace(
-    `appendFileSync(join(import.meta.dir, 'acp-spawns.log'), process.argv.slice(2).join(' ') + '\\n');`,
-    `appendFileSync(join(import.meta.dir, 'acp-spawns.log'), process.argv.slice(2).join(' ') + '\\n');
+    `appendFileSync(join(import.meta.dir, '..', 'acp-spawns.log'), process.argv.slice(2).join(' ') + '\\n');`,
+    `appendFileSync(join(import.meta.dir, '..', 'acp-spawns.log'), process.argv.slice(2).join(' ') + '\\n');
 appendFileSync(${JSON.stringify(envLog)}, JSON.stringify({
   STITCHMUX_SESSION: process.env.STITCHMUX_SESSION ?? null,
   STITCHMUX_ADDRESS: process.env.STITCHMUX_ADDRESS ?? null,
@@ -37,6 +37,8 @@ appendFileSync(${JSON.stringify(envLog)}, JSON.stringify({
   STITCHMUX_STATE_DIR: process.env.STITCHMUX_STATE_DIR ?? null,
 }) + '\\n');`,
   );
+  // A replace whose anchor no longer matches is silent: the fake would run unpatched.
+  expect(patched).toContain(JSON.stringify(envLog));
   writeFileSync(f.binPath, patched, 'utf8');
   chmodSync(f.binPath, 0o755);
 
@@ -194,6 +196,7 @@ test('AntigravityOwner publishes live intermediate usage during an active turn a
     }
     if (text.includes('HOLD_FOR_CANCEL')) {`,
   );
+  expect(patched).not.toBe(original);
   writeFileSync(f.binPath, patched, 'utf8');
   chmodSync(f.binPath, 0o755);
 

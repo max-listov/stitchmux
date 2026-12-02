@@ -408,6 +408,7 @@ test('AntigravityOwner surfaces quota failure, post-settle autonomous turn, back
     }
     if (text.includes('HOLD_FOR_CANCEL')) {`,
   );
+  expect(patched).not.toBe(original);
   writeFileSync(f.binPath, patched, 'utf8');
   chmodSync(f.binPath, 0o755);
 
