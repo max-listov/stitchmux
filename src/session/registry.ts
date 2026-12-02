@@ -305,23 +305,25 @@ export async function setSessionRouter(
 }
 
 /** Returns false if the name wasn't present. Never touches the jsonl history. */
+/** Drop a row from the registry; the row removed, or null when no session has that name. */
 export async function removeSession(
   m: MachineConfig,
   name: string,
   signal?: AbortSignal,
-): Promise<boolean> {
+): Promise<Session | null> {
   return withSessionRegistryLock(
     m,
     async () => {
       signal?.throwIfAborted();
       await recoverPromotionsUnlocked(m);
       const current = loadSessions(m);
-      if (!findSession(current, name)) return false;
+      const removed = findSession(current, name);
+      if (!removed) return null;
       await writeSessionsUnlocked(
         m,
         current.filter((s) => s.name !== name),
       );
-      return true;
+      return removed;
     },
     signal,
   );

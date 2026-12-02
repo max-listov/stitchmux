@@ -59,6 +59,23 @@ export function lastMessageMs(path: string): number | null {
   return readTailActivity(path, parseClaude).lastActivityMs;
 }
 
+/**
+ * Whether a conversation ended before this session was registered, and so was never its own.
+ *
+ * A title marks a session's conversations, but a title is a name: `rm` keeps the removed session's
+ * files, and a new session of the same name in the same dir opens with the same title. Without
+ * this bound the new session's empty start reads as "the conversation moved" to the newest of the
+ * old files, and the registry quietly re-pins the removed conversation. A row registered before
+ * `registeredAt` was recorded has no bound; a conversation with no message has nothing after it.
+ */
+export function predatesRegistration(
+  s: Pick<Session, 'registeredAt'>,
+  lastMessageAt: number | null,
+): boolean {
+  if (s.registeredAt === undefined) return false;
+  return lastMessageAt === null || lastMessageAt <= Date.parse(s.registeredAt);
+}
+
 const UUID_JSONL_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$/;
 
 /**
@@ -70,7 +87,9 @@ const UUID_JSONL_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
  *  - its HEAD carries a custom-title equal to this session's rc title (stitchmux's own
  *    launch stamp — forks inherit it in their first lines; two sessions sharing one
  *    dir have different rc titles, so they can never claim each other's forks);
- *  - its newest message is STRICTLY newer than the pinned file's (equal → no move).
+ *  - its newest message is STRICTLY newer than the pinned file's (equal → no move);
+ *  - its newest message is after the session's registration (`predatesRegistration`): a new
+ *    session's pinned file does not exist yet, and every old conversation is "newer" than it.
  * Among several qualifying files (a fork of a fork), the newest wins.
  */
 export function detectFork(
@@ -104,7 +123,7 @@ export function detectFork(
     }
     if (conversationTitle(path) !== rcTitle) continue;
     const ms = lastMessageMs(path);
-    if (ms === null || ms <= pinnedMs) continue;
+    if (ms === null || ms <= pinnedMs || predatesRegistration(s, ms)) continue;
     if (best === null || ms > best.ms) best = { uuid, ms };
   }
   return best?.uuid ?? null;

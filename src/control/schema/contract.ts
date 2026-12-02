@@ -1,5 +1,4 @@
-import { defineContract } from 'stitchkit';
-import type { OperationEffect } from 'stitchkit/contract';
+import { defineContract, type OperationEffect } from 'stitchkit/contract';
 import { z } from 'zod';
 import { AttachmentReferenceSchema } from '../../attachments/reference.ts';
 import {
@@ -568,7 +567,7 @@ export const controlContract = defineContract(
       method: 'POST',
       path: '/selection/update',
       effect: 'write',
-      desc: 'Change native turn defaults between turns with revision CAS',
+      desc: 'Change native turn defaults with revision CAS: between turns, or while no owner runs (a stopped or blocked session)',
       input: SelectionUpdateSchema,
       output: SelectionResultSchema,
       idempotent: true,

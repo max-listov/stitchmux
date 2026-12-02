@@ -13,7 +13,7 @@ import {
 } from '../../../runtime/processSandbox.ts';
 import { privateRuntimeDirectory } from '../../../runtime/store.ts';
 import { nativeRuntimeWake } from '../../../runtime/wake.ts';
-import { usesDirectHost } from '../../../session/host.ts';
+import { usesDirectHost } from '../../../session/hostKind.ts';
 import { loadSessions } from '../../../session/registry.ts';
 import { ownerShouldSleep } from '../../../session/sleep/store.ts';
 import { writeLaunchStamp } from '../../../session/status.ts';

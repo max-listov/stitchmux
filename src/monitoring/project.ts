@@ -25,6 +25,7 @@ import {
 } from '../session/status.ts';
 import type { AgentKind, MachineConfig, Session, TranscriptMessage } from '../types.ts';
 import { measured } from '../util/cpuScope.ts';
+import { monitoringProfile } from './profile.ts';
 import type { ModelReason, MonitoringRow, MonitoringStep } from './schema.ts';
 
 function nonEmpty(value: string | null | undefined): string | null {
@@ -237,6 +238,7 @@ function projectMonitoringRowImpl(
     memoryBytes: running ? (memoryBytes ?? null) : 0,
     registrationGeneration: s.registrationGeneration ?? null,
     boundary: running ? (boundary ?? null) : null,
+    profile: monitoringProfile(m, s),
     model: boundedText(resolvedModel.monitoringModel, 512),
     modelReason: resolvedModel.modelReason,
     contextPercent: running && pct !== null && pct >= 0 && pct <= 100 ? pct : null,

@@ -52,10 +52,10 @@ import { tmuxArgv } from '../src/tmux/argv.ts';
 import { capturePane, hasSession } from '../src/tmux/tmux.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { communicationAuthorization } from './communication-fixture.ts';
-import { makeMachine, makeSession } from './helpers.ts';
+import { killTmuxServer, makeMachine, makeSession } from './helpers.ts';
 
 const tempDirs: string[] = [];
-const socketsToKill: Array<{ tmuxBin: string; socket: string }> = [];
+const socketsToKill: Array<{ tmuxBin: string; socket: string; root: string }> = [];
 
 function mkRoot(prefix: string): string {
   const dir = realpathSync(mkdtempSync(`/tmp/${prefix}`));
@@ -63,13 +63,15 @@ function mkRoot(prefix: string): string {
   return dir;
 }
 
-afterEach(() => {
-  for (const { tmuxBin, socket } of socketsToKill.splice(0)) {
-    Bun.spawnSync([tmuxBin, '-L', socket, 'kill-server'], { stdout: 'ignore', stderr: 'ignore' });
+afterEach(async () => {
+  const leaks: unknown[] = [];
+  for (const { tmuxBin, socket, root } of socketsToKill.splice(0)) {
+    await killTmuxServer(tmuxBin, socket, root).catch((error: unknown) => leaks.push(error));
   }
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
+  if (leaks.length > 0) throw leaks[0];
 });
 
 function fakeSleepRecord(
@@ -354,7 +356,7 @@ describe('wake-on-demand selection, control/message, heal, restart --all, inbox 
     if (!tmuxBin) return;
     const root = mkRoot('stitchmux-reconcile-');
     const socket = `stitchmux-reconcile-${process.pid}-${Date.now()}`;
-    socketsToKill.push({ tmuxBin, socket });
+    socketsToKill.push({ tmuxBin, socket, root });
     const m = makeMachine({
       stateDir: join(root, 'state'),
       rcPrefix: 'host-a',
@@ -387,6 +389,9 @@ describe('wake-on-demand selection, control/message, heal, restart --all, inbox 
   });
 });
 
+// Each test drives real tmux sessions through several lifecycle steps — 8–10 s idle, past the
+// suite's 20 s on a loaded gate; a test cut off there leaves its sleep running into the next one
+// (`SLEEP_SUPERSEDED` between tests).
 describe('real tmux TUI sleep, negative controls, wake-on-demand, auto-sleep, and Codex fast-fail', () => {
   function writeFakeClaude(
     binDir: string,
@@ -407,6 +412,11 @@ process.stdin.on('data', (chunk) => { appendFileSync(${JSON.stringify(options.st
       `#!/usr/bin/env bun
 ${logLine}
 process.on('SIGTERM', () => process.exit(0));
+// Like a real TUI, the fake ends when its terminal closes (its tmux server killed): an invisible
+// SGR reset every half second fails on the closed pty. A fake that never touches its terminal
+// outlives the server, and the supervisor waiting on it holds a pty for good.
+process.stdout.on('error', () => process.exit(0));
+setInterval(() => process.stdout.write('\\x1b[0m'), 500);
 // ANSI SGR colored prompt pushed to the bottom of the pane just like real Claude Code.
 process.stdout.write('\\n'.repeat(20) + '\\x1b[90m────────────────────────────────────────\\x1b[0m\\n\\x1b[1m❯ \\x1b[0m${prompt}\\n\\x1b[90m────────────────────────────────────────\\x1b[0m\\n\\x1b[2m${footer}\\x1b[0m\\n');
 setInterval(() => {}, 1000);
@@ -432,7 +442,7 @@ setInterval(() => {}, 1000);
 
     const root = mkRoot('stitchmux-tui-sleep-e2e-');
     const socket = `stitchmux-sleep-e2e-${process.pid}-${Date.now()}`;
-    socketsToKill.push({ tmuxBin, socket });
+    socketsToKill.push({ tmuxBin, socket, root });
     const fakeClaude = writeFakeClaude(join(root, 'bin'));
 
     const m = makeMachine({
@@ -582,7 +592,7 @@ setInterval(() => {}, 1000);
       if (prevState === undefined) delete process.env.STITCHMUX_STATE_DIR;
       else process.env.STITCHMUX_STATE_DIR = prevState;
     }
-  });
+  }, 60_000);
 
   test('idleProof rejects Claude background-shells footer (CLAUDE_BG_FOOTER_RE)', async () => {
     const tmuxBin = Bun.which('tmux');
@@ -590,7 +600,7 @@ setInterval(() => {}, 1000);
 
     const root = mkRoot('stitchmux-tui-bgfooter-');
     const socket = `stitchmux-bgfooter-${process.pid}-${Date.now()}`;
-    socketsToKill.push({ tmuxBin, socket });
+    socketsToKill.push({ tmuxBin, socket, root });
     const fakeClaude = writeFakeClaude(join(root, 'bin'), {
       extraFooter: '  ? for shortcuts · 2 shells',
     });
@@ -648,7 +658,7 @@ setInterval(() => {}, 1000);
       if (prevState === undefined) delete process.env.STITCHMUX_STATE_DIR;
       else process.env.STITCHMUX_STATE_DIR = prevState;
     }
-  });
+  }, 60_000);
 
   test('deliverPending wakes sleeping TUI only for due mail, delivers once without duplicates, and ignores shutdown aborts', async () => {
     const tmuxBin = Bun.which('tmux');
@@ -657,7 +667,7 @@ setInterval(() => {}, 1000);
     resetWakeCoordinator();
     const root = mkRoot('stitchmux-deliver-wake-');
     const socket = `stitchmux-deliver-wake-${process.pid}-${Date.now()}`;
-    socketsToKill.push({ tmuxBin, socket });
+    socketsToKill.push({ tmuxBin, socket, root });
     const stdinLog = join(root, 'received.log');
     const fakeClaude = writeFakeClaude(join(root, 'bin'), { stdinLog });
     const m = makeMachine({
@@ -752,7 +762,7 @@ setInterval(() => {}, 1000);
       if (prevState === undefined) delete process.env.STITCHMUX_STATE_DIR;
       else process.env.STITCHMUX_STATE_DIR = prevState;
     }
-  });
+  }, 60_000);
 
   /** A running fake Claude TUI with chat on, at its idle prompt, plus an env override for the CLI. */
   async function runningTuiClaude(prefix: string) {
@@ -761,7 +771,7 @@ setInterval(() => {}, 1000);
     resetWakeCoordinator();
     const root = mkRoot(prefix);
     const socket = `${prefix}${process.pid}-${Date.now()}`;
-    socketsToKill.push({ tmuxBin, socket });
+    socketsToKill.push({ tmuxBin, socket, root });
     const stdinLog = join(root, 'received.log');
     const m = makeMachine({
       stateDir: join(root, 'state'),
@@ -841,7 +851,7 @@ setInterval(() => {}, 1000);
     } finally {
       t.restore();
     }
-  });
+  }, 60_000);
 
   test('TUI delivery waits for the admission lock a sleep decision holds', async () => {
     const t = await runningTuiClaude('stitchmux-mail-lock-');
@@ -875,7 +885,7 @@ setInterval(() => {}, 1000);
     } finally {
       t.restore();
     }
-  });
+  }, 60_000);
 
   test('a TUI session that was just handed a letter is not proven idle before its turn shows', async () => {
     const t = await runningTuiClaude('stitchmux-mail-proof-');
@@ -901,7 +911,7 @@ setInterval(() => {}, 1000);
     } finally {
       t.restore();
     }
-  });
+  }, 60_000);
 
   test('sleeping a Codex TUI session within <5s does NOT trigger FAST_FAIL_MS LifecycleBlock', async () => {
     const tmuxBin = Bun.which('tmux');
@@ -909,7 +919,7 @@ setInterval(() => {}, 1000);
 
     const root = mkRoot('stitchmux-codex-fastfail-');
     const socket = `stitchmux-codex-ff-${process.pid}-${Date.now()}`;
-    socketsToKill.push({ tmuxBin, socket });
+    socketsToKill.push({ tmuxBin, socket, root });
     const binDir = join(root, 'bin');
     const codexHome = join(root, 'codex-home');
     const codexSessions = join(codexHome, 'sessions');
@@ -921,6 +931,11 @@ setInterval(() => {}, 1000);
       fakeCodex,
       `#!/usr/bin/env bun
 process.on('SIGTERM', () => process.exit(0));
+// Like a real TUI, the fake ends when its terminal closes (its tmux server killed): an invisible
+// SGR reset every half second fails on the closed pty. A fake that never touches its terminal
+// outlives the server, and the supervisor waiting on it holds a pty for good.
+process.stdout.on('error', () => process.exit(0));
+setInterval(() => process.stdout.write('\\x1b[0m'), 500);
 process.stdout.write('\\n› \\ngpt-5.4 · 100% context left\\n');
 setInterval(() => {}, 1000);
 `,
@@ -975,7 +990,7 @@ setInterval(() => {}, 1000);
       if (prevState === undefined) delete process.env.STITCHMUX_STATE_DIR;
       else process.env.STITCHMUX_STATE_DIR = prevState;
     }
-  });
+  }, 60_000);
 
   test('runAutoSleepPass is a no-op when disabled and respects minAwakePerProfile + pinned when enabled', async () => {
     const tmuxBin = Bun.which('tmux');
@@ -983,7 +998,7 @@ setInterval(() => {}, 1000);
 
     const root = mkRoot('stitchmux-autosleep-');
     const socket = `stitchmux-autosleep-${process.pid}-${Date.now()}`;
-    socketsToKill.push({ tmuxBin, socket });
+    socketsToKill.push({ tmuxBin, socket, root });
     const fakeClaude = writeFakeClaude(join(root, 'bin'));
     const disabledMachine = makeMachine({
       stateDir: join(root, 'state'),
@@ -1051,5 +1066,5 @@ setInterval(() => {}, 1000);
       if (prevState === undefined) delete process.env.STITCHMUX_STATE_DIR;
       else process.env.STITCHMUX_STATE_DIR = prevState;
     }
-  });
+  }, 60_000);
 });

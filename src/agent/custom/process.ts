@@ -1,8 +1,7 @@
-import { join } from 'node:path';
 import { devDependencies } from '../../../package.json';
 import { recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
 import { seedNativeSelection } from '../../runtime/selection.ts';
-import { managedRuntimeRoot } from '../../runtime/status.ts';
+import { managedRuntimeRoot, nativeOwnerLockPath } from '../../runtime/status.ts';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
 import { nativeRuntimeWake } from '../../runtime/wake.ts';
 import { loadSessions } from '../../session/registry.ts';
@@ -25,7 +24,7 @@ export async function runCustomProcess(
   const root = managedRuntimeRoot(m, initial);
   privateRuntimeDirectory(root);
   await withLock(
-    join(root, 'owner.lock'),
+    nativeOwnerLockPath(m, initial),
     async () => {
       const host = prepareCustomHost(m, initial);
       if (!initial.registrationGeneration || initial.applicationPolicy !== undefined)

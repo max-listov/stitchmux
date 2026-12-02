@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { NATIVE_RUNTIME_MAX_BYTES } from '../../../runtime/projectionSchema.ts';
 import { RuntimeStatusWriter, validateRuntimeLiveness } from '../../../runtime/statusFile.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
+import { readAt } from '../../../util/readAt.ts';
 import { ownedCodexStatusPath } from './paths.ts';
 import {
   type OwnedCodexRead,
@@ -65,7 +66,7 @@ export function readOwnedCodexStatus(
     return validateOwnedCodex(
       bytes.toString('utf8', 0, size),
       { machine: m.rcPrefix, session: s.name, threadId: s.uuid },
-      now ?? Date.now(),
+      readAt(now),
     );
   } catch {
     return unavailableOwnedCodex('unavailable');

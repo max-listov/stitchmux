@@ -57,6 +57,7 @@ function monitoring(name: keyof typeof UUIDS, patch: Partial<MonitoringRow> = {}
     memoryBytes: 0,
     registrationGeneration: null,
     boundary: null,
+    profile: { name: 'default', source: 'default' },
     observedAt: '2026-01-01T00:00:00.000Z',
     ...patch,
   };

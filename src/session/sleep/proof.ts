@@ -31,7 +31,7 @@ import { capturePaneStyled, clientTypingRecently } from '../../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { stripAnsi } from '../../util/ansi.ts';
 import { run as spawnRun } from '../../util/spawn.ts';
-import { usesDirectHost } from '../host.ts';
+import { usesDirectHost } from '../hostKind.ts';
 import { loadSessions } from '../registry.ts';
 import { readLifecycle, readWaiting, resolveLiveState } from '../status.ts';
 import { loadDeclaredMcpSpecs, matchesAnyMcpSpec } from './mcpSpecs.ts';

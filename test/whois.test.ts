@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { histFile } from '../src/agent/claude/resume.ts';
+import { forkedUuid } from '../src/agent/index.ts';
 import { formatChatInjection } from '../src/chat/format.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { appendMessage } from '../src/chat/ledger.ts';
@@ -192,6 +193,44 @@ test('a session is everything it has lived in, and nothing its neighbours have',
     ]);
     expect(alone?.conversations.map((life) => life.id)).toEqual([NOW]);
     expect(await repositoryOf(join(api, 'no-such-directory'))).toBeNull();
+  });
+});
+
+test('a session made again under a removed name takes none of the removed conversations', async () => {
+  await fleet(async ({ m, sessions, api, write }) => {
+    // `rm retired` kept REMOVED on disk; `new retired` in the same dir opens under the same title.
+    const NEW = '66666666-6666-4666-8666-666666666666';
+    const registeredAt = '2026-12-02T04:27:37.000Z';
+    const again = makeSession({ name: 'retired', uuid: NEW, dir: api, registeredAt });
+    const all = [...sessions, again];
+    // Its own conversation is not written yet: every older file reads as "newer" than none.
+    expect(forkedUuid(again, m, all)).toBeNull();
+    const [identity] = (await sessionIdentities(m, all)).filter((row) => row.name === 'retired');
+    expect(identity?.conversations).toEqual([
+      { id: NEW, current: true, firstAt: null, lastAt: null },
+    ]);
+    expect(identity?.createdAt).toBe(registeredAt);
+    const ofSession = (id: string) =>
+      storedConversations(m, all).find((row) => row.threadId === id)?.ofSession;
+    expect(ofSession(REMOVED)).toBeNull();
+
+    // A conversation it moves to after it was registered is its own, as before.
+    const MOVED = '77777777-7777-4777-8777-777777777777';
+    write(
+      MOVED,
+      conversation(MOVED, 'host-a-retired', api, [['fresh', '2026-12-02T05:00:00.000Z']]),
+    );
+    expect(forkedUuid(again, m, all)).toBe(MOVED);
+    expect(ofSession(MOVED)).toBe('retired');
+    const [moved] = (await sessionIdentities(m, all)).filter((row) => row.name === 'retired');
+    expect(moved?.conversations.map((life) => life.id)).toEqual([NEW, MOVED]);
+
+    // A row registered before stitchmux recorded the time has no bound: the old file is its life.
+    const unbounded = makeSession({ name: 'retired', uuid: NEW, dir: api });
+    expect(
+      storedConversations(m, [...sessions, unbounded]).find((row) => row.threadId === REMOVED)
+        ?.ofSession,
+    ).toBe('retired');
   });
 });
 

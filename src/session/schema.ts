@@ -50,6 +50,11 @@ export const SessionSchema = z.object({
   // The exact create transaction that promoted this ready row. Present for managed Codex
   // bootstrap so a late success/rollback can never accept or remove a same-name replacement.
   registrationGeneration: z.uuid().optional(),
+  // When this registration was made: `new`, `adopt`, a fork. A re-pin of the uuid (a provider fork,
+  // `renew`) or a rename keeps it. A conversation whose last message predates it was never this
+  // session's — a removed session of the same name in the same dir left it behind. Absent on rows
+  // registered before stitchmux recorded it: their history has no known lower bound.
+  registeredAt: z.iso.datetime().optional(),
   // Per-session extra provider flags, as an ARRAY (never a string). Passed straight
   // to Bun.spawn argv — no shell ever sees them, so e.g. "claude-opus-4-8[1m]" is
   // a plain element and the whole shlex/glob bug class is structurally gone.

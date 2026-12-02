@@ -1,4 +1,4 @@
-import { defineContract } from 'stitchkit';
+import { defineContract } from 'stitchkit/contract';
 import { z } from 'zod';
 import {
   AccountListInputSchema,

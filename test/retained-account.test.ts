@@ -88,3 +88,11 @@ test('a live runtime answers from its snapshot and retains nothing separately', 
   expect(read.snapshot?.account?.label).toBe(ACCOUNT.label);
   expect(read.retained).toBeNull();
 });
+
+test('a snapshot written after the reader took its clock is live, not clock skew', () => {
+  // A pass takes `now` once and reads many sessions; a runtime that reports in between writes an
+  // `observedAt` later than that `now`. It is the newest evidence there is, not a clock running ahead.
+  const { m, session, now } = fixture(0);
+  const read = readManagedRuntimeStatus(m, session, now - 50);
+  expect([read.status, read.reason]).toEqual(['live', null]);
+});

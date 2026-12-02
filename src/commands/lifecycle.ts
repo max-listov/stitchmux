@@ -3,18 +3,24 @@ import { forwardIfRemote } from '../fleet/forward.ts';
 import { restartSession, stopSession } from '../session/lifecycle.ts';
 import { clearLifecycleBlock } from '../session/lifecycleBlocks.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
-import { wakeSessionByName } from '../session/sleep/operations.ts';
+import { WAKE_COMMAND_TIMEOUT_MS, wakeSessionByName } from '../session/sleep/operations.ts';
 import { sleepUnsettled } from '../session/sleep/store.ts';
 import { startSession } from '../session/start.ts';
 import { lingeringNotice } from '../tmux/tmux.ts';
+import type { MachineConfig } from '../types.ts';
 import { refusesSelf } from './guard.ts';
+import {
+  changeTurnDefaults,
+  describeTurnDefaultsChange,
+  type TurnDefaultsChange,
+} from './restartModel.ts';
 
 export async function cmdStart(name: string | undefined): Promise<number> {
   if (!name) {
     console.log('usage: stitchmux start <name>   ·   <machine>:<name> for another fleet machine');
     return 1;
   }
-  const fwd = await forwardIfRemote(name, 'start', []);
+  const fwd = await forwardIfRemote(name, 'start', [], { timeoutMs: WAKE_COMMAND_TIMEOUT_MS });
   if (fwd.done) return fwd.code;
   const { session, m } = fwd;
   name = session;
@@ -58,8 +64,26 @@ export async function cmdStop(name: string | undefined, force = false): Promise<
   return 0;
 }
 
-export async function cmdRestart(target: string): Promise<number> {
-  const fwd = await forwardIfRemote(target, 'restart', [], { timeoutMs: 120_000 });
+/** The machine and the restart itself, replaced in tests so the command runs end to end without
+ * the operator's config or a detached restart worker. */
+export interface RestartCommandDeps {
+  readonly m?: MachineConfig;
+  readonly restartSession?: typeof restartSession;
+}
+
+export async function cmdRestart(
+  target: string,
+  change: TurnDefaultsChange = {},
+  deps: RestartCommandDeps = {},
+): Promise<number> {
+  const forwarded = [
+    ...(change.model === undefined ? [] : ['--model', change.model]),
+    ...(change.effort === undefined ? [] : ['--effort', change.effort]),
+  ];
+  const fwd = await forwardIfRemote(target, 'restart', forwarded, {
+    timeoutMs: 120_000,
+    ...(deps.m === undefined ? {} : { m: deps.m }),
+  });
   if (fwd.done) return fwd.code;
   const { session: name, m } = fwd;
   // Verify the session EXISTS before killing anything. Without this a typo killed nothing, spawned a
@@ -71,8 +95,24 @@ export async function cmdRestart(target: string): Promise<number> {
     console.error(`unknown session: ${name}`);
     return 1;
   }
+  // The new defaults are written before the restart, so the owner it starts opens with them; a
+  // refused change restarts nothing.
+  if (change.model !== undefined || change.effort !== undefined) {
+    try {
+      const { before, after } = await changeTurnDefaults(
+        m,
+        session,
+        change,
+        AbortSignal.timeout(120_000),
+      );
+      console.log(`${name}: ${describeTurnDefaultsChange(before, after)}`);
+    } catch (error) {
+      console.error(`cannot change ${name}: ${error instanceof Error ? error.message : error}`);
+      return 1;
+    }
+  }
   try {
-    await restartSession(m, session);
+    await (deps.restartSession ?? restartSession)(m, session);
   } catch (error) {
     console.error(`cannot restart ${name}: ${String(error)}`);
     return 1;

@@ -4,7 +4,7 @@ description: Current image, content replay, selection, steering and context cont
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-29 19:40 +08:00
+updated: 2026-12-02 15:28 +08:00
 ---
 
 # One current control surface
@@ -83,6 +83,10 @@ still drops the stale snapshot (`status: 'stale'`, `snapshot: null`), while inve
 observation report `state: 'unknown'` with `lifecycleError: null` instead of terminal `blocked`.
 Dead processes (`producer-stopped`), explicit disconnects, clock skew, and hangs past the grace
 window remain `blocked` with `lifecycleError`.
+Clock skew means a stamp ahead of the reader's own clock, read after the snapshot (`readAt`,
+`src/util/readAt.ts`): a reader's `now` taken before the read — a default parameter or a pass-wide
+clock — is older than a snapshot the runtime wrote in between, and called a live session skewed.
+The monitoring snapshot reader judges by the same moment.
 There are at most 32 readers with one coalesced notice each, a 50 ms write interval and shared
 filesystem watchers and a shared one-second lease check. A stable notification inode is updated only after atomic snapshot publication.
 Readers add no provider connection, token queue, transcript poll or observer pass.

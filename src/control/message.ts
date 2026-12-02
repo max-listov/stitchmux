@@ -26,6 +26,7 @@ import { withSessionRegistryLock } from '../session/registryLock.ts';
 import { wakeSleepingSession } from '../session/sleep/operations.ts';
 import { readSleep } from '../session/sleep/store.ts';
 import type { ChatPrincipal, MachineConfig } from '../types.ts';
+import type { RemainingBudget } from './operations/refusal.ts';
 import { type ControlMessage, ControlMessageSchema } from './schema/message.ts';
 import { refusals } from './schema/refusals.ts';
 import { currentSelection, validateTurnOptions } from './selection.ts';
@@ -36,6 +37,7 @@ export async function acceptControlMessage(
   from: ChatPrincipal,
   request: ControlMessage,
   signal: AbortSignal,
+  remainingTimeoutMs?: RemainingBudget,
 ) {
   const input = ControlMessageSchema.parse(request);
   const admittedOrigin = admitMessageOrigin(
@@ -245,10 +247,10 @@ export async function acceptControlMessage(
   for (;;) {
     signal.throwIfAborted();
     try {
-      return await withNativeAdmission(m, target, accept);
+      return await withNativeAdmission(m, target, accept, signal);
     } catch (error) {
       if (!(error instanceof AppError) || error.code !== 'SESSION_SLEEPING') throw error;
-      await wakeSleepingSession(m, target, signal);
+      await wakeSleepingSession(m, target, signal, { remainingTimeoutMs });
     }
   }
 }

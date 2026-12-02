@@ -4,6 +4,7 @@ import { forwardIfRemote } from '../fleet/forward.ts';
 import { findSession, loadSessions, setSessionPinned } from '../session/registry.ts';
 import {
   sleepSessionByName,
+  WAKE_COMMAND_TIMEOUT_MS,
   wakeBeforeAttach,
   wakeSessionByName,
 } from '../session/sleep/operations.ts';
@@ -41,7 +42,7 @@ export async function cmdSleep(args: string[]): Promise<number> {
 export async function cmdWake(args: string[]): Promise<number> {
   const flags = parseFlags('wake', args, [1, 1]);
   const target = flags.positionals[0] as string;
-  const fwd = await forwardIfRemote(target, 'wake', [], { timeoutMs: 60_000 });
+  const fwd = await forwardIfRemote(target, 'wake', [], { timeoutMs: WAKE_COMMAND_TIMEOUT_MS });
   if (fwd.done) return fwd.code;
   const { session: name, m } = fwd;
   try {

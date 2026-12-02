@@ -89,6 +89,12 @@ function publishSessions(
       maxAgeMs: 10_000,
       limits: { items: 256, bytes: 512 * 1024 },
       omitted: 0,
+      idleSleep: {
+        enabled: false,
+        idleAfterMinutes: 60,
+        minAwakePerProfile: 1,
+        checkIntervalSeconds: 60,
+      },
       sessions: sessions.map((s) => ({
         plane: 'managed',
         name: s.name,
@@ -116,6 +122,7 @@ function publishSessions(
         memoryBytes: 1024,
         registrationGeneration: s.registrationGeneration ?? null,
         boundary: null,
+        profile: { name: 'default', source: 'default' },
         observedAt: now,
       })),
     }),

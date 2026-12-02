@@ -37,7 +37,8 @@ import type {
   PendingSession,
   Session,
 } from '../types.ts';
-import { stopSessionHostIfGeneration, usesDirectHost } from './host.ts';
+import { stopSessionHostIfGeneration } from './host.ts';
+import { usesDirectHost } from './hostKind.ts';
 import { clearLifecycleBlockIfGeneration, readLifecycleBlock } from './lifecycleBlocks.ts';
 import { loadPendingSessions, removePendingSession, reservePendingSession } from './pending.ts';
 import {
@@ -103,6 +104,7 @@ function sessionFields(input: CreateManagedInput): Omit<Session, 'uuid'> {
   return SessionSchema.omit({ uuid: true }).parse({
     name: input.name,
     dir: input.dir,
+    registeredAt: new Date().toISOString(),
     agent: input.agent,
     flags: input.flags,
     runtime: storedRuntime(input),

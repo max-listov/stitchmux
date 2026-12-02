@@ -12,6 +12,7 @@ import type {
 import { isClaudeProfileBinding } from '../../../config/antigravityProfileSchema.ts';
 import { delegatedClaudeOptions } from '../../../delegation/claude.ts';
 import { readMcpOverlay, toClaudeSdkMcpServers } from '../../../runtime/mcpOverlay.ts';
+import { readSelection } from '../../../runtime/selection.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { HOME } from '../../../util/home.ts';
 import { executorProfileEnv } from '../../launch/sessionEnv.ts';
@@ -77,6 +78,11 @@ export function claudeSdkDriverConfig(input: {
   wrapCommand?: ClaudeSdkDriverConfig['wrapCommand'];
 }): ClaudeSdkDriverConfig {
   const { m, session, sdk } = input;
+  const stored = readSelection(m, session);
+  const effectiveModel =
+    stored?.options.runtime === 'claude'
+      ? stored.options.model.model
+      : session.modelSelection?.model;
   const delegated = delegatedClaudeOptions(session);
   const overlay = session.delegation === undefined ? readMcpOverlay(m, session) : null;
   const mcpServers =
@@ -98,7 +104,7 @@ export function claudeSdkDriverConfig(input: {
     // has nothing to restore from — which is the honest state for a session nobody opted in.
     ...(session.fileCheckpoints === true ? { enableFileCheckpointing: true } : {}),
     permissionMode: 'default',
-    ...(session.modelSelection === undefined ? {} : { model: session.modelSelection.model }),
+    ...(effectiveModel === undefined ? {} : { model: effectiveModel }),
     ...(delegated.tools === undefined ? {} : { tools: delegated.tools }),
     ...(delegated.allowedTools === undefined ? {} : { allowedTools: delegated.allowedTools }),
     ...(delegated.settingSources === undefined ? {} : { settingSources: delegated.settingSources }),

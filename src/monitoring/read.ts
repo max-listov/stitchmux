@@ -1,11 +1,12 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { monitoringStatusPath } from '../config/paths.ts';
 import type { MachineConfig } from '../types.ts';
+import { readAt } from '../util/readAt.ts';
 import { type MonitoringRead, STATUS_MAX_BYTES } from './schema.ts';
 import { unavailable, validateSnapshot } from './validate.ts';
 
 /** One fixed file, one bounded read; no registry, transcript, subprocess or producer startup. */
-export function readMonitoringStatus(m: MachineConfig, now = Date.now()): MonitoringRead {
+export function readMonitoringStatus(m: MachineConfig, now?: number): MonitoringRead {
   let fd: number;
   try {
     fd = openSync(
@@ -31,7 +32,7 @@ export function readMonitoringStatus(m: MachineConfig, now = Date.now()): Monito
       length += read;
     }
     if (length > STATUS_MAX_BYTES) return unavailable('oversized');
-    return validateSnapshot(bytes.toString('utf8', 0, length), m.rcPrefix, now);
+    return validateSnapshot(bytes.toString('utf8', 0, length), m.rcPrefix, readAt(now));
   } catch {
     return unavailable('invalid');
   } finally {

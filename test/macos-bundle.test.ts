@@ -7,8 +7,14 @@ import {
   buildSignedMacosBundle,
   findDeveloperId,
   installVerifiedBundle,
+  macosLauncherPath,
 } from '../src/boot/macos/bundle.ts';
-import { macosRuntimeState } from '../src/boot/macos/doctor.ts';
+import {
+  executableInodeOf,
+  MACOS_STALE_TMUX_LAUNCHER_ACTION,
+  macosRuntimeState,
+  staleTmuxLauncherDetail,
+} from '../src/boot/macos/doctor.ts';
 import {
   MACOS_APP_DISPLAY_NAME,
   MACOS_DEFAULT_BUNDLE_ID,
@@ -25,6 +31,7 @@ import {
 } from '../src/boot/macos/tmuxAgent.ts';
 import { doctorText } from '../src/commands/doctor.ts';
 import type { DoctorReport } from '../src/commands/doctorChecks.ts';
+import { runHostDoctor } from '../src/control/host/doctor.ts';
 import { makeMachine } from './helpers.ts';
 
 const work = mkdtempSync(join(tmpdir(), 'stitchmux-macos-bundle-test-'));
@@ -364,6 +371,70 @@ describe('AssociatedBundleIdentifiers plist inspection and macOS doctor checks',
       'daemon agent: com.stitchmux.daemon (ok, AssociatedBundleIdentifiers: com.stitchmux.app, ProcessType: Interactive)',
     );
     expect(healthyLines).toContain('tmux agent: com.stitchmux.tmux (active, tmux pid 2002)');
+
+    // The bundle was reinstalled under a running tmux agent: the launcher still maps the replaced
+    // binary, and the doctor names it with the one command that fixes it.
+    const healthyOptions = {
+      platform: 'darwin' as const,
+      home: fakeHome,
+      uid: 501,
+      runCmd: makeRunner(['com.stitchmux.app'], ['com.stitchmux.app'], {
+        daemonProcessType: 'Interactive',
+        tmuxProcessType: 'Interactive',
+        daemonSpawnType: 'interactive (4)',
+        tmuxSpawnType: 'interactive (4)',
+      }),
+      verifyBundle: () => ({
+        ok: true,
+        bundleId: 'com.stitchmux.app',
+        displayName: 'StitchMux',
+        authority: 'Developer ID Application: Example',
+        teamId: 'EXAMPLE123',
+        error: null,
+      }),
+      findServerPid: async () => 2002,
+      getResponsiblePid: () => 2000,
+      installedLauncherInode: () => 785,
+    };
+    const replaced = await macosRuntimeState(m, {
+      ...healthyOptions,
+      getExecutableInode: async () => 760,
+    });
+    expect(replaced?.tmuxAgent?.responsibleMatchesApp).toBe(true);
+    expect(replaced?.tmuxAgent?.responsibleRunsInstalledLauncher).toBe(false);
+    const replacedLines = doctorText(baseReport(replaced)).join('\n');
+    expect(replacedLines).toContain(
+      'tmux agent: PROBLEM — launcher pid 2000 still runs a replaced stitchmux.app build',
+    );
+    expect(replacedLines).toContain("run 'stitchmux install --restart-tmux'");
+    expect(replacedLines).not.toContain('tmux agent: com.stitchmux.tmux (active');
+
+    const current = await macosRuntimeState(m, {
+      ...healthyOptions,
+      getExecutableInode: async () => 785,
+    });
+    expect(current?.tmuxAgent?.responsibleRunsInstalledLauncher).toBe(true);
+    expect(doctorText(baseReport(current)).join('\n')).not.toContain('PROBLEM');
+  });
+
+  test('executableInodeOf reads the program image inode from lsof txt and refuses garbage', async () => {
+    const seen: string[][] = [];
+    const inode = await executableInodeOf(1615, async (argv) => {
+      seen.push(argv);
+      return {
+        code: 0,
+        stdout: 'p1615\nftxt\ni760667355\nftxt\ni1152921500312613838\n',
+        stderr: '',
+      };
+    });
+    expect(inode).toBe(760667355);
+    expect(seen).toEqual([['lsof', '-a', '-p', '1615', '-d', 'txt', '-Fi']]);
+    expect(
+      await executableInodeOf(1, async () => ({ code: 1, stdout: '', stderr: 'denied' })),
+    ).toBeNull();
+    expect(
+      await executableInodeOf(1, async () => ({ code: 0, stdout: 'p1\nftxt\niabc\n', stderr: '' })),
+    ).toBeNull();
   });
 });
 
@@ -566,3 +637,99 @@ if (process.platform === 'darwin') {
     });
   });
 }
+
+describe('host.doctor macOS stale tmux launcher reporting', () => {
+  test('surfaces responsibleRunsInstalledLauncher and restart action on macOS, null on plugin/Linux', async () => {
+    const fakeHome = join(work, 'host-doctor-home');
+    const launchAgents = join(fakeHome, 'Library', 'LaunchAgents');
+    mkdirSync(launchAgents, { recursive: true });
+    writeFileSync(
+      join(launchAgents, 'com.stitchmux.tmux.plist'),
+      '<?xml version="1.0"?><plist version="1.0"><dict></dict></plist>',
+    );
+    const fakeTmux = join(fakeHome, 'tmux');
+    writeFileSync(fakeTmux, '#!/bin/sh\necho "tmux 3.5a"\n', { mode: 0o755 });
+    const m = makeMachine({
+      stateDir: join(fakeHome, 'state'),
+      rcPrefix: 'host-mac',
+      bootLabel: 'com.stitchmux.daemon',
+      tmuxBin: fakeTmux,
+    });
+    const fakeLauncher = macosLauncherPath(fakeHome);
+    const baseMacos = {
+      home: fakeHome,
+      platform: 'darwin' as const,
+      uid: 501,
+      verifyBundle: () => ({
+        ok: true,
+        bundleId: MACOS_DEFAULT_BUNDLE_ID,
+        displayName: MACOS_APP_DISPLAY_NAME,
+        authority: 'Developer ID Application: Test',
+        teamId: 'TEAM123',
+        error: null,
+      }),
+      findServerPid: async () => 4000,
+      getResponsiblePid: () => 3000,
+      runCmd: async (argv: string[]) => {
+        if (argv[0] === 'launchctl' && argv[1] === 'print') {
+          return {
+            code: 0,
+            stdout: 'state = running\npid = 3000\nspawn type = interactive\n',
+            stderr: '',
+            timedOut: false,
+          };
+        }
+        if (argv[0] === 'ps') {
+          return { code: 0, stdout: `${fakeLauncher}\n`, stderr: '', timedOut: false };
+        }
+        return { code: 1, stdout: '', stderr: '', timedOut: false };
+      },
+      installedLauncherInode: () => 999,
+    };
+
+    const stale = await runHostDoctor(m, {
+      pathEnv: '',
+      mode: 'system',
+      macosOptions: { ...baseMacos, getExecutableInode: async () => 111 },
+    });
+    expect(stale.macos?.tmuxAgent?.responsibleRunsInstalledLauncher).toBe(false);
+    expect(stale.macos?.tmuxAgent?.staleLauncherAction).toBe(MACOS_STALE_TMUX_LAUNCHER_ACTION);
+    expect(stale.macos?.tmuxAgent?.staleLauncherDetail).toBe(staleTmuxLauncherDetail(3000));
+
+    const fresh = await runHostDoctor(m, {
+      pathEnv: '',
+      mode: 'system',
+      macosOptions: { ...baseMacos, getExecutableInode: async () => 999 },
+    });
+    expect(fresh.macos?.tmuxAgent?.responsibleRunsInstalledLauncher).toBe(true);
+    expect(fresh.macos?.tmuxAgent?.staleLauncherAction).toBeNull();
+    expect(fresh.macos?.tmuxAgent?.staleLauncherDetail).toBeNull();
+
+    let pluginProbes = 0;
+    const plugin = await runHostDoctor(m, {
+      pathEnv: '',
+      mode: 'plugin',
+      macosOptions: {
+        ...baseMacos,
+        verifyBundle: () => {
+          pluginProbes += 1;
+          return baseMacos.verifyBundle();
+        },
+        runCmd: async (argv) => {
+          pluginProbes += 1;
+          return baseMacos.runCmd(argv);
+        },
+        getExecutableInode: async () => 111,
+      },
+    });
+    expect(plugin.macos).toBeNull();
+    expect(pluginProbes).toBe(0);
+
+    const linux = await runHostDoctor(m, {
+      pathEnv: '',
+      mode: 'system',
+      macosOptions: { ...baseMacos, platform: 'linux', getExecutableInode: async () => 111 },
+    });
+    expect(linux.macos).toBeNull();
+  });
+});

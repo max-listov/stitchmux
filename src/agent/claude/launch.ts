@@ -63,6 +63,7 @@ export function buildArgv(
       s.promptModules,
       m.ownerLang,
       m.rcPrefix,
+      { host: m },
     ),
     ...settingsArg(m, s, cli),
     ...flags,

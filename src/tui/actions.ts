@@ -10,7 +10,7 @@ import {
   takeoverCodexExternal,
 } from '../session/adopt.ts';
 import { createManagedSession } from '../session/create.ts';
-import { removeSession } from '../session/registry.ts';
+import { removeRegisteredSession } from '../session/lifecycle.ts';
 import { capturePane, killSession, sendKeysLiteral, sendKeysNamed } from '../tmux/tmux.ts';
 import type { AgentKind, MachineConfig, Session } from '../types.ts';
 import { SELF_ARGV } from '../util/env.ts';
@@ -58,9 +58,9 @@ export async function restartSession(m: MachineConfig, name: string): Promise<vo
   runDetached([...SELF_ARGV, '_restart-worker', name]);
 }
 
+/** The same removal as `stitchmux rm`; the provider's history stays on disk. */
 export async function removeSessionFully(m: MachineConfig, name: string): Promise<void> {
-  await killSession(m, name);
-  await removeSession(m, name); // jsonl history kept on disk
+  await removeRegisteredSession(m, name);
 }
 
 /** Send a chat message into a running session's pane — type the literal text, let readline

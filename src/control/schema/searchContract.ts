@@ -1,4 +1,4 @@
-import { defineContract } from 'stitchkit';
+import { defineContract } from 'stitchkit/contract';
 import { SEARCH_FRAME_MAX_BYTES, SearchFrameSchema } from '../../context/searchFrames.ts';
 import { SearchRequestSchema } from '../../context/searchRequestSchema.ts';
 

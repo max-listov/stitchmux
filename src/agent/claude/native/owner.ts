@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import type { EffortLevel } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentEngineTurn } from 'stitchkit/agent-executor';
 import {
   type ClaudeSdkDriver,
@@ -26,6 +27,7 @@ import {
   createSessionProcessSandbox,
   declaredSessionEnvKeys,
 } from '../../../runtime/processSandbox.ts';
+import { readSelection } from '../../../runtime/selection.ts';
 import { ManagedRuntimeStatusWriter } from '../../../runtime/status.ts';
 import { nativeContextWake } from '../../../runtime/wake.ts';
 import { sleepBlocksStart } from '../../../session/sleep/store.ts';
@@ -214,6 +216,19 @@ export class ClaudeNativeOwner {
     this.projection.connected = true;
     await restoreMode(this.mailboxes);
     await loadCatalog(this.discovery);
+    const initialOptions = this.projection.selection?.options;
+    const stored = readSelection(this.m, this.session);
+    const initialEffort =
+      initialOptions?.runtime === 'claude'
+        ? initialOptions.effort
+        : stored?.options.runtime === 'claude'
+          ? stored.options.effort
+          : this.session.modelSelection?.effort;
+    if (initialEffort !== undefined) {
+      await this.sdkSession.applyFlagSettings({
+        effortLevel: initialEffort as EffortLevel,
+      });
+    }
     await loadCommands(this.discovery);
     await loadAccount(this.discovery);
     await refreshPlanLimits(this.discovery);

@@ -26,6 +26,9 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .eslintcache
 .cache
 *.tsbuildinfo
+# StitchKit's client-package build writes its declaration tsconfig beside ours for the length of a
+# build. Temporary: removed once StitchKit writes it into its own build directory.
+.client-package-*.tsconfig.json
 
 # IntelliJ based IDEs
 .idea

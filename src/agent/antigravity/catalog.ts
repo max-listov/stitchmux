@@ -335,6 +335,22 @@ export async function probeAntigravityHostModels(
   }
 }
 
+const RETIRED_MODEL = /model option has no value (\S+) \(offered: ([^)]*)\)/;
+
+/**
+ * The refusal for a session whose remembered model Antigravity no longer offers, or null for any
+ * other failure. The ACP driver applies the session's model while it opens the conversation and
+ * fails the whole open with a plain error when the value is gone; left as that error, a restart
+ * turned a working session into "runtime failed" with the reason only in a private log.
+ */
+export function retiredModelRefusal(error: unknown): Error | null {
+  const match = error instanceof Error ? RETIRED_MODEL.exec(error.message) : null;
+  if (!match) return null;
+  return refusals.errors.MODEL_UNAVAILABLE({
+    message: `Model antigravity/${match[1]} is no longer offered by Antigravity, so the session cannot resume on it (offered: ${match[2]})`,
+  });
+}
+
 /** Refuse an unknown model ID or unsupported effort before creating a session receipt or spawning the managed owner. */
 export async function validateAntigravitySelection(
   m: MachineConfig,

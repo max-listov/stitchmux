@@ -122,9 +122,18 @@ async function dispatch(verb: string | undefined, rest: string[]): Promise<numbe
         rest,
         rest.includes('--all') ? [0, 0] : [1, 1],
       );
+      const model = flags.str('model');
+      const effort = flags.str('effort');
+      if (flags.bool('all') && (model !== undefined || effort !== undefined)) {
+        console.error('restart: --model and --effort change one session, not --all');
+        return 1;
+      }
       return flags.bool('all')
         ? (await import('./commands/restartAll.ts')).cmdRestartAll()
-        : (await import('./commands/lifecycle.ts')).cmdRestart(flags.positionals[0] as string);
+        : (await import('./commands/lifecycle.ts')).cmdRestart(flags.positionals[0] as string, {
+            ...(model === undefined ? {} : { model }),
+            ...(effort === undefined ? {} : { effort }),
+          });
     }
     case 'renew':
       return (await import('./commands/renew.ts')).cmdRenew(rest);

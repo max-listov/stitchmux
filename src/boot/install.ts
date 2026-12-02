@@ -12,16 +12,20 @@ import { atomicWrite } from '../util/atomic.ts';
 import { bootArgv, IS_DEV } from '../util/env.ts';
 import { HOME, PLATFORM, UID } from '../util/home.ts';
 import { log } from '../util/log.ts';
-import { run } from '../util/spawn.ts';
+import { type RunResult, run } from '../util/spawn.ts';
 import {
   ensureMacosAppBundle,
+  type MacosBundleInstallResult,
   macosAppPath,
   macosLauncherPath,
   verifyMacosBundle,
 } from './macos/bundle.ts';
+import { MACOS_STALE_TMUX_LAUNCHER_ACTION } from './macos/doctor.ts';
 import { MACOS_DEFAULT_BUNDLE_ID } from './macos/launcherSource.ts';
 import {
   inspectLaunchdJob,
+  type LaunchAgentPlistSettings,
+  type LaunchdJobInfo,
   launchdJobMatchesPlist,
   launchdPlistPath,
   managedTmuxPlistPath,
@@ -109,9 +113,137 @@ export async function applyLaunchAgent(
   await reloadLaunchdJob({ label, uid: UID, plistPath, content, expectedProgram, adapter });
 }
 
+/** What converging the managed tmux LaunchAgent touches — injected so a test drives every branch
+ * without launchd, tmux or the operator's LaunchAgents directory. */
+export interface ManagedTmuxIo {
+  readonly platform: NodeJS.Platform;
+  readonly inspectJob: (label: string) => Promise<LaunchdJobInfo>;
+  readonly readPlistSettings: (plistPath: string) => Promise<LaunchAgentPlistSettings | null>;
+  readonly readFile: (path: string) => string | null;
+  readonly write: (path: string, content: string) => Promise<void>;
+  readonly applyAgent: (
+    label: string,
+    plistPath: string,
+    content: string,
+    expectedProgram: string,
+  ) => Promise<void>;
+  readonly launchctl: (args: string[]) => Promise<RunResult>;
+  readonly waitReady: (m: MachineConfig) => Promise<{ readonly pid: number } | null>;
+  readonly serverPid: (m: MachineConfig) => Promise<number | null>;
+  readonly log: (line: string) => void;
+}
+
+const managedTmuxIo: ManagedTmuxIo = {
+  platform: PLATFORM,
+  inspectJob: (label) => inspectLaunchdJob(label),
+  readPlistSettings: (plistPath) => readLaunchAgentPlist(plistPath),
+  readFile: (path) => {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch {
+      return null;
+    }
+  },
+  write: async (path, content) => {
+    mkdirSync(dirname(path), { recursive: true });
+    await atomicWrite(path, content);
+  },
+  applyAgent: async (label, plistPath, content, expectedProgram) => {
+    mkdirSync(dirname(plistPath), { recursive: true });
+    await applyLaunchAgent(label, plistPath, content, expectedProgram);
+  },
+  launchctl: (args) => run(['launchctl', ...args]),
+  waitReady: (m) => waitForManagedTmuxReady(m),
+  serverPid: (m) => tmuxServerPid(m),
+  log: (line) => console.log(line),
+};
+
+/**
+ * Bring the managed tmux LaunchAgent to the rendered definition without taking live sessions down,
+ * unless `restartTmux` asks for exactly that.
+ */
+export async function convergeManagedTmuxAgent(
+  m: MachineConfig,
+  app: Pick<MacosBundleInstallResult, 'launcherPath' | 'bundleId' | 'state'>,
+  options: { restartTmux?: boolean },
+  io: ManagedTmuxIo = managedTmuxIo,
+): Promise<void> {
+  if (!usesManagedTmuxAgent(m, io.platform)) {
+    if (options.restartTmux)
+      io.log('--restart-tmux: this instance has no managed tmux LaunchAgent; nothing restarted');
+    return;
+  }
+  const domain = `gui/${UID}`;
+  const tmuxLabel = tmuxBootLabel(m);
+  const tmuxPlist = managedTmuxPlistPath(m);
+  const renderedTmux = renderLaunchdTmuxPlist(tmuxContext(m, app.launcherPath, app.bundleId));
+  const previousTmux = io.readFile(tmuxPlist);
+  const tmuxJob = await io.inspectJob(tmuxLabel);
+  if (tmuxJob.running && options.restartTmux) {
+    // The planned restart: every session's tmux pane goes down with the server and the daemon
+    // heals them back. It is the only way the launcher picks up a reinstalled bundle, and with
+    // it the macOS privacy grants that belong to stitchmux.app. `kickstart -k` alone reuses
+    // launchd's cached definition, so a changed or drifted one is replaced instead.
+    const settings = await io.readPlistSettings(tmuxPlist);
+    const plistArgs = settings?.programArguments ?? null;
+    const loadedIsCurrent =
+      previousTmux === renderedTmux &&
+      settings !== null &&
+      plistArgs !== null &&
+      launchdJobMatchesPlist(tmuxJob, plistArgs, settings.processType);
+    if (!loadedIsCurrent) {
+      await io.applyAgent(tmuxLabel, tmuxPlist, renderedTmux, app.launcherPath);
+    } else {
+      const kicked = await io.launchctl(['kickstart', '-k', `${domain}/${tmuxLabel}`]);
+      // A refused kickstart leaves the old server up, and waiting for "a" tmux would find it and
+      // report a restart that never happened.
+      if (kicked.code !== 0)
+        throw new Error(
+          `cannot restart ${tmuxLabel}: ${kicked.stderr.trim() || `exit ${kicked.code}`}`,
+        );
+    }
+    const ready = await io.waitReady(m);
+    io.log(
+      `restarted ${tmuxLabel} (tmux pid ${ready?.pid ?? 'ready'}); sessions come back through the daemon's heal`,
+    );
+    return;
+  }
+  if (tmuxJob.running) {
+    if (previousTmux !== renderedTmux) {
+      await io.write(tmuxPlist, renderedTmux);
+      io.log(
+        `updated ${tmuxPlist}; existing ${tmuxLabel} left running to preserve live sessions (takes effect on next planned tmux restart or reboot)`,
+      );
+    } else {
+      io.log(`managed tmux LaunchAgent ${tmuxLabel} already running (pid ${tmuxJob.pid})`);
+    }
+    if (app.state === 'installed') {
+      io.log(
+        `${tmuxLabel} still runs the previous stitchmux.app launcher: macOS privacy grants for stitchmux.app do not reach sessions until '${MACOS_STALE_TMUX_LAUNCHER_ACTION}' (restarts every session)`,
+      );
+    }
+    return;
+  }
+  const existingServerPid = await io.serverPid(m);
+  if (existingServerPid !== null) {
+    if (previousTmux !== renderedTmux) await io.write(tmuxPlist, renderedTmux);
+    // Do not kill an active unmanaged tmux server holding live sessions.
+    await io.launchctl(['enable', `${domain}/${tmuxLabel}`]);
+    io.log(
+      `wrote ${tmuxPlist} and enabled ${tmuxLabel}; existing unmanaged tmux server (pid ${existingServerPid}) left running — it will cut over to ${tmuxLabel} after a planned tmux restart or reboot`,
+    );
+    return;
+  }
+  await io.applyAgent(tmuxLabel, tmuxPlist, renderedTmux, app.launcherPath);
+  const ready = await io.waitReady(m);
+  io.log(
+    `wrote ${tmuxPlist} and bootstrapped launchd ${tmuxLabel} (tmux pid ${ready?.pid ?? 'ready'})`,
+  );
+}
+
 export async function installBoot(
   m: MachineConfig,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; restartTmux?: boolean } = {},
 ): Promise<void> {
   if (isMac) {
     const app = ensureMacosAppBundle({
@@ -122,46 +254,7 @@ export async function installBoot(
       `macOS bundle ${app.state}: ${app.appPath} (${app.bundleId}, ${app.authority ?? 'verified'})`,
     );
 
-    const domain = `gui/${UID}`;
-    if (usesManagedTmuxAgent(m)) {
-      const tmuxLabel = tmuxBootLabel(m);
-      const tmuxPlist = managedTmuxPlistPath(m);
-      const renderedTmux = renderLaunchdTmuxPlist(tmuxContext(m, app.launcherPath, app.bundleId));
-      let previousTmux: string | null = null;
-      try {
-        previousTmux = readFileSync(tmuxPlist, 'utf8');
-      } catch {
-        previousTmux = null;
-      }
-      mkdirSync(dirname(tmuxPlist), { recursive: true });
-      const tmuxJob = await inspectLaunchdJob(tmuxLabel);
-      if (tmuxJob.running) {
-        if (previousTmux !== renderedTmux) {
-          await atomicWrite(tmuxPlist, renderedTmux);
-          console.log(
-            `updated ${tmuxPlist}; existing ${tmuxLabel} left running to preserve live sessions (takes effect on next planned tmux restart or reboot)`,
-          );
-        } else {
-          console.log(`managed tmux LaunchAgent ${tmuxLabel} already running (pid ${tmuxJob.pid})`);
-        }
-      } else {
-        const existingServerPid = await tmuxServerPid(m);
-        if (existingServerPid !== null) {
-          if (previousTmux !== renderedTmux) await atomicWrite(tmuxPlist, renderedTmux);
-          // Do not kill an active unmanaged tmux server holding live sessions.
-          await run(['launchctl', 'enable', `${domain}/${tmuxLabel}`]);
-          console.log(
-            `wrote ${tmuxPlist} and enabled ${tmuxLabel}; existing unmanaged tmux server (pid ${existingServerPid}) left running — it will cut over to ${tmuxLabel} after a planned tmux restart or reboot`,
-          );
-        } else {
-          await applyLaunchAgent(tmuxLabel, tmuxPlist, renderedTmux, app.launcherPath);
-          const ready = await waitForManagedTmuxReady(m);
-          console.log(
-            `wrote ${tmuxPlist} and bootstrapped launchd ${tmuxLabel} (tmux pid ${ready?.pid ?? 'ready'})`,
-          );
-        }
-      }
-    }
+    await convergeManagedTmuxAgent(m, app, options);
 
     const ctx = context(m, app.launcherPath, app.bundleId);
     const plist = launchdPlistPath(m.bootLabel);

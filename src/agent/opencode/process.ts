@@ -1,9 +1,8 @@
-import { join } from 'node:path';
 import { policyUnavailableReason } from '../../policy/errors.ts';
 import { verifyApplicationPolicy } from '../../policy/resolve.ts';
 import { recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
 import { ManagedRuntimeExit } from '../../runtime/exit.ts';
-import { managedRuntimeRoot } from '../../runtime/status.ts';
+import { managedRuntimeRoot, nativeOwnerLockPath } from '../../runtime/status.ts';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
 import { loadSessions } from '../../session/registry.ts';
 import { writeLaunchStamp } from '../../session/status.ts';
@@ -39,7 +38,7 @@ export async function runOpenCodeProcess(
   const root = managedRuntimeRoot(m, initial);
   privateRuntimeDirectory(root);
   await withLock(
-    join(root, 'owner.lock'),
+    nativeOwnerLockPath(m, initial),
     async () => {
       const abort = new AbortController();
       let stopping = false;

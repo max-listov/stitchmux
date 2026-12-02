@@ -81,6 +81,7 @@ async function register(
     dir,
     uuid,
     registrationGeneration: randomUUID(),
+    registeredAt: new Date().toISOString(),
     agent: 'claude',
   });
   await appendSession(m, s);

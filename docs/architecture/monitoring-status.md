@@ -4,7 +4,7 @@ description: A bounded local snapshot from the daemon observation loop, with no 
 type: architecture
 status: active
 created: 2026-08-27
-updated: 2026-11-29 01:39 +08:00
+updated: 2026-12-02 16:59 +08:00
 ---
 
 # Monitoring status
@@ -123,7 +123,11 @@ Consumers must branch on status, not infer availability from an empty session ar
 
 Snapshot fields are protocol, producer version, boot generation UUID, monotonic per-generation
 sequence, producer pid, rcPrefix, scope (managed), observedAt, generatedAt,
-refreshDurationMs, maxAgeMs, limits, omitted and sessions.
+refreshDurationMs, maxAgeMs, limits, omitted, idleSleep and sessions.
+`idleSleep` is the machine's automatic-sleep rule as the daemon applies it, with its defaults filled
+in — `enabled`, `idleAfterMinutes`, `minAwakePerProfile`, `checkIntervalSeconds` — so a disabled rule
+reads as `enabled: false`, not as an absent field. A consumer reads the rule here and never opens the
+machine configuration, whose format belongs to StitchMux.
 observedAt is the start of the observation pass, not the instant a reader fetched it.
 A pass shares the daemon's one event loop with control calls and delivery, so the snapshot is only
 as fresh as that loop lets it be: every state file is written with the promise forms of `chmod` and
@@ -165,6 +169,7 @@ Each row carries:
 | step | Optional structural shape of the last transcript or live native entry (`kind`, `role`, `toolName`, `at` — never message text), or null |
 | atPrompt | Optional title of an active blocking prompt the session is sitting at, or null |
 | waitingFor | Optional fleet address of the session this one is waiting for, or null |
+| profile | Optional provider profile the session runs in (`src/monitoring/profile.ts`): `name` and `source` — `machine` or `claude-multiprofile` from its registered binding, `env-file` when its env file declares `CLAUDE_CONFIG_DIR` (named by the last component of that directory, the same profile the launch applies), otherwise `{ name: "default", source: "default" }`. Never the profile's directory or account digest. An unknown future `source` reads as `unknown` |
 | observedAt | Time this row was projected |
 
 No transcript message, prompt text, environment value or launch configuration is returned.
@@ -199,8 +204,9 @@ a managed lifecycle promise and is never relabelled as one in this snapshot.
   same freshness rule; a stopped session's `boundary` is `null`.
 - The snapshot has two schemas (ADR `docs/decisions/2026-11-27-monitoring-snapshot-read-tolerance.md`):
   the producer's requires every field the daemon writes; the reader's (`MonitoringSnapshotReadSchema`,
-  used by `readMonitoringStatus`) reads an unknown `state`, `agent`, or `modelReason` as `unknown`, drops unknown
-  fields and accepts rows without the fields added after protocol 1, while identities, timestamps
+  used by `readMonitoringStatus`) reads an unknown `state`, `agent`, `modelReason` or profile `source` as
+  `unknown`, drops unknown fields and accepts rows without the fields added after protocol 1 and a
+  snapshot without `idleSleep`, while identities, timestamps
   and byte/item limits stay strict. Caller read options remain strictly validated.
 - The producer has zero in-flight reader requests: readers open an atomic file independently.
   Each snapshot read opens one nonblocking, nonsymlink regular file and reads at most 512 KiB plus one

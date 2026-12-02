@@ -19,6 +19,27 @@ export const MonitoringStepSchema = z.object({
 export type MonitoringStep = z.infer<typeof MonitoringStepSchema>;
 
 /**
+ * Which provider profile a session runs in: its name and where that name is declared — a machine
+ * profile, a `claude-multiprofile` registry entry, the `CLAUDE_CONFIG_DIR` of the session's env file,
+ * or the default login. Never the profile's directory or account digest: a consumer groups by the
+ * name, it does not open the files.
+ */
+export const MonitoringProfileSchema = z.strictObject({
+  name: z.string().min(1).max(128),
+  source: z.enum(['default', 'machine', 'claude-multiprofile', 'env-file']),
+});
+export type MonitoringProfile = z.infer<typeof MonitoringProfileSchema>;
+
+/** The automatic-sleep rule the daemon applies now: `idleSleep` of the machine with its defaults. */
+export const MonitoringIdleSleepSchema = z.strictObject({
+  enabled: z.boolean(),
+  idleAfterMinutes: z.number().int().positive(),
+  minAwakePerProfile: z.number().int().nonnegative(),
+  checkIntervalSeconds: z.number().int().positive(),
+});
+export type MonitoringIdleSleep = z.infer<typeof MonitoringIdleSleepSchema>;
+
+/**
  * One managed session row in protocol-1 `monitoring-status.json`, as the daemon writes it.
  *
  * The snapshot is data two versions read on a live node: the installed daemon writes it, and a
@@ -74,6 +95,8 @@ export const MonitoringRowSchema = z.object({
   registrationGeneration: z.uuid().nullable(),
   /** The session's process boundary (`src/session/boundary.ts`) while it runs, or null. */
   boundary: SessionBoundarySchema.nullable(),
+  /** The provider profile the session is registered in; `default` when it names none. */
+  profile: MonitoringProfileSchema,
   observedAt: z.iso.datetime(),
 });
 export type MonitoringRow = z.infer<typeof MonitoringRowSchema>;
@@ -101,6 +124,14 @@ export const MonitoringRowReadSchema = MonitoringRowSchema.extend({
   memoryBytes: MonitoringRowSchema.shape.memoryBytes.optional(),
   registrationGeneration: MonitoringRowSchema.shape.registrationGeneration.optional(),
   boundary: MonitoringRowSchema.shape.boundary.optional(),
+  profile: z
+    .object({
+      name: MonitoringProfileSchema.shape.name,
+      source: z
+        .union([MonitoringProfileSchema.shape.source, z.literal('unknown')])
+        .catch('unknown'),
+    })
+    .optional(),
 });
 export type MonitoringRowRead = z.infer<typeof MonitoringRowReadSchema>;
 
@@ -120,12 +151,15 @@ export const MonitoringSnapshotSchema = z.object({
     .object({ items: z.literal(STATUS_MAX_ITEMS), bytes: z.literal(STATUS_MAX_BYTES) })
     .strict(),
   omitted: z.number().int().nonnegative(),
+  /** The machine's automatic-sleep rule as the daemon applies it, defaults filled in. */
+  idleSleep: MonitoringIdleSleepSchema,
   sessions: z.array(MonitoringRowSchema).max(STATUS_MAX_ITEMS),
 });
 export type MonitoringSnapshot = z.infer<typeof MonitoringSnapshotSchema>;
 
 /** The snapshot as a consumer reads it: the producer's envelope with tolerant rows. */
 export const MonitoringSnapshotReadSchema = MonitoringSnapshotSchema.extend({
+  idleSleep: z.object(MonitoringIdleSleepSchema.shape).optional(),
   sessions: z.array(MonitoringRowReadSchema).max(STATUS_MAX_ITEMS),
 });
 export type MonitoringSnapshotRead = z.infer<typeof MonitoringSnapshotReadSchema>;

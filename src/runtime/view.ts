@@ -70,7 +70,7 @@ export function managedRuntimeView(
   activity: NativeActivity;
   scan: PaneScan;
 } {
-  const read = readManagedRuntimeStatus(m, s, Math.max(now, Date.now()));
+  const read = readManagedRuntimeStatus(m, s, now);
   const native = read.snapshot?.state ?? 'unknown';
   const atPrompt = native === 'waiting-approval' || native === 'waiting-input' ? native : null;
   // The runtime's own measurement, not a pane scrape: a native session has no pane to read, which is

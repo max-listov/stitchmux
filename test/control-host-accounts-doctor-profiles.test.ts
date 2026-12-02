@@ -592,6 +592,7 @@ test('host.doctor detects conflicting agy versions on synthetic PATH and reports
     expect(report.version).toBe(VERSION);
     expect(report.mode).toBe('plugin');
     expect(report.machine).toBe('host-a');
+    expect(report.macos).toBeNull();
 
     const agyConflict = report.pathConflicts.find((c) => c.provider === 'antigravity');
     expect(agyConflict).toBeDefined();
@@ -667,6 +668,8 @@ exit 1
 
   const m: MachineConfig = {
     rcPrefix: 'host-a',
+    bootLabel: 'com.stitchmux.test-daemon',
+    tmuxSocket: 'test-doctor-socket',
     stateDir,
     projectsDir: join(root, 'projects'),
     claudeBin: fakeClaude,

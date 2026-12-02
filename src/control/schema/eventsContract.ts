@@ -1,4 +1,4 @@
-import { defineContract } from 'stitchkit';
+import { defineContract } from 'stitchkit/contract';
 import { LOG_FRAME_MAX_BYTES, LogFrameSchema } from '../../chat/feedSchema.ts';
 import { EXTERNAL_MAX_BYTES, ExternalStatusSnapshotSchema } from '../../external/residentSchema.ts';
 import { WhoisEventSchema } from '../../session/identitySchema.ts';

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -329,7 +330,13 @@ test('unavailable/stale snapshots never masquerade as empty live inventory', asy
     status: 'stale',
     snapshot: null,
   });
-  expect(readMonitoringStatus(m, Date.parse(s.observedAt) - 1).reason).toBe('clock-skew');
+  // A caller's earlier clock is not skew — the snapshot was written after it; a stamp ahead of the
+  // reader's own clock is.
+  expect(readMonitoringStatus(m, Date.parse(s.observedAt) - 1).status).toBe('live');
+  const ahead = JSON.parse(readFileSync(monitoringStatusPath(m), 'utf8'));
+  ahead.observedAt = new Date(Date.now() + 60_000).toISOString();
+  writeFileSync(monitoringStatusPath(m), JSON.stringify(ahead));
+  expect(readMonitoringStatus(m).reason).toBe('clock-skew');
   writeFileSync(monitoringStatusPath(m), '{');
   expect(readMonitoringStatus(m).reason).toBe('invalid');
   writeFileSync(monitoringStatusPath(m), ' '.repeat(STATUS_MAX_BYTES + 1));

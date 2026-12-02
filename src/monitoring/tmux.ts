@@ -1,4 +1,5 @@
-import { hasTmuxHost, listDirectSupervisors } from '../session/host.ts';
+import { listDirectSupervisors } from '../session/host.ts';
+import { hasTmuxHost } from '../session/hostKind.ts';
 import { agentPaneTarget, rememberAgentPane } from '../tmux/agentPane.ts';
 import { tmuxArgv } from '../tmux/argv.ts';
 import { PANE_INVENTORY_FORMAT, parsePaneInventory } from '../tmux/paneInventory.ts';

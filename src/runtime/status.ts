@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { readOwnedCodexStatus } from '../agent/codex/owned/status.ts';
 import type { MachineConfig, Session } from '../types.ts';
+import { readAt } from '../util/readAt.ts';
 import { NATIVE_RUNTIME_MAX_BYTES } from './projectionSchema.ts';
 import {
   type ManagedRuntimeRead,
@@ -20,6 +21,17 @@ export function managedRuntimeRoot(
     .digest('hex')
     .slice(0, 32);
   return join(m.stateDir, 'native-runtime', key);
+}
+
+/**
+ * The lock a native owner process holds for its whole life. Taking it proves that no owner of this
+ * session is running — the only safe moment to change what the next owner opens with.
+ */
+export function nativeOwnerLockPath(
+  m: Pick<MachineConfig, 'stateDir'>,
+  s: Pick<Session, 'name' | 'uuid'>,
+): string {
+  return join(managedRuntimeRoot(m, s), 'owner.lock');
 }
 
 /** Read the last on-disk snapshot for this exact session regardless of liveness (for startup recovery). */
@@ -49,7 +61,7 @@ export function readPriorManagedRuntimeSnapshot(
 export function readManagedRuntimeStatus(
   m: MachineConfig,
   s: Session,
-  now = Date.now(),
+  now?: number,
 ): ManagedRuntimeRead {
   if (s.agent === 'codex') return readOwnedCodexStatus(m, s, now);
   const snapshot = readPrivateJson(
@@ -81,7 +93,7 @@ export function readManagedRuntimeStatus(
       snapshot: null,
       retained: null,
     };
-  return validateRuntimeLiveness(snapshot, now);
+  return validateRuntimeLiveness(snapshot, readAt(now));
 }
 
 /** The status writer for the runtimes whose state lives under `managedRuntimeRoot`. */

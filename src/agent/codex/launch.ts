@@ -66,6 +66,7 @@ export function buildArgv(
     s.promptModules,
     m.ownerLang,
     m.rcPrefix,
+    { host: m },
   );
   return [bin, ...flags, ...m.extraFlags, prompt];
 }
@@ -95,7 +96,7 @@ export function buildForkArgv(
   const bin = m.codexBin;
   if (!bin)
     throw new Error('codexBin not configured — set it in machine.json for agent=codex sessions');
-  const prompt = `${buildPrompt(s.name, cli, s.agent, 'stitchmux', false, [], m.ownerLang, m.rcPrefix)}\n\nstitchmux launch correlation: ${launchMarker}`;
+  const prompt = `${buildPrompt(s.name, cli, s.agent, 'stitchmux', false, [], m.ownerLang, m.rcPrefix, { host: m })}\n\nstitchmux launch correlation: ${launchMarker}`;
   return [bin, 'fork', sourceThreadId, ...managedFlags(s, m), prompt];
 }
 

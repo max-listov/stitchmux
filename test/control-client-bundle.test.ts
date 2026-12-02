@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { packageClient } from '../scripts/package-client.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
@@ -9,6 +17,30 @@ import { VERSION } from '../src/util/version.ts';
 import { makeMachine } from './helpers.ts';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
+
+/**
+ * The root `stitchkit` entry carries a computed dynamic `import()` of its optional realtime peer,
+ * which React Native's Hermes compiler rejects. The package root (`dist/src/client.js` and its
+ * chunks) must therefore reach StitchKit only through its Hermes-safe subpaths.
+ */
+function rootStitchkitImports(pkgDir: string): string[] {
+  const chunks = join(pkgDir, 'dist', 'chunks');
+  const files = [
+    join(pkgDir, 'dist', 'src', 'client.js'),
+    ...readdirSync(chunks)
+      .filter((name) => name.endsWith('.js'))
+      .map((name) => join(chunks, name)),
+  ];
+  const found: string[] = [];
+  for (const file of files) {
+    for (const match of readFileSync(file, 'utf8').matchAll(
+      /(?:from|import)\s*\(?\s*["']stitchkit["']/g,
+    )) {
+      found.push(`${file.slice(pkgDir.length + 1)}: ${match[0]}`);
+    }
+  }
+  return found;
+}
 
 test('packed @stitchmux/client discovers IPC without provider binaries and streams offline with no process spawn', async () => {
   const root = mkdtempSync('/tmp/stitchmux-control-asset-');
@@ -35,6 +67,7 @@ test('packed @stitchmux/client discovers IPC without provider binaries and strea
       },
     );
     expect(untar.exitCode).toBe(0);
+    expect(rootStitchkitImports(pkgDir)).toEqual([]);
     symlinkSync(join(REPO_ROOT, 'node_modules', 'zod'), join(consumer, 'node_modules', 'zod'));
     symlinkSync(
       join(REPO_ROOT, 'node_modules', 'stitchkit'),
@@ -86,7 +119,8 @@ test('packed @stitchmux/client discovers IPC without provider binaries and strea
       child.exited,
     ]);
     expect({ out, err, code }).toEqual({ out: 'control package OK\n', err: '', code: 0 });
-    for (let i = 0; i < 100 && p.subscribers; i++) await Bun.sleep(10);
+    // Closed streams leave the publisher asynchronously; wait for that state with its own bound.
+    for (let i = 0; i < 1_000 && p.subscribers; i++) await Bun.sleep(10);
     expect(p.subscribers).toBe(0);
     expect(owned.external.subscribers).toBe(0);
   } finally {
@@ -96,4 +130,6 @@ test('packed @stitchmux/client discovers IPC without provider binaries and strea
     await owned.observability.close();
     rmSync(root, { recursive: true, force: true });
   }
-}, 45_000);
+  // Packing the client is a whole build: about 1–2 minutes on a machine busy with other work (the
+  // same stage took 1:53 at load average 50). The bound fails a hang, not a busy machine.
+}, 180_000);

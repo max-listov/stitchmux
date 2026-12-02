@@ -30,9 +30,14 @@ import { tmuxArgv } from '../src/tmux/argv.ts';
 import codexFrames from './fixtures/codex-pane/v0.159.1.json';
 import { makeMachine, makeSession } from './helpers.ts';
 
-const resources: Array<{ root: string; child: ReturnType<typeof Bun.spawn> }> = [];
+const resources: Array<{
+  root: string;
+  child: ReturnType<typeof Bun.spawn>;
+  stop: () => void;
+}> = [];
 afterEach(async () => {
-  for (const { root, child } of resources.splice(0)) {
+  for (const { root, child, stop } of resources.splice(0)) {
+    stop();
     if (child.exitCode === null) child.kill('SIGTERM');
     await child.exited;
     rmSync(root, { recursive: true, force: true });
@@ -86,7 +91,8 @@ async function fixture(deadlineMs?: number) {
     [process.execPath, new URL('./fixtures/sleepOwner.ts', import.meta.url).pathname, inputPath],
     { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit' },
   );
-  resources.push({ root, child });
+  const resource = { root, child, stop: () => {} };
+  resources.push(resource);
   const reader = child.stdout.getReader();
   const first = await reader.read();
   reader.releaseLock();
@@ -102,22 +108,41 @@ async function fixture(deadlineMs?: number) {
   )
     throw Error('Invalid owner fixture');
   const projection = new OwnedCodexProjection(m, s, identity.providerPid);
-  // One instant for both ends of the lease: a reader refuses one longer than its TTL as clock skew,
-  // and two clock reads a millisecond apart made it 5001 ms.
-  const now = Date.now();
   const snapshot = {
     ...projection.snapshot(),
     pid: identity.pid,
     providerPid: identity.providerPid,
     connected: true,
-    state: 'idle',
+    state: 'idle' as const,
     reason: null,
-    observedAt: new Date(now).toISOString(),
-    expiresAt: new Date(now + 5000).toISOString(),
   };
   const writer = new OwnedCodexStatusWriter(m, s.name);
-  await writer.write({ ...snapshot, state: 'idle' });
-  return { root, child, m, s, writer, snapshot };
+  type Status = Partial<Parameters<OwnedCodexStatusWriter['write']>[0]>;
+  // A real owner renews its five-second lease while it runs; a status written once expires in the
+  // middle of a test on a loaded machine and reads as `owner-unavailable`. A status written with
+  // its own timestamps is a deliberate one and is not renewed.
+  let last: Status = {};
+  const publish = (patch: Status) => {
+    // One instant for both ends of the lease: a reader refuses one longer than its TTL as clock
+    // skew, and two clock reads a millisecond apart made it 5001 ms.
+    const now = Date.now();
+    return writer.write({
+      ...snapshot,
+      observedAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + 5000).toISOString(),
+      ...patch,
+    });
+  };
+  const renewal = setInterval(() => {
+    if (!('expiresAt' in last)) publish(last).catch(() => {});
+  }, 1000);
+  resource.stop = () => clearInterval(renewal);
+  const status = (patch: Status) => {
+    last = patch;
+    return publish(patch);
+  };
+  await status({ state: 'idle' });
+  return { root, child, m, s, status, snapshot };
 }
 test('idle proof measures exact producer and changes revision when new input is queued', async () => {
   const f = await fixture();
@@ -150,16 +175,15 @@ test('idle proof measures exact producer and changes revision when new input is 
 });
 test('approval, stale state, owned child and unsupported providers refuse sleep rather than guess zero', async () => {
   const f = await fixture();
-  await f.writer.write({ ...f.snapshot, state: 'waiting-approval' });
+  await f.status({ state: 'waiting-approval' });
   expect((await idleProof(f.m, f.s)).eligible).toBe(false);
-  await f.writer.write({
-    ...f.snapshot,
+  await f.status({
     state: 'idle',
     observedAt: new Date(Date.now() - 10000).toISOString(),
     expiresAt: new Date(Date.now() - 5000).toISOString(),
   });
   expect((await idleProof(f.m, f.s)).run).toBe('unknown');
-  await f.writer.write({ ...f.snapshot, state: 'idle' });
+  await f.status({ state: 'idle' });
   if (f.s.delegation === undefined) throw Error('missing delegated fixture');
   const child = makeSession({
     name: 'grandchild',
@@ -314,7 +338,9 @@ test('a pending wake refuses a superseding sleep before starting its executor', 
     updatedAt: new Date().toISOString(),
   });
   await expect(
-    wakeSleepingSession(f.m, f.s, new AbortController().signal, crypto.randomUUID()),
+    wakeSleepingSession(f.m, f.s, new AbortController().signal, {
+      expectedSleepOperationId: crypto.randomUUID(),
+    }),
   ).rejects.toMatchObject({ code: 'SLEEP_SUPERSEDED' });
   expect(readSleep(f.m, f.s)?.operationId).toBe(currentSleep);
   expect(f.child.exitCode).toBeNull();
@@ -479,6 +505,9 @@ test('an acknowledged cold start returns pending within its bounded wait and kee
   const began = performance.now();
   await expect(wakeSession(m, input, new AbortController().signal)).rejects.toMatchObject({
     code: 'WAKE_PENDING',
+    message: expect.stringMatching(
+      /did not become ready within 1\.1s: waiting for the session lock/,
+    ),
   });
   expect(performance.now() - began).toBeLessThan(1400);
   await hold;

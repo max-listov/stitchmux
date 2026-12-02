@@ -31,7 +31,11 @@ export interface ManagedRuntimeDriver {
 
 const drivers: Partial<Record<Session['agent'], ManagedRuntimeDriver>> = {
   claude: {
-    preflight: (m) => {
+    preflight: (m, flags) => {
+      if (flags.length)
+        throw new Error(
+          'Claude native launch accepts typed configuration (modelSelection / selection.update), not caller flags after --',
+        );
       const resolved = resolveAgentSdk(m);
       // Refused here, before anything durable exists, so a host that cannot run the mode never
       // acquires a session that reports itself broken.

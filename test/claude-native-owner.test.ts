@@ -5,12 +5,17 @@ import { join } from 'node:path';
 import { ClaudeNativeOwner } from '../src/agent/claude/native/owner.ts';
 import { RuntimeInputSchema, writeRuntimeInput } from '../src/runtime/input.ts';
 import { nativeResponseFingerprint, writeNativeCommand } from '../src/runtime/response.ts';
+import { seedNativeSelection } from '../src/runtime/selection.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  const globals = globalThis as Record<string, unknown>;
+  delete globals.__lastPermissionDecision;
+  delete globals.__openedModel;
+  delete globals.__appliedFlagSettings;
 });
 
 async function waitFor(check: () => boolean, label: string, timeoutMs = 4_000): Promise<void> {
@@ -220,6 +225,85 @@ test('ClaudeNativeOwner runs turns, session-scoped approvals, usage and planLimi
           destination: 'session',
         },
       ],
+    });
+    expect(errors).toEqual([]);
+  } finally {
+    await owner.close();
+  }
+});
+
+test('ClaudeNativeOwner.open opens with stored selection.json model and applies its effort via applyFlagSettings', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'stitchmux-claude-owner-effort-'));
+  roots.push(root);
+  const sdkDir = join(root, 'sdk');
+  mkdirSync(sdkDir);
+  writeFileSync(
+    join(sdkDir, 'sdk.mjs'),
+    `
+export function query({ options }) {
+  globalThis.__openedModel = options?.model ?? null;
+  globalThis.__appliedFlagSettings = [];
+  let release;
+  const hold = new Promise((resolve) => { release = resolve; });
+  return {
+    async *[Symbol.asyncIterator]() {
+      await hold;
+    },
+    initializationResult: async () => ({ hooks_applied: true }),
+    supportedModels: async () => [
+      { value: 'sonnet', displayName: 'Sonnet', description: '', supportedEffortLevels: ['low', 'high'] },
+    ],
+    supportedCommands: async () => [],
+    accountInfo: async () => ({ email: 'u@example.com' }),
+    mcpServerStatus: async () => [],
+    applyFlagSettings: async (settings) => {
+      globalThis.__appliedFlagSettings.push(settings);
+    },
+    interrupt: async () => {},
+    close: () => release?.(),
+  };
+}
+`,
+  );
+  const generation = '66666666-6666-4666-8666-666666666666';
+  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const session = makeSession({
+    name: 'agent-restart',
+    uuid: generation,
+    dir: root,
+    agent: 'claude',
+    runtime: 'native',
+    registrationGeneration: generation,
+    nativeSession: { runtime: 'claude', id: generation, version: 'claude-agent-sdk' },
+    modelSelection: { provider: 'claude', model: 'retired-model', effort: 'low' },
+  });
+  await seedNativeSelection(m, session, {
+    runtime: 'claude',
+    model: { provider: 'claude', model: 'sonnet' },
+    effort: 'high',
+  });
+
+  const errors: unknown[] = [];
+  const owner = new ClaudeNativeOwner(m, session, async (error) => {
+    errors.push(error);
+  });
+  try {
+    await owner.open();
+    expect((globalThis as { __openedModel?: unknown }).__openedModel).toBe('sonnet');
+    expect((globalThis as { __appliedFlagSettings?: unknown[] }).__appliedFlagSettings).toEqual([
+      { effortLevel: 'high' },
+    ]);
+    const live = readManagedRuntimeStatus(m, session);
+    if (live.status !== 'live' || live.snapshot === null) throw new Error('expected live');
+    expect(live.snapshot.nativeSelection).toEqual({
+      model: { provider: 'claude', model: 'sonnet' },
+      options: {
+        runtime: 'claude',
+        model: { provider: 'claude', model: 'sonnet' },
+        effort: 'high',
+      },
+      source: 'admission',
+      turnId: null,
     });
     expect(errors).toEqual([]);
   } finally {

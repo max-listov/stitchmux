@@ -20,6 +20,7 @@ import { ensureTuiWrapper, shellQuote, tuiWrapperArgv } from '../src/session/tui
 import { killSession } from '../src/tmux/tmux.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { run } from '../src/util/spawn.ts';
+import { killTmuxServer } from './helpers.ts';
 
 async function waitFor<T>(
   check: () => T | Promise<T>,
@@ -61,7 +62,9 @@ describe('POSIX TUI supervisor live integration', () => {
       `#!/bin/sh
 echo "LAUNCH PID=$$ PPID=$PPID" >> ${shellQuote(launchesFile)}
 trap 'exit 0' TERM INT
-while :; do sleep 1; done
+# Like a real TUI, the fake ends when its terminal closes (its tmux server killed): the invisible
+# SGR reset fails on the closed pty. Otherwise it outlives the server and its supervisor holds a pty.
+while :; do printf '\\033[0m' || exit 0; sleep 1; done
 `,
     );
     chmodSync(fakeClaude, 0o755);
@@ -170,7 +173,9 @@ while :; do sleep 1; done
       expect(newWin.code).toBe(0);
       process.kill(firstAgentPid, 'SIGTERM');
 
-      const lines = await waitFor(readLaunches, (arr) => arr.length >= 2, 12_000);
+      // A restart is two cold one-shot CLI runs around a deliberate backoff (no resident Bun by
+      // design): about four seconds idle, more than twelve under a loaded gate.
+      const lines = await waitFor(readLaunches, (arr) => arr.length >= 2, 40_000);
       const secondMatch = (lines[1] ?? '').match(/PID=(\d+) PPID=(\d+)/);
       const secondAgentPid = Number(secondMatch?.[1]);
       expect(secondAgentPid).not.toBe(firstAgentPid);
@@ -231,10 +236,13 @@ while :; do sleep 1; done
       else process.env.STITCHMUX_CONFIG = savedCfg;
       if (savedState === undefined) delete process.env.STITCHMUX_STATE_DIR;
       else process.env.STITCHMUX_STATE_DIR = savedState;
-      await run([baseMachine.tmuxBin ?? 'tmux', '-L', sock, 'kill-server']).catch(() => {});
-      rmSync(root, { recursive: true, force: true });
+      try {
+        await killTmuxServer(baseMachine.tmuxBin ?? 'tmux', sock, root);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     }
-  }, 20_000);
+  }, 60_000);
 
   test('Codex interactive bootstrap promotes UUID via one-shot correlate helper and leaves zero resident Bun', async () => {
     const root = mkdtempSync(join(tmpdir(), 'stitchmux-posix-codex-'));
@@ -260,7 +268,9 @@ mkdir -p ${shellQuote(join(codexSessionsDir, '2026', '11', '28'))}
 OUT=${shellQuote(join(codexSessionsDir, '2026', '11', '28', `rollout-2026-11-28T00-00-00-${rolloutUuid}.jsonl`))}
 printf '{"type":"session_meta","payload":{"id":"%s","originator":"%s","cwd":"%s","source":"cli"}}\n' ${shellQuote(rolloutUuid)} "$CODEX_INTERNAL_ORIGINATOR_OVERRIDE" ${shellQuote(workDir)} > "$OUT"
 trap 'exit 0' TERM INT
-while :; do sleep 1; done
+# Like a real TUI, the fake ends when its terminal closes (its tmux server killed): the invisible
+# SGR reset fails on the closed pty. Otherwise it outlives the server and its supervisor holds a pty.
+while :; do printf '\\033[0m' || exit 0; sleep 1; done
 `,
     );
     chmodSync(fakeCodex, 0o755);
@@ -341,10 +351,13 @@ while :; do sleep 1; done
       else process.env.STITCHMUX_CONFIG = savedCfg;
       if (savedState === undefined) delete process.env.STITCHMUX_STATE_DIR;
       else process.env.STITCHMUX_STATE_DIR = savedState;
-      await run([baseMachine.tmuxBin ?? 'tmux', '-L', sock, 'kill-server']).catch(() => {});
-      rmSync(root, { recursive: true, force: true });
+      try {
+        await killTmuxServer(baseMachine.tmuxBin ?? 'tmux', sock, root);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     }
-  }, 20_000);
+  }, 60_000);
 
   test('_tui-after-exit escalates fastFails into --fork-session and _tui-prepare refuses missingConversation', async () => {
     const root = mkdtempSync(join(tmpdir(), 'stitchmux-posix-guards-'));
@@ -479,5 +492,5 @@ while :; do sleep 1; done
       else process.env.STITCHMUX_STATE_DIR = savedState;
       rmSync(root, { recursive: true, force: true });
     }
-  }, 15_000);
+  }, 60_000);
 });

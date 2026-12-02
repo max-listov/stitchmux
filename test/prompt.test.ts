@@ -1,6 +1,10 @@
 import { expect, test } from 'bun:test';
+import { buildArgv as buildClaudeArgv } from '../src/agent/claude/launch.ts';
+import { buildArgv as buildCodexArgv, buildForkArgv } from '../src/agent/codex/launch.ts';
+import { ownedCodexDeveloperInstructions } from '../src/agent/codex/owned/launch.ts';
 import { buildPrompt } from '../src/agent/prompt/managePrompt.ts';
 import { pickInvocation } from '../src/util/env.ts';
+import { makeMachine, makeSession } from './helpers.ts';
 
 test('buildPrompt teaches the bare shim invocation (no absolute-path crutch)', () => {
   const p = buildPrompt('cc-x', 'stitchmux', 'claude', 'stitchmux');
@@ -98,4 +102,76 @@ test('the recipe lives in ONE place — the chat block no longer restates it', (
   const p = buildPrompt('cc-x', 'stitchmux', 'claude', 'stitchmux', true);
   expect(p).not.toContain('Handing work off:');
   expect(p.split('stitchmux wait <machine>:<session>')).toHaveLength(2); // stated exactly once
+});
+
+test('buildPrompt gives the macOS protected-folder hint only to a darwin session on a tmux host', () => {
+  // `hasTmuxHost` needs an executable that exists; the test runner's own binary stands in for tmux.
+  const tmuxHost = { pluginMode: false, tmuxBin: process.execPath };
+  const prompt = (agent: 'claude' | 'codex', options: Parameters<typeof buildPrompt>[8]) =>
+    buildPrompt(
+      'cc-x',
+      '/abs/stitchmux',
+      agent,
+      'stitchmux',
+      false,
+      [],
+      undefined,
+      'host-a',
+      options,
+    );
+
+  const mac = prompt('claude', { platform: 'darwin', host: tmuxHost });
+  expect(mac).toContain('`/abs/stitchmux doctor`');
+  expect(mac).toContain('`/abs/stitchmux install --restart-tmux`');
+  expect(mac).toContain('instead of advising Full Disk Access');
+
+  const linux = prompt('claude', { platform: 'linux', host: tmuxHost });
+  expect(linux).not.toContain('install --restart-tmux');
+  expect(linux).not.toContain('Full Disk Access');
+
+  // A direct host — no tmux configured, not plugin mode — has no tmux launcher to restart.
+  const directMac = prompt('codex', {
+    platform: 'darwin',
+    host: { pluginMode: false, tmuxBin: undefined },
+  });
+  expect(directMac).not.toContain('install --restart-tmux');
+  const pluginMac = prompt('codex', {
+    platform: 'darwin',
+    host: { pluginMode: true, tmuxBin: process.execPath },
+  });
+  expect(pluginMac).not.toContain('install --restart-tmux');
+  // A prompt built without knowing its host never claims a tmux launcher.
+  expect(prompt('claude', { platform: 'darwin' })).not.toContain('install --restart-tmux');
+});
+
+test('every launch path decides the macOS hint from the same host predicate', () => {
+  if (process.platform !== 'darwin') return; // PLATFORM decides the hint; the predicate is above
+  const claude = makeSession({ name: 'cc-a', agent: 'claude' });
+  const codex = makeSession({ name: 'cx-a', agent: 'codex' });
+  const owned = makeSession({ name: 'cx-o', agent: 'codex', runtime: 'app-server' });
+  const hint = 'install --restart-tmux';
+  const codexBin = '/bin/codex';
+  const machines = {
+    tmux: makeMachine({ rcPrefix: 'host-a', codexBin, tmuxBin: process.execPath }),
+    direct: makeMachine({ rcPrefix: 'host-a', codexBin, tmuxBin: undefined }),
+    plugin: makeMachine({
+      rcPrefix: 'host-a',
+      codexBin,
+      pluginMode: true,
+      tmuxBin: process.execPath,
+    }),
+  };
+  for (const [kind, m] of Object.entries(machines)) {
+    const expected = kind === 'tmux';
+    const texts = {
+      claudeArgv: buildClaudeArgv(claude, m, 'stitchmux', false).join('\n'),
+      codexArgv: buildCodexArgv(codex, m, 'stitchmux', false).join('\n'),
+      codexFork: buildForkArgv(codex, m, 'thread-1', 'stitchmux', 'marker').join('\n'),
+      ownedArgv: buildCodexArgv(owned, m, 'stitchmux', false).join('\n'),
+      ownedDeveloper: ownedCodexDeveloperInstructions(owned, m),
+    };
+    for (const [path, text] of Object.entries(texts)) {
+      expect({ kind, path, hint: text.includes(hint) }).toEqual({ kind, path, hint: expected });
+    }
+  }
 });

@@ -1,5 +1,5 @@
-import { ApiError, StreamLineLimitError, StreamTruncatedLineError } from 'stitchkit';
 import { AppError, isRetryableStatus } from 'stitchkit/contract';
+import { ApiError, StreamLineLimitError, StreamTruncatedLineError } from 'stitchkit/http';
 import { refusals } from '../schema/refusals.ts';
 
 /** Transport surface that produced a control failure. */

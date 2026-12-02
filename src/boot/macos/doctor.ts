@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import type { MachineConfig } from '../../types.ts';
 import { HOME, PLATFORM, UID } from '../../util/home.ts';
 import { run } from '../../util/spawn.ts';
@@ -24,6 +24,12 @@ import {
   tmuxServerPid,
   usesManagedTmuxAgent,
 } from './tmuxAgent.ts';
+
+export const MACOS_STALE_TMUX_LAUNCHER_ACTION = 'stitchmux install --restart-tmux';
+
+export function staleTmuxLauncherDetail(responsiblePid: number | null): string {
+  return `launcher pid ${responsiblePid} still runs a replaced stitchmux.app build, so macOS privacy grants for stitchmux.app (Downloads, Full Disk Access) do not reach any session; run '${MACOS_STALE_TMUX_LAUNCHER_ACTION}' (restarts every session)`;
+}
 
 export interface MacosRuntimeDoctor {
   appBundle: {
@@ -55,6 +61,12 @@ export interface MacosRuntimeDoctor {
     serverPid: number | null;
     responsiblePid: number | null;
     responsibleMatchesApp: boolean | null;
+    /**
+     * Whether the responsible launcher executes the launcher file installed now. `false` after the
+     * bundle was reinstalled under a running tmux agent: the process keeps the replaced, unlinked
+     * binary, and macOS privacy grants for `stitchmux.app` do not apply to it.
+     */
+    responsibleRunsInstalledLauncher: boolean | null;
     associatedBundleIds: string[] | null;
     associatedBundleMatchesApp: boolean | null;
     processType: string | null;
@@ -72,6 +84,30 @@ export interface MacosRuntimeDoctorOptions {
   verifyBundle?: (appPath: string) => MacosBundleVerification;
   findServerPid?: (m: MachineConfig) => Promise<number | null>;
   getResponsiblePid?: (pid: number) => number | null;
+  /** Inode of the executable a running process maps (its `txt` file), or null when unreadable. */
+  getExecutableInode?: (pid: number) => Promise<number | null>;
+  /** Inode of the installed launcher file, or null when it is missing. */
+  installedLauncherInode?: (launcherPath: string) => number | null;
+}
+
+/** The inode of the program image a running process executes, read from `lsof`'s `txt` entry. */
+export async function executableInodeOf(
+  pid: number,
+  runCmd: SpawnRunner = run,
+): Promise<number | null> {
+  const listed = await runCmd(['lsof', '-a', '-p', String(pid), '-d', 'txt', '-Fi']);
+  if (listed.code !== 0) return null;
+  const line = listed.stdout.split('\n').find((entry) => entry.startsWith('i'));
+  const inode = line ? Number.parseInt(line.slice(1), 10) : Number.NaN;
+  return Number.isSafeInteger(inode) && inode > 0 ? inode : null;
+}
+
+function fileInode(path: string): number | null {
+  try {
+    return statSync(path).ino;
+  } catch {
+    return null;
+  }
 }
 
 /** Collect macOS signed-bundle and LaunchAgent diagnostics; null on non-Darwin hosts. */
@@ -88,6 +124,9 @@ export async function macosRuntimeState(
   const findServerPid =
     options.findServerPid ?? ((cfg: MachineConfig) => tmuxServerPid(cfg, runCmd));
   const getResponsiblePid = options.getResponsiblePid ?? responsiblePidOf;
+  const getExecutableInode =
+    options.getExecutableInode ?? ((pid: number) => executableInodeOf(pid, runCmd));
+  const installedLauncherInode = options.installedLauncherInode ?? fileInode;
 
   const appPath = macosAppPath(home);
   const launcherPath = macosLauncherPath(home);
@@ -155,9 +194,16 @@ export async function macosRuntimeState(
     const serverPid = m.tmuxBin && existsSync(m.tmuxBin) ? await findServerPid(m) : null;
     const responsiblePid = serverPid !== null ? getResponsiblePid(serverPid) : null;
     let responsibleMatchesApp: boolean | null = null;
+    let responsibleRunsInstalledLauncher: boolean | null = null;
     if (responsiblePid !== null) {
       const comm = await runCmd(['ps', '-o', 'comm=', '-p', String(responsiblePid)]);
       responsibleMatchesApp = comm.code === 0 ? comm.stdout.trim() === launcherPath : null;
+      if (responsibleMatchesApp === true) {
+        const running = await getExecutableInode(responsiblePid);
+        const installed = installedLauncherInode(launcherPath);
+        responsibleRunsInstalledLauncher =
+          running !== null && installed !== null ? running === installed : null;
+      }
     }
     tmuxAgent = {
       label,
@@ -168,6 +214,7 @@ export async function macosRuntimeState(
       serverPid,
       responsiblePid,
       responsibleMatchesApp,
+      responsibleRunsInstalledLauncher,
       associatedBundleIds: tmuxAssoc,
       associatedBundleMatchesApp: plistPresent
         ? associatedBundleIdsMatch(tmuxAssoc, expectedBundleId)

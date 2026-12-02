@@ -35,9 +35,9 @@ test('removeSession filters exact name only — never a longer sibling', async (
     m,
     makeSession({ name: 'cc-x-staging', uuid: '22222222-2222-4222-8222-222222222222' }),
   );
-  expect(await removeSession(m, 'cc-x')).toBe(true);
+  expect((await removeSession(m, 'cc-x'))?.name).toBe('cc-x');
   expect(loadSessions(m).map((s) => s.name)).toEqual(['cc-x-staging']);
-  expect(await removeSession(m, 'cc-missing')).toBe(false);
+  expect(await removeSession(m, 'cc-missing')).toBeNull();
 });
 
 test('duplicate append throws a clear message', async () => {

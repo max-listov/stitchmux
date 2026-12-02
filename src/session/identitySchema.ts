@@ -75,7 +75,8 @@ export const SessionIdentitySchema = z.object({
   /** Every provider id this session has lived under on its machine, oldest first. Only a Claude
    *  session has more than one: the other providers keep one id for a session's whole life. */
   conversations: z.array(SessionLifeSchema).min(1),
-  /** The first record of the oldest conversation, and the newest record of any. */
+  /** When the session was registered — or, on a row registered before that was recorded, the first
+   *  record of its oldest conversation; and the newest record of any conversation. */
   createdAt: z.iso.datetime().nullable(),
   lastActivityAt: z.iso.datetime().nullable(),
 });

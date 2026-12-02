@@ -73,7 +73,7 @@ test('late rollback removes only the row promoted by its own generation', async 
   await appendSession(m, replacement);
   expect(await removeSessionIfGeneration(m, 'agent-a', GENERATION)).toBe(false);
   expect(loadSessions(m)).toEqual([replacement]);
-  expect(await removeSession(m, 'agent-a')).toBe(true);
+  expect(await removeSession(m, 'agent-a')).toEqual(replacement);
 });
 
 test('late promotion cannot overwrite a removed generation', async () => {

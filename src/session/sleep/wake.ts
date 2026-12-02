@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
 import { providerFor } from '../../agent/index.ts';
 import { managedPeer } from '../../chat/identity.ts';
-import { innerBudgetMs, type RemainingBudget } from '../../control/operations/refusal.ts';
 import { type RefusalCode, refusals } from '../../control/schema/refusals.ts';
 import { controlTarget } from '../../control/target.ts';
 import { delegationStopped } from '../../delegation/cancel.ts';
@@ -18,10 +17,35 @@ import { ensureRegistrationGeneration } from '../registry.ts';
 import { startSession } from '../start.ts';
 import { listSessionPanes } from './proof.ts';
 import { reconcileSleepRecord } from './reconcile.ts';
-import { awaitRelease, sessionHasFreshLiveProcess } from './release.ts';
+import { awaitRelease, sessionHasFreshLiveProcess, tmuxSessionAlive } from './release.ts';
 import { SleepReceiptSchema, type SleepRecord, type WakeRequestSchema } from './schema.ts';
 import { readSleep, sleepUnsettled, writeSleep } from './store.ts';
+import {
+  WAKE_COMMAND_TIMEOUT_MS,
+  WAKE_READY_BUDGET_MS,
+  type WakeBudgetOptions,
+  type WakeProgress,
+  wakeOuterSignal,
+  withinWakeBudget,
+} from './wakeBudget.ts';
 import { appendWakeOperation, readWakeOperations, writeWakeOperations } from './wakeStore.ts';
+
+export { WAKE_COMMAND_TIMEOUT_MS, WAKE_READY_BUDGET_MS, type WakeBudgetOptions, wakeOuterSignal };
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 function refuse(code: RefusalCode, message: string): never {
   throw refusals.errors[code]({ message });
@@ -91,12 +115,19 @@ async function acknowledgeAwake(
       if (current?.operationId !== sleepOperationId) {
         refuse('SLEEP_SUPERSEDED', 'Sleep changed before wake acknowledgement');
       }
-      if (current?.phase === 'waking') {
+      if (current.phase === 'waking') {
         await writeSleep(m, s, {
           ...current,
           phase: 'awake',
           updatedAt: new Date().toISOString(),
         });
+        return;
+      }
+      if (current.phase !== 'awake') {
+        refuse(
+          'WAKE_FAILED',
+          `Wake of '${s.name}' was rolled back to '${current.phase}' before acknowledgement`,
+        );
       }
     },
     signal,
@@ -108,6 +139,7 @@ async function wakeSleepingSessionWithinBudget(
   m: MachineConfig,
   s: Session,
   signal: AbortSignal,
+  progress: WakeProgress,
   expectedSleepOperationId?: string,
   mcpServers?: SessionMcpServers,
 ): Promise<boolean> {
@@ -117,11 +149,13 @@ async function wakeSleepingSessionWithinBudget(
     refuse('SLEEP_SUPERSEDED', 'The sleep addressed by this wake has been superseded');
   }
   if (row === null || row.phase === 'awake') return false;
+  progress.stage = 'waiting for the previous process to exit';
   const released = await awaitRelease(row, signal, 10_000);
   if (!released) {
     refuse('SLEEP_PENDING', 'Owned executor has not confirmed release; retry the same operation');
   }
-  await withNativeAdmission(
+  progress.stage = 'waiting for the session lock';
+  const alreadyAwake = await withNativeAdmission(
     m,
     s,
     async () => {
@@ -131,16 +165,22 @@ async function wakeSleepingSessionWithinBudget(
       if (current?.operationId !== row.operationId) {
         refuse('SLEEP_SUPERSEDED', 'Sleep changed before executor start');
       }
-      if (current === null || current.phase === 'awake') return;
+      if (current === null || current.phase === 'awake') return true;
       if (mcpServers !== undefined) {
         await writeMcpOverlay(m, s, mcpServers);
       }
       await writeSleep(m, s, { ...current, phase: 'waking', updatedAt: new Date().toISOString() });
+      progress.stage = 'starting the session';
       await startSession(m, s.name, s.dir, signal);
+      return false;
     },
     signal,
   );
-  let sawTmuxSession = false;
+  if (alreadyAwake) return false;
+  let sawHost = false;
+  progress.stage = hasNativeRuntime(s)
+    ? 'waiting for the native runtime to report ready'
+    : 'waiting for the agent process to start';
   while (true) {
     signal.throwIfAborted();
     const block = readLifecycleBlockForSession(m, s);
@@ -148,34 +188,61 @@ async function wakeSleepingSessionWithinBudget(
       await rollbackWakingToSleeping(m, s, row.operationId, signal);
       refuse('SESSION_BLOCKED', block.error);
     }
+    const liveSleep = readSleep(m, s);
+    if (liveSleep?.operationId !== row.operationId) {
+      refuse('SLEEP_SUPERSEDED', 'Sleep changed before wake acknowledgement');
+    }
+    if (liveSleep.phase !== 'waking' && liveSleep.phase !== 'awake') {
+      refuse(
+        'WAKE_FAILED',
+        `Wake of '${s.name}' was rolled back to '${liveSleep.phase}' before becoming ready`,
+      );
+    }
     if (hasNativeRuntime(s)) {
       const freshLive = await sessionHasFreshLiveProcess(m, s, row, signal);
       if (freshLive) {
+        progress.stage = 'recording wake acknowledgement';
         await acknowledgeAwake(m, s, row.operationId, signal);
         return true;
       }
-      await Bun.sleep(100);
+      const hostAlive = await tmuxSessionAlive(m, s.name, signal);
+      if (hostAlive === true) {
+        sawHost = true;
+        progress.stage = 'session host is running, waiting for the native runtime to report ready';
+      } else if (hostAlive === false && sawHost) {
+        await rollbackWakingToSleeping(m, s, row.operationId, signal);
+        refuse('WAKE_FAILED', `Session '${s.name}' exited before becoming ready`);
+      } else {
+        progress.stage = 'waiting for the native runtime to report ready';
+      }
+      await sleepAbortable(100, signal);
       continue;
     }
     // TUI wake proof: fresh (panePid, startTime), live provider child, and painted UI or prompt.
     const panes = await listSessionPanes(m, s.name, signal);
     if (panes !== null && panes.length > 0) {
-      sawTmuxSession = true;
+      sawHost = true;
       const freshLive = await sessionHasFreshLiveProcess(m, s, row, signal);
       if (freshLive) {
+        progress.stage = 'agent process is running, waiting for its interactive UI to render';
         const provider = providerFor(s);
         const styled = await capturePaneStyled(m, s.name, 40);
         const scan = provider.scanPane(stripAnsi(styled));
         if (scan.ready || scan.atPrompt !== null || (s.agent !== 'claude' && s.agent !== 'codex')) {
+          progress.stage = 'recording wake acknowledgement';
           await acknowledgeAwake(m, s, row.operationId, signal);
           return true;
         }
+      } else {
+        progress.stage = 'tmux session is up, waiting for the agent process to start';
       }
-    } else if (sawTmuxSession) {
+    } else if (sawHost) {
       await rollbackWakingToSleeping(m, s, row.operationId, signal);
       refuse('WAKE_FAILED', `Session '${s.name}' exited before becoming ready`);
+    } else {
+      progress.stage = 'waiting for the tmux session to start';
     }
-    await Bun.sleep(150);
+    await sleepAbortable(150, signal);
   }
 }
 
@@ -183,6 +250,7 @@ async function wakeSessionWithinBudget(
   m: MachineConfig,
   input: z.input<typeof WakeRequestSchema>,
   signal: AbortSignal,
+  progress: WakeProgress,
 ) {
   const s = assertWakeTarget(m, input);
   const mcpServers =
@@ -240,7 +308,15 @@ async function wakeSessionWithinBudget(
     signal,
   );
   if (admitted.result !== null) return { ...admitted.result, duplicate: true };
-  await wakeSleepingSessionWithinBudget(m, s, signal, admitted.row.operationId, mcpServers);
+  await wakeSleepingSessionWithinBudget(
+    m,
+    s,
+    signal,
+    progress,
+    admitted.row.operationId,
+    mcpServers,
+  );
+  progress.stage = 'recording wake receipt';
   return withNativeAdmission(
     m,
     s,
@@ -267,40 +343,18 @@ async function wakeSessionWithinBudget(
   );
 }
 
-/** One abortable budget covers admission, process release, tmux launch and acknowledgement. */
-async function withinWakeBudget<T>(
-  m: MachineConfig,
-  caller: AbortSignal,
-  work: (signal: AbortSignal) => Promise<T>,
-  remainingTimeoutMs?: RemainingBudget,
-): Promise<T> {
-  const controller = new AbortController();
-  const pending = refusals.errors.WAKE_PENDING({
-    message: 'Session has not acknowledged wake; retry',
-  });
-  const baseMs = Math.min(m.codexCorrelationTimeoutMs + 1000, 25000);
-  const wakeBudgetMs = innerBudgetMs(baseMs, remainingTimeoutMs);
-  const timer = setTimeout(() => controller.abort(pending), wakeBudgetMs);
-  const signal = AbortSignal.any([caller, controller.signal]);
-  try {
-    return await work(signal);
-  } finally {
-    clearTimeout(timer);
-  }
+export interface WakeSleepingOptions extends WakeBudgetOptions {
+  readonly expectedSleepOperationId?: string | undefined;
 }
 
 export function wakeSleepingSession(
   m: MachineConfig,
   s: Session,
   signal: AbortSignal,
-  expectedSleepOperationId?: string,
-  remainingTimeoutMs?: RemainingBudget,
+  options: WakeSleepingOptions = {},
 ) {
-  return withinWakeBudget(
-    m,
-    signal,
-    (bounded) => wakeSleepingSessionWithinBudget(m, s, bounded, expectedSleepOperationId),
-    remainingTimeoutMs,
+  return withinWakeBudget(m, s.name, signal, options, (bounded, progress) =>
+    wakeSleepingSessionWithinBudget(m, s, bounded, progress, options.expectedSleepOperationId),
   );
 }
 
@@ -308,22 +362,26 @@ export function wakeSession(
   m: MachineConfig,
   input: z.input<typeof WakeRequestSchema>,
   signal: AbortSignal,
-  remainingTimeoutMs?: RemainingBudget,
+  options: WakeBudgetOptions = {},
 ) {
-  return withinWakeBudget(
-    m,
-    signal,
-    (bounded) => wakeSessionWithinBudget(m, input, bounded),
-    remainingTimeoutMs,
+  return withinWakeBudget(m, input.target.session, signal, options, (bounded, progress) =>
+    wakeSessionWithinBudget(m, input, bounded, progress),
   );
+}
+
+export interface WakeByNameOptions {
+  readonly signal?: AbortSignal | undefined;
+  readonly readyBudgetMs?: number | undefined;
 }
 
 /** Convenience CLI/daemon wake by session name (idempotent if already awake; strict on corrupt journal). */
 export async function wakeSessionByName(
   m: MachineConfig,
   name: string,
-  signal: AbortSignal = AbortSignal.timeout(30_000),
+  options: WakeByNameOptions = {},
 ): Promise<{ readonly woke: boolean; readonly session: Session }> {
+  const readyBudgetMs = options.readyBudgetMs ?? WAKE_READY_BUDGET_MS;
+  const signal = options.signal ?? wakeOuterSignal(readyBudgetMs);
   const session = await ensureRegistrationGeneration(m, name);
   if (session === null) {
     throw refusals.errors.NOT_FOUND({ message: `Unknown session '${name}'` });
@@ -353,6 +411,7 @@ export async function wakeSessionByName(
       operationId: randomUUID(),
     },
     signal,
+    { readyBudgetMs },
   );
   return { woke: true, session };
 }

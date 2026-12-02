@@ -46,7 +46,7 @@ import {
 import { grantIdentity } from '../launch/identityEnv.ts';
 import { buildAntigravityDriverConfig } from './acpMeta.ts';
 import { detectAntigravityQuotaError } from './background.ts';
-import { writeAntigravityCatalog } from './catalog.ts';
+import { retiredModelRefusal, writeAntigravityCatalog } from './catalog.ts';
 import { LiveTurnUsageTracker } from './liveUsage.ts';
 import {
   type AntigravityMailboxes,
@@ -253,17 +253,21 @@ export class AntigravityOwner {
       this.session.nativeSession?.runtime === 'antigravity'
         ? this.session.nativeSession.id
         : undefined;
-    const acpSession = await this.driver.open({
-      profile: {
-        engine: 'acp',
-        profileId: launch.profileId,
-        home: HOME,
-        env: sessionEnv,
-      },
-      cwd: this.session.dir,
-      ...(resumedId === undefined ? {} : { nativeThreadId: resumedId }),
-      signal: this.abort.signal,
-    });
+    const acpSession = await this.driver
+      .open({
+        profile: {
+          engine: 'acp',
+          profileId: launch.profileId,
+          home: HOME,
+          env: sessionEnv,
+        },
+        cwd: this.session.dir,
+        ...(resumedId === undefined ? {} : { nativeThreadId: resumedId }),
+        signal: this.abort.signal,
+      })
+      .catch((error: unknown) => {
+        throw retiredModelRefusal(error) ?? error;
+      });
     this.acpSession = acpSession;
     if (resumedId !== undefined && acpSession.nativeThreadId !== resumedId)
       throw new Error('Antigravity resumed a different ACP conversation');

@@ -130,6 +130,13 @@ async function handle(msg) {
     return;
   }
   if (method === 'session/new') {
+    // A test holds a host catalog probe (it runs in an empty stitchmux-acp-* workspace) open while
+    // probe-gate exists, and sees it start through probe-started.
+    const gate = join(import.meta.dir, 'probe-gate');
+    if (process.cwd().includes('stitchmux-acp-') && existsSync(gate)) {
+      appendFileSync(join(import.meta.dir, 'probe-started'), 'started\\n');
+      while (existsSync(gate)) await Bun.sleep(20);
+    }
     send({ jsonrpc: '2.0', id, result: { sessionId: state.sessionId, configOptions: configOptions() } });
     return;
   }

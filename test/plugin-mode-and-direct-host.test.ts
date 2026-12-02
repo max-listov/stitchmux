@@ -38,8 +38,8 @@ import {
   sessionHostRunningNames,
   startDirectSupervisor,
   stopDirectSupervisor,
-  usesDirectHost,
 } from '../src/session/host.ts';
+import { usesDirectHost } from '../src/session/hostKind.ts';
 import { stopSession } from '../src/session/lifecycle.ts';
 import { appendSession } from '../src/session/registry.ts';
 import type { MachineConfig } from '../src/types.ts';

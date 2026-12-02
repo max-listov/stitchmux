@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { refusals } from '../../control/schema/refusals.ts';
 import { managedRuntimeRoot } from '../../runtime/status.ts';
@@ -6,6 +7,7 @@ import type { MachineConfig, Session } from '../../types.ts';
 import { atomicWrite } from '../../util/atomic.ts';
 import { log } from '../../util/log.ts';
 import { type SleepRecord, SleepRecordSchema } from './schema.ts';
+import { WAKE_OPERATIONS_FILE } from './wakeStore.ts';
 
 const path = (m: MachineConfig, s: Session) => join(managedRuntimeRoot(m, s), 'sleep.json');
 
@@ -30,6 +32,12 @@ export function readSleepSafe(m: MachineConfig, s: Session): SleepRecord | null 
     log.warn({ msg: 'ignoring unreadable sleep record', name: s.name, err: String(error) });
     return null;
   }
+}
+
+/** Forget a removed registration's sleep: its record and its wake operations. */
+export function clearSleepState(m: MachineConfig, s: Session): void {
+  rmSync(path(m, s), { force: true });
+  rmSync(join(managedRuntimeRoot(m, s), WAKE_OPERATIONS_FILE), { force: true });
 }
 
 export async function writeSleep(m: MachineConfig, s: Session, row: SleepRecord): Promise<void> {

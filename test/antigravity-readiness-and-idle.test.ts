@@ -60,6 +60,12 @@ function liveMonitoringSnapshot(rcPrefix: string): MonitoringSnapshot {
     refreshDurationMs: 1,
     maxAgeMs: STATUS_MAX_AGE_MS,
     limits: { items: STATUS_MAX_ITEMS, bytes: STATUS_MAX_BYTES },
+    idleSleep: {
+      enabled: false,
+      idleAfterMinutes: 60,
+      minAwakePerProfile: 1,
+      checkIntervalSeconds: 60,
+    },
     omitted: 0,
     sessions: [],
   };

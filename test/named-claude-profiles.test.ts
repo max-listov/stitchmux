@@ -36,6 +36,10 @@ if (argv[0] === 'auth') {
   const mode = argv.includes('--resume') ? '--resume' : '--session-id';
   appendFileSync(${JSON.stringify(log)}, JSON.stringify({mode, uuid: argv[argv.indexOf(mode)+1], dir: env.CLAUDE_CONFIG_DIR, project: env.PROJECT_LABEL, override: Boolean(env.ANTHROPIC_AUTH_TOKEN)})+'\\n');
   console.log('❯\\n? for shortcuts');
+  // Ends when its terminal closes, as a real TUI does: a sleeper that never writes outlives
+  // kill-session, and every stop then waited out its whole lingering bound.
+  process.stdout.on('error', () => process.exit(0));
+  setInterval(() => process.stdout.write('\\x1b[0m'), 200);
   await Bun.sleep(60_000);
 }`,
     { mode: 0o700 },
@@ -201,7 +205,8 @@ test('operator creates and restarts the same conversation in its selected accoun
   expect(readFileSync(block, 'utf8')).toContain('no longer identifies the pinned account');
   expect(w.launches()).toHaveLength(2);
   expect(loadSessions(w.m)[0]?.uuid).toBe(session.uuid);
-}, 25_000);
+  // Six cold CLI runs against a real tmux server: about nine seconds idle, past 25 on a loaded gate.
+}, 60_000);
 
 test('new refuses unknown names, unsupported agents and env declarations for a different account before registration', async () => {
   const w = fixture();
@@ -277,7 +282,7 @@ console.log(JSON.stringify({id:row.nativeSession.id,profile:row.profile.name}));
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(
         file,
-        JSON.stringify({
+        `${JSON.stringify({
           type: 'user',
           uuid: crypto.randomUUID(),
           parentUuid: null,
@@ -286,8 +291,8 @@ console.log(JSON.stringify({id:row.nativeSession.id,profile:row.profile.name}));
           cwd: w.dir,
           version: '2.0.0',
           timestamp: new Date().toISOString(),
-          message: { role: 'user', content: 'fixture ' + label },
-        }) + '\n',
+          message: { role: 'user', content: `fixture ${label}` },
+        })}\n`,
       );
     }
     await prepareNativeFork(w.m, generation, {

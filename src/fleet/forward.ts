@@ -75,5 +75,9 @@ const WRITES = new Set([
   'chat',
   'router',
   'adopt',
+  'sleep',
+  'wake',
+  'pin',
+  'unpin',
 ]);
 const remoteWrites = (verb: string): boolean => WRITES.has(verb);

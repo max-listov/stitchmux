@@ -1,7 +1,6 @@
-import { join } from 'node:path';
 import { delegationStopped } from '../../../delegation/cancel.ts';
 import { recordRuntimeDiagnostic } from '../../../runtime/diagnostics.ts';
-import { managedRuntimeRoot } from '../../../runtime/status.ts';
+import { managedRuntimeRoot, nativeOwnerLockPath } from '../../../runtime/status.ts';
 import { privateRuntimeDirectory } from '../../../runtime/store.ts';
 import { nativeRuntimeWake } from '../../../runtime/wake.ts';
 import { loadSessions } from '../../../session/registry.ts';
@@ -37,7 +36,7 @@ export async function runClaudeNativeProcess(
   const root = managedRuntimeRoot(m, initial);
   privateRuntimeDirectory(root);
   await withLock(
-    join(root, 'owner.lock'),
+    nativeOwnerLockPath(m, initial),
     async () => {
       if (!initial.registrationGeneration)
         throw new Error('Native Claude requires a managed registration');

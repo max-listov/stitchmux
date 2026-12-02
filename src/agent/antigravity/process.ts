@@ -1,7 +1,8 @@
-import { join } from 'node:path';
+import { AppError } from 'stitchkit/contract';
+import { refusals } from '../../control/schema/refusals.ts';
 import { delegationStopped } from '../../delegation/cancel.ts';
 import { recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
-import { managedRuntimeRoot } from '../../runtime/status.ts';
+import { managedRuntimeRoot, nativeOwnerLockPath } from '../../runtime/status.ts';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
 import { nativeRuntimeWake } from '../../runtime/wake.ts';
 import { loadSessions } from '../../session/registry.ts';
@@ -32,7 +33,7 @@ export async function runAntigravityProcess(
   const root = managedRuntimeRoot(m, initial);
   privateRuntimeDirectory(root);
   await withLock(
-    join(root, 'owner.lock'),
+    nativeOwnerLockPath(m, initial),
     async () => {
       if (!initial.registrationGeneration)
         throw new Error('Antigravity runtime requires a managed registration');
@@ -72,6 +73,11 @@ export async function runAntigravityProcess(
       } catch (error) {
         await recordRuntimeDiagnostic(m, initial.name, 'antigravity-runtime', error);
         log.error({ msg: 'managed Antigravity runtime failed', name: initial.name });
+        // A StitchMux refusal is written for the operator and carries the action; only a native
+        // cause stays private behind the log pointer.
+        if (AppError.is(error) && error.code in refusals.definitions) {
+          throw new Error(`Antigravity runtime refused: ${error.message}`);
+        }
         throw new Error(
           `Antigravity runtime failed; run \`stitchmux logs ${initial.name}\` for the cause`,
         );

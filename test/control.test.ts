@@ -1,6 +1,14 @@
 import { afterEach, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { createCli } from 'stitchkit/cli';
 import { createToolInvoker } from 'stitchkit/tools/invoker';
@@ -718,7 +726,9 @@ test('protected socket directory rejects symlinks and foreign permissive state',
   const root = mkdtempSync('/tmp/stitchmux-control-path-');
   try {
     const m = makeMachine({ stateDir: root });
-    mkdirSync(join(root, 'control'), { mode: 0o755 });
+    mkdirSync(join(root, 'control'));
+    // Set, not requested: `mkdir` applies the umask, and under 077 a 0755 request is private.
+    chmodSync(join(root, 'control'), 0o755);
     expect(() => prepareControlDirectory(m)).toThrow('private');
     rmSync(join(root, 'control'), { recursive: true });
     symlinkSync(root, join(root, 'control'));

@@ -38,8 +38,19 @@ const SHARD_STOP_GRACE_MS = 500;
 const SHARD_CLEANUP_TIMEOUT_MS = 5_000;
 const PARENT_POLL_MS = 250;
 
-/** Run alone, after everything else: each fails under the load of the other shares, not on its own. */
-const ALONE = new Set(['test/usage-bounds.test.ts', 'test/context-controls.test.ts']);
+/**
+ * Run alone, after everything else: each fails under the load of the other shares, not on its own.
+ * `monitoring-freshness-under-load` times 35 heavy transcript reads against a wall-clock budget; beside
+ * the other shares it took 2.2–5.2 s against its 2 s in three full gates, alone it passes.
+ * `usage-window` writes and reads a 200 MiB transcript: 3.5 s alone, past 20 s in three gates
+ * while the other shares used the same disk.
+ */
+const ALONE = new Set([
+  'test/usage-bounds.test.ts',
+  'test/context-controls.test.ts',
+  'test/monitoring-freshness-under-load.test.ts',
+  'test/usage-window.test.ts',
+]);
 const TIMINGS = join(ROOT, '.cache', 'test-timings.json');
 /** What a file costs beyond its tests: loading the modules it imports, in a fresh registry. */
 const PER_FILE_MS = 400;

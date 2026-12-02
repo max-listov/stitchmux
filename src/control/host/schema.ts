@@ -158,6 +158,46 @@ export const HostUnconfiguredReasonSchema = z
   .strict();
 export type HostUnconfiguredReason = z.infer<typeof HostUnconfiguredReasonSchema>;
 
+export const HostMacosAppBundleSchema = z
+  .object({
+    path: z.string().min(1),
+    present: z.boolean(),
+    valid: z.boolean(),
+    bundleId: z.string().nullable(),
+    displayName: z.string().nullable(),
+    authority: z.string().nullable(),
+    error: z.string().nullable(),
+  })
+  .strict();
+export type HostMacosAppBundle = z.infer<typeof HostMacosAppBundleSchema>;
+
+export const HostMacosTmuxAgentSchema = z
+  .object({
+    label: z.string().min(1),
+    plistPresent: z.boolean(),
+    state: z.enum(['active', 'inactive', 'unknown']),
+    pid: z.number().int().positive().nullable(),
+    serverPid: z.number().int().positive().nullable(),
+    responsiblePid: z.number().int().positive().nullable(),
+    responsibleMatchesApp: z.boolean().nullable(),
+    responsibleRunsInstalledLauncher: z.boolean().nullable(),
+    associatedBundleMatchesApp: z.boolean().nullable(),
+    processTypeMatches: z.boolean().nullable(),
+    loadedMatchesPlist: z.boolean().nullable(),
+    staleLauncherAction: z.string().min(1).nullable(),
+    staleLauncherDetail: z.string().min(1).nullable(),
+  })
+  .strict();
+export type HostMacosTmuxAgent = z.infer<typeof HostMacosTmuxAgentSchema>;
+
+export const HostMacosDoctorSchema = z
+  .object({
+    appBundle: HostMacosAppBundleSchema,
+    tmuxAgent: HostMacosTmuxAgentSchema.nullable(),
+  })
+  .strict();
+export type HostMacosDoctor = z.infer<typeof HostMacosDoctorSchema>;
+
 export const HostDoctorInputSchema = z.object({}).strict();
 export type HostDoctorInput = z.input<typeof HostDoctorInputSchema>;
 
@@ -173,6 +213,7 @@ export const HostDoctorResultSchema = z
     providers: z.array(HostProviderBinaryStatusSchema),
     pathConflicts: z.array(HostPathConflictSchema),
     unconfiguredReasons: z.array(HostUnconfiguredReasonSchema),
+    macos: HostMacosDoctorSchema.nullable(),
   })
   .strict();
 export type HostDoctorResult = z.infer<typeof HostDoctorResultSchema>;

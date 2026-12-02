@@ -4,7 +4,7 @@ description: Capability-aware native session supervision with exact continuation
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-11-29 23:25 +08:00
+updated: 2026-12-02 11:30 +08:00
 ---
 
 # Managed runtime drivers
@@ -163,6 +163,21 @@ ACP v1 JSON-RPC framing or delta classification.
   `terminal` can immediately call `selection.update` without receiving a spurious `409 NOT_IDLE`
   while the periodic delivery pass has not yet deleted the settled pickup from `chat-cursors.json`
   (while any active turn, queued input, or newer due ledger message still blocks as `NOT_IDLE`).
+- **Turn defaults of a session that is not running (`control/selection.ts`, `commands/restartModel.ts`):**
+  `selection.update` has two paths. A `live` session changes between turns as above, validated
+  against its own catalog. A Claude native, Antigravity or OpenCode session whose status is not
+  `live` changes under its owner lock (`nativeOwnerLockPath`), taken before admission in the
+  owner's own order: holding it proves no owner runs, so the next owner opens the conversation with
+  the stored selection. The options are validated against the runtime's host catalog for the
+  session's profile BEFORE the lock: that read can start the provider cold, and under the lock it
+  outlasted the ten seconds an owner starting meanwhile waits for it. Under the lock only the
+  revision compare and the write run; a retry of an applied change replays its receipt without the
+  catalog. An owner that holds the lock and stays running refuses as `NOT_IDLE` after five
+  seconds. This is the way out for a session whose remembered model its provider retired —
+  it fails `MODEL_UNAVAILABLE` on every open and never reaches between turns. Owned Codex and
+  custom sessions keep the live path only. `stitchmux restart <name> --model ID [--effort LEVEL]`
+  writes the change through this one path, then restarts; a new model drops the old effort unless
+  `--effort` names one.
 - **Owner, tool payloads, plan and mailboxes (`owner.ts`, `mailboxes.ts`, `projection.ts`,
   `acpMeta.ts`, `plan.ts`, `process.ts`):** `AntigravityOwner` maps `ExecutorDelta` streams
   (`text`, `reasoning`, `tool-call`, `tool-result`, `request`, `request-resolved`, `usage`,

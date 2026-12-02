@@ -1,4 +1,5 @@
 import { escalationRefusal } from '../agent/claude/launch.ts';
+import { staleTmuxLauncherDetail } from '../boot/macos/doctor.ts';
 import {
   MACOS_APP_DISPLAY_NAME,
   MACOS_DEFAULT_BUNDLE_ID,
@@ -236,11 +237,15 @@ export function doctorText(r: DoctorReport): string[] {
           const spawnNote = ta.spawnType ? ` (spawn type: ${ta.spawnType})` : '';
           tmuxProblems.push(`loaded launchd definition${spawnNote} differs from ${ta.plistPath}`);
         }
+        const staleLauncher = ta.responsibleRunsInstalledLauncher === false;
+        if (staleLauncher) {
+          say(`tmux agent: PROBLEM — ${staleTmuxLauncherDetail(ta.responsiblePid)}`);
+        }
         if (tmuxProblems.length > 0) {
           say(
             `tmux agent: PROBLEM — ${ta.label} ${tmuxProblems.join('; ')} (reloads on next planned tmux restart or reboot)`,
           );
-        } else {
+        } else if (!staleLauncher) {
           const pidPart = ta.serverPid !== null ? `, tmux pid ${ta.serverPid}` : '';
           say(`tmux agent: ${ta.label} (active${pidPart})`);
         }

@@ -92,7 +92,10 @@ export async function cmdInstall(args: string[]): Promise<number> {
   console.log(
     `detected: claude=${m.claudeBin ?? 'none'} tmux=${m.tmuxBin ?? 'none'} projects=${m.projectsDir}`,
   );
-  await installBoot(m, { force: flags.bool('force') });
+  await installBoot(m, {
+    force: flags.bool('force'),
+    restartTmux: flags.bool('restart-tmux'),
+  });
   console.log(
     `install complete (${PLATFORM === 'darwin' ? 'launchd' : 'systemd'}). daemon running.`,
   );

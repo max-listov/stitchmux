@@ -258,9 +258,9 @@ export function controlServices(
     },
     'session.archive': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.archive(input, signal), true),
-    'message.send': ({ input, signal, principal }) => {
+    'message.send': ({ input, signal, principal, remainingTimeoutMs }) => {
       const caller = scopeTarget(principal, input.target);
-      return operations.message(input, caller, signal);
+      return operations.message(input, caller, signal, remainingTimeoutMs);
     },
     'delegation.application.capabilities': ({ principal }) =>
       applicationAuthorityCapabilities(m, parsePrincipal(principal)),

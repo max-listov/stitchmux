@@ -21,6 +21,7 @@ import { atomicWrite } from '../util/atomic.ts';
 import { selfExecEnv } from '../util/env.ts';
 import { log } from '../util/log.ts';
 import { prepareSessionWorkCommand, type WorkScopeLimits } from './boundary.ts';
+import { hasTmuxHost } from './hostKind.ts';
 import { clearStatus } from './status.ts';
 
 const DIRECT_RECORD_MAX_BYTES = 16 * 1024;
@@ -46,20 +47,6 @@ export interface DirectSupervisorInventory {
   roots: number[];
   sessionPids: Map<string, number[]>;
   live: Set<string>;
-}
-
-/**
- * Whether this host runs sessions through `DirectSessionHost` (detached `_run` supervisors tracked
- * via `ProcessInstance`) instead of `tmux`. True in `--plugin-mode` or whenever `tmuxBin` is not
- * configured on the host.
- */
-export function usesDirectHost(m: Pick<MachineConfig, 'pluginMode' | 'tmuxBin'>): boolean {
-  return m.pluginMode === true || m.tmuxBin === undefined || !existsSync(m.tmuxBin);
-}
-
-/** Whether `tmux` is configured and executable on this host (and not disabled by `--plugin-mode`). */
-export function hasTmuxHost(m: Pick<MachineConfig, 'pluginMode' | 'tmuxBin'>): boolean {
-  return !usesDirectHost(m);
 }
 
 export function directSupervisorsDir(m: Pick<MachineConfig, 'stateDir'>): string {

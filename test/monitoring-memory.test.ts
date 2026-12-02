@@ -459,6 +459,12 @@ describe('MonitoringRowSchema, InventoryRowSchema, TUI status, and controlContra
       maxAgeMs: STATUS_MAX_AGE_MS,
       limits: { items: STATUS_MAX_ITEMS, bytes: STATUS_MAX_BYTES },
       omitted: 0,
+      idleSleep: {
+        enabled: false,
+        idleAfterMinutes: 60,
+        minAwakePerProfile: 1,
+        checkIntervalSeconds: 60,
+      },
       sessions: [
         projectMonitoringRow(m, sleeping, undefined, null, UNSEEN, now, 0),
         projectMonitoringRow(m, archivedSleeping, undefined, null, UNSEEN, now, 0),

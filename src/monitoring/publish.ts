@@ -94,6 +94,7 @@ export class MonitoringPublisher {
       maxAgeMs: STATUS_MAX_AGE_MS,
       limits: { items: STATUS_MAX_ITEMS, bytes: STATUS_MAX_BYTES },
       omitted: this.omitted,
+      idleSleep: { ...m.idleSleep },
       sessions: this.rows,
     });
     const text = JSON.stringify(snapshot);

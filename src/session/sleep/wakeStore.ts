@@ -47,8 +47,10 @@ export function appendWakeOperation(
   if (evictIndex === -1) return null;
   return [...journal.slice(0, evictIndex), ...journal.slice(evictIndex + 1), entry];
 }
+export const WAKE_OPERATIONS_FILE = 'wake-operations.json';
+
 export function readWakeOperations(m: MachineConfig, s: Session) {
-  const path = join(managedRuntimeRoot(m, s), 'wake-operations.json');
+  const path = join(managedRuntimeRoot(m, s), WAKE_OPERATIONS_FILE);
   const rows = readPrivateJournal(path, JournalSchema, 262144);
   if (rows !== null && rows.registrationGeneration !== s.registrationGeneration)
     throw refusals.errors.IDENTITY_MISMATCH({ message: 'Wake registration changed' });
@@ -62,7 +64,7 @@ export function writeWakeOperations(
   privateRuntimeDirectory(managedRuntimeRoot(m, s));
   writePrivateJson(
     managedRuntimeRoot(m, s),
-    'wake-operations.json',
+    WAKE_OPERATIONS_FILE,
     JournalSchema.parse({
       registrationGeneration: s.registrationGeneration,
       operations: rows,

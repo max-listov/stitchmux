@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { conversationTitle, lastMessageMs } from '../agent/claude/fork.ts';
+import { conversationTitle, lastMessageMs, predatesRegistration } from '../agent/claude/fork.ts';
 import { providerFor } from '../agent/index.ts';
 import { readTailActivity, type TailMessageParser } from '../agent/transcript/activity.ts';
 import { rec, str } from '../agent/transcript/normalize.ts';
@@ -113,12 +113,14 @@ function projectDirOf(session: Session, m: MachineConfig): string | null {
  *
  * The file has to sit in the session's own project directory and carry the session's title. Two
  * sessions that would be shown under one title in one directory cannot be told apart by it, so
- * neither is given the other's files: such a title belongs to nobody.
+ * neither is given the other's files: such a title belongs to nobody. A file whose last message
+ * predates the session's registration was a removed namesake's (`predatesRegistration`); it is
+ * nobody's too. `lastMessageAt` is read from the file when the caller has not read it already.
  */
 export function claudeLineage(
   m: MachineConfig,
   sessions: readonly Session[],
-): (path: string, title: string | null) => Session | null {
+): (path: string, title: string | null, lastMessageAt?: number | null) => Session | null {
   const owners = new Map<string, Session | null>();
   for (const session of sessions) {
     const project = projectDirOf(session, m);
@@ -126,8 +128,16 @@ export function claudeLineage(
     const key = `${project}\n${rcName(m, session.name)}`;
     owners.set(key, owners.has(key) ? null : session);
   }
-  return (path, title) =>
-    title === null ? null : (owners.get(`${dirname(path)}\n${title}`) ?? null);
+  return (path, title, lastMessageAt) => {
+    const owner = title === null ? null : (owners.get(`${dirname(path)}\n${title}`) ?? null);
+    if (owner === null || owner.registeredAt === undefined) return owner;
+    return predatesRegistration(
+      owner,
+      lastMessageAt === undefined ? lastMessageMs(path) : lastMessageAt,
+    )
+      ? null
+      : owner;
+  };
 }
 
 function claudeLives(
@@ -149,8 +159,10 @@ function claudeLives(
     const facts = factsOf(path, cache);
     if (facts === null) continue;
     const current = id === session.uuid;
-    if (!current && ownerOf(path, titleOf(path, facts)) !== session) continue;
-    lives.push({ id, current, ...timesOf(path, facts) });
+    const times = timesOf(path, facts);
+    const lastAt = times.lastAt === null ? null : Date.parse(times.lastAt);
+    if (!current && ownerOf(path, titleOf(path, facts), lastAt) !== session) continue;
+    lives.push({ id, current, ...times });
   }
   return lives;
 }
@@ -216,7 +228,7 @@ export async function sessionIdentities(
       ...(session.pinned === true ? { pinned: true } : {}),
       conversation: session.uuid,
       conversations,
-      createdAt: first.length === 0 ? null : iso(Math.min(...first)),
+      createdAt: session.registeredAt ?? (first.length === 0 ? null : iso(Math.min(...first))),
       lastActivityAt: last.length === 0 ? null : iso(Math.max(...last)),
     });
   }

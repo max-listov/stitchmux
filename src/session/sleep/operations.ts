@@ -36,7 +36,13 @@ import { readSleep, sleepBlocksStart, writeSleep } from './store.ts';
 export { reconcileSleepRecord } from './reconcile.ts';
 export { processesReleased, processesReleasedAsync } from './release.ts';
 export {
+  WAKE_COMMAND_TIMEOUT_MS,
+  WAKE_READY_BUDGET_MS,
+  type WakeBudgetOptions,
+  type WakeByNameOptions,
+  type WakeSleepingOptions,
   wakeBeforeAttach,
+  wakeOuterSignal,
   wakeSession,
   wakeSessionByName,
   wakeSleepingSession,

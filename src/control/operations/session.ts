@@ -102,15 +102,12 @@ export function sessionOperations(context: OperationContext) {
     remainingTimeoutMs?: RemainingBudget,
   ) => {
     const timeoutMs = admissionTimeoutMs(defaultMs, remainingTimeoutMs);
-    const remaining =
-      remainingTimeoutMs === undefined ? undefined : innerBudget(Date.now() + timeoutMs);
+    const remaining = innerBudget(Date.now() + timeoutMs);
     return mutations
-      .run(
-        key,
-        ({ signal: admitted }) =>
-          work(remaining === undefined ? { signal: admitted } : { signal: admitted, remaining }),
-        { ...(signal ? { signal } : {}), timeoutMs },
-      )
+      .run(key, ({ signal: admitted }) => work({ signal: admitted, remaining }), {
+        ...(signal ? { signal } : {}),
+        timeoutMs,
+      })
       .catch(controlRefusal);
   };
   return {
@@ -155,7 +152,8 @@ export function sessionOperations(context: OperationContext) {
     ) =>
       runMutation(
         input.target.session,
-        ({ signal: admitted, remaining }) => wakeSession(m, input, admitted, remaining),
+        ({ signal: admitted, remaining }) =>
+          wakeSession(m, input, admitted, { remainingTimeoutMs: remaining }),
         30_000,
         signal,
         rem,
@@ -271,25 +269,31 @@ export function sessionOperations(context: OperationContext) {
           { ...(signal ? { signal } : {}), timeoutMs: 15_000 },
         )
         .catch(controlRefusal),
-    message: (input: MessageInput, principal: ChatPrincipal, signal?: AbortSignal) =>
-      mutations
-        .run(
-          input.target.session,
-          async ({ signal: admitted }) => {
-            const receipt = await acceptControlMessage(
-              m,
-              ChatPrincipalSchema.parse(principal),
-              input,
-              admitted,
-            );
-            const notBeforeMs = input.notBefore === null ? null : Date.parse(input.notBefore);
-            if (notBeforeMs === null || !Number.isFinite(notBeforeMs) || notBeforeMs <= Date.now())
-              dependencies.wakeDelivery?.();
-            return receipt;
-          },
-          { ...(signal ? { signal } : {}), timeoutMs: 15_000 },
-        )
-        .catch(controlRefusal),
+    message: (
+      input: MessageInput,
+      principal: ChatPrincipal,
+      signal?: AbortSignal,
+      rem?: RemainingBudget,
+    ) =>
+      runMutation(
+        input.target.session,
+        async ({ signal: admitted, remaining }) => {
+          const receipt = await acceptControlMessage(
+            m,
+            ChatPrincipalSchema.parse(principal),
+            input,
+            admitted,
+            remaining,
+          );
+          const notBeforeMs = input.notBefore === null ? null : Date.parse(input.notBefore);
+          if (notBeforeMs === null || !Number.isFinite(notBeforeMs) || notBeforeMs <= Date.now())
+            dependencies.wakeDelivery?.();
+          return receipt;
+        },
+        15_000,
+        signal,
+        rem,
+      ),
     start: (input: TargetInput, signal?: AbortSignal, remainingTimeoutMs?: RemainingBudget) =>
       runMutation(
         input.target.session,
@@ -302,7 +306,7 @@ export function sessionOperations(context: OperationContext) {
             throw refusals.errors.ARCHIVED({ message: 'Archived sessions cannot be started' });
           if (sleepUnsettled(m, candidate)) {
             clearLifecycleBlock(m, candidate.name);
-            await wakeSleepingSession(m, candidate, admitted, undefined, remaining);
+            await wakeSleepingSession(m, candidate, admitted, { remainingTimeoutMs: remaining });
             return { target: input.target, accepted: true as const };
           }
           return withSessionRegistryLock(

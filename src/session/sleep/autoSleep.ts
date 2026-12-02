@@ -12,7 +12,7 @@ import { listAgentLiveness } from '../../tmux/agentPane.ts';
 import { lastClientActivityMs } from '../../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { log } from '../../util/log.ts';
-import { usesDirectHost } from '../host.ts';
+import { usesDirectHost } from '../hostKind.ts';
 import { readLifecycleBlockForSession } from '../lifecycleBlocks.ts';
 import { loadSessions } from '../registry.ts';
 import { readLifecycle } from '../status.ts';

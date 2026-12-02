@@ -4,7 +4,7 @@ description: Create-time authority, native policy evidence, idle CAS и прод
 type: architecture
 status: active
 created: 2026-10-15 08:00 +07:00
-updated: 2026-11-29 01:28 +08:00
+updated: 2026-12-02 13:30 +08:00
 ---
 
 ## Authority до первого prompt
@@ -141,7 +141,11 @@ tmux-сессии (отказ `auxiliary-panes` при открытых допо
 `(pid, startTime)`. Heal, supervisor и `restart --all` не запускают sleeping-сессии. Чтение
 `sleep.json` в общих циклах демона изолировано через `readSleepSafe` (один повреждённый файл не
 роняет остальные сессии), а строгое `readSleep` на всех путях мутаций (`session.sleep`,
-`session.wake`, `wakeSessionByName`) отказывает fail-first.
+`session.wake`, `wakeSessionByName`) отказывает fail-first. `rm` (и удаление из TUI — тот же
+`removeRegisteredSession`) стирает `sleep.json` и `wake-operations.json` удалённой регистрации:
+они лежат под именем и uuid, и регистрация, которая снова придёт к этому uuid под этим именем
+(adopt сохранённого разговора), иначе навсегда читала бы сон чужого поколения. Разговор и
+нативная история остаются.
 
 `session.sleep-idle` (`idleAfterMinutes`, `dryRun`) — тот же проход, что и авто-сон, по запросу
 (`sleepIdleSessions`, `src/session/sleep/autoSleep.ts`): возвращает квитанцию по каждой
@@ -186,8 +190,13 @@ tmux-сессии (отказ `auxiliary-panes` при открытых допо
 rate-limit и неподдерживаемые провайдеры не вызывают пробуждения. Активный wake координируется
 single-flight с экспоненциальным backoff и честным `writeChatHold`. Для спящих TUI-сессий
 `message.send` принимает письмо в ledger без 409 `SESSION_SLEEPING`, чтобы его разбудил
-`deliverPending` в срок. Wake использует один deadline от начала вызова (до 25 секунд внутри
-endpoint с transport timeout 30 секунд); медленный cold start возвращает `WAKE_PENDING`. Cancel и
+`deliverPending` в срок. Wake использует один deadline от начала вызова: в control-plane
+(`session.wake`, `session.start`, native `message.send`) — до 25 секунд внутри остатка дедлайна
+операции (медленный cold start возвращает `WAKE_PENDING` с текущей стадией и временем ожидания),
+а для CLI (`wake`, `start`, `attach`, restart-worker, TUI attach) и фоновой доставки
+`wakeDelivery` — `WAKE_READY_BUDGET_MS` (90 секунд; удалённая CLI-пересылка `wake`/`start` даёт
+`WAKE_COMMAND_TIMEOUT_MS` = 120 секунд). Если запись откатили из `waking` во время ожидания или
+host native/TUI сессии вышел до готовности, wake отказывает `WAKE_FAILED`. Cancel и
 deadline отказывают последующему wake. Операции `session.idle`, `session.sleep`, `session.wake` и
 `session.pin` доступны через HTTP, CLI, MCP и peer forwarding (`FORWARDED_OPERATIONS`).
 

@@ -11,6 +11,10 @@ export {
 export {
   type ModelReason,
   ModelReasonSchema,
+  type MonitoringIdleSleep,
+  MonitoringIdleSleepSchema,
+  type MonitoringProfile,
+  MonitoringProfileSchema,
   type MonitoringRead,
   MonitoringReadSchema,
   type MonitoringRow,

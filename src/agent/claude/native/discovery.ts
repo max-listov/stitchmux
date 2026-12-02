@@ -4,7 +4,7 @@ import {
   projectExecutorPlanLimits,
   unpublishedPlanLimits,
 } from '../../../runtime/planLimits.ts';
-import { seedNativeSelection } from '../../../runtime/selection.ts';
+import { readSelection, seedNativeSelection } from '../../../runtime/selection.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { accountIsEmpty, nativeAccount } from './account.ts';
 import { claudeModels, writeClaudeCatalog } from './catalog.ts';
@@ -33,32 +33,49 @@ export async function loadCatalog(d: Discovery): Promise<void> {
         throw new Error('No-inference admission requires the runtime model catalog');
       return;
     }
-    const chosen = d.session.modelSelection?.model ?? null;
-    const models = claudeModels(supported, chosen);
-    if (d.session.initialization === 'no-inference' && !models.some((model) => model.id === chosen))
+    const stored = readSelection(d.m, d.session);
+    const storedClaude = stored?.options.runtime === 'claude' ? stored.options : null;
+    const requested = d.session.modelSelection;
+    const activeModel = storedClaude?.model.model ?? requested?.model ?? null;
+    const activeEffort = storedClaude !== null ? storedClaude.effort : requested?.effort;
+    const models = claudeModels(supported, activeModel);
+    if (
+      d.session.initialization === 'no-inference' &&
+      !models.some((model) => model.id === activeModel)
+    )
       throw new Error('No-inference admission could not verify the explicit model');
     await writeClaudeCatalog(d.m, d.session, models);
-    const current = models.find((model) => model.isDefault) ?? models[0];
-    const requested = d.session.modelSelection;
-    const requestedEffort =
-      requested !== undefined && current?.id === requested.model ? requested.effort : undefined;
+    const defaultRow = models.find((model) => model.id === 'default');
+    const current = models.find((model) => model.isDefault) ?? defaultRow ?? models[0];
+    const effectiveEffort =
+      activeModel !== null && current?.id === activeModel ? activeEffort : undefined;
     if (current)
       d.projection.selection = {
         model: { provider: 'claude', model: current.id },
         options: {
           runtime: 'claude',
           model: { provider: 'claude', model: current.id },
-          ...(requestedEffort === undefined ? {} : { effort: requestedEffort }),
+          ...(effectiveEffort === undefined ? {} : { effort: effectiveEffort }),
         },
-        source: d.session.modelSelection === undefined ? 'settings' : 'admission',
+        source: activeModel === null ? 'settings' : 'admission',
         turnId: null,
       };
-    if (requested !== undefined && models.some((model) => model.id === requested.model))
-      await seedNativeSelection(d.m, d.session, {
-        runtime: 'claude',
-        model: { provider: 'claude', model: requested.model },
-        ...(requested.effort === undefined ? {} : { effort: requested.effort }),
-      });
+    if (storedClaude === null) {
+      if (requested !== undefined && models.some((model) => model.id === requested.model)) {
+        await seedNativeSelection(d.m, d.session, {
+          runtime: 'claude',
+          model: { provider: 'claude', model: requested.model },
+          ...(requested.effort === undefined ? {} : { effort: requested.effort }),
+        });
+      } else if (requested === undefined && defaultRow !== undefined) {
+        // Opening without an explicit model selects Claude Code's own `default` alias; seed it
+        // only when the runtime's catalog explicitly offers that alias, never an arbitrary model.
+        await seedNativeSelection(d.m, d.session, {
+          runtime: 'claude',
+          model: { provider: 'claude', model: defaultRow.id },
+        });
+      }
+    }
   } catch (error) {
     if (d.session.initialization === 'no-inference') throw error;
     await d.report(error);

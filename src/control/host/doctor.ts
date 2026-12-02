@@ -7,6 +7,13 @@ import {
   antigravityDataDir,
   readAntigravityVersion,
 } from '../../agent/antigravity/preflight.ts';
+import {
+  MACOS_STALE_TMUX_LAUNCHER_ACTION,
+  type MacosRuntimeDoctor,
+  type MacosRuntimeDoctorOptions,
+  macosRuntimeState,
+  staleTmuxLauncherDetail,
+} from '../../boot/macos/doctor.ts';
 import { machineConfigPath } from '../../config/location.ts';
 import type { MachineConfig } from '../../types.ts';
 import { PLATFORM } from '../../util/home.ts';
@@ -16,6 +23,7 @@ import {
   type HostBinaryCandidate,
   type HostDoctorResult,
   HostDoctorResultSchema,
+  type HostMacosDoctor,
   type HostMode,
   type HostPathConflict,
   type HostProviderBinaryName,
@@ -164,6 +172,34 @@ export interface HostDoctorOptions {
   pathEnv?: string | undefined;
   mode?: HostMode | undefined;
   signal?: AbortSignal | undefined;
+  macosOptions?: MacosRuntimeDoctorOptions | undefined;
+}
+
+function projectMacosDoctor(state: MacosRuntimeDoctor | null): HostMacosDoctor | null {
+  if (state === null) return null;
+  const ta = state.tmuxAgent;
+  const stale = ta !== null && ta.responsibleRunsInstalledLauncher === false;
+  return {
+    appBundle: state.appBundle,
+    tmuxAgent:
+      ta === null
+        ? null
+        : {
+            label: ta.label,
+            plistPresent: ta.plistPresent,
+            state: ta.state,
+            pid: ta.pid,
+            serverPid: ta.serverPid,
+            responsiblePid: ta.responsiblePid,
+            responsibleMatchesApp: ta.responsibleMatchesApp,
+            responsibleRunsInstalledLauncher: ta.responsibleRunsInstalledLauncher,
+            associatedBundleMatchesApp: ta.associatedBundleMatchesApp,
+            processTypeMatches: ta.processTypeMatches,
+            loadedMatchesPlist: ta.loadedMatchesPlist,
+            staleLauncherAction: stale ? MACOS_STALE_TMUX_LAUNCHER_ACTION : null,
+            staleLauncherDetail: stale ? staleTmuxLauncherDetail(ta.responsiblePid) : null,
+          },
+  };
 }
 
 /**
@@ -177,151 +213,171 @@ export async function runHostDoctor(
 ): Promise<HostDoctorResult> {
   const pathEnv = opts.pathEnv ?? process.env.PATH ?? '';
   const mode = opts.mode ?? (m.pluginMode ? 'plugin' : detectHostMode());
+  const macosPromise =
+    mode === 'plugin'
+      ? Promise.resolve(null)
+      : Promise.resolve().then(() => {
+          opts.signal?.throwIfAborted();
+          return macosRuntimeState(m, {
+            ...opts.macosOptions,
+            runCmd:
+              opts.macosOptions?.runCmd ??
+              ((argv, runOpts) =>
+                run(argv, {
+                  timeoutMs: VERSION_TIMEOUT_MS,
+                  signal: runOpts?.signal ?? opts.signal,
+                })),
+          });
+        });
 
-  const inspected = await Promise.all(
-    PROVIDERS.map(async (spec) => {
-      const configuredPath = spec.configuredPath(m);
-      const fileStatus =
-        configuredPath === null
-          ? { exists: false, executable: false }
-          : isExecutableFile(configuredPath);
-      const rawCandidates = scanPathCandidates(spec.binaryName, configuredPath, pathEnv);
-      const candidates: HostBinaryCandidate[] = await Promise.all(
-        rawCandidates.map(async (entry) => {
-          const probe = await probeProviderBinaryVersion(spec.provider, entry.path, opts.signal);
-          return {
-            path: entry.path,
-            resolvedPath: entry.resolvedPath,
-            version: probe.version,
-            error: probe.error,
-          };
-        }),
-      );
+  const [inspected, macosState] = await Promise.all([
+    Promise.all(
+      PROVIDERS.map(async (spec) => {
+        const configuredPath = spec.configuredPath(m);
+        const fileStatus =
+          configuredPath === null
+            ? { exists: false, executable: false }
+            : isExecutableFile(configuredPath);
+        const rawCandidates = scanPathCandidates(spec.binaryName, configuredPath, pathEnv);
+        const candidates: HostBinaryCandidate[] = await Promise.all(
+          rawCandidates.map(async (entry) => {
+            const probe = await probeProviderBinaryVersion(spec.provider, entry.path, opts.signal);
+            return {
+              path: entry.path,
+              resolvedPath: entry.resolvedPath,
+              version: probe.version,
+              error: probe.error,
+            };
+          }),
+        );
 
-      let version: string | null = null;
-      let error: string | null = null;
-      if (configuredPath !== null && fileStatus.exists && fileStatus.executable) {
-        const resolvedConfigured = canonicalPath(configuredPath);
-        const matched = candidates.find((c) => c.resolvedPath === resolvedConfigured);
-        if (matched !== undefined) {
-          version = matched.version;
-          error = matched.error;
-        } else {
-          const probe = await probeProviderBinaryVersion(
-            spec.provider,
-            configuredPath,
-            opts.signal,
+        let version: string | null = null;
+        let error: string | null = null;
+        if (configuredPath !== null && fileStatus.exists && fileStatus.executable) {
+          const resolvedConfigured = canonicalPath(configuredPath);
+          const matched = candidates.find((c) => c.resolvedPath === resolvedConfigured);
+          if (matched !== undefined) {
+            version = matched.version;
+            error = matched.error;
+          } else {
+            const probe = await probeProviderBinaryVersion(
+              spec.provider,
+              configuredPath,
+              opts.signal,
+            );
+            version = probe.version;
+            error = probe.error;
+          }
+        }
+
+        const supported =
+          version === null
+            ? null
+            : spec.minVersion === null
+              ? true
+              : compareSemver(version, spec.minVersion) >= 0;
+
+        const status: HostProviderBinaryStatus = {
+          provider: spec.provider,
+          configuredPath,
+          exists: fileStatus.exists,
+          executable: fileStatus.executable,
+          version,
+          minVersion: spec.minVersion,
+          supported,
+          error,
+          candidates,
+        };
+
+        const reasons: HostUnconfiguredReason[] = [];
+        if (configuredPath === null) {
+          reasons.push(
+            candidates.length > 0
+              ? {
+                  provider: spec.provider,
+                  code: 'binary-unconfigured',
+                  reason: `${spec.provider} binary is not configured in machine.json (detected on PATH: ${candidates[0]?.path})`,
+                }
+              : {
+                  provider: spec.provider,
+                  code: 'binary-not-found',
+                  reason: `${spec.provider} binary (${spec.binaryName}) is not configured and not found on PATH`,
+                },
           );
-          version = probe.version;
-          error = probe.error;
-        }
-      }
-
-      const supported =
-        version === null
-          ? null
-          : spec.minVersion === null
-            ? true
-            : compareSemver(version, spec.minVersion) >= 0;
-
-      const status: HostProviderBinaryStatus = {
-        provider: spec.provider,
-        configuredPath,
-        exists: fileStatus.exists,
-        executable: fileStatus.executable,
-        version,
-        minVersion: spec.minVersion,
-        supported,
-        error,
-        candidates,
-      };
-
-      const reasons: HostUnconfiguredReason[] = [];
-      if (configuredPath === null) {
-        reasons.push(
-          candidates.length > 0
-            ? {
-                provider: spec.provider,
-                code: 'binary-unconfigured',
-                reason: `${spec.provider} binary is not configured in machine.json (detected on PATH: ${candidates[0]?.path})`,
-              }
-            : {
-                provider: spec.provider,
-                code: 'binary-not-found',
-                reason: `${spec.provider} binary (${spec.binaryName}) is not configured and not found on PATH`,
-              },
-        );
-      } else if (!fileStatus.exists) {
-        reasons.push({
-          provider: spec.provider,
-          code: 'binary-missing',
-          reason: `Configured ${spec.provider} binary does not exist: ${configuredPath}`,
-        });
-      } else if (!fileStatus.executable) {
-        reasons.push({
-          provider: spec.provider,
-          code: 'binary-not-executable',
-          reason: `Configured ${spec.provider} binary is not executable: ${configuredPath}`,
-        });
-      } else if (supported === false && spec.minVersion !== null) {
-        reasons.push({
-          provider: spec.provider,
-          code: 'version-unsupported',
-          reason: `${spec.provider} requires ${spec.binaryName} ${spec.minVersion} or newer (found ${version} at ${configuredPath})`,
-        });
-      } else if (version === null && error !== null) {
-        reasons.push({
-          provider: spec.provider,
-          code: 'version-probe-failed',
-          reason: `${spec.provider} version probe failed: ${error}`,
-        });
-      } else if (spec.provider === 'antigravity') {
-        const hasNamedAuth = Object.values(m.antigravityProfiles ?? {}).some((entry) =>
-          antigravityAuthPresentAt(entry.dataDir),
-        );
-        if (!antigravityAuthPresent(m) && !hasNamedAuth) {
+        } else if (!fileStatus.exists) {
           reasons.push({
-            provider: 'antigravity',
-            code: 'auth-unavailable',
-            reason: `Antigravity has no cached authentication state in ${antigravityDataDir(m)}`,
-          });
-        }
-      } else if (spec.provider === 'codex') {
-        const codexHome = m.codexHome;
-        if (!codexHome || !existsSync(join(codexHome, 'auth.json'))) {
-          reasons.push({
-            provider: 'codex',
-            code: 'auth-unavailable',
-            reason: `Codex has no auth.json in ${codexHome ?? 'default home'}`,
-          });
-        }
-      }
-
-      let conflict: HostPathConflict | null = null;
-      if (candidates.length >= 2) {
-        const parsedVersions = new Set(
-          candidates.map((c) => c.version).filter((v): v is string => v !== null),
-        );
-        const hasErrorMismatch =
-          candidates.some((c) => c.version !== null) && candidates.some((c) => c.version === null);
-        if (parsedVersions.size > 1 || hasErrorMismatch) {
-          const summary = candidates
-            .map((c) => `${c.path} (${c.version ?? c.error ?? 'unknown'})`)
-            .join(', ');
-          conflict = {
             provider: spec.provider,
-            binaryName: spec.binaryName,
-            configuredPath,
-            configuredVersion: version,
-            candidates,
-            detail: `Multiple ${spec.binaryName} versions detected on PATH/config: ${summary}`,
-          };
+            code: 'binary-missing',
+            reason: `Configured ${spec.provider} binary does not exist: ${configuredPath}`,
+          });
+        } else if (!fileStatus.executable) {
+          reasons.push({
+            provider: spec.provider,
+            code: 'binary-not-executable',
+            reason: `Configured ${spec.provider} binary is not executable: ${configuredPath}`,
+          });
+        } else if (supported === false && spec.minVersion !== null) {
+          reasons.push({
+            provider: spec.provider,
+            code: 'version-unsupported',
+            reason: `${spec.provider} requires ${spec.binaryName} ${spec.minVersion} or newer (found ${version} at ${configuredPath})`,
+          });
+        } else if (version === null && error !== null) {
+          reasons.push({
+            provider: spec.provider,
+            code: 'version-probe-failed',
+            reason: `${spec.provider} version probe failed: ${error}`,
+          });
+        } else if (spec.provider === 'antigravity') {
+          const hasNamedAuth = Object.values(m.antigravityProfiles ?? {}).some((entry) =>
+            antigravityAuthPresentAt(entry.dataDir),
+          );
+          if (!antigravityAuthPresent(m) && !hasNamedAuth) {
+            reasons.push({
+              provider: 'antigravity',
+              code: 'auth-unavailable',
+              reason: `Antigravity has no cached authentication state in ${antigravityDataDir(m)}`,
+            });
+          }
+        } else if (spec.provider === 'codex') {
+          const codexHome = m.codexHome;
+          if (!codexHome || !existsSync(join(codexHome, 'auth.json'))) {
+            reasons.push({
+              provider: 'codex',
+              code: 'auth-unavailable',
+              reason: `Codex has no auth.json in ${codexHome ?? 'default home'}`,
+            });
+          }
         }
-      }
 
-      return { status, conflict, reasons };
-    }),
-  );
+        let conflict: HostPathConflict | null = null;
+        if (candidates.length >= 2) {
+          const parsedVersions = new Set(
+            candidates.map((c) => c.version).filter((v): v is string => v !== null),
+          );
+          const hasErrorMismatch =
+            candidates.some((c) => c.version !== null) &&
+            candidates.some((c) => c.version === null);
+          if (parsedVersions.size > 1 || hasErrorMismatch) {
+            const summary = candidates
+              .map((c) => `${c.path} (${c.version ?? c.error ?? 'unknown'})`)
+              .join(', ');
+            conflict = {
+              provider: spec.provider,
+              binaryName: spec.binaryName,
+              configuredPath,
+              configuredVersion: version,
+              candidates,
+              detail: `Multiple ${spec.binaryName} versions detected on PATH/config: ${summary}`,
+            };
+          }
+        }
+
+        return { status, conflict, reasons };
+      }),
+    ),
+    macosPromise,
+  ]);
 
   return HostDoctorResultSchema.parse({
     version: VERSION,
@@ -336,5 +392,6 @@ export async function runHostDoctor(
       .map((item) => item.conflict)
       .filter((c): c is HostPathConflict => c !== null),
     unconfiguredReasons: inspected.flatMap((item) => item.reasons),
+    macos: projectMacosDoctor(macosState),
   });
 }

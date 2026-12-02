@@ -5,12 +5,8 @@ import type { MachineConfig, PendingSession } from '../types.ts';
 import { SELF_ARGV_NO_ENV_FILE } from '../util/env.ts';
 import { log } from '../util/log.ts';
 import { launchInBoundary } from './boundary.ts';
-import {
-  isSessionHostRunning,
-  startDirectSupervisor,
-  startTmuxHostSession,
-  usesDirectHost,
-} from './host.ts';
+import { isSessionHostRunning, startDirectSupervisor, startTmuxHostSession } from './host.ts';
+import { usesDirectHost } from './hostKind.ts';
 import { findSession, loadSessions } from './registry.ts';
 import { tuiBootstrapWrapperArgv, tuiWrapperArgv } from './tuiWrapper.ts';
 

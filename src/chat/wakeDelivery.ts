@@ -1,5 +1,9 @@
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
-import { wakeSleepingSession } from '../session/sleep/operations.ts';
+import {
+  WAKE_READY_BUDGET_MS,
+  wakeOuterSignal,
+  wakeSleepingSession,
+} from '../session/sleep/operations.ts';
 import { writeChatHold } from '../session/status.ts';
 import type { ChatMessage, MachineConfig, Session } from '../types.ts';
 import { log } from '../util/log.ts';
@@ -77,8 +81,8 @@ export async function triggerSleepingWake(
   }
   await writeChatHold(s.name, msgId, 'waking sleeping session…', 'other');
   if (signal?.aborted) return;
-  const wakeSignal = signal ?? AbortSignal.timeout(30_000);
-  const task = wakeSleepingSession(m, s, wakeSignal)
+  const wakeSignal = signal ?? wakeOuterSignal(WAKE_READY_BUDGET_MS);
+  const task = wakeSleepingSession(m, s, wakeSignal, { readyBudgetMs: WAKE_READY_BUDGET_MS })
     .then(() => {
       wakeBackoff.delete(key);
       log.info({ msg: 'wake-on-demand: session awake for pending chat', name: s.name });

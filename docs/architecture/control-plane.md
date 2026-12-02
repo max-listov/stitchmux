@@ -4,7 +4,7 @@ description: Typed same-user IPC, bounded live snapshots and managed daemon life
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-11-29 12:38 +08:00
+updated: 2026-12-01 23:13 +08:00
 ---
 
 # Terminal-меню
@@ -102,7 +102,7 @@ Object-valued flags such as `--target` accept JSON; `--json` selects compact out
 | `external` | GET `/control/external` | Prepared external native status; no lifecycle rights |
 | `watchExternal` / `watch-external` | GET `/control-events/external` | External absolute snapshots, separate from managed rows; the CLI encodes them as snapshot and renewal frames |
 | `watchNative` / `watch-native` | POST `/control-events/native` | Cursored native item frames with explicit resync |
-| `selection` / `select` | POST `/control/selection` / `/control/selection/update` | Revisioned defaults, compare-and-swap between turns |
+| `selection` / `select` | POST `/control/selection` / `/control/selection/update` | Revisioned defaults, compare-and-swap between turns, or while no owner runs (Claude native, Antigravity, OpenCode) |
 | `permissionRead` / `permissionUpdate` | POST `/control/permission` / `/control/permission/update` | Observed permission mode with its observation time; replacement checks the observed value |
 | `attachmentBegin/Chunk/Finalize/Cancel/Read` | POST `/control/attachment/<operation>` | Bounded authenticated PNG/JPEG transfer and preview |
 | `steer` / `steeringOperation` | POST `/control/turn/steer` / `/control/turn/steering-operation` | Exact active-turn input and durable receipt |
@@ -603,7 +603,10 @@ removes what was left. The window is bounded in the request schema, so an over-l
 by name instead of by a transport size error after the work is done.
 
 The public `controlContract` declares the current operations and their individual deadlines. A remote
-wait is capped at 25 seconds inside a 30-second service deadline. The daemon serves the declared
+wait is capped at 25 seconds inside a 30-second service deadline (`session.wake`, `session.start`,
+and native `message.send` stay within their remaining call deadline and refuse `WAKE_PENDING` naming
+the stuck stage and elapsed budget; CLI/attach and daemon wake-on-demand run without a transport
+deadline and use `WAKE_READY_BUDGET_MS` = 90 seconds). The daemon serves the declared
 service itself and projects its descriptor from the contract (`src/control/wire/`). Delivery is never retried by the owner client. If transport
 delivery is unknown, the caller retains that uncertainty.
 

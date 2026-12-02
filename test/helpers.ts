@@ -1,5 +1,5 @@
 import { onTestFinished } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { CHAT_GENERATION } from '../src/chat/messageSchema.ts';
 import { principalOrigin } from '../src/chat/origin.ts';
@@ -108,4 +108,47 @@ export function shortTempDir(prefix: string): string {
   const root = mkdtempSync(`/tmp/${prefix}`);
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   return root;
+}
+
+/**
+ * Kill a test's tmux server and prove that nothing it ran from `root` outlives it. A survivor keeps
+ * its pty: fake agents that never touched their terminal, leaked by a few hundred runs, once held
+ * every pty the machine allows (511 on macOS), and from then on no test and no real session could
+ * open a terminal. A survivor fails the test and is killed.
+ */
+export async function killTmuxServer(tmuxBin: string, socket: string, root: string): Promise<void> {
+  Bun.spawnSync([tmuxBin, '-L', socket, 'kill-server'], { stdout: 'ignore', stderr: 'ignore' });
+  const roots = new Set([root]);
+  try {
+    roots.add(realpathSync(root));
+  } catch {
+    /* already removed */
+  }
+  const survivors = () =>
+    new TextDecoder()
+      .decode(Bun.spawnSync(['ps', '-axww', '-o', 'pid=,command='], { stdout: 'pipe' }).stdout)
+      .split('\n')
+      .map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
+      .filter((match) => match !== null)
+      .map((match) => ({ pid: Number(match[1]), command: match[2] ?? '' }))
+      .filter(
+        ({ pid, command }) => pid !== process.pid && [...roots].some((r) => command.includes(r)),
+      );
+  const deadline = Date.now() + 10_000;
+  let left = survivors();
+  while (left.length > 0 && Date.now() < deadline) {
+    await Bun.sleep(100);
+    left = survivors();
+  }
+  if (left.length === 0) return;
+  for (const { pid } of left) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      /* exited meanwhile */
+    }
+  }
+  throw new Error(
+    `processes outlived the tmux server of ${root}:\n${left.map(({ command }) => command.slice(0, 160)).join('\n')}`,
+  );
 }

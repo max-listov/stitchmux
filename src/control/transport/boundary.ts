@@ -4,7 +4,7 @@ import {
   type ClientFetch,
   createClient,
   readContractIdentity,
-} from 'stitchkit';
+} from 'stitchkit/http';
 import { z } from 'zod';
 import { RC_PREFIX_RE } from '../../chat/identitySchema.ts';
 import { controlHostContract } from '../grants/hostContract.ts';
