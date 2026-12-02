@@ -16,6 +16,7 @@
 //                                    the check between them and reports each step as it goes.
 //   bun run stage                 → build bundle → the cache's staged/ (local `stitchmux update` test)
 //   bun scripts/release.ts --ci-assets URL  → bundle + manifest at URL (CI release job only)
+//   bun scripts/release.ts --stamp-released-at FILE X.Y.Z SHA [ISO] → stamp publication time in CI activate job
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -33,7 +34,7 @@ import {
   RELEASES_DIR,
   STAGED_BUNDLE,
 } from '../src/config/paths.ts';
-import { releaseDocument } from '../src/release/document.ts';
+import { releaseDocument, stampReleaseDocument } from '../src/release/document.ts';
 import { RELEASE_KEY_ID, RELEASE_KEYS } from '../src/release/trust.ts';
 import { compareSemver, VERSION } from '../src/util/version.ts';
 import { buildCodexRuntimeReader } from './build-codex-runtime-reader.ts';
@@ -72,8 +73,9 @@ async function writeManifest(
       }
     : undefined;
   const commit = (await git(['rev-parse', 'HEAD'], true)).out;
-  // Stamped at publish time, so a machine can say how OLD its lag is rather than only how many
-  // version components it spans. "Three days behind" is what decides whether anyone cares.
+  // `builtAt` records when the bundle was built (covered by the Ed25519 signature). `releasedAt`
+  // starts equal to `builtAt` in the draft and is stamped again by the CI `activate` job right
+  // before the GitHub Release leaves draft, so npm SDK delays never eat `autoUpdateSettleSeconds`.
   const document = releaseDocument({
     version: VERSION,
     notes,
@@ -280,6 +282,25 @@ function fail(msg: string): number {
   return 1;
 }
 
+function doStampReleasedAt(
+  manifestPath: string,
+  version: string,
+  commit: string,
+  releasedAt = new Date().toISOString(),
+): number {
+  try {
+    const raw = readFileSync(manifestPath, 'utf8');
+    const stamped = stampReleaseDocument(raw, { version, commit, releasedAt });
+    writeFileSync(manifestPath, stamped);
+    console.log(
+      `stamped releasedAt=${releasedAt} on ${manifestPath} (v${version}, ${commit.slice(0, 12)}, signature ok)`,
+    );
+    return 0;
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
 const args = Bun.argv.slice(2);
 const positional = args.filter((a) => !a.startsWith('--'));
 let code: number;
@@ -288,6 +309,12 @@ if (args.includes('--stage')) {
 } else if (args.includes('--ci-assets')) {
   const url = positional[0];
   code = url === undefined ? fail('--ci-assets <bundle-url>') : await doCiAssets(url);
+} else if (args.includes('--stamp-released-at')) {
+  const [manifestPath, version, commit, releasedAt] = positional;
+  code =
+    manifestPath === undefined || version === undefined || commit === undefined
+      ? fail('--stamp-released-at <manifest-path> <version> <commit> [releasedAt]')
+      : doStampReleasedAt(manifestPath, version, commit, releasedAt);
 } else if (args.includes('--commit') && positional[0] !== undefined) {
   code = await doCommit(positional[0], positional.slice(1).join(' '));
 } else if (args.includes('--tag') && positional[0] !== undefined) {
@@ -296,7 +323,7 @@ if (args.includes('--stage')) {
   code = await doCeremony(positional[0], positional.slice(1).join(' '));
 } else {
   console.log(
-    'usage: bun run release X.Y.Z "notes"   (or: --commit X.Y.Z "notes" · --tag X.Y.Z · --stage · --ci-assets URL)',
+    'usage: bun run release X.Y.Z "notes"   (or: --commit X.Y.Z "notes" · --tag X.Y.Z · --stage · --ci-assets URL · --stamp-released-at FILE X.Y.Z SHA [ISO])',
   );
   code = 1;
 }

@@ -146,7 +146,7 @@ interface ShareResult {
 async function main(rawArgs: string[]): Promise<number> {
   const args = [...rawArgs];
   const serial = args[0] === '--serial';
-  enterCheckRunner(ROOT, serial ? 'stitchmux-tests-serial' : 'stitchmux-tests');
+  enterCheckRunner(ROOT, serial ? 'stitchmux-tests-serial' : 'stitchmux-tests', 'test');
 
   const lifecycle = installShardLifecycle();
   try {

@@ -4,6 +4,7 @@ import { isAbsolute } from 'node:path';
 export function enterCheckRunner(
   root: string,
   label: 'stitchmux-gate' | 'stitchmux-tests' | 'stitchmux-tests-serial',
+  kind: 'gate' | 'test',
 ): void {
   if (process.env.STITCHMUX_CHECK_RUNNING === '1') return;
   const config = Bun.spawnSync(
@@ -28,6 +29,8 @@ export function enterCheckRunner(
       'stitchmux',
       '--label',
       label,
+      '--kind',
+      kind,
       '--',
       process.execPath,
       ...process.argv.slice(1),

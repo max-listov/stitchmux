@@ -22,7 +22,7 @@ import {
   validateContentSnapshot,
 } from './contentSnapshot.ts';
 import { authorizeExternalRead, openExternalSource } from './source.ts';
-import { validateExternalPath } from './storage.ts';
+import { ExternalStorageCompressedError, validateExternalPath } from './storage.ts';
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const CursorSchema = z
@@ -128,7 +128,19 @@ export async function readExternalContent(
     }
   } catch (error) {
     if (signal.aborted || error instanceof AppError) throw error;
-    log.warn({ msg: 'external content read unavailable', reason: String(error) });
+    if (error instanceof ExternalStorageCompressedError)
+      log.debug({
+        msg: 'external content storage is compressed',
+        provider: input.target.provider,
+        threadId: input.target.threadId,
+      });
+    else
+      log.warn({
+        msg: 'external content read unavailable',
+        provider: input.target.provider,
+        threadId: input.target.threadId,
+        reason: String(error),
+      });
     return { ...result, outcome: 'unavailable' };
   }
 }

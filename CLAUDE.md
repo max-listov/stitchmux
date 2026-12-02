@@ -252,10 +252,10 @@ job, the Darwin-only native test in the `darwin-native` job, and a local macOS g
 is not evidence for them.
 
 For a checkout with local run monitoring, set Git's `stitchmux.checkRunner` to the absolute path of
-its runner executable. The full gate passes `--project stitchmux --label stitchmux-gate -- <command>`.
-The standalone test suite uses `stitchmux-tests` for sharded runs and `stitchmux-tests-serial` for serial
-runs. The outer command owns its nested checks and their exit status. With the setting absent,
-Bun runs the same stages directly.
+its runner executable. The full gate passes `--project stitchmux --label stitchmux-gate --kind gate -- <command>`.
+The standalone test suite uses `--label stitchmux-tests --kind test` for sharded runs and
+`--label stitchmux-tests-serial --kind test` for serial runs. The outer command owns its nested
+checks and their exit status. With the setting absent, Bun runs the same stages directly.
 
 `bun run lint` checks without editing; `bun run format` formats; `bun run lint:fix` applies safe
 Biome fixes. The shared style is two spaces, 100 columns, single quotes and semicolons. Use the

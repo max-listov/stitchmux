@@ -11,6 +11,7 @@ import { log } from '../util/log.ts';
 import { ownedClaudeConversations } from './claude.ts';
 import type { ExternalContentTarget } from './contentSchema.ts';
 import {
+  ExternalStorageCompressedError,
   locateExternalStorage,
   readExternalClaudeMetadata,
   readExternalCodexMetadata,
@@ -21,6 +22,20 @@ const metadataCache = new Map<
   string,
   { identity: string; size: number; mtime: number; ctime: number; threadId: string; dir: string }
 >();
+const MAX_UNAVAILABLE_REASONS = 1024;
+const unavailableReasons = new Map<string, string>();
+
+/** Report a standing unreadable external source on state or reason change, not once per tick. */
+function recordUnavailableReason(key: string, reason: string): boolean {
+  if (unavailableReasons.get(key) === reason) return false;
+  unavailableReasons.delete(key);
+  if (unavailableReasons.size >= MAX_UNAVAILABLE_REASONS) {
+    const oldest = unavailableReasons.keys().next().value;
+    if (oldest !== undefined) unavailableReasons.delete(oldest);
+  }
+  unavailableReasons.set(key, reason);
+  return true;
+}
 
 /**
  * Where the provider keeps this conversation — including after it has finished with it.
@@ -78,10 +93,14 @@ export async function withExternalTranscript<T>(
     throw new Error('Use the managed session address for this identity');
   let path = '';
   let dir = '';
-  const missing = (): { source: 'missing'; dir: string } => ({
-    source: 'missing',
-    dir,
-  });
+  const warningKey = `${m.stateDir}\0${provider}:${threadId}`;
+  const missing = (): { source: 'missing'; dir: string } => {
+    unavailableReasons.delete(warningKey);
+    return {
+      source: 'missing',
+      dir,
+    };
+  };
   const sourceRoot = provider === 'codex' ? m.codexSessionsDir : m.projectsDir;
   if (!sourceRoot) return missing();
   try {
@@ -143,6 +162,7 @@ export async function withExternalTranscript<T>(
       const current = await lstat(path);
       if (current.dev !== stat.dev || current.ino !== stat.ino || current.size < stat.size)
         throw new Error('External storage changed during read');
+      unavailableReasons.delete(warningKey);
       return { source: 'readable', dir, value, earlierFiles: located.earlierFiles };
     } finally {
       await file.close();
@@ -151,7 +171,12 @@ export async function withExternalTranscript<T>(
     signal?.throwIfAborted();
     const code = z.object({ code: z.string() }).safeParse(error);
     if (code.success && code.data.code === 'ENOENT') return missing();
-    log.warn({ msg: 'external transcript read unavailable', reason: String(error) });
+    const reason = String(error);
+    if (recordUnavailableReason(warningKey, reason)) {
+      if (error instanceof ExternalStorageCompressedError)
+        log.debug({ msg: 'external transcript storage is compressed', provider, threadId });
+      else log.warn({ msg: 'external transcript read unavailable', provider, threadId, reason });
+    }
     return { source: 'unreadable', dir };
   }
 }

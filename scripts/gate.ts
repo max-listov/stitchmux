@@ -290,7 +290,7 @@ async function main(args: string[]): Promise<number> {
     }
   }
 
-  enterCheckRunner(ROOT, 'stitchmux-gate');
+  enterCheckRunner(ROOT, 'stitchmux-gate', 'gate');
   return runGate();
 }
 

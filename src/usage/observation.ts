@@ -61,7 +61,8 @@ export function createUsageObservation(
               signal,
               managed,
             );
-        if (work && !work.needed) return;
+        // A missing or unreadable external source has no index work to advance; skip the redundant read.
+        if (!work?.needed) return;
         const result = await readSessionUsage(
           m,
           address,

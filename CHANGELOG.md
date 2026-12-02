@@ -6,6 +6,10 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+- Delayed npm SDK propagation no longer cuts into the 10-minute canary settle window (`autoUpdateSettleSeconds`): release activation now stamps `releasedAt` on `release.json` right before publishing the GitHub Release, preserving `builtAt` and the Ed25519 signature so unattended daemons always wait the full settle period from publication.
+- Background usage observation no longer floods daemon logs with `external transcript read unavailable` (`Error: External storage is compressed`) when external Codex threads are compressed to `.jsonl.zst`: compressed external storage is logged at `debug`, warnings for genuinely unreadable external transcripts emit on state or reason change instead of every tick, and observation skips redundant usage reads when inspection already found an external source unavailable.
+- Updated dependencies to `stitchkit` `0.136.3`, `stitchdevkit` `0.298.1`, `@stitchwire/client` `0.32.1`, `ai` `7.0.187`, `@ai-sdk/openai-compatible` `3.0.98`, and `@anthropic-ai/claude-agent-sdk` `0.3.334`, passed `--kind` (`gate`/`test`) from the local check runner for StitchDevKit `0.298.0+`, and removed the temporary `.client-package-*.tsconfig.json` ignore workaround now that `buildClientPackage` emits its declaration config inside its own temporary directory.
+
 ## [0.101.2] — 2026-12-02
 
 Clear stale sleep and native journals on reregistration, fix rename leftovers, and cache generation checks

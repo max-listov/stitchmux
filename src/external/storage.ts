@@ -23,6 +23,14 @@ const CodexMetaSchema = z.object({
 });
 
 export const STORAGE_LOOKUP_MAX_AGE_MS = 5_000;
+
+/** Normal Codex CLI lifecycle: every rollout file of the thread is currently zstd-compressed. */
+export class ExternalStorageCompressedError extends Error {
+  constructor() {
+    super('External storage is compressed');
+    this.name = 'ExternalStorageCompressedError';
+  }
+}
 /**
  * A thread the index does not know is looked for again once the index is this old. A new rollout
  * lands in an existing day directory, which changes neither the root's revision nor any parent the
@@ -149,7 +157,7 @@ export async function locateExternalStorage(
     // A split thread is read from the file Codex writes now; the files before it are counted, not
     // stitched. A thread whose every file is compressed has no such file.
     const current = currentRolloutFile(segments);
-    if (current === null) throw new Error('External storage is compressed');
+    if (current === null) throw new ExternalStorageCompressedError();
     return { path: current.path, earlierFiles: segments.length - 1 };
   }
   let found: string | null = null;

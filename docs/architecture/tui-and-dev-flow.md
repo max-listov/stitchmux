@@ -4,7 +4,7 @@ description: Как устроен терминальный UI (Ink) и как �
 type: architecture
 status: active
 created: 2026-06-09
-updated: 2026-11-29 19:40 +08:00
+updated: 2026-12-02 20:30 +08:00
 ---
 
 # TUI (Ink) и dev-флоу
@@ -74,8 +74,12 @@ list aggregation. It is produced by the existing daemon observation loop.
   Официальный npm CLI публикует архив через OIDC с provenance. Повтор сверяет уже доступные
   байты этой версии. Установка по версии из публичного npm проходит оба typecheck и runtime-проверку.
 - **Публикация на флот.** Job `activate` сверяет commit черновика и SHA-256 его SDK с проверенным
-  архивом, затем открывает GitHub Release. При повторе можно продолжить черновик того же commit.
-  Опубликованная версия иммутабельна.
+  архивом, скачивает `release.json` из черновика, обновляет в нём `releasedAt` на фактическое время
+  активации (`bun scripts/release.ts --stamp-released-at`, сохраняя `builtAt` и проверяя подпись
+  Ed25519 и digest `stitchmux.js`), перезаливает `release.json` в черновик и только потом открывает
+  GitHub Release (`--draft=false`). Задержка `publish-sdk` (например, ожидание видимости в npm) не
+  съедает 10-минутное окно `autoUpdateSettleSeconds` у флота. При повторе можно продолжить черновик
+  того же commit. Опубликованная версия иммутабельна.
 - **Подписка флота**: машины ставят `releaseUrl = .../releases/latest/download/release.json` +
   `autoUpdate:true`. Демон каждые `updateCheckInterval` (деф. 300с; серверам ставим 60с) сравнивает
   semver, тянет, **sha256-verify → preflight → swap**. Анонимный HTTPS + CDN GitHub, токены не нужны.
