@@ -6,6 +6,10 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.101.1] — 2026-12-02
+
+Session profiles and idle-sleep rule in monitoring, retired-model restart, 90s cold wake, macOS launcher doctor, and gate stability under load (0.101.0 republished)
+
 - Kept the fake Antigravity binary out of the test fixture root, so the Linux sandbox of StitchKit 0.136.0 can deny the control socket and the delegated-session test runs in Linux CI; 0.101.0 was tagged but not published because that test failed there.
 
 ## [0.101.0] — 2026-12-02
