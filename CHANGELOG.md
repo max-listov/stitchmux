@@ -6,6 +6,10 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.101.0] — 2026-12-02
+
+Session profiles and idle-sleep rule in monitoring, retired-model restart, 90s cold wake, macOS launcher doctor, and gate stability under load
+
 - Replaced the local npm OIDC publishing, registry inspection, and SLSA v1 provenance verification logic in `scripts/publish-control-client.ts` with `stitchdevkit/release/npm` (`stitchdevkit@0.296.0` in `devDependencies`), adding abbreviated-packument visibility checks and isolated `npm audit signatures` verification.
 - `@stitchmux/client` reaches StitchKit only through its Hermes-safe subpaths (`stitchkit/contract`, `stitchkit/http`), so React Native / Hermes release builds compile it; the package now requires `stitchkit` `>=0.136.0` and the build test fails on any bare `stitchkit` import in the package root.
 - `stitchmux doctor` and `host.doctor` report when the macOS tmux agent still runs a replaced `stitchmux.app` launcher (macOS privacy grants such as Downloads or Full Disk Access do not reach sessions then, with the `stitchmux install --restart-tmux` action), `stitchmux install --restart-tmux` restarts the tmux agent on the installed launcher, `stitchmux install` warns after reinstalling the bundle under a running tmux agent, and macOS `buildPrompt` session prompts (interactive Claude/Codex and tmux-hosted owned Codex) tell agents to run `stitchmux doctor` on protected-folder EPERM instead of advising Full Disk Access.
