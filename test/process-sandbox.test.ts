@@ -223,7 +223,9 @@ test('unavailable OS sandbox fails closed with SANDBOX_UNAVAILABLE before creati
           runtime: 'codex',
           launchRecipe: { id: 'strict-space', revision: 'r1' },
         },
-        AbortSignal.timeout(5_000),
+        // The refusal comes before any receipt; under load the create path takes seconds to reach it,
+        // and a five-second signal ended it first with a TimeoutError instead.
+        AbortSignal.timeout(30_000),
         async () => {
           createCalled = true;
           throw new Error('must not reach create');
@@ -254,7 +256,7 @@ test('unavailable OS sandbox fails closed with SANDBOX_UNAVAILABLE before creati
           workspace,
           runtime: 'codex',
         },
-        AbortSignal.timeout(5_000),
+        AbortSignal.timeout(30_000),
         async () => {
           createCalled = true;
           throw new Error('must not reach create');
@@ -275,7 +277,7 @@ test('unavailable OS sandbox fails closed with SANDBOX_UNAVAILABLE before creati
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 60_000);
 
 test('App Grant sandbox and resourceLimits propagate onto created session and refuse TUI bypass', async () => {
   const verdict = await probeHostProcessSandbox();

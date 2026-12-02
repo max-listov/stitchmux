@@ -53,4 +53,6 @@ test('a command describes its --json answer with the schema its operation declar
     expect([argv.join(' '), code, err.slice(0, 400)]).toEqual([argv.join(' '), 0, '']);
     expect([argv.join(' '), JSON.parse(out)]).toEqual([argv.join(' '), expected]);
   }
-});
+  // Five cold CLI starts in a row: about nine seconds alone, past twenty beside the other shares
+  // on a loaded machine. The subject is the schema each prints, not how fast it starts.
+}, 60_000);
