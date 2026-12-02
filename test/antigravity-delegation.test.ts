@@ -9,6 +9,7 @@ import { readControlNative, respondControlNative } from '../src/control/nativeFe
 import { openApplicationAuthority } from '../src/delegation/application.ts';
 import { stopDelegationRequest } from '../src/delegation/cancel.ts';
 import { readDelegationEvidence } from '../src/delegation/evidence.ts';
+import { runtimeCapabilities } from '../src/runtime/capabilities.ts';
 import { readRuntimeCatalog } from '../src/runtime/catalog.ts';
 import { writeRuntimeInput } from '../src/runtime/input.ts';
 import { writeRuntimeInterrupt } from '../src/runtime/interrupt.ts';
@@ -453,6 +454,49 @@ test('delegated Antigravity session creates without inference, blocks workspace 
     await owner.tick();
     expect(readManagedRuntimeStatus(m, admitted).snapshot?.turn?.id).not.toBe(blockedTurnId);
     expect(errors).toEqual([]);
+
+    // Non-delegated sandboxed Antigravity create receipt matches runtimeCapabilities(session)
+    // (parity with session.get / native_items: sandbox alone does not flip delegation or creation).
+    const sandboxedM = {
+      ...m,
+      launchRecipes: {
+        'agy-sandbox': {
+          revision: '1',
+          flags: [],
+          environment: [],
+          sandbox: 'workspace-readonly' as const,
+          capabilities: [],
+        },
+      },
+    };
+    const sandboxedReceipt = await createControlSession(
+      sandboxedM,
+      {
+        requestId: crypto.randomUUID(),
+        name: 'agy-sandboxed-non-delegated',
+        workspace,
+        runtime: 'antigravity',
+        launchRecipe: { id: 'agy-sandbox', revision: '1' },
+      },
+      AbortSignal.timeout(10_000),
+      async (machine, input) => {
+        const s = {
+          ...f.session,
+          name: input.name,
+          dir: input.dir,
+          uuid: input.registrationGeneration ?? crypto.randomUUID(),
+          registrationGeneration: input.registrationGeneration ?? crypto.randomUUID(),
+          launchRecipe: input.launchRecipe,
+          sandbox: input.sandbox,
+        };
+        await appendSession(machine, s);
+        return s;
+      },
+    );
+    expect(sandboxedReceipt.sandbox).toBe('workspace-readonly');
+    expect(sandboxedReceipt.driverCapabilities).toEqual(
+      runtimeCapabilities({ agent: 'antigravity', runtime: 'native' }),
+    );
   } finally {
     for (const item of owners) await item.close().catch(() => undefined);
     rmSync(f.dir, { recursive: true, force: true });

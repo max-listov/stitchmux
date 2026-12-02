@@ -15,6 +15,8 @@ import {
 } from '../src/delegation/application.ts';
 import { delegationStopped } from '../src/delegation/cancel.ts';
 import { resolveDelegation } from '../src/delegation/resolve.ts';
+import { UNSEEN } from '../src/events/observe.ts';
+import { MonitoringPublisher } from '../src/monitoring/publish.ts';
 import { loadSessions, writeSessionsUnlocked } from '../src/session/registry.ts';
 import { communicationAuthorization } from './communication-fixture.ts';
 import { cleanup, fixture, signal } from './fixtures/applicationAuthority.ts';
@@ -74,7 +76,22 @@ test('typed owner socket creates both runtimes from an application authority wit
     expect(first.delegation?.delegation.applicationAuthority).toEqual(authority.parent);
     expect(first.delegation?.delegation.policy).toEqual(f.policy);
     expect(first.delegation?.state).toBe('unavailable'); // No synthetic native acknowledgement.
-    expect((await client['session.create'](request)).duplicate).toBe(true);
+    expect(first.driverCapabilities).toMatchObject({
+      runtime,
+      delegation: true,
+      turnSteering: false,
+      approval: false,
+      input: false,
+    });
+    const monitoring = new MonitoringPublisher();
+    monitoring.begin(f.m);
+    for (const s of loadSessions(f.m)) monitoring.sample(f.m, s, 1, '', UNSEEN);
+    p.publish(f.m, await monitoring.publish(f.m));
+    const observed = await client['session.get']({ target: first.target });
+    expect(first.driverCapabilities).toEqual(observed.driverCapabilities);
+    const retry = await client['session.create'](request);
+    expect(retry.duplicate).toBe(true);
+    expect(retry.driverCapabilities).toEqual(first.driverCapabilities);
   }
   expect(calls).toBe(2);
   expect(loadSessions(f.m)).toHaveLength(2);

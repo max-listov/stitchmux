@@ -6,6 +6,9 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+- Managed session creation (`session.create`, native forks, and duplicate retries) now always includes `driverCapabilities` in its receipt for Codex and every other runtime, matching `session.get` and `native_items` so delegated Codex children confirm delegation support immediately on creation.
+- Host-level Claude model discovery (`models({ runtime: 'claude' })`) and create-time model validation now probe the installed Claude runtime whenever no live native Claude session is running in that profile instead of returning a stale stopped-session cache; stopped-session catalogs are returned as `stale` only when the direct probe fails, caller aborts no longer cancel concurrent probes, and stopped Antigravity sessions no longer shadow a fresh host catalog during create validation.
+
 ## [0.101.3] — 2026-12-02
 
 Stamp release.json releasedAt at CI activation, stop compressed external storage log flood, and refresh dependencies

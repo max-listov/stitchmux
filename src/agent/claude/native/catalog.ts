@@ -19,6 +19,7 @@ import { privateRuntimeDirectory, readPrivateJson } from '../../../runtime/store
 import { loadSessions } from '../../../session/registry.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { atomicWrite } from '../../../util/atomic.ts';
+import { log } from '../../../util/log.ts';
 import { selectClaudeProfile } from '../namedProfiles.ts';
 import { claudeProfile } from '../profileRoot.ts';
 import { probeClaudeModels } from './hostProbe.ts';
@@ -184,7 +185,11 @@ function hostCatalog(
       continue;
     const file = path(m, candidate);
     const prepared = readPrivateJson(file, PreparedSchema, MAX_BYTES);
-    if (prepared === null || prepared.registrationGeneration !== candidate.registrationGeneration)
+    if (
+      prepared === null ||
+      prepared.registrationGeneration !== candidate.registrationGeneration ||
+      prepared.models.length === 0
+    )
       continue;
     // A catalog written before the field existed still counts; its file says when it was written.
     let observedAt = prepared.observedAt ?? null;
@@ -195,7 +200,7 @@ function hostCatalog(
         observedAt = null;
       }
     }
-    const live = readManagedRuntimeStatus(m, candidate).status === 'live';
+    const live = !candidate.archived && readManagedRuntimeStatus(m, candidate).status === 'live';
     // Newest wins, and a live publisher outranks a stopped one at the same instant: both describe
     // the same installation, and the live one can still be asked again.
     const better =
@@ -210,24 +215,43 @@ function hostCatalog(
 /**
  * Refuse a create whose model this host's catalog does not offer.
  *
- * The other two native runtimes check their catalog before a create receipt; this one checked
- * nothing, so a key that exists nowhere produced a registered session that only failed at its first
- * turn — the caller got a receipt for a session that could never answer. The character rule the
- * schema used to carry hid half of that: it refused bracketed keys the catalog publishes and
- * accepted any well-shaped name the catalog never heard of, which is the wrong half of the job.
- *
- * A host with no published catalog is NOT a refusal. Nothing here observed the runtime, so the
- * honest answer is "cannot judge", and the runtime itself refuses the key at admission. Turning an
- * unread catalog into a rejection would make the first native session on a fresh host impossible.
+ * Uses the same authority order as `readClaudeHostModels`: a live session's catalog, then a
+ * bounded host probe, falling back to a stopped session's stale catalog when the probe fails.
+ * A host with neither a published catalog nor a reachable probe cannot judge the selection, so
+ * the runtime itself refuses an unknown key at admission.
  */
-export function validateClaudeSelection(
+export async function validateClaudeSelection(
   m: MachineConfig,
   selection: ModelSelection,
+  signal: AbortSignal,
   profile?: ClaudeProfileBinding,
-): void {
+): Promise<void> {
+  signal.throwIfAborted();
+  if (selection.provider !== 'claude')
+    throw refusals.errors.MODEL_UNAVAILABLE({
+      message: `Model ${modelSelectionLabel(selection)} is absent from this host's catalog`,
+    });
   const best = hostCatalog(m, profile);
-  if (best === null) return;
-  const row = best.models.find((item) => (item.model ?? item.id) === selection.model);
+  let models: readonly ControlModel[] | null = null;
+  if (best?.live) {
+    models = best.models;
+  } else if ('path' in resolveAgentSdk(m)) {
+    try {
+      models = (await probeClaudeModels(m, signal, profile)).models;
+    } catch (error) {
+      if (signal.aborted) signal.throwIfAborted();
+      if (error instanceof AppError && error.code === 'UNSUPPORTED') throw error;
+      log.debug({
+        msg: 'claude host model probe failed during selection validation',
+        err: String(error),
+      });
+      models = best?.models ?? null;
+    }
+  } else {
+    models = best?.models ?? null;
+  }
+  if (models === null) return;
+  const row = models.find((item) => (item.model ?? item.id) === selection.model);
   if (row === undefined)
     throw refusals.errors.MODEL_UNAVAILABLE({
       message: `Model ${modelSelectionLabel(selection)} is absent from this host's catalog`,
@@ -241,19 +265,16 @@ export function validateClaudeSelection(
 /**
  * Answer without a session, or say precisely why this host cannot.
  *
- * Three answers, because they call for three different actions: a host that does not run this mode
- * at all, a list some owner published, and — on a host that has never held the runtime — the list
- * asked of the installation itself. That third case used to be a refusal, and it closed a circle a
- * caller could not leave from inside the protocol: choosing a model precedes the create that would
- * produce the first publisher, so the first session on a fresh host could only be started by a
- * command typed on the machine. Collapsing any of them into an empty array would tell a chooser the
- * runtime offers no models, which is a different and false statement.
+ * Prefers a catalog published by a live native session in the same profile; when none is running,
+ * probes the installed runtime directly for a fresh `live` catalog, falling back to the newest
+ * stopped session's catalog marked `stale` only if the probe fails.
  */
 async function readClaudeHostModels(
   m: MachineConfig,
   input: ControlModelsRead,
   signal: AbortSignal,
 ): Promise<ControlModelCatalog> {
+  signal.throwIfAborted();
   if (input.launchRecipe !== undefined)
     throw refusals.errors.UNSUPPORTED({
       message: 'This runtime does not accept a Codex launch recipe',
@@ -265,7 +286,7 @@ async function readClaudeHostModels(
   const profile =
     input.profile === undefined ? undefined : selectClaudeProfile(m, 'claude', input.profile);
   const best = hostCatalog(m, profile);
-  if (best !== null)
+  if (best?.live)
     return pageModelCatalog(best.models, input, {
       kind: 'host',
       ...(profile ? { profile: profile.name } : {}),
@@ -274,16 +295,31 @@ async function readClaudeHostModels(
       provider: 'claude',
       providerLabel: null,
       observedAt: best.observedAt,
-      freshness: best.live ? 'live' : 'stale',
+      freshness: 'live',
     });
   let probed: Awaited<ReturnType<typeof probeClaudeModels>>;
   try {
     probed = await probeClaudeModels(m, signal, profile);
   } catch (error) {
+    if (signal.aborted) signal.throwIfAborted();
+    if (error instanceof AppError && error.code === 'UNSUPPORTED') throw error;
+    if (best !== null) {
+      log.debug({
+        msg: 'claude host model probe failed; returning stale catalog',
+        err: String(error),
+      });
+      return pageModelCatalog(best.models, input, {
+        kind: 'host',
+        ...(profile ? { profile: profile.name } : {}),
+        machine: m.rcPrefix,
+        runtime: 'claude',
+        provider: 'claude',
+        providerLabel: null,
+        observedAt: best.observedAt,
+        freshness: 'stale',
+      });
+    }
     if (error instanceof AppError) throw error;
-    // The state AND the action, because the caller is the one who has to do something about it: a
-    // sentence reporting only that nothing has been observed here is what sent people to the
-    // machine to type a command they were never told.
     throw refusals.errors.UNAVAILABLE({
       message: `No session on this host has published its catalog and the runtime could not be asked directly (${error instanceof Error ? error.message : String(error)}); start one session on this host to publish it: stitchmux new <name> <dir> --agent claude --runtime native`,
     });

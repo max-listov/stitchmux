@@ -107,7 +107,6 @@ export async function createControlSession(
     m,
     agent: runtime,
     mode,
-    initialization: input.initialization,
     delegated: input.delegation !== undefined,
     recipeSandbox: resolved.sandbox,
     recipeUnixSockets: resolved.sandboxUnixSockets,
@@ -244,6 +243,8 @@ export async function createControlSession(
       ...resolved.flags,
       ...(runtime === 'codex' ? modelSelectionFlags(input.modelSelection) : []),
     ],
+    // Codex omits `runtime` in the canonical request so omitted-runtime and explicit-codex retries
+    // share the same idempotency fingerprint as existing rows in `create-requests.json`.
     ...(runtime === 'codex' ? {} : { runtime }),
     ...(resolved.envFile === undefined ? {} : { envFile: resolved.envFile }),
     ...(profile === undefined ? {} : { profile }),
@@ -277,9 +278,10 @@ export async function createControlSession(
     else if (runtime === 'codex')
       await validateSelection(m, resolved, workspace, modelSelection, signal);
     else if (runtime === 'claude')
-      validateClaudeSelection(
+      await validateClaudeSelection(
         m,
         modelSelection,
+        signal,
         isClaudeProfileBinding(profile) ? profile : undefined,
       );
     else if (runtime === 'antigravity')
@@ -461,16 +463,7 @@ export async function createControlSession(
         ...(row.modelSelection === undefined ? {} : { modelSelection: row.modelSelection }),
         ...sessionApplicationPolicy(m, session, row.applicationPolicy, native),
         ...(session.nativeSession === undefined ? {} : { nativeSession: session.nativeSession }),
-        ...(row.runtime === undefined
-          ? {}
-          : {
-              driverCapabilities: runtimeCapabilities(
-                session,
-                execPolicy.processSandboxAvailable === undefined
-                  ? {}
-                  : { processSandboxAvailable: execPolicy.processSandboxAvailable },
-              ),
-            }),
+        driverCapabilities: runtimeCapabilities(session),
         ...(row.appNamespace === undefined ? {} : { appNamespace: row.appNamespace }),
         ...(row.sandbox === undefined ? {} : { sandbox: row.sandbox }),
         ...(row.resourceLimits === undefined ? {} : { resourceLimits: row.resourceLimits }),

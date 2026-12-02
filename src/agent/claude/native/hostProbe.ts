@@ -18,6 +18,33 @@ interface Probed {
 
 const cached = new Map<string, { probed: Probed; expires: number }>();
 const inFlight = new Map<string, Promise<Probed>>();
+let probeLifetime = new AbortController();
+
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** Cancel any in-flight host model probes during daemon shutdown without breaking later probes. */
+export function closeClaudeHostProbes(): void {
+  const previous = probeLifetime;
+  probeLifetime = new AbortController();
+  inFlight.clear();
+  previous.abort();
+}
 
 async function ask(
   m: MachineConfig,
@@ -55,6 +82,7 @@ export async function probeClaudeModels(
   signal: AbortSignal,
   binding?: ClaudeProfileBinding,
 ): Promise<Probed> {
+  signal.throwIfAborted();
   const resolved = resolveAgentSdk(m);
   if ('unavailable' in resolved) throw refusals.errors.UNSUPPORTED({ message: resolved.detail });
   const profile = claudeExecutorProfile(m, {
@@ -72,15 +100,19 @@ export async function probeClaudeModels(
   const hit = cached.get(key);
   if (hit && hit.expires > Date.now()) return hit.probed;
   const running = inFlight.get(key);
-  if (running) return await running;
-  const started = ask(m, resolved.path, signal, profile)
+  if (running) return await raceWithAbort(running, signal);
+  const probeSignal = probeLifetime.signal;
+  const started = ask(m, resolved.path, probeSignal, profile)
     .then((probed) => {
-      cached.set(key, { probed, expires: Date.now() + PROBE_TTL_MS });
+      if (!probeSignal.aborted) cached.set(key, { probed, expires: Date.now() + PROBE_TTL_MS });
       return probed;
     })
     .finally(() => {
-      inFlight.delete(key);
+      if (inFlight.get(key) === started) inFlight.delete(key);
     });
+  // A probe whose caller timed out continues filling the cache; suppress unhandled rejections if
+  // no caller is still waiting when it fails.
+  started.catch(() => {});
   inFlight.set(key, started);
-  return await started;
+  return await raceWithAbort(started, signal);
 }

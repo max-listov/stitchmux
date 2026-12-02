@@ -4,7 +4,7 @@ description: Typed same-user IPC, bounded live snapshots and managed daemon life
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-12-01 23:13 +08:00
+updated: 2026-12-03 01:18 +08:00
 ---
 
 # Terminal-меню
@@ -141,8 +141,10 @@ An optional `runtime` selects Claude, Codex or native OpenCode independently of 
 Custom is discoverable but unavailable until the published optional harness is integrated and
 verified. Native OpenCode stores its native continuation separately from the managed UUID; all
 existing exact target fields remain required. Runtime/selection changes conflict with the original
-request ID. See [managed runtime drivers](managed-runtime-drivers.md) for capabilities, native
-protocol budgets and the supported host configuration boundary.
+request ID. Every `create` receipt (including Codex with omitted or explicit `runtime`, native
+forks, and duplicate retries) carries `driverCapabilities` computed from the registered session,
+matching `session.get` and `native_items`. See [managed runtime drivers](managed-runtime-drivers.md)
+for capabilities, native protocol budgets and the supported host configuration boundary.
 
 A Claude create can select a named host profile with `profile: "work"`. The host resolves it
 before registration and returns the name in the receipt. A retry keeps its original account
@@ -239,6 +241,15 @@ or a bounded `baseline` with `reset=initial|generation|gap|context`. There is no
 opens a temporary metadata session, reads its model and thought-level options, and closes it
 without submitting a prompt. Effort choices describe the active model only. The result is
 cached separately from Codex; discovery does not create a managed session.
+
+`models({ runtime: 'claude' })` prefers a catalog published by a live native Claude session in the
+same profile. When no live session is running in that profile (including when only stopped or
+archived native sessions remain on disk), StitchMux probes the installed Claude runtime directly
+and returns a fresh `live` catalog; it falls back to the newest stopped session's catalog marked
+`stale` only when the probe fails (never on caller abort or unsupported host). Concurrent callers
+share one in-flight probe per profile whose lifetime is detached from any single caller's abort
+signal and bound to daemon shutdown. Create-time Claude model validation uses the same authority
+order (live session → host probe → stopped-session fallback → cannot judge).
 
 On managed Antigravity creation and resume, the ACP driver supplies the native conversation ID.
 The owner builds both the runtime projection and the content buffer from this admitted session and

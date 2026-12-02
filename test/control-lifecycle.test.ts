@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { managedPeer } from '../src/chat/identity.ts';
+import { fingerprint, normalizeWorkspace } from '../src/control/createReceipts.ts';
 import { archiveControlSession, createControlSession } from '../src/control/lifecycle.ts';
 import type { CreateManagedInput } from '../src/session/create.ts';
 import { loadSessions, writeSessionsUnlocked } from '../src/session/registry.ts';
@@ -44,6 +47,65 @@ test('control create request is durable and idempotent across a lost reply', asy
   expect(calls).toBe(1);
   expect(first.target).toEqual(duplicate.target);
   expect([first.duplicate, duplicate.duplicate].sort()).toEqual([false, true]);
+  expect(first.driverCapabilities).toMatchObject({ runtime: 'codex', delegation: true });
+  expect(duplicate.driverCapabilities).toEqual(first.driverCapabilities);
+  // Retrying an omitted-runtime Codex create with explicit `runtime: 'codex'` hits the same
+  // idempotency fingerprint and returns the same driverCapabilities.
+  const explicitRetry = await createControlSession(
+    m,
+    { requestId, runtime: 'codex', name: 'worker', workspace, flags: [] },
+    new AbortController().signal,
+    create,
+  );
+  expect(calls).toBe(1);
+  expect(explicitRetry.duplicate).toBe(true);
+  expect(explicitRetry.driverCapabilities).toEqual(first.driverCapabilities);
+  // Pre-existing Codex create-requests.json rows saved without `runtime` also return
+  // driverCapabilities on duplicate replay.
+  const preExistingState = makeMachine({
+    ...m,
+    stateDir: shortTempDir('stitchmux-control-preexisting-'),
+  });
+  const preExistingId = crypto.randomUUID();
+  const preExistingGen = crypto.randomUUID();
+  const normalizedWorkspace = normalizeWorkspace(workspace);
+  const preExistingSession = makeSession({
+    name: 'preexisting',
+    dir: normalizedWorkspace,
+    uuid: crypto.randomUUID(),
+    agent: 'codex',
+    runtime: 'app-server',
+    registrationGeneration: preExistingGen,
+    chatEnabled: true,
+  });
+  await writeSessionsUnlocked(preExistingState, [preExistingSession]);
+  mkdirSync(join(preExistingState.stateDir, 'control'), { recursive: true, mode: 0o700 });
+  const preCanonical = { name: 'preexisting', workspace: normalizedWorkspace, flags: [] };
+  writeFileSync(
+    join(preExistingState.stateDir, 'control', 'create-requests.json'),
+    JSON.stringify([
+      {
+        requestId: preExistingId,
+        fingerprint: fingerprint(preCanonical),
+        generation: preExistingGen,
+        ...preCanonical,
+        status: 'complete',
+        threadId: preExistingSession.uuid,
+        error: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ]),
+    { mode: 0o600 },
+  );
+  const replayed = await createControlSession(
+    preExistingState,
+    { requestId: preExistingId, runtime: 'codex', name: 'preexisting', workspace, flags: [] },
+    new AbortController().signal,
+    create,
+  );
+  expect(replayed.duplicate).toBe(true);
+  expect(replayed.driverCapabilities).toMatchObject({ runtime: 'codex', delegation: true });
   expect(loadSessions(m)).toHaveLength(1);
   await expect(
     createControlSession(

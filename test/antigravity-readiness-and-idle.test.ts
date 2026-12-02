@@ -546,12 +546,20 @@ test('modelSelection.effort at session.create applies directly on open and refus
         supportedReasoningEfforts: [{ reasoningEffort: 'high', description: '' }],
       },
     ]);
-    expect(() =>
-      validateClaudeSelection(f.m, { provider: 'claude', model: 'sonnet', effort: 'high' }),
-    ).not.toThrow();
-    expect(() =>
-      validateClaudeSelection(f.m, { provider: 'claude', model: 'sonnet', effort: 'ultra-fake' }),
-    ).toThrow(/does not offer the requested effort/);
+    await expect(
+      validateClaudeSelection(
+        f.m,
+        { provider: 'claude', model: 'sonnet', effort: 'high' },
+        AbortSignal.timeout(5_000),
+      ),
+    ).resolves.toBeUndefined();
+    await expect(
+      validateClaudeSelection(
+        f.m,
+        { provider: 'claude', model: 'sonnet', effort: 'ultra-fake' },
+        AbortSignal.timeout(5_000),
+      ),
+    ).rejects.toThrow(/does not offer the requested effort/);
 
     // Sanity check host catalog read succeeds without `--process-per-session`.
     const hostModels = await readAntigravityModels(
@@ -561,6 +569,49 @@ test('modelSelection.effort at session.create applies directly on open and refus
       AbortSignal.timeout(10_000),
     );
     expect(hostModels.data.length).toBe(3);
+
+    // 7. A stopped Antigravity session with an outdated models.json must not shadow the fresh host catalog.
+    await owner.close();
+    await writeAntigravityCatalog(
+      f.m,
+      f.session,
+      [
+        {
+          id: 'model',
+          category: 'model',
+          currentValue: 'gemini-4-neon',
+          options: [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
+        },
+      ],
+      true,
+    );
+    await expect(
+      validateAntigravitySelection(
+        f.m,
+        { provider: 'antigravity', model: 'claude-opus-5-5' },
+        AbortSignal.timeout(10_000),
+      ),
+    ).resolves.toBeUndefined();
+
+    // Even after the cached host catalog is gone/expired, the stopped session's outdated models.json
+    // must not skip `probeAntigravityHostModels`.
+    rmSync(join(f.m.stateDir, 'native-runtime', 'antigravity-host-models.json'), { force: true });
+    const spawnsBefore = readFileSync(join(f.dir, 'acp-spawns.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .filter(Boolean).length;
+    await expect(
+      validateAntigravitySelection(
+        f.m,
+        { provider: 'antigravity', model: 'claude-opus-5-5' },
+        AbortSignal.timeout(10_000),
+      ),
+    ).resolves.toBeUndefined();
+    const spawnsAfter = readFileSync(join(f.dir, 'acp-spawns.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .filter(Boolean).length;
+    expect(spawnsAfter).toBeGreaterThan(spawnsBefore);
   } finally {
     await owner.close().catch(() => undefined);
     rmSync(f.dir, { recursive: true, force: true });

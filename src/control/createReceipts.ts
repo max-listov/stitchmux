@@ -229,7 +229,6 @@ export async function resolveCreateExecutionPolicy(input: {
   m: MachineConfig;
   agent: z.infer<typeof AgentKindSchema>;
   mode: RuntimeMode;
-  initialization?: 'allow-inference' | 'no-inference' | undefined;
   delegated: boolean;
   recipeSandbox?: SandboxPolicy | undefined;
   recipeUnixSockets?: SandboxUnixSocket[] | undefined;
@@ -243,7 +242,6 @@ export async function resolveCreateExecutionPolicy(input: {
   sandbox?: SandboxPolicy;
   sandboxUnixSockets?: SandboxUnixSocket[];
   resourceLimits?: SessionResourceLimits;
-  processSandboxAvailable?: boolean;
 }> {
   const delegatedSandbox: SandboxPolicy | undefined =
     input.agent === 'antigravity' && input.delegated ? 'workspace-readonly' : undefined;
@@ -268,21 +266,11 @@ export async function resolveCreateExecutionPolicy(input: {
           : 'OS process sandbox requires a native runtime',
     });
   }
-  const shouldProbe =
-    requiresSandbox || (input.agent === 'antigravity' && input.initialization === 'no-inference');
-  let processSandboxAvailable: boolean | undefined;
-  if (shouldProbe) {
-    const verdict = await probeHostProcessSandbox(input.m, { signal: input.signal });
-    processSandboxAvailable = verdict.available;
-    if (requiresSandbox && !verdict.available) {
-      await assertHostProcessSandboxAvailable(input.m, { signal: input.signal });
-    }
-  }
+  if (requiresSandbox) await assertHostProcessSandboxAvailable(input.m, { signal: input.signal });
   return {
     ...(sandbox === undefined ? {} : { sandbox }),
     ...(sandboxUnixSockets === undefined ? {} : { sandboxUnixSockets }),
     ...(resourceLimits === undefined ? {} : { resourceLimits }),
-    ...(processSandboxAvailable === undefined ? {} : { processSandboxAvailable }),
   };
 }
 

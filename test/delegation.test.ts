@@ -210,6 +210,14 @@ test('accepted delegation and request correlation survive identical retries; cha
   expect(retry.duplicate).toBe(true);
   expect(retry.target).toEqual(first.target);
   expect(retry.delegation?.delegation.requestId).toBe(request.requestId);
+  expect(first.driverCapabilities).toMatchObject({
+    runtime: 'codex',
+    delegation: true,
+    turnSteering: true,
+    approval: true,
+    input: true,
+  });
+  expect(retry.driverCapabilities).toEqual(first.driverCapabilities);
   await expect(
     createControlSession(
       f.m,

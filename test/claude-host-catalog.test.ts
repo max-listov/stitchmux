@@ -3,9 +3,14 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readClaudeModels, validateClaudeSelection } from '../src/agent/claude/native/catalog.ts';
-import { probeClaudeModels } from '../src/agent/claude/native/hostProbe.ts';
+import { closeClaudeHostProbes, probeClaudeModels } from '../src/agent/claude/native/hostProbe.ts';
 import { ControlModelsReadSchema } from '../src/control/schema/model.ts';
-import { managedRuntimeRoot } from '../src/runtime/status.ts';
+import {
+  ManagedRuntimeStatusWriter,
+  managedRuntimeRoot,
+  readManagedRuntimeStatus,
+} from '../src/runtime/status.ts';
+import { privateRuntimeDirectory } from '../src/runtime/store.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
 import { HOME } from '../src/util/home.ts';
 import { makeMachine, makeSession } from './helpers.ts';
@@ -61,6 +66,8 @@ export function query({ prompt, options }) {
 async function host(options: {
   sdk: boolean;
   publish: boolean;
+  live?: boolean;
+  archived?: boolean;
   observedAt?: string;
   sdkSource?: string;
 }) {
@@ -78,13 +85,14 @@ async function host(options: {
     name: 'agent-A',
     agent: 'claude',
     runtime: 'native',
+    ...(options.archived ? { archived: true } : {}),
     registrationGeneration: crypto.randomUUID(),
     nativeSession: { runtime: 'claude', id: crypto.randomUUID(), version: '2.0.0' },
   });
   await writeSessionsUnlocked(m, [session]);
   if (options.publish) {
     const dir = managedRuntimeRoot(m, session);
-    mkdirSync(dir, { recursive: true });
+    privateRuntimeDirectory(dir);
     writeFileSync(
       join(dir, 'models.json'),
       JSON.stringify({
@@ -94,6 +102,34 @@ async function host(options: {
       }),
       { mode: 0o600 },
     );
+  }
+  if (options.live) {
+    const now = Date.now();
+    await new ManagedRuntimeStatusWriter(m, session).write({
+      protocol: 1,
+      provider: 'claude',
+      machine: m.rcPrefix,
+      session: session.name,
+      threadId: session.uuid,
+      registrationGeneration: session.registrationGeneration,
+      generation: crypto.randomUUID(),
+      sequence: 1,
+      pid: process.pid,
+      providerPid: process.pid,
+      version: '2.0.0',
+      connected: true,
+      state: 'idle',
+      reason: null,
+      observedAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + 5_000).toISOString(),
+      turn: null,
+      events: [],
+      nativeSequence: 0,
+      nativeItems: [],
+      pendingRequests: [],
+      nativeSelection: null,
+      nativeSession: session.nativeSession,
+    });
   }
   return { m, session };
 }
@@ -148,15 +184,15 @@ test('the default login and an explicit .claude directory have separate capabili
   ).toEqual([undefined, home]);
 });
 
-test('a host answers with the list its last owner published, and says it is not live', async () => {
+test('a host falls back to the last stopped owner catalog as stale when the probe fails', async () => {
   const observedAt = '2026-09-01T10:00:00.000Z';
   const { m } = await host({ sdk: true, publish: true, observedAt });
   const page = await readClaudeModels(m, read, undefined, signal());
   expect(page.data.map((row) => row.model)).toEqual(['sonnet']);
   expect(page.source.kind).toBe('host');
   expect(page.source.observedAt).toBe(observedAt);
-  // The publisher is not running: the list is still the best answer this host has, and saying it
-  // is current would be the lie. `stale` is a description, not a failure.
+  // The publisher is not running and the direct probe failed: the list is still the best answer
+  // this host has, and saying it is current would be the lie. `stale` is a description, not a failure.
   expect(page.source.freshness).toBe('stale');
 });
 
@@ -218,29 +254,203 @@ test('two reads of the same host start one child, not one each', async () => {
   expect(calls() - before).toBe(1);
 });
 
-test('a published catalog is preferred to a probe: the host is not asked at all', async () => {
-  const { m } = await host({ sdk: true, publish: true, sdkSource: FAKE_SDK });
+test('a live published catalog is preferred to a probe: the host is not asked at all', async () => {
+  const { m, session } = await host({ sdk: true, publish: true, live: true, sdkSource: FAKE_SDK });
+  expect(readManagedRuntimeStatus(m, session).status).toBe('live');
   const before = ((globalThis as { __probeCalls?: unknown[] }).__probeCalls ?? []).length;
   const page = await readClaudeModels(m, read, undefined, signal());
   expect(page.data.map((row) => row.model)).toEqual(['sonnet']);
+  expect(page.source.freshness).toBe('live');
   expect(((globalThis as { __probeCalls?: unknown[] }).__probeCalls ?? []).length).toBe(before);
+});
+
+test('a stopped or archived Claude session triggers a fresh probe instead of returning stale cache', async () => {
+  for (const archived of [false, true]) {
+    const observedAt = '2026-09-01T10:00:00.000Z';
+    const { m } = await host({
+      sdk: true,
+      publish: true,
+      live: archived,
+      archived,
+      observedAt,
+      sdkSource: FAKE_SDK,
+    });
+    const before = ((globalThis as { __probeCalls?: unknown[] }).__probeCalls ?? []).length;
+    const page = await readClaudeModels(m, read, undefined, signal());
+    expect(page.data.map((row) => row.model)).toEqual(['sonnet', 'opus[1m]']);
+    expect(page.source.kind).toBe('host');
+    expect(page.source.freshness).toBe('live');
+    expect(page.source.observedAt).not.toBe(observedAt);
+    expect(((globalThis as { __probeCalls?: unknown[] }).__probeCalls ?? []).length).toBe(
+      before + 1,
+    );
+  }
 });
 
 test('a create is refused for a model this host never published, and told which one', async () => {
   const { m } = await host({ sdk: true, publish: true });
-  // The published key passes untouched, brackets and all — the catalog decides, nothing else.
-  expect(() => validateClaudeSelection(m, { provider: 'claude', model: 'sonnet' })).not.toThrow();
-  expect(() =>
-    validateClaudeSelection(m, { provider: 'claude', model: 'no-such-model[9q]' }),
-  ).toThrow("Model claude/no-such-model[9q] is absent from this host's catalog");
+  // Probe fails on the empty fake SDK, so validation falls back to the stopped session's catalog.
+  await expect(
+    validateClaudeSelection(m, { provider: 'claude', model: 'sonnet' }, signal()),
+  ).resolves.toBeUndefined();
+  await expect(
+    validateClaudeSelection(m, { provider: 'claude', model: 'no-such-model[9q]' }, signal()),
+  ).rejects.toThrow("Model claude/no-such-model[9q] is absent from this host's catalog");
+  await expect(
+    validateClaudeSelection(m, { provider: 'openai', model: 'sonnet' }, signal()),
+  ).rejects.toThrow("Model openai/sonnet is absent from this host's catalog");
+});
+
+test('validateClaudeSelection prefers live session, probes over stopped cache, ignores empty catalogs, and propagates abort', async () => {
+  // Live session catalog is used without starting a probe.
+  const liveHost = await host({ sdk: true, publish: true, live: true, sdkSource: FAKE_SDK });
+  const beforeLive = ((globalThis as { __probeCalls?: unknown[] }).__probeCalls ?? []).length;
+  await expect(
+    validateClaudeSelection(liveHost.m, { provider: 'claude', model: 'sonnet' }, signal()),
+  ).resolves.toBeUndefined();
+  await expect(
+    validateClaudeSelection(liveHost.m, { provider: 'claude', model: 'opus[1m]' }, signal()),
+  ).rejects.toThrow("Model claude/opus[1m] is absent from this host's catalog");
+  expect(((globalThis as { __probeCalls?: unknown[] }).__probeCalls ?? []).length).toBe(beforeLive);
+
+  // Stopped session models.json only lists `sonnet`, while the live host probe offers `opus[1m]`.
+  const { m } = await host({ sdk: true, publish: true, sdkSource: FAKE_SDK });
+  await expect(
+    validateClaudeSelection(m, { provider: 'claude', model: 'opus[1m]', effort: 'low' }, signal()),
+  ).resolves.toBeUndefined();
+  await expect(
+    validateClaudeSelection(m, { provider: 'claude', model: 'opus[1m]', effort: 'high' }, signal()),
+  ).rejects.toThrow('does not offer the requested effort');
+
+  // An empty models.json on a live session is ignored and falls through to the probe.
+  const emptyHost = await host({ sdk: true, publish: true, live: true, sdkSource: FAKE_SDK });
+  writeFileSync(
+    join(managedRuntimeRoot(emptyHost.m, emptyHost.session), 'models.json'),
+    JSON.stringify({
+      registrationGeneration: emptyHost.session.registrationGeneration,
+      observedAt: new Date().toISOString(),
+      models: [],
+    }),
+    { mode: 0o600 },
+  );
+  const emptyPage = await readClaudeModels(emptyHost.m, read, undefined, signal());
+  expect(emptyPage.data.map((row) => row.model)).toEqual(['sonnet', 'opus[1m]']);
+
+  // Caller abort during probe propagates instead of silently returning "cannot judge".
+  const SLOW_ABORT_SDK = `
+export function query() {
+  let release;
+  const stopped = new Promise((resolve) => { release = resolve; });
+  return {
+    async *[Symbol.asyncIterator]() { await stopped; },
+    interrupt: async () => {},
+    supportedModels: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return [{ value: 'sonnet', displayName: 'Sonnet' }];
+    },
+    close: () => { release(); },
+  };
+}
+`;
+  const abortHost = await host({ sdk: true, publish: false, sdkSource: SLOW_ABORT_SDK });
+  const abortCtrl = new AbortController();
+  const pending = validateClaudeSelection(
+    abortHost.m,
+    { provider: 'claude', model: 'sonnet' },
+    abortCtrl.signal,
+  );
+  abortCtrl.abort(new Error('validate-aborted'));
+  await expect(pending).rejects.toThrow('validate-aborted');
 });
 
 test('a host that has published nothing cannot judge a selection, and does not pretend to', async () => {
-  // Three outcomes, not two: no owner has ever asked this runtime here, so the honest answer is
-  // "cannot tell" and the runtime refuses at admission. A refusal here would make the first native
-  // session on a fresh host impossible — a rejection built out of an unread file.
+  // Three outcomes, not two: no owner has ever asked this runtime here and the probe failed, so
+  // the honest answer is "cannot tell" and the runtime refuses at admission.
   const { m } = await host({ sdk: true, publish: false });
-  expect(() =>
-    validateClaudeSelection(m, { provider: 'claude', model: 'no-such-model[9q]' }),
-  ).not.toThrow();
+  await expect(
+    validateClaudeSelection(m, { provider: 'claude', model: 'no-such-model[9q]' }, signal()),
+  ).resolves.toBeUndefined();
+});
+
+test('caller abort propagates on both initiator and joined in-flight paths without killing a sibling probe', async () => {
+  const DELAYED_SDK = `
+export function query() {
+  let release;
+  const stopped = new Promise((resolve) => { release = resolve; });
+  return {
+    async *[Symbol.asyncIterator]() { await stopped; },
+    interrupt: async () => {},
+    supportedModels: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return [{ value: 'haiku', displayName: 'Haiku' }];
+    },
+    close: () => { release(); },
+  };
+}
+`;
+  const { m } = await host({ sdk: true, publish: true, sdkSource: DELAYED_SDK });
+  const firstAbort = new AbortController();
+  const secondAbort = new AbortController();
+  const thirdAbort = new AbortController();
+  const first = readClaudeModels(m, read, undefined, firstAbort.signal).catch((e: unknown) => e);
+  const second = readClaudeModels(m, read, undefined, secondAbort.signal).catch((e: unknown) => e);
+  const third = readClaudeModels(m, read, undefined, thirdAbort.signal);
+  firstAbort.abort(new Error('caller-1-cancelled'));
+  secondAbort.abort(new Error('caller-2-cancelled'));
+  const [firstErr, secondErr, page] = await Promise.all([first, second, third]);
+  expect(firstErr).toBeInstanceOf(Error);
+  expect((firstErr as Error).message).toBe('caller-1-cancelled');
+  expect(secondErr).toBeInstanceOf(Error);
+  expect((secondErr as Error).message).toBe('caller-2-cancelled');
+  expect(page.source.freshness).toBe('live');
+  expect(page.data.map((row) => row.model)).toEqual(['haiku']);
+});
+
+test('closeClaudeHostProbes aborts in-flight probes without breaking subsequent probes', async () => {
+  const HANGING_ONCE_SDK = `
+export function query({ options }) {
+  globalThis.__hangCount = (globalThis.__hangCount ?? 0) + 1;
+  const attempt = globalThis.__hangCount;
+  let release;
+  const stopped = new Promise((resolve) => { release = resolve; });
+  return {
+    async *[Symbol.asyncIterator]() { await stopped; },
+    interrupt: async () => {},
+    supportedModels: () => {
+      if (attempt === 1) {
+        globalThis.__hangEntered?.();
+        return new Promise((_resolve, reject) => {
+          options.abortController?.signal?.addEventListener('abort', () => reject(new Error('shutdown-aborted')), { once: true });
+        });
+      }
+      return Promise.resolve([{ value: 'sonnet', displayName: 'Sonnet' }]);
+    },
+    close: () => { release(); },
+  };
+}
+`;
+  const globals = globalThis as { __hangCount?: number; __hangEntered?: () => void };
+  globals.__hangCount = 0;
+  let markEntered: (() => void) | undefined;
+  const entered = new Promise<void>((resolve) => {
+    markEntered = resolve;
+  });
+  globals.__hangEntered = () => markEntered?.();
+  onTestFinished(() => {
+    delete globals.__hangCount;
+    delete globals.__hangEntered;
+  });
+  const { m } = await host({ sdk: true, publish: false, sdkSource: HANGING_ONCE_SDK });
+  const hanging = probeClaudeModels(m, signal());
+  await Promise.race([
+    entered,
+    Bun.sleep(5_000).then(() => {
+      throw new Error('timed out waiting for hanging probe to enter supportedModels');
+    }),
+  ]);
+  closeClaudeHostProbes();
+  await expect(hanging).rejects.toMatchObject({ name: 'AbortError' });
+  const recovered = await probeClaudeModels(m, signal());
+  expect(recovered.models.map((row) => row.model)).toEqual(['sonnet']);
+  expect(globals.__hangCount).toBe(2);
 });

@@ -135,7 +135,7 @@ export function freshHostCatalog(
   profileId = 'default',
 ): { models: ControlModel[]; observedAt: string; tierName?: string | null | undefined } | null {
   const cached = readPrivateJson(hostCatalogPath(m, profileId), HostCatalogSchema, MAX_BYTES);
-  if (cached === null) return null;
+  if (cached === null || cached.models.length === 0) return null;
   const age = now - Date.parse(cached.observedAt);
   return age >= 0 && age < HOST_CATALOG_TTL_MS ? cached : null;
 }
@@ -152,9 +152,10 @@ export function cachedAntigravityTier(m: MachineConfig, profileId = 'default'): 
       : undefined;
     if (antigravityProfileId(candidateProfile) !== profileId) continue;
     const prepared = readPrivateJson(catalogPath(m, candidate), PreparedSchema, MAX_BYTES);
-    if (!prepared?.tierName) continue;
+    if (!prepared?.tierName || prepared.registrationGeneration !== candidate.registrationGeneration)
+      continue;
     const observedAt = prepared.observedAt ?? '';
-    const live = readManagedRuntimeStatus(m, candidate).status === 'live';
+    const live = !candidate.archived && readManagedRuntimeStatus(m, candidate).status === 'live';
     const better =
       best === null || (live && !best.live) || (live === best.live && observedAt > best.observedAt);
     if (better) best = { tierName: prepared.tierName, observedAt, live };
@@ -260,7 +261,12 @@ function cachedSessionCatalog(
       continue;
     const file = catalogPath(m, candidate);
     const prepared = readPrivateJson(file, PreparedSchema, MAX_BYTES);
-    if (prepared === null) continue;
+    if (
+      prepared === null ||
+      prepared.registrationGeneration !== candidate.registrationGeneration ||
+      prepared.models.length === 0
+    )
+      continue;
     let observedAt = prepared.observedAt ?? null;
     if (observedAt === null) {
       try {
@@ -269,7 +275,7 @@ function cachedSessionCatalog(
         observedAt = null;
       }
     }
-    const live = readManagedRuntimeStatus(m, candidate).status === 'live';
+    const live = !candidate.archived && readManagedRuntimeStatus(m, candidate).status === 'live';
     const better =
       best === null ||
       (live && !best.live) ||
@@ -358,32 +364,39 @@ export async function validateAntigravitySelection(
   signal: AbortSignal,
   profile?: AntigravityProfileBinding,
 ): Promise<void> {
+  signal.throwIfAborted();
   if (selection.provider !== 'antigravity')
     throw refusals.errors.MODEL_UNAVAILABLE({
       message: `Model ${modelSelectionLabel(selection)} is absent from this host's catalog`,
     });
   const profileId = antigravityProfileId(profile);
   const host = freshHostCatalog(m, Date.now(), profileId);
-  const session = cachedSessionCatalog(m, profile);
   let models: readonly ControlModel[];
-  if (selection.effort !== undefined) {
-    // Only the host catalog (`eachModel: true`) lists `thought_level` for every model; a live
-    // session's `models.json` carries reasoning efforts only for its active (`isDefault`) model.
-    const sessionRow = session?.models.find((row) => (row.model ?? row.id) === selection.model);
-    if (host !== null) {
-      models = host.models;
-    } else if (
-      session !== null &&
-      sessionRow !== undefined &&
-      (sessionRow.supportedReasoningEfforts !== undefined || sessionRow.isDefault)
-    ) {
-      models = session.models;
-    } else {
-      models = (await probeAntigravityHostModels(m, signal, profile)).models;
-    }
+  if (host !== null) {
+    models = host.models;
   } else {
-    const cached = session ?? host;
-    models = cached ? cached.models : (await probeAntigravityHostModels(m, signal, profile)).models;
+    const session = cachedSessionCatalog(m, profile);
+    const liveSession = session?.live ? session : null;
+    if (selection.effort !== undefined) {
+      // Only the host catalog (`eachModel: true`) lists `thought_level` for every model; a live
+      // session's `models.json` carries reasoning efforts only for its active (`isDefault`) model.
+      const sessionRow = liveSession?.models.find(
+        (row) => (row.model ?? row.id) === selection.model,
+      );
+      if (
+        liveSession !== null &&
+        sessionRow !== undefined &&
+        (sessionRow.supportedReasoningEfforts !== undefined || sessionRow.isDefault)
+      ) {
+        models = liveSession.models;
+      } else {
+        models = (await probeAntigravityHostModels(m, signal, profile)).models;
+      }
+    } else {
+      models = liveSession
+        ? liveSession.models
+        : (await probeAntigravityHostModels(m, signal, profile)).models;
+    }
   }
   const row = models.find((item) => (item.model ?? item.id) === selection.model);
   if (row === undefined)

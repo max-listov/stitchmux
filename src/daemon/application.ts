@@ -11,6 +11,7 @@ import {
 import { repeatLimited } from 'stitchkit/observability';
 import { freshHostCatalog } from '../agent/antigravity/catalog.ts';
 import { antigravityAuthPresent } from '../agent/antigravity/preflight.ts';
+import { closeClaudeHostProbes } from '../agent/claude/native/hostProbe.ts';
 import { pruneTranscriptIndexes } from '../agent/transcript/transcriptIndex.ts';
 import { CursorsUnreadableError } from '../chat/cursors.ts';
 import { deliverPending } from '../chat/deliver.ts';
@@ -198,6 +199,7 @@ export function createDaemonApplication(
           .catch(() => {});
       closeAudit = async () => {
         closeActiveAuthProcesses();
+        closeClaudeHostProbes();
         owned.grantStreams.close();
         owned.controls.catalog.close();
         await owned.observability.close();
