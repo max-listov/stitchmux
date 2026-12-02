@@ -1,7 +1,7 @@
 {
   "name": "stitchmux",
   "private": true,
-  "version": "0.101.2",
+  "version": "0.101.3",
   "description": "Persistent, self-healing Claude Code, Codex, Antigravity and OpenCode sessions across a fleet of machines — typed control, fleet messaging, sleep and wake, signed self-update.",
   "type": "module",
   "license": "MIT",
