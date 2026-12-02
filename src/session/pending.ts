@@ -1,6 +1,7 @@
 import type { MachineConfig, PendingSession, Session } from '../types.ts';
 import { loadPendingRows, writePendingRows } from './pendingStore.ts';
 import { promotedPending, recoverPromotionsUnlocked } from './promotion.ts';
+import { clearStaleRegistrationState } from './registrationState.ts';
 import { findSession, loadSessions, writeSessionsUnlocked } from './registry.ts';
 import { withSessionRegistryLock } from './registryLock.ts';
 import { PendingSessionSchema, SessionSchema } from './schema.ts';
@@ -88,6 +89,7 @@ export async function promotePendingSession(
       throw new Error('native conversation is already registered');
     const fields = { ...target.session, ...(nativeSession === undefined ? {} : { nativeSession }) };
     const ready = SessionSchema.parse({ ...fields, uuid, registrationGeneration: generation });
+    clearStaleRegistrationState(m, ready);
     // Journal first: every read treats `promoted` as ready, and the next locked mutation completes
     // either interrupted write boundary idempotently.
     await writePendingRows(

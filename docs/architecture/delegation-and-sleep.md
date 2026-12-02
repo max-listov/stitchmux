@@ -4,7 +4,7 @@ description: Create-time authority, native policy evidence, idle CAS и прод
 type: architecture
 status: active
 created: 2026-10-15 08:00 +07:00
-updated: 2026-12-02 13:30 +08:00
+updated: 2026-12-02 19:35 +08:00
 ---
 
 ## Authority до первого prompt
@@ -140,12 +140,27 @@ tmux-сессии (отказ `auxiliary-panes` при открытых допо
 `forgetAgentPane`. Receipt `processReleased` выдаётся после асинхронного подтверждения ухода всех
 `(pid, startTime)`. Heal, supervisor и `restart --all` не запускают sleeping-сессии. Чтение
 `sleep.json` в общих циклах демона изолировано через `readSleepSafe` (один повреждённый файл не
-роняет остальные сессии), а строгое `readSleep` на всех путях мутаций (`session.sleep`,
-`session.wake`, `wakeSessionByName`) отказывает fail-first. `rm` (и удаление из TUI — тот же
-`removeRegisteredSession`) стирает `sleep.json` и `wake-operations.json` удалённой регистрации:
-они лежат под именем и uuid, и регистрация, которая снова придёт к этому uuid под этим именем
-(adopt сохранённого разговора), иначе навсегда читала бы сон чужого поколения. Разговор и
-нативная история остаются.
+роняет остальные сессии; валидная запись от заменённой регистрации молча даёт `null`, чтобы
+частые циклы чтения не спамили предупреждениями, а архивные и запущенные сессии в `showsAsSleeping`,
+`ControlPublisher` и `deliverPending` `sleep.json` не читают), а строгое `readSleep` на всех путях
+мутаций отказывает fail-first на повреждённом журнале или расхождении идентичности. `rm` (`removeRegisteredSession`) стирает все регистрационные журналы под `(name, uuid)` через
+`clearRemovedRegistrationState` (`sleep.json`, `wake-operations.json`, `selection.json`,
+`context.json`, `message-receipts.json`, `steering.json`, `mcp-overlay.json`); пути новой
+регистрации, перепривязки `uuid` и бэкфилла `registrationGeneration`
+(`appendSession`, `updateSessionUuid`, `promotePendingSession`, `recoverPromotionsUnlocked`,
+`ensureRegistrationGeneration`, `backfillRegistrationGenerations`) удаляют валидные журналы с
+прежней `registrationGeneration` (`clearStaleRegistrationState`, до записи новой строки в реестр
+и со сверкой `statStamp` перед `unlinkSync` через `removePrivateJsonIf`), не трогая повреждённые
+файлы, расхождения внутри того же поколения и состояние текущей регистрации. При переименовании
+(`renameRegisteredSession`) не-lock остатки прежней удалённой регистрации в целевом каталоге
+`newRoot` очищаются и файлы переименованной сессии из `oldRoot` всегда побеждают.
+Если на диске уже лежит состояние прежней регистрации, `reconcileSleepRecord` (в `healOnce` —
+быстрая проверка поколений через `statStamp`-кэш `readPrivateJsonGeneration`, `sleepSession`,
+`wakeSessionByName`), `clearStaleRegistrationStateIfActive` (в `acceptControlMessage`),
+`clearStaleSleepStateIfActive` (в `wakeSession`, `cancelDelegation`) и `seedNativeSelection` (для
+`selection.json`) убирают его один раз под `withNativeAdmission` после сверки с актуальной строкой
+реестра, не позволяя устаревшему снимку удалить состояние новой регистрации. Разговор и нативная
+история остаются.
 
 `session.sleep-idle` (`idleAfterMinutes`, `dryRun`) — тот же проход, что и авто-сон, по запросу
 (`sleepIdleSessions`, `src/session/sleep/autoSleep.ts`): возвращает квитанцию по каждой

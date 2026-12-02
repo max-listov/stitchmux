@@ -18,7 +18,7 @@ import { loadSessions } from '../registry.ts';
 import { readLifecycle } from '../status.ts';
 import { previewSleep, sleepSessionByName } from './operations.ts';
 import type { SleepIdleReceipt } from './schema.ts';
-import { readSleepSafe, sleepBlocksStart } from './store.ts';
+import { readSleepSafe, sleepRecordBlocksStart } from './store.ts';
 
 /**
  * Opt-in idle auto-sleep pass for the daemon.
@@ -137,7 +137,8 @@ export async function sleepIdleSessions(
     options.signal?.throwIfAborted();
     if (s.archived || s.delegation !== undefined) continue;
     if (!runtimeCapabilities(s).sleep) continue;
-    if (sleepBlocksStart(m, s)) continue;
+    const sleep = readSleepSafe(m, s);
+    if (sleepRecordBlocksStart(sleep)) continue;
 
     const native = hasNativeRuntime(s);
     // Liveness is read at this moment; `now` only places the idle threshold.
@@ -150,7 +151,6 @@ export async function sleepIdleSessions(
       continue;
     }
 
-    const sleep = readSleepSafe(m, s);
     const awakeAtRaw = sleep?.phase === 'awake' ? Date.parse(sleep.updatedAt) : Number.NaN;
     const awakeAtMs = Number.isFinite(awakeAtRaw) ? awakeAtRaw : null;
     const startedSec = liveness.startedAt.get(s.name);

@@ -24,6 +24,7 @@ import { runtimeCapabilities } from '../runtime/capabilities.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import { withSessionRegistryLock } from '../session/registryLock.ts';
 import { wakeSleepingSession } from '../session/sleep/operations.ts';
+import { clearStaleRegistrationStateIfActive } from '../session/sleep/reconcile.ts';
 import { readSleep } from '../session/sleep/store.ts';
 import type { ChatPrincipal, MachineConfig } from '../types.ts';
 import type { RemainingBudget } from './operations/refusal.ts';
@@ -89,6 +90,9 @@ export async function acceptControlMessage(
           throw refusals.errors.CHAT_DISABLED({
             message: 'Target cannot receive managed messages',
           });
+        }
+        if (hasNativeRuntime(session)) {
+          clearStaleRegistrationStateIfActive(m, session);
         }
         const fingerprint = createHash('sha256').update(stableJson(input)).digest('hex');
         const prior = loadLedger(m).find((item) => item?.id === input.messageId);

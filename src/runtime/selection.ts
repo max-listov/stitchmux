@@ -1,9 +1,12 @@
-import { existsSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { refusals } from '../control/schema/refusals.ts';
+import { loadPendingRows } from '../session/pendingStore.ts';
+import { loadReadyRows } from '../session/readyStore.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
+import { log } from '../util/log.ts';
 import { withNativeAdmission } from './admission.ts';
 import {
   type AcceptedTurnOptions,
@@ -11,7 +14,12 @@ import {
   type NativeTurnOptions,
 } from './selectionSchema.ts';
 import { managedRuntimeRoot } from './status.ts';
-import { privateRuntimeDirectory, readPrivateJson } from './store.ts';
+import {
+  privateRuntimeDirectory,
+  readPrivateJsonGeneration,
+  readPrivateJsonState,
+  removePrivateJsonIf,
+} from './store.ts';
 
 const ReceiptSchema = z
   .object({
@@ -27,30 +35,139 @@ const SelectionStoreSchema = z
     receipts: z.array(ReceiptSchema).max(256),
   })
   .strict();
+const SELECTION_MAX_BYTES = 256 * 1024;
 const selectionPath = (m: MachineConfig, s: Session) =>
   join(managedRuntimeRoot(m, s), 'selection.json');
 
-/** Create-time model/flags remain immutable; this register only describes future StitchMux turns. */
-function readStore(m: MachineConfig, s: Session) {
-  const path = selectionPath(m, s);
-  const row = readPrivateJson(path, SelectionStoreSchema, 256 * 1024);
-  if (row === null) {
-    if (existsSync(path))
-      throw refusals.errors.SELECTION_UNAVAILABLE({ message: 'Session selection is unavailable' });
-    return null;
+type SelectionStore = z.infer<typeof SelectionStoreSchema>;
+
+type SelectionStoreInspection =
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'current'; readonly store: SelectionStore }
+  | { readonly kind: 'stale'; readonly store: SelectionStore }
+  | { readonly kind: 'mismatch'; readonly store: SelectionStore }
+  | { readonly kind: 'corrupt'; readonly error: Error };
+
+function inspectSelectionStore(m: MachineConfig, s: Session): SelectionStoreInspection {
+  const result = readPrivateJsonState(
+    selectionPath(m, s),
+    SelectionStoreSchema,
+    SELECTION_MAX_BYTES,
+  );
+  if (result.status === 'missing') return { kind: 'missing' };
+  if (result.status === 'invalid') {
+    return {
+      kind: 'corrupt',
+      error: refusals.errors.SELECTION_UNAVAILABLE({ message: 'Session selection is unavailable' }),
+    };
   }
-  if (
-    row.registrationGeneration !== s.registrationGeneration ||
-    row.current.options.runtime !== s.agent
-  )
+  const row = result.value;
+  if (s.registrationGeneration === undefined) {
+    return { kind: 'mismatch', store: row };
+  }
+  if (row.registrationGeneration !== s.registrationGeneration) {
+    return { kind: 'stale', store: row };
+  }
+  if (row.current.options.runtime !== s.agent) {
+    return { kind: 'mismatch', store: row };
+  }
+  return { kind: 'current', store: row };
+}
+
+/** Create-time model/flags remain immutable; this register only describes future StitchMux turns. */
+function readStore(m: MachineConfig, s: Session): SelectionStore | null {
+  const state = inspectSelectionStore(m, s);
+  if (state.kind === 'missing') return null;
+  if (state.kind === 'current') return state.store;
+  if (state.kind === 'stale' || state.kind === 'mismatch') {
     throw refusals.errors.IDENTITY_MISMATCH({
       message: 'Session selection belongs to another registration',
     });
-  return row;
+  }
+  throw state.error;
 }
 
 export const readSelection = (m: MachineConfig, s: Session): AcceptedTurnOptions | null =>
   readStore(m, s)?.current ?? null;
+
+/**
+ * Fault-isolated read for multi-session snapshots (e.g. `ControlPublisher`): one stale or corrupt
+ * `selection.json` never aborts publication for sibling sessions.
+ */
+export function readSelectionSafe(m: MachineConfig, s: Session): AcceptedTurnOptions | null {
+  const state = inspectSelectionStore(m, s);
+  if (state.kind === 'current') return state.store.current;
+  if (state.kind === 'corrupt') {
+    log.warn({
+      msg: 'ignoring unreadable selection store',
+      name: s.name,
+      err: String(state.error),
+    });
+  } else if (state.kind === 'mismatch') {
+    log.warn({
+      msg: 'ignoring unreadable selection store',
+      name: s.name,
+      err: String(
+        refusals.errors.IDENTITY_MISMATCH({
+          message: 'Session selection belongs to another registration',
+        }),
+      ),
+    });
+  }
+  return null;
+}
+
+function isActiveOrPendingRegistration(m: MachineConfig, s: Session): boolean {
+  if (s.registrationGeneration === undefined) return false;
+  if (
+    loadReadyRows(m).some(
+      (row) =>
+        !row.archived &&
+        row.name === s.name &&
+        row.uuid === s.uuid &&
+        row.registrationGeneration === s.registrationGeneration,
+    )
+  ) {
+    return true;
+  }
+  return loadPendingRows(m).some(
+    (row) =>
+      row.session.name === s.name &&
+      row.generation === s.registrationGeneration &&
+      row.status !== 'blocked',
+  );
+}
+
+export function hasStaleSelectionState(m: MachineConfig, s: Session): boolean {
+  if (s.registrationGeneration === undefined) return false;
+  const state = readPrivateJsonGeneration(
+    selectionPath(m, s),
+    SelectionStoreSchema,
+    SELECTION_MAX_BYTES,
+    (row) => row.registrationGeneration,
+  );
+  return (
+    state.status === 'value' &&
+    state.generation !== null &&
+    state.generation !== s.registrationGeneration
+  );
+}
+
+export function clearSelectionState(m: MachineConfig, s: Session): void {
+  rmSync(selectionPath(m, s), { force: true });
+}
+
+/** Remove `selection.json` only when it parses as valid state belonging to another registration. */
+export function clearStaleSelectionState(m: MachineConfig, s: Session): boolean {
+  const currentGeneration = s.registrationGeneration;
+  if (currentGeneration === undefined || !hasStaleSelectionState(m, s)) return false;
+  return removePrivateJsonIf(
+    selectionPath(m, s),
+    SelectionStoreSchema,
+    SELECTION_MAX_BYTES,
+    (row) => row.registrationGeneration !== currentGeneration,
+  ).removed;
+}
 /** Replay an operation only when its canonical request fingerprint matches. */
 export function selectionReceipt(
   m: MachineConfig,
@@ -97,6 +214,9 @@ export async function seedNativeSelection(
   options: NativeTurnOptions,
 ): Promise<void> {
   await withNativeAdmission(m, s, async () => {
+    if (isActiveOrPendingRegistration(m, s)) {
+      clearStaleSelectionState(m, s);
+    }
     if (readStore(m, s) !== null) return;
     const row = SelectionStoreSchema.parse({
       registrationGeneration: s.registrationGeneration,

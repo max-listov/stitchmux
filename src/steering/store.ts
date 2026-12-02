@@ -1,10 +1,15 @@
 import { createHash } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { lstatExists, readPrivate, writePrivateJson } from '../attachments/files.ts';
 import { chatPrincipalKey } from '../chat/identity.ts';
 import { type RefusalCode, refusals } from '../control/schema/refusals.ts';
 import { managedRuntimeRoot } from '../runtime/status.ts';
-import { privateRuntimeDirectory } from '../runtime/store.ts';
+import {
+  privateRuntimeDirectory,
+  readPrivateJsonGeneration,
+  removePrivateJsonIf,
+} from '../runtime/store.ts';
 import type { ChatPrincipal, MachineConfig, Session } from '../types.ts';
 import {
   STEERING_LIMITS,
@@ -56,4 +61,36 @@ export function steeringFingerprint(principal: ChatPrincipal, input: SteeringInp
   return createHash('sha256')
     .update(JSON.stringify([chatPrincipalKey(principal), input]))
     .digest('hex');
+}
+
+export function hasStaleSteeringState(m: MachineConfig, s: Session): boolean {
+  if (s.registrationGeneration === undefined) return false;
+  const path = join(managedRuntimeRoot(m, s), 'steering.json');
+  const state = readPrivateJsonGeneration(
+    path,
+    SteeringJournalSchema,
+    STEERING_LIMITS.journalBytes,
+    (row) => row.registration,
+  );
+  return (
+    state.status === 'value' &&
+    state.generation !== null &&
+    state.generation !== s.registrationGeneration
+  );
+}
+
+export function clearSteeringState(m: MachineConfig, s: Session): void {
+  rmSync(join(managedRuntimeRoot(m, s), 'steering.json'), { force: true });
+}
+
+/** Remove `steering.json` only when it parses as valid state belonging to another registration. */
+export function clearStaleSteeringState(m: MachineConfig, s: Session): boolean {
+  const currentGeneration = s.registrationGeneration;
+  if (currentGeneration === undefined || !hasStaleSteeringState(m, s)) return false;
+  return removePrivateJsonIf(
+    join(managedRuntimeRoot(m, s), 'steering.json'),
+    SteeringJournalSchema,
+    STEERING_LIMITS.journalBytes,
+    (row) => row.registration !== currentGeneration,
+  ).removed;
 }

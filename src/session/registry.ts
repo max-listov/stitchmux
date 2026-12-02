@@ -5,6 +5,7 @@ import type { MachineConfig, PermissionMode, Session } from '../types.ts';
 import { loadPendingRows } from './pendingStore.ts';
 import { loadRegistrySessions, recoverPromotionsUnlocked } from './promotion.ts';
 import { writeReadyRows } from './readyStore.ts';
+import { clearRemovedRegistrationState, clearStaleRegistrationState } from './registrationState.ts';
 import { withSessionRegistryLock } from './registryLock.ts';
 
 /**
@@ -30,6 +31,7 @@ export async function appendSession(m: MachineConfig, s: Session): Promise<void>
     }
     if (current.some((item) => item.uuid === s.uuid))
       throw new Error(`uuid '${s.uuid}' already managed`);
+    clearStaleRegistrationState(m, s);
     await writeSessionsUnlocked(m, [...current, s]);
   });
 }
@@ -48,10 +50,14 @@ export async function updateSessionUuid(
     if (!target) return false;
     if (current.some((item) => item.name !== name && item.uuid === uuid))
       throw new Error(`uuid '${uuid}' already managed`);
+    const updated: Session = { ...target, uuid };
+    if (target.uuid !== uuid) clearStaleRegistrationState(m, updated);
     await writeSessionsUnlocked(
       m,
-      current.map((s) => (s.name === name ? { ...s, uuid } : s)),
+      current.map((s) => (s.name === name ? updated : s)),
     );
+    if (target.uuid !== uuid) clearRemovedRegistrationState(m, target);
+    else clearStaleRegistrationState(m, updated);
     return true;
   });
 }
@@ -260,6 +266,7 @@ export async function ensureRegistrationGeneration(
     if (!target) return null;
     if (target.registrationGeneration !== undefined) return target;
     const updated: Session = { ...target, registrationGeneration: randomUUID() };
+    clearStaleRegistrationState(m, updated);
     await writeSessionsUnlocked(
       m,
       current.map((s) => (s.name === name ? updated : s)),
@@ -276,14 +283,18 @@ export async function backfillRegistrationGenerations(m: MachineConfig): Promise
   return withSessionRegistryLock(m, async () => {
     await recoverPromotionsUnlocked(m);
     const current = loadSessions(m);
-    let count = 0;
+    const backfilled: Session[] = [];
     const next = current.map((s) => {
       if (s.registrationGeneration !== undefined) return s;
-      count++;
-      return { ...s, registrationGeneration: randomUUID() };
+      const updated: Session = { ...s, registrationGeneration: randomUUID() };
+      backfilled.push(updated);
+      return updated;
     });
-    if (count > 0) await writeSessionsUnlocked(m, next);
-    return count;
+    if (backfilled.length > 0) {
+      for (const updated of backfilled) clearStaleRegistrationState(m, updated);
+      await writeSessionsUnlocked(m, next);
+    }
+    return backfilled.length;
   });
 }
 

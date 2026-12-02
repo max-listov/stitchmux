@@ -7,8 +7,8 @@ import { runDetached } from '../util/spawn.ts';
 import { clearConversationSeen } from './conversationSeen.ts';
 import { stopSessionHost } from './host.ts';
 import { clearLifecycleBlock } from './lifecycleBlocks.ts';
+import { clearRemovedRegistrationState } from './registrationState.ts';
 import { findSession, loadSessions, removeSession } from './registry.ts';
-import { clearSleepState } from './sleep/store.ts';
 
 /**
  * Stopping, restarting and removing a registered session — what the commands and the control
@@ -86,10 +86,11 @@ export async function removeRegisteredSession(
   // means a later session of the same name inherits a verdict passed on someone else — harmless
   // today only because neither its generation nor its uuid could match.
   clearLifecycleBlock(m, name);
-  // Nor does a sleep. Its record sits under the name and uuid; a later registration that comes to
-  // read that uuid again under that name (an adopt of the kept conversation) would find a sleep of
-  // another generation, unreadable for good. The conversation and its native history stay.
-  clearSleepState(m, removed);
+  // Nor do registration-scoped runtime journals (sleep, wake, selection, context, message
+  // receipts, steering, MCP overlay). They sit under the name and uuid; a later registration that
+  // adopts or re-pins that uuid under that name would otherwise inherit another generation's state
+  // and fail with IDENTITY_MISMATCH. The conversation and its native history stay.
+  clearRemovedRegistrationState(m, removed);
   clearConversationSeen(name);
   log.info({ msg: 'session removed', name });
   return { lingering };

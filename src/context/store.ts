@@ -1,9 +1,14 @@
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { refusals } from '../control/schema/refusals.ts';
 import { managedRuntimeRoot } from '../runtime/status.ts';
-import { privateRuntimeDirectory, readPrivateJson } from '../runtime/store.ts';
+import {
+  privateRuntimeDirectory,
+  readPrivateJson,
+  readPrivateJsonGeneration,
+  removePrivateJsonIf,
+} from '../runtime/store.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
 import { withLock } from '../util/lock.ts';
@@ -77,4 +82,37 @@ export function contextMutationPending(m: MachineConfig, s: Session): boolean {
   return readContextJournal(m, s).operations.some(
     (row) => !['completed', 'rejected'].includes(row.state),
   );
+}
+
+const CONTEXT_MAX_BYTES = 128 * 1024;
+
+export function hasStaleContextState(m: MachineConfig, s: Session): boolean {
+  if (s.registrationGeneration === undefined) return false;
+  const state = readPrivateJsonGeneration(
+    contextPath(m, s, 'context.json'),
+    JournalSchema,
+    CONTEXT_MAX_BYTES,
+    (row) => row.registration,
+  );
+  return (
+    state.status === 'value' &&
+    state.generation !== null &&
+    state.generation !== s.registrationGeneration
+  );
+}
+
+export function clearContextState(m: MachineConfig, s: Session): void {
+  rmSync(contextPath(m, s, 'context.json'), { force: true });
+}
+
+/** Remove `context.json` only when it parses as valid state belonging to another registration. */
+export function clearStaleContextState(m: MachineConfig, s: Session): boolean {
+  const currentGeneration = s.registrationGeneration;
+  if (currentGeneration === undefined || !hasStaleContextState(m, s)) return false;
+  return removePrivateJsonIf(
+    contextPath(m, s, 'context.json'),
+    JournalSchema,
+    CONTEXT_MAX_BYTES,
+    (row) => row.registration !== currentGeneration,
+  ).removed;
 }

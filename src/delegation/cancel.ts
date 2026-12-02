@@ -7,6 +7,7 @@ import { isDescendantProcess, processSnapshot } from '../external/processes.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
 import { readRuntimeOwnership } from '../runtime/ownership.ts';
 import { privateRuntimeDirectory, readPrivateJournal } from '../runtime/store.ts';
+import { clearStaleSleepStateIfActive } from '../session/sleep/reconcile.ts';
 import { readSleep } from '../session/sleep/store.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { applicationAuthorityEnded } from './application.ts';
@@ -89,6 +90,7 @@ export async function cancelDelegation(
     delegationRefused('Exact parent and child registrations required');
   const requestId = s.delegation.requestId;
   const held = await withNativeAdmission(m, s, async () => {
+    clearStaleSleepStateIfActive(m, s);
     const ownership = readRuntimeOwnership(m, s),
       sleep = readSleep(m, s),
       prior = readStop(m, requestId);

@@ -1,6 +1,7 @@
 import type { MachineConfig, PendingSession, Session } from '../types.ts';
 import { loadPendingRows, writePendingRows } from './pendingStore.ts';
 import { loadReadyRows, writeReadyRows } from './readyStore.ts';
+import { clearStaleRegistrationState } from './registrationState.ts';
 import { PendingSessionSchema, SessionSchema } from './schema.ts';
 
 function promotedSession(pending: PendingSession): Session | null {
@@ -66,6 +67,7 @@ export async function recoverPromotionsUnlocked(m: MachineConfig): Promise<void>
     changed = true;
   }
   if (changed) await writeReadyRows(m, ready);
+  for (const session of promoted) clearStaleRegistrationState(m, session);
   await writePendingRows(
     m,
     pending.filter((item) => item.status !== 'promoted'),

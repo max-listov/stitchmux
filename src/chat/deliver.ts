@@ -193,6 +193,7 @@ export async function deliverPending(m: MachineConfig, signal?: AbortSignal): Pr
     const recipient = managedPeer(m.rcPrefix, s);
     const recipientKey = managedPeerKey(recipient);
     if (!running.has(s.name)) {
+      if (s.archived) continue;
       const sleep = readSleepSafe(m, s);
       // Pure peek (never mutates cursors.delivered) so future `notBefore` or acked mail never wakes.
       const due = pickPendingDelivery(

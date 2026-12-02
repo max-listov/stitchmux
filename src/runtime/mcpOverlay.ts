@@ -17,7 +17,13 @@ import {
   SessionMcpServersSchema,
 } from './mcpOverlaySchema.ts';
 import { managedRuntimeRoot } from './status.ts';
-import { privateRuntimeDirectory, readPrivateJournal, readPrivateJson } from './store.ts';
+import {
+  privateRuntimeDirectory,
+  readPrivateJournal,
+  readPrivateJson,
+  readPrivateJsonGeneration,
+  removePrivateJsonIf,
+} from './store.ts';
 
 /**
  * Private per-session MCP overlay store (`<managedRuntimeRoot>/mcp-overlay.json`, mode `0o600`).
@@ -128,6 +134,40 @@ export function removeMcpOverlay(
   session: Pick<Session, 'name' | 'uuid'>,
 ): void {
   rmSync(mcpOverlayPath(m, session), { force: true });
+}
+
+export function hasStaleMcpOverlay(
+  m: Pick<MachineConfig, 'stateDir'>,
+  session: McpOverlayTarget,
+): boolean {
+  if (session.registrationGeneration === undefined) return false;
+  const state = readPrivateJsonGeneration(
+    mcpOverlayPath(m, session),
+    McpOverlayFileSchema,
+    MCP_OVERLAY_MAX_BYTES,
+    (row) => row.registrationGeneration,
+  );
+  return (
+    state.status === 'value' &&
+    state.generation !== null &&
+    state.generation !== session.registrationGeneration
+  );
+}
+
+/** Remove `mcp-overlay.json` only when it parses as valid state belonging to another registration. */
+export function clearStaleMcpOverlay(
+  m: Pick<MachineConfig, 'stateDir'>,
+  session: McpOverlayTarget,
+): boolean {
+  const currentGeneration = session.registrationGeneration;
+  if (currentGeneration === undefined || !hasStaleMcpOverlay(m, session)) return false;
+  return removePrivateJsonIf(
+    mcpOverlayPath(m, session),
+    McpOverlayFileSchema,
+    MCP_OVERLAY_MAX_BYTES,
+    (row) =>
+      row.registrationGeneration !== undefined && row.registrationGeneration !== currentGeneration,
+  ).removed;
 }
 
 /**

@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { commitCursors } from '../chat/cursors.ts';
 import { managedPeer, managedPeerKey } from '../chat/identity.ts';
 import { SESSION_NAME_RE } from '../chat/identitySchema.ts';
@@ -91,12 +91,49 @@ async function migrateChatCursors(
   }
 }
 
+/**
+ * Remove leftover non-lock state files sitting under `newRoot` from a previously removed
+ * registration. Caller holds `registry.lock` and has verified `newName` exists in neither ready
+ * sessions nor pending creates, so nothing under `newRoot` belongs to a live session.
+ */
+function clearDeadTargetRuntimeDir(m: MachineConfig, previous: Session, renamed: Session): void {
+  const oldRoot = managedRuntimeRoot(m, previous);
+  const newRoot = managedRuntimeRoot(m, renamed);
+  if (oldRoot === newRoot || !existsSync(newRoot)) return;
+  for (const entry of readdirSync(newRoot)) {
+    if (entry.endsWith('.lock')) continue;
+    rmSync(join(newRoot, entry), { recursive: true, force: true });
+  }
+}
+
 function migrateManagedRuntimeDir(m: MachineConfig, previous: Session, renamed: Session): void {
   const oldRoot = managedRuntimeRoot(m, previous);
   const newRoot = managedRuntimeRoot(m, renamed);
-  if (oldRoot === newRoot || !existsSync(oldRoot) || existsSync(newRoot)) return;
-  mkdirSync(dirname(newRoot), { recursive: true });
-  renameSync(oldRoot, newRoot);
+  if (oldRoot === newRoot) return;
+  clearDeadTargetRuntimeDir(m, previous, renamed);
+  if (!existsSync(oldRoot)) {
+    if (existsSync(newRoot) && readdirSync(newRoot).length === 0) rmdirSync(newRoot);
+    return;
+  }
+  if (!existsSync(newRoot)) {
+    mkdirSync(dirname(newRoot), { recursive: true });
+    renameSync(oldRoot, newRoot);
+    return;
+  }
+  if (readdirSync(newRoot).length === 0) {
+    rmdirSync(newRoot);
+    renameSync(oldRoot, newRoot);
+    return;
+  }
+  // Only leftover lock file(s) remain under `newRoot`: move every state entry from `oldRoot` into
+  // `newRoot` so the renamed session's own files always win and nothing stays orphaned in `oldRoot`.
+  for (const entry of readdirSync(oldRoot)) {
+    if (entry.endsWith('.lock')) continue;
+    const targetPath = join(newRoot, entry);
+    rmSync(targetPath, { recursive: true, force: true });
+    renameSync(join(oldRoot, entry), targetPath);
+  }
+  if (readdirSync(oldRoot).length === 0) rmdirSync(oldRoot);
 }
 
 function cleanupOldNameState(m: MachineConfig, oldName: string): void {
@@ -167,6 +204,7 @@ export async function renameRegisteredSession(
       }
 
       const renamed: Session = { ...existing, name: newName };
+      clearDeadTargetRuntimeDir(m, existing, renamed);
       await writeSessionsUnlocked(
         m,
         current.map((row) => (row.name === oldName ? renamed : row)),

@@ -6,10 +6,10 @@ import type { MonitoringSnapshot } from '../monitoring/schema.ts';
 import { sessionApplicationPolicy } from '../policy/projection.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
 import { hasNativeRuntime, runtimeModes } from '../runtime/modes.ts';
-import { readSelection } from '../runtime/selection.ts';
+import { readSelectionSafe } from '../runtime/selection.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { loadSessions } from '../session/registry.ts';
-import { readSleepSafe, showsAsSleeping } from '../session/sleep/store.ts';
+import { readSleepSafe, showsAsSleepingForRecord } from '../session/sleep/store.ts';
 import type { MachineConfig } from '../types.ts';
 import { SnapshotPublisher } from '../util/snapshotPublisher.ts';
 import { VERSION } from '../util/version.ts';
@@ -41,11 +41,11 @@ function projectControlRow(
   preReadNative?: ReturnType<typeof readManagedRuntimeStatus> | null,
 ): ControlRow {
   const owned = hasNativeRuntime(session);
-  const sleep = readSleepSafe(m, session);
+  const sleep = session.archived ? null : readSleepSafe(m, session);
   const stopped = delegationStopped(m, session);
   // Archived always takes precedence over any historical sleep receipt; while the process is
   // still tearing down (`item.running`), keep reporting live state rather than premature stopped.
-  const sleeping = showsAsSleeping(m, session, item.running);
+  const sleeping = showsAsSleepingForRecord(session, item.running, sleep);
   const native =
     preReadNative !== undefined
       ? preReadNative
@@ -90,7 +90,7 @@ function projectControlRow(
       ? {}
       : { nativeSession: native?.snapshot?.nativeSession ?? session.nativeSession }),
     ...(session.launchRecipe === undefined ? {} : { launchRecipe: session.launchRecipe }),
-    selection: owned ? readSelection(m, session) : null,
+    selection: owned && !session.archived ? readSelectionSafe(m, session) : null,
     nativeSelection: native?.snapshot?.nativeSelection ?? null,
     ...(native?.snapshot?.nativeProfile === undefined
       ? {}

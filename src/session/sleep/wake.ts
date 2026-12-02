@@ -16,10 +16,10 @@ import { readLifecycleBlockForSession } from '../lifecycleBlocks.ts';
 import { ensureRegistrationGeneration } from '../registry.ts';
 import { startSession } from '../start.ts';
 import { listSessionPanes } from './proof.ts';
-import { reconcileSleepRecord } from './reconcile.ts';
+import { clearStaleSleepStateIfActive, reconcileSleepRecord } from './reconcile.ts';
 import { awaitRelease, sessionHasFreshLiveProcess, tmuxSessionAlive } from './release.ts';
 import { SleepReceiptSchema, type SleepRecord, type WakeRequestSchema } from './schema.ts';
-import { readSleep, sleepUnsettled, writeSleep } from './store.ts';
+import { inspectSleepRecord, readSleep, sleepUnsettled, writeSleep } from './store.ts';
 import {
   WAKE_COMMAND_TIMEOUT_MS,
   WAKE_READY_BUDGET_MS,
@@ -268,6 +268,7 @@ async function wakeSessionWithinBudget(
     m,
     s,
     async () => {
+      clearStaleSleepStateIfActive(m, s);
       const row = readSleep(m, s);
       if (row === null) refuse('NOT_SLEEPING', 'Session has no sleep receipt');
       const journal = readWakeOperations(m, s);
@@ -393,10 +394,11 @@ export async function wakeSessionByName(
   if (registrationGeneration === undefined) {
     refuse('REGISTRATION_UNAVAILABLE', `Session '${name}' has no registrationGeneration`);
   }
-  // Strict read first: a corrupt sleep.json on a mutation path fails fast instead of claiming awake.
-  const before = readSleep(m, session);
-  if (before === null || before.phase === 'awake') {
-    return { woke: false, session };
+  // Strict fail-fast on a corrupt sleep.json before any reconcile; a valid record from a prior
+  // registration is cleared once by reconcileSleepRecord so the live session reports awake.
+  const initialSleep = inspectSleepRecord(m, session);
+  if (initialSleep.kind === 'corrupt') {
+    throw initialSleep.error;
   }
   await reconcileSleepRecord(m, session, { signal });
   const current = readSleep(m, session);

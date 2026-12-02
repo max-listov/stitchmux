@@ -1,10 +1,15 @@
 import { createHash } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { lstatExists, readPrivate, writePrivateJson } from '../attachments/files.ts';
 import { nativeId } from '../context/store.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import { managedRuntimeRoot } from '../runtime/status.ts';
-import { privateRuntimeDirectory } from '../runtime/store.ts';
+import {
+  privateRuntimeDirectory,
+  readPrivateJsonGeneration,
+  removePrivateJsonIf,
+} from '../runtime/store.ts';
 import type { ChatPrincipal, MachineConfig, Session } from '../types.ts';
 import { chatPrincipalKey } from './identity.ts';
 import {
@@ -36,6 +41,38 @@ export function readMessageJournal(m: MachineConfig, s: Session): MessageOperati
   )
     return messageOperationFailure();
   return journal;
+}
+
+export function hasStaleMessageJournalState(m: MachineConfig, s: Session): boolean {
+  if (s.registrationGeneration === undefined) return false;
+  const path = join(managedRuntimeRoot(m, s), 'message-receipts.json');
+  const state = readPrivateJsonGeneration(
+    path,
+    MessageOperationJournalSchema,
+    MESSAGE_OPERATION_LIMITS.bytes,
+    (row) => row.registrationGeneration,
+  );
+  return (
+    state.status === 'value' &&
+    state.generation !== null &&
+    state.generation !== s.registrationGeneration
+  );
+}
+
+export function clearMessageJournalState(m: MachineConfig, s: Session): void {
+  rmSync(join(managedRuntimeRoot(m, s), 'message-receipts.json'), { force: true });
+}
+
+/** Remove `message-receipts.json` only when it parses as valid state of another registration. */
+export function clearStaleMessageJournalState(m: MachineConfig, s: Session): boolean {
+  const currentGeneration = s.registrationGeneration;
+  if (currentGeneration === undefined || !hasStaleMessageJournalState(m, s)) return false;
+  return removePrivateJsonIf(
+    join(managedRuntimeRoot(m, s), 'message-receipts.json'),
+    MessageOperationJournalSchema,
+    MESSAGE_OPERATION_LIMITS.bytes,
+    (row) => row.registrationGeneration !== currentGeneration,
+  ).removed;
 }
 function write(m: MachineConfig, s: Session, journal: MessageOperationJournal): void {
   const value = MessageOperationJournalSchema.parse(journal);
