@@ -6,6 +6,10 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.101.2] — 2026-12-02
+
+Clear stale sleep and native journals on reregistration, fix rename leftovers, and cache generation checks
+
 - A session removed and recreated, adopted, renamed, or re-pinned to an earlier conversation no longer logs `ignoring unreadable sleep record` every 2 s or fails automatic idle sleep with `IDENTITY_MISMATCH`: stale sleep and wake records from a prior registration are cleared on registration changes and once during daemon reconciliation or wake.
 - Removing or re-registering a native session under a previously used name and conversation clears stale runtime journals (selection, context, message receipts, steering, and MCP overlay) from the prior registration instead of failing later turns with `IDENTITY_MISMATCH`, and one session's unreadable selection store no longer aborts control snapshot publication for sibling sessions; renaming a session over a previously removed name replaces leftover runtime files from the removed registration.
 
