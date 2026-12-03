@@ -7,10 +7,11 @@ import { type TurnWhy, WHY_TEXT } from '../chat/turnState.ts';
 import { forwardIfRemote } from '../fleet/forward.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
+import { isSessionHostRunning } from '../session/host.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import { readSleepSafe } from '../session/sleep/store.ts';
 import { clearWaiting, writeWaiting } from '../session/status.ts';
-import { capturePaneStyled, hasSession } from '../tmux/tmux.ts';
+import { capturePaneStyled } from '../tmux/tmux.ts';
 import { parseFlags } from './flags.ts';
 
 /**
@@ -140,7 +141,7 @@ async function runWait(name: string, opts: WaitOpts & { flagArgs: string[] }): P
   let waitingOnWake = false;
   if (
     !(hasNativeRuntime(s) && readManagedRuntimeStatus(m, s).status === 'live') &&
-    !(await hasSession(m, name))
+    !(await isSessionHostRunning(m, name))
   ) {
     const sleep = s.archived ? null : readSleepSafe(m, s);
     const awaitingWake =
@@ -168,7 +169,7 @@ async function runWait(name: string, opts: WaitOpts & { flagArgs: string[] }): P
     // session that was not running at all.
     if (
       (hasNativeRuntime(s) && readManagedRuntimeStatus(m, s).status === 'live') ||
-      (await hasSession(m, name))
+      (await isSessionHostRunning(m, name))
     ) {
       missingSince = null;
     } else {

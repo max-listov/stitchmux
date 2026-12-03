@@ -7,6 +7,7 @@ import { chatPrincipalKey } from '../chat/identity.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
+import { usesDirectSessionHost } from '../session/hostKind.ts';
 import { withSessionRegistryLock } from '../session/registryLock.ts';
 import { capturePaneStyled, clientTypingRecently, setPaneInputEnabled } from '../tmux/tmux.ts';
 import type { ChatPrincipal, MachineConfig, Session } from '../types.ts';
@@ -102,7 +103,9 @@ export async function steerNativeTurn(
           return steeringFailure('JOURNAL_CAPACITY');
         requireSteeringTurn(m, session, input, deps.readStatus);
         await deps.images(m, session, input, signal);
-        if (await deps.typing(m, session.name, 3)) return steeringFailure('NOT_IDLE');
+        const hasTerminal = !usesDirectSessionHost(m, session);
+        if (hasTerminal && (await deps.typing(m, session.name, 3)))
+          return steeringFailure('NOT_IDLE');
         return submit(m, session, principal, input, signal, deps, journal, fingerprint);
       }),
     ),
@@ -120,14 +123,17 @@ async function submit(
   fingerprint: string,
 ) {
   let gated = false;
+  const hasTerminal = !usesDirectSessionHost(m, session);
   const controls = await deps.connect(m, session, { signal });
   try {
-    gated = await deps.gate(m, session.name, false);
-    if (
-      !gated ||
-      inspectNativeCodexInput(await deps.capture(m, session.name, 40)).state !== 'deliverable'
-    )
-      return steeringFailure('NOT_IDLE');
+    if (hasTerminal) {
+      gated = await deps.gate(m, session.name, false);
+      if (
+        !gated ||
+        inspectNativeCodexInput(await deps.capture(m, session.name, 40)).state !== 'deliverable'
+      )
+        return steeringFailure('NOT_IDLE');
+    }
     await requireNativeSteeringTurn(controls, input);
     await withPinnedAttachments(
       m,

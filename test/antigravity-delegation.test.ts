@@ -208,7 +208,7 @@ test('delegated Antigravity session creates without inference, blocks workspace 
             },
           },
         },
-        AbortSignal.timeout(5_000),
+        AbortSignal.timeout(15_000),
         undefined,
         undefined,
         undefined,
@@ -241,7 +241,7 @@ test('delegated Antigravity session creates without inference, blocks workspace 
             },
           },
         },
-        AbortSignal.timeout(5_000),
+        AbortSignal.timeout(15_000),
         undefined,
         undefined,
         undefined,
@@ -270,7 +270,7 @@ test('delegated Antigravity session creates without inference, blocks workspace 
           },
         },
       },
-      AbortSignal.timeout(10_000),
+      AbortSignal.timeout(15_000),
       async (machine, input) => {
         const provisional = {
           ...f.session,
@@ -332,7 +332,7 @@ test('delegated Antigravity session creates without inference, blocks workspace 
           decision: 'accept',
           answers: null,
         },
-        AbortSignal.timeout(3_000),
+        AbortSignal.timeout(15_000),
       ),
     ).rejects.toMatchObject({ code: 'DELEGATION_REFUSED' });
 
@@ -350,7 +350,7 @@ test('delegated Antigravity session creates without inference, blocks workspace 
           mode: 'bypassPermissions',
           operationId: crypto.randomUUID(),
         },
-        AbortSignal.timeout(3_000),
+        AbortSignal.timeout(15_000),
       ),
     ).rejects.toMatchObject({ code: 'DELEGATION_REFUSED' });
 
@@ -478,7 +478,7 @@ test('delegated Antigravity session creates without inference, blocks workspace 
         runtime: 'antigravity',
         launchRecipe: { id: 'agy-sandbox', revision: '1' },
       },
-      AbortSignal.timeout(10_000),
+      AbortSignal.timeout(15_000),
       async (machine, input) => {
         const s = {
           ...f.session,

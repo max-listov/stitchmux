@@ -1,5 +1,5 @@
-import { hasTmuxHost } from '../../session/hostKind.ts';
-import type { AgentKind, MachineConfig } from '../../types.ts';
+import { hasTmuxHost, usesDirectSessionHost } from '../../session/hostKind.ts';
+import type { AgentKind, MachineConfig, Session } from '../../types.ts';
 import { PLATFORM } from '../../util/home.ts';
 import { resolvePromptModules } from './promptModules.ts';
 
@@ -16,9 +16,10 @@ import { resolvePromptModules } from './promptModules.ts';
 export interface BuildPromptOptions {
   readonly platform?: NodeJS.Platform | undefined;
   /** The host the session runs on. The macOS protected-folder hint names the managed tmux
-   * launcher, so it is given only when this host runs sessions under tmux (`hasTmuxHost`); a
-   * prompt built without a host never carries it. */
+   * launcher, so it is given only when this session runs under tmux (`hasTmuxHost` /
+   * `!usesDirectSessionHost`); a prompt built without a host never carries it. */
   readonly host?: Pick<MachineConfig, 'pluginMode' | 'tmuxBin'> | undefined;
+  readonly session?: Pick<Session, 'agent' | 'runtime' | 'delegation'> | undefined;
 }
 
 export function buildPrompt(
@@ -33,8 +34,13 @@ export function buildPrompt(
   options: BuildPromptOptions = {},
 ): string {
   const platform = options.platform ?? PLATFORM;
+  const runsInTmux =
+    options.host !== undefined &&
+    (options.session !== undefined
+      ? !usesDirectSessionHost(options.host, options.session)
+      : hasTmuxHost(options.host));
   const macosTmuxHint =
-    platform === 'darwin' && options.host !== undefined && hasTmuxHost(options.host)
+    platform === 'darwin' && runsInTmux
       ? `\n- On macOS, if a protected folder (Downloads, Desktop, Documents, Mail, etc.) refuses access (Operation not permitted / EPERM), run \`${cli} doctor\` first to check whether the tmux launcher still runs a replaced stitchmux.app build (\`${cli} install --restart-tmux\`) instead of advising Full Disk Access.`
       : '';
   const address = machine !== undefined ? `${machine}:${name}` : name;

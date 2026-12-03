@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { DiagnosticJournalStatusSchema } from 'stitchkit/application';
 import { escalationRefusal } from '../agent/claude/launch.ts';
 import { UNKNOWN_CODEX_PANE } from '../agent/codex/pane.ts';
-import { providerFor } from '../agent/index.ts';
+import { supportsManagedInput } from '../agent/index.ts';
 import { envFilePath, envInput, inheritedEnvInput } from '../agent/launch/launchInputs.ts';
 import { launchInputsFor } from '../agent/launch/launchStamp.ts';
 import { inheritsUndeclaredEnv } from '../agent/launch/sessionEnv.ts';
@@ -224,7 +224,7 @@ export function stalledMail(m: MachineConfig): { session: string; reason: string
           chatEnabled: chatEnabledFor(s, m),
           running: true,
           nowMs: Date.now(),
-          chatDeliverable: providerFor(s).inspectChatPane !== undefined,
+          chatDeliverable: supportsManagedInput(s),
           daemonHold: hold,
         }).text
       }${shape}`,

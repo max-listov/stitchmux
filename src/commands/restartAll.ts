@@ -1,16 +1,16 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { forkedUuid, providerFor } from '../agent/index.ts';
+import { forkedUuid, supportsManagedInput } from '../agent/index.ts';
 import { buildEnvelope } from '../chat/compose.ts';
 import { cliPrincipal, managedPeer, ownerTarget, targetLabel } from '../chat/identity.ts';
 import { appendMessage } from '../chat/ledger.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { STATE_DIR } from '../config/paths.ts';
+import { sessionHostRunningNames, stopSessionHost } from '../session/host.ts';
 import { clearLifecycleBlock } from '../session/lifecycleBlocks.ts';
 import { findSession, loadSessions, updateSessionUuid } from '../session/registry.ts';
 import { sleepBlocksStart } from '../session/sleep/store.ts';
 import { startSession } from '../session/start.ts';
-import { killSession, listSessionNames } from '../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
 import { SELF_ARGV } from '../util/env.ts';
@@ -155,7 +155,7 @@ export async function reportSweep(
   failure: string | null,
 ): Promise<void> {
   const session = self === undefined ? undefined : findSession(loadSessions(m), self);
-  const running = await listSessionNames(m);
+  const running = await sessionHostRunningNames(m);
   const caller =
     self === undefined
       ? null
@@ -163,9 +163,7 @@ export async function reportSweep(
           known: session !== undefined,
           running: session !== undefined && running.has(session.name),
           canChat:
-            session !== undefined &&
-            chatEnabledFor(session, m) &&
-            providerFor(session).inspectChatPane !== undefined,
+            session !== undefined && chatEnabledFor(session, m) && supportsManagedInput(session),
         };
   const report = sweepReport(m.rcPrefix, self, done, failure, caller);
   const to =
@@ -237,7 +235,7 @@ export async function cmdRestartAllWorker(): Promise<number> {
         return { ...s, uuid: next };
       },
       kill: async (name) => {
-        await killSession(m, name);
+        await stopSessionHost(m, name);
       },
       // killSession already waits for the managed pane process group. External writer ownership is
       // intentionally outside this managed lifecycle task.

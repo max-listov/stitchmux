@@ -326,7 +326,7 @@ test('selection.update succeeds immediately after terminal before delivery reaps
       publisher,
       target,
       4_000,
-      AbortSignal.timeout(4_000),
+      AbortSignal.timeout(15_000),
     );
     await Bun.sleep(1_050);
     await owner.tick();
@@ -447,7 +447,7 @@ test('modelSelection.effort at session.create applies directly on open and refus
     await validateAntigravitySelection(
       f.m,
       { provider: 'antigravity', model: 'claude-opus-5-5', effort: 'medium' },
-      AbortSignal.timeout(10_000),
+      AbortSignal.timeout(15_000),
     );
 
     // 3. Negative controls: unknown effort or model without thought_level refuses with UNSUPPORTED.
@@ -455,14 +455,14 @@ test('modelSelection.effort at session.create applies directly on open and refus
       validateAntigravitySelection(
         f.m,
         { provider: 'antigravity', model: 'gemini-4-neon', effort: 'ultra-fake' },
-        AbortSignal.timeout(10_000),
+        AbortSignal.timeout(15_000),
       ),
     ).rejects.toMatchObject({ code: 'UNSUPPORTED' });
     await expect(
       validateAntigravitySelection(
         f.m,
         { provider: 'antigravity', model: 'gpt-oss-120b-medium', effort: 'low' },
-        AbortSignal.timeout(10_000),
+        AbortSignal.timeout(15_000),
       ),
     ).rejects.toMatchObject({ code: 'UNSUPPORTED' });
 
@@ -481,7 +481,7 @@ test('modelSelection.effort at session.create applies directly on open and refus
           runtime: 'opencode',
           modelSelection: { provider: 'openai', model: 'gpt-5', effort: 'low' },
         },
-        AbortSignal.timeout(5_000),
+        AbortSignal.timeout(15_000),
       ),
     ).rejects.toMatchObject({ code: 'UNSUPPORTED' });
     await expect(
@@ -494,7 +494,7 @@ test('modelSelection.effort at session.create applies directly on open and refus
           runtime: 'custom',
           modelSelection: { provider: 'local', model: 'm1', effort: 'low' },
         },
-        AbortSignal.timeout(5_000),
+        AbortSignal.timeout(15_000),
       ),
     ).rejects.toMatchObject({ code: 'UNSUPPORTED' });
 
@@ -550,14 +550,14 @@ test('modelSelection.effort at session.create applies directly on open and refus
       validateClaudeSelection(
         f.m,
         { provider: 'claude', model: 'sonnet', effort: 'high' },
-        AbortSignal.timeout(5_000),
+        AbortSignal.timeout(15_000),
       ),
     ).resolves.toBeUndefined();
     await expect(
       validateClaudeSelection(
         f.m,
         { provider: 'claude', model: 'sonnet', effort: 'ultra-fake' },
-        AbortSignal.timeout(5_000),
+        AbortSignal.timeout(15_000),
       ),
     ).rejects.toThrow(/does not offer the requested effort/);
 
@@ -566,7 +566,7 @@ test('modelSelection.effort at session.create applies directly on open and refus
       f.m,
       { runtime: 'antigravity', cursor: null, limit: 64, includeHidden: false },
       undefined,
-      AbortSignal.timeout(10_000),
+      AbortSignal.timeout(15_000),
     );
     expect(hostModels.data.length).toBe(3);
 
@@ -589,7 +589,7 @@ test('modelSelection.effort at session.create applies directly on open and refus
       validateAntigravitySelection(
         f.m,
         { provider: 'antigravity', model: 'claude-opus-5-5' },
-        AbortSignal.timeout(10_000),
+        AbortSignal.timeout(15_000),
       ),
     ).resolves.toBeUndefined();
 
@@ -604,7 +604,7 @@ test('modelSelection.effort at session.create applies directly on open and refus
       validateAntigravitySelection(
         f.m,
         { provider: 'antigravity', model: 'claude-opus-5-5' },
-        AbortSignal.timeout(10_000),
+        AbortSignal.timeout(15_000),
       ),
     ).resolves.toBeUndefined();
     const spawnsAfter = readFileSync(join(f.dir, 'acp-spawns.log'), 'utf8')

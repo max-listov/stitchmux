@@ -1,8 +1,8 @@
 import { cursorNumber } from '../agent/claude/menuStep.ts';
 import { detectPrompt } from '../agent/claude/prompts.ts';
-import { hasNoComposer } from '../runtime/modes.ts';
 import { capturePaneScreen, sendKeysLiteral, sendKeysNamed } from '../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../types.ts';
+import { usesDirectSessionHost } from './hostKind.ts';
 import { recordSentKeys } from './sentKeys.ts';
 
 /**
@@ -41,7 +41,8 @@ export async function typeKeys(
   by: string,
 ): Promise<KeysRefusal | null> {
   const { name } = target;
-  if (hasNoComposer(target))
+  // Covers `hasNoComposer(target)`, delegated native sessions, and tmux-less hosts.
+  if (usesDirectSessionHost(m, target))
     return {
       reason: 'no-composer',
       message:

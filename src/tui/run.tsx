@@ -1,5 +1,7 @@
 import { render } from 'ink';
 import { loadMachineConfig } from '../config/machine.ts';
+import { tmuxAttachRefusal } from '../session/host.ts';
+import { usesDirectSessionHost } from '../session/hostKind.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import { wakeBeforeAttach } from '../session/sleep/operations.ts';
 import { attachTmux, cleanTerminalForAttach, insideTmux } from '../tmux/attach.ts';
@@ -95,11 +97,22 @@ export async function runTui(fullscreen: boolean): Promise<number> {
         log.info({ msg: 'created', name: created.name, dir: created.dir, uuid: created.uuid });
       cleanTerminalForAttach();
       if (created) {
+        if (usesDirectSessionHost(m, created)) {
+          log.info({ msg: 'direct session created without tmux attach', name: created.name });
+          continue;
+        }
         const t0 = Date.now();
         await waitReady(m, created); // attach to a drawn agent, not a half-booted blank pane
         log.info({ msg: 'waitReady done', name: created.name, ms: Date.now() - t0 });
       } else if (intent.type === 'attach') {
         const existing = findSession(loadSessions(m), intent.name);
+        if (existing !== undefined) {
+          const refusal = await tmuxAttachRefusal(m, existing);
+          if (refusal !== null) {
+            log.info({ msg: 'attach refused for direct session', name: existing.name, refusal });
+            continue;
+          }
+        }
         const t0 = Date.now();
         if (
           existing !== undefined &&

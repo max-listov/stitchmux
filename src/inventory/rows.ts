@@ -26,6 +26,8 @@ import { hasNativeRuntime } from '../runtime/modes.ts';
 import type { PlanLimits } from '../runtime/planLimitsSchema.ts';
 import type { NativeAccount } from '../runtime/projectionSchema.ts';
 import { latestActivityMs, managedRuntimeView } from '../runtime/view.ts';
+import { listDirectSupervisors } from '../session/host.ts';
+import { hasTmuxHost, usesDirectSessionHost } from '../session/hostKind.ts';
 import { readLifecycleBlockForSession } from '../session/lifecycleBlocks.ts';
 import { loadSessions } from '../session/registry.ts';
 import { showsAsSleeping } from '../session/sleep/store.ts';
@@ -111,6 +113,7 @@ async function buildRow(
   shouldCapture: boolean,
   letters: ReadonlyMap<string, SessionLetters>,
   agentPane: string | null,
+  hasTmux: boolean,
   profile: ProfileView | undefined,
   observation?: { pane: string | null },
 ): Promise<ListRow> {
@@ -179,7 +182,11 @@ async function buildRow(
     scan = native.scan;
   } else if (observation !== undefined || shouldCapture || !cached) {
     scan = provider.scanPane(
-      observation === undefined ? await capturePane(m, s.name, 30) : (observation.pane ?? ''),
+      observation === undefined
+        ? hasTmux
+          ? await capturePane(m, s.name, 30)
+          : ''
+        : (observation.pane ?? ''),
     );
     scanCache.set(s.name, scan);
   } else {
@@ -280,9 +287,8 @@ async function buildRow(
     turnStartedAt: native === null ? turnStartedAt(state, lifecycle) : native.turnStartedAt,
     uptimeSeconds,
     createdAt: startedAt === undefined ? null : new Date(startedAt * 1000).toISOString(),
-    // A native runtime with no tmux session has no tmux target to declare.
-    tmux:
-      startedAt === undefined ? null : { socket: m.tmuxSocket ?? null, session: s.name, agentPane },
+    // A session running without tmux (e.g., DirectSessionHost) has no tmux target to declare.
+    tmux: hasTmux ? { socket: m.tmuxSocket ?? null, session: s.name, agentPane } : null,
     lastMessage,
     letters: letters.get(s.name) ?? NO_LETTERS,
     lastActivityMs: activity,
@@ -406,13 +412,37 @@ export async function collectRows(
     observation?: {
       created: ReadonlyMap<string, number>;
       agentPanes: ReadonlyMap<string, string>;
+      tmuxSessions?: ReadonlySet<string>;
       panes: ReadonlyMap<string, string | null>;
     };
   },
 ): Promise<ListRow[]> {
-  const [created, { agentPanes }] = opts?.observation
-    ? [opts.observation.created, { agentPanes: opts.observation.agentPanes }]
-    : await Promise.all([listSessionsCreated(m), listAgentLiveness(m)]);
+  let created: ReadonlyMap<string, number>;
+  let agentPanes: ReadonlyMap<string, string>;
+  let tmuxSessions: ReadonlySet<string> | undefined;
+  if (opts?.observation) {
+    created = opts.observation.created;
+    agentPanes = opts.observation.agentPanes;
+    tmuxSessions = opts.observation.tmuxSessions;
+  } else {
+    const [direct, tmux] = await Promise.all([
+      listDirectSupervisors(m),
+      hasTmuxHost(m)
+        ? Promise.all([listSessionsCreated(m), listAgentLiveness(m)])
+        : Promise.resolve([
+            new Map<string, number>(),
+            { agentPanes: new Map<string, string>() },
+          ] as const),
+    ]);
+    const [tmuxCreated, { agentPanes: tmuxAgentPanes }] = tmux;
+    const merged = new Map<string, number>(tmuxCreated);
+    for (const [name, at] of direct.startedAt) {
+      if (!merged.has(name)) merged.set(name, at);
+    }
+    created = merged;
+    agentPanes = tmuxAgentPanes;
+    tmuxSessions = new Set(tmuxCreated.keys());
+  }
   const nowSec = Date.now() / 1000;
   // One session's row is built by the same code as the whole list: a second way to decide a
   // session's state would disagree with the first the day either changed.
@@ -429,20 +459,27 @@ export async function collectRows(
     m.rcPrefix,
   );
   return Promise.all(
-    sessions.map((s) =>
-      buildRow(
+    sessions.map((s) => {
+      const startedAt = created.get(s.name);
+      const agentPane = agentPanes.get(s.name) ?? null;
+      const hasTmux =
+        tmuxSessions !== undefined
+          ? tmuxSessions.has(s.name)
+          : startedAt !== undefined && (agentPane !== null || !usesDirectSessionHost(m, s));
+      return buildRow(
         m,
         s,
-        created.get(s.name),
+        startedAt,
         nowSec,
         liveNames === undefined || liveNames.has(s.name),
         letters,
-        agentPanes.get(s.name) ?? null,
+        agentPane,
+        hasTmux,
         profiles.get(s.name),
         opts?.observation === undefined
           ? undefined
           : { pane: opts.observation.panes.get(s.name) ?? null },
-      ),
-    ),
+      );
+    }),
   );
 }

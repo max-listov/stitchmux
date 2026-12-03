@@ -82,7 +82,7 @@ export async function createControlSession(
   // The execution mode this create will actually use, resolved once so the capability checks below
   // ask about the session that will exist rather than about the agent family in general.
   const mode = resolveRuntimeMode(runtime, input.mode);
-  await preflightCreateInference({
+  const preflightedSandbox = await preflightCreateInference({
     m,
     agent: runtime,
     mode,
@@ -120,6 +120,7 @@ export async function createControlSession(
     grantLimits: grantPolicy.resourceLimits,
     parentSandbox: managedParent?.sandbox,
     parentLimits: managedParent?.resourceLimits,
+    preflightedSandbox,
     signal,
   });
   if (
@@ -367,33 +368,46 @@ export async function createControlSession(
             signal.addEventListener('abort', abortDelegatedCreate, { once: true });
             try {
               if (signal.aborted) abortDelegatedCreate();
-              session = await create(m, {
-                name: row.name,
-                dir: row.workspace,
-                agent,
-                flags: row.flags,
-                ...(row.delegation === undefined ? {} : { delegation: row.delegation }),
-                router: false,
-                ...(row.initialization === undefined ? {} : { initialization: row.initialization }),
-                // Claude is the only agent with a choice here; everything else has one mode, and an
-                // omitted request keeps the mode each agent has always been created with.
-                runtime: resolveRuntimeMode(agent, row.mode),
-                registrationGeneration: row.generation,
-                chatEnabled: true,
-                ...(row.envFile === undefined ? {} : { envFile: row.envFile }),
-                ...(row.profile === undefined ? {} : { profile: row.profile }),
-                ...(row.launchRecipe === undefined ? {} : { launchRecipe: row.launchRecipe }),
-                ...(row.modelSelection === undefined ? {} : { modelSelection: row.modelSelection }),
-                ...(row.appNamespace === undefined ? {} : { appNamespace: row.appNamespace }),
-                ...(row.sandbox === undefined ? {} : { sandbox: row.sandbox }),
-                ...(row.sandboxUnixSockets === undefined
-                  ? {}
-                  : { sandboxUnixSockets: row.sandboxUnixSockets }),
-                ...(row.resourceLimits === undefined ? {} : { resourceLimits: row.resourceLimits }),
-                ...(row.applicationPolicy === undefined
-                  ? {}
-                  : { applicationPolicy: row.applicationPolicy }),
-              });
+              const preflightedCreateSandbox = execPolicy.sandboxVerdict ?? preflightedSandbox;
+              session = await create(
+                m,
+                {
+                  name: row.name,
+                  dir: row.workspace,
+                  agent,
+                  flags: row.flags,
+                  ...(row.delegation === undefined ? {} : { delegation: row.delegation }),
+                  router: false,
+                  ...(row.initialization === undefined
+                    ? {}
+                    : { initialization: row.initialization }),
+                  // Claude is the only agent with a choice here; everything else has one mode, and an
+                  // omitted request keeps the mode each agent has always been created with.
+                  runtime: resolveRuntimeMode(agent, row.mode),
+                  registrationGeneration: row.generation,
+                  chatEnabled: true,
+                  ...(row.envFile === undefined ? {} : { envFile: row.envFile }),
+                  ...(row.profile === undefined ? {} : { profile: row.profile }),
+                  ...(row.launchRecipe === undefined ? {} : { launchRecipe: row.launchRecipe }),
+                  ...(row.modelSelection === undefined
+                    ? {}
+                    : { modelSelection: row.modelSelection }),
+                  ...(row.appNamespace === undefined ? {} : { appNamespace: row.appNamespace }),
+                  ...(row.sandbox === undefined ? {} : { sandbox: row.sandbox }),
+                  ...(row.sandboxUnixSockets === undefined
+                    ? {}
+                    : { sandboxUnixSockets: row.sandboxUnixSockets }),
+                  ...(row.resourceLimits === undefined
+                    ? {}
+                    : { resourceLimits: row.resourceLimits }),
+                  ...(row.applicationPolicy === undefined
+                    ? {}
+                    : { applicationPolicy: row.applicationPolicy }),
+                },
+                preflightedCreateSandbox === undefined
+                  ? undefined
+                  : { preflightedSandbox: preflightedCreateSandbox },
+              );
             } finally {
               signal.removeEventListener('abort', abortDelegatedCreate);
             }

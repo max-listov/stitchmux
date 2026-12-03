@@ -3,8 +3,8 @@ import { dirname, isAbsolute } from 'node:path';
 import { getProvider } from '../agent/index.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { forwardIfRemote } from '../fleet/forward.ts';
+import { isSessionHostRunning } from '../session/host.ts';
 import { findSession, loadSessions, setSessionDir } from '../session/registry.ts';
-import { hasSession } from '../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { log } from '../util/log.ts';
 import { printLine } from '../util/stdout.ts';
@@ -106,7 +106,7 @@ export async function cmdDir(args: string[]): Promise<number> {
   // location until it restarts, which quietly arms the next move: the file it writes there is
   // exactly what a move BACK would refuse to overwrite — a session blocked by its own leftovers,
   // with nothing in the message to explain it. Measured by the session that asked for this command.
-  if (carried?.moved && (await hasSession(m, name)))
+  if (carried?.moved && (await isSessionHostRunning(m, name)))
     await printLine(
       `  until that restart it keeps writing at ${carried.from} — move it back only after restarting, or that file will be in the way`,
     );

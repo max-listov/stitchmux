@@ -151,8 +151,13 @@ export async function forkControlSession(
             : { appNamespace: current.appNamespace }),
       },
       signal,
-      (machine, destination) =>
-        createNativeBootstrap(machine, destination, { kind: 'fork', sourceThreadId: current.uuid }),
+      (machine, destination, opts) =>
+        createNativeBootstrap(
+          machine,
+          destination,
+          { kind: 'fork', sourceThreadId: current.uuid },
+          opts,
+        ),
       validateModelSelection,
       { source: sourceIdentity, launch },
       principal,

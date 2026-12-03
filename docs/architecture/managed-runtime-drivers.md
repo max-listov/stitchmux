@@ -4,7 +4,7 @@ description: Capability-aware native session supervision with exact continuation
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-03 11:21 +08:00
+updated: 2026-12-03 13:17 +08:00
 ---
 
 # Managed runtime drivers
@@ -93,6 +93,17 @@ when no unresolved old native receipt exists. Corrupt state and uncertain native
 neither prompts nor approval/input responses are replayed automatically. Daemon restart does not
 stop the provider child. Provider restart changes observation generation, not managed/native IDs.
 
+**Session host split (`src/session/hostKind.ts`):** `usesDirectSessionHost(m, session)` routes
+headless native sessions (`hasNoComposer`: `claude --runtime native`, `antigravity`, `opencode`,
+`custom`) and delegated native `codex --runtime app-server` sessions (`delegation !== undefined`)
+through `DirectSessionHost` (`startDirectSupervisor`), decoupling them from `tmux` even on hosts
+where `tmuxBin` is configured. Interactive TUI sessions and non-delegated `codex app-server`
+sessions (which attach an interactive `codex resume --remote` terminal client) run in `tmux` when
+configured, and fall back to headless `DirectSessionHost` in `--plugin-mode` or when `tmuxBin` is
+unset. Every dual-host inventory, sleep/wake, steering, and CLI/TUI path reads both hosts and
+reports `tmux: null` for direct-hosted sessions while supporting live pre-existing tmux sessions
+until their next restart.
+
 `scripts/opencode-runtime-e2e.ts` runs an isolated real daemon and provider sessions, exercises native
 tools/approval/input, exact retries, busy/defer, interrupt, cross-runtime chat, daemon restart and
 provider resume. It requires existing native account access; it does not install credentials or
@@ -105,7 +116,7 @@ fixtures. Its optional coexistence, coding and resident lanes report independent
 `src/agent/antigravity/` implements the fifth managed runtime (`runtime: 'antigravity'`,
 `mode: 'native'`) on top of `stitchkit/agent-executor/acp` (`agy acp --stdio`, adding `--sandbox`
 for sandbox-isolated sessions, delegated read-only children and ephemeral host catalog probes).
-StitchMux already supervises one isolated owner process per session inside its own tmux pane, so
+StitchMux already supervises one isolated owner process per session through `DirectSessionHost`, so
 `--process-per-session` is deliberately omitted: it spawned a redundant front-router plus worker
 pair per session and introduced multi-second `session/new` stalls. StitchMux does not duplicate
 ACP v1 JSON-RPC framing or delta classification.

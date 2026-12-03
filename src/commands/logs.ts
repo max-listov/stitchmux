@@ -1,5 +1,7 @@
 import { forwardIfRemote } from '../fleet/forward.ts';
 import { readRuntimeDiagnostics } from '../runtime/diagnostics.ts';
+import { isDirectSessionRunning } from '../session/host.ts';
+import { hasTmuxHost } from '../session/hostKind.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import { capturePane, hasSession } from '../tmux/tmux.ts';
 import { printLine } from '../util/stdout.ts';
@@ -35,9 +37,10 @@ export async function cmdLogs(args: string[]): Promise<number> {
   // this die" — two facts that look identical and mean opposite things. The recorded diagnostic is
   // the answer, it is on this machine already, and until now nothing could reach it: the files are
   // named by a hash of session and stage, and the stage was never printed anywhere.
-  const alive = await hasSession(m, name);
-  const text = alive ? await capturePane(m, name, lines) : '';
-  const diagnostics = alive
+  const hasPane = hasTmuxHost(m) && (await hasSession(m, name));
+  const running = hasPane || (await isDirectSessionRunning(m, name));
+  const text = hasPane ? await capturePane(m, name, lines) : '';
+  const diagnostics = hasPane
     ? { matched: [], unattributed: 0 }
     : await readRuntimeDiagnostics(m, name);
   if (json) {
@@ -46,7 +49,7 @@ export async function cmdLogs(args: string[]): Promise<number> {
         session: name,
         capturedAt: new Date().toISOString(),
         lines,
-        running: alive,
+        running,
         text,
         diagnostics: diagnostics.matched,
         unattributedDiagnostics: diagnostics.unattributed,
@@ -54,11 +57,15 @@ export async function cmdLogs(args: string[]): Promise<number> {
     );
     return 0;
   }
-  if (alive) {
+  if (hasPane) {
     process.stdout.write(text);
     return 0;
   }
-  process.stdout.write(`${name} has no live pane — nothing to capture.\n`);
+  process.stdout.write(
+    running
+      ? `${name} is running headless under DirectSessionHost — no tmux pane to capture.\n`
+      : `${name} has no live pane — nothing to capture.\n`,
+  );
   if (diagnostics.matched.length === 0) {
     process.stdout.write(
       diagnostics.unattributed === 0

@@ -14,6 +14,9 @@ import frames from './fixtures/codex-pane/v0.147.0.json';
 
 export async function steeringFixture() {
   const f = await attachmentFixture();
+  // Interactive tmux-hosted Codex fixture: tmuxBin must exist on disk so `hasTmuxHost(f.machine)`
+  // is true while `deps.typing`/`deps.gate`/`deps.capture` are mocked below.
+  f.machine.tmuxBin = '/bin/sh';
   const projection = new OwnedCodexProjection(f.machine, f.session, process.pid);
   const expectedTurnId = crypto.randomUUID();
   projection.event({

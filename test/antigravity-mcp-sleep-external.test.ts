@@ -48,6 +48,7 @@ import {
 import { SessionMcpServersSchema } from '../src/runtime/mcpOverlaySchema.ts';
 import { readRuntimeOwnership } from '../src/runtime/ownership.ts';
 import { ManagedRuntimeStatusWriter, readManagedRuntimeStatus } from '../src/runtime/status.ts';
+import { stopSessionHost } from '../src/session/host.ts';
 import { appendSession, writeSessionsUnlocked } from '../src/session/registry.ts';
 import { computeIdleAnchorMs, sleepIdleSessions } from '../src/session/sleep/autoSleep.ts';
 import { loadDeclaredMcpSpecs } from '../src/session/sleep/mcpSpecs.ts';
@@ -871,22 +872,39 @@ await runAntigravityProcess(m, session);
         headers: [{ name: 'Authorization', value: 'Bearer v2-rotated-token' }],
       },
     ];
-    // Run wakeSession with a fast abort right after startSession is invoked (since this test has
-    // intentionally bogus tmuxBin: '/bin/sh' so startSession fails immediately AFTER mcp-overlay.json
-    // was written inside withNativeAdmission!).
+    // Run wakeSession against an isolated fixture config whose antigravityBin is missing so
+    // the detached `_run` exits immediately AFTER mcp-overlay.json was written inside
+    // withNativeAdmission — never touching a host-installed `agy` binary or real auth directory.
     const wakeOpId = crypto.randomUUID();
-    await expect(
-      wakeSession(
-        m,
-        {
-          target: managedPeer(m.rcPrefix, session),
-          registrationGeneration: session.registrationGeneration ?? '',
-          operationId: wakeOpId,
-          mcpServers: rotatedOverlay,
-        },
-        new AbortController().signal,
-      ),
-    ).rejects.toThrow();
+    const isolatedConfigPath = join(f.dir, 'wake-fail-machine.json');
+    writeFileSync(
+      isolatedConfigPath,
+      JSON.stringify({
+        ...m,
+        antigravityBin: '/nonexistent/agy',
+        antigravityDataDir: f.dataDir,
+      }),
+    );
+    const prevConfig = process.env.STITCHMUX_CONFIG;
+    process.env.STITCHMUX_CONFIG = isolatedConfigPath;
+    try {
+      await expect(
+        wakeSession(
+          m,
+          {
+            target: managedPeer(m.rcPrefix, session),
+            registrationGeneration: session.registrationGeneration ?? '',
+            operationId: wakeOpId,
+            mcpServers: rotatedOverlay,
+          },
+          AbortSignal.timeout(15_000),
+        ),
+      ).rejects.toMatchObject({ code: 'SESSION_BLOCKED' });
+    } finally {
+      if (prevConfig === undefined) delete process.env.STITCHMUX_CONFIG;
+      else process.env.STITCHMUX_CONFIG = prevConfig;
+      await stopSessionHost(m, session.name).catch(() => undefined);
+    }
 
     // Retrying the same wake operationId with DIFFERENT mcpServers MUST fail with IDEMPOTENCY_CONFLICT!
     await expect(

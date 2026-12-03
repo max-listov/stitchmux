@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { observeProcessInstance, ProcessInstanceSchema } from 'stitchkit/process';
 import {
@@ -137,10 +138,43 @@ export function launchInBoundary(
   ];
 }
 
+const WORK_ID_MAX_LENGTH = 96;
+const WORK_LABEL_MAX_LENGTH = 120;
+
+function uniqueWorkId(sessionId: string): string {
+  const sanitized = sessionId.replace(/[^A-Za-z0-9_.:-]/g, '-').replace(/^[^A-Za-z0-9]+/, '');
+  const suffix = `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
+  const base = sanitized.length > 0 ? sanitized : 's';
+  const maxBase = Math.max(1, WORK_ID_MAX_LENGTH - suffix.length - 1);
+  return `${base.slice(0, maxBase)}-${suffix}`;
+}
+
+function workLabel(label: string, fallbackId: string): string {
+  const cleaned = label.replace(/\p{Cc}+/gu, ' ').trim();
+  const capped = cleaned.slice(0, WORK_LABEL_MAX_LENGTH).trim();
+  return capped.length > 0 ? capped : fallbackId.slice(0, WORK_LABEL_MAX_LENGTH);
+}
+
+/** Build a run-scoped StitchKit `WorkOwner` within StitchKit's ID (`<= 96`) and label (`<= 120`) limits. */
+export function buildSessionWorkOwner(sessionId: string, label: string) {
+  const id = uniqueWorkId(sessionId);
+  return {
+    launcher: 'stitchmux' as const,
+    id,
+    label: workLabel(label, id),
+    project: null,
+    agent: null,
+    parent: null,
+  };
+}
+
 /**
  * Prepare a session command via `stitchkit/service-host/work` (`workCommand`), carrying typed
  * `WorkOwner` metadata and optional `WorkScopeLimits` when a transient systemd scope is available,
  * or falling back to a plain command + env when launching outside systemd.
+ *
+ * Each launch receives a unique run suffix inside StitchKit's `WorkIdSchema` length budget so a
+ * fast restart or wake never collides (`unit-exists`) with a draining scope from the prior run.
  */
 export async function prepareSessionWorkCommand(input: {
   sessionId: string;
@@ -157,15 +191,9 @@ export async function prepareSessionWorkCommand(input: {
   if (manager === null) {
     return { argv: [executable, ...args], env: { ...input.env }, unit: null };
   }
+  const owner = buildSessionWorkOwner(input.sessionId, input.label);
   const prepared = await workCommand({
-    owner: {
-      launcher: 'stitchmux',
-      id: input.sessionId,
-      label: input.label,
-      project: null,
-      agent: null,
-      parent: null,
-    },
+    owner,
     placement: {
       kind: 'transient-scope',
       manager,
@@ -179,7 +207,7 @@ export async function prepareSessionWorkCommand(input: {
   return {
     argv: [prepared.executable, ...prepared.args],
     env: prepared.env,
-    unit: prepared.unit?.name ?? workUnitName({ launcher: 'stitchmux', id: input.sessionId }),
+    unit: prepared.unit?.name ?? workUnitName({ launcher: owner.launcher, id: owner.id }),
   };
 }
 

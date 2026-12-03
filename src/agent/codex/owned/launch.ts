@@ -96,7 +96,7 @@ export function ownedCodexArgv(s: Session, m: MachineConfig, cli = promptInvocat
         s.promptModules,
         m.ownerLang,
         m.rcPrefix,
-        { host: m },
+        { host: m, session: s },
       ),
     )}`,
   ];
@@ -158,7 +158,7 @@ export function ownedCodexDeveloperInstructions(s: Session, m: MachineConfig): s
     s.promptModules,
     m.ownerLang,
     m.rcPrefix,
-    { host: m },
+    { host: m, session: s },
   );
   return s.applicationPolicy === undefined
     ? supervisor

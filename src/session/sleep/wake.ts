@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import type { z } from 'zod';
 import { providerFor } from '../../agent/index.ts';
 import { managedPeer } from '../../chat/identity.ts';
@@ -12,6 +13,8 @@ import { hasNativeRuntime } from '../../runtime/modes.ts';
 import { capturePaneStyled } from '../../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { stripAnsi } from '../../util/ansi.ts';
+import { directSupervisorPath, isDirectSessionRunning } from '../host.ts';
+import { usesDirectSessionHost } from '../hostKind.ts';
 import { readLifecycleBlockForSession } from '../lifecycleBlocks.ts';
 import { ensureRegistrationGeneration } from '../registry.ts';
 import { startSession } from '../start.ts';
@@ -177,7 +180,8 @@ async function wakeSleepingSessionWithinBudget(
     signal,
   );
   if (alreadyAwake) return false;
-  let sawHost = false;
+  const directTracked = usesDirectSessionHost(m, s) && existsSync(directSupervisorPath(m, s.name));
+  let sawHost = directTracked;
   progress.stage = hasNativeRuntime(s)
     ? 'waiting for the native runtime to report ready'
     : 'waiting for the agent process to start';
@@ -205,7 +209,9 @@ async function wakeSleepingSessionWithinBudget(
         await acknowledgeAwake(m, s, row.operationId, signal);
         return true;
       }
-      const hostAlive = await tmuxSessionAlive(m, s.name, signal);
+      const hostAlive = directTracked
+        ? await isDirectSessionRunning(m, s.name)
+        : await tmuxSessionAlive(m, s.name, signal);
       if (hostAlive === true) {
         sawHost = true;
         progress.stage = 'session host is running, waiting for the native runtime to report ready';

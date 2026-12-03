@@ -10,8 +10,9 @@ import {
   takeoverCodexExternal,
 } from '../session/adopt.ts';
 import { createManagedSession } from '../session/create.ts';
+import { stopSessionHost } from '../session/host.ts';
 import { removeRegisteredSession } from '../session/lifecycle.ts';
-import { capturePane, killSession, sendKeysLiteral, sendKeysNamed } from '../tmux/tmux.ts';
+import { capturePane, sendKeysLiteral, sendKeysNamed } from '../tmux/tmux.ts';
 import type { AgentKind, MachineConfig, Session } from '../types.ts';
 import { SELF_ARGV } from '../util/env.ts';
 import { runDetached } from '../util/spawn.ts';
@@ -42,7 +43,7 @@ export async function waitReady(
 // poll after calling these.
 
 export async function stopSession(m: MachineConfig, name: string): Promise<void> {
-  await killSession(m, name);
+  await stopSessionHost(m, name);
 }
 
 /** Restart EVERY session on this machine (TUI `R`). Hands the sweep to the same detached driver the
@@ -53,7 +54,7 @@ export function restartAllSessions(): void {
 }
 
 export async function restartSession(m: MachineConfig, name: string): Promise<void> {
-  await killSession(m, name);
+  await stopSessionHost(m, name);
   // detached worker outlives the kill, waits, relaunches (same path as `stitchmux restart`)
   runDetached([...SELF_ARGV, '_restart-worker', name]);
 }

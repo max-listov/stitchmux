@@ -1,6 +1,8 @@
 import { basename } from 'node:path';
 import { Box, useApp, useInput, useStdout, useWindowSize } from 'ink';
 import { useEffect, useRef, useState } from 'react';
+import { hasNoComposer } from '../runtime/modes.ts';
+import { usesDirectSessionHost } from '../session/hostKind.ts';
 import type { AgentKind, MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
 import {
@@ -102,6 +104,11 @@ export function App({
   const selItem = items[cur];
   const selected = selItem?.row;
   const isExternal = selItem?.external ?? false;
+  const hasAttachableTmux =
+    !!selected &&
+    !isExternal &&
+    (!usesDirectSessionHost(m, selected.session) || selected.tmux !== null);
+  const canCompose = hasAttachableTmux && !selected.sleeping && !hasNoComposer(selected.session);
   const messages = useTranscript(m, fullscreen && selected ? selected.session : null, fullscreen);
   const defaultName = `cc-${basename(process.cwd())}`;
 
@@ -336,8 +343,8 @@ export function App({
       return;
     }
 
-    // attach only managed sessions; external are read-only (peek transcript only)
-    if (key.return && selected && !isExternal) {
+    // attach only managed sessions that have a tmux terminal; external are read-only and headless direct sessions have no tmux pane
+    if (key.return && hasAttachableTmux && selected) {
       onIntent({ type: 'attach', name: selected.session.name });
       return;
     }
@@ -355,8 +362,8 @@ export function App({
       setExternalOn((v) => !v);
       return;
     }
-    // compose a chat message (fullscreen, live managed session only — external is read-only and sleeping needs wake first)
-    if (fullscreen && input === 'i' && selected && !isExternal && !selected.sleeping) {
+    // compose a chat message (fullscreen, live managed session with a tmux composer — external is read-only, sleeping needs wake first, and headless direct sessions have no tmux pane)
+    if (fullscreen && input === 'i' && canCompose) {
       setMode('compose');
       setComposeDraft('');
       setFocus('transcript');
@@ -457,7 +464,7 @@ export function App({
       composing={mode === 'compose'}
       composeDraft={composeDraft}
       sending={sending}
-      canCompose={!!selected && !isExternal && !selected.sleeping}
+      canCompose={canCompose}
       load={load}
     />
   ) : (

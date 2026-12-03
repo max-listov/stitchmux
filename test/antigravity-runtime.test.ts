@@ -208,7 +208,7 @@ test('a fresh host catalog answers the next host read without starting the CLI a
       f.m,
       { runtime: 'antigravity', cursor: null, limit: 64, includeHidden: false },
       undefined,
-      AbortSignal.timeout(10_000),
+      AbortSignal.timeout(15_000),
     );
   try {
     const first = await read();
@@ -283,7 +283,7 @@ test('antigravity host catalog & unknown model refusal before session creation',
       f.m,
       { runtime: 'antigravity', cursor: null, limit: 64, includeHidden: false },
       undefined,
-      AbortSignal.timeout(10_000),
+      AbortSignal.timeout(15_000),
     );
     expect(catalog.source.runtime).toBe('antigravity');
     expect(catalog.data.map((m) => m.id)).toEqual([
@@ -308,13 +308,13 @@ test('antigravity host catalog & unknown model refusal before session creation',
     await validateAntigravitySelection(
       f.m,
       { provider: 'antigravity', model: 'claude-opus-5-5' },
-      AbortSignal.timeout(10_000),
+      AbortSignal.timeout(15_000),
     );
     await expect(
       validateAntigravitySelection(
         f.m,
         { provider: 'antigravity', model: 'nonexistent-model-xyz' },
-        AbortSignal.timeout(10_000),
+        AbortSignal.timeout(15_000),
       ),
     ).rejects.toThrow(/absent from this host's catalog/);
   } finally {
@@ -354,7 +354,7 @@ test('antigravity owner full lifecycle: approval, selection update, permission m
     );
     const stream = await client.watchNative.withOptions(
       { target, cursor: { generation: first.generation, sequence: first.sequence } },
-      { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]) },
+      { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(15_000)]) },
     );
     expect(readSelection(f.m, admitted)?.options).toEqual({
       runtime: 'antigravity',

@@ -1,5 +1,7 @@
 import { selfAddress } from '../fleet/address.ts';
 import { forwardIfRemote } from '../fleet/forward.ts';
+import { isDirectSessionRunning } from '../session/host.ts';
+import { hasTmuxHost, usesDirectSessionHost } from '../session/hostKind.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import { listAgentLiveness, openAuxWindow } from '../tmux/agentPane.ts';
 import { printLine } from '../util/stdout.ts';
@@ -29,7 +31,18 @@ export async function cmdWindow(args: string[]): Promise<number> {
     console.error(`no session named ${name} on ${m.rcPrefix}`);
     return NOT_FOUND;
   }
-  if (!(await listAgentLiveness(m)).live.has(session.name)) {
+  const hasTmuxPane = hasTmuxHost(m) && (await listAgentLiveness(m)).live.has(session.name);
+  if (!hasTmuxPane) {
+    if (!hasTmuxHost(m)) {
+      console.error(`${address} runs without tmux — auxiliary windows require a tmux session`);
+      return 1;
+    }
+    if (usesDirectSessionHost(m, session) && (await isDirectSessionRunning(m, session.name))) {
+      console.error(
+        `${address} runs headless under DirectSessionHost without tmux — auxiliary windows require a tmux session`,
+      );
+      return 1;
+    }
     console.error(`${address} is not running — a window lives inside a running session`);
     return 1;
   }

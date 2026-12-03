@@ -12,7 +12,8 @@ import { listAgentLiveness } from '../../tmux/agentPane.ts';
 import { lastClientActivityMs } from '../../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { log } from '../../util/log.ts';
-import { usesDirectHost } from '../hostKind.ts';
+import { listDirectSupervisors } from '../host.ts';
+import { usesDirectHost, usesDirectSessionHost } from '../hostKind.ts';
 import { readLifecycleBlockForSession } from '../lifecycleBlocks.ts';
 import { loadSessions } from '../registry.ts';
 import { readLifecycle } from '../status.ts';
@@ -108,6 +109,7 @@ export async function sleepIdleSessions(
   const now = options.now ?? Date.now();
   const sessions = loadSessions(m);
   const directHost = usesDirectHost(m);
+  const direct = await listDirectSupervisors(m);
   const needsTmuxLiveness =
     !directHost &&
     sessions.some(
@@ -115,7 +117,7 @@ export async function sleepIdleSessions(
         !s.archived &&
         s.delegation === undefined &&
         runtimeCapabilities(s).sleep === true &&
-        (!hasNativeRuntime(s) || s.agent === 'codex'),
+        (!usesDirectSessionHost(m, s) || !direct.live.has(s.name)),
     );
   const liveness = needsTmuxLiveness
     ? await listAgentLiveness(m)
@@ -153,10 +155,9 @@ export async function sleepIdleSessions(
 
     const awakeAtRaw = sleep?.phase === 'awake' ? Date.parse(sleep.updatedAt) : Number.NaN;
     const awakeAtMs = Number.isFinite(awakeAtRaw) ? awakeAtRaw : null;
-    const startedSec = liveness.startedAt.get(s.name);
+    const startedSec = liveness.startedAt.get(s.name) ?? direct.startedAt.get(s.name);
     const startedAtMs = startedSec !== undefined ? startedSec * 1000 : null;
-    const hasTerminal =
-      !directHost && (!native || (s.agent === 'codex' && s.delegation === undefined));
+    const hasTerminal = !usesDirectSessionHost(m, s);
     const clientActivityMs = hasTerminal ? await lastClientActivityMs(m, s.name) : null;
     const nativeActivityMs = native ? managedRuntimeView(m, s, now).activity.atMs : null;
     const fileMtimeMs = transcriptMtimeMs(s, m) ?? antigravityTranscriptMtimeMs(s, m);

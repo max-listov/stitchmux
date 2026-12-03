@@ -39,6 +39,9 @@ function owner() {
   const m = makeMachine({
     rcPrefix: 'host-a',
     stateDir: mkdtempSync(join(tmpdir(), 'stitchmux-owned-input-')),
+    // Interactive tmux-hosted Codex fixture: tmuxBin must exist on disk so `hasTmuxHost(m)` is true
+    // while `deps.typing`/`deps.gate`/`deps.capture` are mocked below.
+    tmuxBin: '/bin/sh',
   });
   const s = makeSession({
     agent: 'codex',

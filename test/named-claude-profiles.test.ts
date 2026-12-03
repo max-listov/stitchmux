@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { histFile } from '../src/agent/claude/resume.ts';
 import { lifecycleBlockPath } from '../src/config/paths.ts';
 import { prepareNativeFork } from '../src/context/fork.ts';
+import { listDirectSupervisors, stopDirectSupervisor } from '../src/session/host.ts';
 import { loadSessions } from '../src/session/registry.ts';
 import { makeMachine, makePeer, shortTempDir } from './helpers.ts';
 
@@ -64,13 +65,19 @@ if (argv[0] === 'auth') {
     STITCHMUX_STATE_DIR: m.stateDir,
     ANTHROPIC_AUTH_TOKEN: 'fixture-override',
   };
-  onTestFinished(() =>
+  onTestFinished(async () => {
+    const direct = await listDirectSupervisors(m).catch(() => null);
+    if (direct !== null) {
+      for (const name of direct.live) {
+        await stopDirectSupervisor(m, name).catch(() => undefined);
+      }
+    }
     Bun.spawnSync([tmuxBin, '-L', socket, 'kill-server'], {
       env,
       stdout: 'ignore',
       stderr: 'ignore',
-    }),
-  );
+    });
+  });
   const run = async (argv: string[], extraEnv: Record<string, string> = {}) => {
     const child = Bun.spawn(argv, {
       cwd: dir,

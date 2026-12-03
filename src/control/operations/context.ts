@@ -3,13 +3,13 @@ import type { ExternalStatusPublisher } from '../../external/residentPublisher.t
 import type { runPeer } from '../../fleet/transport.ts';
 import type { ListRow } from '../../inventory/rows.ts';
 import type { DaemonPerformance } from '../../monitoring/performance.ts';
-import type { CreateManagedInput } from '../../session/create.ts';
-import type { MachineConfig, Session } from '../../types.ts';
+import type { createManagedSession } from '../../session/create.ts';
+import type { MachineConfig } from '../../types.ts';
 import type { HostCatalogCache } from '../modelCatalogCache.ts';
 import type { ControlPublisher } from '../publisher.ts';
 
 export type ControlOperationDependencies = {
-  createManagedSession?: (machine: MachineConfig, input: CreateManagedInput) => Promise<Session>;
+  createManagedSession?: typeof createManagedSession;
   assertExternalConfig?: () => void;
   peerRows?: () => readonly ListRow[] | Promise<readonly ListRow[]>;
   performance?: DaemonPerformance;

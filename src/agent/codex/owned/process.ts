@@ -13,7 +13,7 @@ import {
 } from '../../../runtime/processSandbox.ts';
 import { privateRuntimeDirectory } from '../../../runtime/store.ts';
 import { nativeRuntimeWake } from '../../../runtime/wake.ts';
-import { usesDirectHost } from '../../../session/hostKind.ts';
+import { usesDirectSessionHost } from '../../../session/hostKind.ts';
 import { loadSessions } from '../../../session/registry.ts';
 import { ownerShouldSleep } from '../../../session/sleep/store.ts';
 import { writeLaunchStamp } from '../../../session/status.ts';
@@ -195,8 +195,7 @@ async function run(
       if (!ownedChildAlive(child.pid))
         throw new ManagedRuntimeExit('Native provider launcher exited');
       if (
-        session.delegation === undefined &&
-        !usesDirectHost(m) &&
+        !usesDirectSessionHost(m, session) &&
         process.stdout.isTTY === true &&
         (client === null || client.exitCode !== null) &&
         Date.now() >= clientAt

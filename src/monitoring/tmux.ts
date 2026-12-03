@@ -15,6 +15,7 @@ const inventories = new Map<
     roots: number[];
     rootStarts: Map<number, string>;
     agentPanes: Map<string, string>;
+    tmuxSessions: Set<string>;
     sessionPanePids: Map<string, number[]>;
     peerLineLimits: Map<string, number>;
   }
@@ -46,6 +47,10 @@ export async function processRoots(m: MachineConfig, nowMs = Date.now()): Promis
 
 export function observedAgentPanes(m: MachineConfig): ReadonlyMap<string, string> {
   return inventories.get(inventoryKey(m))?.agentPanes ?? new Map();
+}
+
+export function observedTmuxSessions(m: MachineConfig): ReadonlySet<string> {
+  return inventories.get(inventoryKey(m))?.tmuxSessions ?? new Set();
 }
 
 export function observedSessionPanePids(
@@ -135,6 +140,7 @@ export async function observedSessionInventory(m: MachineConfig): Promise<Map<st
   let startedAt = new Map<string, number>();
   let roots = new Set<number>();
   let agentPanes = new Map<string, string>();
+  let tmuxSessions = new Set<string>();
   let sessionPanePids = new Map<string, number[]>();
   let peerLineLimits = new Map<string, number>();
   if (hasTmuxHost(m)) {
@@ -161,6 +167,7 @@ export async function observedSessionInventory(m: MachineConfig): Promise<Map<st
     // cache left on the old id would aim every capture at a pane that no longer exists.
     for (const [name, pane] of parsed.agentPanes) rememberAgentPane(m, name, pane);
     startedAt = parsed.startedAt;
+    tmuxSessions = new Set(parsed.startedAt.keys());
     roots = parsed.roots;
     agentPanes = parsed.agentPanes;
     sessionPanePids = parsed.sessionPanePids;
@@ -186,6 +193,7 @@ export async function observedSessionInventory(m: MachineConfig): Promise<Map<st
     roots: [...roots],
     rootStarts,
     agentPanes,
+    tmuxSessions,
     sessionPanePids,
     peerLineLimits,
   });

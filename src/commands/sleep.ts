@@ -1,6 +1,8 @@
 import { loadMachineConfig } from '../config/machine.ts';
 import { routeFor } from '../fleet/address.ts';
 import { forwardIfRemote } from '../fleet/forward.ts';
+import { tmuxAttachRefusal } from '../session/host.ts';
+import { hasTmuxHost } from '../session/hostKind.ts';
 import { findSession, loadSessions, setSessionPinned } from '../session/registry.ts';
 import {
   sleepSessionByName,
@@ -99,13 +101,18 @@ export async function cmdAttach(args: string[]): Promise<number> {
     console.error(`cannot attach ${name}: session is archived`);
     return 1;
   }
+  const attachRefusal = await tmuxAttachRefusal(m, session);
+  if (attachRefusal !== null) {
+    console.error(attachRefusal);
+    return 1;
+  }
   try {
     await wakeBeforeAttach(m, session, (line) => process.stderr.write(line));
   } catch (error) {
     console.error(`cannot wake ${name}: ${error instanceof Error ? error.message : String(error)}`);
     return 1;
   }
-  if (!(await hasSession(m, name))) {
+  if (!hasTmuxHost(m) || !(await hasSession(m, name))) {
     console.error(`${name} has no live tmux session`);
     return 1;
   }

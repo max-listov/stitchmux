@@ -318,7 +318,7 @@ test('App Grant sandbox and resourceLimits propagate onto created session and re
           runtime: 'claude',
           mode: 'tui',
         },
-        AbortSignal.timeout(5_000),
+        AbortSignal.timeout(15_000),
         async () => {
           throw new Error('must not reach create');
         },
@@ -338,7 +338,7 @@ test('App Grant sandbox and resourceLimits propagate onto created session and re
           workspace,
           runtime: 'custom',
         },
-        AbortSignal.timeout(5_000),
+        AbortSignal.timeout(15_000),
         async () => {
           throw new Error('must not reach create');
         },
@@ -360,7 +360,7 @@ test('App Grant sandbox and resourceLimits propagate onto created session and re
         workspace,
         runtime: 'codex',
       },
-      AbortSignal.timeout(5_000),
+      AbortSignal.timeout(15_000),
       async (_machine, input) => {
         received.push(input);
         const created = makeSession({

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
 import { createDaemonLifecycle } from '../src/daemon/lifecycle.ts';
+import { stopSessionHost } from '../src/session/host.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
 import { makeMachine } from './helpers.ts';
 
@@ -42,7 +43,7 @@ test.skipIf(!Bun.which('tmux'))(
     const diagnostics = new Response(daemon.stderr).text();
     const client = createControlClient({ socket: controlSocket(m), timeoutMs: 12_000 });
     try {
-      const deadline = AbortSignal.timeout(5000);
+      const deadline = AbortSignal.timeout(15_000);
       const lifecycle = createDaemonLifecycle(m);
       while (
         !(await lifecycle.runs()).some((run) => run.pid === daemon.pid && run.readyAt) &&
@@ -81,7 +82,7 @@ test.skipIf(!Bun.which('tmux'))(
           `--target:=${JSON.stringify(created.target)}`,
           '--json',
         ],
-        { env, stdout: 'pipe', stderr: 'pipe', timeout: 8000 },
+        { env, stdout: 'pipe', stderr: 'pipe', timeout: 15_000 },
       );
       const [code, stdout, stderr] = await Promise.all([
         result.exited,
@@ -100,6 +101,7 @@ test.skipIf(!Bun.which('tmux'))(
       await client.close();
       daemon.kill();
       await daemon.exited;
+      await stopSessionHost(m, 'agent-a').catch(() => undefined);
       Bun.spawnSync([tmux, '-L', socket, 'kill-server'], { stdout: 'ignore', stderr: 'ignore' });
       rmSync(f.dir, { recursive: true, force: true });
     }

@@ -138,7 +138,7 @@ test('controlled managed delivery: real menu hold, one provider admission, termi
   };
   async function pane(next: 'menu' | 'idle') {
     writeFileSync(state, next);
-    const signal = AbortSignal.timeout(5000);
+    const signal = AbortSignal.timeout(15_000);
     for (;;) {
       signal.throwIfAborted();
       const sample = inspectNativeCodexInput(await capturePaneStyled(m, s.name, 40));

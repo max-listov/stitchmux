@@ -22,7 +22,8 @@ import {
   runtimeModes,
 } from '../runtime/modes.ts';
 import {
-  assertHostProcessSandboxAvailable,
+  assertSandboxProbeAvailable,
+  type ProcessSandboxProbeResult,
   probeHostProcessSandbox,
 } from '../runtime/processSandbox.ts';
 import type {
@@ -179,30 +180,39 @@ async function rollbackPending(
   throw new Error(error);
 }
 
+async function preflightCreateSandboxAndInference(
+  m: MachineConfig,
+  input: CreateManagedInput,
+  runtime: RuntimeMode | undefined,
+  preflightedSandbox?: ProcessSandboxProbeResult,
+): Promise<void> {
+  const needsSandbox =
+    input.sandbox !== undefined ||
+    (input.agent === 'antigravity' && input.delegation !== undefined);
+  const probeSandbox =
+    needsSandbox || (input.agent === 'antigravity' && input.initialization === 'no-inference');
+  const verdict = probeSandbox
+    ? (preflightedSandbox ?? (await probeHostProcessSandbox(m)))
+    : undefined;
+  if (needsSandbox && verdict !== undefined && !verdict.available) {
+    assertSandboxProbeAvailable(verdict);
+  }
+  assertInferenceFreeCreate(
+    { ...input, runtime },
+    verdict === undefined ? {} : { processSandboxAvailable: verdict.available },
+  );
+}
+
 export async function createNativeBootstrap(
   m: MachineConfig,
   input: CreateManagedInput,
   operation: NativeBootstrapOperation,
-  opts: { preflighted?: boolean } = {},
+  opts: { preflighted?: boolean; preflightedSandbox?: ProcessSandboxProbeResult } = {},
 ): Promise<Session> {
   if (!opts.preflighted) {
     verifySessionProfile(m, input);
     const runtime = storedRuntime(input);
-    const needsSandbox =
-      input.sandbox !== undefined ||
-      (input.agent === 'antigravity' && input.delegation !== undefined);
-    const probeSandbox =
-      needsSandbox || (input.agent === 'antigravity' && input.initialization === 'no-inference');
-    const processSandboxAvailable = probeSandbox
-      ? (await probeHostProcessSandbox(m)).available
-      : undefined;
-    if (needsSandbox && !processSandboxAvailable) {
-      await assertHostProcessSandboxAvailable(m);
-    }
-    assertInferenceFreeCreate(
-      { ...input, runtime },
-      processSandboxAvailable === undefined ? {} : { processSandboxAvailable },
-    );
+    await preflightCreateSandboxAndInference(m, input, runtime, opts.preflightedSandbox);
     verifyCreatePolicy(m, input);
     verifyDelegatedSession(
       SessionSchema.parse({
@@ -326,24 +336,11 @@ export async function forkCodexThread(
 export async function createManagedSession(
   m: MachineConfig,
   input: CreateManagedInput,
+  opts: { preflightedSandbox?: ProcessSandboxProbeResult } = {},
 ): Promise<Session> {
   verifySessionProfile(m, input);
   const runtime = storedRuntime(input);
-  const needsSandbox =
-    input.sandbox !== undefined ||
-    (input.agent === 'antigravity' && input.delegation !== undefined);
-  const probeSandbox =
-    needsSandbox || (input.agent === 'antigravity' && input.initialization === 'no-inference');
-  const processSandboxAvailable = probeSandbox
-    ? (await probeHostProcessSandbox(m)).available
-    : undefined;
-  if (needsSandbox && !processSandboxAvailable) {
-    await assertHostProcessSandboxAvailable(m);
-  }
-  assertInferenceFreeCreate(
-    { ...input, runtime },
-    processSandboxAvailable === undefined ? {} : { processSandboxAvailable },
-  );
+  await preflightCreateSandboxAndInference(m, input, runtime, opts.preflightedSandbox);
   verifyCreatePolicy(m, input);
   verifyDelegatedSession(
     SessionSchema.parse({

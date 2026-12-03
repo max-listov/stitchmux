@@ -1,4 +1,4 @@
-import { providerFor } from '../agent/index.ts';
+import { supportsManagedInput } from '../agent/index.ts';
 import { loadAckedIds } from '../chat/ackLog.ts';
 import { loadCursors, markRead } from '../chat/cursors.ts';
 import { holdReason } from '../chat/holdReason.ts';
@@ -8,10 +8,10 @@ import { fmtMessage, OWNER, unreadFor } from '../chat/store.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { forwardIfRemote } from '../fleet/forward.ts';
+import { isSessionHostRunning } from '../session/host.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import { showsAsSleeping } from '../session/sleep/store.ts';
 import { readChatHold } from '../session/status.ts';
-import { listSessionNames } from '../tmux/tmux.ts';
 import { parseFlags } from './flags.ts';
 import { outstandingLines } from './relay.ts';
 
@@ -68,7 +68,7 @@ export async function cmdInbox(args: string[]): Promise<number> {
   if (unread.length === 0) {
     console.log(`(${name}: no unread messages)`);
   } else {
-    const running = (await listSessionNames(m)).has(name);
+    const running = await isSessionHostRunning(m, name);
     const daemonHold = readChatHold(name);
     const now = Date.now();
     const ctx = {
@@ -78,7 +78,7 @@ export async function cmdInbox(args: string[]): Promise<number> {
       sleeping: showsAsSleeping(m, recipient, running),
       nowMs: now,
       isOwner: name === OWNER,
-      chatDeliverable: providerFor(recipient).inspectChatPane !== undefined,
+      chatDeliverable: supportsManagedInput(recipient),
       daemonHold,
     };
     for (const { msg } of unread) {

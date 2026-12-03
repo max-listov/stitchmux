@@ -11,7 +11,7 @@ import { managedRuntimeRoot, readManagedRuntimeStatus } from '../runtime/status.
 import type { MachineConfig, Session } from '../types.ts';
 import { log } from '../util/log.ts';
 import { clearConversationSeen } from './conversationSeen.ts';
-import { isSessionHostRunning, stopSessionHost } from './host.ts';
+import { directSupervisorPath, isSessionHostRunning, stopSessionHost } from './host.ts';
 import { clearLifecycleBlock } from './lifecycleBlocks.ts';
 import { loadPendingRows } from './pendingStore.ts';
 import { recoverPromotionsUnlocked } from './promotion.ts';
@@ -142,6 +142,7 @@ function cleanupOldNameState(m: MachineConfig, oldName: string): void {
   clearLifecycleBlock(m, oldName);
   clearConversationSeen(oldName);
   clearChatCredential(m, oldName);
+  rmSync(directSupervisorPath(m, oldName), { force: true });
   rmSync(nativeCommandPath(m, oldName), { force: true });
   rmSync(nativeReceiptPath(m, oldName), { force: true });
 }

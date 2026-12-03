@@ -11,6 +11,7 @@ import {
   observedPanes,
   observedPeerPanes,
   observedSessionInventory,
+  observedTmuxSessions,
 } from '../monitoring/tmux.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import { managedRuntimeView } from '../runtime/view.ts';
@@ -323,6 +324,7 @@ export async function observeOnce(
   captured?: (observation: {
     created: ReadonlyMap<string, number>;
     agentPanes: ReadonlyMap<string, string>;
+    tmuxSessions?: ReadonlySet<string>;
     panes: ReadonlyMap<string, string | null>;
   }) => Promise<void>,
 ): Promise<number> {
@@ -384,6 +386,7 @@ export async function observeOnce(
     await captured({
       created: running,
       agentPanes: observedAgentPanes(m),
+      tmuxSessions: observedTmuxSessions(m),
       panes: observedPeerPanes(m, panes),
     });
   return emitted;

@@ -11,6 +11,7 @@ import {
   writeRuntimeInterrupt,
 } from '../../../runtime/interrupt.ts';
 import type { NativeSnapshot } from '../../../runtime/projectionSchema.ts';
+import { usesDirectSessionHost } from '../../../session/hostKind.ts';
 import { loadSessions } from '../../../session/registry.ts';
 import { sleepBlocksStart } from '../../../session/sleep/store.ts';
 import { clearChatHold, writeChatHold } from '../../../session/status.ts';
@@ -123,13 +124,14 @@ async function applyLocked(
   if (contextMutationPending(m, session)) return false;
   if (!observed.connected || observed.state !== 'idle' || observed.turn?.status === 'inProgress')
     return false;
-  if (session.delegation === undefined && (await deps.typing(m, session.name, 3))) {
+  const hasTerminal = !usesDirectSessionHost(m, session);
+  if (hasTerminal && (await deps.typing(m, session.name, 3))) {
     await hold('a human typed in that pane a moment ago');
     return false;
   }
   let gated = false;
   try {
-    if (session.delegation === undefined) {
+    if (hasTerminal) {
       gated = await deps.gate(m, session.name, false);
       if (!gated) {
         await hold('native client input could not be gated');

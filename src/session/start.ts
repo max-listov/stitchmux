@@ -5,12 +5,17 @@ import type { MachineConfig, PendingSession } from '../types.ts';
 import { SELF_ARGV_NO_ENV_FILE } from '../util/env.ts';
 import { log } from '../util/log.ts';
 import { launchInBoundary } from './boundary.ts';
-import { isSessionHostRunning, startDirectSupervisor, startTmuxHostSession } from './host.ts';
-import { usesDirectHost } from './hostKind.ts';
+import {
+  isDirectSessionRunning,
+  isSessionHostRunning,
+  startDirectSupervisor,
+  startTmuxHostSession,
+} from './host.ts';
+import { usesDirectSessionHost } from './hostKind.ts';
 import { findSession, loadSessions } from './registry.ts';
 import { tuiBootstrapWrapperArgv, tuiWrapperArgv } from './tuiWrapper.ts';
 
-/** Start stitchmux's supervisor under `DirectSessionHost` (plugin/tmux-less) or `tmux` (minimal POSIX wrapper for interactive TUI sessions). Idempotent. */
+/** Start stitchmux's supervisor under `DirectSessionHost` (headless native / plugin / tmux-less) or `tmux` (interactive TUI and terminal-attached native sessions). Idempotent. */
 export async function startSession(
   m: MachineConfig,
   name: string,
@@ -22,11 +27,12 @@ export async function startSession(
     return;
   }
   const session = findSession(loadSessions(m), name);
+  const direct = usesDirectSessionHost(m, session);
   const command =
-    !usesDirectHost(m) && session !== undefined && !hasNativeRuntime(session)
+    !direct && session !== undefined && !hasNativeRuntime(session)
       ? tuiWrapperArgv(m, name)
       : [...SELF_ARGV_NO_ENV_FILE, '_run', name];
-  if (usesDirectHost(m)) {
+  if (direct) {
     if (session !== undefined && !hasNativeRuntime(session)) {
       throw new Error(
         `Session '${name}' requires an interactive terminal (tmux-not-configured); use a native runtime or configure tmuxBin`,
@@ -59,18 +65,25 @@ export async function startBootstrapSession(
 ): Promise<void> {
   const { session, operation, generation } = pending;
   const { name, dir } = session;
-  if (await isSessionHostRunning(m, name)) throw new Error(`${name} already running`);
-  const usePosixCodexBootstrap =
-    !usesDirectHost(m) && session.agent === 'codex' && !hasNativeRuntime(session);
+  const direct = usesDirectSessionHost(m, session);
+  // A brand-new native bootstrap has no legacy tmux session; checking only the direct host avoids
+  // poking a degraded tmux server during cold headless native session creation.
+  const alreadyRunning = direct
+    ? await isDirectSessionRunning(m, name)
+    : await isSessionHostRunning(m, name);
+  if (alreadyRunning) throw new Error(`${name} already running`);
+  const usePosixCodexBootstrap = !direct && session.agent === 'codex' && !hasNativeRuntime(session);
   const command = usePosixCodexBootstrap
     ? tuiBootstrapWrapperArgv(m, generation, name)
     : [...SELF_ARGV_NO_ENV_FILE, '_bootstrap', generation];
-  const extraEnv: Record<string, string> = { STITCHMUX_BOOTSTRAP_GENERATION: generation };
+  const tmuxEnv: Record<string, string> = { STITCHMUX_BOOTSTRAP_GENERATION: generation };
+  const directExtraEnv: Record<string, string | undefined> = { ...tmuxEnv };
   // The SDK's standalone forkSession reads the owning process environment, before a query exists.
   if (session.agent === 'claude' && operation.kind === 'fork') {
     const profile = claudeExecutorProfile(m, session);
-    if (usesDirectHost(m)) {
-      if (profile.claudeConfigDir !== 'default') extraEnv.CLAUDE_CONFIG_DIR = profile.home;
+    if (direct) {
+      directExtraEnv.CLAUDE_CONFIG_DIR =
+        profile.claudeConfigDir === 'default' ? undefined : profile.home;
     } else {
       command.unshift(
         '/usr/bin/env',
@@ -80,7 +93,7 @@ export async function startBootstrapSession(
       );
     }
   }
-  if (usesDirectHost(m)) {
+  if (direct) {
     if (!hasNativeRuntime(session)) {
       throw new Error(
         `Session '${name}' requires an interactive terminal (tmux-not-configured); use a native runtime or configure tmuxBin`,
@@ -91,7 +104,7 @@ export async function startBootstrapSession(
       dir,
       sessionId: generation,
       cmd: command,
-      extraEnv,
+      extraEnv: directExtraEnv,
       generation,
       ...(session.resourceLimits === undefined ? {} : { limits: session.resourceLimits }),
     });
@@ -103,6 +116,6 @@ export async function startBootstrapSession(
     name,
     dir,
     cmd: launchInBoundary({ uuid: generation, resourceLimits: session.resourceLimits }, command),
-    extraEnv,
+    extraEnv: tmuxEnv,
   });
 }

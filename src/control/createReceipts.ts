@@ -17,6 +17,8 @@ import { assertInferenceFreeCreate } from '../runtime/creation.ts';
 import { hasNativeRuntime, type RuntimeMode } from '../runtime/modes.ts';
 import {
   assertHostProcessSandboxAvailable,
+  assertSandboxProbeAvailable,
+  type ProcessSandboxProbeResult,
   probeHostProcessSandbox,
 } from '../runtime/processSandbox.ts';
 import {
@@ -195,19 +197,20 @@ export async function preflightCreateInference(input: {
   delegation?: unknown;
   modelSelection?: { provider: string; model: string } | undefined;
   signal: AbortSignal;
-}): Promise<void> {
+}): Promise<ProcessSandboxProbeResult | undefined> {
   const needsProbe =
     input.agent === 'antigravity' &&
     (input.initialization === 'no-inference' || input.delegation !== undefined);
-  const sandboxAvailable = needsProbe
-    ? (await probeHostProcessSandbox(input.m, { signal: input.signal })).available
+  const sandboxVerdict = needsProbe
+    ? await probeHostProcessSandbox(input.m, { signal: input.signal })
     : undefined;
   if (
     input.agent === 'antigravity' &&
     input.delegation !== undefined &&
-    sandboxAvailable === false
+    sandboxVerdict !== undefined &&
+    !sandboxVerdict.available
   ) {
-    await assertHostProcessSandboxAvailable(input.m, { signal: input.signal });
+    assertSandboxProbeAvailable(sandboxVerdict);
   }
   assertInferenceFreeCreate(
     {
@@ -217,8 +220,9 @@ export async function preflightCreateInference(input: {
       delegation: input.delegation,
       modelSelection: input.modelSelection,
     },
-    sandboxAvailable === undefined ? {} : { processSandboxAvailable: sandboxAvailable },
+    sandboxVerdict === undefined ? {} : { processSandboxAvailable: sandboxVerdict.available },
   );
+  return sandboxVerdict;
 }
 
 /**
@@ -237,11 +241,13 @@ export async function resolveCreateExecutionPolicy(input: {
   grantLimits?: SessionResourceLimits | undefined;
   parentSandbox?: SandboxPolicy | undefined;
   parentLimits?: SessionResourceLimits | undefined;
+  preflightedSandbox?: ProcessSandboxProbeResult | undefined;
   signal: AbortSignal;
 }): Promise<{
   sandbox?: SandboxPolicy;
   sandboxUnixSockets?: SandboxUnixSocket[];
   resourceLimits?: SessionResourceLimits;
+  sandboxVerdict?: ProcessSandboxProbeResult;
 }> {
   const delegatedSandbox: SandboxPolicy | undefined =
     input.agent === 'antigravity' && input.delegated ? 'workspace-readonly' : undefined;
@@ -266,11 +272,16 @@ export async function resolveCreateExecutionPolicy(input: {
           : 'OS process sandbox requires a native runtime',
     });
   }
-  if (requiresSandbox) await assertHostProcessSandboxAvailable(input.m, { signal: input.signal });
+  const sandboxVerdict = requiresSandbox
+    ? input.preflightedSandbox !== undefined
+      ? assertSandboxProbeAvailable(input.preflightedSandbox)
+      : await assertHostProcessSandboxAvailable(input.m, { signal: input.signal })
+    : input.preflightedSandbox;
   return {
     ...(sandbox === undefined ? {} : { sandbox }),
     ...(sandboxUnixSockets === undefined ? {} : { sandboxUnixSockets }),
     ...(resourceLimits === undefined ? {} : { resourceLimits }),
+    ...(sandboxVerdict === undefined ? {} : { sandboxVerdict }),
   };
 }
 

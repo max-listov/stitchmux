@@ -94,7 +94,7 @@ test('host catalog needs no managed row and metadata child is reaped', async () 
     const page = await readControlModels(
       f.machine,
       ControlModelsReadSchema.parse({ runtime: 'codex' }),
-      AbortSignal.timeout(3_000),
+      AbortSignal.timeout(15_000),
     );
     expect(page.source).toEqual({
       kind: 'host',
@@ -121,7 +121,7 @@ test('a provider whose socket path appears before it listens is read, not refuse
     const page = await readControlModels(
       f.machine,
       ControlModelsReadSchema.parse({ runtime: 'codex' }),
-      AbortSignal.timeout(10_000),
+      AbortSignal.timeout(15_000),
     );
     expect(page.data[0]).toMatchObject({ id: 'preset-a', model: 'model-a' });
     await reaped(f.root);

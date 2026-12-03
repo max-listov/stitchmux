@@ -4,10 +4,10 @@ import { providerFor } from '../agent/index.ts';
 import { chatOverrideLabel } from '../config/chat.ts';
 import { forwardIfRemote } from '../fleet/forward.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
+import { stopSessionHost } from '../session/host.ts';
 import { clearLifecycleBlock } from '../session/lifecycleBlocks.ts';
 import { findSession, loadSessions, updateSessionUuid } from '../session/registry.ts';
 import { startSession } from '../session/start.ts';
-import { killSession } from '../tmux/tmux.ts';
 import type { Session } from '../types.ts';
 import { log } from '../util/log.ts';
 import { parseFlags } from './flags.ts';
@@ -90,7 +90,7 @@ export async function cmdRenew(args: string[] = []): Promise<number> {
   }
   // The verdict was about the conversation that just stopped being this session's.
   clearLifecycleBlock(m, name);
-  await killSession(m, name); // a supervisor still holding the old uuid must not race the new one
+  await stopSessionHost(m, name); // a supervisor still holding the old uuid must not race the new one
   await startSession(m, name, s.dir);
   log.info({ msg: 'session renewed', name, uuid, abandoned: present });
   console.log(renewSummary(s, uuid));

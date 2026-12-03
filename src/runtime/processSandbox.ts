@@ -145,6 +145,18 @@ export function sandboxProbeOptionsFromMachine(
   };
 }
 
+export type { ProcessSandboxProbeResult };
+
+/** Throw typed `SANDBOX_UNAVAILABLE` when a host sandbox probe reported unavailability. */
+export function assertSandboxProbeAvailable(
+  verdict: ProcessSandboxProbeResult,
+): Extract<ProcessSandboxProbeResult, { available: true }> {
+  if (!verdict.available) {
+    throw refusals.errors.SANDBOX_UNAVAILABLE({ message: verdict.reason });
+  }
+  return verdict;
+}
+
 /** Probe whether the host OS can establish a fail-closed process sandbox (`bwrap` / Seatbelt). */
 export async function probeHostProcessSandbox(
   m?: Pick<MachineConfig, 'bwrapBin' | 'sandboxExecBin'>,
@@ -158,11 +170,7 @@ export async function assertHostProcessSandboxAvailable(
   m?: Pick<MachineConfig, 'bwrapBin' | 'sandboxExecBin'>,
   overrides: ProcessSandboxProbeOptions = {},
 ): Promise<Extract<ProcessSandboxProbeResult, { available: true }>> {
-  const verdict = await probeHostProcessSandbox(m, overrides);
-  if (!verdict.available) {
-    throw refusals.errors.SANDBOX_UNAVAILABLE({ message: verdict.reason });
-  }
-  return verdict;
+  return assertSandboxProbeAvailable(await probeHostProcessSandbox(m, overrides));
 }
 
 export interface SessionProcessSandboxOptions {

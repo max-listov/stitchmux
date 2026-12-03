@@ -26,23 +26,28 @@ with zero pre-installed CLI prerequisites (`tmux`, `claude`, or Xcode Command Li
     envelope) so the host application authenticates immediately over `x-stitchmux-grant` with a
     scoped App Grant.
 
-## 2. `tmux`-less supervision (`DirectSessionHost`) and work boundaries
+## 2. Direct supervision (`DirectSessionHost`) and work boundaries
 
-When `pluginMode: true` or `tmuxBin` is not configured, `src/session/host.ts` selects
-`DirectSessionHost`:
+`src/session/hostKind.ts` (`usesDirectSessionHost`) selects `DirectSessionHost` (`src/session/host.ts`)
+both for every session when `pluginMode: true` or `tmuxBin` is not configured, and on `tmux`-enabled
+hosts for headless native sessions (`claude --runtime native`, `antigravity`, `opencode`, `custom`)
+plus delegated `codex --runtime app-server` sessions (`delegation !== undefined`):
 
 - `_run` and `_bootstrap` supervisors are spawned directly with `detached: true` in their own
-  process group (`stdio: 'ignore'`), so running native agent sessions **survive host plugin daemon
-  restarts**.
+  process group (`stdio: 'ignore'`) under a per-session start lock, with caller session, tmux, and
+  provider-internal environment keys stripped (`buildDirectChildEnv`), so running native agent
+  sessions **survive daemon and host plugin restarts** without inheriting caller identity or tmux
+  QoS constraints.
 - Each supervisor's `(pid, ProcessInstance)` identity (`stitchkit/process`) is persisted atomically
   (`0o600`) in `<stateDir>/direct-supervisors/<name>.json`. On observation, heal, stop, and sleep
   reconciliation, StitchMux verifies the live process against the recorded `ProcessInstance`
   (`pid` + `startTime`), preventing PID-reuse collisions.
-- `OwnedCodex` runs headless (omitting the interactive `codex resume --remote` TUI client) under
-  `DirectSessionHost` or when stdout is not a TTY.
+- `OwnedCodex` runs headless (omitting the interactive `codex resume --remote` TUI client and
+  terminal pane gates) whenever `usesDirectSessionHost(m, session)` is true or stdout is not a TTY.
 - `src/session/boundary.ts` delegates session work-boundary placement to
-  `stitchkit/service-host/work` (`workCommand`, `probeWorkBoundary`, `WorkScopeLimits`), wrapping
-  into transient systemd scopes on Linux when available and recording process-root boundaries
+  `stitchkit/service-host/work` (`workCommand`, `probeWorkBoundary`, `WorkScopeLimits`), assigning
+  a unique run-scoped unit identifier within StitchKit's ID/label length limits on Linux so fast
+  restarts and wakes never collide with draining scopes, and recording process-root boundaries
   otherwise.
 
 ## 3. Official signed plugin artifact and macOS Hardened Runtime contract

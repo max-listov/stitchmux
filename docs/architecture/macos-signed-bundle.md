@@ -4,7 +4,7 @@ description: How StitchMux attributes macOS TCC and Login Items permissions to a
 type: architecture
 status: active
 created: 2026-11-23 12:48 +08:00
-updated: 2026-12-02 11:30 +08:00
+updated: 2026-12-03 13:17 +08:00
 ---
 
 # macOS Signed Bundle & Managed `tmux` LaunchAgent
@@ -27,6 +27,9 @@ On macOS, TCC Privacy & Security permissions (Screen Recording, Automation, Loca
    - Both LaunchAgents use `ProcessType: Interactive` rather than `Background` or omitted `Standard`: per `launchd.plist(5)`, `Background` (`PRI=4T`) and even unspecified `Standard` (`PRI=20`) throttle CPU and I/O bandwidth under load, which starves the daemon event loop, admission locks, shutdown drain, and supervised agent sessions inside `tmux`. `Interactive` (`PRI=31`) runs unthrottled like foreground apps.
    - Pairing the signed `.app` launcher with `AssociatedBundleIdentifiers` binds both LaunchAgents in Background Task Management (`sfltool dumpbtm`) to `Parent Identifier: 2.<bundleId>` so System Settings → Login Items displays the **StitchMux** app card with `AppIcon.icns`.
    - Separating `com.stitchmux.tmux` from `com.stitchmux.daemon` preserves the guarantee that live tmux sessions survive daemon restarts and updates while keeping their responsible ancestor alive under `stitchmux.app`.
+   - **Headless native runtimes under `DirectSessionHost`:** headless native sessions without an interactive terminal composer (`claude --runtime native`, `antigravity`, `opencode`, `custom`, and delegated `codex --runtime app-server`) launch directly via `DirectSessionHost` (`src/session/hostKind.ts` `usesDirectSessionHost`, `src/session/host.ts` `startDirectSupervisor`) instead of inside `com.stitchmux.tmux`. When started by `com.stitchmux.daemon`, each detached (`setsid()`) supervisor inherits `ProcessType: Interactive` (`PRI = 31`) and `stitchmux.app` as its responsible PID, survives `launchctl kickstart -k` and `bootout` of `com.stitchmux.daemon` without being throttled by a drifted background `com.stitchmux.tmux` agent, and is tracked via `(pid, ProcessInstance)`. Two operational boundaries apply:
+     1. Once a daemon restart terminates the old `stitchmux-launcher` parent, macOS resets a surviving detached child's `responsiblePid` to itself until that session is next restarted or healed under the new daemon.
+     2. CLI/TUI commands (`stitchmux new|start|restart|wake`) spawn direct supervisors in the calling process's tree, so they inherit the caller's QoS and TCC attribution (for example, the caller's terminal or a background tmux pane) rather than `com.stitchmux.daemon`'s. Interactive TUI sessions (`claude`/`codex` TUI) and non-delegated `codex app-server` (which keeps an interactive terminal client pane) use `com.stitchmux.tmux`.
 
 3. **Login startup race elimination:**
    - Because `launchd` starts `com.stitchmux.daemon` and `com.stitchmux.tmux` in parallel at login, `cmdDaemon` and `newSession` call `waitForManagedTmuxReady` on macOS whenever the managed tmux LaunchAgent plist is present.

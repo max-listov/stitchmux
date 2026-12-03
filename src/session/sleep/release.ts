@@ -9,7 +9,7 @@ import { readManagedRuntimeStatus } from '../../runtime/status.ts';
 import { forgetAgentPane } from '../../tmux/agentPane.ts';
 import { hasSession, killSession } from '../../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../../types.ts';
-import { isDirectSessionRunning } from '../host.ts';
+import { isDirectSessionRunning, pidExists } from '../host.ts';
 import { hasTmuxHost } from '../hostKind.ts';
 import { clearStatus } from '../status.ts';
 import { isProviderExecutable } from './processTree.ts';
@@ -18,16 +18,6 @@ import type { SleepRecord } from './schema.ts';
 
 function refuse(code: RefusalCode, message: string): never {
   throw refusals.errors[code]({ message });
-}
-
-function pidExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM means the PID exists under another uid; ESRCH means it is gone.
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }
 
 export function processesReleased(row: SleepRecord): boolean {
@@ -83,9 +73,8 @@ export async function tmuxSessionAlive(
   name: string,
   signal?: AbortSignal,
 ): Promise<boolean | null> {
-  if (!hasTmuxHost(m)) {
-    return isDirectSessionRunning(m, name);
-  }
+  if (await isDirectSessionRunning(m, name)) return true;
+  if (!hasTmuxHost(m)) return false;
   try {
     return await hasSession(m, name, signal);
   } catch (error) {
