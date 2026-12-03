@@ -730,15 +730,20 @@ test('concurrent startDirectSupervisor calls serialize under lock and stopDirect
       }),
     ]);
     expect(first.pid).toBe(second.pid);
-    const deadline = Date.now() + 2_000;
-    while (!existsSync(spawnCountFile) && Date.now() < deadline) {
+    const deadline = Date.now() + 5_000;
+    let raw = '';
+    while (Date.now() < deadline) {
+      if (existsSync(spawnCountFile)) {
+        raw = readFileSync(spawnCountFile, 'utf8');
+        if (raw.includes('\n')) break;
+      }
       await Bun.sleep(25);
     }
-    const pids = readFileSync(spawnCountFile, 'utf8')
+    const pids = raw
       .trim()
       .split('\n')
       .filter((line) => line.length > 0);
-    expect(pids.length).toBe(1);
+    expect(pids).toEqual([String(first.pid)]);
 
     // Wrong generation must NOT kill or delete the live supervisor record.
     expect(await stopDirectSupervisorIfGeneration(m, 'locked-direct', genB)).toEqual({
@@ -753,6 +758,11 @@ test('concurrent startDirectSupervisor calls serialize under lock and stopDirect
       lingering: null,
     });
     expect(await isDirectSessionRunning(m, 'locked-direct')).toBe(false);
+    const finalPids = readFileSync(spawnCountFile, 'utf8')
+      .trim()
+      .split('\n')
+      .filter((line) => line.length > 0);
+    expect(finalPids).toEqual([String(first.pid)]);
   } finally {
     await stopDirectSupervisor(m, 'locked-direct').catch(() => undefined);
     rmSync(root, { recursive: true, force: true });
