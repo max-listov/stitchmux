@@ -6,6 +6,10 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.101.6] — 2026-12-03
+
+Run headless native runtimes on DirectSessionHost instead of tmux and deduplicate create/fork OS sandbox probes
+
 - Headless native runtimes (`claude --runtime native`, `antigravity`, `opencode`, `custom`) and delegated `codex --runtime app-server` sessions now launch through `DirectSessionHost` instead of `tmux` even when `tmux` is configured, decoupling them from a drifted macOS `com.stitchmux.tmux` background QoS job (`PRI = 4`) while reporting `tmux: null` with live uptime, clean caller environment isolation, unique Linux transient scope names across restarts, and dual-host support across `list`, `logs`, `inbox`, `wait`, `dir`, `attach`, `window`, `restart --all`, TUI actions, steering, and sleep/wake.
 - Control-plane `session.create` and native fork now probe the host OS process sandbox at most once across inference preflight, execution-policy resolution, and managed session bootstrap preflight instead of spawning duplicate `bwrap` / `sandbox-exec` checks.
 
