@@ -173,6 +173,7 @@ async function run(
     }
     if (connection === null) throw new Error('Native App Server exited before admission');
     let session = await connection.admit(promote !== undefined, abort.signal);
+    if (stopping) return;
     if (child.exitCode !== null) throw new Error('Native App Server exited during admission');
     if (promote !== undefined) session = await promote(session.uuid);
     admitted = true;

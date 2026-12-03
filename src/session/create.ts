@@ -43,6 +43,7 @@ import { clearLifecycleBlockIfGeneration, readLifecycleBlock } from './lifecycle
 import { loadPendingSessions, removePendingSession, reservePendingSession } from './pending.ts';
 import {
   appendSession,
+  clearUnownedChatCredential,
   findSession,
   loadSessions,
   removeSessionIfGeneration,
@@ -152,6 +153,7 @@ async function createClaude(m: MachineConfig, input: CreateManagedInput): Promis
     return session;
   } catch (error) {
     await removeSessionIfUuid(m, session.name, session.uuid);
+    await clearUnownedChatCredential(m, session.name);
     throw error;
   }
 }
@@ -173,6 +175,7 @@ async function rollbackPending(
   await removePendingSession(m, pending.generation);
   await removeSessionIfGeneration(m, pending.session.name, pending.generation);
   await clearLifecycleBlockIfGeneration(m, pending.session.name, pending.generation);
+  await clearUnownedChatCredential(m, pending.session.name);
   throw new Error(error);
 }
 

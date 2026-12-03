@@ -51,6 +51,7 @@ export async function runCustomProcess(
       );
       try {
         await owner.open();
+        if (abort.signal.aborted) return;
         if (promote) await promote(session);
         writeLaunchStamp(session.name, computeStamp(session, m, promptInvocation()));
         while (!abort.signal.aborted) {
@@ -67,6 +68,7 @@ export async function runCustomProcess(
           await wake.wait();
         }
       } catch (error) {
+        if (abort.signal.aborted) return;
         await recordRuntimeDiagnostic(m, session.name, 'custom-runtime', error);
         log.error({ msg: 'managed Custom runtime failed', name: session.name });
         throw new Error(

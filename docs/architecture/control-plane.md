@@ -4,7 +4,7 @@ description: Typed same-user IPC, bounded live snapshots and managed daemon life
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-12-03 01:18 +08:00
+updated: 2026-12-03 11:21 +08:00
 ---
 
 # Terminal-меню
@@ -275,15 +275,19 @@ or `thread/resume`. Failure retains only the last
 bounded diagnostic in owner-only `control/catalog-diagnostic.json` (0600), never in the response;
 an in-process caller also gets the reason as the error's `cause`, which the wire envelope omits.
 
-That read outlives the call that asked for it. A metadata App Server's cold start was measured at
-18–22 s on a loaded host against the 5 s call budget, so every call timed out and the next paid the
-same start again. The daemon reads the host catalog once at start and keeps the last answer per
-input; a call returns it with `source.observedAt` and `freshness` — `live` within ten minutes of the
-read, `stale` after, when the same call also starts one fresh read in the background. A call that
-finds no answer yet waits four seconds and is then refused as `UNAVAILABLE` with a message that says
-the read is still running; the read itself has its own 60 s budget and fills the answer for the
-next call. A failed read keeps the previous answer. Session-scoped and OpenCode catalogs are not
-cached: they answer from a runtime that is already running.
+That read outlives the call that asked for it. A metadata App Server's cold start can exceed a
+single call budget on a loaded host, so each host catalog read carries its own 60 s background
+budget and keeps the last answer per input with `source.observedAt` and `freshness`. Within ten
+minutes of `source.observedAt` a call returns the cached copy immediately as `live`. Once the
+ten-minute window expires, callers wait up to seven seconds on one deduplicated live refresh so
+strict callers receive `live` on the first call whenever the host probe responds in time, and
+degrade honestly to `stale` only if the probe fails or outruns that seven-second wait while the
+single 60 s background read continues. A call that finds no answer yet waits seven seconds and is
+then refused as `UNAVAILABLE` with a message that says the read is still running. Pre-aborted
+callers and closed caches fail immediately without starting a probe, a failed read keeps the
+previous answer for the next caller to retry, and recent provider `observedAt` timestamps are
+preserved instead of stretching the ten-minute freshness window across cache reloads. Session-scoped
+and OpenCode catalogs are not cached: they answer from a runtime that is already running.
 
 An optional exact `target` instead connects to that session's own socket; target and launch recipe
 are mutually exclusive. There is no fallback to a machine socket or another session. The returned
@@ -707,8 +711,9 @@ fetches the same line again.
   32 KiB of payload — the transport's bound, not this project's — heartbeats every 2 seconds.
   Unix transport applies physical socket backpressure; no cumulative lifetime cap on a stream.
 - Mutations: 8 concurrent globally, 1 per target, at most 256 active target keys, no queue.
-  Waits: 16 concurrent, deadline at most 60 seconds. Provider model reads: 4 concurrent with a
-  5-second deadline; one page holds at most 64 models and the declared-service response budget is
+  Waits: 16 concurrent, deadline at most 60 seconds. Provider model reads: 4 concurrent with an
+  8-second deadline (inside the 10-second `model.list` contract timeout); one page holds at most 64
+  models and the declared-service response budget is
   256 KiB. Body/request cap: 64 KiB; client response
   header cap: 16 KiB; shared unary response cap: 1 MiB + 1 KiB to accommodate external snapshots.
   Managed snapshot bounds remain 512 KiB. Client header deadline at most 65 seconds.

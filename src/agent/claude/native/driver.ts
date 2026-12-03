@@ -12,6 +12,11 @@ import type {
 import { isClaudeProfileBinding } from '../../../config/antigravityProfileSchema.ts';
 import { delegatedClaudeOptions } from '../../../delegation/claude.ts';
 import { readMcpOverlay, toClaudeSdkMcpServers } from '../../../runtime/mcpOverlay.ts';
+import {
+  assertHostProcessSandboxAvailable,
+  createSessionProcessSandbox,
+  declaredSessionEnvKeys,
+} from '../../../runtime/processSandbox.ts';
 import { readSelection } from '../../../runtime/selection.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { HOME } from '../../../util/home.ts';
@@ -61,6 +66,23 @@ export function claudeExecutorProfile(
     ...(implicit ? { claudeConfigDir: 'default' } : {}),
     env: executorProfileEnv(env),
   };
+}
+
+/** Prepare an OS process sandbox command wrapper when the session declares a sandbox profile. */
+export async function resolveClaudeSandboxWrapper(
+  m: MachineConfig,
+  session: Session,
+  profileHome: string,
+  signal: AbortSignal,
+): Promise<ClaudeSdkDriverConfig['wrapCommand'] | undefined> {
+  if (session.sandbox === undefined) return undefined;
+  await assertHostProcessSandboxAvailable(m, { signal });
+  return createSessionProcessSandbox(m, session, {
+    profile: session.sandbox,
+    ...(m.claudeBin === undefined ? {} : { executable: m.claudeBin }),
+    writableDirs: [profileHome],
+    extraEnvKeys: declaredSessionEnvKeys(m, session),
+  }).wrapCommand;
 }
 
 /** Build the `stitchkit/agent-executor/claude-sdk` driver configuration for one managed session. */

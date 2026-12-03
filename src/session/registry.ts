@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { verifySessionProfile } from '../agent/claude/namedProfiles.ts';
+import { clearChatCredential } from '../chat/auth.ts';
 import { sessionsPath } from '../config/paths.ts';
 import type { MachineConfig, PermissionMode, Session } from '../types.ts';
 import { loadPendingRows } from './pendingStore.ts';
@@ -378,4 +379,29 @@ export async function removeSessionIfGeneration(
 
 export async function writeSessionsUnlocked(m: MachineConfig, sessions: Session[]): Promise<void> {
   await writeReadyRows(m, sessions);
+}
+
+/**
+ * Remove `chat-auth/<name>` when neither an active (non-archived) registration nor a pending
+ * create transaction owns `name`. Serialized under `registry.lock` so a rolling-back create never
+ * deletes the capability file of a newer session that concurrently claimed the same name.
+ */
+export async function clearUnownedChatCredential(
+  m: MachineConfig,
+  name: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return withSessionRegistryLock(
+    m,
+    async () => {
+      signal?.throwIfAborted();
+      await recoverPromotionsUnlocked(m);
+      const existing = findSession(loadSessions(m), name);
+      if (existing !== undefined && !existing.archived) return false;
+      if (loadPendingRows(m).some((row) => row.session.name === name)) return false;
+      clearChatCredential(m, name);
+      return true;
+    },
+    signal,
+  );
 }

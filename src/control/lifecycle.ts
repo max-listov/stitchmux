@@ -39,7 +39,12 @@ import { privateRuntimeDirectory } from '../runtime/store.ts';
 import { createManagedSession } from '../session/create.ts';
 import { stopSessionHost } from '../session/host.ts';
 import { loadPendingSessions } from '../session/pending.ts';
-import { archiveSessionExact, findSession, loadSessions } from '../session/registry.ts';
+import {
+  archiveSessionExact,
+  clearUnownedChatCredential,
+  findSession,
+  loadSessions,
+} from '../session/registry.ts';
 import type { ChatPrincipal, MachineConfig } from '../types.ts';
 import { LOCK_TIMEOUT_MS, withLock } from '../util/lock.ts';
 import { log } from '../util/log.ts';
@@ -494,6 +499,7 @@ export async function archiveControlSession(
         }))
       : { killedPids: [], remainingPids: [] };
   const { killed: stopped } = await stopSessionHost(m, target.session);
+  await clearUnownedChatCredential(m, target.session);
   const bgAfter =
     existing !== undefined
       ? await cleanupSessionBackgroundProcesses(m, existing).catch(() => ({

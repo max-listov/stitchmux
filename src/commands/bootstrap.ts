@@ -16,7 +16,11 @@ import {
   promotePendingSession,
   removePendingSession,
 } from '../session/pending.ts';
-import { loadSessions, removeSessionIfGeneration } from '../session/registry.ts';
+import {
+  clearUnownedChatCredential,
+  loadSessions,
+  removeSessionIfGeneration,
+} from '../session/registry.ts';
 import { SessionSchema } from '../session/schema.ts';
 import { promptInvocation } from '../util/env.ts';
 import { setStderrLogging } from '../util/log.ts';
@@ -69,6 +73,7 @@ async function block(generation: string, error: string): Promise<number> {
     if (fork === null || fork.state === 'reserved') {
       await removeSessionIfGeneration(m, pending.session.name, generation);
       await removePendingSession(m, generation);
+      await clearUnownedChatCredential(m, pending.session.name);
     }
   } else {
     // Admission may already have promoted the row. A later client/identity failure still needs

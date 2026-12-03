@@ -34,6 +34,7 @@ export interface Mailboxes {
   pending: Map<string, PendingApproval>;
   publish: () => Promise<void>;
   report: (error: unknown) => Promise<void>;
+  signal?: AbortSignal;
 }
 
 /** Apply one decision the control plane wrote, and acknowledge it. */
@@ -119,11 +120,13 @@ async function setRuntimeMode(o: Mailboxes, requested: PermissionMode): Promise<
 }
 
 export async function restoreMode(o: Mailboxes): Promise<void> {
+  o.signal?.throwIfAborted();
   const request = readRuntimeMode(o.m, o.session);
   if (!shouldRestoreMode(request, o.session.registrationGeneration) || request === null) return;
   try {
     await setRuntimeMode(o, request.mode);
   } catch (error) {
+    if (o.signal?.aborted) throw o.signal.reason ?? error;
     await o.report(error);
   }
 }

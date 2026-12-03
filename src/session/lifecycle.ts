@@ -8,7 +8,12 @@ import { clearConversationSeen } from './conversationSeen.ts';
 import { stopSessionHost } from './host.ts';
 import { clearLifecycleBlock } from './lifecycleBlocks.ts';
 import { clearRemovedRegistrationState } from './registrationState.ts';
-import { findSession, loadSessions, removeSession } from './registry.ts';
+import {
+  clearUnownedChatCredential,
+  findSession,
+  loadSessions,
+  removeSession,
+} from './registry.ts';
 
 /**
  * Stopping, restarting and removing a registered session — what the commands and the control
@@ -92,6 +97,7 @@ export async function removeRegisteredSession(
   // and fail with IDENTITY_MISMATCH. The conversation and its native history stay.
   clearRemovedRegistrationState(m, removed);
   clearConversationSeen(name);
+  await clearUnownedChatCredential(m, name);
   log.info({ msg: 'session removed', name });
   return { lingering };
 }

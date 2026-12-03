@@ -1,5 +1,5 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { chatAuthPath } from '../config/paths.ts';
 import type { MachineConfig, Session } from '../types.ts';
@@ -17,6 +17,11 @@ export function rotateChatCredential(m: MachineConfig, session: Session): string
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(path, `${credential}\n`, { mode: 0o600 });
   return credential;
+}
+
+/** Remove the session's chat capability file. Safe when already absent. */
+export function clearChatCredential(m: MachineConfig, sessionName: string): void {
+  rmSync(chatAuthPath(m, sessionName), { force: true });
 }
 
 export function hasChatCredential(

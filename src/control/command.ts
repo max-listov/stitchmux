@@ -110,14 +110,18 @@ export async function rewindControlFiles(
 
 export function readControlMcpServers(m: MachineConfig, target: ManagedPeer) {
   const session = controlTarget(m, target);
+  if (!runtimeCapabilities(session).mcpControl)
+    throw refusals.errors.UNSUPPORTED({ message: 'This runtime does not report its MCP servers' });
   const read = readManagedRuntimeStatus(m, session);
   if (read.status !== 'live' || !read.snapshot)
     throw refusals.errors.UNAVAILABLE({ message: 'The native runtime is unavailable' });
   const servers = read.snapshot.mcpServers;
   if (servers === undefined)
-    // Not the same as a session with no servers: one is a runtime that does not report them, and
-    // an empty list would state a fact nobody established.
-    throw refusals.errors.UNSUPPORTED({ message: 'This runtime does not report its MCP servers' });
+    // MCP server status is populated in the background right after open so startup is never
+    // blocked by slow MCP probes; absence on a capable runtime is transient, not unsupported.
+    throw refusals.errors.UNAVAILABLE({
+      message: 'The native runtime has not published its MCP servers yet',
+    });
   return { target, data: servers };
 }
 

@@ -9,8 +9,8 @@ type CatalogRead = (input: ModelsReadInput, signal: AbortSignal) => Promise<Cont
 export const HOST_CATALOG_LIVE_MS = 10 * 60_000;
 /** The budget of one background read — a cold metadata App Server was measured at 18–22 s. */
 export const HOST_CATALOG_READ_MS = 60_000;
-/** How long a caller with no copy waits before being told the read is still running. */
-export const HOST_CATALOG_WAIT_MS = 4_000;
+/** How long a caller waits on a cold or expired read before receiving UNAVAILABLE or a stale fallback. */
+export const HOST_CATALOG_WAIT_MS = 7_000;
 
 interface Entry {
   catalog: ControlModelCatalog;
@@ -20,16 +20,19 @@ interface Entry {
 /**
  * The host catalog, read in the background and served from the last read.
  *
- * Reading it means starting a metadata App Server, and on a loaded machine that start alone took
- * 18–22 s against a 5 s call budget: every call timed out, the process was reaped, and the next call
- * paid the same cold start again. Nothing about the catalog needs that: it changes with provider
- * releases. So a read outlives the call that asked for it, the answer is kept, and a caller gets it
- * with the instant it was observed — `live` while it is recent, `stale` after, never presented as
- * computed on the spot.
+ * Reading it means starting a metadata App Server (or ACP probe), and on a loaded machine that
+ * start can exceed a single call budget — without caching, every call would time out, reap the
+ * process, and pay the same cold start again. Nothing about the catalog needs that: it changes with
+ * provider releases. So a read outlives the call that asked for it, the answer is kept, and a
+ * caller gets it with the instant it was observed — `live` while it is recent, `stale` only when
+ * a live refresh fails or cannot finish inside the caller wait budget.
  *
- * A caller that arrives before any read has finished waits a bounded moment and is then told so by
- * name, while the read carries on. One read per input at a time; a failed read keeps the last good
- * answer and is retried by the next caller.
+ * When a cached entry's TTL expires, callers wait boundedly (`waitMs`) on one deduplicated refresh
+ * so strict consumers receive `live` on the first call whenever the host probe responds in time,
+ * degrading honestly to `stale` only if the probe fails or outruns `waitMs`. A caller that arrives
+ * before any read has finished waits `waitMs` and is then refused as `UNAVAILABLE` while the read
+ * carries on. One read per input at a time; a failed read keeps the last good answer and is
+ * retried by the next caller.
  */
 export class HostCatalogCache {
   private readonly entries = new Map<string, Entry>();
@@ -58,8 +61,20 @@ export class HostCatalogCache {
     ]);
   }
 
+  private closedError(): Error {
+    return refusals.errors.UNAVAILABLE({ message: 'The model catalog cache is closed' });
+  }
+
+  private observedTimestamp(catalog: ControlModelCatalog, now: number): number {
+    const raw = catalog.source.observedAt;
+    if (!raw) return now;
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) && parsed <= now ? parsed : now;
+  }
+
   /** Start (or join) the read for this input. It is bounded by its own budget, not the caller's. */
   refresh(input: ModelsReadInput): Promise<Entry> {
+    if (this.lifetime.signal.aborted) return Promise.reject(this.closedError());
     const key = HostCatalogCache.key(input);
     const running = this.inflight.get(key);
     if (running) return running;
@@ -67,13 +82,22 @@ export class HostCatalogCache {
       this.lifetime.signal,
       AbortSignal.timeout(this.options.readMs),
     ]);
-    const pending = this.read(input, signal)
+    let raw: Promise<ControlModelCatalog>;
+    try {
+      raw = Promise.resolve(this.read(input, signal));
+    } catch (error) {
+      raw = Promise.reject(error);
+    }
+    const pending = raw
       .then((catalog) => {
-        const entry = { catalog, at: this.options.now() };
-        this.entries.set(key, entry);
+        const now = this.options.now();
+        const entry = { catalog, at: this.observedTimestamp(catalog, now) };
+        if (!this.lifetime.signal.aborted) this.entries.set(key, entry);
         return entry;
       })
-      .finally(() => this.inflight.delete(key));
+      .finally(() => {
+        if (this.inflight.get(key) === pending) this.inflight.delete(key);
+      });
     // A read nobody is waiting for must not surface as an unhandled rejection; the next caller
     // starts a fresh one and receives its outcome.
     pending.catch(() => {});
@@ -82,17 +106,27 @@ export class HostCatalogCache {
   }
 
   async get(input: ModelsReadInput, signal?: AbortSignal): Promise<ControlModelCatalog> {
+    if (this.lifetime.signal.aborted) throw this.closedError();
+    if (signal?.aborted) throw signal.reason;
     const entry = this.entries.get(HostCatalogCache.key(input));
     if (entry) {
-      if (this.options.now() - entry.at >= this.options.liveMs) void this.refresh(input);
-      return this.present(entry);
+      if (this.options.now() - entry.at < this.options.liveMs) return this.present(entry);
+      try {
+        const refreshed = await this.raceWithWait(this.refresh(input), signal);
+        if (refreshed.kind === 'settled') return this.present(refreshed.value);
+        return this.present(entry);
+      } catch {
+        if (signal?.aborted) throw signal.reason;
+        if (this.lifetime.signal.aborted) throw this.closedError();
+        return this.present(entry);
+      }
     }
-    const first = await Promise.race([this.refresh(input), this.waiting(signal)]);
-    if (first === 'waiting')
+    const first = await this.raceWithWait(this.refresh(input), signal);
+    if (first.kind === 'waiting')
       throw refusals.errors.UNAVAILABLE({
         message: 'The model catalog is still being read on this host; ask again shortly',
       });
-    return this.present(first);
+    return this.present(first.value);
   }
 
   close(): void {
@@ -111,16 +145,33 @@ export class HostCatalogCache {
     };
   }
 
-  private waiting(signal?: AbortSignal): Promise<'waiting'> {
+  private raceWithWait<T>(
+    pending: Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<{ kind: 'settled'; value: T } | { kind: 'waiting' }> {
+    if (this.lifetime.signal.aborted) return Promise.reject(this.closedError());
+    if (signal?.aborted) return Promise.reject(signal.reason);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => resolve('waiting'), this.options.waitMs);
-      signal?.addEventListener(
-        'abort',
-        () => {
-          clearTimeout(timer);
-          reject(signal.reason);
-        },
-        { once: true },
+      let settled = false;
+      const finish = (cb: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        this.lifetime.signal.removeEventListener('abort', onClose);
+        cb();
+      };
+      const onAbort = () => finish(() => reject(signal?.reason));
+      const onClose = () => finish(() => reject(this.closedError()));
+      const timer = setTimeout(
+        () => finish(() => resolve({ kind: 'waiting' })),
+        this.options.waitMs,
+      );
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.lifetime.signal.addEventListener('abort', onClose, { once: true });
+      pending.then(
+        (value) => finish(() => resolve({ kind: 'settled', value })),
+        (error) => finish(() => reject(error)),
       );
     });
   }

@@ -1,5 +1,7 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { ClaudeSdkSession } from 'stitchkit/agent-executor/claude-sdk';
 import {
+  planLimitsDue,
   planLimitsReadFailed,
   projectExecutorPlanLimits,
   unpublishedPlanLimits,
@@ -13,6 +15,9 @@ import { nativeContextUsage } from './context.ts';
 import { nativeMcpServers } from './mcp.ts';
 import type { NativeProjection } from './projection.ts';
 
+/** How often the sample is CHECKED, not how often it is read: `planLimitsDue` decides the read. */
+const PLAN_LIMITS_TICK_MS = 15_000;
+
 /**
  * What a session can be asked ABOUT itself via `ClaudeSdkSession`: its models, commands, account,
  * MCP servers, context window, and subscription plan limits.
@@ -23,11 +28,14 @@ export interface Discovery {
   sdkSession: ClaudeSdkSession | null;
   projection: NativeProjection;
   report: (error: unknown) => Promise<void>;
+  signal?: AbortSignal;
 }
 
 export async function loadCatalog(d: Discovery): Promise<void> {
+  d.signal?.throwIfAborted();
   try {
     const supported = await d.sdkSession?.supportedModels();
+    d.signal?.throwIfAborted();
     if (!supported) {
       if (d.session.initialization === 'no-inference')
         throw new Error('No-inference admission requires the runtime model catalog');
@@ -77,53 +85,63 @@ export async function loadCatalog(d: Discovery): Promise<void> {
       }
     }
   } catch (error) {
+    if (d.signal?.aborted) throw d.signal.reason ?? error;
     if (d.session.initialization === 'no-inference') throw error;
     await d.report(error);
   }
 }
 
 export async function loadCommands(d: Discovery): Promise<void> {
+  if (d.signal?.aborted) return;
   try {
     const supported = await d.sdkSession?.supportedCommands();
-    if (!supported) return;
+    if (!supported || d.signal?.aborted) return;
     await writeClaudeCommands(d.m, d.session, claudeCommands(supported));
   } catch (error) {
+    if (d.signal?.aborted) return;
     await d.report(error);
   }
 }
 
 export async function loadAccount(d: Discovery): Promise<void> {
+  if (d.signal?.aborted) return;
   try {
     const reported = await d.sdkSession?.accountInfo();
-    if (!reported) return;
+    if (!reported || d.signal?.aborted) return;
     const account = nativeAccount(reported);
     if (!accountIsEmpty(account)) d.projection.account = account;
   } catch (error) {
+    if (d.signal?.aborted) return;
     await d.report(error);
   }
 }
 
 export async function refreshMcpServers(d: Discovery): Promise<void> {
+  if (d.signal?.aborted) return;
   try {
     const reported = await d.sdkSession?.mcpServerStatus();
-    if (!reported) return;
+    if (!reported || d.signal?.aborted) return;
     d.projection.mcpServers = nativeMcpServers(reported);
   } catch (error) {
+    if (d.signal?.aborted) return;
     await d.report(error);
   }
 }
 
 export async function refreshContextUsage(d: Discovery): Promise<void> {
+  if (d.signal?.aborted) return;
   try {
     const reported = await d.sdkSession?.getContextUsage();
-    if (!reported) return;
+    if (!reported || d.signal?.aborted) return;
     d.projection.contextUsage = nativeContextUsage(reported, Date.now());
   } catch (error) {
+    if (d.signal?.aborted) return;
     await d.report(error);
   }
 }
 
 export async function refreshPlanLimits(d: Discovery): Promise<void> {
+  if (d.signal?.aborted) return;
   const sdkSession = d.sdkSession;
   if (sdkSession === null) {
     d.projection.planLimits ??= unpublishedPlanLimits(Date.now());
@@ -131,17 +149,91 @@ export async function refreshPlanLimits(d: Discovery): Promise<void> {
   }
   try {
     const read = await sdkSession.readUsage();
+    if (d.signal?.aborted) return;
     if (!read.supported) {
       d.projection.planLimits ??= unpublishedPlanLimits(Date.now());
       return;
     }
     d.projection.planLimits = projectExecutorPlanLimits(read.planLimits);
   } catch (error) {
+    if (d.signal?.aborted) return;
     d.projection.planLimits = planLimitsReadFailed(
       d.projection.planLimits,
       Date.now(),
       String(error),
     );
     await d.report(error);
+  }
+}
+
+export interface BackgroundTelemetryHandles {
+  signal: AbortSignal;
+  getDiscovery: () => Discovery;
+  publish: () => Promise<void>;
+}
+
+/**
+ * Non-blocking post-open telemetry runner for native Claude.
+ *
+ * `readUsage()` hits Anthropic's remote usage endpoint and can take tens of seconds; `mcpServerStatus()`
+ * can wait on external MCP server probes. Neither belongs on the admission path before
+ * `promotePendingSession()` or on the turn-completion publish path.
+ */
+export class ClaudeBackgroundTelemetry {
+  private planLimitsInFlight: Promise<void> | null = null;
+  private planLimitsFollowUp = false;
+
+  start(handles: BackgroundTelemetryHandles): void {
+    const { signal, getDiscovery, publish } = handles;
+    void (async () => {
+      if (signal.aborted) return;
+      await refreshMcpServers(getDiscovery());
+      if (signal.aborted) return;
+      await publish().catch(() => undefined);
+    })().catch(() => undefined);
+
+    void (async () => {
+      this.requestPlanLimits({ ...handles, followUp: false });
+      while (!signal.aborted) {
+        try {
+          await delay(PLAN_LIMITS_TICK_MS, undefined, { signal });
+        } catch (error) {
+          if (signal.aborted) return;
+          throw error;
+        }
+        if (signal.aborted) return;
+        if (this.planLimitsInFlight !== null) continue;
+        if (!planLimitsDue(getDiscovery().projection.planLimits, Date.now())) continue;
+        this.requestPlanLimits({ ...handles, followUp: false });
+      }
+    })().catch(() => undefined);
+  }
+
+  /**
+   * Schedule a deduplicated plan-limits refresh. When `followUp` is true (turn completion) and a
+   * refresh is already running, one immediate follow-up read runs once the current call settles so
+   * post-turn spend is not masked by a pre-turn startup read.
+   */
+  requestPlanLimits(handles: BackgroundTelemetryHandles & { followUp: boolean }): void {
+    const { signal, getDiscovery, publish, followUp } = handles;
+    if (signal.aborted) return;
+    if (this.planLimitsInFlight !== null) {
+      if (followUp) this.planLimitsFollowUp = true;
+      return;
+    }
+    const run = (async () => {
+      do {
+        this.planLimitsFollowUp = false;
+        if (signal.aborted) return;
+        await refreshPlanLimits(getDiscovery());
+        if (signal.aborted) return;
+        await publish().catch(() => undefined);
+      } while (this.planLimitsFollowUp && !signal.aborted);
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.planLimitsInFlight === run) this.planLimitsInFlight = null;
+      });
+    this.planLimitsInFlight = run;
   }
 }

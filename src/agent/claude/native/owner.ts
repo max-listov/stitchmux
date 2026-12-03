@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import type { EffortLevel } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentEngineTurn } from 'stitchkit/agent-executor';
 import {
@@ -21,31 +20,30 @@ import { tryNativeAdmission } from '../../../runtime/admission.ts';
 import { assertInferenceFreeCreate } from '../../../runtime/creation.ts';
 import { readRuntimeInput } from '../../../runtime/input.ts';
 import { registerRuntimeOwnership } from '../../../runtime/ownership.ts';
-import { planLimitsDue } from '../../../runtime/planLimits.ts';
-import {
-  assertHostProcessSandboxAvailable,
-  createSessionProcessSandbox,
-  declaredSessionEnvKeys,
-} from '../../../runtime/processSandbox.ts';
 import { readSelection } from '../../../runtime/selection.ts';
 import { ManagedRuntimeStatusWriter } from '../../../runtime/status.ts';
 import { nativeContextWake } from '../../../runtime/wake.ts';
 import { sleepBlocksStart } from '../../../session/sleep/store.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { recordClaudeSdkUsage } from '../../../usage/claudeSdk.ts';
+import { linkAbortSignal, raceUnrefTimeout } from '../../../util/abort.ts';
 import { log } from '../../../util/log.ts';
 import { grantIdentity } from '../../launch/identityEnv.ts';
 import { launchEnv } from '../launch.ts';
 import {
+  ClaudeBackgroundTelemetry,
   type Discovery,
   loadAccount,
   loadCatalog,
   loadCommands,
   refreshContextUsage,
-  refreshMcpServers,
-  refreshPlanLimits,
 } from './discovery.ts';
-import { claudeExecutorProfile, claudeSdkDriverConfig, loadAgentSdk } from './driver.ts';
+import {
+  claudeExecutorProfile,
+  claudeSdkDriverConfig,
+  loadAgentSdk,
+  resolveClaudeSandboxWrapper,
+} from './driver.ts';
 import { adoptNativeFork } from './fork.ts';
 import {
   applyInterrupt,
@@ -60,9 +58,6 @@ import { approvalRequest, type PendingApproval } from './permission.ts';
 import { TurnPickup } from './pickup.ts';
 import { NativeProjection } from './projection.ts';
 import { advanceTurn } from './turn.ts';
-
-/** How often the sample is CHECKED, not how often it is read: `planLimitsDue` decides the read. */
-const PLAN_LIMITS_TICK_MS = 15_000;
 
 /**
  * The single-writer owner for one native Claude conversation, driven through
@@ -84,6 +79,8 @@ export class ClaudeNativeOwner {
   private pendingInput = true;
   private sessionAbort = new AbortController();
   private contextAbort = new AbortController();
+  private detachExternalAbort: (() => void) | null = null;
+  private telemetry = new ClaudeBackgroundTelemetry();
   private contextPump: NativeContextPump = new NativeContextPump((error) => {
     void this.report(error);
   });
@@ -99,6 +96,7 @@ export class ClaudeNativeOwner {
       pending: this.pending,
       publish: () => this.publish(),
       report: this.report,
+      signal: this.sessionAbort.signal,
     };
   }
 
@@ -109,6 +107,7 @@ export class ClaudeNativeOwner {
       sdkSession: this.sdkSession,
       projection: this.projection,
       report: this.report,
+      signal: this.contextAbort.signal,
     };
   }
 
@@ -130,127 +129,144 @@ export class ClaudeNativeOwner {
     return this.failure;
   }
 
-  async open(): Promise<void> {
-    verifyManagedLaunchRecipe(this.m, this.session);
-    assertInferenceFreeCreate(this.session);
-    const generation = this.session.registrationGeneration;
-    if (!generation || !this.session.nativeSession)
-      throw new Error('Native Claude requires a managed registration');
-    this.projection.content = new ContentProducer(this.m, this.session, generation);
-    const env = launchEnv(this.m, this.session);
-    const sdk = await loadAgentSdk(this.m);
-    if (readNativeForkIntent(this.m, this.session) !== null) {
-      this.session = await adoptNativeFork(this.m, this.session, sdk);
-    }
-    grantIdentity(env, this.m, this.session);
-    const profile = claudeExecutorProfile(this.m, this.session, env);
-    this.usageEpoch = crypto.randomUUID();
-    const recordStderr = (chunk: string) => {
-      this.providerDiagnostic = (this.providerDiagnostic + chunk).slice(-8192);
-    };
-    let wrapCommand: ReturnType<typeof createSessionProcessSandbox>['wrapCommand'] | undefined;
-    if (this.session.sandbox !== undefined) {
-      await assertHostProcessSandboxAvailable(this.m, { signal: this.sessionAbort.signal });
-      const sandbox = createSessionProcessSandbox(this.m, this.session, {
-        profile: this.session.sandbox,
-        ...(this.m.claudeBin === undefined ? {} : { executable: this.m.claudeBin }),
-        writableDirs: [profile.home],
-        extraEnvKeys: declaredSessionEnvKeys(this.m, this.session),
-      });
-      wrapCommand = sandbox.wrapCommand;
-    }
-
-    this.driver = createClaudeSdkDriver(
-      claudeSdkDriverConfig({
-        m: this.m,
-        session: this.session,
-        sdk,
-        ...(wrapCommand === undefined ? {} : { wrapCommand }),
-        onProviderPid: (pid) => {
-          this.providerPid = pid;
-        },
-        stderr: recordStderr,
-        onQueryExit: (error) => {
-          this.handleQueryExit(error);
-        },
-        onPermissionRequest: (meta) => {
-          this.handlePermissionRequest(meta);
-        },
-        onTurnUsage: (usage) => {
-          this.handleTurnUsage(usage);
-        },
-        onEvent: (event) => {
-          this.projection.applyRuntimeEvent(event);
-          void this.publish().catch(() => undefined);
-        },
-        resolveFile: async (reference) => {
-          const bytes = this.resolvedFiles.get(reference);
-          if (bytes === undefined)
-            throw new Error(`Attached image ${reference} is not retained for this turn`);
-          return bytes;
-        },
-      }),
-    );
-
-    const nativeId = this.session.nativeSession?.id;
-    if (!nativeId) throw new Error('Native Claude requires a managed registration');
-    this.sdkSession = await this.driver.open({
-      profile,
-      cwd: this.session.dir,
-      nativeThreadId: nativeId,
-      signal: this.sessionAbort.signal,
-    });
-    // Ensure the underlying query process spawns eagerly at open (verifyDelegation already starts
-    // it for delegated sessions; for ordinary sessions initializationResult starts the loop now).
-    if (this.session.delegation === undefined) {
-      try {
-        await this.sdkSession.initializationResult();
-      } catch (error) {
-        if (
-          !(error instanceof Error && /does not support initializationResult/i.test(error.message))
-        )
-          throw error;
+  async open(signal?: AbortSignal): Promise<void> {
+    this.detachExternalAbort = linkAbortSignal(signal, this.contextAbort, this.sessionAbort);
+    try {
+      this.sessionAbort.signal.throwIfAborted();
+      verifyManagedLaunchRecipe(this.m, this.session);
+      assertInferenceFreeCreate(this.session);
+      const generation = this.session.registrationGeneration;
+      if (!generation || !this.session.nativeSession)
+        throw new Error('Native Claude requires a managed registration');
+      this.projection.content = new ContentProducer(this.m, this.session, generation);
+      const env = launchEnv(this.m, this.session);
+      const sdk = await loadAgentSdk(this.m);
+      this.sessionAbort.signal.throwIfAborted();
+      if (readNativeForkIntent(this.m, this.session) !== null) {
+        this.session = await adoptNativeFork(this.m, this.session, sdk, this.sessionAbort.signal);
       }
-    }
-    if (this.sdkSession.providerPid !== undefined) this.providerPid = this.sdkSession.providerPid;
-    this.projection.connected = true;
-    await restoreMode(this.mailboxes);
-    await loadCatalog(this.discovery);
-    const initialOptions = this.projection.selection?.options;
-    const stored = readSelection(this.m, this.session);
-    const initialEffort =
-      initialOptions?.runtime === 'claude'
-        ? initialOptions.effort
-        : stored?.options.runtime === 'claude'
-          ? stored.options.effort
-          : this.session.modelSelection?.effort;
-    if (initialEffort !== undefined) {
-      await this.sdkSession.applyFlagSettings({
-        effortLevel: initialEffort as EffortLevel,
+      this.sessionAbort.signal.throwIfAborted();
+      grantIdentity(env, this.m, this.session);
+      const profile = claudeExecutorProfile(this.m, this.session, env);
+      this.usageEpoch = crypto.randomUUID();
+      const recordStderr = (chunk: string) => {
+        this.providerDiagnostic = (this.providerDiagnostic + chunk).slice(-8192);
+      };
+      const wrapCommand = await resolveClaudeSandboxWrapper(
+        this.m,
+        this.session,
+        profile.home,
+        this.sessionAbort.signal,
+      );
+
+      this.driver = createClaudeSdkDriver(
+        claudeSdkDriverConfig({
+          m: this.m,
+          session: this.session,
+          sdk,
+          ...(wrapCommand === undefined ? {} : { wrapCommand }),
+          onProviderPid: (pid) => {
+            this.providerPid = pid;
+          },
+          stderr: recordStderr,
+          onQueryExit: (error) => {
+            this.handleQueryExit(error);
+          },
+          onPermissionRequest: (meta) => {
+            this.handlePermissionRequest(meta);
+          },
+          onTurnUsage: (usage) => {
+            this.handleTurnUsage(usage);
+          },
+          onEvent: (event) => {
+            this.projection.applyRuntimeEvent(event);
+            void this.publish().catch(() => undefined);
+          },
+          resolveFile: async (reference) => {
+            const bytes = this.resolvedFiles.get(reference);
+            if (bytes === undefined)
+              throw new Error(`Attached image ${reference} is not retained for this turn`);
+            return bytes;
+          },
+        }),
+      );
+
+      const nativeId = this.session.nativeSession?.id;
+      if (!nativeId) throw new Error('Native Claude requires a managed registration');
+      this.sdkSession = await this.driver.open({
+        profile,
+        cwd: this.session.dir,
+        nativeThreadId: nativeId,
+        signal: this.sessionAbort.signal,
       });
-    }
-    await loadCommands(this.discovery);
-    await loadAccount(this.discovery);
-    await refreshPlanLimits(this.discovery);
-    await refreshMcpServers(this.discovery);
-    this.serveContext(this.contextAbort.signal);
-    this.serveLimits(this.contextAbort.signal);
-    if (this.session.delegation !== undefined) {
-      await registerRuntimeOwnership(this.m, this.session, this.providerPid);
-    } else if (this.session.registrationGeneration !== undefined) {
-      await registerRuntimeOwnership(this.m, this.session, this.providerPid).catch((error) => {
-        log.warn({
-          msg: 'native claude ownership registration skipped',
-          name: this.session.name,
-          err: String(error),
+      // Ensure the underlying query process spawns eagerly at open (verifyDelegation already starts
+      // it for delegated sessions; for ordinary sessions initializationResult starts the loop now).
+      if (this.session.delegation === undefined) {
+        try {
+          await this.sdkSession.initializationResult();
+        } catch (error) {
+          if (
+            !(
+              error instanceof Error && /does not support initializationResult/i.test(error.message)
+            )
+          )
+            throw error;
+        }
+      }
+      this.sessionAbort.signal.throwIfAborted();
+      if (this.sdkSession.providerPid !== undefined) this.providerPid = this.sdkSession.providerPid;
+      this.projection.connected = true;
+      await restoreMode(this.mailboxes);
+      await loadCatalog(this.discovery);
+      const initialOptions = this.projection.selection?.options;
+      const stored = readSelection(this.m, this.session);
+      const initialEffort =
+        initialOptions?.runtime === 'claude'
+          ? initialOptions.effort
+          : stored?.options.runtime === 'claude'
+            ? stored.options.effort
+            : this.session.modelSelection?.effort;
+      if (initialEffort !== undefined) {
+        await this.sdkSession.applyFlagSettings({
+          effortLevel: initialEffort as EffortLevel,
         });
+      }
+      // Both read the already-cached initialization response in the SDK (0 ms); keeping them before
+      // `publish()` preserves immediate `command.list`/`account` availability after `session.create`.
+      await loadCommands(this.discovery);
+      await loadAccount(this.discovery);
+      this.sessionAbort.signal.throwIfAborted();
+      if (this.session.delegation !== undefined) {
+        await registerRuntimeOwnership(this.m, this.session, this.providerPid);
+      } else if (this.session.registrationGeneration !== undefined) {
+        await registerRuntimeOwnership(this.m, this.session, this.providerPid).catch((error) => {
+          log.warn({
+            msg: 'native claude ownership registration skipped',
+            name: this.session.name,
+            err: String(error),
+          });
+        });
+      }
+      this.sessionAbort.signal.throwIfAborted();
+      await recordDelegationApplied(this.m, this.session);
+      this.sessionAbort.signal.throwIfAborted();
+      await this.publish();
+      // Background tasks start only after initial admission/delegation status is published so
+      // `refreshPlanLimits` and `refreshMcpServers` never block `promotePendingSession()`.
+      this.serveContext(this.contextAbort.signal);
+      this.telemetry.start({
+        signal: this.contextAbort.signal,
+        getDiscovery: () => this.discovery,
+        publish: () => this.publish(),
       });
+    } catch (error) {
+      this.detachExternalAbort?.();
+      throw error;
     }
-    await recordDelegationApplied(this.m, this.session);
-    await this.publish();
   }
 
   private handleQueryExit(error: unknown): void {
+    if (this.sessionAbort.signal.aborted) return;
     this.failure ??= new Error('Native Claude stream failed', {
       cause: { error, stderr: this.providerDiagnostic },
     });
@@ -290,23 +306,6 @@ export class ClaudeNativeOwner {
     this.projection.applyTurnUsage(usage);
   }
 
-  private serveLimits(signal: AbortSignal): void {
-    void (async () => {
-      while (!signal.aborted) {
-        try {
-          await delay(PLAN_LIMITS_TICK_MS, undefined, { signal });
-        } catch (error) {
-          if (signal.aborted) return;
-          throw error;
-        }
-        if (signal.aborted) break;
-        if (!planLimitsDue(this.projection.planLimits, Date.now())) continue;
-        await refreshPlanLimits(this.discovery);
-        await this.publish();
-      }
-    })();
-  }
-
   /** Change the model for subsequent turns, keeping the published evidence in step. */
   async selectModel(model: string, turnId: string | null): Promise<void> {
     await this.sdkSession?.setModel(model);
@@ -342,11 +341,20 @@ export class ClaudeNativeOwner {
           this.pending.delete(delta.interactionId);
         }
         this.projection.applyDelta(delta);
-        if (this.projection.turn.status !== null && this.projection.turn.status !== 'inProgress') {
+        const turnEnded =
+          this.projection.turn.status !== null && this.projection.turn.status !== 'inProgress';
+        if (turnEnded) {
           await refreshContextUsage(this.discovery);
-          await refreshPlanLimits(this.discovery);
         }
         await this.publish();
+        if (turnEnded) {
+          this.telemetry.requestPlanLimits({
+            signal: this.contextAbort.signal,
+            getDiscovery: () => this.discovery,
+            publish: () => this.publish(),
+            followUp: true,
+          });
+        }
       }
     } catch (error) {
       if (!this.sessionAbort.signal.aborted) {
@@ -470,6 +478,7 @@ export class ClaudeNativeOwner {
   }
 
   async close(): Promise<void> {
+    this.detachExternalAbort?.();
     this.contextAbort.abort();
     this.sessionAbort.abort();
     await this.contextPump.close();
@@ -477,7 +486,7 @@ export class ClaudeNativeOwner {
     this.resolvedFiles.clear();
     this.projection.connected = false;
     try {
-      await Promise.race([this.sdkSession?.close() ?? Promise.resolve(), Bun.sleep(2_000)]);
+      await raceUnrefTimeout(this.sdkSession?.close() ?? Promise.resolve(), 2_000);
     } catch {
       // Best effort at shutdown; the session is going away either way.
     }

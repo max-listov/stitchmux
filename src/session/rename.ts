@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { clearChatCredential } from '../chat/auth.ts';
 import { commitCursors } from '../chat/cursors.ts';
 import { managedPeer, managedPeerKey } from '../chat/identity.ts';
 import { SESSION_NAME_RE } from '../chat/identitySchema.ts';
@@ -140,6 +141,7 @@ function cleanupOldNameState(m: MachineConfig, oldName: string): void {
   clearStatus(oldName);
   clearLifecycleBlock(m, oldName);
   clearConversationSeen(oldName);
+  clearChatCredential(m, oldName);
   rmSync(nativeCommandPath(m, oldName), { force: true });
   rmSync(nativeReceiptPath(m, oldName), { force: true });
 }
@@ -205,6 +207,7 @@ export async function renameRegisteredSession(
 
       const renamed: Session = { ...existing, name: newName };
       clearDeadTargetRuntimeDir(m, existing, renamed);
+      clearChatCredential(m, newName);
       await writeSessionsUnlocked(
         m,
         current.map((row) => (row.name === oldName ? renamed : row)),

@@ -34,6 +34,7 @@ import {
 import { nativeContextWake } from '../../runtime/wake.ts';
 import { sleepBlocksStart } from '../../session/sleep/store.ts';
 import type { MachineConfig, Session } from '../../types.ts';
+import { linkAbortSignal } from '../../util/abort.ts';
 import { HOME } from '../../util/home.ts';
 import { log } from '../../util/log.ts';
 import { verifySessionProfile } from '../claude/namedProfiles.ts';
@@ -141,6 +142,7 @@ export class AntigravityOwner {
   private liveUsage = new LiveTurnUsageTracker();
   private resolvedFiles = new Map<string, Uint8Array>();
   private abort = new AbortController();
+  private detachExternalAbort: (() => void) | null = null;
   private contextPump: NativeContextPump;
   private generation: string;
 
@@ -188,179 +190,193 @@ export class AntigravityOwner {
     return this.failure;
   }
 
-  async open(): Promise<void> {
-    if (!this.session.registrationGeneration)
-      throw new Error('Antigravity runtime requires a managed registration');
-    verifyManagedLaunchRecipe(this.m, this.session);
-    verifySessionProfile(this.m, this.session);
-    const delegated = delegatedAntigravityOptions(this.session);
-    const sandboxProfile = mergeStricterSandboxPolicy(
-      this.session.sandbox,
-      delegated?.sandboxProfile,
-    );
-    if (sandboxProfile !== undefined) {
-      await assertHostProcessSandboxAvailable(this.m, { signal: this.abort.signal });
-    }
-    assertInferenceFreeCreate(
-      this.session,
-      sandboxProfile === undefined ? {} : { processSandboxAvailable: true },
-    );
-    const binding = isAntigravityProfileBinding(this.session.profile)
-      ? this.session.profile
-      : undefined;
-    const launch = antigravityLaunchOptions(this.m, binding);
-    const executable = await preflightAntigravity(this.m, this.session.flags, {
-      minVersion: launch.forceFileStorage
-        ? ANTIGRAVITY_MULTIPROFILE_MIN_VERSION
-        : ANTIGRAVITY_MIN_VERSION,
-      dataDir: launch.dataDir,
-    });
-    const probe = await readAntigravityVersion(executable);
-    const version = probe.ok ? probe.version : 'unknown';
-
-    const sessionEnv: Record<string, string> = {
-      ...launch.extraEnv,
-      ...Object.fromEntries(
-        ['STITCHMUX_CONFIG', 'STITCHMUX_CACHE_DIR', 'STITCHMUX_DATA_DIR'].flatMap((name) =>
-          process.env[name] === undefined ? [] : [[name, process.env[name]]],
-        ),
-      ),
-      STITCHMUX_STATE_DIR: this.m.stateDir,
-    };
-    grantIdentity(sessionEnv, this.m, this.session);
-
-    this.driver = this.driverFactory(
-      buildAntigravityDriverConfig({
-        m: this.m,
-        session: this.session,
-        executable,
-        dirFlags: launch.dirFlags,
-        dataDir: launch.dataDir,
-        extraEnv: sessionEnv,
-        delegated,
-        sandboxProfile,
-        resolveFile: async (reference) => {
-          const bytes = this.resolvedFiles.get(reference);
-          if (bytes === undefined)
-            throw new Error(`Attached image ${reference} is not retained for this turn`);
-          return bytes;
-        },
-        onUpdate: (event) => this.handleAcpUpdate(event),
-      }),
-    );
-
-    const resumedId =
-      this.session.nativeSession?.runtime === 'antigravity'
-        ? this.session.nativeSession.id
+  async open(signal?: AbortSignal): Promise<void> {
+    this.detachExternalAbort = linkAbortSignal(signal, this.abort);
+    try {
+      this.abort.signal.throwIfAborted();
+      if (!this.session.registrationGeneration)
+        throw new Error('Antigravity runtime requires a managed registration');
+      verifyManagedLaunchRecipe(this.m, this.session);
+      verifySessionProfile(this.m, this.session);
+      const delegated = delegatedAntigravityOptions(this.session);
+      const sandboxProfile = mergeStricterSandboxPolicy(
+        this.session.sandbox,
+        delegated?.sandboxProfile,
+      );
+      if (sandboxProfile !== undefined) {
+        await assertHostProcessSandboxAvailable(this.m, { signal: this.abort.signal });
+      }
+      assertInferenceFreeCreate(
+        this.session,
+        sandboxProfile === undefined ? {} : { processSandboxAvailable: true },
+      );
+      const binding = isAntigravityProfileBinding(this.session.profile)
+        ? this.session.profile
         : undefined;
-    const acpSession = await this.driver
-      .open({
-        profile: {
-          engine: 'acp',
-          profileId: launch.profileId,
-          home: HOME,
-          env: sessionEnv,
-        },
-        cwd: this.session.dir,
-        ...(resumedId === undefined ? {} : { nativeThreadId: resumedId }),
-        signal: this.abort.signal,
-      })
-      .catch((error: unknown) => {
-        throw retiredModelRefusal(error) ?? error;
+      const launch = antigravityLaunchOptions(this.m, binding);
+      const executable = await preflightAntigravity(this.m, this.session.flags, {
+        minVersion: launch.forceFileStorage
+          ? ANTIGRAVITY_MULTIPROFILE_MIN_VERSION
+          : ANTIGRAVITY_MIN_VERSION,
+        dataDir: launch.dataDir,
       });
-    this.acpSession = acpSession;
-    if (resumedId !== undefined && acpSession.nativeThreadId !== resumedId)
-      throw new Error('Antigravity resumed a different ACP conversation');
+      const probe = await readAntigravityVersion(executable);
+      this.abort.signal.throwIfAborted();
+      const version = probe.ok ? probe.version : 'unknown';
 
-    const nativeSession = {
-      runtime: 'antigravity' as const,
-      id: acpSession.nativeThreadId,
-      version,
-    };
-    const admitted = { ...this.session, nativeSession };
-    this.session = admitted;
-    const providerPid = acpSession.providerPid ?? process.pid;
-    const content = new ContentProducer(this.m, admitted, this.generation);
-    this.admitted = {
-      content,
-      projection: new AntigravityProjection(
-        this.m,
-        admitted,
-        content.buffer,
-        this.generation,
-        providerPid,
-      ),
-    };
-    if (admitted.delegation !== undefined) {
-      await registerRuntimeOwnership(this.m, admitted, providerPid);
-    } else if (acpSession.providerPid !== undefined) {
-      await registerRuntimeOwnership(this.m, admitted, acpSession.providerPid).catch((error) => {
-        log.warn({
-          msg: 'native antigravity ownership registration skipped',
-          name: admitted.name,
-          err: String(error),
+      const sessionEnv: Record<string, string> = {
+        ...launch.extraEnv,
+        ...Object.fromEntries(
+          ['STITCHMUX_CONFIG', 'STITCHMUX_CACHE_DIR', 'STITCHMUX_DATA_DIR'].flatMap((name) =>
+            process.env[name] === undefined ? [] : [[name, process.env[name]]],
+          ),
+        ),
+        STITCHMUX_STATE_DIR: this.m.stateDir,
+      };
+      grantIdentity(sessionEnv, this.m, this.session);
+
+      this.driver = this.driverFactory(
+        buildAntigravityDriverConfig({
+          m: this.m,
+          session: this.session,
+          executable,
+          dirFlags: launch.dirFlags,
+          dataDir: launch.dataDir,
+          extraEnv: sessionEnv,
+          delegated,
+          sandboxProfile,
+          resolveFile: async (reference) => {
+            const bytes = this.resolvedFiles.get(reference);
+            if (bytes === undefined)
+              throw new Error(`Attached image ${reference} is not retained for this turn`);
+            return bytes;
+          },
+          onUpdate: (event) => this.handleAcpUpdate(event),
+        }),
+      );
+
+      const resumedId =
+        this.session.nativeSession?.runtime === 'antigravity'
+          ? this.session.nativeSession.id
+          : undefined;
+      const acpSession = await this.driver
+        .open({
+          profile: {
+            engine: 'acp',
+            profileId: launch.profileId,
+            home: HOME,
+            env: sessionEnv,
+          },
+          cwd: this.session.dir,
+          ...(resumedId === undefined ? {} : { nativeThreadId: resumedId }),
+          signal: this.abort.signal,
+        })
+        .catch((error: unknown) => {
+          throw retiredModelRefusal(error) ?? error;
         });
-      });
-    }
-    // Clients may read native items immediately on observing ready.
-    await content.writer.flushPending();
+      this.acpSession = acpSession;
+      this.abort.signal.throwIfAborted();
+      if (resumedId !== undefined && acpSession.nativeThreadId !== resumedId)
+        throw new Error('Antigravity resumed a different ACP conversation');
 
-    if (admitted.delegation === undefined) {
-      if (this.availableCommands !== null) {
-        await writeClaudeCommands(this.m, admitted, this.availableCommands);
-      } else if (acpSession.commands.length > 0) {
-        await writeClaudeCommands(
+      const nativeSession = {
+        runtime: 'antigravity' as const,
+        id: acpSession.nativeThreadId,
+        version,
+      };
+      const admitted = { ...this.session, nativeSession };
+      this.session = admitted;
+      const providerPid = acpSession.providerPid ?? process.pid;
+      const content = new ContentProducer(this.m, admitted, this.generation);
+      this.admitted = {
+        content,
+        projection: new AntigravityProjection(
           this.m,
           admitted,
-          claudeCommands(acpSession.commands.map((name) => ({ name }))),
-        );
+          content.buffer,
+          this.generation,
+          providerPid,
+        ),
+      };
+      if (admitted.delegation !== undefined) {
+        await registerRuntimeOwnership(this.m, admitted, providerPid);
+      } else if (acpSession.providerPid !== undefined) {
+        await registerRuntimeOwnership(this.m, admitted, acpSession.providerPid).catch((error) => {
+          log.warn({
+            msg: 'native antigravity ownership registration skipped',
+            name: admitted.name,
+            err: String(error),
+          });
+        });
       }
-    }
+      // Clients may read native items immediately on observing ready.
+      await content.writer.flushPending();
 
-    await this.syncConfigState(acpSession.configOptions, 'admission', null);
-    await this.seedInitialSelection(acpSession.configOptions);
-
-    // Reconcile any mailbox entry left behind by a previous owner process before going ready:
-    // - `dispatching` (interrupted before `accepted`) stays `uncertain` so no duplicate turn runs.
-    // - `accepted` without `terminal` belongs to a dead ACP process and would otherwise deadlock
-    //   all future mail delivery once this fresh owner starts with `turn: null`.
-    const priorInput = readRuntimeInput(this.m, this.session);
-    if (priorInput?.phase === 'dispatching') {
-      await writeRuntimeInput(this.m, this.session, { ...priorInput, phase: 'uncertain' });
-    } else if (priorInput?.phase === 'accepted' && priorInput.terminal === undefined) {
-      const priorTurnId = inputTurnId(priorInput);
-      const priorSnapshot = readPriorManagedRuntimeSnapshot(this.m, admitted);
-      if (priorSnapshot?.turn?.id === priorTurnId && priorSnapshot.turn.status !== 'inProgress') {
-        await writeRuntimeInput(this.m, this.session, {
-          ...priorInput,
-          terminal: priorSnapshot.turn.status,
-        });
-      } else {
-        await writeRuntimeInput(this.m, this.session, {
-          ...priorInput,
-          terminal: 'interrupted',
-        });
-        if (priorSnapshot?.turn?.id === priorTurnId && priorSnapshot.turn.status === 'inProgress') {
-          this.observation.projection.failTurn(priorTurnId, 'interrupted', 'owner-restarted');
-          this.observation.content.publish();
-          await content.writer.flushPending();
+      if (admitted.delegation === undefined) {
+        if (this.availableCommands !== null) {
+          await writeClaudeCommands(this.m, admitted, this.availableCommands);
+        } else if (acpSession.commands.length > 0) {
+          await writeClaudeCommands(
+            this.m,
+            admitted,
+            claudeCommands(acpSession.commands.map((name) => ({ name }))),
+          );
         }
       }
+
+      await this.syncConfigState(acpSession.configOptions, 'admission', null);
+      await this.seedInitialSelection(acpSession.configOptions);
+
+      // Reconcile any mailbox entry left behind by a previous owner process before going ready:
+      // - `dispatching` (interrupted before `accepted`) stays `uncertain` so no duplicate turn runs.
+      // - `accepted` without `terminal` belongs to a dead ACP process and would otherwise deadlock
+      //   all future mail delivery once this fresh owner starts with `turn: null`.
+      const priorInput = readRuntimeInput(this.m, this.session);
+      if (priorInput?.phase === 'dispatching') {
+        await writeRuntimeInput(this.m, this.session, { ...priorInput, phase: 'uncertain' });
+      } else if (priorInput?.phase === 'accepted' && priorInput.terminal === undefined) {
+        const priorTurnId = inputTurnId(priorInput);
+        const priorSnapshot = readPriorManagedRuntimeSnapshot(this.m, admitted);
+        if (priorSnapshot?.turn?.id === priorTurnId && priorSnapshot.turn.status !== 'inProgress') {
+          await writeRuntimeInput(this.m, this.session, {
+            ...priorInput,
+            terminal: priorSnapshot.turn.status,
+          });
+        } else {
+          await writeRuntimeInput(this.m, this.session, {
+            ...priorInput,
+            terminal: 'interrupted',
+          });
+          if (
+            priorSnapshot?.turn?.id === priorTurnId &&
+            priorSnapshot.turn.status === 'inProgress'
+          ) {
+            this.observation.projection.failTurn(priorTurnId, 'interrupted', 'owner-restarted');
+            this.observation.content.publish();
+            await content.writer.flushPending();
+          }
+        }
+      }
+
+      const transcriptPath = antigravityTranscriptPath(admitted, this.m);
+      const restoredPlan = restoreAntigravityPlanFromTranscript(transcriptPath);
+      if (restoredPlan !== null) this.observation.projection.setPlan(restoredPlan);
+      this.subagentStamps.transcript = subagentTranscriptStamp(transcriptPath);
+      this.observation.projection.seedSubagentMeta(
+        extractSubagentInvocationsFromTranscript(transcriptPath),
+      );
+      this.refreshSubagents(true);
+
+      this.abort.signal.throwIfAborted();
+      this.observation.projection.ready();
+      await recordDelegationApplied(this.m, admitted);
+      this.abort.signal.throwIfAborted();
+      await this.publishNow();
+      this.serveContext(this.abort.signal);
+    } catch (error) {
+      this.detachExternalAbort?.();
+      throw error;
     }
-
-    const transcriptPath = antigravityTranscriptPath(admitted, this.m);
-    const restoredPlan = restoreAntigravityPlanFromTranscript(transcriptPath);
-    if (restoredPlan !== null) this.observation.projection.setPlan(restoredPlan);
-    this.subagentStamps.transcript = subagentTranscriptStamp(transcriptPath);
-    this.observation.projection.seedSubagentMeta(
-      extractSubagentInvocationsFromTranscript(transcriptPath),
-    );
-    this.refreshSubagents(true);
-
-    this.observation.projection.ready();
-    await recordDelegationApplied(this.m, admitted);
-    await this.publishNow();
-    this.serveContext(this.abort.signal);
   }
 
   async tick(): Promise<void> {
@@ -393,6 +409,7 @@ export class AntigravityOwner {
   }
 
   async close(): Promise<void> {
+    this.detachExternalAbort?.();
     this.clearAutonomousTimer();
     this.abort.abort();
     try {

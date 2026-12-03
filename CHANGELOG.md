@@ -6,6 +6,10 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+- Cold native Claude session creation no longer waits on subscription plan-limit or MCP server probes before promoting the session, and turn completion publishes immediately while plan-limit updates run asynchronously with an automatic post-turn follow-up. Termination signals cancel native startup on abort-aware drivers and stop stale pending promotions across native drivers.
+- Failed or timed-out `session.create` transactions, orphan bootstrap rollbacks, session removals, archives, and renames now clean up unowned per-session chat capability files under `chat-auth/`.
+- Cached host-level `model.list` requests (Codex and Antigravity) past the ten-minute cache TTL now wait up to seven seconds for one deduplicated live refresh (inside an eight-second read budget) so callers receive `freshness: "live"` on the first call whenever the host probe responds in time, degrading to `stale` only on probe failure or timeout.
+
 ## [0.101.4] — 2026-12-02
 
 Return driverCapabilities on Codex session.create receipts and probe Claude host models instead of returning stale stopped-session cache

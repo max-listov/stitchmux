@@ -62,6 +62,8 @@ export async function runOpenCodeProcess(
           promote !== undefined,
           AbortSignal.any([abort.signal, AbortSignal.timeout(10_000)]),
         );
+        if (stopping) return;
+        if (abort.signal.aborted) throw new Error('OpenCode provider exited during admission');
         if (promote) session = await promote(session);
         admitted = true;
         writeLaunchStamp(session.name, computeStamp(session, m, promptInvocation()));

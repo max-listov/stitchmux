@@ -28,8 +28,8 @@ const mailbox = defineMailbox<RuntimeMcpRequest, { server: string; status: strin
   deadlineMs: 30_000,
   precondition: (snapshot) => {
     if (snapshot.mcpServers === undefined)
-      throw refusals.errors.UNSUPPORTED({
-        message: 'This runtime does not report its MCP servers',
+      throw refusals.errors.UNAVAILABLE({
+        message: 'The native runtime has not published its MCP servers yet',
       });
   },
   settle: (receipt, snapshot) => {

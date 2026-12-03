@@ -16,7 +16,11 @@ import {
   promotePendingSession,
   removePendingSession,
 } from '../session/pending.ts';
-import { loadSessions, removeSessionIfGeneration } from '../session/registry.ts';
+import {
+  clearUnownedChatCredential,
+  loadSessions,
+  removeSessionIfGeneration,
+} from '../session/registry.ts';
 import { SessionSchema } from '../session/schema.ts';
 import { currentBundleStamp } from '../session/supervisorCode.ts';
 import { buildTuiPlanScript } from '../session/tuiWrapper.ts';
@@ -65,6 +69,7 @@ async function blockBootstrap(
     if (fork === null || fork.state === 'reserved') {
       await removeSessionIfGeneration(m, pending.session.name, generation);
       await removePendingSession(m, generation);
+      await clearUnownedChatCredential(m, pending.session.name);
     }
   } else {
     const ready = loadSessions(m).find((session) => session.registrationGeneration === generation);

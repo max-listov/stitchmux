@@ -61,7 +61,8 @@ export async function runClaudeNativeProcess(
         recordRuntimeDiagnostic(m, session.name, 'claude-native-runtime', error),
       );
       try {
-        await owner.open();
+        await owner.open(abort.signal);
+        if (abort.signal.aborted) return;
         // The owner may have resolved a different conversation than the one this process assumed —
         // a fork destination continues the id `forkSession` returned. Promoting the assumed identity
         // would record a session pointing at a conversation nobody is writing.
@@ -94,6 +95,7 @@ export async function runClaudeNativeProcess(
           await wake.wait();
         }
       } catch (error) {
+        if (abort.signal.aborted) return;
         await recordRuntimeDiagnostic(m, session.name, 'claude-native-runtime', error);
         log.error({ msg: 'managed native Claude runtime failed', name: session.name });
         throw new Error(

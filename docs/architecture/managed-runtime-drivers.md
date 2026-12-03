@@ -4,7 +4,7 @@ description: Capability-aware native session supervision with exact continuation
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-03 01:33 +08:00
+updated: 2026-12-03 11:21 +08:00
 ---
 
 # Managed runtime drivers
@@ -610,8 +610,12 @@ its provider's own key AND the declared duration, with neither derived from the 
 open: a live answer carried buckets the published types do not declare, so known windows are read by
 name and anything else shaped like a window is carried under its own. Claude's push and its pull are
 both consumed: the pull answers "how full is it now" and the push — including the refusal itself —
-names one window and merges onto the reading rather than replacing it. Codex is asked on the account,
-not on the thread, so a session that has taken no turn can still answer.
+names one window and merges onto the reading rather than replacing it. On native Claude, plan-limit
+pulls and MCP server status probes run asynchronously after initial readiness is published so cold
+session creation and turn completion are never blocked on remote usage or MCP server latency; a
+deduplicated follow-up pull runs automatically when a turn completes while an earlier pull is still
+in flight. Codex is asked on the account, not on the thread, so a session that has taken no turn
+can still answer.
 
 StitchKit normalizes the native usage response. StitchMux stores each window's label, model scope,
 percentage and UTC reset time. The Codex account plan and its windows can accompany per-model
@@ -632,7 +636,17 @@ conversation, which is why it is a decision somebody makes rather than a default
 
 MCP servers are readable and controllable per session: status, tool count and the runtime's own
 error sentence. Their configuration is not read at all — the URL, headers and any token the host put
-there have no business in a status projection.
+there have no business in a status projection. Before a capable native runtime publishes its first
+background MCP server snapshot, `mcp.list` and `mcp.control` return `UNAVAILABLE` rather than
+`UNSUPPORTED`.
+
+Termination signals (`SIGTERM`, `SIGINT`, `SIGHUP`) cancel native runtime startup on drivers whose
+open accepts an abort signal (`claude`, `antigravity`, `codex`, `opencode`) and prevent pending
+promotion across all native drivers (including `custom`), so timed-out or cancelled creates stop
+cleanly without promoting stale registrations or recording spurious lifecycle blocks. Per-session
+chat capability files under `chat-auth/` are removed under the session registry lock whenever a
+create rolls back or a session is removed, archived, or renamed, ensuring an active or concurrently
+pending registration of the same name never loses its token.
 
 Custom and native Claude command loops watch their input mailboxes and registry files. Notifications
 received during a tick are retained for the next pass; shutdown releases a waiting loop immediately.

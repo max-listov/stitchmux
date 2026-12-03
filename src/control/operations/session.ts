@@ -88,8 +88,8 @@ type NativeResponseInput = z.output<typeof ControlNativeResponseSchema>;
 type ModelsReadInput = z.output<typeof ControlModelsReadSchema>;
 type WaitInput = z.output<typeof ControlWaitSchema>;
 
-/** Caller budget for one bounded provider model-catalog read. */
-export const CONTROL_MODELS_CALL_BUDGET_MS = 5_000;
+/** Caller budget for one bounded provider model-catalog read (inside the 10 s contract timeout). */
+export const CONTROL_MODELS_CALL_BUDGET_MS = 8_000;
 
 /** Managed sessions and their runtimes: inventory, lifecycle, native state, models, commands, permissions, MCP, rewind, responses and waiting. */
 export function sessionOperations(context: OperationContext) {

@@ -48,7 +48,8 @@ export async function runAntigravityProcess(
         recordRuntimeDiagnostic(m, initial.name, 'antigravity-runtime', error),
       );
       try {
-        await owner.open();
+        await owner.open(abort.signal);
+        if (abort.signal.aborted) return;
         const session = promote ? await promote(owner.identity) : owner.identity;
         writeLaunchStamp(session.name, computeStamp(session, m, promptInvocation()));
         while (!abort.signal.aborted) {
@@ -71,6 +72,7 @@ export async function runAntigravityProcess(
           await wake.wait();
         }
       } catch (error) {
+        if (abort.signal.aborted) return;
         await recordRuntimeDiagnostic(m, initial.name, 'antigravity-runtime', error);
         log.error({ msg: 'managed Antigravity runtime failed', name: initial.name });
         // A StitchMux refusal is written for the operator and carries the action; only a native

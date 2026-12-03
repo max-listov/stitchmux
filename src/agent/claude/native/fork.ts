@@ -16,13 +16,19 @@ export async function adoptNativeFork(
   m: MachineConfig,
   session: Session,
   sdk: AgentSdk,
+  signal?: AbortSignal,
 ): Promise<Session> {
+  signal?.throwIfAborted();
   if (!sdk.forkSession) throw new Error('This runtime build cannot fork a conversation');
   const driver = createClaudeSdkDriver({
     query: sdk.query,
     sdkVersion: session.nativeSession?.version ?? 'unknown',
     forkSession: sdk.forkSession,
   });
+  const forkSignal =
+    signal === undefined
+      ? AbortSignal.timeout(60_000)
+      : AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
   const result = await admitNativeFork(
     m,
     session,
@@ -43,7 +49,7 @@ export async function adoptNativeFork(
       // of the runtime a second time.
       resume: async (nativeId) => ({ sessionId: nativeId }),
     },
-    AbortSignal.timeout(60_000),
+    forkSignal,
   );
   return {
     ...session,
