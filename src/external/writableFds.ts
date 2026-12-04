@@ -137,7 +137,7 @@ export interface WritableFdProbeInput<T> {
     | { kind: 'exact'; paths: string[] }
     | { kind: 'pids'; pids: number[] };
   matchPath: (targetPath: string) => T | null;
-  isSensitivePid: (pid: number) => boolean;
+  isSensitivePid: (pid: number, liveCommand?: string) => boolean;
   platform?: NodeJS.Platform | undefined;
   procRoot?: string | undefined;
   uid?: number | undefined;
@@ -195,14 +195,42 @@ export function lsofPathChunks(
   return chunks;
 }
 
+function readProcAccessContext(
+  procRoot: string,
+  pidStr: string,
+): { gone: boolean; command?: string } {
+  try {
+    const stat = readFileSync(join(procRoot, pidStr, 'stat'), 'utf8');
+    const close = stat.lastIndexOf(')');
+    const state = close >= 0 ? stat.slice(close + 1).trimStart()[0] : undefined;
+    if (state === 'Z' || state === 'X' || state === 'x') return { gone: true };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if ((code === 'ENOENT' || code === 'ESRCH') && !existsSync(join(procRoot, pidStr)))
+      return { gone: true };
+  }
+  try {
+    const raw = readFileSync(join(procRoot, pidStr, 'cmdline'), 'utf8')
+      .replaceAll('\0', ' ')
+      .trim();
+    return raw ? { gone: false, command: raw } : { gone: false };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if ((code === 'ENOENT' || code === 'ESRCH') && !existsSync(join(procRoot, pidStr)))
+      return { gone: true };
+    return { gone: false };
+  }
+}
+
 /**
  * Scan Linux `/proc/<pid>/fd` + `/proc/<pid>/fdinfo/<fd>` for numeric writable FDs (`(flags & 0o3) !== 0`).
- * Skips `EACCES`/`EPERM` on foreign UIDs; fails closed (`ok: false`) on same-UID `isSensitivePid`
- * `EACCES`, or returns `null` when `procRoot` is unreadable so callers can fall back to `lsof`.
+ * Skips `EACCES`/`EPERM` on foreign UIDs and exited/zombie (`Z`/`X`) processes; consults live
+ * `/proc/<pid>/cmdline` before failing closed on same-UID `isSensitivePid` `EACCES`, or returns
+ * `null` when `procRoot` is unreadable so callers can fall back to `lsof`.
  */
 export function scanLinuxProcWritableFds<T>(
   matchPath: (targetPath: string) => T | null,
-  isSensitivePid: (pid: number) => boolean,
+  isSensitivePid: (pid: number, liveCommand?: string) => boolean,
   opts: {
     procRoot?: string;
     uid?: number | undefined;
@@ -238,7 +266,9 @@ export function scanLinuxProcWritableFds<T>(
       if (code === 'ENOENT' || code === 'ESRCH') continue;
       if ((code === 'EACCES' || code === 'EPERM') && myUid !== undefined && procUid !== myUid)
         continue;
-      if (isSensitivePid(pid)) return { ok: false, matches: [] };
+      const live = readProcAccessContext(procRoot, pidStr);
+      if (live.gone) continue;
+      if (isSensitivePid(pid, live.command)) return { ok: false, matches: [] };
       continue;
     }
     for (const fdStr of fdNames) {
@@ -248,12 +278,9 @@ export function scanLinuxProcWritableFds<T>(
         target = readlinkSync(join(procRoot, pidStr, 'fd', fdStr));
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        if (
-          (code === 'EACCES' || code === 'EPERM') &&
-          (myUid === undefined || procUid === myUid) &&
-          isSensitivePid(pid)
-        ) {
-          return { ok: false, matches: [] };
+        if ((code === 'EACCES' || code === 'EPERM') && (myUid === undefined || procUid === myUid)) {
+          const live = readProcAccessContext(procRoot, pidStr);
+          if (!live.gone && isSensitivePid(pid, live.command)) return { ok: false, matches: [] };
         }
         continue;
       }
@@ -265,11 +292,16 @@ export function scanLinuxProcWritableFds<T>(
         const flagMatch = readFileSync(join(procRoot, pidStr, 'fdinfo', fdStr), 'utf8').match(
           /^flags:\s*([0-7]+)/m,
         );
-        if (!flagMatch?.[1]) return { ok: false, matches: [] };
+        if (!flagMatch?.[1]) {
+          if (!existsSync(join(procRoot, pidStr, 'fd', fdStr))) continue;
+          return { ok: false, matches: [] };
+        }
         if ((Number.parseInt(flagMatch[1], 8) & 0o3) === 0) continue;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         if (code === 'ENOENT' || code === 'ESRCH') continue;
+        if ((code === 'EACCES' || code === 'EPERM') && readProcAccessContext(procRoot, pidStr).gone)
+          continue;
         return { ok: false, matches: [] };
       }
       matches.push({ pid, match });

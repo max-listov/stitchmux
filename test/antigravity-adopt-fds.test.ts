@@ -131,6 +131,45 @@ describe('Antigravity FD probing, SQLite point lookup, and live writer detection
         { procRoot, uid: (myUid ?? 1000) + 9999 },
       );
       expect(foreignUidOk?.ok).toBe(true);
+
+      // Same-UID non-agy EACCES with readable /proc/<pid>/cmdline is skipped when not in snapshot;
+      // same-UID agy cmdline still fails closed.
+      writeFileSync(join(procRoot, '200', 'stat'), '200 (sd-pam) S 1 1 1 0\n');
+      writeFileSync(join(procRoot, '200', 'cmdline'), '(sd-pam)\0');
+      const nonAgyCmdOk = scanLinuxProcWritableFds(
+        (p) => matchAntigravityWriterPath(p, profiles),
+        (_pid, liveCmd) => liveCmd === undefined || /agy|antigravity/i.test(liveCmd),
+        { procRoot, uid: myUid },
+      );
+      expect(nonAgyCmdOk?.ok).toBe(true);
+
+      writeFileSync(join(procRoot, '200', 'cmdline'), '/usr/local/bin/agy\0--conversation=x\0');
+      const agyCmdFail = scanLinuxProcWritableFds(
+        (p) => matchAntigravityWriterPath(p, profiles),
+        (_pid, liveCmd) => liveCmd === undefined || /agy|antigravity/i.test(liveCmd),
+        { procRoot, uid: myUid },
+      );
+      expect(agyCmdFail?.ok).toBe(false);
+
+      // Same-UID zombie (Z) process has empty cmdline and EACCES /proc/<pid>/fd on Linux,
+      // but cannot hold any open FDs because exit_files() already ran — must be skipped.
+      writeFileSync(join(procRoot, '200', 'stat'), '200 (agy (1)) Z 1 1 1 0\n');
+      writeFileSync(join(procRoot, '200', 'cmdline'), '');
+      const zombieOk = scanLinuxProcWritableFds(
+        (p) => matchAntigravityWriterPath(p, profiles),
+        () => true,
+        { procRoot, uid: myUid },
+      );
+      expect(zombieOk?.ok).toBe(true);
+
+      // Live (S) process with empty cmdline and EACCES /proc/<pid>/fd still fails closed.
+      writeFileSync(join(procRoot, '200', 'stat'), '200 (agy) S 1 1 1 0\n');
+      const liveEmptyCmdFail = scanLinuxProcWritableFds(
+        (p) => matchAntigravityWriterPath(p, profiles),
+        (_pid, liveCmd) => liveCmd === undefined || /agy|antigravity/i.test(liveCmd),
+        { procRoot, uid: myUid },
+      );
+      expect(liveEmptyCmdFail?.ok).toBe(false);
     } finally {
       chmodSync(join(procRoot, '200', 'fd'), 0o700);
     }

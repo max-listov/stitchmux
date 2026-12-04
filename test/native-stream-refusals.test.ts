@@ -499,7 +499,7 @@ describe('nativeFeed inactive session refusals', () => {
 
       const nextErr = catchAppError(() => iterator.next());
       // Remove session from registry and remove content file so subscribeContent throws UNAVAILABLE
-      writeSessionsUnlocked(m, []);
+      await writeSessionsUnlocked(m, []);
       rmSync(contentPath(m, s), { force: true });
 
       const err = await nextErr;
@@ -1350,7 +1350,7 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
       ),
     );
     await Bun.sleep(20);
-    writeSessionsUnlocked(m, [s, { ...sArch, archived: true }]);
+    await writeSessionsUnlocked(m, [s, { ...sArch, archived: true }]);
     expect((await midArch).code).toBe('ARCHIVED');
 
     // readNativeHistory mid-wait sleep, archive, and removal
@@ -1376,7 +1376,7 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
       readNativeHistory(m, sHistArch, { limit: 16 }, AbortSignal.timeout(5_000), 80),
     );
     await Bun.sleep(20);
-    writeSessionsUnlocked(m, [
+    await writeSessionsUnlocked(m, [
       s,
       { ...sArch, archived: true },
       sHist,
@@ -1393,7 +1393,7 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
       readNativeHistory(m, sHistGone, { limit: 16 }, AbortSignal.timeout(5_000), 80),
     );
     await Bun.sleep(20);
-    writeSessionsUnlocked(m, [
+    await writeSessionsUnlocked(m, [
       s,
       { ...sArch, archived: true },
       sHist,

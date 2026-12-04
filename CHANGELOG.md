@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+- Linux `/proc` writable-FD detection for external Antigravity writer probing now skips exited/zombie (`Z`/`X`) processes and consults live `/proc/<pid>/cmdline` on same-UID `EACCES` before failing closed, preventing transient `unknown` writer states when unrelated non-dumpable or exiting processes share the UID; also awaited registry updates in the native stream refusal test (`0.102.0` was tagged but not published because Linux CI failed on those two checks).
+
 ## [0.102.0] — 2026-12-04
 
 Antigravity adopt, interactive native terminal client, and typed native stream refusals

@@ -165,7 +165,7 @@ describe('Antigravity takeover preflight, isolation, errors, timeout, and drain 
         confirmWriterStartTime: observed?.writerRuntime?.startTime ?? undefined,
         requireStartTimeMatch: true,
       });
-      expect(taken.ok).toBe(true);
+      expect(taken).toMatchObject({ ok: true });
       expect(taken.terminatedPid).toBe(holder.pid);
       expect(taken.session?.name).toBe('taken-over');
       expect(taken.session?.nativeSession?.id).toBe(TAKEOVER_ID);

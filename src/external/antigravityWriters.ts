@@ -114,9 +114,9 @@ const makeSpec = (
 ): WritableFdProbeInput<MatchedPath> => ({
   mode,
   matchPath: compileWriterPathMatcher(profiles),
-  isSensitivePid: (pid) => {
-    const r = rows?.find((i) => i.pid === pid);
-    return !r || /agy|antigravity/i.test(r.command) || (!!bin && r.command.includes(bin));
+  isSensitivePid: (pid, liveCmd) => {
+    const cmd = rows?.find((i) => i.pid === pid)?.command ?? liveCmd;
+    return cmd === undefined || /agy|antigravity/i.test(cmd) || (!!bin && cmd.includes(bin));
   },
   ...opts,
 });
