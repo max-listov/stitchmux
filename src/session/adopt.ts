@@ -295,3 +295,12 @@ export async function takeoverCodexExternal(
     codexTakeoverDependencies,
   );
 }
+
+export {
+  type AdoptAntigravityErrorCode,
+  type AdoptAntigravityOptions,
+  type AdoptAntigravityResult,
+  adoptAntigravityExternal,
+  type TakeoverAntigravityOptions,
+  takeoverAntigravityExternal,
+} from './adoptAntigravity.ts';

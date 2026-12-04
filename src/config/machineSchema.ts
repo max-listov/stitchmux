@@ -1,7 +1,7 @@
 import { AcpMcpServerSchema } from 'stitchkit/agent-executor/acp';
 import { z } from 'zod';
 import { RC_PREFIX_RE, SESSION_NAME_RE } from '../chat/identitySchema.ts';
-import { MessageApplicationsSchema } from '../chat/originSchema.ts';
+import { MessageApplicationsSchema, MessageAttributionSchema } from '../chat/originSchema.ts';
 import { ApplicationDelegationGrantSchema } from '../delegation/applicationSchema.ts';
 import { DelegationAuthoritySchema } from '../delegation/schema.ts';
 import { AgentPoliciesSchema } from '../policy/schema.ts';
@@ -182,6 +182,28 @@ export const MachineConfigSchema = z.object({
       idleAfterMinutes: 60,
       minAwakePerProfile: 1,
       checkIntervalSeconds: 60,
+    }),
+  /** Defaults for the interactive terminal client (`stitchmux attach` on headless native sessions). */
+  terminalClient: z
+    .object({
+      autoWake: z.boolean().default(true),
+      detail: z.enum(['compact', 'verbose']).default('compact'),
+      showReasoning: z.boolean().default(false),
+      remoteOrigin: z
+        .object({
+          applicationId: MessageAttributionSchema.shape.applicationId,
+          channelId: MessageAttributionSchema.shape.channelId,
+        })
+        .strict()
+        .nullable()
+        .default(null),
+    })
+    .strict()
+    .default({
+      autoWake: true,
+      detail: 'compact',
+      showReasoning: false,
+      remoteOrigin: null,
     }),
   // Linux: the `oom_score_adj` the supervising spine runs at — the daemon, the tmux server, each
   // pane's `_run` and its agent — so a shared cgroup's OOM killer takes an agent's browser or build

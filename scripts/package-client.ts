@@ -56,6 +56,11 @@ const CONSUMER_TYPECHECK_PROOF = `import {
   createInjectedControlClient,
   createUnaryControlClient,
   currentExternalStatus,
+  ExternalAdoptReceiptSchema,
+  ExternalAdoptRequestSchema,
+  ExternalDiscoverRequestSchema,
+  ExternalDiscoverResultSchema,
+  ExternalDiscoverRowSchema,
   ExternalStatusSnapshotSchema,
   FleetAnswerSchema,
   HostDoctorResultSchema,
@@ -64,7 +69,9 @@ const CONSUMER_TYPECHECK_PROOF = `import {
   HostMacosTmuxAgentSchema,
   isNonRetryableControlFailure,
   LogPayloadSchema,
+  NativeContextUsageSchema,
   type OperationEffect,
+  PermissionModeSchema,
   projectValidUntil,
   reconcileUnknownDelivery,
   refusals,
@@ -73,6 +80,8 @@ const CONSUMER_TYPECHECK_PROOF = `import {
   RuntimeSubagentContextSchema,
   RuntimeSubagentSchema,
   sampleExternalClock,
+  SessionChatRequestSchema,
+  SessionChatResponseSchema,
   SessionMcpServerSchema,
   type UsageSummary,
 } from '@stitchmux/client';
@@ -84,6 +93,9 @@ import { createControlClient } from '@stitchmux/client/socket';
 const resident = createControlClient({ socket: '/unused-consumer-test.sock', grantToken: 'smg_test' });
 const readStatus: () => Promise<ReturnType<typeof ExternalStatusSnapshotSchema.parse>> =
   resident['external.list'];
+const discoverExternal = resident['external.discover'];
+const adoptExternal = resident['external.adopt'];
+const setSessionChat = resident['session.chat'];
 // A lifecycle operation declares its refusals: the published types narrow a refusal of
 // session.sleep to the codes it declares, not to the whole catalog and not to any string.
 type SleepRefusalCode = NonNullable<
@@ -97,6 +109,9 @@ const unknownRefusal: SleepRefusalCode = 'NOT_A_REFUSAL';
 
 // Each operation's effect travels with the contract the package exports.
 const stopEffect: OperationEffect = controlContract.endpoints['session.stop'].effect;
+const adoptEffect: OperationEffect = controlContract.endpoints['external.adopt'].effect;
+const discoverEffect: OperationEffect = controlContract.endpoints['external.discover'].effect;
+const chatEffect: OperationEffect = controlContract.endpoints['session.chat'].effect;
 // @ts-expect-error An unknown operation effect must be rejected by the published types.
 const invalidEffect: OperationEffect = 'not-a-control-effect';
 
@@ -126,10 +141,20 @@ const sampleSubagentStep: RuntimeSubagent['activeStep'] = RuntimeSubagentActiveS
 
 export {
   AccountWatchSnapshotSchema,
+  adoptEffect,
+  adoptExternal,
+  chatEffect,
   controlHostContract,
   createExternalStatusEncoder,
   currentExternalStatus,
   declaredSleepRefusal,
+  discoverEffect,
+  discoverExternal,
+  ExternalAdoptReceiptSchema,
+  ExternalAdoptRequestSchema,
+  ExternalDiscoverRequestSchema,
+  ExternalDiscoverResultSchema,
+  ExternalDiscoverRowSchema,
   failure,
   FleetAnswerSchema,
   HostDoctorResultSchema,
@@ -141,6 +166,8 @@ export {
   isNonRetryableControlFailure,
   LogPayloadSchema,
   MonitoringSnapshotReadSchema,
+  NativeContextUsageSchema,
+  PermissionModeSchema,
   profile,
   readIdentity,
   readMonitoringStatus,
@@ -151,7 +178,10 @@ export {
   RuntimeSubagentSchema,
   sampleSubagentContext,
   sampleSubagentStep,
+  SessionChatRequestSchema,
+  SessionChatResponseSchema,
   SessionMcpServerSchema,
+  setSessionChat,
   stopEffect,
   unary,
   unknownRefusal,

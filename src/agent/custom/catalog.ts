@@ -33,9 +33,13 @@ export function readCustomModels(
   if (!digest) throw new Error('Custom catalog recipe is missing');
   let offset = 0;
   if (input.cursor !== null) {
-    const parsed = CursorSchema.safeParse(
-      JSON.parse(Buffer.from(input.cursor, 'base64url').toString()),
-    );
+    let rawCursor: unknown;
+    try {
+      rawCursor = JSON.parse(Buffer.from(input.cursor, 'base64url').toString());
+    } catch {
+      throw refusals.errors.CURSOR_MISMATCH({ message: 'Model catalog identity changed' });
+    }
+    const parsed = CursorSchema.safeParse(rawCursor);
     if (!parsed.success || parsed.data.digest !== digest)
       throw refusals.errors.CURSOR_MISMATCH({ message: 'Model catalog identity changed' });
     offset = parsed.data.offset;

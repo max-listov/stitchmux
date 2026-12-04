@@ -8,6 +8,7 @@ import {
   requireOriginatingBasis,
 } from '../chat/communicationAuthorization.ts';
 import { buildEnvelope } from '../chat/compose.ts';
+import { isHeadlessHumanMessage } from '../chat/headlessHuman.ts';
 import { samePrincipal, sameTarget } from '../chat/identity.ts';
 import { appendMessageOnce, loadLedger } from '../chat/ledger.ts';
 import { localMessageLookup } from '../chat/localMessages.ts';
@@ -86,7 +87,10 @@ export async function acceptControlMessage(
           });
         const notification = input.notification ?? 'conversation';
         const origin = admitMessageOrigin(m, from, input.origin, notification);
-        if (!chatEnabledFor(session, m) || !supportsManagedInput(session)) {
+        if (
+          (!chatEnabledFor(session, m) && !isHeadlessHumanMessage(session, { origin })) ||
+          !supportsManagedInput(session)
+        ) {
           throw refusals.errors.CHAT_DISABLED({
             message: 'Target cannot receive managed messages',
           });

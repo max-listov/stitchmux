@@ -66,17 +66,17 @@ export function ModePrompt({
       ) : null}
       {mode === 'adopt' ? (
         <Box paddingX={2} flexDirection="column">
-          <Text>
+          <Text wrap="truncate">
             <Text color="yellow" bold>
               external ownership
             </Text>
             <Text dimColor>
               {adopt
-                ? ` — ${adopt.provider}@${adopt.host} · ${adopt.threadId}`
+                ? ` — ${adopt.provider}@${adopt.host}${adopt.profile ? ` (${adopt.profile})` : ''} · ${adopt.threadId}`
                 : ' — route disappeared'}
             </Text>
           </Text>
-          <Text>
+          <Text wrap="truncate">
             <Text dimColor>{adopt ? `writer ${writerSummary(adopt)} · ` : ''}</Text>
             {adopt?.capabilities.fork ? (
               <>
@@ -101,7 +101,11 @@ export function ModePrompt({
             <Text>esc</Text>
             <Text dimColor> cancel</Text>
           </Text>
-          {ownershipError ? <Text color="red">{ownershipError}</Text> : null}
+          {ownershipError ? (
+            <Text color="red" wrap="truncate">
+              {ownershipError}
+            </Text>
+          ) : null}
         </Box>
       ) : null}
     </>

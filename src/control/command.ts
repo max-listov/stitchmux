@@ -6,13 +6,13 @@ import {
 import { delegationRefused } from '../delegation/resolve.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
+import { requireLiveNativeRuntime } from '../runtime/inactiveRefusal.ts';
 import { readRuntimeInput, runtimeInputId, writeRuntimeInput } from '../runtime/input.ts';
 import { requestRuntimeMcp } from '../runtime/mcpControl.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import type { PermissionMode } from '../runtime/projectionSchema.ts';
 import { requestRuntimeRewind } from '../runtime/rewind.ts';
 import { requestRuntimeMode } from '../runtime/sessionMode.ts';
-import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import type { MachineConfig, ManagedPeer } from '../types.ts';
 import { refusals } from './schema/refusals.ts';
 import { requireNativeIdle } from './selection.ts';
@@ -63,9 +63,6 @@ export async function runControlCommand(
         text: prior.text,
       };
     requireNativeIdle(m, session);
-    const read = readManagedRuntimeStatus(m, session);
-    if (read.status !== 'live' || !read.snapshot)
-      throw refusals.errors.UNAVAILABLE({ message: 'The native runtime is unavailable' });
     const nativeId = runtimeInputId(session, input.operationId, Date.now());
     await writeRuntimeInput(m, session, {
       messageId: input.operationId,
@@ -112,10 +109,10 @@ export function readControlMcpServers(m: MachineConfig, target: ManagedPeer) {
   const session = controlTarget(m, target);
   if (!runtimeCapabilities(session).mcpControl)
     throw refusals.errors.UNSUPPORTED({ message: 'This runtime does not report its MCP servers' });
-  const read = readManagedRuntimeStatus(m, session);
-  if (read.status !== 'live' || !read.snapshot)
-    throw refusals.errors.UNAVAILABLE({ message: 'The native runtime is unavailable' });
-  const servers = read.snapshot.mcpServers;
+  const { snapshot } = requireLiveNativeRuntime(m, session, () =>
+    refusals.errors.UNAVAILABLE({ message: 'The native runtime is unavailable' }),
+  );
+  const servers = snapshot.mcpServers;
   if (servers === undefined)
     // MCP server status is populated in the background right after open so startup is never
     // blocked by slow MCP probes; absence on a capable runtime is transient, not unsupported.

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { resolve } from 'node:path';
+import { ApiError } from 'stitchkit/http';
 import { streamRefusal } from '../src/commands/controlNativeStream.ts';
 import {
   controlNativeStreamFrame,
@@ -11,6 +12,7 @@ import {
   STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
   STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES,
 } from '../src/control/schema/nativeStreamContract.ts';
+import { refusals } from '../src/control/schema/refusals.ts';
 
 const target = {
   kind: 'managed',
@@ -256,6 +258,20 @@ test('a refusal says whether repeating it can help', () => {
   expect(streamRefusal(new Error('Native stream input exceeds its byte budget'))).toEqual({
     error: 'INPUT_TOO_LARGE',
     retryable: false,
+  });
+  expect(streamRefusal(refusals.errors.SESSION_SLEEPING())).toEqual({
+    error: 'SESSION_SLEEPING',
+    retryable: false,
+  });
+  expect(
+    streamRefusal(new ApiError('IDENTITY_MISMATCH', { status: 409, retryable: false })),
+  ).toEqual({
+    error: 'IDENTITY_MISMATCH',
+    retryable: false,
+  });
+  expect(streamRefusal(refusals.errors.UNAVAILABLE())).toEqual({
+    error: 'UNAVAILABLE',
+    retryable: true,
   });
   expect(streamRefusal(new Error('connect ENOENT'))).toEqual({
     error: 'STREAM_UNAVAILABLE',

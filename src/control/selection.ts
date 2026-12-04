@@ -9,6 +9,7 @@ import { assertNoContextMutation } from '../context/store.ts';
 import { policyUnavailable } from '../policy/errors.ts';
 import { verifyApplicationPolicy } from '../policy/resolve.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
+import { requireLiveNativeRuntime } from '../runtime/inactiveRefusal.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 
 import {
@@ -173,12 +174,13 @@ export async function validateTurnOptions(
 
 export function requireNativeIdle(m: MachineConfig, s: Session): void {
   assertNoContextMutation(m, s);
-  const read = readManagedRuntimeStatus(m, s);
+  const { snapshot } = requireLiveNativeRuntime(m, s, () =>
+    refusals.errors.NOT_IDLE({ message: 'Native session is not between turns' }),
+  );
   if (
-    read.status !== 'live' ||
-    read.snapshot?.state !== 'idle' ||
-    read.snapshot.turn?.status === 'inProgress' ||
-    read.snapshot.pendingRequests.length > 0 ||
+    snapshot.state !== 'idle' ||
+    snapshot.turn?.status === 'inProgress' ||
+    snapshot.pendingRequests.length > 0 ||
     blockingInbound(m, s, Date.now()).length > 0
   )
     throw refusals.errors.NOT_IDLE({ message: 'Native session is not between turns' });

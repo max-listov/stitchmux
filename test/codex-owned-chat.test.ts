@@ -400,6 +400,7 @@ async function daemon() {
     agent: 'codex',
     runtime: 'app-server',
     registrationGeneration: randomUUID(),
+    chatEnabled: true,
   });
   await writeSessionsUnlocked(m, [s]);
   const projection = new OwnedCodexProjection(m, s, process.pid);

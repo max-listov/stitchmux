@@ -1,3 +1,4 @@
+import { chatEnabledFor } from '../config/chat.ts';
 import { contextMutationPending } from '../context/store.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
 import {
@@ -11,16 +12,23 @@ import type { ManagedRuntimeRead } from '../runtime/schema.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { loadSessions } from '../session/registry.ts';
 import { clearChatHold, readChatHold, writeChatHold } from '../session/status.ts';
-import type { ChatCursors, MachineConfig, Session } from '../types.ts';
+import type { ChatCursors, ChatMessage, MachineConfig, Session } from '../types.ts';
 import { promptInvocation } from '../util/env.ts';
 import { appendAck } from './ackLog.ts';
 import { type loadCursors, saveCursors } from './cursors.ts';
 import { formatChatInjection } from './format.ts';
+import { isHeadlessHumanMessage } from './headlessHuman.ts';
 import { managedPeer, managedPeerKey } from './identity.ts';
 import type { LedgerSlot } from './ledger.ts';
 import { advanceMessageOperation } from './messageOperationStore.ts';
 import { replyRouteToSender } from './replyRoute.ts';
-import { nativeDeliveryHold, pendingMessageId, pickPendingDelivery } from './settlement.ts';
+import {
+  type DeliveryFilter,
+  isConditional,
+  nativeDeliveryHold,
+  pendingMessageId,
+  pickPendingDelivery,
+} from './settlement.ts';
 import { armPickup } from './turnProgress.ts';
 
 /** How long a queued letter may sit untaken beside an idle runtime before the owner is named. */
@@ -61,6 +69,10 @@ export function nativePickupSettled(
   return Number.isFinite(turnStarted) && Number.isFinite(injected) && turnStarted > injected;
 }
 
+function nativeDeliveryFilter(m: MachineConfig, s: Session): DeliveryFilter | undefined {
+  return chatEnabledFor(s, m) ? undefined : (msg: ChatMessage) => isHeadlessHumanMessage(s, msg);
+}
+
 /** Existing chat ledger is the only queue. The runtime mailbox is one durable dispatch receipt. */
 export async function deliverNativeRuntimePending(
   m: MachineConfig,
@@ -71,14 +83,15 @@ export async function deliverNativeRuntimePending(
   rateHeld: boolean,
   now = Date.now(),
 ): Promise<number> {
+  const allow = nativeDeliveryFilter(m, s);
   const recipientKey = managedPeerKey(managedPeer(m.rcPrefix, s));
-  if (pendingMessageId(ledger, recipientKey, cursors, acked, now) === undefined) return 0;
+  if (pendingMessageId(ledger, recipientKey, cursors, acked, now, allow) === undefined) return 0;
   try {
     return await withNativeAdmission(m, s, () =>
-      deliverLocked(m, s, ledger, cursors, acked, rateHeld, now),
+      deliverLocked(m, s, ledger, cursors, acked, rateHeld, now, allow),
     );
   } catch (error) {
-    const held = pendingMessageId(ledger, recipientKey, cursors, acked, now);
+    const held = pendingMessageId(ledger, recipientKey, cursors, acked, now, allow);
     if (held !== undefined) await writeChatHold(s.name, held, nativeDeliveryHold(error));
     throw error;
   }
@@ -92,12 +105,20 @@ async function deliverLocked(
   acked: ReadonlySet<string>,
   rateHeld: boolean,
   now: number,
+  allow: DeliveryFilter | undefined,
 ): Promise<number> {
   const recipient = managedPeer(m.rcPrefix, s);
   const key = managedPeerKey(recipient);
   const pickup = cursors.pickups[key];
-  const pick = pickPendingDelivery(ledger, key, cursors.delivered[key] ?? 0, acked, now).pick;
-  const messageId = pendingMessageId(ledger, key, cursors, acked, now);
+  const selection = pickPendingDelivery(
+    ledger,
+    key,
+    cursors.delivered[key] ?? 0,
+    acked,
+    now,
+    allow,
+  );
+  const messageId = pendingMessageId(ledger, key, cursors, acked, now, allow);
   if (messageId === undefined) return 0;
   const hold = (reason: string) => writeChatHold(s.name, messageId, reason);
   const read = readManagedRuntimeStatus(m, s);
@@ -185,23 +206,48 @@ async function deliverLocked(
       if (pickup.conditional) appendAck(m, pickup.messageId, 'daemon', recipient);
       delete cursors.pickups[key];
       clearChatHold(s.name);
-      await saveCursors(m, cursors);
       const nextAcked = pickup.conditional ? new Set([...acked, pickup.messageId]) : acked;
-      const nextPick = pickPendingDelivery(
+      const nextSelection = pickPendingDelivery(
         ledger,
         key,
         cursors.delivered[key] ?? 0,
         nextAcked,
         now,
-      ).pick;
-      if (nextPick === null) return 0;
-      return await dispatchNativePick(m, s, key, nextPick, cursors, read.snapshot, rateHeld, now);
+        allow,
+      );
+      if (nextSelection.cursor > (cursors.delivered[key] ?? 0)) {
+        cursors.delivered[key] = nextSelection.cursor;
+        cursors.read[key] = Math.max(cursors.read[key] ?? 0, nextSelection.cursor);
+      }
+      await saveCursors(m, cursors);
+      if (nextSelection.pick === null) return 0;
+      return await dispatchNativePick(
+        m,
+        s,
+        key,
+        nextSelection.pick,
+        nextSelection.cursor,
+        cursors,
+        read.snapshot,
+        rateHeld,
+        now,
+      );
     }
     await saveCursors(m, cursors);
     return 0;
   }
-  if (pick === null) return 0;
-  return await dispatchNativePick(m, s, key, pick, cursors, read.snapshot, rateHeld, now);
+  if (selection.pick === null) return 0;
+  return await dispatchNativePick(
+    m,
+    s,
+    key,
+    selection.pick,
+    selection.cursor,
+    cursors,
+    read.snapshot,
+    rateHeld,
+    now,
+  );
 }
 
 async function dispatchNativePick(
@@ -209,6 +255,7 @@ async function dispatchNativePick(
   s: Session,
   key: string,
   pick: NonNullable<ReturnType<typeof pickPendingDelivery>['pick']>,
+  safeCursor: number,
   cursors: ReturnType<typeof loadCursors>,
   snapshot: NonNullable<ManagedRuntimeRead['snapshot']>,
   rateHeld: boolean,
@@ -224,9 +271,29 @@ async function dispatchNativePick(
     return 0;
   }
   advanceMessageOperation(m, s, pick.msg.id, 'uncertain', null, now);
-  armPickup(cursors, key, pick, new Date(now).toISOString(), {
-    native: { phase: 'intent', turnId: null },
-  });
+  const injectedAt = new Date(now).toISOString();
+  const outOfOrderImmediate = !isConditional(pick.msg) && safeCursor < pick.idx;
+  if (outOfOrderImmediate) {
+    // An earlier undelivered immediate letter (e.g. peer mail held while chat is disabled) sits at
+    // `safeCursor < pick.idx`. Track this dispatch off-cursor in the ack log instead of letting
+    // `armPickup` jump `cursors.delivered` to `pick.idx + 1`, so re-enabling chat later delivers
+    // the held peer mail without dropping it or re-delivering this human turn.
+    if (safeCursor > (cursors.delivered[key] ?? 0)) {
+      cursors.delivered[key] = safeCursor;
+      cursors.read[key] = Math.max(cursors.read[key] ?? 0, safeCursor);
+    }
+    cursors.pickups[key] = {
+      messageId: pick.msg.id,
+      injectedAt,
+      ledgerIndex: pick.idx,
+      conditional: true,
+      native: { phase: 'intent', turnId: null },
+    };
+  } else {
+    armPickup(cursors, key, pick, injectedAt, {
+      native: { phase: 'intent', turnId: null },
+    });
+  }
   await saveCursors(m, cursors);
   await writeRuntimeInput(m, s, {
     messageId: pick.msg.id,

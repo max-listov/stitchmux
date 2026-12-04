@@ -1,8 +1,9 @@
 import { join } from 'node:path';
 import { z } from 'zod';
 import { refusals } from '../../../control/schema/refusals.ts';
+import { requireLiveNativeRuntime } from '../../../runtime/inactiveRefusal.ts';
 import { hasNativeRuntime } from '../../../runtime/modes.ts';
-import { managedRuntimeRoot, readManagedRuntimeStatus } from '../../../runtime/status.ts';
+import { managedRuntimeRoot } from '../../../runtime/status.ts';
 import { privateRuntimeDirectory, readPrivateJson } from '../../../runtime/store.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { atomicWrite } from '../../../util/atomic.ts';
@@ -65,12 +66,11 @@ export function readClaudeCommands(m: MachineConfig, session: Session): ControlC
     throw refusals.errors.UNSUPPORTED({
       message: 'This runtime does not expose a command catalog',
     });
+  requireLiveNativeRuntime(m, session, () =>
+    refusals.errors.UNAVAILABLE({ message: 'Native runtime command catalog is unavailable' }),
+  );
   const prepared = readPrivateJson(path(m, session), PreparedSchema, MAX_BYTES);
-  if (
-    prepared === null ||
-    prepared.registrationGeneration !== session.registrationGeneration ||
-    readManagedRuntimeStatus(m, session).status !== 'live'
-  )
+  if (prepared === null || prepared.registrationGeneration !== session.registrationGeneration)
     throw refusals.errors.UNAVAILABLE({ message: 'Native runtime command catalog is unavailable' });
   return prepared.commands;
 }

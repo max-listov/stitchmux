@@ -30,7 +30,8 @@ function exactTarget(
     throw refusals.errors.IDENTITY_MISMATCH({
       message: 'The exact managed registration is unavailable',
     });
-  if (session.archived || !hasNativeRuntime(session))
+  if (session.archived) throw refusals.errors.ARCHIVED({ message: 'The session is archived' });
+  if (!hasNativeRuntime(session))
     throw refusals.errors.UNSUPPORTED({ message: 'Native context controls are unavailable' });
   return session;
 }

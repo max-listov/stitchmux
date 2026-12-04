@@ -2,7 +2,7 @@ import { type AgentProvider, type ChatPaneState, providerFor } from '../agent/in
 import { chatEnabledFor } from '../config/chat.ts';
 import { delegationStopped } from '../delegation/cancel.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
-import { hasNativeRuntime } from '../runtime/modes.ts';
+import { hasNativeRuntime, hasNoComposer } from '../runtime/modes.ts';
 import { sessionHostRunningNames } from '../session/host.ts';
 import { readLifecycleBlockForSession } from '../session/lifecycleBlocks.ts';
 import { loadSessions } from '../session/registry.ts';
@@ -25,6 +25,7 @@ import { coalesce } from './coalesce.ts';
 import { loadCursors, saveCursors } from './cursors.ts';
 import { deliverAppPending } from './deliverApp.ts';
 import { formatChatInjection } from './format.ts';
+import { isHeadlessHumanMessage } from './headlessHuman.ts';
 import { managedPeer, managedPeerKey, principalLabel } from './identity.ts';
 import { loadLedger } from './ledger.ts';
 import { deliverNativeRuntimePending } from './nativeRuntime.ts';
@@ -192,9 +193,14 @@ export async function deliverPending(m: MachineConfig, signal?: AbortSignal): Pr
     const provider = providerFor(s);
     const recipient = managedPeer(m.rcPrefix, s);
     const recipientKey = managedPeerKey(recipient);
+    const chatEnabled = chatEnabledFor(s, m);
     if (!running.has(s.name)) {
       if (s.archived) continue;
       const sleep = readSleepSafe(m, s);
+      const wakeFilter =
+        chatEnabled || !hasNoComposer(s)
+          ? undefined
+          : (msg: ChatMessage) => isHeadlessHumanMessage(s, msg);
       // Pure peek (never mutates cursors.delivered) so future `notBefore` or acked mail never wakes.
       const due = pickPendingDelivery(
         ledger,
@@ -202,10 +208,11 @@ export async function deliverPending(m: MachineConfig, signal?: AbortSignal): Pr
         cursors.delivered[recipientKey] ?? 0,
         acked,
         now,
+        wakeFilter,
       ).pick;
       const decision = selectSleepingWakeMessage({
         session: s,
-        chatEnabled: chatEnabledFor(s, m),
+        chatEnabled,
         supportsManagedInput: hasNativeRuntime(s) || provider.inspectChatPane !== undefined,
         delegationEnded: delegationStopped(m, s),
         blocked: readLifecycleBlockForSession(m, s) !== null,
@@ -226,7 +233,7 @@ export async function deliverPending(m: MachineConfig, signal?: AbortSignal): Pr
       continue;
     }
     clearWakeBackoff(m, s);
-    if (!chatEnabledFor(s, m)) continue;
+    if (!chatEnabled && !hasNoComposer(s)) continue;
     if (hasNativeRuntime(s)) {
       try {
         deliveries += await deliverNativeRuntimePending(

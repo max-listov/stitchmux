@@ -7,6 +7,7 @@ import {
 import { writeChatHold } from '../session/status.ts';
 import type { ChatMessage, MachineConfig, Session } from '../types.ts';
 import { log } from '../util/log.ts';
+import { isHeadlessHumanMessage } from './headlessHuman.ts';
 
 const WAKE_BACKOFF_BASE_MS = 5_000;
 const WAKE_BACKOFF_MAX_MS = 60_000;
@@ -45,13 +46,13 @@ export function selectSleepingWakeMessage(input: {
   if (
     input.session.archived ||
     !runtimeCapabilities(input.session).sleep ||
-    !input.chatEnabled ||
     !input.supportsManagedInput ||
     input.delegationEnded ||
     input.blocked ||
     input.sleepPhase === null ||
     input.sleepPhase === 'awake' ||
-    input.duePick === null
+    input.duePick === null ||
+    (!input.chatEnabled && !isHeadlessHumanMessage(input.session, input.duePick.msg))
   ) {
     return { action: 'skip' };
   }

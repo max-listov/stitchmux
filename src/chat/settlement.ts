@@ -31,8 +31,10 @@ export function isDue(msg: Pick<ChatMessage, 'notBefore'>, now: number): boolean
 /**
  * Where one letter stands, from the two records that decide it.
  *
- * A conditional letter is settled by the ack log, whatever the cursors say; an immediate one by its
- * recipient's delivery cursor passing it, never by the ack log — and a letter to the owner by the
+ * A conditional letter is settled by the ack log, whatever the cursors say; an immediate one is
+ * settled either by its recipient's delivery cursor passing it or by an explicit ack-log entry
+ * (used for cancellation, undeliverability, and off-cursor headless human delivery when an earlier
+ * peer letter is held while inter-agent chat is off). A letter to the owner is settled by the
  * Telegram mirror's index, because the owner has no pane and no delivery cursor ever advances for
  * them. An immediate letter the undeliverable sweep closed reads as `delivered`: the sweep closes it
  * by moving the same cursor, and the two are not told apart by this record.
@@ -52,23 +54,42 @@ export function letterState(
       : (cursors.delivered[chatTargetKey(msg.to)] ?? 0) > index;
   if (passed) return 'delivered';
   const ack = acks.get(msg.id);
-  if (ack === 'cancelled' || ack === 'undeliverable') return ack;
+  if (ack !== undefined) return ack;
   return 'pending';
 }
 
-/** Immediate mail retains order; deferred/not-before mail cannot head-of-line block a reply. */
+/** Optional per-message predicate restricting which pending letters a pass may deliver. */
+export type DeliveryFilter = (msg: ChatMessage) => boolean;
+
+/** Immediate mail retains order; deferred/not-before mail cannot head-of-line block a reply.
+ *  When `allow` skips an earlier unacked immediate message, `cursor` stops at that first skipped
+ *  index so a monotonic delivery cursor never jumps past held mail (e.g. peer mail while chat is
+ *  disabled on a headless native session). */
 export function pickPendingDelivery(
   ledger: readonly LedgerSlot[],
   recipientKey: string,
   delivered: number,
   acked: ReadonlySet<string>,
   now: number,
+  allow?: DeliveryFilter,
 ): { pick: { msg: ChatMessage; idx: number } | null; cursor: number } {
+  let firstSkipped: number | null = null;
   for (let idx = delivered; idx < ledger.length; idx++) {
     const msg = ledger[idx];
-    if (msg && chatTargetKey(msg.to) === recipientKey && !isConditional(msg) && !acked.has(msg.id))
-      return { pick: { msg, idx }, cursor: idx };
+    if (
+      msg &&
+      chatTargetKey(msg.to) === recipientKey &&
+      !isConditional(msg) &&
+      !acked.has(msg.id)
+    ) {
+      if (allow !== undefined && !allow(msg)) {
+        firstSkipped ??= idx;
+        continue;
+      }
+      return { pick: { msg, idx }, cursor: firstSkipped ?? idx };
+    }
   }
+  const safeCursor = firstSkipped ?? ledger.length;
   for (let idx = 0; idx < ledger.length; idx++) {
     const msg = ledger[idx];
     if (
@@ -76,12 +97,13 @@ export function pickPendingDelivery(
       chatTargetKey(msg.to) === recipientKey &&
       isConditional(msg) &&
       !acked.has(msg.id) &&
-      isDue(msg, now)
+      isDue(msg, now) &&
+      (allow === undefined || allow(msg))
     ) {
-      return { pick: { msg, idx }, cursor: ledger.length };
+      return { pick: { msg, idx }, cursor: safeCursor };
     }
   }
-  return { pick: null, cursor: ledger.length };
+  return { pick: null, cursor: safeCursor };
 }
 
 /**
@@ -98,6 +120,7 @@ export function nextDelivery(
   cursors: Pick<ChatCursors, 'delivered'>,
   acked: ReadonlySet<string>,
   now: number,
+  allow?: DeliveryFilter,
 ): { pick: { msg: ChatMessage; idx: number } | null; moved: boolean } {
   const next = pickPendingDelivery(
     ledger,
@@ -105,6 +128,7 @@ export function nextDelivery(
     cursors.delivered[recipientKey] ?? 0,
     acked,
     now,
+    allow,
   );
   const moved = cursors.delivered[recipientKey] !== next.cursor;
   if (moved) cursors.delivered[recipientKey] = next.cursor;
@@ -124,11 +148,18 @@ export function pendingMessageId(
   cursors: ChatCursors,
   acked: ReadonlySet<string>,
   now: number,
+  allow?: DeliveryFilter,
 ): string | undefined {
   const pickup = cursors.pickups[recipientKey];
   if (pickup !== undefined) return pickup.messageId;
-  return pickPendingDelivery(ledger, recipientKey, cursors.delivered[recipientKey] ?? 0, acked, now)
-    .pick?.msg.id;
+  return pickPendingDelivery(
+    ledger,
+    recipientKey,
+    cursors.delivered[recipientKey] ?? 0,
+    acked,
+    now,
+    allow,
+  ).pick?.msg.id;
 }
 
 /** The letter `pendingMessageId` names, read from the ledger — or null when there is none. */
@@ -138,8 +169,9 @@ export function pendingMessage(
   cursors: ChatCursors,
   acked: ReadonlySet<string>,
   now: number,
+  allow?: DeliveryFilter,
 ): ChatMessage | null {
-  const id = pendingMessageId(ledger, recipientKey, cursors, acked, now);
+  const id = pendingMessageId(ledger, recipientKey, cursors, acked, now, allow);
   if (id === undefined) return null;
   return ledger.find((msg) => msg?.id === id) ?? null;
 }

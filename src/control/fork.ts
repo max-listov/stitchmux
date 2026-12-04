@@ -9,6 +9,7 @@ import { assertNoContextMutation, nativeId } from '../context/store.ts';
 import { verifyApplicationPolicy } from '../policy/resolve.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
+import { throwIfInactiveNativeSession } from '../runtime/inactiveRefusal.ts';
 import { readRuntimeInput } from '../runtime/input.ts';
 import { readSelection } from '../runtime/selection.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
@@ -48,23 +49,27 @@ export async function forkControlSession(
       throw refusals.errors.IDEMPOTENCY_CONFLICT({ message: 'Native fork source changed' });
     if (accepted === undefined) assertNoContextMutation(m, current);
     const status = readManagedRuntimeStatus(m, current);
-    if (
-      accepted === undefined &&
-      (current.registrationGeneration !== input.registrationGeneration ||
-        status.snapshot?.generation !== input.generation)
-    )
-      throw refusals.errors.IDENTITY_MISMATCH({ message: 'Native fork source generation changed' });
-    if (
-      accepted === undefined &&
-      (!current.registrationGeneration ||
+    if (accepted === undefined) {
+      if (current.registrationGeneration !== input.registrationGeneration)
+        throw refusals.errors.IDENTITY_MISMATCH({
+          message: 'Native fork source generation changed',
+        });
+      throwIfInactiveNativeSession(m, current, status);
+      if (status.snapshot?.generation !== input.generation)
+        throw refusals.errors.IDENTITY_MISMATCH({
+          message: 'Native fork source generation changed',
+        });
+      if (
+        !current.registrationGeneration ||
         !nativeId(current) ||
         status.status !== 'live' ||
         !status.snapshot ||
         status.snapshot.state !== 'idle' ||
         status.snapshot.turn?.status === 'inProgress' ||
-        status.snapshot.pendingRequests.length !== 0)
-    )
-      throw refusals.errors.FORK_BUSY({ message: 'Native source must be idle before fork' });
+        status.snapshot.pendingRequests.length !== 0
+      )
+        throw refusals.errors.FORK_BUSY({ message: 'Native source must be idle before fork' });
+    }
     const pendingInput = readRuntimeInput(m, current);
     if (
       accepted === undefined &&

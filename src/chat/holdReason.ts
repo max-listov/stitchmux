@@ -1,5 +1,6 @@
 import type { ChatMessage, Session } from '../types.ts';
 import { humanizeDuration } from '../util/duration.ts';
+import { isHeadlessHumanMessage } from './headlessHuman.ts';
 import { targetLabel } from './identity.ts';
 
 /**
@@ -68,7 +69,7 @@ export function holdReason(msg: ChatMessage, ctx: HoldContext): HoldReason {
       text: `no exact session '${targetLabel(msg.to)}' on this machine — it may belong to another fleet machine or have been replaced`,
     };
   }
-  if (!ctx.chatEnabled) {
+  if (!ctx.chatEnabled && !isHeadlessHumanMessage(ctx.recipient, msg)) {
     return {
       kind: 'chat-off',
       text: `recipient has chat disabled (stitchmux chat on ${sessionName}, then restart it)`,

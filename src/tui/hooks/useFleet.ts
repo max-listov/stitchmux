@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ListRow } from '../../inventory/rows.ts';
 import { collectRows } from '../../inventory/rows.ts';
 import type { MachineConfig } from '../../types.ts';
@@ -17,8 +17,7 @@ export function useFleet(
 ): { rows: ListRow[]; loaded: boolean; reload: () => void } {
   const [rows, setRows] = useState<ListRow[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [nonce, setNonce] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: nonce is the explicit reload trigger; removing it disables reload().
+  const reloadRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     let alive = true;
     const load = (): void => {
@@ -31,12 +30,17 @@ export function useFleet(
         setLoaded(true);
       });
     };
+    reloadRef.current = load;
     load();
     const id = setInterval(load, intervalMs);
     return () => {
       alive = false;
+      reloadRef.current = null;
       clearInterval(id);
     };
-  }, [m, intervalMs, nonce, liveNamesRef]);
-  return { rows, loaded, reload: () => setNonce((n) => n + 1) };
+  }, [m, intervalMs, liveNamesRef]);
+  const reload = useCallback(() => {
+    reloadRef.current?.();
+  }, []);
+  return { rows, loaded, reload };
 }

@@ -6,6 +6,11 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+- Native content streaming (`native.stream` / `watchNative` / `controlNativeStream`) now preserves typed `SESSION_SLEEPING` and non-retryable terminal refusals (`IDENTITY_MISMATCH` for removed or unregistered sessions, `SESSION_ARCHIVED`, `SESSION_BLOCKED`, `INVALID_PARAMS`, `FORBIDDEN`, `UNSUPPORTED`, `CONFLICT`) end-to-end instead of collapsing them into generic transport retries.
+- Added Antigravity external session discovery and adoption across CLI (`stitchmux adopt antigravity`), fleet TUI (`a`), and typed control API (`external.discover` and `external.adopt` in `@stitchmux/client`), with cross-platform `lsof` / Linux `/proc` writer detection, `cold` and `--takeover --confirm-writer` modes, fail-closed `fork: false`, profile and `nativeSession.id` preservation via ACP `session/load` with atomic rollback on failure, and default-on inter-session chat (`--chat on|off`).
+- Added an interactive Ink terminal client (`stitchmux attach <name|machine:name>` and `Enter` in `stitchmux tui`) backed by the typed control API (`watchNative`, `message.send`, `native.respond`, `turn.interrupt`, `session.chat`, `selection.update`, `permission.update`, `context.compact`, `command.list`/`command.run`) for simultaneous CLI and remote/web client access to headless native sessions (`antigravity`, `claude --runtime native`, `opencode`, `custom`) without a second writer, including slash commands, multiline paste, approval/secret input prompts, `SESSION_SLEEPING` banner with auto-wake configuration (`terminalClient`), and clean detach.
+- Updated dependencies to `stitchkit` `0.136.8`, `@stitchwire/client` `0.33.0`, and `stitchdevkit` `0.300.0` (dev-only).
+
 ## [0.101.6] — 2026-12-03
 
 Run headless native runtimes on DirectSessionHost instead of tmux and deduplicate create/fork OS sandbox probes

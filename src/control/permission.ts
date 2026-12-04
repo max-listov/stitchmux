@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
+import { requireLiveNativeRuntime } from '../runtime/inactiveRefusal.ts';
 import { PermissionModeSchema } from '../runtime/projectionSchema.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import type { MachineConfig } from '../types.ts';
@@ -66,12 +67,19 @@ export async function updateControlPermission(
   input: z.output<typeof ControlPermissionUpdateSchema>,
   signal: AbortSignal,
 ): Promise<z.output<typeof ControlPermissionResultSchema>> {
-  const { native } = observed(m, input.target);
-  if (native === null)
+  const session = controlTarget(m, input.target);
+  if (!runtimeCapabilities(session).permissionModes)
+    throw refusals.errors.UNSUPPORTED({
+      message: 'This runtime does not expose a permission mode',
+    });
+  const { snapshot } = requireLiveNativeRuntime(m, session, () =>
+    refusals.errors.UNAVAILABLE({ message: 'The native runtime is unavailable' }),
+  );
+  if (snapshot.permissionMode === undefined)
     throw refusals.errors.UNAVAILABLE({ message: 'The native runtime is unavailable' });
-  if (native.mode !== input.expectedMode)
+  if (snapshot.permissionMode !== input.expectedMode)
     throw refusals.errors.STALE_REQUEST({
-      message: `Session permission mode is ${native.mode}, not ${input.expectedMode}`,
+      message: `Session permission mode is ${snapshot.permissionMode}, not ${input.expectedMode}`,
     });
   await setControlPermissionMode(
     m,

@@ -1020,11 +1020,34 @@ test('CLI commands (inbox, logs, attach, window) support live and sleeping direc
     expect(await cmdLogs([liveSession.name])).toBe(0);
     expect(out.join('')).toContain('running headless under DirectSessionHost');
 
-    // 3. cmdAttach refuses sleeping direct native session BEFORE wakeBeforeAttach (stays sleeping!).
+    // 3. cmdAttach refuses non-TTY attach to a sleeping headless native session BEFORE waking (stays sleeping!),
+    //    and routes interactive TTY attach cleanly to runNativeClient with --no-wake / --verbose flags.
     err.length = 0;
-    expect(await cmdAttach([sleepingSession.name])).toBe(1);
-    expect(err.join('\n')).toContain('DirectSessionHost');
+    expect(await cmdAttach([sleepingSession.name], { isTTY: () => false })).toBe(1);
+    expect(err.join('\n')).toContain('TTY');
     expect(readSleep(m, sleepingSession)?.phase).toBe('sleeping');
+    let launched: {
+      isRemote?: boolean;
+      autoWake?: boolean;
+      detail?: string;
+      target: { session: string; agent: string };
+    } | null = null;
+    expect(
+      await cmdAttach([sleepingSession.name, '--no-wake', '--verbose'], {
+        isTTY: () => true,
+        runNative: async (opts) => {
+          launched = opts;
+          return 0;
+        },
+      }),
+    ).toBe(0);
+    expect(launched).toMatchObject({
+      isRemote: false,
+      autoWake: false,
+      detail: 'verbose',
+      target: { session: sleepingSession.name, agent: 'antigravity' },
+    });
+    expect(await cmdAttach([sleepingSession.name, '--verbose', '--compact'])).toBe(1);
     expect(await tmuxAttachRefusal(m, liveSession)).toContain('DirectSessionHost');
 
     // 4. cmdWindow reports truthful headless error instead of lying "is not running".

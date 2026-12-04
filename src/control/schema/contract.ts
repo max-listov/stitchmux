@@ -71,6 +71,12 @@ import {
 } from './context.ts';
 import { ControlRowSchema, ControlSnapshotSchema, ControlTargetSchema } from './core.ts';
 import { ControlDirectoryReadSchema, ControlDirectoryResultSchema } from './directory.ts';
+import {
+  ExternalAdoptReceiptSchema,
+  ExternalAdoptRequestSchema,
+  ExternalDiscoverRequestSchema,
+  ExternalDiscoverResultSchema,
+} from './externalAdopt.ts';
 import { externalListContract } from './externalList.ts';
 import {
   ControlActionReceiptSchema,
@@ -129,6 +135,7 @@ import {
   ControlRenameReceiptSchema,
   ControlRenameSchema,
 } from './session.ts';
+import { SessionChatRequestSchema, SessionChatResponseSchema } from './sessionChat.ts';
 import {
   TerminalPromptReadSchema,
   TerminalPromptReceiptSchema,
@@ -331,6 +338,29 @@ export const controlContract = defineContract(
       idempotent: true,
       timeout: 7_000,
     },
+    'external.discover': {
+      method: 'POST',
+      path: '/external/discover',
+      effect: 'read',
+      desc: 'Discover local external provider threads with live writer evidence and adopt capabilities',
+      input: ExternalDiscoverRequestSchema,
+      output: ExternalDiscoverResultSchema,
+      idempotent: true,
+      expose: ['HTTP', 'CLI', 'MCP'],
+      tool: { name: 'external_discover' },
+      timeout: 15_000,
+    },
+    'external.adopt': {
+      method: 'POST',
+      path: '/external/adopt',
+      effect: 'write',
+      desc: 'Adopt a local external provider thread into managed ownership (cold or takeover)',
+      input: ExternalAdoptRequestSchema,
+      output: ExternalAdoptReceiptSchema,
+      expose: ['HTTP', 'CLI', 'MCP'],
+      tool: { name: 'external_adopt' },
+      timeout: 30_000,
+    },
     'message.cancel': {
       method: 'POST',
       path: '/message/cancel',
@@ -524,6 +554,19 @@ export const controlContract = defineContract(
       refuses: [...SHARED_SESSION_REFUSALS, refuse.ARCHIVED],
       desc: 'Pin or unpin a managed session against sleep without restarting it',
       expose: ['HTTP', 'CLI', 'MCP'],
+    },
+    'session.chat': {
+      method: 'POST',
+      path: '/session/chat',
+      effect: 'write',
+      input: SessionChatRequestSchema,
+      output: SessionChatResponseSchema,
+      idempotent: true,
+      timeout: 15_000,
+      refuses: [...SHARED_SESSION_REFUSALS, refuse.ARCHIVED],
+      desc: 'Set or clear the inter-agent chat override for a managed session without restarting it',
+      expose: ['HTTP', 'CLI', 'MCP'],
+      tool: { name: 'session_chat' },
     },
     'session.fork': {
       method: 'POST',

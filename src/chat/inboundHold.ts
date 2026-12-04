@@ -1,12 +1,13 @@
-import { providerFor } from '../agent/index.ts';
+import { providerFor, supportsManagedInput } from '../agent/index.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { readRuntimeInput } from '../runtime/input.ts';
-import { hasNativeRuntime } from '../runtime/modes.ts';
+import { hasNativeRuntime, hasNoComposer } from '../runtime/modes.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { readChatHold } from '../session/status.ts';
 import type { ChatMessage, MachineConfig, Session } from '../types.ts';
 import { loadAckedIds } from './ackLog.ts';
 import { loadCursors } from './cursors.ts';
+import { isHeadlessHumanMessage } from './headlessHuman.ts';
 import { holdReason } from './holdReason.ts';
 import { managedPeer, managedPeerKey } from './identity.ts';
 import { loadLedger } from './ledger.ts';
@@ -58,7 +59,7 @@ export function mailHold(
       chatEnabled: chatEnabledFor(s, m),
       running: true, // `wait` only reaches this with the session present
       nowMs,
-      chatDeliverable: providerFor(s).inspectChatPane !== undefined,
+      chatDeliverable: supportsManagedInput(s),
       daemonHold: readChatHold(s.name),
     }).text;
   } catch {
@@ -69,7 +70,9 @@ export function mailHold(
 export function blockingInbound(m: MachineConfig, s: Session, nowMs: number): ChatMessage[] {
   try {
     if (hasNativeRuntime(s)) {
-      if (!chatEnabledFor(s, m)) return [];
+      const chatEnabled = chatEnabledFor(s, m);
+      if (!chatEnabled && !hasNoComposer(s)) return [];
+      const allow = chatEnabled ? undefined : (msg: ChatMessage) => isHeadlessHumanMessage(s, msg);
       const key = managedPeerKey(managedPeer(m.rcPrefix, s));
       const ledger = loadLedger(m);
       const cursors = loadCursors(m);
@@ -93,12 +96,13 @@ export function blockingInbound(m: MachineConfig, s: Session, nowMs: number): Ch
           cursors.delivered[key] ?? 0,
           effectiveAcked,
           nowMs,
+          allow,
         ).pick;
         return next === null ? [] : [next.msg];
       }
       // Reading inbox does not cancel daemon delivery. The delivery cursor, not the
       // human/read cursor, decides whether another native turn is still due.
-      const pending = pendingMessage(ledger, key, cursors, acked, nowMs);
+      const pending = pendingMessage(ledger, key, cursors, acked, nowMs, allow);
       return pending === null ? [] : [pending];
     }
     return mailBlocksSettle(

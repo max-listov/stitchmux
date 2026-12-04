@@ -243,7 +243,13 @@ if (packageManifest.version !== ${JSON.stringify(VERSION)})
   throw new Error('package version not readable');
 if (typeof nativeStream.profile !== 'string' || nativeStream.profile.length === 0)
   throw new Error('native-stream.json profile missing');
-if (!isNonRetryableControlFailure('STREAM_UNAVAILABLE') || classifyControlFailure({ code: 'UNAVAILABLE' }).retryable !== true)
+if (
+  !isNonRetryableControlFailure('STREAM_UNAVAILABLE') ||
+  !isNonRetryableControlFailure('{"error":"SESSION_SLEEPING","retryable":false}') ||
+  !isNonRetryableControlFailure('producer exited: {"error":"SESSION_SLEEPING"}') ||
+  classifyControlFailure('wire failed: {"error":"STREAM_UNAVAILABLE","retryable":true}').retryable !== true ||
+  classifyControlFailure({ code: 'UNAVAILABLE' }).retryable !== true
+)
   throw new Error('failure classifier broken');
 const sample = sampleExternalClock(10_000, 100, 20_000, 500);
 if (projectValidUntil(15_000, sample, { localWallNowMs: 20_000, localMonoNowMs: 500 }) >= 25_000)

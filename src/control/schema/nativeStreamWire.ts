@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { managedPeerKey } from '../../chat/identity.ts';
 import { ManagedPeerSchema } from '../../chat/identitySchema.ts';
 import { ControlNativeCursorSchema } from './native.ts';
+import { refusals } from './refusals.ts';
 
 export const STITCHMUX_NATIVE_STREAM_PROFILE = 'stitchmux-native';
 export const STITCHMUX_NATIVE_STREAM_COMMAND = 'control-native-stream';
@@ -128,10 +129,14 @@ export function readControlNativeStreamCursor(
   target: z.output<typeof ManagedPeerSchema>,
 ): z.output<typeof ControlNativeCursorSchema> | null {
   if (token === null) return null;
-  const parsed = ControlNativeStreamCursorSchema.parse(token);
-  if (managedPeerKey(parsed.target) !== managedPeerKey(target))
-    throw new Error('Native stream cursor belongs to another target');
-  return parsed.cursor;
+  const parsed = ControlNativeStreamCursorSchema.safeParse(token);
+  if (!parsed.success)
+    throw refusals.errors.INVALID_CURSOR({ message: 'Invalid native stream cursor' });
+  if (managedPeerKey(parsed.data.target) !== managedPeerKey(target))
+    throw refusals.errors.CURSOR_MISMATCH({
+      message: 'Native stream cursor belongs to another target',
+    });
+  return parsed.data.cursor;
 }
 
 /**

@@ -31,6 +31,7 @@ export const FORWARDED_OPERATIONS = [
   'session.sleep',
   'session.wake',
   'session.pin',
+  'session.chat',
   'session.start',
   'session.stop',
   'session.restart',

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MachineConfig } from '../../types.ts';
 import type { DiscoveredSession } from '../discover.ts';
 import { discoverActive } from '../discover.ts';
@@ -17,11 +17,13 @@ export function useDiscover(
   m: MachineConfig,
   enabled: boolean,
   intervalMs = 4000,
-): { list: DiscoveredSession[]; scanning: boolean } {
+): { list: DiscoveredSession[]; scanning: boolean; reload: () => void } {
   const [list, setList] = useState<DiscoveredSession[]>([]);
   const [scanning, setScanning] = useState(false);
+  const reloadRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!enabled) {
+      reloadRef.current = null;
       setList([]);
       setScanning(false);
       return;
@@ -29,8 +31,10 @@ export function useDiscover(
     let alive = true;
     let yieldTimer: ReturnType<typeof setTimeout> | undefined;
     const load = (): void => {
+      if (yieldTimer !== undefined) clearTimeout(yieldTimer);
       setScanning(true);
       yieldTimer = setTimeout(() => {
+        yieldTimer = undefined;
         try {
           const d = discoverActive(m);
           if (alive) setList(d);
@@ -41,13 +45,18 @@ export function useDiscover(
         }
       }, YIELD_MS);
     };
+    reloadRef.current = load;
     load();
     const id = setInterval(load, intervalMs);
     return () => {
       alive = false;
+      reloadRef.current = null;
       clearInterval(id);
       if (yieldTimer !== undefined) clearTimeout(yieldTimer);
     };
   }, [m, enabled, intervalMs]);
-  return { list, scanning };
+  const reload = useCallback(() => {
+    reloadRef.current?.();
+  }, []);
+  return { list, scanning, reload };
 }

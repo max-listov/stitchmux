@@ -69,11 +69,14 @@ and whether a retry can succeed.
 The root `@stitchmux/client` entry exports pure browser-safe helpers shared by remote consumers:
 
 - `classifyControlFailure(errorOrLine)` / `isNonRetryableControlFailure(errorOrLine)` and
-  `NON_RETRYABLE_CONTROL_CODES` — classify both HTTP `ApiError` refusals and CLI/NDJSON stream
-  error lines so consumers stop reconnecting on deterministic refusals (`UNAUTHORIZED`,
-  `FORBIDDEN`, `IDENTITY_MISMATCH`, `NOT_FOUND`, `STREAM_UNAVAILABLE`, `FRAME_UNREPRESENTABLE`,
-  `STREAM_ITEM_INVALID`, `STREAM_PROTOCOL_ERROR`, oversized frames) while retrying transient
-  failures (`UNAVAILABLE`, `BUSY`, `TIMEOUT`, 502/503/504, `ECONNRESET`, EOF).
+  `NON_RETRYABLE_CONTROL_CODES` — classify HTTP `ApiError` refusals, bare or prefixed CLI/NDJSON
+  stream error lines (preserving the `stream` channel and explicit `retryable` flags), and
+  transport failures so consumers stop reconnecting on deterministic refusals (`SESSION_SLEEPING`,
+  `ARCHIVED`, `SESSION_BLOCKED`, `DELEGATION_REFUSED`, `UNAUTHORIZED`, `FORBIDDEN`,
+  `IDENTITY_MISMATCH`, `NOT_FOUND`, `INVALID_CURSOR`, `CURSOR_MISMATCH`, `INVALID_INPUT`,
+  `VALIDATION_ERROR`, `FRAME_UNREPRESENTABLE`, `STREAM_ITEM_INVALID`, `STREAM_PROTOCOL_ERROR`,
+  oversized frames) while retrying transient failures (`UNAVAILABLE`, `BUSY`, `TIMEOUT`,
+  `{"error":"STREAM_UNAVAILABLE","retryable":true}`, 502/503/504, `ECONNRESET`, EOF).
 - `sampleExternalClock(...)`, `externalClockNow(...)`, `projectValidUntil(...)`, and
   `defaultMonotonicNow()` — map producer-domain `expiresAt` leases into the receiver's local
   wall-clock domain with conservative round-trip and monotonic-drift bounds so stale snapshots are

@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { readImage } from '../agent/claude/images.ts';
 import { providerFor } from '../agent/index.ts';
-import { DEFAULT_TEXT_LIMIT } from '../agent/transcript/normalize.ts';
 import { codexAppThreadId, isCodexAppToken } from '../chat/identity.ts';
 import { readExactMessage } from '../context/exactMessage.ts';
 import { senderJudge } from '../context/messageSender.ts';
@@ -235,7 +234,7 @@ export async function cmdTranscript(args: string[]): Promise<number> {
       json: o.json,
       target: selfAddress(m, s.name),
       header: (read) => transcriptReadJson(m, s, read),
-      sender: senderJudge(m, s.name),
+      sender: senderJudge(m, o.agent !== undefined ? '' : s.name),
     });
 
   // `--last-message`: the agent's final answer as plain text — the "take the report" gesture, so an
@@ -260,18 +259,7 @@ export async function cmdTranscript(args: string[]): Promise<number> {
   if (o.textLimit !== undefined) readOpts.textLimit = o.textLimit;
   if (o.agent !== undefined) readOpts.agent = o.agent;
   const json = await transcriptJson(m, s, readOpts);
-  // Who sent each user message, said by the owner of the conversation and of the records that
-  // tell a letter and typed keys from a person's own message.
-  const judge = senderJudge(m, s.name, readOpts.textLimit ?? DEFAULT_TEXT_LIMIT);
-  await printLine(
-    JSON.stringify({
-      ...json,
-      messages: json.messages.map((message) => {
-        const sender = judge(message);
-        return sender === null ? message : { ...message, sender };
-      }),
-    }),
-  );
+  await printLine(JSON.stringify(json));
   return 0;
 }
 

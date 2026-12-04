@@ -100,7 +100,8 @@ export async function* subscribeContent(
             name === basename(path) ||
             name.startsWith(`${basename(path)}.notice`) ||
             name.startsWith('status.json') ||
-            name.startsWith('selection.json')
+            name.startsWith('selection.json') ||
+            name.startsWith('sleep.json')
           )
             notify();
         }),
@@ -122,7 +123,10 @@ export async function* subscribeContent(
     groups.set(path, group);
     for (const active of watchers)
       active.on('error', () => {
-        for (const peer of peers) peer.fail(new Error('Native content notifications unavailable'));
+        for (const peer of peers)
+          peer.fail(
+            refusals.errors.UNAVAILABLE({ message: 'Native content notifications unavailable' }),
+          );
       });
   }
   const channel = createBoundedChannel<number>({

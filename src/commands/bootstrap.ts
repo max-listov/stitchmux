@@ -1,11 +1,15 @@
 import { z } from 'zod';
+import { antigravityProfileDataDir } from '../agent/antigravity/namedProfiles.ts';
 import { forkRolloutIdsForMarker, rolloutIdsForMarker } from '../agent/codex/correlation.ts';
 import { buildAdoptArgv, buildForkArgv, CODEX_LAUNCH_MARKER_ENV } from '../agent/codex/launch.ts';
 import { codexProfile } from '../agent/codex/profileRoot.ts';
 import { getProvider } from '../agent/index.ts';
 import { grantIdentity } from '../agent/launch/identityEnv.ts';
+import { isAntigravityProfileBinding } from '../config/antigravityProfileSchema.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { readNativeForkIntent } from '../context/fork.ts';
+import { resolveAntigravityProfileContexts } from '../external/antigravity.ts';
+import { inspectAntigravityThreadWritersAsync } from '../external/antigravityWriters.ts';
 import { codexLockHeldByDescendant } from '../external/codexLocks.ts';
 import { nativeDriver } from '../runtime/driver.ts';
 import { ManagedRuntimeExit } from '../runtime/exit.ts';
@@ -110,16 +114,49 @@ export async function cmdBootstrap(rawGeneration: string | undefined): Promise<n
   });
   const driver = nativeDriver(provisional);
   if (driver !== null) {
+    const isAntigravityAdopt =
+      provisional.agent === 'antigravity' && pending.operation.kind === 'adopt';
     if (
       pending.operation.kind !== 'create' &&
+      !isAntigravityAdopt &&
       (pending.operation.kind !== 'fork' || readNativeForkIntent(m, provisional) === null)
     )
       return block(
         generation,
         'Native bootstrap requires an owner-admitted conversation operation',
       );
+    let effectiveProvisional = provisional;
+    if (isAntigravityAdopt && pending.operation.kind === 'adopt') {
+      const binding = isAntigravityProfileBinding(provisional.profile)
+        ? provisional.profile
+        : undefined;
+      const profileName = binding?.name ?? 'default';
+      const dataDir = antigravityProfileDataDir(m, binding);
+      const sourceThreadId = pending.operation.sourceThreadId.toLowerCase();
+      const { all: allProfiles } = resolveAntigravityProfileContexts(m, profileName);
+      const writerCheck = await inspectAntigravityThreadWritersAsync(
+        m,
+        { profile: profileName, dataDir, threadId: sourceThreadId },
+        allProfiles,
+      );
+      if (writerCheck.evidence !== 'none-observed') {
+        const reason =
+          writerCheck.evidence === 'unknown'
+            ? 'Antigravity writer ownership could not be verified before adoption'
+            : `Antigravity conversation has an active writer (${writerCheck.runtime?.kind ?? 'unknown'}${writerCheck.runtime?.pid ? ` pid ${writerCheck.runtime.pid}` : ''})`;
+        return block(generation, reason);
+      }
+      effectiveProvisional = SessionSchema.parse({
+        ...provisional,
+        nativeSession: {
+          runtime: 'antigravity',
+          id: sourceThreadId,
+          version: 'pending',
+        },
+      });
+    }
     try {
-      await driver.run(m, provisional, (session) =>
+      await driver.run(m, effectiveProvisional, (session) =>
         promotePendingSession(m, generation, session.uuid, session.nativeSession),
       );
       return 0;

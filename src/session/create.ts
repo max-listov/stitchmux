@@ -159,11 +159,42 @@ async function createClaude(m: MachineConfig, input: CreateManagedInput): Promis
   }
 }
 
+export async function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) {
+    await Bun.sleep(ms);
+    return;
+  }
+  if (signal.aborted) return;
+  await new Promise<void>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function abortErrorFrom(signal: AbortSignal): Error {
+  if (signal.reason instanceof Error) return signal.reason;
+  const err = new Error(
+    typeof signal.reason === 'string' && signal.reason.trim() !== ''
+      ? signal.reason
+      : 'Native bootstrap cancelled',
+  );
+  err.name = 'AbortError';
+  return err;
+}
+
 async function rollbackPending(
   m: MachineConfig,
   pending: PendingSession,
-  error: string,
+  error: string | Error,
 ): Promise<never> {
+  const err = error instanceof Error ? error : new Error(error);
   const provisional = SessionSchema.parse({
     ...pending.session,
     uuid: pending.generation,
@@ -171,13 +202,13 @@ async function rollbackPending(
   });
   const fork = pending.operation.kind === 'fork' ? readNativeForkIntent(m, provisional) : null;
   // Provider fork has no idempotency key. Preserve its reserved registration after uncertain admission.
-  if (fork !== null && fork.state !== 'reserved') throw new Error(error);
+  if (fork !== null && fork.state !== 'reserved') throw err;
   await stopSessionHostIfGeneration(m, pending.session.name, pending.generation);
   await removePendingSession(m, pending.generation);
   await removeSessionIfGeneration(m, pending.session.name, pending.generation);
   await clearLifecycleBlockIfGeneration(m, pending.session.name, pending.generation);
   await clearUnownedChatCredential(m, pending.session.name);
-  throw new Error(error);
+  throw err;
 }
 
 async function preflightCreateSandboxAndInference(
@@ -207,53 +238,94 @@ export async function createNativeBootstrap(
   m: MachineConfig,
   input: CreateManagedInput,
   operation: NativeBootstrapOperation,
-  opts: { preflighted?: boolean; preflightedSandbox?: ProcessSandboxProbeResult } = {},
+  opts: {
+    preflighted?: boolean;
+    preflightedSandbox?: ProcessSandboxProbeResult;
+    signal?: AbortSignal | undefined;
+    timeoutMs?: number | undefined;
+    chatEnabled?: boolean | undefined;
+    appNamespace?: string | undefined;
+    sandbox?: SandboxPolicy | undefined;
+    resourceLimits?: SessionResourceLimits | undefined;
+  } = {},
 ): Promise<Session> {
+  opts.signal?.throwIfAborted();
+  const mergedInput: CreateManagedInput = {
+    ...input,
+    ...(opts.chatEnabled === undefined ? {} : { chatEnabled: opts.chatEnabled }),
+    ...(opts.appNamespace === undefined ? {} : { appNamespace: opts.appNamespace }),
+    ...(opts.sandbox === undefined ? {} : { sandbox: opts.sandbox }),
+    ...(opts.resourceLimits === undefined ? {} : { resourceLimits: opts.resourceLimits }),
+  };
   if (!opts.preflighted) {
-    verifySessionProfile(m, input);
-    const runtime = storedRuntime(input);
-    await preflightCreateSandboxAndInference(m, input, runtime, opts.preflightedSandbox);
-    verifyCreatePolicy(m, input);
+    verifySessionProfile(m, mergedInput);
+    const runtime = storedRuntime(mergedInput);
+    await preflightCreateSandboxAndInference(m, mergedInput, runtime, opts.preflightedSandbox);
+    opts.signal?.throwIfAborted();
+    verifyCreatePolicy(m, mergedInput);
     verifyDelegatedSession(
       SessionSchema.parse({
-        ...sessionFields(input),
-        uuid: input.registrationGeneration ?? randomUUID(),
+        ...sessionFields(mergedInput),
+        uuid: mergedInput.registrationGeneration ?? randomUUID(),
       }),
     );
-    await nativeDriver(sessionFields(input))?.preflight(m, input.flags, input.profile);
-    await getProvider(input.agent).preflight(m, input.profile);
+    await nativeDriver(sessionFields(mergedInput))?.preflight(
+      m,
+      mergedInput.flags,
+      mergedInput.profile,
+    );
+    opts.signal?.throwIfAborted();
+    await getProvider(mergedInput.agent).preflight(m, mergedInput.profile);
+    opts.signal?.throwIfAborted();
   }
   if (
-    findSession(loadSessions(m), input.name) ||
-    loadPendingSessions(m).some((item) => item.session.name === input.name)
+    findSession(loadSessions(m), mergedInput.name) ||
+    loadPendingSessions(m).some((item) => item.session.name === mergedInput.name)
   ) {
-    throw new Error(`'${input.name}' already exists`);
+    throw new Error(`'${mergedInput.name}' already exists`);
   }
-  const generation = input.registrationGeneration ?? randomUUID();
+  const generation = mergedInput.registrationGeneration ?? randomUUID();
   const pending = PendingSessionSchema.parse({
     generation,
     marker: `stitchmux_${generation}`,
     operation,
-    session: sessionFields(input),
+    session: sessionFields(mergedInput),
     createdAt: new Date().toISOString(),
     status: 'pending',
   });
   await reservePendingSession(m, pending);
+  if (opts.signal?.aborted) {
+    return rollbackPending(m, pending, abortErrorFrom(opts.signal));
+  }
   try {
     await startBootstrapSession(m, pending);
   } catch (error) {
+    const abortErr =
+      error instanceof Error && error.name === 'AbortError'
+        ? error
+        : opts.signal?.aborted
+          ? abortErrorFrom(opts.signal)
+          : null;
+    if (abortErr !== null) return rollbackPending(m, pending, abortErr);
     return rollbackPending(
       m,
       pending,
-      `Native ${operation.kind} bootstrap could not start: ${String(error)}`,
+      new Error(`Native ${operation.kind} bootstrap could not start: ${String(error)}`, {
+        cause: error,
+      }),
     );
   }
-  const deadline = Date.now() + m.codexCorrelationTimeoutMs + 1_000;
+  const waitMs =
+    opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+      ? opts.timeoutMs
+      : m.codexCorrelationTimeoutMs + 1_000;
+  const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     const ready = findSession(loadSessions(m), pending.session.name);
     if (ready?.registrationGeneration === generation) return ready;
     if (ready)
       return rollbackPending(m, pending, 'Session name was claimed by another create transaction');
+    if (opts.signal?.aborted) return rollbackPending(m, pending, abortErrorFrom(opts.signal));
     const current = loadPendingSessions(m).find((item) => item.generation === generation);
     if (!current) {
       const rebound = findSession(loadSessions(m), pending.session.name);
@@ -273,8 +345,12 @@ export async function createNativeBootstrap(
     }
     if (current.status === 'blocked')
       return rollbackPending(m, pending, current.error ?? 'Native bootstrap blocked');
-    await Bun.sleep(50);
+    const remaining = Math.max(0, deadline - Date.now());
+    await sleepWithSignal(Math.min(50, remaining), opts.signal);
   }
+  const lateReady = findSession(loadSessions(m), pending.session.name);
+  if (lateReady?.registrationGeneration === generation) return lateReady;
+  if (opts.signal?.aborted) return rollbackPending(m, pending, abortErrorFrom(opts.signal));
   return rollbackPending(m, pending, `Native ${operation.kind} correlation timed out`);
 }
 

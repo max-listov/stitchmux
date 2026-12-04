@@ -11,10 +11,14 @@ export function compactCapabilitySummary(ext: DiscoveredSession): string {
   return `I${mark(cap.inspect)} A${mark(cap.attemptAdopt)} F${mark(cap.fork)} T${mark(cap.terminateAndAdopt)} R${mark(cap.releaseAtSource)}`;
 }
 
+function externalHeader(ext: DiscoveredSession): string {
+  return `${ext.provider}@${ext.host}${ext.profile ? ` (${ext.profile})` : ''}`;
+}
+
 /** Fixed five-line external identity block used by the framed card. */
 export function externalDetailLines(ext: DiscoveredSession): string[] {
   return [
-    `${ext.provider}@${ext.host}`,
+    externalHeader(ext),
     `id ${ext.threadId}`,
     `cwd ${ext.dir ?? 'unknown'}`,
     `origin ${ext.origin} · storage ${ext.storage} · writer ${writerSummary(ext)}`,
@@ -24,7 +28,7 @@ export function externalDetailLines(ext: DiscoveredSession): string[] {
 
 /** Expanded evidence for the inline renderer and transcript-side identity surface. */
 export function externalEvidenceText(ext: DiscoveredSession): string {
-  return `${ext.provider}@${ext.host} · ${ext.threadId} · origin ${ext.origin} · storage ${ext.storage} · writer ${writerSummary(ext)} · ${capabilitySummary(ext)} · ${capabilityReasons(ext)}`;
+  return `${externalHeader(ext)} · ${ext.threadId} · origin ${ext.origin} · storage ${ext.storage} · writer ${writerSummary(ext)} · ${capabilitySummary(ext)} · ${capabilityReasons(ext)}`;
 }
 
 /**

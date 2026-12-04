@@ -20,6 +20,8 @@ export type ControlOperationDependencies = {
   wakeObservation?: () => void;
   /** Nudge the daemon's chat delivery pass immediately when a due message is accepted. */
   wakeDelivery?: () => void;
+  /** Resolve the live host machine config (reflecting newly created profiles without daemon restart). */
+  currentMachine?: () => MachineConfig;
 };
 
 /** What every group of operations shares: the machine, the publishers, and the admissions created

@@ -8,6 +8,7 @@ import { loadLedger } from '../chat/ledger.ts';
 import { assertNoContextMutation } from '../context/store.ts';
 import { validateTurnOptions } from '../control/selection.ts';
 import { controlTarget } from '../control/target.ts';
+import { inactiveNativeRefusal } from '../runtime/inactiveRefusal.ts';
 import type { ManagedRuntimeRead } from '../runtime/schema.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import type { MachineConfig, Session } from '../types.ts';
@@ -32,8 +33,12 @@ export function requireSteeringTurn(
   steeringTarget(m, input);
   assertNoContextMutation(m, s);
   const state = read(m, s);
-  if (state.status !== 'live' || state.snapshot === null || !state.snapshot.connected)
+  if (state.status !== 'live' || state.snapshot === null) {
+    const inactive = inactiveNativeRefusal(m, s);
+    if (inactive !== null) throw inactive;
     steeringFailure('UNAVAILABLE');
+  }
+  if (!state.snapshot.connected) steeringFailure('UNAVAILABLE');
   if (
     state.snapshot.generation !== input.generation ||
     state.snapshot.turn?.id !== input.expectedTurnId

@@ -4,7 +4,7 @@ description: Preserve authenticated ingress, attributed authorship and explicit 
 type: architecture
 status: active
 created: 2026-08-31
-updated: 2026-09-08 20:23 +0700
+updated: 2026-12-04 17:18 +08:00
 ---
 
 # Authority and attribution
@@ -44,6 +44,25 @@ channel, actor or ungranted owner notice refuses before ledger/pin/provider muta
 caller-supplied `from`, human credential, execution grant, product membership or new identity registry.
 Host config changes require the normal daemon restart. Origin pins binding revision and digest;
 changing a binding cannot silently reattribute accepted work.
+
+## Built-in local terminal client binding and headless human input
+
+Local service ingress (`principal.kind === 'service' && principal.transport === 'local'`) carries a
+built-in binding for the interactive terminal client (`applicationId: 'stitchmux-terminal'`,
+`channelId: 'attach'`, `actor: 'human'`, `callers: [machine.rcPrefix]`, `ownerNotifications: false`,
+`revision: 'builtin'`) unless the host explicitly declares its own `messageApplications['stitchmux-terminal']`
+override. App Grants, declared-service callers, managed sessions, CLI principals, foreign callers and
+delegated children with an active `applicationAuthority` never inherit this binding and continue to
+refuse with `ORIGIN_REFUSED` or `DELEGATION_REFUSED`.
+
+On headless native sessions (`hasNoComposer`), application-attested human input (`isHeadlessHumanMessage`:
+`origin.actor === 'human' && origin.assurance === 'application-attested' && origin.application !== null`)
+is admitted, wakes sleeping sessions and delivers into the native mailbox even when inter-agent
+`chatEnabled` is `false`. Delivery preserves monotonic `cursors.delivered` safety: when an earlier
+undelivered immediate peer letter precedes a headless human message while inter-agent chat is off, the
+human message settles via `chat-ack.jsonl` without advancing `cursors.delivered` past the held peer
+letter, so enabling chat later delivers the held peer letter without loss and never replays the human
+message. `ControlRow.capabilities.message` continues to report inter-agent `chatEnabledFor(session, m)`.
 
 # Admission and durable identity
 

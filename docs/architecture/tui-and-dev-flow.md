@@ -4,7 +4,7 @@ description: Как устроен терминальный UI (Ink) и как �
 type: architecture
 status: active
 created: 2026-06-09
-updated: 2026-12-02 20:30 +08:00
+updated: 2026-12-04 17:18 +08:00
 ---
 
 # TUI (Ink) и dev-флоу
@@ -199,10 +199,12 @@ tmux capture-pane -t X -p     # прочитать что нарисовалос
   `sleeping` имеет `active: false` и не запускает спиннер; `SessionCard` включает `sleeping` и
   `pinned` в ручной компаратор `React.memo`. Idle/sleeping-флот = статичный кадр, **ноль ререндеров**. *(Был безусловный `setInterval(…,120)` → 8.3 ререндера/сек
   вечно, даже когда всё простаивает — это и жгло ядро.)*
-- **Attach с авто-пробуждением.** Общий хелпер `src/tmux/attach.ts` используют и `stitchmux attach <name>`,
-  и вход по Enter из TUI (`src/tui/run.tsx`): для спящей сессии сначала вызывается `wakeSessionByName`
-  с прогрессом и ожиданием готовности, затем `attachTmux`. Клавиша `i` (compose) в fullscreen
-  отключена на спящей карточке с подсказкой разбудить её через Enter.
+- **Attach с авто-пробуждением.** Для tmux-сессий (`codex --runtime app-server`, TUI-агенты)
+  общий хелпер `src/tmux/attach.ts` используют и `stitchmux attach <name>`, и вход по Enter из TUI
+  (`src/tui/run.tsx`): для спящей сессии сначала вызывается `wakeBeforeAttach` с прогрессом и
+  ожиданием готовности, затем `attachTmux`. Headless native-сессии (`hasNoComposer`) вместо tmux
+  открывают интерактивный клиент `src/tui/native/run.tsx` (раздел ниже). Клавиша `i` (compose) в
+  fullscreen отключена на спящей карточке с подсказкой разбудить её через Enter.
 - **`ChatMessage` и `Markdown` мемоизированы** (`React.memo`). `ChatMessage` сравнивается по
   ИДЕНТИЧНОСТИ сообщения (`a.msg === b.msg`); спиннер-тик и fleet-поллинг (1.5с) перерисовывают App,
   но НЕ пересобирают массив сообщений → история не перерендерится и markdown не перепарсится. `spin`
@@ -214,7 +216,7 @@ tmux capture-pane -t X -p     # прочитать что нарисовалос
 **Инвариант 2 — TUI умирает вместе с терминалом, не сиротеет.** Закрытие вкладки VS Code/iTerm
 переусыновляет процесс к PID 1; без явного выхода render-loop (живой за счёт интервалов) рендерит в
 мёртвый pty вечно. На дефолт сигналов полагаться НЕЛЬЗЯ — Ink/Bun их глушат (сирота игнорировал даже
-`kill`/SIGTERM). `installExitOnTerminalDeath()` (`src/tui/run.tsx`) форсит `process.exit(0)` на
+`kill`/SIGTERM). `installExitOnTerminalDeath()` (`src/tui/lifecycle.ts`) форсит `process.exit(0)` на
 `SIGHUP`/`SIGTERM`, на первой же ошибке записи в stdout (EIO на мёртвом pty) и на EOF stdin.
 
 **Выход нельзя остановить.** Закрываемая вкладка может вернуть передний план оболочке раньше, чем
@@ -337,3 +339,38 @@ idle-флот делал почти ничего:
   `SessionCard` не покрыл новое рендер-поле.
 - Лишние `tmux`-форки — проверь, что `liveNames` доходит до `collectRows` (через `liveNamesRef` в
   `App.tsx` → `useFleet`); пустой/отсутствующий → захват всех.
+
+## Интерактивный терминальный клиент для headless native-сессий (`src/tui/native/`)
+
+Headless native-сессии (`antigravity`, `claude --runtime native`, `opencode`, `custom`) не имеют
+tmux-пейна с композитором (`hasNoComposer`), но работают за единым typed control plane. Команда
+`stitchmux attach <name|machine:name> [--no-wake] [--verbose|--compact]` и нажатие `Enter` на такой
+сессии в `stitchmux tui` открывают интерактивный Ink 8 клиент (`src/tui/native/run.tsx`), который
+подключается как обычный клиент control API без второго писателя:
+
+- **Один писатель, много клиентов**: локальный клиент ходит по Unix-сокету (`createControlClient` +
+  `watchNative` + `watchChatLog`), удалённый `<machine>:<name>` — по StitchWire
+  (`createServiceFetch` + `wire.stream` профиля `stitchmux-native` с явным `timeoutMs: 900_000` и
+  ограниченным UTF-8 NDJSON-сплиттером на 64 KiB). Любой ввод из терминала, из веб-клиента или из
+  `stitchmux msg` виден одновременно всем подключённым клиентам; закрытие терминала отключает только
+  клиент и оставляет фоновую сессию живой.
+- **Тот же жизненный цикл и инварианты рендера**: общие `installCrashTrail`,
+  `installExitOnTerminalDeath` и `restoreTerminalModes` вынесены в `src/tui/lifecycle.ts` (сброс
+  bracketed paste `\x1b[?2004l`, SGR mouse `\x1b[?1003l\x1b[?1006l` и Kitty CSI-u `\x1b[<u`;
+  `\x1b[?1049l` только при `clearAltScreen: true`). `NativeClientApp` монтируется с
+  `exitOnCtrlC: false`, `kittyKeyboard: { mode: 'auto' }` и `alternateScreen: true`, батчит входящие
+  кадры с окном 60 мс, тикает `useSpinner` только во время активного хода/пробуждения/отправки/компакции
+  (~0% CPU в простое) и режет ленту по визуальным строкам (`<= termRows`, включая длинный стримящийся
+  ответ).
+- **Сон без шторма реконнектов**: при `SESSION_SLEEPING` и отключённом автопробуждении (`--no-wake`
+  или `terminalClient.autoWake: false`) либо при уходе в сон посреди работы клиент останавливает
+  реконнекты и показывает `SleepBanner`; `/wake` или отправка сообщения будит сессию и снова открывает
+  поток.
+- **Композитор, запросы и слэш-команды**: один верхнеуровневый `usePaste` нормализует `\r\n` и
+  одиночный `\r` в `\n`, перенос строки работает через `Shift+Enter`, `Alt+Enter` и оба вида `Ctrl+J`.
+  `PendingPrompt` поддерживает `approval` (включая `scope` и допустимые `decisions`) и `input`
+  (`options: null`, `isOther`, `multiple`, маскирование `isSecret: true`). Встроенные слэш-команды
+  (`/model`, `/effort`, `/mode`, `/compact`, `/sleep`, `/wake`, `/chat on|off|default`,
+  `/subagents [id]`, `/detail`, `/verbose`, `/reasoning`, `/plan`, `/help`, `/detach`, `/cmd <name>`)
+  работают поверх CAS-операций control plane; дефолты настраиваются в `machine.json` в секции
+  `terminalClient` (`autoWake`, `detail`, `showReasoning`, `remoteOrigin`).

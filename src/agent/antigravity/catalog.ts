@@ -21,6 +21,7 @@ import type {
 } from '../../control/schema/model.ts';
 import { refusals } from '../../control/schema/refusals.ts';
 import { effortAccepted } from '../../control/selection.ts';
+import { requireLiveNativeRuntime } from '../../runtime/inactiveRefusal.ts';
 import { hasNativeRuntime } from '../../runtime/modes.ts';
 import { modelSelectionLabel } from '../../runtime/selectionSchema.ts';
 import { managedRuntimeRoot, readManagedRuntimeStatus } from '../../runtime/status.ts';
@@ -421,12 +422,11 @@ export async function readAntigravityModels(
       message: 'This runtime does not accept a Codex launch recipe',
     });
   if (session !== undefined) {
+    requireLiveNativeRuntime(machine, session, () =>
+      refusals.errors.UNAVAILABLE({ message: 'Native runtime catalog is unavailable' }),
+    );
     const prepared = readPrivateJson(catalogPath(machine, session), PreparedSchema, MAX_BYTES);
-    if (
-      prepared === null ||
-      prepared.registrationGeneration !== session.registrationGeneration ||
-      readManagedRuntimeStatus(machine, session).status !== 'live'
-    )
+    if (prepared === null || prepared.registrationGeneration !== session.registrationGeneration)
       throw refusals.errors.UNAVAILABLE({ message: 'Native runtime catalog is unavailable' });
     return pageModelCatalog(
       prepared.models,

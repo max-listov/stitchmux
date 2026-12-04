@@ -10,8 +10,9 @@ import {
 } from '../../control/schema/model.ts';
 import { refusals } from '../../control/schema/refusals.ts';
 import { recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
+import { requireLiveNativeRuntime } from '../../runtime/inactiveRefusal.ts';
 import { modelSelectionLabel } from '../../runtime/selectionSchema.ts';
-import { managedRuntimeRoot, readManagedRuntimeStatus } from '../../runtime/status.ts';
+import { managedRuntimeRoot } from '../../runtime/status.ts';
 import { readPrivateJson } from '../../runtime/store.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { atomicWrite } from '../../util/atomic.ts';
@@ -99,14 +100,17 @@ export async function prepareOpenCodeCatalog(
   await atomicWrite(path(m, s), bytes, 0o600);
 }
 export function preparedOpenCodeChoices(m: MachineConfig, s: Session) {
+  requireLiveNativeRuntime(m, s, (runtime) =>
+    refusals.errors.UNAVAILABLE({
+      message: `Native runtime catalog is unavailable: ${runtimeGate(runtime)}`,
+    }),
+  );
   const value = readPrivateJson(path(m, s), PreparedCatalogSchema, 2 * 1024 * 1024);
   // Three gates answer with one status code; the message names which one closed, because a caller
   // cannot tell a missing catalog from a runtime whose lease lapsed for a moment.
   if (value === null) catalogUnavailable('no prepared catalog');
   if (value.registrationGeneration !== s.registrationGeneration)
     catalogUnavailable('catalog prepared for another registration');
-  const runtime = readManagedRuntimeStatus(m, s);
-  if (runtime.status !== 'live') catalogUnavailable(runtimeGate(runtime));
   return value;
 }
 function runtimeGate(runtime: { status: string; reason: string | null }): string {
@@ -157,10 +161,6 @@ export async function readOpenCodeModels(
     throw refusals.errors.UNSUPPORTED({
       message: 'This runtime does not accept a Codex launch recipe',
     });
-  if (session !== undefined) {
-    const runtime = readManagedRuntimeStatus(m, session);
-    if (runtime.status !== 'live') catalogUnavailable(runtimeGate(runtime));
-  }
   const prepared = session === undefined ? null : preparedOpenCodeChoices(m, session);
   const models = prepared?.models ?? (await hostCatalog(m, HOME, signal));
   const page = pageModelCatalog(

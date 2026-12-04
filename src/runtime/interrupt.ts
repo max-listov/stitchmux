@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { refusals } from '../control/schema/refusals.ts';
 import type { MachineConfig, Session } from '../types.ts';
+import { inactiveNativeRefusal } from './inactiveRefusal.ts';
 import { defineMailbox } from './mailbox.ts';
 import type { NativeSnapshot } from './projectionSchema.ts';
 import { readManagedRuntimeStatus } from './status.ts';
@@ -67,6 +68,7 @@ export async function requestRuntimeInterrupt(
   turnId: string,
   signal: AbortSignal,
 ): Promise<void> {
+  if (s.archived) throw refusals.errors.ARCHIVED({ message: 'The session is archived' });
   const read = readManagedRuntimeStatus(m, s);
   const prior = readRuntimeInterrupt(m, s);
   // Already stopped by this same request: answered without asking again. A second interrupt aimed
@@ -80,11 +82,12 @@ export async function requestRuntimeInterrupt(
     prior.phase === 'accepted'
   )
     return;
-  if (
-    read.status !== 'live' ||
-    !read.snapshot ||
-    !isCancellableTurn(read.snapshot, generation, turnId)
-  )
+  if (read.status !== 'live' || !read.snapshot)
+    throw (
+      inactiveNativeRefusal(m, s) ??
+      refusals.errors.TURN_MISMATCH({ message: 'The exact active turn is unavailable' })
+    );
+  if (!isCancellableTurn(read.snapshot, generation, turnId))
     throw refusals.errors.TURN_MISMATCH({ message: 'The exact active turn is unavailable' });
   await mailbox.request(m, s, turnId, () => ({ turnId, generation, phase: 'queued' }), signal);
 }

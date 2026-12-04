@@ -1,10 +1,16 @@
+import { AppError } from 'stitchkit/contract';
 import type { z } from 'zod';
 import type { ManagedPeerSchema } from '../chat/identitySchema.ts';
 import { readMessageJournal } from '../chat/messageOperationStore.ts';
+import { chatEnabledFor } from '../config/chat.ts';
 import { readContent, subscribeContent } from '../content/read.ts';
 import type { ContentRead } from '../content/schema.ts';
 import { sessionApplicationPolicy } from '../policy/projection.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
+import {
+  requireLiveNativeRuntime,
+  throwIfInactiveNativeSession,
+} from '../runtime/inactiveRefusal.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import {
   nativeResponseFingerprint,
@@ -13,7 +19,6 @@ import {
   writeNativeCommand,
 } from '../runtime/response.ts';
 import { readSelection } from '../runtime/selection.ts';
-import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import type { MachineConfig } from '../types.ts';
 import type { ControlNativeSnapshot } from './schema/native.ts';
 import { refusals } from './schema/refusals.ts';
@@ -32,6 +37,11 @@ export function readControlNative(
     throw refusals.errors.UNSUPPORTED({
       message: 'Native feed requires an owned structured runtime',
     });
+  requireLiveNativeRuntime(m, session, (read) =>
+    refusals.errors.UNAVAILABLE({
+      message: `Native projection is ${read.reason ?? read.status}`,
+    }),
+  );
   return nativeFrame(m, target, readContent(m, session, cursor));
 }
 
@@ -41,12 +51,11 @@ function nativeFrame(
   content: ContentRead,
 ): ControlNativeSnapshot {
   const session = controlTarget(m, target);
-  const read = readManagedRuntimeStatus(m, session);
-  if (read.status !== 'live' || read.snapshot === null)
-    throw refusals.errors.UNAVAILABLE({
-      message: `Native projection is ${read.reason ?? read.status}`,
-    });
-  const snapshot = read.snapshot;
+  const { read, snapshot } = requireLiveNativeRuntime(m, session, (status) =>
+    refusals.errors.UNAVAILABLE({
+      message: `Native projection is ${status.reason ?? status.status}`,
+    }),
+  );
   if (content.generation !== snapshot.generation)
     throw refusals.errors.UNAVAILABLE({ message: 'Native generation changed' });
   return {
@@ -62,6 +71,11 @@ function nativeFrame(
     nativeSelection: snapshot.nativeSelection ?? null,
     ...(snapshot.nativeProfile === undefined ? {} : { nativeProfile: snapshot.nativeProfile }),
     driverCapabilities: runtimeCapabilities(session),
+    state: snapshot.state,
+    turn: snapshot.turn,
+    chatEnabled: chatEnabledFor(session, m),
+    ...(snapshot.permissionMode === undefined ? {} : { permissionMode: snapshot.permissionMode }),
+    ...(snapshot.contextUsage === undefined ? {} : { contextUsage: snapshot.contextUsage }),
     ...sessionApplicationPolicy(m, session, session.applicationPolicy, read),
     ...(snapshot.nativeSession === undefined ? {} : { nativeSession: snapshot.nativeSession }),
     ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }),
@@ -84,27 +98,41 @@ export async function* subscribeControlNative(
     throw refusals.errors.UNSUPPORTED({
       message: 'Native feed requires an owned structured runtime',
     });
+  throwIfInactiveNativeSession(m, session);
   let last = '';
-  for await (const content of subscribeContent(m, session, cursor, signal)) {
-    const frame = nativeFrame(m, target, content);
-    const stamp = JSON.stringify([
-      frame.generation,
-      frame.sequence,
-      frame.status,
-      frame.observedAt,
-      frame.expiresAt,
-      frame.pending,
-      frame.selection,
-      frame.nativeSelection,
-      frame.applicationPolicy,
-      frame.plan,
-      frame.subagents,
-      frame.backgroundTasks,
-      frame.scheduledWaits,
-    ]);
-    if (stamp === last) continue;
-    last = stamp;
-    yield frame;
+  try {
+    for await (const content of subscribeContent(m, session, cursor, signal)) {
+      const frame = nativeFrame(m, target, content);
+      const stamp = JSON.stringify([
+        frame.generation,
+        frame.sequence,
+        frame.status,
+        frame.observedAt,
+        frame.expiresAt,
+        frame.pending,
+        frame.selection,
+        frame.nativeSelection,
+        frame.state,
+        frame.turn,
+        frame.chatEnabled,
+        frame.permissionMode,
+        frame.contextUsage,
+        frame.applicationPolicy,
+        frame.plan,
+        frame.subagents,
+        frame.backgroundTasks,
+        frame.scheduledWaits,
+      ]);
+      if (stamp === last) continue;
+      last = stamp;
+      yield frame;
+    }
+  } catch (error) {
+    if (!signal.aborted && (!AppError.is(error) || error.code === 'UNAVAILABLE')) {
+      const current = controlTarget(m, target);
+      throwIfInactiveNativeSession(m, current);
+    }
+    throw error;
   }
 }
 

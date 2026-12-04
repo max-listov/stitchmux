@@ -175,6 +175,8 @@ const DIRECT_STRIPPED_ENV_KEYS = [
   'STITCHKIT_WORK_ORIGIN',
 ] as const;
 
+const DIRECT_STRIPPED_ENV_PREFIXES = ['ANTIGRAVITY_'] as const;
+
 export function buildDirectChildEnv(
   m: Pick<MachineConfig, 'stateDir' | 'pluginMode'>,
   extraEnv: Record<string, string | undefined> = {},
@@ -183,6 +185,11 @@ export function buildDirectChildEnv(
   const base: Record<string, string | undefined> = { ...sourceEnv };
   for (const key of DIRECT_STRIPPED_ENV_KEYS) {
     delete base[key];
+  }
+  for (const key of Object.keys(base)) {
+    if (DIRECT_STRIPPED_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+      delete base[key];
+    }
   }
   base.STITCHMUX_STATE_DIR = m.stateDir;
   if (m.pluginMode) {

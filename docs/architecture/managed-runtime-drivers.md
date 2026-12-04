@@ -4,7 +4,7 @@ description: Capability-aware native session supervision with exact continuation
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-03 13:17 +08:00
+updated: 2026-12-04 17:33 +08:00
 ---
 
 # Managed runtime drivers
@@ -294,21 +294,37 @@ ACP v1 JSON-RPC framing or delta classification.
   (`bearer_token_env_var` and `env_http_headers`) so raw credentials never enter `rollout-*.jsonl`
   or `config.mcp_servers` payloads; OpenCode merges the overlay into its dedicated child server's
   `OPENCODE_CONFIG_CONTENT`.
-- **Idle sleep/wake and read-only external discovery (`owner.ts`, `process.ts`, `proof.ts`,
-  `autoSleep.ts`, `src/external/antigravity.ts`):** `AntigravityOwner` passes the real
-  `acpSession.providerPid` into `AntigravityProjection`, calls `registerRuntimeOwnership`, guards
-  `applyInput` with `sleepBlocksStart`, and exits cleanly when `ownerShouldSleep` triggers — with
-  zero `tmux` dependency. `idleProof` inspects `conversation_summaries.db` read-only (WAL-safe) and
-  fails closed with `reason: 'owned-children'` whenever `not_fully_idle === 1`, any descendant
-  subagent is running, or an existing DB cannot be read; `loadDeclaredMcpSpecs` allowlists stdio
-  children from both `antigravityMcpServers` and `mcp-overlay.json`; `computeIdleAnchorMs` factors
-  in `managedRuntimeView(m, s).activity.atMs` and `antigravityTranscriptPath` mtime so freshly
-  active sessions are never auto-slept. External discovery (`discoverAntigravity`) scans default
-  and named Antigravity profiles strictly read-only (`attemptAdopt: false`, `fork: false`, never
-  spawning `agy acp`), enforces `storage: 'missing' => dir: null`, excludes managed sessions by
-  both `uuid` and `nativeSession.id` in discovery and in `authorizeExternalRead`, and serves
-  `external.history` from `brain/<id>/.system_generated/logs/transcript.jsonl` via
-  `parseAntigravityTranscript`.
+- **Idle sleep/wake, external discovery and adoption (`owner.ts`, `process.ts`, `proof.ts`,
+  `autoSleep.ts`, `src/session/directHost.ts`, `src/external/antigravity.ts`,
+  `src/external/antigravityWriters.ts`, `src/agent/antigravity/conversationLookup.ts`,
+  `src/session/adoptAntigravity.ts`):** `AntigravityOwner` passes the real `acpSession.providerPid`
+  into `AntigravityProjection`, calls `registerRuntimeOwnership`, guards `applyInput` with
+  `sleepBlocksStart`, and exits cleanly when `ownerShouldSleep` triggers — with zero `tmux`
+  dependency. `DirectSessionHost` strips all `ANTIGRAVITY_*` variables from the ambient environment
+  so an ACP owner spawned from inside an interactive Antigravity terminal never inherits the
+  outer session's socket or conversation bindings. `idleProof` inspects `conversation_summaries.db`
+  read-only (WAL-safe) and fails closed with `reason: 'owned-children'` whenever
+  `not_fully_idle === 1`, any descendant subagent is running, or an existing DB cannot be read;
+  `loadDeclaredMcpSpecs` allowlists stdio children from both `antigravityMcpServers` and
+  `mcp-overlay.json`; `computeIdleAnchorMs` factors in `managedRuntimeView(m, s).activity.atMs`
+  and `antigravityTranscriptPath` mtime so freshly active sessions are never auto-slept. External
+  discovery (`discoverAntigravity`) scans default and named Antigravity profiles strictly read-only
+  (never spawning `agy acp`), bypasses the 512-row listing cap via WAL-safe point lookup
+  (`lookupAntigravityConversation`) for direct adopts, enforces `storage: 'missing' => dir: null`,
+  excludes managed sessions by both `uuid` and `nativeSession.id` in discovery and in
+  `authorizeExternalRead`, and serves `external.history` from
+  `brain/<id>/.system_generated/logs/transcript.jsonl` via `parseAntigravityTranscript`.
+  Live external Antigravity writers are detected fail-closed across macOS (`lsof` numeric rw FDs +
+  `ps`) and Linux (`/proc/<pid>/fd` + `/proc/<pid>/cmdline`, plus same-UID `agy` EACCES
+  refusal) against exact `conversations/<uuid>.db` / `presence/<uuid>.lock` handles, argv
+  `--conversation=<uuid>` flags, and ambiguous interactive writers (bare `agy`, IDE pty/extension
+  hosts). Cold adopt (`attemptAdopt: true`, `capabilities.fork: false` — honest refusal because
+  `agy acp` exposes no `session/fork`) requires zero live writers and binds `nativeSession.id` +
+  `profile` before launching `DirectSessionHost` (`session/load`); takeover requires
+  an explicit writer `(pid, startTime)` confirmation (CLI `--confirm-writer <pid>`), runs full
+  preflight and App Grant checks BEFORE `SIGTERM` + FD drain (never sending `SIGKILL`; a stubborn
+  writer fails with `TIMEOUT`), and rolls back pending and registry state atomically if
+  `session/load` fails.
 
 ## Custom execution owner
 

@@ -179,7 +179,9 @@ export function FullscreenView({
           </Text>
           {sel?.ext ? (
             <>
-              <Text dimColor>{`${sel.ext.provider}@${sel.ext.host} · ${sel.ext.threadId}`}</Text>
+              <Text dimColor>
+                {`${sel.ext.provider}@${sel.ext.host}${sel.ext.profile ? ` (${sel.ext.profile})` : ''} · ${sel.ext.threadId}`}
+              </Text>
               <Text
                 dimColor
               >{`cwd ${sel.ext.dir ?? 'unknown'} · origin ${sel.ext.origin} · storage ${sel.ext.storage} · writer ${writerSummary(sel.ext)}`}</Text>
@@ -222,12 +224,16 @@ export function FullscreenView({
               )
             ) : sending ? (
               <Txt color="green">{'  sending…'}</Txt>
+            ) : !sel ? (
+              <Txt dim>{'  no session selected · press n to create'}</Txt>
             ) : canCompose ? (
               <Txt dim>{'› press i to send a message'}</Txt>
-            ) : sel?.row.sleeping ? (
+            ) : sel.row.sleeping ? (
               <Txt dim>{'  sleeping · press Enter to wake & attach'}</Txt>
-            ) : (
+            ) : sel.ext ? (
               <Txt dim>{'  read-only · external session'}</Txt>
+            ) : (
+              <Txt dim>{'  headless native session · press Enter to open interactive client'}</Txt>
             )}
           </Box>
         </Box>
@@ -237,11 +243,15 @@ export function FullscreenView({
         <Text color="black">
           {composing
             ? ` compose — ↵ send   esc cancel `
-            : sel?.ext
-              ? ` ←→ pane   ↑↓ session   ${externalActionHint(sel.ext)}   [ ] resize   x external off   f inline   q quit `
-              : sel?.row.sleeping
-                ? ` ←→ pane   ↑↓ ${focus === 'transcript' ? 'scroll' : 'session'}   [ ] resize   ↵ wake & attach   x external ${load.externalOn ? 'off' : 'on'}   f inline   q quit `
-                : ` ←→ pane   ↑↓ ${focus === 'transcript' ? 'scroll' : 'session'}   i message   [ ] resize   ↵ attach   x external ${load.externalOn ? 'off' : 'on'}   f inline   q quit `}
+            : !sel
+              ? ` n new   [ ] resize   x external ${load.externalOn ? 'off' : 'on'}   f inline   q quit `
+              : sel.ext
+                ? ` ←→ pane   ↑↓ session   ${externalActionHint(sel.ext)}   [ ] resize   x external off   f inline   q quit `
+                : sel.row.sleeping
+                  ? ` ←→ pane   ↑↓ ${focus === 'transcript' ? 'scroll' : 'session'}   [ ] resize   ↵ wake & attach   x external ${load.externalOn ? 'off' : 'on'}   f inline   q quit `
+                  : canCompose
+                    ? ` ←→ pane   ↑↓ ${focus === 'transcript' ? 'scroll' : 'session'}   i message   [ ] resize   ↵ attach   x external ${load.externalOn ? 'off' : 'on'}   f inline   q quit `
+                    : ` ←→ pane   ↑↓ ${focus === 'transcript' ? 'scroll' : 'session'}   [ ] resize   ↵ attach   x external ${load.externalOn ? 'off' : 'on'}   f inline   q quit `}
         </Text>
       </Box>
     </Box>

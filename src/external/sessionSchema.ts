@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { TranscriptMessageSchema } from '../agent/transcript/messageSchema.ts';
 import { AgentKindSchema, RC_PREFIX_RE } from '../chat/identitySchema.ts';
+import { ProfileNameSchema } from '../config/claudeProfileSchema.ts';
 import { ExternalTurnStateSchema } from './turnSchema.ts';
 
 /*
@@ -61,6 +62,7 @@ export const ExternalSessionSchema = z
     provider: AgentKindSchema,
     host: z.string().regex(RC_PREFIX_RE),
     threadId: z.uuid(),
+    profile: ProfileNameSchema.optional(),
     dir: z.string().startsWith('/').nullable(),
     path: z.string().startsWith('/').nullable(),
     origin: ExternalOriginSchema,

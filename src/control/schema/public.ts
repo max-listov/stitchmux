@@ -220,6 +220,14 @@ export {
   PermissionScopeSchema,
 } from '../../runtime/permissionScope.ts';
 export {
+  type NativeContextUsage,
+  NativeContextUsageSchema,
+  type NativeState,
+  NativeStateSchema,
+  type NativeTurn,
+  NativeTurnSchema,
+  type PermissionMode,
+  PermissionModeSchema,
   type PlanStep,
   PlanStepSchema,
   type PlanStepStatus,
@@ -423,6 +431,7 @@ export {
   type ControlDirectoryResult,
   ControlDirectoryResultSchema,
 } from './directory.ts';
+export * from './externalAdopt.ts';
 export {
   type ControlModel,
   type ControlModelCatalog,
@@ -462,4 +471,10 @@ export {
   ControlCreateReceiptSchema,
   ControlCreateSchema,
 } from './session.ts';
+export {
+  type SessionChatRequest,
+  SessionChatRequestSchema,
+  type SessionChatResponse,
+  SessionChatResponseSchema,
+} from './sessionChat.ts';
 export * from './terminalPrompt.ts';

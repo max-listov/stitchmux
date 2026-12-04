@@ -1,5 +1,5 @@
 import type { AgentKind, ExternalSession, MachineConfig } from '../types.ts';
-import { discoverAntigravity } from './antigravity.ts';
+import { discoverAntigravity, discoverAntigravityOne } from './antigravity.ts';
 import { discoverClaude } from './claude.ts';
 import { discoverCodex } from './codex.ts';
 import { ExternalSessionSchema } from './sessionSchema.ts';
@@ -16,15 +16,14 @@ export function discoverOne(
   m: MachineConfig,
   provider: AgentKind,
   threadId: string,
+  opts?: { profile?: string | undefined },
 ): ExternalSession | null {
+  if (provider === 'antigravity') {
+    const row = discoverAntigravityOne(m, threadId, opts);
+    return row ? ExternalSessionSchema.parse(row) : null;
+  }
   const rows =
-    provider === 'claude'
-      ? discoverClaude(m)
-      : provider === 'antigravity'
-        ? discoverAntigravity(m)
-        : provider === 'codex'
-          ? discoverCodex(m)
-          : [];
+    provider === 'claude' ? discoverClaude(m) : provider === 'codex' ? discoverCodex(m) : [];
   const row = rows.find((item) => item.threadId === threadId);
   return row ? ExternalSessionSchema.parse(row) : null;
 }

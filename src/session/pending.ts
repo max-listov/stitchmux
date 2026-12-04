@@ -24,6 +24,36 @@ export async function reservePendingSession(
     ) {
       throw new Error(`'${pending.session.name}' already exists`);
     }
+    const candidateThreadIds = new Set<string>();
+    if (pending.operation.kind === 'adopt') {
+      candidateThreadIds.add(pending.operation.sourceThreadId.toLowerCase());
+    }
+    if (pending.session.nativeSession !== undefined) {
+      candidateThreadIds.add(pending.session.nativeSession.id.toLowerCase());
+    }
+    for (const targetId of candidateThreadIds) {
+      const existingSession = sessions.find(
+        (item) =>
+          item.uuid.toLowerCase() === targetId || item.nativeSession?.id.toLowerCase() === targetId,
+      );
+      if (existingSession) {
+        throw new Error(
+          `provider thread id '${targetId}' is already managed as '${existingSession.name}'`,
+        );
+      }
+      const existingPending = current.find(
+        (item) =>
+          item.status !== 'promoted' &&
+          ((item.operation.kind === 'adopt' &&
+            item.operation.sourceThreadId.toLowerCase() === targetId) ||
+            item.session.nativeSession?.id.toLowerCase() === targetId),
+      );
+      if (existingPending) {
+        throw new Error(
+          `provider thread id '${targetId}' is already being adopted as '${existingPending.session.name}'`,
+        );
+      }
+    }
     await writePendingRows(m, [...current, PendingSessionSchema.parse(pending)]);
   });
 }
@@ -76,17 +106,27 @@ export async function promotePendingSession(
     const sessions = loadSessions(m);
     if (findSession(sessions, target.session.name))
       throw new Error('session name was claimed before promotion');
-    if (sessions.some((item) => item.uuid === uuid))
-      throw new Error('provider thread id is already claimed');
+    const normalizedUuid = uuid.toLowerCase();
     if (
-      nativeSession &&
       sessions.some(
         (item) =>
-          item.nativeSession?.runtime === nativeSession.runtime &&
-          item.nativeSession.id === nativeSession.id,
+          item.uuid.toLowerCase() === normalizedUuid ||
+          item.nativeSession?.id.toLowerCase() === normalizedUuid,
       )
     )
-      throw new Error('native conversation is already registered');
+      throw new Error('provider thread id is already claimed');
+    if (nativeSession) {
+      const normalizedNativeId = nativeSession.id.toLowerCase();
+      if (
+        sessions.some(
+          (item) =>
+            item.uuid.toLowerCase() === normalizedNativeId ||
+            (item.nativeSession?.runtime === nativeSession.runtime &&
+              item.nativeSession.id.toLowerCase() === normalizedNativeId),
+        )
+      )
+        throw new Error('native conversation is already registered');
+    }
     const fields = { ...target.session, ...(nativeSession === undefined ? {} : { nativeSession }) };
     const ready = SessionSchema.parse({ ...fields, uuid, registrationGeneration: generation });
     clearStaleRegistrationState(m, ready);

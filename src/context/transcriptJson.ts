@@ -1,7 +1,9 @@
+import { DEFAULT_TEXT_LIMIT } from '../agent/transcript/normalize.ts';
 import type { TranscriptRead } from '../agent/transcript/transcriptRead.ts';
 import { rcName } from '../config/machine.ts';
 import type { MachineConfig, Session, TranscriptJson } from '../types.ts';
 import { VERSION } from '../util/version.ts';
+import { senderJudge } from './messageSender.ts';
 import { readTranscriptWindow, type TranscriptWindowOptions } from './transcriptWindow.ts';
 
 /**
@@ -18,7 +20,19 @@ export async function transcriptJson(
   signal?: AbortSignal,
 ): Promise<TranscriptJson> {
   const read = await readTranscriptWindow(m, s, window, signal);
-  return transcriptReadJson(m, s, read);
+  // Who sent each user message, said by the owner of the conversation and of the records that
+  // tell a letter and typed keys from a person's own message. A spawned subagent has no pane of
+  // its own, so pass '' rather than the parent session name when reading `window.agent`.
+  const judge = senderJudge(
+    m,
+    window.agent !== undefined ? '' : s.name,
+    window.textLimit ?? DEFAULT_TEXT_LIMIT,
+  );
+  const messages = read.messages.map((message) => {
+    const sender = judge(message);
+    return sender === null ? message : { ...message, sender };
+  });
+  return transcriptReadJson(m, s, { ...read, messages });
 }
 
 export function transcriptReadJson(

@@ -562,10 +562,51 @@ describe('classifyControlFailure & isNonRetryableControlFailure', () => {
     ).toMatchObject({
       retryable: false,
       code: 'FORBIDDEN',
+      channel: 'stream',
     });
 
-    // Structured owner policy (`retryable: true`) wins over the plain substring on that line,
-    // while a subsequent non-retryable line in the same stderr still terminates retries.
+    // Sleeping session refusals (bare and prefixed) preserve code, retryable: false, and stream channel.
+    expect(classifyControlFailure('{"error":"SESSION_SLEEPING","retryable":false}')).toMatchObject({
+      retryable: false,
+      code: 'SESSION_SLEEPING',
+      channel: 'stream',
+    });
+    expect(classifyControlFailure('{"error":"SESSION_SLEEPING"}')).toMatchObject({
+      retryable: false,
+      code: 'SESSION_SLEEPING',
+      channel: 'stream',
+    });
+    expect(
+      classifyControlFailure(
+        'producer exited with code 1: {"error":"SESSION_SLEEPING","retryable":false}',
+      ),
+    ).toMatchObject({
+      retryable: false,
+      code: 'SESSION_SLEEPING',
+      channel: 'stream',
+    });
+    expect(
+      classifyControlFailure(
+        '[worker {id=1}] failed: {"error":"SESSION_SLEEPING","retryable":false}',
+      ),
+    ).toMatchObject({
+      retryable: false,
+      code: 'SESSION_SLEEPING',
+      channel: 'stream',
+    });
+    expect(
+      classifyControlFailure(
+        'wire: {"type":"error","error":{"code":"SESSION_SLEEPING","retryable":false}}',
+      ),
+    ).toMatchObject({
+      retryable: false,
+      code: 'SESSION_SLEEPING',
+      channel: 'stream',
+    });
+
+    // Structured owner policy (`retryable: true`) wins over the plain substring on that line
+    // (including when prefixed), while non-refusal JSON beside a non-retryable marker or a
+    // subsequent non-retryable line in the same stderr still terminates retries.
     expect(classifyControlFailure('{"error":"STREAM_UNAVAILABLE","retryable":true}')).toMatchObject(
       {
         retryable: true,
@@ -574,8 +615,29 @@ describe('classifyControlFailure & isNonRetryableControlFailure', () => {
       },
     );
     expect(
+      classifyControlFailure('wire failed: {"error":"STREAM_UNAVAILABLE","retryable":true}'),
+    ).toMatchObject({
+      retryable: true,
+      code: 'STREAM_UNAVAILABLE',
+      channel: 'stream',
+    });
+    expect(
+      classifyControlFailure(
+        'Error: framed producer line exceeds the bounded parser buffer {"bytes":70000}',
+      ),
+    ).toMatchObject({
+      retryable: false,
+      code: 'FRAME_UNREPRESENTABLE',
+      channel: 'stream',
+    });
+    expect(
       isNonRetryableControlFailure(
         '{"error":"STREAM_UNAVAILABLE","retryable":true}\nError: framed producer line exceeds the bounded parser buffer',
+      ),
+    ).toBe(true);
+    expect(
+      isNonRetryableControlFailure(
+        'wire failed: {"error":"STREAM_UNAVAILABLE","retryable":true}\nproducer exited: {"error":"SESSION_SLEEPING","retryable":false}',
       ),
     ).toBe(true);
   });

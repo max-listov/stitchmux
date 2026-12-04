@@ -82,6 +82,12 @@ test('packed @stitchmux/client discovers IPC without provider binaries and strea
       const rootApi = await import("@stitchmux/client");
       const socketApi = await import("@stitchmux/client/socket");
       if(rootApi.CONTROL_CLIENT_VERSION !== ${JSON.stringify(VERSION)}) throw Error("version");
+      const sleeping = rootApi.classifyControlFailure('{"error":"SESSION_SLEEPING","retryable":false}');
+      if (sleeping.retryable !== false || sleeping.code !== "SESSION_SLEEPING" || sleeping.channel !== "stream") throw Error("sleeping refusal");
+      const prefixed = rootApi.classifyControlFailure('producer exited with code 1: {"error":"SESSION_SLEEPING","retryable":false}');
+      if (prefixed.retryable !== false || prefixed.code !== "SESSION_SLEEPING" || prefixed.channel !== "stream") throw Error("prefixed sleeping refusal");
+      const transient = rootApi.classifyControlFailure('wire failed: {"error":"STREAM_UNAVAILABLE","retryable":true}');
+      if (transient.retryable !== true || transient.code !== "STREAM_UNAVAILABLE" || transient.channel !== "stream") throw Error("transient refusal");
       const client = socketApi.createControlClient();
       try {
         const reads = await Promise.all(Array.from({length:100},()=>client['session.list']()));

@@ -323,6 +323,13 @@ test('App Grants isolate two apps, prevent existence oracle, block forwarding & 
         () => alpha['fleet.list']({}),
         () => alpha['directory.list']({ path: allowedDir }),
         () => alpha['external.list'](),
+        () => alpha['external.discover']({}),
+        () =>
+          alpha['external.adopt']({
+            provider: 'antigravity',
+            threadId: crypto.randomUUID(),
+            mode: 'cold',
+          }),
         () => alpha['daemon.performance']({}),
         () => alpha['grant.list']({}),
         () => alpha['grant.issue']({ appId: 'rogue' }),

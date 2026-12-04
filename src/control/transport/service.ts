@@ -27,7 +27,6 @@ import {
 import { GrantStreamRegistry } from '../grants/streams.ts';
 import { AccountPublisher } from '../host/accountPublisher.ts';
 import { effectiveMachineConfig } from '../host/profiles.ts';
-import { subscribeControlNative } from '../nativeFeed.ts';
 import type { ControlOperationDependencies } from '../operations/context.ts';
 import type { RemainingBudget } from '../operations/refusal.ts';
 import { createControlOperations } from '../operations.ts';
@@ -40,9 +39,9 @@ import {
 } from '../peerOperation.ts';
 import type { ControlPublisher } from '../publisher.ts';
 import { controlContract } from '../schema/contract.ts';
-import { controlEventsContract } from '../schema/eventsContract.ts';
 import { refusals } from '../schema/refusals.ts';
 import { controlTarget } from '../target.ts';
+import { createControlEventsService } from './eventsService.ts';
 
 export function controlServices(
   m: MachineConfig,
@@ -61,7 +60,12 @@ export function controlServices(
     publisher,
     external,
     upstream,
-    dependencies,
+    {
+      ...dependencies,
+      ...(hostOptions.currentMachine === undefined
+        ? {}
+        : { currentMachine: hostOptions.currentMachine }),
+    },
   );
   const parsePrincipal = (principal: unknown): ChatPrincipal =>
     ChatPrincipalSchema.parse(principal);
@@ -173,6 +177,10 @@ export function controlServices(
     'external.history': ({ input, signal }) => operations.externalHistory(input, signal),
     'external.message': ({ input, signal }) => operations.externalMessage(input, signal),
     'external.capabilities': ({ input, signal }) => operations.externalCapabilities(input, signal),
+    'external.discover': ({ input, principal, signal, remainingTimeoutMs }) =>
+      operations.externalDiscover(input, parsePrincipal(principal), signal, remainingTimeoutMs),
+    'external.adopt': ({ input, principal, signal, remainingTimeoutMs }) =>
+      operations.externalAdopt(input, parsePrincipal(principal), signal, remainingTimeoutMs),
     'message.cancel': ({ input, principal }) =>
       operations.messageCancel(input, parsePrincipal(principal)),
     'message.operation': ({ input, principal }) => {
@@ -317,6 +325,12 @@ export function controlServices(
           operations.pin(call.input, call.signal, call.remainingTimeoutMs),
         ),
       ),
+    'session.chat': (call) =>
+      atTarget('session.chat', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.chat(call.input, call.signal, call.remainingTimeoutMs),
+        ),
+      ),
     'session.start': (call) =>
       atTarget('session.start', addressOf(call.input.target), call, () =>
         mutate(call.principal, call.input.target, () =>
@@ -419,58 +433,15 @@ export function controlServices(
       return operations.wait(input, signal);
     },
   });
-  const events = implement(controlEventsContract, {
-    watch: ({ signal, principal }) => {
-      const caller = parsePrincipal(principal);
-      if (caller.kind !== 'app-grant') return publisher.subscribe(signal);
-      const tracked = grantStreams.track(caller.grantId, signal);
-      const stream = publisher.subscribeForGrant(m, caller.grantId, tracked.signal);
-      return (async function* () {
-        try {
-          for await (const snapshot of stream) yield snapshot;
-        } finally {
-          tracked.release();
-        }
-      })();
-    },
-    watchAccounts: ({ signal, principal }) => {
-      const caller = parsePrincipal(principal);
-      if (caller.kind === 'service' && caller.transport === 'local') {
-        return accounts.subscribe(signal);
-      }
-      if (caller.kind !== 'app-grant') {
-        throw refusals.errors.FORBIDDEN({
-          message: 'Account subscriptions require local owner IPC or an App Grant',
-        });
-      }
-      const tracked = grantStreams.track(caller.grantId, signal);
-      const stream = accounts.subscribeForGrant(m, caller.grantId, tracked.signal);
-      return (async function* () {
-        try {
-          for await (const snapshot of stream) yield snapshot;
-        } finally {
-          tracked.release();
-        }
-      })();
-    },
-    watchExternal: ({ signal }) => external.subscribe(signal),
-    watchNative: ({ input, signal, principal }) => {
-      const caller = scopeTarget(principal, input.target);
-      if (caller.kind !== 'app-grant')
-        return subscribeControlNative(m, input.target, input.cursor, signal);
-      const tracked = grantStreams.track(caller.grantId, signal);
-      const stream = subscribeControlNative(m, input.target, input.cursor, tracked.signal);
-      return (async function* () {
-        try {
-          for await (const frame of stream) yield frame;
-        } finally {
-          tracked.release();
-        }
-      })();
-    },
-    watchIdentities: ({ input, signal }) => operations.followIdentities(input, signal),
-    watchChatLog: ({ input, signal }) => operations.followChatLog(input, signal),
-    search: (call) => operations.search(call, call.principal),
+  const events = createControlEventsService({
+    m,
+    publisher,
+    external,
+    accounts,
+    grantStreams,
+    operations,
+    parsePrincipal,
+    scopeTarget,
   });
   const host = createControlHostService(m, grantStreams, { ...hostOptions, accounts });
   // A fleet reader on another machine, relayed by `stitchmux _peer-read`: answered here, where the

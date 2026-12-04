@@ -10,6 +10,7 @@ import { inheritsUndeclaredEnv } from '../agent/launch/sessionEnv.ts';
 import { type MacosRuntimeDoctor, macosRuntimeState } from '../boot/macos/doctor.ts';
 import { loadAckedIds } from '../chat/ackLog.ts';
 import { CursorsUnreadableError, loadCursors } from '../chat/cursors.ts';
+import { isHeadlessHumanMessage } from '../chat/headlessHuman.ts';
 import { holdReason, STALLED_HOLD_MS } from '../chat/holdReason.ts';
 import { managedPeer, managedPeerKey } from '../chat/identity.ts';
 import { loadLedger, unreadableCount } from '../chat/ledger.ts';
@@ -211,8 +212,11 @@ export function stalledMail(m: MachineConfig): { session: string; reason: string
     const recipient = managedPeer(m.rcPrefix, s);
     // A native pickup advances the delivery cursor before the owner starts its turn. The pickup
     // receipt remains authoritative until native acceptance, even if inbox was marked read.
+    const allow = chatEnabledFor(s, m)
+      ? undefined
+      : (msg: Parameters<typeof isHeadlessHumanMessage>[1]) => isHeadlessHumanMessage(s, msg);
     const first = hasNativeRuntime(s)
-      ? pendingMessage(ledger, managedPeerKey(recipient), cursors, acked, Date.now())
+      ? pendingMessage(ledger, managedPeerKey(recipient), cursors, acked, Date.now(), allow)
       : (unreadFor(recipient, ledger, cursors, acked)[0]?.msg ?? null);
     if (first === null) continue;
     const shape = hold.reason === UNKNOWN_CODEX_PANE ? ` (installed ${installedCodex(m)})` : '';

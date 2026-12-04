@@ -6,6 +6,13 @@ export function insideTmux(): boolean {
   return process.env.TMUX !== undefined && process.env.TMUX !== '';
 }
 
+/**
+ * Reset sequence for interactive terminal modes enabled by Ink 8 and mouse/paste hooks:
+ * bracketed paste (`?2004l`), any-event mouse (`?1003l`), SGR mouse (`?1006l`),
+ * kitty keyboard protocol pop (`<u`), and show cursor (`?25h`).
+ */
+export const TERMINAL_MODES_RESET = '\x1b[?2004l\x1b[?1003l\x1b[?1006l\x1b[<u\x1b[?25h';
+
 /** Hand the terminal cleanly to tmux before attaching. The REAL fix is releasing stdin:
  *  Ink may leave it flowing after unmount, and a still-reading parent steals bytes from the
  *  inherited fd -> tmux attach can't get exclusive control -> broken render + exit 1.
@@ -19,7 +26,7 @@ export function cleanTerminalForAttach(): void {
   } catch {
     /* best effort */
   }
-  process.stdout.write('\x1b[?25h'); // restore cursor (Ink hides it)
+  process.stdout.write(TERMINAL_MODES_RESET); // reset modes & show cursor
 }
 
 /** Hand the terminal to tmux for the session, block until detach, then return so the

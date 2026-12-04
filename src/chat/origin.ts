@@ -27,6 +27,22 @@ export function principalOrigin(principal: ChatPrincipal): MessageOrigin {
   };
 }
 
+/** Built-in local terminal client application identity and channel for `stitchmux attach`. */
+export const TERMINAL_CLIENT_APPLICATION_ID = 'stitchmux-terminal';
+export const TERMINAL_CLIENT_CHANNEL_ID = 'attach';
+
+function builtinTerminalBinding(
+  machine: MachineConfig,
+): MachineConfig['messageApplications'][string] {
+  return {
+    revision: 'builtin',
+    callers: [machine.rcPrefix],
+    channels: [TERMINAL_CLIENT_CHANNEL_ID],
+    actors: ['human'],
+    ownerNotifications: false,
+  };
+}
+
 export function admitMessageOrigin(
   machine: MachineConfig,
   principal: ChatPrincipal,
@@ -38,7 +54,14 @@ export function admitMessageOrigin(
     if (notification === 'owner') refuseOrigin('missing-application-binding');
     return origin;
   }
-  const binding = machine.messageApplications[attribution.applicationId];
+  const configured = machine.messageApplications[attribution.applicationId];
+  const binding =
+    configured ??
+    (principal.kind === 'service' &&
+    principal.transport === 'local' &&
+    attribution.applicationId === TERMINAL_CLIENT_APPLICATION_ID
+      ? builtinTerminalBinding(machine)
+      : undefined);
   if (principal.kind !== 'service' && principal.kind !== 'app-grant')
     refuseOrigin('unsupported-ingress');
   if (principal.kind === 'app-grant' && attribution.applicationId !== principal.appId)

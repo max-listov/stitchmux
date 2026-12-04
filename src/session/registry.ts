@@ -127,8 +127,9 @@ export async function setSessionChatEnabled(
   m: MachineConfig,
   name: string,
   enabled: boolean | undefined,
+  signal?: AbortSignal,
 ): Promise<boolean> {
-  return updateSession(m, name, (s) => withField(s, 'chatEnabled', enabled));
+  return updateSession(m, name, (s) => withField(s, 'chatEnabled', enabled), signal);
 }
 
 /** Exact archive CAS: preserve the registry row/history and stop future healing or routing. */

@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { Box, useApp, useInput, useStdout, useWindowSize } from 'ink';
 import { useEffect, useRef, useState } from 'react';
-import { hasNoComposer } from '../runtime/modes.ts';
+import { hasNativeRuntime, hasNoComposer } from '../runtime/modes.ts';
 import { usesDirectSessionHost } from '../session/hostKind.ts';
 import type { AgentKind, MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
@@ -16,9 +16,9 @@ import {
   takeoverExternal,
 } from './actions.ts';
 import type { DiscoveredSession } from './discover.ts';
-import { discoverActive } from './discover.ts';
+import { discoverOne } from './discover.ts';
 import type { FleetLoad } from './fleet.ts';
-import { buildItems, resolveFleetItem } from './fleet.ts';
+import { buildItems } from './fleet.ts';
 import { useDiscover } from './hooks/useDiscover.ts';
 import { useFleet } from './hooks/useFleet.ts';
 import { type Focus, useMouse } from './hooks/useMouse.ts';
@@ -77,7 +77,7 @@ export function App({
   // Display snapshot only. Every ownership action re-resolves the route from fresh discovery.
   const [adoptSnapshot, setAdoptSnapshot] = useState<DiscoveredSession | null>(null);
   const [ownershipError, setOwnershipError] = useState<string | null>(null);
-  const adoptTarget = useRef<string | null>(null);
+  const adoptTarget = useRef<DiscoveredSession | null>(null);
 
   // The view opens on the managed fleet — what a person came here to steer. The local inventory
   // is a second, much longer list (stopped threads from months back), so it is something you ASK
@@ -86,7 +86,11 @@ export function App({
   const [externalOn, setExternalOn] = useState(false);
   // Gated on `loaded`: the managed fleet is what the view is FOR, and discovery blocks the thread
   // for as long as the box's accumulated history takes to scan. Sessions paint first, always.
-  const { list: discovered, scanning } = useDiscover(m, mode === 'list' && externalOn && loaded);
+  const {
+    list: discovered,
+    scanning,
+    reload: reloadDiscover,
+  } = useDiscover(m, mode === 'list' && externalOn && loaded);
   const { items, externalStart } = buildItems(rows, discovered, m.rcPrefix);
   // animate the spinner only when something is actually working — otherwise the whole tree would
   // re-render 5×/s for nothing (idle fleet = static frame, zero churn). See useSpinner.
@@ -108,6 +112,12 @@ export function App({
     !!selected &&
     !isExternal &&
     (!usesDirectSessionHost(m, selected.session) || selected.tmux !== null);
+  const canAttachNative =
+    !!selected &&
+    !isExternal &&
+    hasNoComposer(selected.session) &&
+    hasNativeRuntime(selected.session);
+  const canAttach = hasAttachableTmux || canAttachNative;
   const canCompose = hasAttachableTmux && !selected.sleeping && !hasNoComposer(selected.session);
   const messages = useTranscript(m, fullscreen && selected ? selected.session : null, fullscreen);
   const defaultName = `cc-${basename(process.cwd())}`;
@@ -156,12 +166,12 @@ export function App({
     if (it) setSelKey(it.key);
   };
 
-  /** Re-scan local inventory and resolve the stable key immediately before an external mutation. */
-  const resolveFreshExternal = (key: string | null): typeof selItem | null => {
-    if (key === null) return null;
-    const freshItems = buildItems(rows, discoverActive(m), m.rcPrefix).items;
-    const item = resolveFleetItem(freshItems, key);
-    return item?.external && item.ext ? item : null;
+  /** Re-resolve one external session directly via `discoverOne` (fast point lookup, no bulk scan). */
+  const resolveFreshExternal = (ext: DiscoveredSession | null): DiscoveredSession | null => {
+    if (!ext) return null;
+    return discoverOne(m, ext.provider, ext.threadId, {
+      ...(ext.profile === undefined ? {} : { profile: ext.profile }),
+    });
   };
 
   const moveCursor = (delta: number): void => {
@@ -255,36 +265,34 @@ export function App({
     }
     if (mode === 'adopt') {
       // a cold adopt was blocked by live writers — choose: f fork (safe) · t takeover · esc
-      const target = resolveFreshExternal(adoptTarget.current);
-      const ext = target?.ext;
-      if (target && ext?.capabilities.fork && input === 'f') {
-        log.info({ msg: 'adopt → fork', uuid: ext.threadId });
-        setOwnershipError(null);
-        void forkAdoptExternal(m, ext).then((result) => {
-          if (result.ok) {
-            reload();
-            setMode('list');
-            return;
-          }
-          setOwnershipError(result.error);
-          setAdoptSnapshot(resolveFreshExternal(target.key)?.ext ?? ext);
-        });
-      } else if (target && ext?.capabilities.terminateAndAdopt && input === 't') {
-        log.info({ msg: 'adopt → takeover', uuid: ext.threadId });
-        setOwnershipError(null);
-        void takeoverExternal(m, ext).then((result) => {
-          if (result.ok) {
-            reload();
-            setMode('list');
-            return;
-          }
-          setOwnershipError(result.error);
-          setAdoptSnapshot(resolveFreshExternal(target.key)?.ext ?? ext);
-        });
-      } else if (key.escape || input === 'n' || input === 'q') {
+      if (key.escape || input === 'n' || input === 'q') {
         log.info({ msg: 'adopt cancelled' });
         setOwnershipError(null);
         setMode('list');
+        return;
+      }
+      if (input !== 'f' && input !== 't') return;
+      const ext = resolveFreshExternal(adoptTarget.current);
+      if (!ext) return;
+      const runAdoptChoice = (action: Promise<{ ok: true } | { ok: false; error: string }>) => {
+        setOwnershipError(null);
+        void action.then((result) => {
+          if (result.ok) {
+            reload();
+            reloadDiscover();
+            setMode('list');
+            return;
+          }
+          setOwnershipError(result.error);
+          setAdoptSnapshot(resolveFreshExternal(ext) ?? ext);
+        });
+      };
+      if (ext.capabilities.fork && input === 'f') {
+        log.info({ msg: 'adopt → fork', uuid: ext.threadId });
+        runAdoptChoice(forkAdoptExternal(m, ext));
+      } else if (ext.capabilities.terminateAndAdopt && input === 't') {
+        log.info({ msg: 'adopt → takeover', uuid: ext.threadId });
+        runAdoptChoice(takeoverExternal(m, ext));
       }
       return;
     }
@@ -343,8 +351,8 @@ export function App({
       return;
     }
 
-    // attach only managed sessions that have a tmux terminal; external are read-only and headless direct sessions have no tmux pane
-    if (key.return && hasAttachableTmux && selected) {
+    // attach managed sessions: tmux pane for tmux sessions, or interactive native client for headless native sessions
+    if (key.return && canAttach && selected) {
       onIntent({ type: 'attach', name: selected.session.name });
       return;
     }
@@ -379,16 +387,15 @@ export function App({
     // a live writer would mean a SECOND resume = forked conversation, so the blocked case
     // opens the explicit fork/takeover choice instead.
     if (input === 'a' && isExternal) {
-      const target = resolveFreshExternal(selKey);
-      const ext = target?.ext;
-      if (!target || !ext) return;
+      const ext = resolveFreshExternal(selItem?.ext ?? null);
+      if (!ext) return;
       if (!ext.capabilities.attemptAdopt) {
         if (
           ext.capabilities.fork ||
           ext.capabilities.terminateAndAdopt ||
           ext.capabilities.releaseAtSource
         ) {
-          adoptTarget.current = target.key;
+          adoptTarget.current = ext;
           setAdoptSnapshot(ext);
           setOwnershipError(null);
           setMode('adopt');
@@ -400,23 +407,14 @@ export function App({
       void adoptExternal(m, ext).then((r) => {
         if (r.ok) {
           reload();
+          reloadDiscover();
           return;
         }
-        if (r.writers) {
-          adoptTarget.current = target.key;
-          setAdoptSnapshot(resolveFreshExternal(target.key)?.ext ?? ext);
-          setOwnershipError(r.error);
-          setMode('adopt');
-        } else if (
-          ext.capabilities.fork ||
-          ext.capabilities.terminateAndAdopt ||
-          ext.capabilities.releaseAtSource
-        ) {
-          adoptTarget.current = target.key;
-          setAdoptSnapshot(ext);
-          setOwnershipError(r.error);
-          setMode('adopt');
-        }
+        const fresh = resolveFreshExternal(ext) ?? ext;
+        adoptTarget.current = fresh;
+        setAdoptSnapshot(fresh);
+        setOwnershipError(r.error);
+        setMode('adopt');
       });
       return;
     }

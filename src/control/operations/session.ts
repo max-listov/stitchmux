@@ -8,7 +8,7 @@ import { readRuntimeCatalog } from '../../runtime/catalog.ts';
 import { typeKeys } from '../../session/keys.ts';
 import { removeRegisteredSession, restartSession, stopSession } from '../../session/lifecycle.ts';
 import { clearLifecycleBlock } from '../../session/lifecycleBlocks.ts';
-import { loadSessions, setSessionPinned } from '../../session/registry.ts';
+import { loadSessions, setSessionChatEnabled, setSessionPinned } from '../../session/registry.ts';
 import { withSessionRegistryLock } from '../../session/registryLock.ts';
 import { renameRegisteredSession } from '../../session/rename.ts';
 import { sleepIdleSessions } from '../../session/sleep/autoSleep.ts';
@@ -68,6 +68,7 @@ import type {
   ControlWaitSchema,
 } from '../schema/runtimeOps.ts';
 import type { ControlCreateSchema, ControlRenameSchema } from '../schema/session.ts';
+import type { SessionChatRequestSchema } from '../schema/sessionChat.ts';
 import { controlTarget } from '../target.ts';
 import type { OperationContext } from './context.ts';
 import {
@@ -167,6 +168,42 @@ export function sessionOperations(context: OperationContext) {
             throw refusals.errors.ARCHIVED({ message: 'Archived sessions cannot be pinned' });
           await setSessionPinned(m, session.name, input.pinned, admitted);
           return { target: input.target, pinned: input.pinned };
+        },
+        15_000,
+        signal,
+        rem,
+      ),
+    chat: (
+      input: z.output<typeof SessionChatRequestSchema>,
+      signal?: AbortSignal,
+      rem?: RemainingBudget,
+    ) =>
+      runMutation(
+        input.target.session,
+        async ({ signal: admitted }) => {
+          const session = controlTarget(m, input.target);
+          if (session.archived)
+            throw refusals.errors.ARCHIVED({
+              message: 'Archived sessions cannot change chat setting',
+            });
+          const updated = await setSessionChatEnabled(
+            m,
+            session.name,
+            input.enabled ?? undefined,
+            admitted,
+          );
+          if (!updated)
+            throw refusals.errors.IDENTITY_MISMATCH({
+              message: 'The exact managed session is unavailable',
+            });
+          dependencies.wakeObservation?.();
+          const effectiveChat = input.enabled ?? m.chatEnabled;
+          if (effectiveChat) dependencies.wakeDelivery?.();
+          return {
+            target: input.target,
+            override: input.enabled,
+            chatEnabled: effectiveChat,
+          };
         },
         15_000,
         signal,

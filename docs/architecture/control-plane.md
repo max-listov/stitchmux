@@ -4,7 +4,7 @@ description: Typed same-user IPC, bounded live snapshots and managed daemon life
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-12-03 11:21 +08:00
+updated: 2026-12-04 17:18 +08:00
 ---
 
 # Terminal-меню
@@ -110,7 +110,8 @@ Object-valued flags such as `--target` accept JSON; `--json` selects compact out
 | `history` | POST `/control/history` | Bounded provider-owned history page |
 | `compact` / `contextOperation` | POST `/control/context/compact` / `/control/context/operation` | Native compaction admission and completion evidence |
 | `fork` | POST `/control/fork` | Same-workspace native fork with a new managed identity |
-| `session.idle` / `session.sleep` / `session.wake` / `session.pin` | POST `/control/session/{idle,sleep,wake,pin}` | Idle proof (`read`), reversible sleep with optional `forcePolicy`, wake, and pinned flag (`write`); all four forward across fleet peers |
+| `session.idle` / `session.sleep` / `session.wake` / `session.pin` / `session.chat` | POST `/control/session/{idle,sleep,wake,pin,chat}` | Idle proof (`read`), reversible sleep with optional `forcePolicy`, wake, pinned flag, and per-session inter-agent chat override (`write`, default-deny for App Grants); all five forward across fleet peers |
+| `external.discover` / `external.adopt` | POST `/control/external/{discover,adopt}` | Host-local bounded external thread discovery (`read`, timeout 15 s, no host `path`/`lastMessage`) and cold/takeover adopt (`write`, timeout 30 s, requires `(confirmWriterPid, confirmWriterStartTime)` for takeover); `managed` callers forbidden, default-deny for App Grants |
 
 The service uses the unversioned prefix `/stitchmux/control`, envelope revision **current** and sole
 native stream profile **stitchmux-native**. There is no numbered dispatcher, compatibility client or
@@ -412,8 +413,8 @@ only cancels that wait. Deadlines never acknowledge a message or declare a runni
 остальные машины сами и называют каждую, которая не ответила.
 
 **Операцию с сессией другой машины исполняет демон той машины.** `message.read`, `session.idle`,
-`session.sleep`, `session.wake`, `session.pin`, `session.start`, `session.stop`, `session.restart`,
-`session.remove` и `session.keys` с целью на другой машине
+`session.sleep`, `session.wake`, `session.pin`, `session.chat`, `session.start`, `session.stop`, `session.restart`,
+`session.remove`, `session.rename` и `session.keys` с целью на другой машине
 демон не исполняет и не отклоняет: он передаёт тот же вызов — имя операции и проверенный вход —
 машине цели (`src/control/peerOperation.ts`). Та запускает `stitchmux _peer-operation <операция>` со
 входом на stdin; программа спрашивает свой демон через локальный сокет и печатает одну строку —
@@ -688,10 +689,21 @@ maximum is larger than the whole budget, so this path is reachable from legal da
 
 When identity or fixed metadata alone exceeds the budget there is no honest smaller frame, and the
 producer refuses rather than emitting a line no consumer can parse. Refusals are one stderr object,
-`{ error, retryable }`: `FRAME_UNREPRESENTABLE` and `INPUT_TOO_LARGE` are `retryable: false` because
-a reconnect returns to exactly the same input, and `STREAM_UNAVAILABLE` is `retryable: true`. An
-oversized frame does not degrade a consumer — it ends its stream, and the reconnect that follows
-fetches the same line again.
+`{ error, retryable }`: structured refusals from the control plane or stdin/cursor validation
+preserve their exact catalog code and `retryable` flag (`SESSION_SLEEPING`, `ARCHIVED`,
+`SESSION_BLOCKED`, `DELEGATION_REFUSED`, `IDENTITY_MISMATCH`, `NOT_FOUND`, `UNSUPPORTED`,
+`FORBIDDEN`, `UNAUTHORIZED`, `INVALID_INPUT`, `VALIDATION_ERROR`, `INVALID_CURSOR`,
+`CURSOR_MISMATCH`, `TOO_LARGE` as `retryable: false`; `UNAVAILABLE` and `BUSY` as `retryable: true`),
+`FRAME_UNREPRESENTABLE` and `INPUT_TOO_LARGE` are `retryable: false` because a reconnect returns to
+exactly the same input, and `STREAM_UNAVAILABLE` (`retryable: true`) is reserved for genuine
+transport or daemon unavailability (such as an unreachable socket or truncated stream). Inactive
+native sessions that are archived, delegation-stopped, blocked by a current-version lifecycle block,
+or sleeping (`sleeping`/`requested`) refuse directly from `nativeFeed` and sibling native control
+operations instead of masking those states behind transient `UNAVAILABLE`, while `waking` stays
+retryable. `ControlNativeSnapshot` (`native.read` and `watchNative`) also projects optional live
+`state`, `turn`, `chatEnabled`, `permissionMode`, and `contextUsage`, and `transcript.read`
+populates optional `sender` from the single `transcriptJson` builder. An oversized frame does not degrade a consumer — it ends its stream, and the reconnect
+that follows fetches the same line again.
 
 # Bounds and freshness
 
@@ -717,8 +729,8 @@ fetches the same line again.
   256 KiB. Body/request cap: 64 KiB; client response
   header cap: 16 KiB; shared unary response cap: 1 MiB + 1 KiB to accommodate external snapshots.
   Managed snapshot bounds remain 512 KiB. Client header deadline at most 65 seconds.
-- Mutation admission budgets are 60 seconds (create), 30 seconds (start, sleep, wake), 15 seconds
-  (message, archive, stop, restart, remove, keys, pin, permission update), and 10 seconds
+- Mutation admission budgets are 60 seconds (create), 30 seconds (start, sleep, wake, external adopt),
+  15 seconds (message, archive, stop, restart, remove, keys, pin, chat, permission update), and 10 seconds
   (interrupt, command). A timed-out
   call retains its admission lease until its underlying operation really settles; retries must
   reconcile an immutable message ID. Capacity refusal is `BUSY`/429; draining is 503.
@@ -866,7 +878,7 @@ dedicated `x-stitchmux-grant` header (mutually exclusive with `x-stitchmux-sessi
   (verified with `timingSafeEqual`) and supports pre-seeded grant lists for embedded deployments.
 - **Centralized enforcement and zero existence oracle:** `hooks.authorize` applies default-deny
   operation allowlists per grant (`fleet.list`, `letter.*`, `directory.list`, `session.keys`,
-  `external.*`, `daemon.performance*`, `peerRead.*` and host-admin operations are denied unless
+  `session.chat`, `external.*`, `daemon.performance*`, `peerRead.*` and host-admin operations are denied unless
   explicitly permitted). `forwardable(principal)` is always `false` for an App Grant. Target-scoped
   calls verify `appNamespace` / `appBindings` via `controlTarget()` and return the same
   `IDENTITY_MISMATCH` error for foreign and missing sessions.

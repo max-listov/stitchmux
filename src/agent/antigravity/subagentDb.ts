@@ -24,6 +24,17 @@ export function antigravitySummariesDbPath(dataDir: string): string {
   return join(dataDir, 'conversation_summaries.db');
 }
 
+/** Check whether `conversation_summaries.db` exists, is absent, or cannot be stat'd (fail-closed). */
+export function summariesDbPresence(dbPath: string): 'present' | 'absent' | 'unreadable' {
+  try {
+    statSync(dbPath);
+    return 'present';
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? 'absent' : 'unreadable';
+  }
+}
+
 /**
  * Open a live WAL-mode Antigravity SQLite database read-only without `immutable=1`.
  *
@@ -32,7 +43,7 @@ export function antigravitySummariesDbPath(dataDir: string): string {
  * Prefer `{ readonly: true }`, falling back to `{ create: false }` + `PRAGMA query_only = ON`
  * only if a cold WAL file without `-shm` refuses read-only open.
  */
-function withReadOnlySummariesDb<T>(dbPath: string, fn: (db: Database) => T): T | null {
+export function withReadOnlySummariesDb<T>(dbPath: string, fn: (db: Database) => T): T | null {
   if (!existsSync(dbPath)) return null;
   for (const options of [{ readonly: true }, { create: false }] as const) {
     let db: Database;
@@ -53,7 +64,7 @@ function withReadOnlySummariesDb<T>(dbPath: string, fn: (db: Database) => T): T 
   return null;
 }
 
-function isTruthyFlag(value: unknown): boolean {
+export function isTruthyFlag(value: unknown): boolean {
   return value === 1 || value === true || value === '1' || value === 'true';
 }
 
@@ -321,9 +332,10 @@ export function inspectAntigravityConversationIdle(
       observedDescendantIds: EMPTY_IDS,
     };
   }
-  if (!existsSync(dbPath)) {
+  const presence = summariesDbPresence(dbPath);
+  if (presence !== 'present') {
     return {
-      status: 'absent',
+      status: presence,
       notFullyIdle: false,
       activeChildren: 0,
       observedDescendantIds: EMPTY_IDS,
@@ -386,7 +398,7 @@ export interface AntigravityConversationSummaryRow {
   readonly killed: boolean;
 }
 
-interface RawConversationRow {
+export interface RawConversationRow {
   conversation_id: string;
   parent_conversation_id: string | null;
   nesting_depth: number | null;
@@ -396,6 +408,29 @@ interface RawConversationRow {
   last_modified_time: string | null;
   not_fully_idle: unknown;
   killed: unknown;
+}
+
+/** Normalize a raw `conversation_summaries` SQLite row, or return `null` if its UUID is invalid. */
+export function normalizeConversationSummaryRow(
+  raw: RawConversationRow,
+): AntigravityConversationSummaryRow | null {
+  const conversationId = raw.conversation_id?.trim().toLowerCase() ?? '';
+  if (!ANTIGRAVITY_UUID_RE.test(conversationId)) return null;
+  const parentRaw = raw.parent_conversation_id?.trim().toLowerCase() ?? '';
+  return {
+    conversationId,
+    parentConversationId: ANTIGRAVITY_UUID_RE.test(parentRaw) ? parentRaw : '',
+    nestingDepth:
+      typeof raw.nesting_depth === 'number' && Number.isInteger(raw.nesting_depth)
+        ? Math.max(0, raw.nesting_depth)
+        : 0,
+    workspaceUris: typeof raw.workspace_uris === 'string' ? raw.workspace_uris : '',
+    status: typeof raw.status === 'string' ? raw.status : '',
+    source: typeof raw.source === 'string' ? raw.source : '',
+    lastModifiedTime: typeof raw.last_modified_time === 'string' ? raw.last_modified_time : '',
+    notFullyIdle: isTruthyFlag(raw.not_fully_idle),
+    killed: isTruthyFlag(raw.killed),
+  };
 }
 
 /** Read bounded conversation summary rows from a profile's WAL SQLite DB strictly read-only. */
@@ -426,24 +461,10 @@ export function listAntigravityConversations(
   const out: AntigravityConversationSummaryRow[] = [];
   const seen = new Set<string>();
   for (const raw of rows) {
-    const conversationId = raw.conversation_id?.trim().toLowerCase() ?? '';
-    if (!ANTIGRAVITY_UUID_RE.test(conversationId) || seen.has(conversationId)) continue;
-    seen.add(conversationId);
-    const parentRaw = raw.parent_conversation_id?.trim().toLowerCase() ?? '';
-    out.push({
-      conversationId,
-      parentConversationId: ANTIGRAVITY_UUID_RE.test(parentRaw) ? parentRaw : '',
-      nestingDepth:
-        typeof raw.nesting_depth === 'number' && Number.isInteger(raw.nesting_depth)
-          ? Math.max(0, raw.nesting_depth)
-          : 0,
-      workspaceUris: typeof raw.workspace_uris === 'string' ? raw.workspace_uris : '',
-      status: typeof raw.status === 'string' ? raw.status : '',
-      source: typeof raw.source === 'string' ? raw.source : '',
-      lastModifiedTime: typeof raw.last_modified_time === 'string' ? raw.last_modified_time : '',
-      notFullyIdle: isTruthyFlag(raw.not_fully_idle),
-      killed: isTruthyFlag(raw.killed),
-    });
+    const normalized = normalizeConversationSummaryRow(raw);
+    if (!normalized || seen.has(normalized.conversationId)) continue;
+    seen.add(normalized.conversationId);
+    out.push(normalized);
   }
   return out;
 }

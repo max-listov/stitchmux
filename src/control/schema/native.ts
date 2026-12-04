@@ -6,7 +6,11 @@ import { ApplicationPolicyEvidenceSchema } from '../../policy/reference.ts';
 import { RuntimeAppliedProfileSchema } from '../../policy/runtimeProfile.ts';
 import { RuntimeCapabilitiesSchema } from '../../runtime/capabilities.ts';
 import {
+  NativeContextUsageSchema,
   NativePendingRequestSchema,
+  NativeStateSchema,
+  NativeTurnSchema,
+  PermissionModeSchema,
   RuntimeBackgroundTaskSchema,
   RuntimePlanSchema,
   RuntimeScheduleWaitSchema,
@@ -74,6 +78,11 @@ export const ControlNativeSnapshotSchema = ContentReadSchema.extend({
   nativeSession: NativeSessionSchema.optional(),
   nativeProfile: RuntimeAppliedProfileSchema.optional(),
   driverCapabilities: RuntimeCapabilitiesSchema.optional(),
+  state: NativeStateSchema.optional(),
+  turn: NativeTurnSchema.nullable().optional(),
+  chatEnabled: z.boolean().optional(),
+  permissionMode: PermissionModeSchema.optional(),
+  contextUsage: NativeContextUsageSchema.optional(),
   plan: RuntimePlanSchema.nullable().optional(),
   subagents: z.array(RuntimeSubagentSchema).max(32).optional(),
   backgroundTasks: z.array(RuntimeBackgroundTaskSchema).max(32).optional(),

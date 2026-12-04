@@ -3,8 +3,13 @@ import { z } from 'zod';
 import { blockingInbound } from '../chat/inboundHold.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
+import {
+  isRegisteredNativeSession,
+  requireLiveNativeRuntime,
+  throwIfInactiveNativeSessionAfterWait,
+} from '../runtime/inactiveRefusal.ts';
 import { readRuntimeInput } from '../runtime/input.ts';
-import { managedRuntimeRoot, readManagedRuntimeStatus } from '../runtime/status.ts';
+import { managedRuntimeRoot } from '../runtime/status.ts';
 import { privateRuntimeDirectory, readPrivateJson } from '../runtime/store.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
@@ -59,20 +64,22 @@ export async function readNativeHistory(
   s: Session,
   query: NativeHistoryQuery,
   signal: AbortSignal,
+  deadlineMs = HISTORY_LIMITS.deadlineMs,
 ) {
   const parsed = NativeHistoryQuerySchema.parse(query);
   privateRuntimeDirectory(managedRuntimeRoot(m, s));
   return withLock(
     contextPath(m, s, 'history-reader.lock'),
     async () => {
-      const status = readManagedRuntimeStatus(m, s);
-      if (status.status !== 'live' || !status.snapshot)
-        throw refusals.errors.HISTORY_UNAVAILABLE({ message: 'Native history is unavailable' });
+      const wasRegistered = isRegisteredNativeSession(m, s);
+      const { snapshot } = requireLiveNativeRuntime(m, s, () =>
+        refusals.errors.HISTORY_UNAVAILABLE({ message: 'Native history is unavailable' }),
+      );
       signal.throwIfAborted();
       const request = HistoryMailboxSchema.parse({
         id: randomUUID(),
-        generation: status.snapshot.generation,
-        expiresAt: Date.now() + HISTORY_LIMITS.deadlineMs,
+        generation: snapshot.generation,
+        expiresAt: Date.now() + deadlineMs,
         query: parsed,
         state: 'queued',
         page: null,
@@ -95,6 +102,7 @@ export async function readNativeHistory(
         }
         await Bun.sleep(20);
       }
+      throwIfInactiveNativeSessionAfterWait(m, s, wasRegistered);
       throw refusals.errors.HISTORY_UNAVAILABLE({ message: 'Native history deadline exceeded' });
     },
     'native history reader',
@@ -123,13 +131,14 @@ export async function compactNativeContext(
       }
       signal.throwIfAborted();
       assertNoContextMutation(m, s);
-      const status = readManagedRuntimeStatus(m, s);
+      const { snapshot } = requireLiveNativeRuntime(m, s, () =>
+        refusals.errors.CONTEXT_BUSY({ message: 'Native context is not idle' }),
+      );
       if (
-        status.status !== 'live' ||
-        status.snapshot?.generation !== parsed.generation ||
-        status.snapshot.state !== 'idle' ||
-        status.snapshot.turn?.status === 'inProgress' ||
-        status.snapshot.pendingRequests.length !== 0
+        snapshot.generation !== parsed.generation ||
+        snapshot.state !== 'idle' ||
+        snapshot.turn?.status === 'inProgress' ||
+        snapshot.pendingRequests.length !== 0
       )
         throw refusals.errors.CONTEXT_BUSY({ message: 'Native context is not idle' });
       const input = readRuntimeInput(m, s);

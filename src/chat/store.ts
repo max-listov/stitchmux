@@ -120,7 +120,7 @@ export function pendingImmediate(
   });
 }
 
-/** Immediate letters are settled by cursors alone; their state never reads the ack log. */
+/** Default empty ack map when callers do not pass loaded ack outcomes. */
 const NO_ACKS: ReadonlyMap<string, AckOutcome> = new Map();
 
 /**

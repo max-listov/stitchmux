@@ -1,67 +1,22 @@
 import { render } from 'ink';
+import { managedPeer } from '../chat/identity.ts';
 import { loadMachineConfig } from '../config/machine.ts';
+import { hasNativeRuntime, hasNoComposer } from '../runtime/modes.ts';
 import { tmuxAttachRefusal } from '../session/host.ts';
 import { usesDirectSessionHost } from '../session/hostKind.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import { wakeBeforeAttach } from '../session/sleep/operations.ts';
-import { attachTmux, cleanTerminalForAttach, insideTmux } from '../tmux/attach.ts';
+import { attachTmux, insideTmux } from '../tmux/attach.ts';
 import { LOG_FILE, log, setStderrLogging } from '../util/log.ts';
 import type { Intent } from './App.tsx';
 import { App } from './App.tsx';
 import { createSession, waitReady } from './actions.ts';
-import { ignoreTerminalStops } from './terminalStops.ts';
-
-/** Last-resort crash trail: the TUI owns the terminal, so an uncaught throw would vanish.
- *  Log it to the file (always tailable) and restore the terminal so the shell isn't wedged. */
-function installCrashTrail(): void {
-  const onFatal = (kind: string) => (err: unknown) => {
-    log.error({ msg: kind, err: String(err), stack: err instanceof Error ? err.stack : undefined });
-    try {
-      cleanTerminalForAttach();
-    } catch {
-      /* best effort */
-    }
-  };
-  process.on('uncaughtException', onFatal('uncaughtException'));
-  process.on('unhandledRejection', onFatal('unhandledRejection'));
-}
-
-/** Die when the controlling terminal goes away, instead of orphaning. A closed VS Code/iTerm tab
- *  reparents us to PID 1; without this the render loop (kept alive by intervals) keeps re-rendering
- *  into a dead pty forever — a real incident: an orphaned TUI burned ~80% of a core for 14h. We
- *  can't rely on default signal behaviour (Ink/Bun swallow SIGHUP/SIGTERM — the orphan ignored
- *  plain `kill`), so we force exit ourselves on hangup OR the first failed stdout write (EIO on the
- *  dead tty) OR stdin EOF. process.exit is immediate, so a hung Ink teardown can't block it.
- *
- *  The way out must not be stoppable. A closing terminal tab can hand the foreground back to the
- *  shell before the hangup reaches us; from the background, switching raw mode off (`tcsetattr`) makes
- *  the kernel STOP the process with SIGTTOU — and not only our own restore does it: Ink's exit hook
- *  (`signal-exit` → unmount) does the same. The `dying` latch then swallows every later signal and the
- *  process stays stopped for good, an ownerless orphan in state `T`. So the first thing `die` does is
- *  ignore the terminal job-control stops; an ignored SIGTTOU lets the call go through instead. When
- *  the terminal is what died, we do not restore it ourselves — there is nothing left to restore. */
-function installExitOnTerminalDeath(): void {
-  let dying = false;
-  const die = (why: string, terminalAlive: boolean): void => {
-    if (dying) return;
-    dying = true;
-    ignoreTerminalStops();
-    log.info({ msg: 'terminal died — exiting', why });
-    if (terminalAlive) {
-      try {
-        cleanTerminalForAttach();
-      } catch {
-        /* best effort */
-      }
-    }
-    process.exit(0);
-  };
-  process.on('SIGHUP', () => die('SIGHUP', false));
-  process.on('SIGTERM', () => die('SIGTERM', true));
-  process.stdout.on('error', () => die('stdout error', false)); // EIO/EPIPE on a dead pty
-  process.stdin.on('error', () => die('stdin error', false));
-  process.stdin.on('end', () => die('stdin end', false));
-}
+import {
+  installCrashTrail,
+  installExitOnTerminalDeath,
+  restoreTerminalModes,
+} from './lifecycle.ts';
+import { runNativeClient } from './native/run.tsx';
 
 export async function runTui(fullscreen: boolean): Promise<number> {
   setStderrLogging(false); // file-only — stderr would corrupt the Ink render
@@ -95,7 +50,7 @@ export async function runTui(fullscreen: boolean): Promise<number> {
           : undefined;
       if (created)
         log.info({ msg: 'created', name: created.name, dir: created.dir, uuid: created.uuid });
-      cleanTerminalForAttach();
+      restoreTerminalModes({ clearAltScreen: false });
       if (created) {
         if (usesDirectSessionHost(m, created)) {
           log.info({ msg: 'direct session created without tmux attach', name: created.name });
@@ -106,6 +61,14 @@ export async function runTui(fullscreen: boolean): Promise<number> {
         log.info({ msg: 'waitReady done', name: created.name, ms: Date.now() - t0 });
       } else if (intent.type === 'attach') {
         const existing = findSession(loadSessions(m), intent.name);
+        if (existing !== undefined && hasNoComposer(existing) && hasNativeRuntime(existing)) {
+          await runNativeClient({
+            m,
+            target: managedPeer(m.rcPrefix, existing),
+            isRemote: false,
+          });
+          continue;
+        }
         if (existing !== undefined) {
           const refusal = await tmuxAttachRefusal(m, existing);
           if (refusal !== null) {
@@ -124,7 +87,7 @@ export async function runTui(fullscreen: boolean): Promise<number> {
       if (insideTmux()) return 0; // switch-client doesn't block — no menu to come back to
     } catch (err) {
       app?.unmount();
-      cleanTerminalForAttach();
+      restoreTerminalModes({ clearAltScreen: false });
       log.error({
         msg: 'tui loop error',
         err: String(err),

@@ -22,6 +22,7 @@ export const NativeStateSchema = z.enum([
   'waiting-input',
   'unknown',
 ]);
+export type NativeState = z.infer<typeof NativeStateSchema>;
 export const TurnWakeupReasonSchema = z.enum(['timer', 'background-task', 'subagent', 'unknown']);
 export type TurnWakeupReason = z.infer<typeof TurnWakeupReasonSchema>;
 

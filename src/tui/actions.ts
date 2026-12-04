@@ -9,6 +9,11 @@ import {
   takeoverAdopt,
   takeoverCodexExternal,
 } from '../session/adopt.ts';
+import {
+  type AdoptAntigravityResult,
+  adoptAntigravityExternal,
+  takeoverAntigravityExternal,
+} from '../session/adoptAntigravity.ts';
 import { createManagedSession } from '../session/create.ts';
 import { stopSessionHost } from '../session/host.ts';
 import { removeRegisteredSession } from '../session/lifecycle.ts';
@@ -84,20 +89,72 @@ export type OwnershipResult =
   | { ok: true; name: string }
   | { ok: false; writers: Writer[] | null; error: string };
 
+export interface ExternalActionDependencies {
+  adoptAntigravity?: typeof adoptAntigravityExternal;
+  takeoverAntigravity?: typeof takeoverAntigravityExternal;
+  adoptCodex?: typeof adoptCodexExternal;
+  forkCodex?: typeof forkCodexExternal;
+  takeoverCodex?: typeof takeoverCodexExternal;
+  adoptClaude?: typeof adoptSession;
+  forkClaude?: typeof forkAdopt;
+  takeoverClaude?: typeof takeoverAdopt;
+}
+
+function mapAntigravityWriters(writers: AdoptAntigravityResult['writers']): Writer[] | null {
+  if (!writers || writers.length === 0) return null;
+  return writers.map((w) => ({
+    pid: w.pid ?? 0,
+    kind: w.kind === 'desktop' ? 'desktop' : w.kind === 'self' ? 'self' : 'cli',
+    command: w.command ?? w.kind,
+  }));
+}
+
 /** Try a COLD adopt of an external (discovered) session. Live writers → no side effects,
  *  returns them so the UI can ask fork-or-takeover. Silent (TUI refreshes via poll). */
 export async function adoptExternal(
   m: MachineConfig,
   ext: DiscoveredSession,
+  deps: ExternalActionDependencies = {},
 ): Promise<OwnershipResult> {
   try {
     if (!ext.dir)
       return { ok: false, writers: null, error: 'external session has no persisted cwd' };
-    const name =
-      ext.provider === 'codex'
-        ? await adoptCodexExternal(m, ext.threadId)
-        : await adoptSession(m, ext.dir, ext.threadId);
-    return { ok: true, name };
+    switch (ext.provider) {
+      case 'antigravity': {
+        const result = await (deps.adoptAntigravity ?? adoptAntigravityExternal)(
+          m,
+          ext.threadId,
+          undefined,
+          {
+            ...(ext.profile === undefined ? {} : { profile: ext.profile }),
+            chatEnabled: true,
+            allowAutoRename: true,
+          },
+        );
+        if (result.ok && result.session) return { ok: true, name: result.session.name };
+        return {
+          ok: false,
+          writers: mapAntigravityWriters(result.writers),
+          error: result.error ?? result.code ?? 'Antigravity adoption failed',
+        };
+      }
+      case 'codex':
+        return {
+          ok: true,
+          name: await (deps.adoptCodex ?? adoptCodexExternal)(m, ext.threadId),
+        };
+      case 'claude':
+        return {
+          ok: true,
+          name: await (deps.adoptClaude ?? adoptSession)(m, ext.dir, ext.threadId),
+        };
+      default:
+        return {
+          ok: false,
+          writers: null,
+          error: `external adoption is unsupported for provider '${ext.provider}'`,
+        };
+    }
   } catch (e) {
     if (e instanceof LiveWritersError) return { ok: false, writers: e.writers, error: e.message };
     return { ok: false, writers: null, error: e instanceof Error ? e.message : String(e) };
@@ -108,13 +165,33 @@ export async function adoptExternal(
 export async function forkAdoptExternal(
   m: MachineConfig,
   ext: DiscoveredSession,
+  deps: ExternalActionDependencies = {},
 ): Promise<OwnershipResult> {
   try {
-    const name =
-      ext.provider === 'codex'
-        ? await forkCodexExternal(m, ext.threadId)
-        : await forkAdopt(m, ext.threadId);
-    return { ok: true, name };
+    switch (ext.provider) {
+      case 'antigravity':
+        return {
+          ok: false,
+          writers: null,
+          error: 'Antigravity does not support non-conflicting conversation fork',
+        };
+      case 'codex':
+        return {
+          ok: true,
+          name: await (deps.forkCodex ?? forkCodexExternal)(m, ext.threadId),
+        };
+      case 'claude':
+        return {
+          ok: true,
+          name: await (deps.forkClaude ?? forkAdopt)(m, ext.threadId),
+        };
+      default:
+        return {
+          ok: false,
+          writers: null,
+          error: `external fork is unsupported for provider '${ext.provider}'`,
+        };
+    }
   } catch (error) {
     return {
       ok: false,
@@ -128,18 +205,75 @@ export async function forkAdoptExternal(
 export async function takeoverExternal(
   m: MachineConfig,
   ext: DiscoveredSession,
+  deps: ExternalActionDependencies = {},
 ): Promise<OwnershipResult> {
   try {
     if (!ext.dir)
       return { ok: false, writers: null, error: 'external session has no persisted cwd' };
-    if (ext.provider === 'codex') {
-      const pid = ext.writerRuntime?.pid;
-      if (pid === null || pid === undefined) {
-        return { ok: false, writers: null, error: 'Codex writer PID is not positively identified' };
+    switch (ext.provider) {
+      case 'antigravity': {
+        const pid = ext.writerRuntime?.pid;
+        const startTime = ext.writerRuntime?.startTime;
+        if (pid === null || pid === undefined || pid <= 1) {
+          return {
+            ok: false,
+            writers: null,
+            error: 'Antigravity writer PID is not positively identified',
+          };
+        }
+        if (startTime === null || startTime === undefined || startTime === '') {
+          return {
+            ok: false,
+            writers: null,
+            error: 'Antigravity writer startTime is not positively identified',
+          };
+        }
+        const result = await (deps.takeoverAntigravity ?? takeoverAntigravityExternal)(
+          m,
+          ext.threadId,
+          pid,
+          undefined,
+          {
+            ...(ext.profile === undefined ? {} : { profile: ext.profile }),
+            chatEnabled: true,
+            allowAutoRename: true,
+            confirmWriterStartTime: startTime,
+            requireStartTimeMatch: true,
+          },
+        );
+        if (result.ok && result.session) return { ok: true, name: result.session.name };
+        return {
+          ok: false,
+          writers: mapAntigravityWriters(result.writers),
+          error: result.error ?? result.code ?? 'Antigravity takeover failed',
+        };
       }
-      return { ok: true, name: await takeoverCodexExternal(m, ext.threadId, pid) };
+      case 'codex': {
+        const pid = ext.writerRuntime?.pid;
+        if (pid === null || pid === undefined) {
+          return {
+            ok: false,
+            writers: null,
+            error: 'Codex writer PID is not positively identified',
+          };
+        }
+        return {
+          ok: true,
+          name: await (deps.takeoverCodex ?? takeoverCodexExternal)(m, ext.threadId, pid),
+        };
+      }
+      case 'claude':
+        return {
+          ok: true,
+          name: await (deps.takeoverClaude ?? takeoverAdopt)(m, ext.dir, ext.threadId),
+        };
+      default:
+        return {
+          ok: false,
+          writers: null,
+          error: `external takeover is unsupported for provider '${ext.provider}'`,
+        };
     }
-    return { ok: true, name: await takeoverAdopt(m, ext.dir, ext.threadId) };
   } catch (error) {
     return {
       ok: false,

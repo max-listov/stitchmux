@@ -87,6 +87,7 @@ export async function requestRuntimeMode(
   input: { operationId: string; mode: PermissionMode },
   signal: AbortSignal,
 ): Promise<PermissionMode> {
+  if (s.archived) throw refusals.errors.ARCHIVED({ message: 'The session is archived' });
   // Already in force: answered without asking. Not merely a saving — a mode is applied between
   // turns, so queueing a request for the mode a session is already in would make a caller wait out
   // the deadline of a long turn to be told what was true before it asked.

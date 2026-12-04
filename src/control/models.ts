@@ -11,6 +11,7 @@ import { expandHome } from '../agent/launch/launchInputs.ts';
 import { readOpenCodeModels } from '../agent/opencode/catalog.ts';
 import { resolveControlLaunchRecipe } from '../config/launchRecipes.ts';
 import { recordRuntimeDiagnostic } from '../runtime/diagnostics.ts';
+import { throwIfInactiveNativeSession } from '../runtime/inactiveRefusal.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { log } from '../util/log.ts';
@@ -150,6 +151,7 @@ export async function readControlModels(
         throw refusals.errors.UNSUPPORTED({
           message: 'Model catalog requires an owned App Server session',
         });
+      throwIfInactiveNativeSession(m, session);
       const controls = await connect(m, { signal, maxFrameBytes: 2 * 1024 * 1024 }, session);
       try {
         return await readProviderModels(controls, input, {

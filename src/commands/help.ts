@@ -92,10 +92,13 @@ export const COMMANDS: HelpEntry[] = [
       { name: 'fork', kind: 'boolean' },
       { name: 'takeover', kind: 'boolean' },
       { name: 'confirm-writer', kind: 'int', min: 2 },
+      { name: 'profile', kind: 'string' },
+      { name: 'chat', kind: 'string' },
+      { name: 'json', kind: 'boolean' },
     ],
-    args: '<claude|codex> <uuid> [name] [--fork | --takeover --confirm-writer <pid>]',
-    desc: 'manage a local external thread; Codex adopt is atomic resume, fork is provider-native, takeover is dedicated-CLI-only',
-    example: 'stitchmux adopt codex 4e117aea-… --fork',
+    args: '<claude|codex|antigravity> <uuid> [name] [--profile <name>] [--fork | --takeover --confirm-writer <pid>] [--chat <on|off>] [--json]',
+    desc: 'manage a local external thread; Codex and Antigravity adopt atomically, takeover is dedicated-CLI-only, fork is Codex/Claude-only',
+    example: 'stitchmux adopt antigravity 4e117aea-… --profile work',
   },
   { verb: 'start', args: '<name>', desc: 'start a registered session (wakes if sleeping)' },
   {
@@ -131,8 +134,13 @@ export const COMMANDS: HelpEntry[] = [
   },
   {
     verb: 'attach',
-    args: '<name>',
-    desc: 'attach to a local session tmux pane (wakes automatically if sleeping)',
+    flags: [
+      { name: 'no-wake', kind: 'boolean' },
+      { name: 'verbose', kind: 'boolean' },
+      { name: 'compact', kind: 'boolean' },
+    ],
+    args: '<name|machine:name> [--no-wake] [--verbose|--compact]',
+    desc: 'attach to a session: opens the interactive native client for headless native runtimes or attaches to tmux (wakes automatically unless --no-wake)',
     example: 'stitchmux attach agent-a',
   },
   {

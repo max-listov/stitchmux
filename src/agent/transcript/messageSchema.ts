@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MessageSenderSchema } from '../../context/messageSenderSchema.ts';
 
 /*
  * Transcript records — one message of a conversation, in the provider-neutral contract. Every
@@ -110,4 +111,6 @@ export const TranscriptMessageSchema = z.object({
   doneAt: z.string().nullable().default(null),
   /** The agent this call spawned; null on every other kind of message and on every other tool. */
   agent: TranscriptAgentSchema.nullable().default(null),
+  /** Who put this message into the user's side of the conversation; omitted when not a user message. */
+  sender: MessageSenderSchema.nullable().optional(),
 });

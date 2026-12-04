@@ -4,6 +4,11 @@ import type { z } from 'zod';
 import { refusals } from '../control/schema/refusals.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
+import {
+  isRegisteredNativeSession,
+  requireLiveNativeRuntime,
+  throwIfInactiveNativeSessionAfterWait,
+} from './inactiveRefusal.ts';
 import type { ManagedRuntimeSnapshot } from './schema.ts';
 import { managedRuntimeRoot, readManagedRuntimeStatus } from './status.ts';
 import { readPrivateJson } from './store.ts';
@@ -92,11 +97,12 @@ export function defineMailbox<Receipt extends MailboxReceipt, Result>(
     read,
     write,
     async request(m, s, operationId, compose, signal) {
-      const live = readManagedRuntimeStatus(m, s);
-      if (live.status !== 'live' || !live.snapshot)
-        throw refusals.errors.UNAVAILABLE({ message: 'The native runtime is unavailable' });
-      definition.precondition?.(live.snapshot);
-      const generation = live.snapshot.generation;
+      const wasRegistered = isRegisteredNativeSession(m, s);
+      const { snapshot } = requireLiveNativeRuntime(m, s, () =>
+        refusals.errors.UNAVAILABLE({ message: 'The native runtime is unavailable' }),
+      );
+      definition.precondition?.(snapshot);
+      const generation = snapshot.generation;
       // Fetched only when a `settle` asks for it. Two of the four never look at it, and the
       // interrupt mailbox polls forty times a second — reading the whole published status on every
       // one of those passes would be work nobody wants done.
@@ -115,7 +121,7 @@ export function defineMailbox<Receipt extends MailboxReceipt, Result>(
       // Composed only for a request that is actually new, and allowed to refuse: a check that
       // needs the request as well as the state — "this session has no such server" — belongs here
       // rather than in the precondition, and a replayed operation was already checked once.
-      if (!mine) await write(m, s, compose(generation, live.snapshot));
+      if (!mine) await write(m, s, compose(generation, snapshot));
       const until = Date.now() + definition.deadlineMs;
       while (Date.now() < until) {
         signal.throwIfAborted();
@@ -130,6 +136,7 @@ export function defineMailbox<Receipt extends MailboxReceipt, Result>(
         if (settled !== undefined) return settled;
         await Bun.sleep(definition.pollMs);
       }
+      throwIfInactiveNativeSessionAfterWait(m, s, wasRegistered);
       throw refusals.errors.UNAVAILABLE({ message: 'The runtime did not answer the request' });
     },
   };

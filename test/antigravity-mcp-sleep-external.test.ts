@@ -1347,7 +1347,7 @@ describe('Part 3: Antigravity read-only external discovery, external.history, an
       // Strict schema validation & superRefine check (`storage: 'missing'` => `dir: null`, `path: null`).
       for (const row of discovered) {
         expect(() => ExternalSessionSchema.parse(row)).not.toThrow();
-        expect(row.capabilities.attemptAdopt).toBe(false);
+        expect(row.writerEvidence).toBe('none-observed');
         expect(row.capabilities.fork).toBe(false);
         expect(row.capabilities.terminateAndAdopt).toBe(false);
         expect(row.capabilities.releaseAtSource).toBe(false);
@@ -1355,19 +1355,32 @@ describe('Part 3: Antigravity read-only external discovery, external.history, an
       }
       const defaultRow = discovered.find((r) => r.threadId === EXT_DEFAULT);
       expect(defaultRow).toMatchObject({
+        profile: 'default',
         storage: 'stored',
         dir: workspaceA,
         origin: 'desktop',
+        writerEvidence: 'none-observed',
         usedTokens: 165,
-        capabilities: { inspect: true, attemptAdopt: false, fork: false },
+        capabilities: { inspect: true, attemptAdopt: true, fork: false },
       });
       expect(defaultRow?.lastMessage?.text).toBe('Each domain owns its schema and persistence.');
 
+      const workRow = discovered.find((r) => r.threadId === EXT_WORK);
+      expect(workRow).toMatchObject({
+        profile: 'work',
+        storage: 'stored',
+        dir: workspaceB,
+        writerEvidence: 'none-observed',
+        capabilities: { inspect: true, attemptAdopt: true, fork: false },
+      });
+
       const missingRow = discovered.find((r) => r.threadId === EXT_MISSING);
       expect(missingRow).toMatchObject({
+        profile: 'default',
         storage: 'missing',
         dir: null,
         path: null,
+        writerEvidence: 'none-observed',
         capabilities: { inspect: false, attemptAdopt: false, fork: false },
       });
 

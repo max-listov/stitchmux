@@ -46,6 +46,7 @@ test('reading is decided per operation, and idempotent is not read', () => {
     'letter.list',
     'session.list',
     'session.wait',
+    'external.discover',
     'daemon.performance',
   ] as const)
     expect([id, controlContract.endpoints[id].effect]).toEqual([id, 'read']);
@@ -53,6 +54,8 @@ test('reading is decided per operation, and idempotent is not read', () => {
   for (const id of [
     'letter.send',
     'message.send',
+    'external.adopt',
+    'session.chat',
     'session.create',
     'session.archive',
     'session.start',

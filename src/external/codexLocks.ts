@@ -1,6 +1,9 @@
 import { existsSync, realpathSync } from 'node:fs';
 import type { MachineConfig } from '../types.ts';
 import { isDescendantProcess, type ProcessSnapshot, processSnapshot } from './processes.ts';
+import { lsofBin, lsofPathChunks, MAX_LSOF_ARG_BYTES } from './writableFds.ts';
+
+export { lsofBin, lsofPathChunks, MAX_LSOF_ARG_BYTES };
 
 export type CodexLockHolder = {
   pid: number;
@@ -12,15 +15,6 @@ export type CodexLockInspection = {
   path: string;
   holders: CodexLockHolder[];
 };
-
-function lsofBin(): string | null {
-  // The PATH the process has now, not the one it started with.
-  const detected = Bun.which('lsof', { PATH: process.env.PATH ?? '' });
-  if (detected) return detected;
-  if (existsSync('/usr/sbin/lsof')) return '/usr/sbin/lsof';
-  if (existsSync('/usr/bin/lsof')) return '/usr/bin/lsof';
-  return null;
-}
 
 /**
  * Where a thread's lock would be, and whether anything is actually there.
@@ -87,39 +81,6 @@ export function groupLsofHolders(output: string): Map<string, CodexLockHolder[]>
 /** The processes holding exactly `path`, from the same field output. */
 export function parseLsofHolders(output: string, path: string): CodexLockHolder[] {
   return groupLsofHolders(output).get(path) ?? [];
-}
-
-/**
- * How many paths one `lsof` invocation may carry.
- *
- * Measured on 2026-08-31: `lsof` costs about 700 ms before it looks at any path, because it walks
- * every process's descriptors first, and only a few milliseconds per additional path. That shape
- * makes the invocation count, not the path count, the thing worth minimising — a fixed batch of 100
- * pays the whole system scan once per hundred paths. The bound here is therefore the argument list,
- * not a round number: fewer, larger calls, still short of what the kernel will accept.
- */
-export const MAX_LSOF_ARG_BYTES = 128 * 1024;
-
-export function lsofPathChunks(
-  paths: readonly string[],
-  maxBytes = MAX_LSOF_ARG_BYTES,
-): string[][] {
-  const chunks: string[][] = [];
-  let current: string[] = [];
-  let bytes = 0;
-  for (const path of paths) {
-    // +1 for the separator the kernel counts with each argument.
-    const size = Buffer.byteLength(path) + 1;
-    if (current.length > 0 && bytes + size > maxBytes) {
-      chunks.push(current);
-      current = [];
-      bytes = 0;
-    }
-    current.push(path);
-    bytes += size;
-  }
-  if (current.length > 0) chunks.push(current);
-  return chunks;
 }
 
 /** Exact, read-only writer evidence for one Codex thread. An unheld stale lock file is not live. */

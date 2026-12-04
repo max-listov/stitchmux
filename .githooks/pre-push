@@ -9,10 +9,13 @@ set -e
 PATH="$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 # Every pushed commit whose tree already passed the gate on this clean checkout is not gated again:
-# a release pushes its commit and then its tag, the same tree.
+# a release pushes its commit and then its tag, the same tree. Ephemeral release-candidate branches
+# and ref deletions do not trigger the local gate.
 shas=""
-while read -r _local sha _remote _remote_sha; do
+while read -r _local sha remote _remote_sha; do
+  case "$remote" in refs/heads/release-candidate/*) continue ;; esac
   case "$sha" in 0000000000000000000000000000000000000000) ;; *) shas="$shas $sha" ;; esac
 done
+if [ -z "$shas" ]; then exit 0; fi
 # shellcheck disable=SC2086
 bun scripts/gate.ts --if-needed $shas

@@ -124,11 +124,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-function channelForCode(code: string | null, status: number | null): ControlFailureChannel {
+function channelForCode(
+  code: string | null,
+  status: number | null,
+  fallbackChannel: ControlFailureChannel = 'http',
+): ControlFailureChannel {
   if (code !== null && STREAM_CODES.has(code)) return 'stream';
   if (status !== null && status > 0) return 'http';
   if (code === 'REQUEST_ABORTED' || code === 'REQUEST_TIMEOUT') return 'transport';
-  return 'http';
+  return fallbackChannel;
 }
 
 function classifyCodeAndStatus(
@@ -141,7 +145,7 @@ function classifyCodeAndStatus(
   const normalizedStatus = status !== null && status > 0 ? status : null;
   const channel =
     code !== null || normalizedStatus !== null
-      ? channelForCode(code, normalizedStatus)
+      ? channelForCode(code, normalizedStatus, fallbackChannel)
       : fallbackChannel;
   const reason = message && message.length > 0 ? message : (code ?? 'Control request failed');
 
@@ -179,17 +183,20 @@ function classifyCodeAndStatus(
   return null;
 }
 
-function classifyStructuredPayload(payload: unknown): ControlFailureClassification | null {
+function classifyStructuredPayload(
+  payload: unknown,
+  fallbackChannel: ControlFailureChannel = 'http',
+): ControlFailureClassification | null {
   if (!isRecord(payload)) return null;
 
   // Contract NDJSON error frame: `{ type: 'error', error: { code, message?, retryable? } }`.
   if (payload.type === 'error' && isRecord(payload.error)) {
-    return classifyStructuredPayload(payload.error);
+    return classifyStructuredPayload(payload.error, 'stream');
   }
 
   // HTTP error envelope: `{ error: { code, message?, retryable? } }`.
   if (isRecord(payload.error) && typeof payload.error.code === 'string') {
-    return classifyStructuredPayload(payload.error);
+    return classifyStructuredPayload(payload.error, fallbackChannel);
   }
 
   // CLI stream refusal frame: `{ error: string, retryable?: boolean }`.
@@ -215,9 +222,40 @@ function classifyStructuredPayload(payload: unknown): ControlFailureClassificati
     const status = typeof payload.status === 'number' ? payload.status : null;
     const explicit = typeof payload.retryable === 'boolean' ? payload.retryable : undefined;
     const message = typeof payload.message === 'string' ? payload.message : undefined;
-    return classifyCodeAndStatus(code, status, explicit, message, 'http');
+    return classifyCodeAndStatus(code, status, explicit, message, fallbackChannel);
   }
 
+  return null;
+}
+
+const MAX_JSON_CANDIDATES = 16;
+
+function classifyJsonLine(trimmed: string): ControlFailureClassification | null {
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      const structured = classifyStructuredPayload(parsed);
+      if (structured !== null) return structured;
+    } catch {
+      // Non-JSON or prefixed `{...}` lines fall through to bounded suffix scanning.
+    }
+  }
+  const end = trimmed.lastIndexOf('}');
+  if (end <= 0) return null;
+  let cursor = 0;
+  for (let attempts = 0; attempts < MAX_JSON_CANDIDATES; attempts++) {
+    const start = trimmed.indexOf('{', cursor);
+    if (start < 0 || start >= end) break;
+    cursor = start + 1;
+    if (start === 0 && end === trimmed.length - 1) continue;
+    try {
+      const parsed: unknown = JSON.parse(trimmed.slice(start, end + 1));
+      const structured = classifyStructuredPayload(parsed);
+      if (structured !== null) return structured;
+    } catch {
+      // Continue scanning left-to-right for the outermost valid JSON refusal object.
+    }
+  }
   return null;
 }
 
@@ -227,18 +265,11 @@ function classifyText(text: string): ControlFailureClassification | null {
     const trimmed = rawLine.trim();
     if (trimmed.length === 0) continue;
 
-    if (trimmed.startsWith('{')) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        const structured = classifyStructuredPayload(parsed);
-        if (structured !== null) {
-          if (!structured.retryable) return structured;
-          retryableCandidate ??= structured;
-          continue;
-        }
-      } catch {
-        // Non-JSON lines fall through to marker matching.
-      }
+    const structured = classifyJsonLine(trimmed);
+    if (structured !== null) {
+      if (!structured.retryable) return structured;
+      retryableCandidate ??= structured;
+      continue;
     }
 
     if (NON_RETRYABLE_CONTROL_CODES.has(trimmed)) {
