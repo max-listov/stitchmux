@@ -102,7 +102,7 @@ test('the account of a profile is its own sign-in, and a profile with none has n
     label: 'agent-a@example.test',
     organization: null,
     subscription: null,
-    provider: 'firstParty',
+    provider: 'claude',
   });
   const none = join(home, 'none.json');
   writeFileSync(none, JSON.stringify({ projects: {} }));
@@ -150,7 +150,7 @@ test('an account is labelled the same whichever of its sessions is listed first'
       label: 'agent-a@example.test',
       organization: null,
       subscription: null,
-      provider: 'firstParty',
+      provider: 'claude',
     },
   };
   const native = {
@@ -161,7 +161,7 @@ test('an account is labelled the same whichever of its sessions is listed first'
       label: 'agent-a@example.test',
       organization: null,
       subscription: 'Plan X',
-      provider: 'firstParty',
+      provider: 'claude',
     },
   };
   expect(fleetAccounts(machine([terminal, native]))[0]?.subscription).toBe('Plan X');

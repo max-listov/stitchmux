@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -13,6 +15,10 @@ import { join } from 'node:path';
 import { ApiError } from 'stitchkit';
 import { managedPeer, servicePrincipal } from '../src/chat/identity.ts';
 import { controlHostContract } from '../src/control/grants/hostContract.ts';
+import {
+  createGrantPairingRequest,
+  grantRequestsPath,
+} from '../src/control/grants/requestsStore.ts';
 import {
   DEFAULT_APP_GRANT_OPERATIONS,
   grantsStorePath,
@@ -480,10 +486,50 @@ test('App Grants isolate two apps, prevent existence oracle, block forwarding & 
         expect(err.code).toBe('IDENTITY_MISMATCH');
       }
 
-      // 8. Pairing flow: grant.request creates pending request; owner approves → working token.
+      // 8. Pairing flow: grant.request rejects workspace-gated write ops with empty workspaces,
+      // accepts non-creating / workspace-scoped / all+null requests, and owner approves → token.
+      for (const badReq of [
+        { appId: 'app-gamma', scope: 'explicit-bindings' as const },
+        {
+          appId: 'app-gamma',
+          scope: 'owned-only' as const,
+          operations: ['session.list', 'session.fork'],
+        },
+        {
+          appId: 'app-gamma',
+          scope: 'owned-only' as const,
+          operations: ['external.adopt'],
+          allowedWorkspaces: [],
+        },
+        { appId: 'app-gamma', scope: 'all' as const },
+      ]) {
+        const err = await catchApiError(() => owner['grant.request'](badReq));
+        expect(err.status).toBe(400);
+        expect(err.code).toBe('INVALID_INPUT');
+        expect(err.message).toContain('allowedWorkspaces');
+      }
+
+      const scopedReq = await owner['grant.request']({
+        appId: 'app-delta',
+        scope: 'owned-only',
+        allowedWorkspaces: [allowedDir],
+        profiles: ['claude:work'],
+      });
+      expect(scopedReq.status).toBe('pending');
+      expect(scopedReq.allowedWorkspaces).toEqual([realpathSync(allowedDir)]);
+
+      const allReq = await owner['grant.request']({
+        appId: 'app-all',
+        scope: 'all',
+        allowedWorkspaces: null,
+      });
+      expect(allReq.status).toBe('pending');
+      expect(allReq.allowedWorkspaces).toBeNull();
+
       const req = await owner['grant.request']({
         appId: 'app-gamma',
         scope: 'explicit-bindings',
+        operations: ['session.list'],
       });
       expect(req.status).toBe('pending');
       const approved = await owner['grant.request.approve']({ requestId: req.requestId });
@@ -532,6 +578,306 @@ test('App Grants isolate two apps, prevent existence oracle, block forwarding & 
     }
   } finally {
     await owner.close();
+    control.grantStreams.close();
+    publisher.close();
+    await control.server.shutdown({ gracePeriodMs: 200, forceTimeoutMs: 100 });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('CLI control grant requests, approve, and --help surface workspaces, profiles, legacy empty-workspace warning, and scope semantics', async () => {
+  const { root, stateDir, allowedDir, m } = makeEnv();
+  const configPath = join(root, 'machine.json');
+  writeFileSync(configPath, JSON.stringify(m));
+  const cli = join(import.meta.dir, '..', 'src', 'cli.ts');
+
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) env[key] = value;
+  }
+  env.STITCHMUX_CONFIG = configPath;
+  env.STITCHMUX_STATE_DIR = stateDir;
+
+  const runCli = async (...args: string[]) => {
+    const proc = Bun.spawn(['bun', cli, ...args], { env, stdout: 'pipe', stderr: 'pipe' });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return { stdout, stderr, code };
+  };
+
+  try {
+    // 1. --help documents owned-only vs explicit-bindings (including visibility of self-created sessions)
+    // and same-user local app self-scoping via grant.issue.
+    const help = await runCli('control', 'grant', '--help');
+    expect(help.code).toBe(0);
+    expect(help.stdout).toContain('owned-only');
+    expect(help.stdout).toContain('explicit-bindings');
+    expect(help.stdout).toContain('not visible until bound');
+    expect(help.stdout).toContain('session.bind');
+    expect(help.stdout).toContain('grant.issue');
+    expect(help.stdout).toContain('grant.revoke');
+    expect(controlHostContract.endpoints['grant.issue'].desc).toContain('self-scoping');
+
+    // 2. Create valid workspace-scoped, read-only, and all+null requests, plus seed one legacy empty-workspace request.
+    const validReq = await createGrantPairingRequest(m, {
+      appId: 'app-scoped',
+      scope: 'owned-only',
+      allowedWorkspaces: [allowedDir],
+      profiles: ['claude:work'],
+    });
+    const readOnlyReq = await createGrantPairingRequest(m, {
+      appId: 'app-readonly',
+      scope: 'explicit-bindings',
+      operations: ['session.list'],
+    });
+    const allReq = await createGrantPairingRequest(m, {
+      appId: 'app-all',
+      scope: 'all',
+      allowedWorkspaces: null,
+    });
+    const legacyId = crypto.randomUUID();
+    const reqFile = grantRequestsPath(m);
+    const existing = JSON.parse(readFileSync(reqFile, 'utf8')) as {
+      version: 1;
+      requests: Record<string, unknown>[];
+    };
+    const nowIso = new Date().toISOString();
+    const expiresIso = new Date(Date.now() + 10 * 60_000).toISOString();
+    existing.requests.push({
+      requestId: legacyId,
+      appId: 'app-legacy',
+      appNamespace: 'app-legacy',
+      label: null,
+      scope: 'explicit-bindings',
+      operations: ['session.create', 'session.list'],
+      profiles: [],
+      allowedWorkspaces: [],
+      ttlSeconds: null,
+      status: 'pending',
+      createdAt: nowIso,
+      expiresAt: expiresIso,
+      resolvedAt: null,
+      grantId: null,
+    });
+    writeFileSync(reqFile, `${JSON.stringify(existing, null, 2)}\n`, { mode: 0o600 });
+    chmodSync(reqFile, 0o600);
+
+    // 3. `requests` table shows WORKSPACES, PROFILES, OPS and marks empty workspaces, any (*), and default profiles.
+    const listed = await runCli('control', 'grant', 'requests');
+    expect(listed.code).toBe(0);
+    expect(listed.stdout).toContain('WORKSPACES');
+    expect(listed.stdout).toContain('PROFILES');
+    expect(listed.stdout).toContain('OPS');
+    expect(listed.stdout).toContain('claude:work');
+    expect(listed.stdout).toContain('none (no create)');
+    expect(listed.stdout).toContain('any (*)');
+    expect(listed.stdout).toContain('default');
+    expect(listed.stdout).toContain(validReq.allowedWorkspaces?.[0] ?? allowedDir);
+
+    // 4. `approve` prints scope, ops, workspaces, profiles (no warning for valid scoped, all+null, or read-only requests).
+    const approvedValid = await runCli('control', 'grant', 'approve', validReq.requestId);
+    expect(approvedValid.code).toBe(0);
+    expect(approvedValid.stdout).toContain('scope=owned-only');
+    expect(approvedValid.stdout).toContain(`ops=${validReq.operations.length}`);
+    expect(approvedValid.stdout).toContain('profiles: claude:work');
+    expect(approvedValid.stdout).toContain(`workspaces: ${validReq.allowedWorkspaces?.[0]}`);
+    expect(approvedValid.stdout).not.toContain('warning:');
+
+    const approvedAll = await runCli('control', 'grant', 'approve', allReq.requestId);
+    expect(approvedAll.code).toBe(0);
+    expect(approvedAll.stdout).toContain('scope=all');
+    expect(approvedAll.stdout).toContain('workspaces: any (*)');
+    expect(approvedAll.stdout).not.toContain('warning:');
+
+    const approvedReadOnly = await runCli('control', 'grant', 'approve', readOnlyReq.requestId);
+    expect(approvedReadOnly.code).toBe(0);
+    expect(approvedReadOnly.stdout).toContain('ops=1');
+    expect(approvedReadOnly.stdout).toContain('workspaces: none (no create)');
+    expect(approvedReadOnly.stdout).not.toContain('warning:');
+
+    // 5. `approve` on a legacy empty-workspace request with session.create prints an explicit warning.
+    const approvedLegacy = await runCli('control', 'grant', 'approve', legacyId);
+    expect(approvedLegacy.code).toBe(0);
+    expect(approvedLegacy.stdout).toContain('scope=explicit-bindings');
+    expect(approvedLegacy.stdout).toContain('ops=2');
+    expect(approvedLegacy.stdout).toContain('workspaces: none (no create)');
+    expect(approvedLegacy.stdout).toContain('profiles: default');
+    expect(approvedLegacy.stdout).toContain('warning:');
+    expect(approvedLegacy.stdout).toContain('session.create');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('same-user local app self-scopes via grant.issue on owner IPC, drops host-admin rights, and rotates cleanly', async () => {
+  const { root, allowedDir, outsideDir, m } = makeEnv();
+  const publisher = new ControlPublisher(m);
+  const control = createControlServer(m, publisher, undefined, () => m, undefined, {
+    createManagedSession: async (machine, input) => {
+      const created = makeSession({
+        name: input.name,
+        dir: input.dir,
+        agent: input.agent,
+        registrationGeneration: input.registrationGeneration,
+        appNamespace: input.appNamespace,
+        ...(input.profile ? { profile: input.profile } : {}),
+      });
+      await appendSession(machine, created);
+      return created;
+    },
+  });
+  const socket = join(m.stateDir, 'control', 'api.sock');
+  const ownerIpc = createControlClient({ socket });
+  try {
+    const ownerUuid = crypto.randomUUID();
+    const ownerSession = makeSession({
+      name: 'owner-private',
+      dir: outsideDir,
+      uuid: ownerUuid,
+      runtime: 'native',
+      nativeSession: { runtime: 'claude', id: ownerUuid, version: '2.0.0' },
+    });
+    await appendSession(m, ownerSession);
+
+    // 1. Same-user local app runtime connects without auth headers and self-issues a scoped grant directly.
+    const firstIssued = await ownerIpc['grant.issue']({
+      appId: 'desktop-app',
+      scope: 'owned-only',
+      allowedWorkspaces: [allowedDir],
+      profiles: ['*'],
+      label: 'Desktop app self-scoped',
+    });
+    expect(firstIssued.grant.appId).toBe('desktop-app');
+    expect(firstIssued.grant.appNamespace).toBe('desktop-app');
+    expect(firstIssued.grant.scope).toBe('owned-only');
+    expect(firstIssued.grant.allowedWorkspaces).toEqual([realpathSync(allowedDir)]);
+    expect(firstIssued.grant.profiles).toEqual(['*']);
+    expect(firstIssued.token.startsWith('smg_')).toBe(true);
+
+    // 2. Switching to the self-issued token drops host-admin privileges and confines sessions/workspaces.
+    const scoped = createControlClient({ socket, grantToken: firstIssued.token });
+    let rotated: ReturnType<typeof createControlClient> | null = null;
+    try {
+      const inspected = await scoped['grant.inspect']({});
+      expect(inspected.grantId).toBe(firstIssued.grant.grantId);
+      expect(inspected.appId).toBe('desktop-app');
+
+      // Negative controls: self-issued App Grant cannot re-escalate, issue/revoke grants, or read fleet.
+      for (const forbidden of [
+        () =>
+          scoped['grant.issue']({ appId: 'desktop-app', scope: 'all', allowedWorkspaces: null }),
+        () => scoped['grant.list']({}),
+        () => scoped['grant.revoke']({ grantId: firstIssued.grant.grantId }),
+        () =>
+          scoped['grant.request']({
+            appId: 'desktop-app',
+            scope: 'owned-only',
+            allowedWorkspaces: [allowedDir],
+          }),
+        () => scoped['grant.request.list']({}),
+        () => scoped['grant.request.approve']({ requestId: crypto.randomUUID() }),
+        () => scoped['grant.request.deny']({ requestId: crypto.randomUUID() }),
+        () =>
+          scoped['session.bind']({
+            target: managedPeer(m.rcPrefix, ownerSession),
+            appId: 'desktop-app',
+          }),
+        () => scoped['fleet.list']({}),
+      ]) {
+        const err = await catchApiError(forbidden);
+        expect(err.status).toBe(403);
+        expect(err.code).toBe('FORBIDDEN');
+      }
+
+      // Owner session stays hidden (zero existence oracle).
+      publishSessions(m, publisher, [ownerSession], 1);
+      expect((await scoped['session.list']()).sessions).toEqual([]);
+      const foreignRead = await catchApiError(() =>
+        scoped['session.get']({ target: managedPeer(m.rcPrefix, ownerSession) }),
+      );
+      expect(foreignRead.code).toBe('IDENTITY_MISMATCH');
+
+      // Workspace boundary: allowedDir passes (pinned to appNamespace), outsideDir is refused.
+      const createdInAllowed = await scoped['session.create']({
+        requestId: crypto.randomUUID(),
+        name: 'desktop-worker-1',
+        workspace: allowedDir,
+        flags: [],
+      });
+      expect(createdInAllowed.target.session).toBe('desktop-worker-1');
+
+      const deniedOutside = await catchApiError(() =>
+        scoped['session.create']({
+          requestId: crypto.randomUUID(),
+          name: 'desktop-worker-denied',
+          workspace: outsideDir,
+          flags: [],
+        }),
+      );
+      expect(deniedOutside.status).toBe(403);
+      expect(deniedOutside.code).toBe('FORBIDDEN');
+
+      // 3. Reconnect / workspace update: issue replacement over owner IPC and revoke superseded grantId.
+      const appSession = makeSession({
+        name: 'desktop-worker-1',
+        dir: allowedDir,
+        agent: createdInAllowed.target.agent,
+        uuid: createdInAllowed.target.threadId,
+        appNamespace: 'desktop-app',
+      });
+      publishSessions(m, publisher, [ownerSession, appSession], 2);
+
+      const watchAbort = new AbortController();
+      const oldStream = await scoped.watch.withOptions({ signal: watchAbort.signal });
+      const oldIter = oldStream[Symbol.asyncIterator]();
+      const firstFrame = await oldIter.next();
+      expect(firstFrame.done).toBe(false);
+      if (firstFrame.done) throw new Error('Expected initial snapshot frame');
+      expect(firstFrame.value.sessions.map((s) => s.identity.session)).toEqual([
+        'desktop-worker-1',
+      ]);
+
+      const secondIssued = await ownerIpc['grant.issue']({
+        appId: 'desktop-app',
+        scope: 'owned-only',
+        allowedWorkspaces: [allowedDir, outsideDir],
+        profiles: ['*'],
+      });
+      const revoked = await ownerIpc['grant.revoke']({ grantId: firstIssued.grant.grantId });
+      expect(revoked.revokedGrantIds).toEqual([firstIssued.grant.grantId]);
+      expect(revoked.abortedStreams).toBe(1);
+
+      const streamEnded = await Promise.race([
+        oldIter.next().then((r) => ({ ok: true as const, done: r.done })),
+        Bun.sleep(2_000).then(() => ({ ok: false as const, done: false })),
+      ]).catch(() => ({ ok: true as const, done: true }));
+      expect(streamEnded.ok).toBe(true);
+      expect(streamEnded.done).toBe(true);
+
+      const oldTokenErr = await catchApiError(() => scoped['session.list']());
+      expect(oldTokenErr.status).toBe(401);
+      expect(oldTokenErr.code).toBe('UNAUTHORIZED');
+
+      // Replacement token retains access to existing appNamespace session and expanded workspace.
+      rotated = createControlClient({ socket, grantToken: secondIssued.token });
+      expect((await rotated['session.list']()).sessions.map((s) => s.identity.session)).toEqual([
+        'desktop-worker-1',
+      ]);
+      const createdInExpanded = await rotated['session.create']({
+        requestId: crypto.randomUUID(),
+        name: 'desktop-worker-2',
+        workspace: outsideDir,
+        flags: [],
+      });
+      expect(createdInExpanded.target.session).toBe('desktop-worker-2');
+    } finally {
+      await Promise.all([scoped.close(), rotated?.close()]);
+    }
+  } finally {
+    await ownerIpc.close();
     control.grantStreams.close();
     publisher.close();
     await control.server.shutdown({ gracePeriodMs: 200, forceTimeoutMs: 100 });

@@ -4,7 +4,7 @@ description: A bounded local snapshot from the daemon observation loop, with no 
 type: architecture
 status: active
 created: 2026-08-27
-updated: 2026-12-02 16:59 +08:00
+updated: 2026-12-04 21:30 +04:00
 ---
 
 # Monitoring status
@@ -153,7 +153,7 @@ Each row carries:
 | rc | Remote-control display label, not a routing selector |
 | dir | Declared launch directory from the registry, not a measured current process cwd |
 | archived, running | Registry lifecycle intent and observed agent-pane presence |
-| state | working, idle, prompt, stopped, blocked, or unknown (sleeping sessions publish `state: "stopped"` beside `sleeping: true` for protocol-1 compatibility) |
+| state | working, idle, prompt, starting, stopped, blocked, or unknown (`starting` covers a running native session host inside its bounded startup window before its new driver publishes a live status snapshot; sleeping sessions publish `state: "stopped"` beside `sleeping: true` for protocol-1 compatibility) |
 | sleeping | Optional boolean: true when non-archived, not running, and held off by an active sleep receipt |
 | pinned | Optional boolean: true when marked pinned against automatic and unforced sleep |
 | memoryBytes | Optional measured process-tree memory in bytes (`0` when stopped or sleeping; `null` when unavailable for a live session — never `0`). Sampled every 20 s without subprocesses (`bun:ffi` `libproc` `ri_phys_footprint` on macOS, `/proc/<pid>/smaps_rollup` `Pss + SwapPss` on Linux) using observed tmux pane PIDs and native runtime PIDs. Deliberately omitted from `InventoryRow` so memory fluctuations do not flood `events.jsonl` |

@@ -2,7 +2,11 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { managedRuntimeRoot, readManagedRuntimeStatus } from '../src/runtime/status.ts';
+import {
+  managedRuntimeRoot,
+  readManagedRuntimeStatus,
+  readPriorManagedRuntimeSnapshot,
+} from '../src/runtime/status.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 /**
@@ -18,10 +22,10 @@ const ACCOUNT = {
   label: 'someone@example.test',
   organization: 'personal',
   subscription: 'Claude Max',
-  provider: 'firstParty',
+  provider: 'claude',
 };
 
-function fixture(observedMsAgo: number) {
+function fixture(observedMsAgo: number, account = ACCOUNT) {
   const stateDir = mkdtempSync(join(tmpdir(), 'stitchmux-retained-'));
   roots.push(stateDir);
   const m = makeMachine({ stateDir });
@@ -62,7 +66,7 @@ function fixture(observedMsAgo: number) {
       turn: null,
       events: [],
       pendingRequests: [],
-      account: ACCOUNT,
+      account,
     }),
     { mode: 0o600 },
   );
@@ -95,4 +99,18 @@ test('a snapshot written after the reader took its clock is live, not clock skew
   const { m, session, now } = fixture(0);
   const read = readManagedRuntimeStatus(m, session, now - 50);
   expect([read.status, read.reason]).toEqual(['live', null]);
+});
+
+test('legacy firstParty in on-disk status.json is normalized to claude while live, expired, and on prior read', () => {
+  const legacyAccount = { ...ACCOUNT, provider: 'firstParty' };
+  const live = fixture(0, legacyAccount);
+  const liveRead = readManagedRuntimeStatus(live.m, live.session, live.now);
+  expect(liveRead.status).toBe('live');
+  expect(liveRead.snapshot?.account?.provider).toBe('claude');
+  expect(readPriorManagedRuntimeSnapshot(live.m, live.session)?.account?.provider).toBe('claude');
+
+  const expired = fixture(60_000, legacyAccount);
+  const expiredRead = readManagedRuntimeStatus(expired.m, expired.session, expired.now);
+  expect(expiredRead.status).not.toBe('live');
+  expect(expiredRead.retained?.account?.provider).toBe('claude');
 });

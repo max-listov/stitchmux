@@ -6,6 +6,7 @@ import {
   NATIVE_RUNTIME_EXPIRED_GRACE_MS,
   NATIVE_RUNTIME_MAX_BYTES,
   NATIVE_RUNTIME_TTL_MS,
+  normalizeNativeAccount,
 } from './projectionSchema.ts';
 import type { ManagedRuntimeRead, ManagedRuntimeSnapshot } from './schema.ts';
 import { privateRuntimeDirectory } from './store.ts';
@@ -32,15 +33,21 @@ export function validateRuntimeLiveness<Snapshot extends ManagedRuntimeSnapshot>
     NATIVE_RUNTIME_EXPIRED_GRACE_MS,
   );
   const live = lease.status === 'live';
+  const account =
+    snapshot.account === undefined ? undefined : normalizeNativeAccount(snapshot.account);
+  const normalized =
+    account === undefined || account === null || account === snapshot.account
+      ? snapshot
+      : { ...snapshot, account };
   return {
     protocol: 1,
     status: lease.status,
     reason: lease.reason,
     ...(lease.transient ? { transient: true } : {}),
-    snapshot: live ? snapshot : null,
+    snapshot: live ? normalized : null,
     // The state goes, the identity stays. Everything a stale projection could lie about is dropped
     // above; which account this session was signed into is not one of those things.
-    retained: live ? null : { account: snapshot.account ?? null },
+    retained: live ? null : { account: account ?? null },
   };
 }
 

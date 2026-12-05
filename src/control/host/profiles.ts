@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { antigravityFileAccount } from '../../agent/antigravity/account.ts';
+import { antigravityAuthoritativeFileAccount } from '../../agent/antigravity/account.ts';
 import {
   antigravityLaunchOptions,
   antigravityProfileDataDir,
@@ -16,6 +16,7 @@ import {
 import { profileAccount } from '../../agent/claude/account.ts';
 import { namedClaudeProfiles } from '../../agent/claude/namedProfiles.ts';
 import { readQuotaRecord } from '../../quota/store.ts';
+import { antigravityProfileEmail } from '../../quota/view.ts';
 import type { MachineConfig } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
 import { compareSemver } from '../../util/version.ts';
@@ -94,7 +95,9 @@ function listAntigravityEntries(m: MachineConfig): ProfileEntry[] {
       storage: profile.storage,
       directory: dataDir,
       directoryExists: existsSync(dataDir),
-      email: antigravityFileAccount(dataDir)?.label ?? null,
+      email: antigravityProfileEmail(dataDir, {
+        forceFileStorage: profile.storage === 'file',
+      }),
     };
   });
 }
@@ -331,7 +334,7 @@ export async function createHostProfile(
   const email =
     input.agent === 'claude'
       ? (profileAccount(join(targetDir, '.claude.json'))?.label ?? null)
-      : (antigravityFileAccount(targetDir)?.label ?? null);
+      : (antigravityAuthoritativeFileAccount(targetDir, { forceFileStorage: true })?.label ?? null);
 
   return ProfileCreateResultSchema.parse({
     profile: {

@@ -5,7 +5,12 @@ import {
   denyGrantPairingRequest,
   listGrantPairingRequests,
 } from '../control/grants/requestsStore.ts';
-import { issueAppGrant, listAppGrants, revokeAppGrant } from '../control/grants/store.ts';
+import {
+  issueAppGrant,
+  listAppGrants,
+  revokeAppGrant,
+  workspaceRequiredOperations,
+} from '../control/grants/store.ts';
 import { createControlClient } from '../control/transport/client.ts';
 import {
   bindSessionApp,
@@ -92,6 +97,16 @@ async function tryDaemon<T>(run: (client: ReturnType<typeof createControlClient>
   }
 }
 
+function formatGrantWorkspaces(workspaces: readonly string[] | null): string {
+  if (workspaces === null) return 'any (*)';
+  if (workspaces.length === 0) return 'none (no create)';
+  return workspaces.join(', ');
+}
+
+function formatGrantProfiles(profiles: readonly string[]): string {
+  return profiles.length === 0 ? 'default' : profiles.join(', ');
+}
+
 export async function cmdControlGrant(args: string[]): Promise<number> {
   const sub = args[0];
   const rest = args.slice(1);
@@ -107,6 +122,20 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
         '  requests [--json]',
         '  approve <requestId> [--json]',
         '  deny <requestId> [--json]',
+        '',
+        'Scopes:',
+        "  owned-only         sessions in this grant's appNamespace plus sessions bound via session.bind",
+        '  explicit-bindings  only sessions explicitly bound to this appId via session.bind',
+        '                     (sessions created by this grant set appNamespace, not appBindings, so they are not visible until bound)',
+        '  all                all managed sessions on this host (required for --any-workspace)',
+        '',
+        'Workspaces & profiles:',
+        '  --workspace <dir>  required for session.create, session.fork and external.adopt (omitted = nowhere)',
+        '  --profile <spec>   allowed profiles (<agent>:<name>, <agent>:*, *); omitted = default profile only',
+        '',
+        'Local same-user apps:',
+        '  A trusted local app running as the same OS user may call grant.issue directly on control/api.sock',
+        '  (without auth headers) to self-scope into an App Grant, and call grant.revoke for superseded grantIds.',
       ].join('\n'),
     );
     return 0;
@@ -192,8 +221,17 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
       await printLine('No grant pairing requests.');
     } else {
       const lines = tableLines(
-        ['REQUEST ID', 'APP', 'SCOPE', 'STATUS', 'EXPIRES'],
-        requests.map((r) => [r.requestId, r.appId, r.scope, r.status, r.expiresAt]),
+        ['REQUEST ID', 'APP', 'SCOPE', 'WORKSPACES', 'PROFILES', 'OPS', 'STATUS', 'EXPIRES'],
+        requests.map((r) => [
+          r.requestId,
+          r.appId,
+          r.scope,
+          formatGrantWorkspaces(r.allowedWorkspaces),
+          formatGrantProfiles(r.profiles),
+          String(r.operations.length),
+          r.status,
+          r.expiresAt,
+        ]),
       );
       await printLine(lines.join('\n'));
     }
@@ -207,7 +245,23 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
     if (flags.json) {
       await printLine(JSON.stringify(receipt, null, 2));
     } else {
-      await printLine(`Approved ${requestId} → grant ${receipt.grant.grantId}`);
+      const { grant } = receipt;
+      await printLine(`Approved ${requestId} → grant ${grant.grantId} for ${grant.appId}`);
+      await printLine(
+        `  scope=${grant.scope}  namespace=${grant.appNamespace}  ops=${grant.operations.length}`,
+      );
+      await printLine(`  workspaces: ${formatGrantWorkspaces(grant.allowedWorkspaces)}`);
+      await printLine(`  profiles: ${formatGrantProfiles(grant.profiles)}`);
+      const workspaceOps = workspaceRequiredOperations(grant.operations);
+      if (
+        workspaceOps.length > 0 &&
+        grant.allowedWorkspaces !== null &&
+        grant.allowedWorkspaces.length === 0
+      ) {
+        await printLine(
+          `  warning: grant allows ${workspaceOps.join(', ')} but allowedWorkspaces is empty — creating/forking/adopting sessions will be refused in every workspace`,
+        );
+      }
       await printLine(`Token (shown once): ${receipt.token}`);
     }
     return 0;

@@ -9,6 +9,10 @@ import {
   ReleaseStandingSchema,
 } from '../inventory/listSchema.ts';
 import { PlanLimitsSchema, PlanWindowSchema } from '../runtime/planLimitsSchema.ts';
+import {
+  AccountProviderValueSchema,
+  CLAUDE_FIRST_PARTY_API_PROVIDER,
+} from '../runtime/projectionSchema.ts';
 
 /** The fleet's answer — its machines, their sessions and the accounts they spend on — as schemas
  *  alone, so a client reads the shape without the code that collects it. */
@@ -115,10 +119,12 @@ export type AccountProfile = z.infer<typeof AccountProfileSchema>;
  */
 export const FleetAccountSchema = z.object({
   /** `<provider>:<label>`: the identity the grouping used, stable across reads. */
-  id: z.string(),
+  id: z.string().refine((value) => !value.startsWith(`${CLAUDE_FIRST_PARTY_API_PROVIDER}:`), {
+    message: 'account id must use vendor name "claude", not raw "firstParty"',
+  }),
   label: z.string(),
-  /** How the account is served (`firstParty`, `chatgpt`), when a session or a probe named it. */
-  provider: z.string().nullable(),
+  /** Vendor or serving name of the account (`claude`, `chatgpt`, `antigravity`), when named. */
+  provider: AccountProviderValueSchema.nullable(),
   /** The vendor's own word for the plan (`max`, `pro`), from the freshest measurement. Null when no
    *  source names one — it is never filled in from a guess or from a price list. */
   plan: z.string().nullable(),

@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import { accountIsEmpty, nativeAccount } from '../src/agent/claude/native/account.ts';
 import { accountLines } from '../src/commands/accounts.ts';
-import { fleetAccounts } from '../src/fleet/accounts.ts';
+import { fleetAccounts, fleetMachineProfiles } from '../src/fleet/accounts.ts';
+import { peerListMachine } from '../src/fleet/fleetList.ts';
+import { FleetAccountSchema } from '../src/fleet/fleetSchema.ts';
+import { packListAnswer } from '../src/fleet/peerRead.ts';
 import type { PlanLimits } from '../src/runtime/planLimitsSchema.ts';
 
 /**
@@ -21,6 +24,7 @@ test('an account is an identity, and never says where a credential lives', () =>
   } as never);
   expect(account.label).toBe('agent@example.test');
   expect(account.subscription).toBe('team');
+  expect(account.provider).toBe('claude');
   expect(Object.keys(account).sort()).toEqual([
     'label',
     'organization',
@@ -140,13 +144,7 @@ test('one address on two providers is two plans, never one row showing the last 
   const accounts = fleetAccounts([
     machine('host-a', [
       row('agent-a', 'one@example.test', null, limits(91, '2026-09-01T09:59:00.000Z'), 'chatgpt'),
-      row(
-        'agent-b',
-        'one@example.test',
-        null,
-        limits(10, '2026-09-01T09:00:00.000Z'),
-        'firstParty',
-      ),
+      row('agent-b', 'one@example.test', null, limits(10, '2026-09-01T09:00:00.000Z'), 'claude'),
     ]),
   ]);
   expect(accounts).toHaveLength(2);
@@ -154,7 +152,7 @@ test('one address on two providers is two plans, never one row showing the last 
     accounts.map((account) => [account.provider, account.limits?.windows[0]?.percent]),
   ).toEqual([
     ['chatgpt', 91],
-    ['firstParty', 10],
+    ['claude', 10],
   ]);
   const lines = accountLines(
     [
@@ -194,4 +192,140 @@ test('the JSON answer states what is only true at read time, so a consumer need 
   );
   expect(fresh?.limits?.stale).toBe(false);
   expect(fresh?.limits?.windows[0]?.expired).toBe(false);
+});
+
+test('FleetAccountSchema rejects raw firstParty and fleetAccounts merges legacy firstParty into claude', () => {
+  const base = {
+    id: 'claude:one@example.test',
+    label: 'one@example.test',
+    provider: 'claude',
+    plan: 'max',
+    subscription: null,
+    costUsd: null,
+    sessions: ['host-a:agent-a'],
+    profiles: [],
+    limits: null,
+  };
+  expect(FleetAccountSchema.safeParse(base).success).toBe(true);
+  expect(FleetAccountSchema.safeParse({ ...base, provider: 'firstParty' }).success).toBe(false);
+  expect(FleetAccountSchema.safeParse({ ...base, id: 'firstParty:one@example.test' }).success).toBe(
+    false,
+  );
+
+  // One-release rolling window: an un-restarted peer/supervisor still reporting `firstParty`
+  // merges cleanly with a current `claude` session under one `claude:<email>` account.
+  const merged = fleetAccounts([
+    machine('host-a', [
+      row(
+        'agent-old',
+        'one@example.test',
+        1.25,
+        limits(40, '2026-09-01T09:00:00.000Z'),
+        'firstParty',
+      ),
+    ]),
+    machine('host-b', [
+      row('agent-new', 'one@example.test', 0.75, limits(55, '2026-09-01T09:30:00.000Z'), 'claude'),
+    ]),
+  ]);
+  expect(merged).toHaveLength(1);
+  expect(merged[0]).toMatchObject({
+    id: 'claude:one@example.test',
+    provider: 'claude',
+    costUsd: 2,
+    sessions: ['host-a:agent-old', 'host-b:agent-new'],
+  });
+  expect(FleetAccountSchema.safeParse(merged[0]).success).toBe(true);
+
+  // An un-upgraded peer responding over `_peer-read list` with `provider: 'firstParty'` in both
+  // `sessions[]` and `profiles[]` is normalized to `'claude'` at the peer-read boundary.
+  const packed = packListAnswer(
+    {
+      version: '0.102.1',
+      generatedAt: '2026-09-01T10:00:00.000Z',
+      rcPrefix: 'host-b',
+      stateDir: '/tmp/state',
+      inventory: null,
+      release: {
+        current: '0.102.1',
+        latest: null,
+        latestAt: null,
+        checkedAt: null,
+        ok: true,
+        checksOverdue: false,
+      },
+      sessions: [
+        {
+          name: 'agent-old',
+          agent: 'claude',
+          state: 'idle',
+          running: true,
+          archived: false,
+          uptime: { text: null, seconds: null },
+          account: {
+            label: 'one@example.test',
+            organization: null,
+            subscription: 'Claude Max',
+            provider: 'firstParty',
+          },
+        } as never,
+      ],
+      profiles: [
+        {
+          key: 'claude:default',
+          provider: 'claude',
+          account: {
+            label: 'one@example.test',
+            organization: null,
+            subscription: null,
+            provider: 'firstParty',
+          },
+          limits: null,
+          error: null,
+          attemptedAt: '2026-09-01T10:00:00.000Z',
+          home: null,
+          sessions: ['agent-old'],
+        },
+      ],
+    },
+    new Set(),
+  );
+  const peer = peerListMachine('host-b', 'host-b', {
+    code: 0,
+    stdout: JSON.stringify(packed),
+    stderr: '',
+    transportFailed: false,
+    delivery: 'received',
+  });
+  expect(peer.ok).toBe(true);
+  expect(peer.sessions[0]?.account?.provider).toBe('claude');
+  expect(peer.profiles?.[0]?.account?.provider).toBe('claude');
+  const combined = fleetMachineProfiles(
+    [
+      {
+        machine: 'host-c',
+        alias: 'host-c',
+        ok: true,
+        profiles: [
+          {
+            key: 'claude:default',
+            provider: 'claude',
+            account: {
+              label: 'two@example.test',
+              organization: null,
+              subscription: null,
+              provider: 'firstParty',
+            },
+            limits: null,
+            error: null,
+            attemptedAt: '2026-09-01T10:00:00.000Z',
+            home: null,
+            sessions: [],
+          },
+        ],
+      },
+    ],
+    [],
+  );
+  expect(combined[0]?.view.account?.provider).toBe('claude');
 });

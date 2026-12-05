@@ -11,6 +11,12 @@ export const NATIVE_RUNTIME_TTL_MS = 5_000;
  * heartbeat briefly lagged under host CPU load reports `unknown` instead of terminal `blocked`.
  */
 export const NATIVE_RUNTIME_EXPIRED_GRACE_MS = 30_000;
+/**
+ * Bounded startup grace window from a live session host's `startedAt` during which a booting native
+ * supervisor whose new driver has not yet published its first live `status.json` reports `starting`
+ * rather than `unknown` (even when a stale `status.json` from a dead prior run sits on disk).
+ */
+export const NATIVE_RUNTIME_STARTUP_GRACE_MS = 30_000;
 export const NATIVE_RUNTIME_MAX_BYTES = 128 * 1024;
 export const NATIVE_RUNTIME_MAX_EVENTS = 128;
 export const NATIVE_RUNTIME_MAX_NATIVE_ITEMS = 128;
@@ -152,12 +158,44 @@ export const NativeContextUsageSchema = z
 export type NativeContextUsage = z.infer<typeof NativeContextUsageSchema>;
 
 /**
+ * Raw `apiProvider` label reported by Claude Code (`claude auth status` / Agent SDK) for direct
+ * claude.ai accounts. Kept internal to Claude adapters and normalized to `'claude'` before reaching
+ * any StitchMux contract.
+ */
+export const CLAUDE_FIRST_PARTY_API_PROVIDER = 'firstParty';
+
+/**
+ * Normalize an account provider value to its public vendor name.
+ * Maps Claude's raw internal `apiProvider` (`firstParty`) to `'claude'`, clips to 64 characters,
+ * and treats empty/whitespace values as `null`.
+ */
+export function normalizeAccountProvider(value: string | null | undefined): string | null {
+  const trimmed = (value ?? '').trim();
+  if (trimmed.length === 0) return null;
+  const clipped = trimmed.slice(0, 64);
+  return clipped === CLAUDE_FIRST_PARTY_API_PROVIDER ? 'claude' : clipped;
+}
+
+/** Public account provider value: refuses Claude's raw `firstParty` internal label. */
+export const AccountProviderValueSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .refine((value) => value !== CLAUDE_FIRST_PARTY_API_PROVIDER, {
+    message: 'account provider must use vendor name "claude", not raw "firstParty"',
+  });
+
+/**
  * Which account a session runs on, and what it has spent on it.
  *
  * An identity, never a credential: no token, key, or the name of the place one came from reaches
  * this — knowing WHERE a credential lives is a step toward it and answers nothing about who is
  * spending. The label is what a person recognises the account by; a fleet of many sessions is read
  * by grouping on it, which is the whole reason it exists.
+ *
+ * `provider` stays a plain string on read for a one-release rolling window so already-running
+ * native supervisors written by the previous build do not fail snapshot parsing; readers normalize
+ * via `normalizeNativeAccount` / `normalizeAccountProvider`.
  */
 export const NativeAccountSchema = z
   .object({
@@ -168,6 +206,13 @@ export const NativeAccountSchema = z
   })
   .strict();
 export type NativeAccount = z.infer<typeof NativeAccountSchema>;
+
+/** Normalize a `NativeAccount`'s provider field on read (mapping legacy `firstParty` to `claude`). */
+export function normalizeNativeAccount(account: NativeAccount | null): NativeAccount | null {
+  if (account === null) return null;
+  const provider = normalizeAccountProvider(account.provider);
+  return provider === account.provider ? account : { ...account, provider };
+}
 
 /** Cumulative spend the runtime reports for this conversation. Null when it reports none. */
 export const NativeSpendSchema = z

@@ -63,7 +63,7 @@ export const controlHostContract = defineContract(
     'grant.issue': {
       method: 'POST',
       path: '/grants/issue',
-      desc: 'Issue a scoped local App Grant token (owner local IPC only)',
+      desc: 'Issue a scoped local App Grant token over owner local IPC (CLI or same-user local app self-scoping)',
       input: GrantIssueInputSchema,
       output: GrantIssueReceiptSchema,
       refuses: HOST_REFUSALS,

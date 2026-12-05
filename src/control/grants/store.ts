@@ -96,6 +96,20 @@ export const DEFAULT_APP_GRANT_OPERATIONS = [
   'watchNative',
 ] as const;
 
+/** Operations that enforce `allowedWorkspaces` via `assertWorkspaceAllowedForGrant` / `workspaceAllowedForGrant`. */
+export const WORKSPACE_REQUIRED_OPERATIONS = [
+  'session.create',
+  'session.fork',
+  'external.adopt',
+] as const;
+
+const WORKSPACE_REQUIRED_OPERATION_SET = new Set<string>(WORKSPACE_REQUIRED_OPERATIONS);
+
+/** Return the workspace-gated write operations present in `operations` (empty if none). */
+export function workspaceRequiredOperations(operations: readonly string[]): string[] {
+  return operations.filter((op) => WORKSPACE_REQUIRED_OPERATION_SET.has(op));
+}
+
 /** Host-admin operations that an App Grant can NEVER hold, even if requested. */
 export const HOST_ADMIN_ONLY_OPERATIONS = new Set<string>([
   'grant.issue',

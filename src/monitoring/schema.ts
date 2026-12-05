@@ -59,7 +59,7 @@ export const MonitoringRowSchema = z.object({
   dir: z.string().max(8192),
   archived: z.boolean(),
   running: z.boolean(),
-  state: z.enum(['working', 'idle', 'prompt', 'stopped', 'blocked', 'unknown']),
+  state: z.enum(['working', 'idle', 'prompt', 'starting', 'stopped', 'blocked', 'unknown']),
   model: z.string().max(512).nullable(),
   /** Why `model` is null, or null whenever `model` is known. */
   modelReason: ModelReasonSchema.nullable(),

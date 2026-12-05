@@ -24,7 +24,7 @@ import type { ModelReason } from '../monitoring/schema.ts';
 import { freshestLimits, type ProfileView, profileViews, viewsBySession } from '../quota/view.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import type { PlanLimits } from '../runtime/planLimitsSchema.ts';
-import type { NativeAccount } from '../runtime/projectionSchema.ts';
+import { type NativeAccount, normalizeNativeAccount } from '../runtime/projectionSchema.ts';
 import { latestActivityMs, managedRuntimeView } from '../runtime/view.ts';
 import { listDirectSupervisors } from '../session/host.ts';
 import { hasTmuxHost, usesDirectSessionHost } from '../session/hostKind.ts';
@@ -118,7 +118,7 @@ async function buildRow(
   observation?: { pane: string | null },
 ): Promise<ListRow> {
   const lastMessage = lastTranscriptMessage(s, m); // works running or stopped
-  const native = hasNativeRuntime(s) ? managedRuntimeView(m, s) : null;
+  const native = hasNativeRuntime(s) ? managedRuntimeView(m, s, nowSec * 1000, startedAt) : null;
   const activity = latestActivityMs(lastActivityMs(s, m), native?.activity.atMs ?? null);
   const fileMtime = transcriptMtimeMs(s, m);
   const nativeAlive =
@@ -274,8 +274,9 @@ async function buildRow(
     // What the runtime says about itself first, then what the session's PROFILE says: the same
     // account is signed in under every session of a profile, and its window is one window, so a
     // session with nothing to report of its own shows the profile's newest measurement.
-    account:
+    account: normalizeNativeAccount(
       native?.read.snapshot?.account ?? native?.read.retained?.account ?? profile?.account ?? null,
+    ),
     planLimits: freshestLimits(native?.read.snapshot?.planLimits, profile?.limits),
     costUsd: native?.read.snapshot?.spend?.totalCostUsd ?? null,
     contextLabel,

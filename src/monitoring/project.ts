@@ -159,7 +159,7 @@ function projectMonitoringRowImpl(
   boundary?: SessionBoundary | null,
   precomputed?: ObservedSessionInputs,
 ): MonitoringRow {
-  const native = hasNativeRuntime(s) ? managedRuntimeView(m, s, now) : null;
+  const native = hasNativeRuntime(s) ? managedRuntimeView(m, s, now, startedAt) : null;
   const running =
     startedAt !== undefined ||
     native?.read.status === 'live' ||
@@ -197,11 +197,13 @@ function projectMonitoringRowImpl(
     : !running
       ? 'stopped'
       : native !== null
-        ? native.read.status !== 'live' || native.read.snapshot?.state === 'unknown'
-          ? 'unknown'
-          : native.atPrompt !== null
-            ? 'prompt'
-            : native.state
+        ? native.starting
+          ? 'starting'
+          : native.read.status !== 'live' || native.read.snapshot?.state === 'unknown'
+            ? 'unknown'
+            : native.atPrompt !== null
+              ? 'prompt'
+              : native.state
         : scan?.atPrompt !== null && scan?.atPrompt !== undefined
           ? 'prompt'
           : scan === null || (!scan.ready && scan.state === 'indeterminate')

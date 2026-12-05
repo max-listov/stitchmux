@@ -219,10 +219,11 @@ function observeWithInputs(
   pane: string | null,
   nowMs: number,
   lastPaneWorkingMs: number | null = null,
+  startedAtSec?: number,
 ): { observed: Observed; inputs?: ObservedSessionInputs } {
   if (!running) return { observed: { ...UNSEEN, running: false } };
   if (hasNativeRuntime(s)) {
-    const native = managedRuntimeView(m, s, nowMs);
+    const native = managedRuntimeView(m, s, nowMs, startedAtSec);
     return {
       observed: {
         ...UNSEEN,
@@ -291,8 +292,9 @@ export function observe(
   pane: string | null,
   nowMs: number,
   lastPaneWorkingMs: number | null = null,
+  startedAtSec?: number,
 ): Observed {
-  return observeWithInputs(m, s, running, pane, nowMs, lastPaneWorkingMs).observed;
+  return observeWithInputs(m, s, running, pane, nowMs, lastPaneWorkingMs, startedAtSec).observed;
 }
 
 /**
@@ -350,6 +352,7 @@ export async function observeOnce(
     // session per pass spent to be told so.
     const pane = isRunning && !hasNativeRuntime(s) ? (panes.get(s.name) ?? null) : null;
     const prev = previous.get(s.name) ?? UNSEEN;
+    const startedAt = running.get(s.name);
     const { observed: next, inputs } = observeWithInputs(
       m,
       s,
@@ -357,8 +360,9 @@ export async function observeOnce(
       pane,
       nowMs,
       prev.paneWorkingMs ?? onDisk[s.name] ?? null,
+      startedAt,
     );
-    sample?.(m, s, running.get(s.name), pane, next, inputs);
+    sample?.(m, s, startedAt, pane, next, inputs);
     if (s.archived) continue;
     if (next.paneWorkingMs !== null) paneWorking.set(s.name, next.paneWorkingMs);
     // The stamp is repaired whether or not the ending is announced — `transitions` stays silent

@@ -5,6 +5,7 @@ import { MachineProfileSchema, ReleaseStandingSchema } from '../inventory/listSc
 import { collectRows, rowStateLabel, toListItem } from '../inventory/rows.ts';
 import { machineProfiles } from '../quota/view.ts';
 import { behindBy, bestKnownRelease, releaseStanding } from '../release/check.ts';
+import { normalizeNativeAccount } from '../runtime/projectionSchema.ts';
 import { loadSessions } from '../session/registry.ts';
 import type { MachineConfig } from '../types.ts';
 import { VERSION } from '../util/version.ts';
@@ -187,11 +188,16 @@ export function peerListMachine(
     behind: null,
     inventory: parsed.inventory,
     fallback: r.fallback ?? null,
-    profiles: parsed.profiles,
+    profiles: parsed.profiles.map((profile) => ({
+      ...profile,
+      account: normalizeNativeAccount(profile.account),
+    })),
     // A peer reports its raw run-state; the parked/running verdict is reached here so both
-    // halves of the map are read by the same rule.
+    // halves of the map are read by the same rule. Normalize legacy `firstParty` provider values
+    // from peers running the previous release so neither `sessions` nor `profiles` leak them.
     sessions: parsed.sessions.map((session) => ({
       ...session,
+      account: normalizeNativeAccount(session.account),
       state: rowStateLabel(session.state, session.running, session.archived, session.sleeping),
     })),
   };

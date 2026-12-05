@@ -1,4 +1,4 @@
-import type { NativeAccount } from '../../../runtime/projectionSchema.ts';
+import { type NativeAccount, normalizeAccountProvider } from '../../../runtime/projectionSchema.ts';
 
 /**
  * What the runtime reports about the account a session runs on.
@@ -27,7 +27,7 @@ export function nativeAccount(reported: ReportedAccount): NativeAccount {
     label: clip(reported.email, 256) ?? clip(reported.organization, 256),
     organization: clip(reported.organization, 256),
     subscription: clip(reported.subscriptionType, 128),
-    provider: clip(reported.apiProvider, 64),
+    provider: normalizeAccountProvider(reported.apiProvider),
   };
 }
 

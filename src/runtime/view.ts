@@ -1,7 +1,7 @@
 import { nativeContextInfo } from '../agent/claude/native/context.ts';
 import type { PaneScan } from '../agent/index.ts';
 import type { MachineConfig, Session, TranscriptMessage } from '../types.ts';
-import type { NativeSnapshot } from './projectionSchema.ts';
+import { NATIVE_RUNTIME_STARTUP_GRACE_MS, type NativeSnapshot } from './projectionSchema.ts';
 import type { ManagedRuntimeRead } from './schema.ts';
 import { readManagedRuntimeStatus } from './status.ts';
 
@@ -57,12 +57,47 @@ export function nativeLastActivity(snapshot: NativeSnapshot | null): NativeActiv
   return { atMs: Number.isFinite(turnAt) ? turnAt : null, step: null };
 }
 
+/** Unavailable reasons expected while a freshly spawned native supervisor is still booting. */
+const NATIVE_STARTUP_UNAVAILABLE_REASONS = new Set([
+  'missing',
+  'producer-stopped',
+  'disconnected',
+  'starting',
+  'identity-mismatch',
+]);
+
+/**
+ * True when a running native session host is within its bounded startup window and its status
+ * file reflects a boot in progress (absent, stale dead prior PID, or initial connecting state),
+ * never masking corrupt/unauthorized files (`invalid`, `oversized`, `unauthorized`, `clock-skew`)
+ * or sessions whose startup window has expired.
+ */
+export function isNativeRuntimeStarting(
+  read: ManagedRuntimeRead,
+  startedAtSec: number | undefined,
+  now: number,
+  startupGraceMs = NATIVE_RUNTIME_STARTUP_GRACE_MS,
+): boolean {
+  if (startedAtSec === undefined || !Number.isFinite(startedAtSec)) return false;
+  const elapsedMs = now - startedAtSec * 1000;
+  // `startedAt` is stored in integer seconds and may be observed slightly after `now` was captured
+  // at the start of an observation pass; reject gross future skew and expired startup windows.
+  if (elapsedMs < -2_000 || elapsedMs >= startupGraceMs) return false;
+  if (read.status === 'live') return read.snapshot?.state === 'unknown';
+  if (read.status === 'unavailable') {
+    return read.reason !== null && NATIVE_STARTUP_UNAVAILABLE_REASONS.has(read.reason);
+  }
+  return false;
+}
+
 export function managedRuntimeView(
   m: MachineConfig,
   s: Session,
   now = Date.now(),
+  startedAtSec?: number,
 ): {
   read: ManagedRuntimeRead;
+  starting: boolean;
   state: 'working' | 'idle' | 'blocked' | 'unknown';
   lifecycleError: string | null;
   atPrompt: string | null;
@@ -76,17 +111,19 @@ export function managedRuntimeView(
   // The runtime's own measurement, not a pane scrape: a native session has no pane to read, which is
   // why it reported no context at all before this.
   const context = nativeContextInfo(read.snapshot);
+  const starting = isNativeRuntimeStarting(read, startedAtSec, now);
   const transientExpired = read.status === 'stale' && read.transient === true;
   const state =
     native === 'working'
       ? 'working'
       : native === 'idle' || atPrompt !== null
         ? 'idle'
-        : transientExpired
+        : starting || transientExpired
           ? 'unknown'
           : 'blocked';
   return {
     read,
+    starting,
     state,
     lifecycleError:
       state === 'blocked'

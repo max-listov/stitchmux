@@ -248,6 +248,11 @@ if (args[0] === 'acp' && args.includes('--login')) {
   process.exit(0);
 }
 const isSecond = args.includes('antigravity-cli-2');
+const logIdx = args.indexOf('--log-file');
+if (logIdx >= 0 && args[logIdx + 1]) {
+  const email = isSecond ? 'two@example.test' : 'one@example.test';
+  await Bun.write(args[logIdx + 1], \`applyAuthResult: email=\${email}, authMethod=consumer\\n\`);
+}
 console.log(JSON.stringify({
   status: 'SUCCESS',
   num_turns: 0,
@@ -329,8 +334,11 @@ console.log(JSON.stringify({
     const listRes = await runCli('profiles', 'list', '--agent', 'antigravity', '--json');
     expect(listRes.code).toBe(0);
     const listed = JSON.parse(listRes.stdout) as { name: string; email: string | null }[];
+    // On macOS, default authenticates via Keychain rather than antigravity-oauth-token, so without
+    // a stored quota record from a live probe its email stays null rather than reading the file.
+    const expectedDefaultEmail = process.platform === 'darwin' ? null : 'one@example.test';
     expect(listed.map((p) => [p.name, p.email])).toEqual([
-      ['default', 'one@example.test'],
+      ['default', expectedDefaultEmail],
       ['2', 'two@example.test'],
       ['3', null],
     ]);

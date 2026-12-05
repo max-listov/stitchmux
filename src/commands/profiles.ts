@@ -1,4 +1,4 @@
-import { antigravityCanProbeUsage, antigravityFileAccount } from '../agent/antigravity/account.ts';
+import { antigravityCanProbeUsage } from '../agent/antigravity/account.ts';
 import {
   antigravityLaunchOptions,
   antigravityProfileDataDir,
@@ -15,6 +15,7 @@ import {
 import { namedClaudeProfiles, selectClaudeProfile } from '../agent/claude/namedProfiles.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { profileAuthStatus } from '../quota/probe.ts';
+import { antigravityProfileEmail } from '../quota/view.ts';
 import type { MachineConfig } from '../types.ts';
 import { printLine } from '../util/stdout.ts';
 import { tableLines } from '../util/table.ts';
@@ -36,7 +37,9 @@ async function cmdAntigravityProfiles(
         source: profile.source,
         storage: profile.storage,
         dataDir,
-        email: antigravityFileAccount(dataDir)?.label ?? null,
+        email: antigravityProfileEmail(dataDir, {
+          forceFileStorage: profile.storage === 'file',
+        }),
       };
     });
     if (json) await printLine(JSON.stringify(profiles));
@@ -112,7 +115,11 @@ async function cmdAntigravityProfiles(
   });
   const loggedIn = gate.ok;
   if (error === null && !gate.ok) error = gate.reason;
-  const email = antigravityFileAccount(launch.dataDir)?.label ?? null;
+  const email = antigravityProfileEmail(launch.dataDir, {
+    forceFileStorage: launch.forceFileStorage,
+    authSource: gate.ok ? gate.source : null,
+    allowQuotaFallback: gate.ok && gate.source === 'keychain',
+  });
   const ok = error === null && loggedIn;
   if (json) {
     await printLine(

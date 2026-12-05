@@ -39,8 +39,8 @@
     "@types/react": "^19.3.3",
     "ink-testing-library": "^4.0.0",
     "socket.io": "4.8.4",
-    "stitchdevkit": "0.300.0",
-    "stitchkit": "0.136.8",
+    "stitchdevkit": "0.301.0",
+    "stitchkit": "0.137.1",
     "typescript": "^7.0.2"
   },
   "dependencies": {
@@ -50,7 +50,7 @@
     "@modelcontextprotocol/server": "2.4.0",
     "@opencode-ai/sdk": "1.19.6",
     "@openrouter/ai-sdk-provider": "3.1.0",
-    "@stitchwire/client": "0.33.0",
+    "@stitchwire/client": "0.34.0",
     "ai": "7.0.187",
     "ink": "^8.0.0",
     "jpeg-js": "0.4.4",

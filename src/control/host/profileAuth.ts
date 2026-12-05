@@ -1,9 +1,6 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  antigravityCanProbeUsage,
-  antigravityFileAccount,
-} from '../../agent/antigravity/account.ts';
+import { antigravityCanProbeUsage } from '../../agent/antigravity/account.ts';
 import {
   antigravityLaunchOptions,
   selectAntigravityProfile,
@@ -18,6 +15,7 @@ import { profileAccount } from '../../agent/claude/account.ts';
 import { namedClaudeProfiles } from '../../agent/claude/namedProfiles.ts';
 import { profileAuthStatus } from '../../quota/probe.ts';
 import { readQuotaRecord } from '../../quota/store.ts';
+import { antigravityProfileEmail } from '../../quota/view.ts';
 import type { MachineConfig } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
 import { run } from '../../util/spawn.ts';
@@ -115,7 +113,11 @@ export async function getHostProfileAuthStatus(
     const gate = await antigravityCanProbeUsage(launch.dataDir, {
       forceFileStorage: launch.forceFileStorage,
     });
-    const email = antigravityFileAccount(launch.dataDir)?.label ?? null;
+    const email = antigravityProfileEmail(launch.dataDir, {
+      forceFileStorage: launch.forceFileStorage,
+      authSource: gate.ok ? gate.source : null,
+      allowQuotaFallback: gate.ok && gate.source === 'keychain',
+    });
     return ProfileAuthStatusResultSchema.parse({
       agent: 'antigravity',
       profile: input.profile,

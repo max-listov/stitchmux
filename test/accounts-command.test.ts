@@ -110,6 +110,7 @@ test('one request names every account, with its windows, source and plan', async
   const answer = JSON.parse(stdout) as {
     accounts: {
       id: string;
+      provider: string | null;
       plan: string | null;
       subscription: string | null;
       sessions: string[];
@@ -121,10 +122,11 @@ test('one request names every account, with its windows, source and plan', async
   const byId = new Map(answer.accounts.map((a) => [a.id, a]));
   expect([...byId.keys()].sort()).toEqual([
     'chatgpt:agent-g@example.test',
-    'firstParty:agent-a@example.test',
-    'firstParty:agent-c@example.test',
+    'claude:agent-a@example.test',
+    'claude:agent-c@example.test',
   ]);
-  const claude = byId.get('firstParty:agent-c@example.test');
+  const claude = byId.get('claude:agent-c@example.test');
+  expect(claude?.provider).toBe('claude');
   expect(claude?.plan).toBe('max');
   expect(claude?.subscription).toBeNull();
   expect(claude?.sessions).toEqual([]);

@@ -6,6 +6,13 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+- Renamed direct Claude plan-account provider from raw harness `firstParty` to vendor name `claude` across `FleetAccount`, `QuotaRecord`, `account.list`, and `account.probe`, normalizing legacy `firstParty` records and older peer responses on read while refusing `/usage` probes for Bedrock, Vertex, and API-key accounts.
+- macOS Antigravity `default` profile account lookup and quota probing now prioritize Keychain credentials over stale fallback token files, report the file-backed email when falling back to a token file instead of a stale Keychain quota email, and avoid attributing macOS `default` quota probes to an outdated fallback file when `--log-file` omits `applyAuthResult`.
+- Native sessions booting from cold start or waking now publish `state: "starting"` during their bounded startup window before the new driver writes a live status snapshot instead of falling back to `unknown` from a prior stopped `status.json`.
+- `grant.request` now refuses requests that include workspace-gated write operations (`session.create`, `session.fork`, `external.adopt`) without non-empty `allowedWorkspaces` (or `scope: "all"` with `allowedWorkspaces: null`), and `stitchmux control grant requests`/`approve` display `scope`, `allowedWorkspaces`, `profiles`, and operation count.
+- Documented and tested same-user local application self-scoping via `grant.issue` over `control/api.sock` (`docs/decisions/2026-12-05-local-same-user-app-grant-self-scoping.md`).
+- Updated dependencies to `stitchkit` `0.137.1`, `@stitchwire/client` `0.34.0`, and `stitchdevkit` `0.301.0` (dev-only).
+
 ## [0.102.1] — 2026-12-04
 
 Antigravity adopt, interactive native terminal client, and typed native stream refusals (0.102.0 republished after Linux CI fixes)

@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { accountLines } from '../src/commands/accounts.ts';
+import { STATE_DIR } from '../src/config/paths.ts';
 import { fleetAccounts } from '../src/fleet/accounts.ts';
 import { ListItemSchema } from '../src/inventory/listSchema.ts';
 import { parseClaudeUsage, parseReset } from '../src/quota/claudeUsage.ts';
@@ -22,7 +23,7 @@ import {
   probeCodex,
 } from '../src/quota/probe.ts';
 import { backoffMs, measurementDue, refreshQuota } from '../src/quota/refresh.ts';
-import { readQuotaRecord } from '../src/quota/store.ts';
+import { readQuotaRecord, writeQuotaRecord } from '../src/quota/store.ts';
 import { freshestLimits, profileViews } from '../src/quota/view.ts';
 import { formatPlanLimits } from '../src/runtime/planLimits.ts';
 import type { PlanLimits } from '../src/runtime/planLimitsSchema.ts';
@@ -276,7 +277,7 @@ const okProbe = (label: string, observedAt: string): ProbeOutcome => ({
   ok: true,
   label,
   plan: 'max',
-  provider: 'firstParty',
+  provider: 'claude',
   limits: limits(observedAt, { plan: 'max' }),
 });
 
@@ -376,7 +377,7 @@ test('an account nobody has a session for is still in the answer, with where it 
     label: 'agent-g@example.test',
     organization: null,
     subscription: null,
-    provider: 'firstParty',
+    provider: 'claude',
   };
   const view = {
     key: 'claude:default',
@@ -394,7 +395,8 @@ test('an account nobody has a session for is still in the answer, with where it 
   const accounts = fleetAccounts(machines, now, [{ machine: 'host-A', view }]);
   expect(accounts).toHaveLength(1);
   expect(accounts[0]).toMatchObject({
-    id: 'firstParty:agent-g@example.test',
+    id: 'claude:agent-g@example.test',
+    provider: 'claude',
     plan: 'max',
     subscription: null,
     sessions: [],
@@ -446,7 +448,7 @@ esac`,
   expect(outcome).toMatchObject({
     label: 'agent-h@example.test',
     plan: 'max',
-    provider: 'firstParty',
+    provider: 'claude',
   });
   expect(outcome.limits.source).toBe('probe');
   expect(outcome.limits.windows.map((w) => w.key)).toEqual([
@@ -457,16 +459,36 @@ esac`,
 });
 
 test('a profile billed by the token has no plan window, and says so without reading /usage', async () => {
-  const claude = script(
-    join(tmp(), 'claude'),
-    `case "$1" in
-  auth) echo '{"loggedIn":true,"authMethod":"api-key","apiProvider":"bedrock","email":"agent-i@example.test"}' ;;
+  const cases = [
+    {
+      name: 'api-key-bedrock',
+      auth: '{"loggedIn":true,"authMethod":"api-key","apiProvider":"bedrock","email":"agent-i@example.test"}',
+      expectedProvider: 'bedrock',
+    },
+    {
+      name: 'claude-ai-bedrock',
+      auth: '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"bedrock","email":"agent-i@example.test"}',
+      expectedProvider: 'bedrock',
+    },
+    {
+      name: 'claude-ai-vertex',
+      auth: '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"vertex","email":"agent-i@example.test"}',
+      expectedProvider: 'vertex',
+    },
+  ];
+  for (const c of cases) {
+    const claude = script(
+      join(tmp(), `claude-${c.name}`),
+      `case "$1" in
+  auth) echo '${c.auth}' ;;
   *) echo 'must not be asked' >&2; exit 9 ;;
 esac`,
-  );
-  const outcome = await probeClaude(makeMachine({ claudeBin: claude, stateDir: tmp() }), TARGET);
-  if (!outcome.ok) throw new Error(outcome.error);
-  expect(outcome.limits.answer).toBe('no-plan-limit');
+    );
+    const outcome = await probeClaude(makeMachine({ claudeBin: claude, stateDir: tmp() }), TARGET);
+    if (!outcome.ok) throw new Error(outcome.error);
+    expect(outcome.limits.answer).toBe('no-plan-limit');
+    expect(outcome.provider).toBe(c.expectedProvider);
+  }
 });
 
 test('a signed-out profile and an unreadable report are failures with their own reasons', async () => {
@@ -680,6 +702,7 @@ esac`,
   const outcome = await probeClaude(makeMachine({ claudeBin: apiKey, stateDir: tmp() }), TARGET);
   if (!outcome.ok) throw new Error(outcome.error);
   expect(outcome.limits.answer).toBe('no-plan-limit');
+  expect(outcome.provider).toBe('claude');
   expect(outcome.label).toBeNull();
   expect(outcome.plan).toBeNull();
 });
@@ -751,4 +774,30 @@ test('a stopped daemon stops the program it was waiting on', async () => {
   setTimeout(() => controller.abort(), 150);
   await pending.catch(() => null);
   expect(Date.now() - started).toBeLessThan(5000);
+});
+
+test('readQuotaRecord normalizes legacy firstParty to claude and writeQuotaRecord rejects raw firstParty', async () => {
+  const key = `claude:legacy-migration-${crypto.randomUUID()}`;
+  const file = join(STATE_DIR, 'quota', `${key.replace(/[^\w.-]/g, '_')}.json`);
+  mkdirSync(join(STATE_DIR, 'quota'), { recursive: true });
+  const legacyRecord = {
+    key,
+    provider: 'claude' as const,
+    label: 'legacy@example.test',
+    plan: 'max',
+    accountProvider: 'firstParty',
+    limits: null,
+    error: null,
+    attemptedAt: '2026-10-17T12:00:00.000Z',
+    failures: 0,
+  };
+  try {
+    writeFileSync(file, JSON.stringify(legacyRecord));
+    expect(readQuotaRecord(key)?.accountProvider).toBe('claude');
+    await expect(writeQuotaRecord(legacyRecord)).rejects.toThrow(/firstParty/);
+    await writeQuotaRecord({ ...legacyRecord, accountProvider: 'claude' });
+    expect(readQuotaRecord(key)?.accountProvider).toBe('claude');
+  } finally {
+    rmSync(file, { force: true });
+  }
 });

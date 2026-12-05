@@ -1,14 +1,31 @@
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  antigravityAuthoritativeFileAccount,
   antigravityCanProbeUsage,
   antigravityFileAccount,
+  antigravityFileAccountDigest,
 } from '../src/agent/antigravity/account.ts';
 import { antigravityTierName } from '../src/agent/antigravity/catalog.ts';
+import {
+  selectAntigravityProfile,
+  verifyAntigravityProfile,
+} from '../src/agent/antigravity/namedProfiles.ts';
 import { antigravityDirFlags } from '../src/agent/antigravity/preflight.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
+import { STATE_DIR } from '../src/config/paths.ts';
+import { getHostProfileAuthStatus } from '../src/control/host/profileAuth.ts';
+import { listHostProfiles } from '../src/control/host/profiles.ts';
 import { fleetAccounts, fleetMachineProfiles } from '../src/fleet/accounts.ts';
 import { peerListMachine } from '../src/fleet/fleetList.ts';
 import { packListAnswer } from '../src/fleet/peerRead.ts';
@@ -17,6 +34,8 @@ import {
   parseAntigravityUsage,
 } from '../src/quota/antigravityUsage.ts';
 import { probeAntigravity } from '../src/quota/probe.ts';
+import { writeQuotaRecord } from '../src/quota/store.ts';
+import { antigravityProfileEmail, profileViews } from '../src/quota/view.ts';
 import { planWindowLabel } from '../src/runtime/planLimits.ts';
 import { makeMachine } from './helpers.ts';
 
@@ -185,10 +204,40 @@ test('antigravityCanProbeUsage refuses unauthenticated profiles before spawning 
     expect(
       await antigravityCanProbeUsage(emptyDir, { forceFileStorage: false, platform: 'linux' }),
     ).toMatchObject({ ok: false });
-    // Signed file-backed profile passes the gate and reads only email metadata.
+    // Signed file-backed profile passes the gate with source='file' and reads only email metadata.
     expect(await antigravityCanProbeUsage(signedDir, { forceFileStorage: true })).toEqual({
       ok: true,
+      source: 'file',
     });
+    // macOS default checks Keychain before any fallback token file, distinguishing source='keychain'
+    // from source='file'.
+    let keychainChecked = false;
+    expect(
+      await antigravityCanProbeUsage(signedDir, {
+        forceFileStorage: false,
+        platform: 'darwin',
+        keychainProbe: async () => {
+          keychainChecked = true;
+          return true;
+        },
+      }),
+    ).toEqual({ ok: true, source: 'keychain' });
+    expect(keychainChecked).toBe(true);
+    let fallbackChecked = false;
+    expect(
+      await antigravityCanProbeUsage(signedDir, {
+        forceFileStorage: false,
+        platform: 'darwin',
+        keychainProbe: async () => {
+          fallbackChecked = true;
+          return false;
+        },
+      }),
+    ).toEqual({ ok: true, source: 'file' });
+    expect(fallbackChecked).toBe(true);
+    expect(
+      await antigravityCanProbeUsage(signedDir, { forceFileStorage: false, platform: 'linux' }),
+    ).toEqual({ ok: true, source: 'file' });
     expect(antigravityFileAccount(signedDir)).toEqual({
       label: 'agent-file@example.test',
       organization: null,
@@ -439,6 +488,382 @@ console.log(JSON.stringify({
     expect(ag?.limits?.windows).toMatchObject([{ key: 'gemini-weekly', percent: 75 }]);
     expect(answer.problems).toEqual([]);
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('probeAntigravity prioritizes --log-file over stale fallback token file on default profile, and darwin views/profiles do not let fallback file override Keychain', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'stitchmux-ag-keychain-'));
+  const defaultDir = join(root, 'default');
+  const namedDir = join(root, 'named');
+  mkdirSync(defaultDir, { recursive: true });
+  mkdirSync(namedDir, { recursive: true });
+  writeFileSync(
+    join(defaultDir, 'antigravity-oauth-token'),
+    JSON.stringify({
+      token: { access_token: 'stale-fallback' },
+      auth_method: 'consumer',
+      id_token_email: 'account-a@example.com',
+    }),
+  );
+  writeFileSync(
+    join(namedDir, 'antigravity-oauth-token'),
+    JSON.stringify({
+      token: { access_token: 'named-token' },
+      auth_method: 'consumer',
+      id_token_email: 'account-a@example.com',
+    }),
+  );
+
+  const makeAgy = (name: string, logLine: string | null) => {
+    const bin = join(root, name);
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env bun
+const args = process.argv.slice(2);
+const logIdx = args.indexOf('--log-file');
+if (${JSON.stringify(logLine !== null)} && logIdx >= 0 && args[logIdx + 1]) {
+  await Bun.write(args[logIdx + 1], ${JSON.stringify(logLine ? `${logLine}\n` : '')});
+}
+console.log(JSON.stringify({
+  status: 'SUCCESS',
+  num_turns: 0,
+  conversation_id: '',
+  command: {
+    name: 'usage',
+    data: {
+      groups: [
+        {
+          name: 'Gemini Models',
+          buckets: [
+            { id: 'gemini-weekly', name: 'Weekly', window: 'weekly', remaining_fraction: 0.4, reset_time: '2026-12-01T00:00:00Z' },
+          ],
+        },
+      ],
+    },
+  },
+}));
+`,
+      { mode: 0o755 },
+    );
+    return bin;
+  };
+
+  const agyWithKeychainLog = makeAgy(
+    'agy-keychain',
+    'I1204 20:29:00.000 1 server_oauth.go:221] applyAuthResult: email=account-b@example.com, authMethod=consumer, quotaProject=',
+  );
+  const agyWithoutLogEmail = makeAgy('agy-nolog', null);
+
+  const defaultQuotaFile = join(STATE_DIR, 'quota', 'antigravity_default.json');
+  const priorDefaultQuota = existsSync(defaultQuotaFile)
+    ? readFileSync(defaultQuotaFile, 'utf8')
+    : null;
+
+  try {
+    const m = makeMachine({
+      antigravityBin: agyWithKeychainLog,
+      antigravityDataDir: defaultDir,
+      antigravityProfiles: { two: { dataDir: namedDir } },
+    });
+
+    // 1. default profile (forceFileStorage === false): --log-file wins over fallback token file.
+    const defaultProbe = await probeAntigravity(m, {
+      provider: 'antigravity',
+      key: 'antigravity:default',
+      home: null,
+      envFile: null,
+    });
+    expect(defaultProbe.ok).toBe(true);
+    if (!defaultProbe.ok) return;
+    expect(defaultProbe.label).toBe('account-b@example.com');
+    expect(defaultProbe.limits.windows).toMatchObject([{ key: 'gemini-weekly', percent: 60 }]);
+
+    // 2. default profile when --log-file has no email: darwin returns null (never attributes quota
+    // to a stale fallback token file), while non-darwin reads the authoritative token file.
+    const mNoLog = makeMachine({
+      antigravityBin: agyWithoutLogEmail,
+      antigravityDataDir: defaultDir,
+    });
+    const fallbackProbe = await probeAntigravity(mNoLog, {
+      provider: 'antigravity',
+      key: 'antigravity:default',
+      home: null,
+      envFile: null,
+    });
+    expect(fallbackProbe.ok).toBe(true);
+    if (fallbackProbe.ok) {
+      expect(fallbackProbe.label).toBe(
+        process.platform === 'darwin' ? null : 'account-a@example.com',
+      );
+    }
+
+    // 3. Named file-backed profile (forceFileStorage === true): token file remains authoritative.
+    const namedProbe = await probeAntigravity(m, {
+      provider: 'antigravity',
+      key: `antigravity:${namedDir}`,
+      home: namedDir,
+      envFile: null,
+    });
+    expect(namedProbe.ok && namedProbe.label).toBe('account-a@example.com');
+
+    // 4. Platform-deterministic authoritative file storage helper and digest guards.
+    expect(
+      antigravityAuthoritativeFileAccount(defaultDir, {
+        forceFileStorage: false,
+        platform: 'darwin',
+      }),
+    ).toBeNull();
+    expect(
+      antigravityAuthoritativeFileAccount(defaultDir, {
+        forceFileStorage: false,
+        platform: 'linux',
+      })?.label,
+    ).toBe('account-a@example.com');
+    expect(
+      antigravityAuthoritativeFileAccount(namedDir, {
+        forceFileStorage: true,
+        platform: 'darwin',
+      })?.label,
+    ).toBe('account-a@example.com');
+    expect(
+      antigravityFileAccountDigest(defaultDir, { forceFileStorage: false, platform: 'darwin' }),
+    ).toBeUndefined();
+    expect(
+      antigravityFileAccountDigest(defaultDir, { forceFileStorage: false, platform: 'linux' }),
+    ).toBeDefined();
+
+    // 5. Legacy persisted macOS default binding with a MISMATCHED accountDigest still verifies on
+    // darwin (Keychain is authoritative), while linux (file-backed default) fails closed as before.
+    const legacyBinding = {
+      agent: 'antigravity' as const,
+      source: 'default' as const,
+      name: 'default' as const,
+      dataDir: null,
+      storage: 'default' as const,
+      accountDigest: '0'.repeat(64),
+    };
+    expect(() => verifyAntigravityProfile(m, legacyBinding, root, 'darwin')).not.toThrow();
+    expect(() => verifyAntigravityProfile(m, legacyBinding, root, 'linux')).toThrow(
+      /no longer identifies the pinned account/,
+    );
+    const freshDarwinDefault = selectAntigravityProfile(m, 'default', {
+      home: root,
+      platform: 'darwin',
+    });
+    expect(freshDarwinDefault.accountDigest).toBeUndefined();
+
+    // 6. profileViews on darwin keeps probed Keychain record without false identityChanged;
+    // on linux (file-backed default), differing file triggers identityChanged.
+    await writeQuotaRecord({
+      key: 'antigravity:default',
+      provider: 'antigravity',
+      label: 'account-b@example.com',
+      plan: 'Google AI Ultra',
+      accountProvider: 'antigravity',
+      limits: defaultProbe.limits,
+      error: null,
+      attemptedAt: new Date(NOW).toISOString(),
+      failures: 0,
+    });
+    const session = {
+      name: 'ag-default',
+      agent: 'antigravity' as const,
+      dir: root,
+      uuid: crypto.randomUUID(),
+      flags: [],
+      resumeText: '',
+      promptModules: [],
+      createdAt: new Date(NOW).toISOString(),
+      archived: false,
+    };
+    const darwinViews = profileViews(m, [session], { scan: false, platform: 'darwin' });
+    expect(darwinViews).toHaveLength(1);
+    expect(darwinViews[0]?.identityChanged).toBe(false);
+    expect(darwinViews[0]?.account?.label).toBe('account-b@example.com');
+    expect(darwinViews[0]?.limits?.windows).toMatchObject([{ key: 'gemini-weekly', percent: 60 }]);
+
+    const linuxViews = profileViews(m, [session], { scan: false, platform: 'linux' });
+    expect(linuxViews).toHaveLength(1);
+    expect(linuxViews[0]?.identityChanged).toBe(true);
+    expect(linuxViews[0]?.account?.label).toBe('account-a@example.com');
+    expect(linuxViews[0]?.limits).toBeNull();
+
+    // 7. Shared antigravityProfileEmail helper handles darwin/linux, authSource, and allowQuotaFallback.
+    expect(
+      antigravityProfileEmail(defaultDir, { forceFileStorage: false, platform: 'darwin' }),
+    ).toBe('account-b@example.com');
+    expect(
+      antigravityProfileEmail(defaultDir, {
+        forceFileStorage: false,
+        authSource: 'keychain',
+        allowQuotaFallback: true,
+        platform: 'darwin',
+      }),
+    ).toBe('account-b@example.com');
+    // Keychain signed out with fallback token file present: report the file's real email, never the
+    // stale Keychain quota record.
+    expect(
+      antigravityProfileEmail(defaultDir, {
+        forceFileStorage: false,
+        authSource: 'file',
+        allowQuotaFallback: false,
+        platform: 'darwin',
+      }),
+    ).toBe('account-a@example.com');
+    expect(
+      antigravityProfileEmail(defaultDir, {
+        forceFileStorage: false,
+        allowQuotaFallback: false,
+        platform: 'darwin',
+      }),
+    ).toBeNull();
+    expect(
+      antigravityProfileEmail(defaultDir, { forceFileStorage: false, platform: 'linux' }),
+    ).toBe('account-a@example.com');
+    expect(antigravityProfileEmail(namedDir, { forceFileStorage: true, platform: 'darwin' })).toBe(
+      'account-a@example.com',
+    );
+
+    // 8. Host profiles list, authStatus (signed in + signed out), and CLI profiles list/doctor.
+    const unsignedDir = join(root, 'unsigned-default');
+    mkdirSync(unsignedDir, { recursive: true });
+    const mUnsigned = makeMachine({
+      antigravityBin: agyWithKeychainLog,
+      antigravityDataDir: unsignedDir,
+    });
+    const signedOutAuth = await getHostProfileAuthStatus(mUnsigned, null, {
+      agent: 'antigravity',
+      profile: 'default',
+    });
+    expect(signedOutAuth.loggedIn).toBe(false);
+    expect(signedOutAuth.email).toBeNull();
+
+    const agyVersioned = join(root, 'agy-ver');
+    writeFileSync(
+      agyVersioned,
+      '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "1.5.24"; exit 0; fi\nexit 0\n',
+      { mode: 0o755 },
+    );
+    const cliState = join(root, 'cli-state');
+    const cliQuotaDir = join(cliState, 'quota');
+    mkdirSync(cliQuotaDir, { recursive: true });
+    writeFileSync(
+      join(cliQuotaDir, 'antigravity_default.json'),
+      JSON.stringify({
+        key: 'antigravity:default',
+        provider: 'antigravity',
+        label: 'account-b@example.com',
+        plan: 'Google AI Ultra',
+        accountProvider: 'antigravity',
+        limits: defaultProbe.limits,
+        error: null,
+        attemptedAt: new Date(NOW).toISOString(),
+        failures: 0,
+      }),
+    );
+    const cliMachine = MachineConfigSchema.parse({
+      claudeBin: agyVersioned,
+      antigravityBin: agyVersioned,
+      antigravityDataDir: defaultDir,
+      antigravityProfiles: { two: { dataDir: namedDir } },
+      tmuxBin: agyVersioned,
+      projectsDir: join(root, 'claude-projects'),
+      codexSessionsDir: join(root, 'codex-sessions'),
+      rcPrefix: 'host-a',
+      stateDir: cliState,
+      bootLabel: 'stitchmux-test.service',
+    });
+    const cliConfig = join(root, 'cli-machine.json');
+    writeFileSync(cliConfig, JSON.stringify(cliMachine));
+
+    const cliUnsignedConfig = join(root, 'cli-machine-unsigned.json');
+    writeFileSync(
+      cliUnsignedConfig,
+      JSON.stringify({ ...cliMachine, antigravityDataDir: unsignedDir }),
+    );
+
+    const runProfilesCli = async (configFile: string, ...args: string[]) => {
+      const env: Record<string, string> = {};
+      for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+      env.STITCHMUX_CONFIG = configFile;
+      env.STITCHMUX_STATE_DIR = cliState;
+      const p = Bun.spawn(['bun', CLI, 'profiles', ...args], {
+        env,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(p.stdout).text(),
+        new Response(p.stderr).text(),
+        p.exited,
+      ]);
+      return { stdout, stderr, code };
+    };
+
+    const docUnsigned = await runProfilesCli(
+      cliUnsignedConfig,
+      'doctor',
+      '--agent',
+      'antigravity',
+      '--profile',
+      'default',
+      '--json',
+    );
+    expect(docUnsigned.code).toBe(1);
+    expect(JSON.parse(docUnsigned.stdout)).toMatchObject({
+      name: 'default',
+      loggedIn: false,
+      email: null,
+    });
+
+    if (process.platform === 'darwin') {
+      const hostList = listHostProfiles(m, null, { agent: 'antigravity' });
+      const defEntry = hostList.profiles.find((p) => p.name === 'default');
+      const namedEntry = hostList.profiles.find((p) => p.name === 'two');
+      expect(defEntry?.email).toBe('account-b@example.com');
+      expect(namedEntry?.email).toBe('account-a@example.com');
+
+      const defaultGate = await antigravityCanProbeUsage(defaultDir, { forceFileStorage: false });
+      const expectedDoctorEmail =
+        defaultGate.ok && defaultGate.source === 'keychain'
+          ? 'account-b@example.com'
+          : 'account-a@example.com';
+
+      const authStatus = await getHostProfileAuthStatus(m, null, {
+        agent: 'antigravity',
+        profile: 'default',
+      });
+      expect(authStatus.loggedIn).toBe(true);
+      expect(authStatus.email).toBe(expectedDoctorEmail);
+
+      const cliList = await runProfilesCli(cliConfig, 'list', '--agent', 'antigravity', '--json');
+      expect(cliList.code).toBe(0);
+      const cliListed = JSON.parse(cliList.stdout) as { name: string; email: string | null }[];
+      expect(cliListed.map((p) => [p.name, p.email])).toEqual([
+        ['default', 'account-b@example.com'],
+        ['two', 'account-a@example.com'],
+      ]);
+
+      const cliDoc = await runProfilesCli(
+        cliConfig,
+        'doctor',
+        '--agent',
+        'antigravity',
+        '--profile',
+        'default',
+        '--json',
+      );
+      expect(cliDoc.code).toBe(0);
+      expect(JSON.parse(cliDoc.stdout)).toMatchObject({
+        name: 'default',
+        loggedIn: true,
+        email: expectedDoctorEmail,
+      });
+    }
+  } finally {
+    if (priorDefaultQuota !== null) writeFileSync(defaultQuotaFile, priorDefaultQuota);
+    else rmSync(defaultQuotaFile, { force: true });
     rmSync(root, { recursive: true, force: true });
   }
 });

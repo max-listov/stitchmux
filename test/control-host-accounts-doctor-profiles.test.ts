@@ -117,7 +117,7 @@ async function writeLiveNativeSpend(
       label: accountEmail,
       organization: null,
       subscription: 'Claude Max',
-      provider: 'firstParty',
+      provider: 'claude',
     },
     spend: { totalCostUsd: costUsd, observedAt },
   });

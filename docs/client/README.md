@@ -64,6 +64,33 @@ Every operation and its schemas are in `controlContract`, `controlEventsContract
 `controlHostContract`; each refusal a call can return is in `refusals`, with its code, HTTP status,
 and whether a retry can succeed.
 
+## App Grants and scopes
+
+Local applications authenticate to `control/api.sock` with a scoped `x-stitchmux-grant` capability
+token. A trusted local application running as the same OS user may self-issue its grant directly by
+calling `grant.issue` over owner local IPC (`createControlClient()` without `grantToken`) and then
+switching its normal traffic to `createControlClient({ grantToken })` — this is voluntary
+privilege drop (namespace/workspace/profile confinement, default-deny host/fleet operations, and
+revocability), not isolation against a malicious same-user process. When reconnecting, updating
+workspaces/profiles, or disconnecting, revoke the superseded `grantId` via `grant.revoke` over
+owner local IPC so stale active grants do not accumulate. Operator CLI issuance (`stitchmux control
+grant issue`) and the manual pairing flow (`grant.request` → `stitchmux control grant approve
+<requestId>`) remain available.
+
+| Scope | Visible sessions |
+|---|---|
+| `owned-only` | Sessions created in this grant's `appNamespace`, plus any session bound to its `appId` via `session.bind`. Use this when an application creates and manages its own sessions. |
+| `explicit-bindings` | **Only** sessions explicitly bound to this `appId` via `session.bind`. `session.create` stamps `appNamespace`, not `appBindings`, so sessions created under an `explicit-bindings` grant are **not** visible to that grant until the host owner binds them with `session.bind`. |
+| `all` | All managed sessions on this host. Required when requesting unrestricted workspaces (`allowedWorkspaces: null`). |
+
+- **`allowedWorkspaces`:** Canonical workspace root directories permitted for `session.create`,
+  `session.fork`, and `external.adopt`. Omitting `allowedWorkspaces` (or passing `[]`) denies those
+  operations in every workspace; `grant.request` rejects requests that include any of those
+  operations without non-empty `allowedWorkspaces` (or `scope: 'all'` with `allowedWorkspaces: null`).
+  For a read-only or bound-only grant, omit those operations from `operations`.
+- **`profiles`:** Allowlist of provider profiles (`<agent>:<name>`, `<agent>:*`, `*`). An empty or
+  omitted `profiles` list permits only the implicit `default` profile.
+
 ## Failure classification, clock freshness, and delivery reconciliation
 
 The root `@stitchmux/client` entry exports pure browser-safe helpers shared by remote consumers:

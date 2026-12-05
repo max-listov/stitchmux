@@ -64,6 +64,20 @@ function readTokenFileMeta(dataDir: string): CachedMeta | null {
   }
 }
 
+/**
+ * True when `<dataDir>/antigravity-oauth-token` is the canonical credential store for this profile.
+ *
+ * Named profiles always force file-backed storage (`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`), and
+ * non-macOS platforms store the `default` profile's token on disk too. On macOS, `default`
+ * authenticates via OS Keychain, so a stray fallback token file on disk is never authoritative.
+ */
+export function antigravityUsesAuthoritativeFileStorage(opts: {
+  forceFileStorage: boolean;
+  platform?: NodeJS.Platform;
+}): boolean {
+  return opts.forceFileStorage || (opts.platform ?? PLATFORM) !== 'darwin';
+}
+
 /** Read the profile's signed-in email from its file-backed token metadata, if present. */
 export function antigravityFileAccount(dataDir: string): NativeAccount | null {
   const meta = readTokenFileMeta(dataDir);
@@ -76,8 +90,32 @@ export function antigravityFileAccount(dataDir: string): NativeAccount | null {
   };
 }
 
+/**
+ * Read file-backed account metadata only when file storage is authoritative for the profile.
+ * Returns `null` for the macOS `default` profile so a stale fallback file never overrides Keychain.
+ */
+export function antigravityAuthoritativeFileAccount(
+  dataDir: string,
+  opts: { forceFileStorage: boolean; platform?: NodeJS.Platform },
+): NativeAccount | null {
+  if (!antigravityUsesAuthoritativeFileStorage(opts)) return null;
+  return antigravityFileAccount(dataDir);
+}
+
 /** Stable SHA-256 digest of the file-backed profile's email for restart identity guards. */
-export function antigravityFileAccountDigest(dataDir: string): string | undefined {
+export function antigravityFileAccountDigest(
+  dataDir: string,
+  opts?: { forceFileStorage?: boolean; platform?: NodeJS.Platform },
+): string | undefined {
+  if (
+    opts !== undefined &&
+    !antigravityUsesAuthoritativeFileStorage({
+      forceFileStorage: opts.forceFileStorage ?? true,
+      ...(opts.platform === undefined ? {} : { platform: opts.platform }),
+    })
+  ) {
+    return undefined;
+  }
   const email = readTokenFileMeta(dataDir)?.email;
   if (!email) return undefined;
   return createHash('sha256').update(email.toLowerCase()).digest('hex');
@@ -111,32 +149,43 @@ export interface AntigravityProbeGateOptions {
   keychainProbe?: () => Promise<boolean>;
 }
 
+export type AntigravityProbeGateResult =
+  | { ok: true; source: 'keychain' | 'file' }
+  | { ok: false; reason: string };
+
 /**
  * Fail-closed gate before invoking `agy -p "/usage"`.
  * Running `agy -p "/usage"` on an unauthenticated profile starts interactive OAuth and opens the
  * user's browser; this gate guarantees we refuse before spawning `agy` whenever no login exists.
+ *
+ * On macOS `default` (`forceFileStorage: false`), OS Keychain is checked before any fallback token
+ * file so callers can distinguish a live Keychain login from a file-only fallback.
  */
 export async function antigravityCanProbeUsage(
   dataDir: string,
   opts: AntigravityProbeGateOptions,
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+): Promise<AntigravityProbeGateResult> {
   if (opts.forceFileStorage) {
-    if (antigravityHasTokenFile(dataDir)) return { ok: true };
+    if (antigravityHasTokenFile(dataDir)) return { ok: true, source: 'file' };
     return {
       ok: false,
       reason: 'the Antigravity profile is not signed in (no antigravity-oauth-token)',
     };
   }
-  if (antigravityHasTokenFile(dataDir)) return { ok: true };
   const platform = opts.platform ?? PLATFORM;
   if (platform === 'darwin') {
-    if (!antigravityAuthPresentAt(dataDir)) {
+    const hasDirState = antigravityAuthPresentAt(dataDir);
+    if (hasDirState) {
+      const check = opts.keychainProbe ?? macOsKeychainHasAntigravityItem;
+      if (await check()) return { ok: true, source: 'keychain' };
+    }
+    if (antigravityHasTokenFile(dataDir)) return { ok: true, source: 'file' };
+    if (!hasDirState) {
       return { ok: false, reason: 'Antigravity has no cached state on this host' };
     }
-    const check = opts.keychainProbe ?? macOsKeychainHasAntigravityItem;
-    if (await check()) return { ok: true };
     return { ok: false, reason: 'Antigravity default profile is not signed in' };
   }
+  if (antigravityHasTokenFile(dataDir)) return { ok: true, source: 'file' };
   return {
     ok: false,
     reason: 'the Antigravity profile is not signed in (no antigravity-oauth-token)',

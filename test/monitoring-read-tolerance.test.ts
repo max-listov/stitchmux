@@ -52,6 +52,7 @@ test('a snapshot from a newer daemon reads: unknown state, agent and modelReason
           futureField: { x: 1 },
         }),
         row({ name: 'agent-known', modelReason: 'metrics-unavailable' }),
+        row({ name: 'agent-booting', state: 'starting', modelReason: 'no-assistant-turn' }),
         row({ name: 'agent-resolved', model: 'claude-opus-5-5', modelReason: null }),
         row({ name: 'agent-old' }),
       ]),
@@ -59,7 +60,7 @@ test('a snapshot from a newer daemon reads: unknown state, agent and modelReason
     'host-a',
   );
   expect(read.status).toBe('live');
-  const [future, known, resolved, legacy] = read.snapshot?.sessions ?? [];
+  const [future, known, booting, resolved, legacy] = read.snapshot?.sessions ?? [];
   expect(future).toMatchObject({
     name: 'agent-new',
     state: 'unknown',
@@ -72,6 +73,12 @@ test('a snapshot from a newer daemon reads: unknown state, agent and modelReason
     state: 'idle',
     agent: 'claude',
     modelReason: 'metrics-unavailable',
+  });
+  expect(booting).toMatchObject({
+    name: 'agent-booting',
+    state: 'starting',
+    agent: 'claude',
+    modelReason: 'no-assistant-turn',
   });
   expect(resolved).toMatchObject({
     name: 'agent-resolved',

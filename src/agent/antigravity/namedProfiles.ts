@@ -4,7 +4,10 @@ import type { AntigravityProfileBinding } from '../../config/antigravityProfileS
 import type { MachineConfig } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
 import { digestOf } from '../launch/launchInputs.ts';
-import { antigravityFileAccountDigest } from './account.ts';
+import {
+  antigravityFileAccountDigest,
+  antigravityUsesAuthoritativeFileStorage,
+} from './account.ts';
 import { antigravityDataDir, antigravityDirFlags } from './preflight.ts';
 
 type AntigravityProfileHost = Pick<MachineConfig, 'antigravityDataDir' | 'antigravityProfiles'>;
@@ -80,7 +83,12 @@ function canonicalDirOrResolve(path: string): string {
 export function selectAntigravityProfile(
   m: AntigravityProfileHost,
   name: string,
-  opts: { allowMissingDir?: boolean; createDir?: boolean; home?: string } = {},
+  opts: {
+    allowMissingDir?: boolean;
+    createDir?: boolean;
+    home?: string;
+    platform?: NodeJS.Platform;
+  } = {},
 ): AntigravityProfileBinding {
   const declared =
     name === implicit.name ? implicit : namedAntigravityProfiles(m).find((p) => p.name === name);
@@ -97,7 +105,10 @@ export function selectAntigravityProfile(
           }
         : { ...declared, dataDir: physicalDirectory(declared.dataDir, opts.createDir === true) };
   const dir = antigravityProfileDataDir(m, binding, opts.home);
-  const digest = antigravityFileAccountDigest(dir);
+  const digest = antigravityFileAccountDigest(dir, {
+    forceFileStorage: binding.storage === 'file',
+    ...(opts.platform === undefined ? {} : { platform: opts.platform }),
+  });
   return digest === undefined ? binding : { ...binding, accountDigest: digest };
 }
 
@@ -110,6 +121,7 @@ export function verifyAntigravityProfile(
   m: AntigravityProfileHost,
   binding: AntigravityProfileBinding,
   home = HOME,
+  platform?: NodeJS.Platform,
 ): void {
   if (binding.source !== 'default') {
     const profiles = machineAntigravityProfiles(m);
@@ -129,8 +141,15 @@ export function verifyAntigravityProfile(
         );
     }
   }
-  if (binding.accountDigest !== undefined) {
-    const current = antigravityFileAccountDigest(antigravityProfileDataDir(m, binding, home));
+  const storageOpts = {
+    forceFileStorage: binding.storage === 'file',
+    ...(platform === undefined ? {} : { platform }),
+  };
+  if (binding.accountDigest !== undefined && antigravityUsesAuthoritativeFileStorage(storageOpts)) {
+    const current = antigravityFileAccountDigest(
+      antigravityProfileDataDir(m, binding, home),
+      storageOpts,
+    );
     if (current !== binding.accountDigest)
       throw new Error(
         `Antigravity profile ${binding.name} no longer identifies the pinned account`,

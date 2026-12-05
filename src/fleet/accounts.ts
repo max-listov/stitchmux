@@ -1,7 +1,11 @@
 import { freshestLimits, type ProfileView } from '../quota/view.ts';
 import { planLimitsStaleAfterMs, planWindowExpired } from '../runtime/planLimits.ts';
 import type { PlanLimits } from '../runtime/planLimitsSchema.ts';
-import type { NativeAccount } from '../runtime/projectionSchema.ts';
+import {
+  type NativeAccount,
+  normalizeAccountProvider,
+  normalizeNativeAccount,
+} from '../runtime/projectionSchema.ts';
 import type { FleetAccount, FleetMachine, ProjectedPlanLimits } from './fleetSchema.ts';
 
 function projectLimits(limits: PlanLimits | null, now: number): ProjectedPlanLimits | null {
@@ -53,7 +57,7 @@ export function fleetMachineProfiles(
         view: {
           key: profile.key,
           provider: profile.provider,
-          account: profile.account,
+          account: normalizeNativeAccount(profile.account),
           limits: profile.limits,
           error: profile.error,
           attemptedAt: profile.attemptedAt,
@@ -101,8 +105,8 @@ export function fleetAccounts(
     // The provider is part of the identity, not decoration. One person signs into Claude and into
     // Codex with the same address, and grouping on the address alone merged two different plans
     // into one row — which then showed whichever was measured last as "the" limit. Two budgets,
-    // two windows, two rows.
-    const provider = account.provider ?? null;
+    // two windows, two rows. Normalize legacy `firstParty` from previous-build peers/supervisors.
+    const provider = normalizeAccountProvider(account.provider);
     const key = `${provider ?? 'unknown'}\u0000${label}`;
     return ensureGroup(key, { id: `${provider ?? 'unknown'}:${label}`, label, provider });
   };

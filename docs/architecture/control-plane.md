@@ -4,7 +4,7 @@ description: Typed same-user IPC, bounded live snapshots and managed daemon life
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-12-04 17:18 +08:00
+updated: 2026-12-05 04:08 +04:00
 ---
 
 # Terminal-меню
@@ -874,6 +874,15 @@ dedicated `x-stitchmux-grant` header (mutually exclusive with `x-stitchmux-sessi
   contract (`prefix: 'control-host'`, `scope: 'local'`) that never enters `wireControlDescriptor`.
   `refuseOutsideService` enforces an explicit allowlist of `controlContract` operations so
   `declared-service` callers cannot reach host-local endpoints.
+- **Same-user local app self-scoping (`grant.issue`):** a trusted local application running as the
+  same OS user may legitimately call `grant.issue` on `control/api.sock` without authentication
+  headers (`principal.kind === 'service' && principal.transport === 'local'`) and switch its
+  subsequent traffic to the returned `x-stitchmux-grant` token without terminal approval. This is
+  voluntary privilege drop (blast-radius reduction, namespace/workspace/profile confinement and
+  revocability), not isolation against a malicious same-user process; when reconnecting, updating
+  allowed workspaces/profiles, or disconnecting, the application revokes its superseded `grantId`
+  via `grant.revoke` over owner local IPC. See
+  [local same-user App Grant self-scoping](../decisions/2026-12-05-local-same-user-app-grant-self-scoping.md).
 - **Durable private store:** `<stateDir>/control/grants.json` (`0600`) stores SHA-256 token hashes
   (verified with `timingSafeEqual`) and supports pre-seeded grant lists for embedded deployments.
 - **Centralized enforcement and zero existence oracle:** `hooks.authorize` applies default-deny
@@ -882,9 +891,18 @@ dedicated `x-stitchmux-grant` header (mutually exclusive with `x-stitchmux-sessi
   explicitly permitted). `forwardable(principal)` is always `false` for an App Grant. Target-scoped
   calls verify `appNamespace` / `appBindings` via `controlTarget()` and return the same
   `IDENTITY_MISMATCH` error for foreign and missing sessions.
-- **Workspace and profile boundaries:** `session.create` pins `appNamespace` from the grant, checks
-  `allowedWorkspaces` after `realpath` resolution (blocking symlink escapes), and validates named
-  profiles against the grant's profile allowlist.
+- **Visibility scopes (`owned-only`, `explicit-bindings`, `all`):** `owned-only` exposes sessions in
+  the grant's `appNamespace` plus sessions explicitly bound to `appId` via `session.bind`;
+  `explicit-bindings` exposes **only** sessions bound via `session.bind` (sessions created by the
+  grant receive `appNamespace`, not `appBindings`, so they remain invisible until bound); `all`
+  exposes every managed session on the host and is required for `allowedWorkspaces: null`.
+- **Workspace and profile boundaries:** `session.create`, `session.fork` and `external.adopt` pin
+  `appNamespace` from the grant, check `allowedWorkspaces` after `realpath` resolution (blocking
+  symlink escapes), and validate named profiles against the grant's `profiles` allowlist (empty =
+  `default` profile only). `grant.request` rejects requests that include any workspace-gated write
+  operation with an empty `allowedWorkspaces` list (`INVALID_INPUT`), and `stitchmux control grant
+  requests`/`approve` display `scope`, `allowedWorkspaces`, `profiles` and operation count before/at
+  approval (warning if a pre-existing request allows workspace-gated writes with no workspaces).
 - **Scoped streaming and immediate revocation:** `ControlPublisher.subscribeForGrant()` filters rows
   per subscriber, recomputes `omitted` inside scope, suppresses idle ticks from foreign sessions,
   and registers active `watch`/`watchNative`/`watchAccounts` streams in `GrantStreamRegistry` so

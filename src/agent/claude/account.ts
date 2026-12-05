@@ -43,5 +43,5 @@ export function profileAccount(globalConfigFile: string): NativeAccount | null {
   const email = cache.get(globalConfigFile)?.email ?? null;
   return email === null
     ? null
-    : { label: email, organization: null, subscription: null, provider: 'firstParty' };
+    : { label: email, organization: null, subscription: null, provider: 'claude' };
 }

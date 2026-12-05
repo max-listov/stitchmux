@@ -3,14 +3,14 @@ import { join } from 'node:path';
 import { readOwnedCodexStatus } from '../agent/codex/owned/status.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { readAt } from '../util/readAt.ts';
-import { NATIVE_RUNTIME_MAX_BYTES } from './projectionSchema.ts';
+import { NATIVE_RUNTIME_MAX_BYTES, normalizeNativeAccount } from './projectionSchema.ts';
 import {
   type ManagedRuntimeRead,
   type ManagedRuntimeSnapshot,
   ManagedRuntimeSnapshotSchema,
 } from './schema.ts';
 import { RuntimeStatusWriter, validateRuntimeLiveness } from './statusFile.ts';
-import { readPrivateJson } from './store.ts';
+import { readPrivateJson, readPrivateJsonState } from './store.ts';
 
 export function managedRuntimeRoot(
   m: Pick<MachineConfig, 'stateDir'>,
@@ -55,7 +55,11 @@ export function readPriorManagedRuntimeSnapshot(
     snapshot.nativeSession?.runtime !== s.agent
   )
     return null;
-  return snapshot;
+  const account =
+    snapshot.account === undefined ? undefined : normalizeNativeAccount(snapshot.account);
+  return account === undefined || account === null || account === snapshot.account
+    ? snapshot
+    : { ...snapshot, account };
 }
 
 export function readManagedRuntimeStatus(
@@ -64,19 +68,20 @@ export function readManagedRuntimeStatus(
   now?: number,
 ): ManagedRuntimeRead {
   if (s.agent === 'codex') return readOwnedCodexStatus(m, s, now);
-  const snapshot = readPrivateJson(
+  const read = readPrivateJsonState(
     join(managedRuntimeRoot(m, s), 'status.json'),
     ManagedRuntimeSnapshotSchema,
     NATIVE_RUNTIME_MAX_BYTES,
   );
-  if (snapshot === null)
+  if (read.status !== 'value')
     return {
       protocol: 1,
       status: 'unavailable',
-      reason: 'unavailable',
+      reason: read.status,
       snapshot: null,
       retained: null,
     };
+  const snapshot = read.value;
   if (
     snapshot.provider !== s.agent ||
     snapshot.machine !== m.rcPrefix ||

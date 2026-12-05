@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { antigravityFileAccount } from '../../agent/antigravity/account.ts';
+import { antigravityAuthoritativeFileAccount } from '../../agent/antigravity/account.ts';
 import { namedAntigravityProfiles } from '../../agent/antigravity/namedProfiles.ts';
 import { profileAccount } from '../../agent/claude/account.ts';
 import { namedClaudeProfiles } from '../../agent/claude/namedProfiles.ts';
@@ -24,6 +24,7 @@ import {
   viewsBySession,
 } from '../../quota/view.ts';
 import { hasNativeRuntime } from '../../runtime/modes.ts';
+import { normalizeNativeAccount } from '../../runtime/projectionSchema.ts';
 import { managedRuntimeView } from '../../runtime/view.ts';
 import { loadSessions } from '../../session/registry.ts';
 import type { MachineConfig, Session } from '../../types.ts';
@@ -188,7 +189,7 @@ export function supplementConfiguredViews(
     const view = configuredProfileView(
       'antigravity',
       entry.dataDir,
-      antigravityFileAccount(entry.dataDir),
+      antigravityAuthoritativeFileAccount(entry.dataDir, { forceFileStorage: true }),
     );
     if (view === null) continue;
     seenAntigravity.add(canon);
@@ -254,11 +255,12 @@ export function projectLocalAccounts(
     const profile = bySession.get(session.name);
     accountSessions.push({
       name: session.name,
-      account:
+      account: normalizeNativeAccount(
         native?.read.snapshot?.account ??
-        native?.read.retained?.account ??
-        profile?.account ??
-        null,
+          native?.read.retained?.account ??
+          profile?.account ??
+          null,
+      ),
       costUsd: native?.read.snapshot?.spend?.totalCostUsd ?? null,
       planLimits: freshestLimits(native?.read.snapshot?.planLimits, profile?.limits),
     });

@@ -54,7 +54,7 @@ export const InventoryRowSchema = z
     running: z.boolean(),
     sleeping: z.boolean().optional(),
     pinned: z.boolean().optional(),
-    /** The monitoring vocabulary: working, idle, prompt, stopped, blocked, unknown. */
+    /** The monitoring vocabulary: working, idle, prompt, starting, stopped, blocked, unknown. */
     state: z.string().min(1),
     model: z.string().nullable(),
     contextPercent: z.number().int().min(0).max(100).nullable(),

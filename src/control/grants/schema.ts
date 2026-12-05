@@ -9,6 +9,15 @@ export { AppIdSchema, AppNamespaceSchema };
 export type AppId = z.infer<typeof AppIdSchema>;
 export type AppNamespace = z.infer<typeof AppNamespaceSchema>;
 
+/**
+ * Session visibility scope for an App Grant:
+ * - `owned-only`: sessions created in this grant's `appNamespace` plus sessions explicitly bound to
+ *   its `appId` via `session.bind`.
+ * - `explicit-bindings`: ONLY sessions explicitly bound to this `appId` via `session.bind`.
+ *   Sessions created by the grant itself receive `appNamespace` (not `appBindings`) and are NOT
+ *   visible to an `explicit-bindings` grant until explicitly bound.
+ * - `all`: all managed sessions on this host (required when `allowedWorkspaces` is `null`).
+ */
 export const GrantScopeModeSchema = z.enum(['owned-only', 'explicit-bindings', 'all']);
 export type GrantScopeMode = z.infer<typeof GrantScopeModeSchema>;
 
@@ -55,7 +64,13 @@ export const GrantIssueInputSchema = z
     label: z.string().min(1).max(128).nullable().optional(),
     scope: GrantScopeModeSchema.default('owned-only'),
     operations: z.array(GrantOperationNameSchema).max(128).optional(),
+    /** Profile allowlist (`<agent>:<name>`, `<agent>:*`, `*`). Empty/omitted permits only `default`. */
     profiles: z.array(GrantProfilePatternSchema).max(64).optional(),
+    /**
+     * Allowed workspace root directories for `session.create`, `session.fork`, and `external.adopt`.
+     * Empty/omitted forbids those operations (and `grant.request` rejects requests that include them);
+     * `null` permits any workspace and requires `scope: 'all'`.
+     */
     allowedWorkspaces: z.array(z.string().startsWith('/').max(4_096)).max(64).nullable().optional(),
     sandbox: SandboxPolicySchema.optional(),
     resourceLimits: SessionResourceLimitsSchema.optional(),
@@ -119,7 +134,13 @@ export const GrantRequestInputSchema = z
     label: z.string().min(1).max(128).nullable().optional(),
     scope: GrantScopeModeSchema.default('owned-only'),
     operations: z.array(GrantOperationNameSchema).max(128).optional(),
+    /** Profile allowlist (`<agent>:<name>`, `<agent>:*`, `*`). Empty/omitted permits only `default`. */
     profiles: z.array(GrantProfilePatternSchema).max(64).optional(),
+    /**
+     * Allowed workspace root directories for `session.create`, `session.fork`, and `external.adopt`.
+     * Empty/omitted forbids those operations (and `grant.request` rejects requests that include them);
+     * `null` permits any workspace and requires `scope: 'all'`.
+     */
     allowedWorkspaces: z.array(z.string().startsWith('/').max(4_096)).max(64).nullable().optional(),
     sandbox: SandboxPolicySchema.optional(),
     resourceLimits: SessionResourceLimitsSchema.optional(),

@@ -68,8 +68,10 @@ export function readOwnedCodexStatus(
       { machine: m.rcPrefix, session: s.name, threadId: s.uuid },
       readAt(now),
     );
-  } catch {
-    return unavailableOwnedCodex('unavailable');
+  } catch (error) {
+    const missing =
+      error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT';
+    return unavailableOwnedCodex(missing ? 'missing' : 'unavailable');
   } finally {
     if (fd !== undefined) closeSync(fd);
   }

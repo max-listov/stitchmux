@@ -19,6 +19,7 @@ import {
   issueAppGrant,
   normalizeAllowedWorkspaces,
   normalizeGrantOperations,
+  workspaceRequiredOperations,
 } from './store.ts';
 
 const REQUESTS_MAX_ITEMS = 256;
@@ -66,6 +67,12 @@ export async function createGrantPairingRequest(
   const input = GrantRequestInputSchema.parse(rawInput);
   const operations = normalizeGrantOperations(input.operations);
   const allowedWorkspaces = normalizeAllowedWorkspaces(input.allowedWorkspaces, input.scope);
+  const workspaceOps = workspaceRequiredOperations(operations);
+  if (workspaceOps.length > 0 && allowedWorkspaces !== null && allowedWorkspaces.length === 0) {
+    throw refusals.errors.INVALID_INPUT({
+      message: `A grant requesting ${workspaceOps.join(', ')} requires allowedWorkspaces (or scope "all" with allowedWorkspaces: null); omit those operations for a non-creating grant`,
+    });
+  }
   privateRuntimeDirectory(dirname(grantRequestsPath(m)));
   return withLock(
     grantRequestsLockPath(m),

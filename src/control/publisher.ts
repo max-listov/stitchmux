@@ -2,7 +2,7 @@ import { managedPeer } from '../chat/identity.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { delegationStopped } from '../delegation/cancel.ts';
 import { readDelegationEvidence } from '../delegation/evidence.ts';
-import type { MonitoringSnapshot } from '../monitoring/schema.ts';
+import type { MonitoringRow, MonitoringSnapshot } from '../monitoring/schema.ts';
 import { sessionApplicationPolicy } from '../policy/projection.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
 import { hasNativeRuntime, runtimeModes } from '../runtime/modes.ts';
@@ -27,7 +27,7 @@ import { currentControlSnapshot } from './schema/runtimeOps.ts';
 
 type ObservedRowInput = {
   running: boolean;
-  state: ControlRow['state'];
+  state: ControlRow['state'] | MonitoringRow['state'];
   model: string | null;
   observedAt: string;
   memoryBytes?: number | null | undefined;
@@ -66,7 +66,9 @@ function projectControlRow(
       sleeping || stopped
         ? 'stopped'
         : native === null
-          ? item.state
+          ? item.state === 'starting'
+            ? 'unknown'
+            : item.state
           : native.status === 'live' && native.snapshot
             ? native.snapshot.state
             : 'unknown',

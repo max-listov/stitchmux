@@ -1,4 +1,7 @@
-import { antigravityFileAccount } from '../agent/antigravity/account.ts';
+import {
+  antigravityAuthoritativeFileAccount,
+  antigravityFileAccount,
+} from '../agent/antigravity/account.ts';
 import { antigravityDataDir } from '../agent/antigravity/preflight.ts';
 import { profileAccount } from '../agent/claude/account.ts';
 import { claudeProfile } from '../agent/claude/profileRoot.ts';
@@ -104,6 +107,7 @@ function viewOf(
   stored: QuotaRecord | null,
   byName: ReadonlyMap<string, Session>,
   m: MachineConfig,
+  platform?: NodeJS.Platform,
 ): ProfileView {
   // The login the profile holds NOW. A record belongs to the account that was signed in when it was
   // taken: if the profile has been signed in as someone else since, the record describes another
@@ -118,7 +122,10 @@ function viewOf(
     current = profileAccount(file);
   } else if (target.provider === 'antigravity') {
     const dir = target.home ?? antigravityDataDir(m);
-    current = antigravityFileAccount(dir);
+    current = antigravityAuthoritativeFileAccount(dir, {
+      forceFileStorage: target.home !== null,
+      ...(platform === undefined ? {} : { platform }),
+    });
   }
   const identityChanged =
     stored !== null &&
@@ -157,6 +164,36 @@ function viewOf(
 }
 
 /**
+ * Resolved display email for an Antigravity profile:
+ * - when `authSource === 'file'`, reads the token file directly (never returning a stale Keychain
+ *   quota email if Keychain itself is signed out);
+ * - otherwise uses authoritative file-backed metadata first, falling back to the last live default
+ *   Antigravity quota probe record for the `default` profile when `allowQuotaFallback` is true.
+ */
+export function antigravityProfileEmail(
+  dataDir: string,
+  opts: {
+    forceFileStorage: boolean;
+    allowQuotaFallback?: boolean;
+    authSource?: 'keychain' | 'file' | null;
+    platform?: NodeJS.Platform;
+  },
+): string | null {
+  if (opts.authSource === 'file') {
+    return antigravityFileAccount(dataDir)?.label ?? null;
+  }
+  const fileEmail = antigravityAuthoritativeFileAccount(dataDir, {
+    forceFileStorage: opts.forceFileStorage,
+    ...(opts.platform === undefined ? {} : { platform: opts.platform }),
+  })?.label;
+  if (fileEmail !== undefined) return fileEmail;
+  if (!opts.forceFileStorage && opts.allowQuotaFallback !== false && opts.authSource !== null) {
+    return readQuotaRecord('antigravity:default')?.label ?? null;
+  }
+  return null;
+}
+
+/**
  * Every profile with its merged answer. `scan` adds the profiles nobody has a session for (see
  * `discoverTargets`); without it the answer is what the registered sessions already name, cheap
  * enough to compute for every list or fleet read.
@@ -164,11 +201,11 @@ function viewOf(
 export function profileViews(
   m: MachineConfig,
   sessions: readonly Session[],
-  opts: { scan?: boolean } = {},
+  opts: { scan?: boolean; platform?: NodeJS.Platform } = {},
 ): ProfileView[] {
   const byName = new Map(sessions.map((s) => [s.name, s]));
   return discoverTargets(m, sessions, { scan: opts.scan ?? false }).map((target) =>
-    viewOf(target, readQuotaRecord(target.key), byName, m),
+    viewOf(target, readQuotaRecord(target.key), byName, m, opts.platform),
   );
 }
 

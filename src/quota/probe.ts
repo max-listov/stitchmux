@@ -2,7 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { antigravityCanProbeUsage, antigravityFileAccount } from '../agent/antigravity/account.ts';
+import {
+  antigravityAuthoritativeFileAccount,
+  antigravityCanProbeUsage,
+} from '../agent/antigravity/account.ts';
 import { cachedAntigravityTier } from '../agent/antigravity/catalog.ts';
 import { antigravityProfileId } from '../agent/antigravity/namedProfiles.ts';
 import {
@@ -15,6 +18,10 @@ import { isReservedEnvKey, readEnvFile } from '../agent/launch/sessionEnv.ts';
 import { STATE_DIR } from '../config/paths.ts';
 import { codexPlanLimits } from '../runtime/planLimits.ts';
 import type { PlanLimits } from '../runtime/planLimitsSchema.ts';
+import {
+  CLAUDE_FIRST_PARTY_API_PROVIDER,
+  normalizeAccountProvider,
+} from '../runtime/projectionSchema.ts';
 import type { MachineConfig } from '../types.ts';
 import { run } from '../util/spawn.ts';
 import { parseAntigravityLogIdentity, parseAntigravityUsage } from './antigravityUsage.ts';
@@ -47,7 +54,7 @@ export type ProbeOutcome =
       ok: true;
       label: string | null;
       plan: string | null;
-      /** The vendor's own name for how the account is served (`firstParty`, `chatgpt`). */
+      /** Vendor or serving name of the account (`claude`, `chatgpt`, `antigravity`). */
       provider: string | null;
       limits: PlanLimits;
     }
@@ -160,13 +167,15 @@ export async function probeClaude(
   const now = Date.now();
   const label = clean(status.email, 256);
   const plan = clean(status.subscriptionType, 64);
-  const provider = clean(status.apiProvider, 64);
-  // Only a claude.ai login has plan windows. Anything else — an API key, a cloud provider, a
-  // gateway — is billed by the token, and is decided HERE from who is signed in, not from how
+  const rawApiProvider = clean(status.apiProvider, 64);
+  const provider = normalizeAccountProvider(rawApiProvider);
+  // Only a direct claude.ai login has plan windows. Anything else — an API key, a cloud provider
+  // (Bedrock, Vertex), a gateway — is billed by the token, and is decided HERE from who is signed
+  // in (the raw `apiProvider` / `authMethod` returned by `claude auth status`), not from how
   // `/usage` words its answer.
   if (
     (status.authMethod ?? 'claude.ai') !== 'claude.ai' ||
-    (provider ?? 'firstParty') !== 'firstParty'
+    (rawApiProvider ?? CLAUDE_FIRST_PARTY_API_PROVIDER) !== CLAUDE_FIRST_PARTY_API_PROVIDER
   )
     return {
       ok: true,
@@ -200,7 +209,13 @@ export async function probeClaude(
   const parsed = parseClaudeUsage(usage.stdout, Date.now());
   if (parsed.kind === 'unrecognised')
     return { ok: false, error: `unrecognised /usage output: ${parsed.line}` };
-  return { ok: true, label, plan, provider, limits: usageLimits(parsed, plan, Date.now()) };
+  return {
+    ok: true,
+    label,
+    plan,
+    provider: provider ?? 'claude',
+    limits: usageLimits(parsed, plan, Date.now()),
+  };
 }
 
 /** A line-delimited JSON-RPC conversation with `codex app-server`, closed on every path. */
@@ -384,14 +399,23 @@ export async function probeAntigravity(
     const parsed = parseAntigravityUsage(usage.stdout, Date.now());
     if (!parsed.ok) return { ok: false, error: parsed.error };
 
-    let label = clean(antigravityFileAccount(dataDir)?.label, 256);
-    if (label === null && existsSync(logFile)) {
+    let logLabel: string | null = null;
+    if (existsSync(logFile)) {
       try {
-        label = clean(parseAntigravityLogIdentity(readFileSync(logFile, 'utf8')).email, 256);
+        logLabel = clean(parseAntigravityLogIdentity(readFileSync(logFile, 'utf8')).email, 256);
       } catch {
-        label = null;
+        logLabel = null;
       }
     }
+    const fileLabel = clean(
+      antigravityAuthoritativeFileAccount(dataDir, { forceFileStorage })?.label,
+      256,
+    );
+    // On macOS, the `default` profile (`forceFileStorage === false`) authenticates via Keychain,
+    // so a stray fallback `antigravity-oauth-token` file on disk is never authoritative — if
+    // `--log-file` did not report an email, return `null` rather than misattributing quota to the
+    // stale file. Linux and file-backed named profiles keep reading the token file.
+    const label = forceFileStorage ? (fileLabel ?? logLabel) : (logLabel ?? fileLabel);
     const profileId =
       target.home === null
         ? 'default'
