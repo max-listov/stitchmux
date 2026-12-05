@@ -6,6 +6,10 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.102.2] — 2026-12-05
+
+Rename direct Claude account provider to claude, prioritize macOS Keychain for Antigravity default profile, publish native starting state, harden app grants, and update wave dependencies
+
 - Renamed direct Claude plan-account provider from raw harness `firstParty` to vendor name `claude` across `FleetAccount`, `QuotaRecord`, `account.list`, and `account.probe`, normalizing legacy `firstParty` records and older peer responses on read while refusing `/usage` probes for Bedrock, Vertex, and API-key accounts.
 - macOS Antigravity `default` profile account lookup and quota probing now prioritize Keychain credentials over stale fallback token files, report the file-backed email when falling back to a token file instead of a stale Keychain quota email, and avoid attributing macOS `default` quota probes to an outdated fallback file when `--log-file` omits `applyAuthResult`.
 - Native sessions booting from cold start or waking now publish `state: "starting"` during their bounded startup window before the new driver writes a live status snapshot instead of falling back to `unknown` from a prior stopped `status.json`.
