@@ -69,6 +69,13 @@ test('the configured daemon serves its own control contract and revokes invalid 
     const ok = await invoke('external.list');
     expect(ok.status).toBe(200);
     expect(await ok.json()).toMatchObject({ machine: 'host-a', source: 'codex-app-server' });
+    const usageSummary = await invoke('usage.summary');
+    expect(usageSummary.status).toBe(200);
+    expect(await usageSummary.json()).toMatchObject({
+      contractVersion: 1,
+      machine: 'host-a',
+      resolution: 'day',
+    });
     const denied = await invoke('session.wake');
     expect(denied.status).toBe(403);
     expect(await denied.json()).toEqual({ error: 'forbidden' });

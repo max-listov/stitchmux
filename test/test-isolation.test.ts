@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { machineConfigPath } from '../src/config/location.ts';
 import { CACHE_DIR, DATA_DIR, STATE_DIR } from '../src/config/paths.ts';
+import { discoverUsageRoots } from '../src/usage/summary/roots.ts';
 import { makeMachine } from './helpers.ts';
 
 /**
@@ -14,15 +15,24 @@ import { makeMachine } from './helpers.ts';
 test('every stitchmux root resolves inside the private test home, none inside the real one', () => {
   const home = process.env.STITCHMUX_TEST_HOME;
   expect(home).toBeDefined();
+  const machine = makeMachine();
   for (const root of [
     STATE_DIR,
     CACHE_DIR,
     DATA_DIR,
     machineConfigPath(),
-    makeMachine().projectsDir,
+    machine.projectsDir,
+    machine.antigravityDataDir,
+    machine.opencodeDataDir,
+    process.env.XDG_CONFIG_HOME,
+    process.env.XDG_DATA_HOME,
   ]) {
-    expect(root.startsWith(`${home}/`)).toBe(true);
-    expect(root.startsWith(`${homedir()}/`)).toBe(false);
+    expect(root).toBeDefined();
+    expect((root as string).startsWith(`${home}/`)).toBe(true);
+    expect((root as string).startsWith(`${homedir()}/`)).toBe(false);
+  }
+  for (const root of discoverUsageRoots(machine)) {
+    expect(root.rootPath.startsWith(`${homedir()}/`)).toBe(false);
   }
 });
 

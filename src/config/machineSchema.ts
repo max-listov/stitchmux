@@ -48,6 +48,8 @@ export const MachineConfigSchema = z.object({
   bwrapBin: z.string().startsWith('/').optional(),
   sandboxExecBin: z.string().startsWith('/').optional(),
   antigravityDataDir: z.string().startsWith('/').optional(),
+  /** Optional explicit OpenCode data directory (defaults to XDG_DATA_HOME/opencode). */
+  opencodeDataDir: z.string().startsWith('/').optional(),
   /** Locally declared named Antigravity CLI profiles (`dataDir` per profile, file-backed tokens). */
   antigravityProfiles: z.record(ProfileNameSchema, AntigravityProfileConfigSchema).optional(),
   antigravityMcpServers: z.array(AcpMcpServerSchema).max(32).optional(),

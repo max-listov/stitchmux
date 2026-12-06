@@ -348,6 +348,12 @@ export const COMMANDS: HelpEntry[] = [
     flags: [
       { name: 'json', kind: 'boolean' },
       { name: 'fleet', kind: 'boolean' },
+      { name: 'summary', kind: 'boolean' },
+      { name: 'resolution', kind: 'string' },
+      { name: 'provider', kind: 'list' },
+      { name: 'model', kind: 'list' },
+      { name: 'await-refresh', kind: 'boolean' },
+      { name: 'include-unattributed', kind: 'boolean' },
       { name: 'since', kind: 'string' },
       { name: 'until', kind: 'string' },
       { name: 'timezone', kind: 'string' },
@@ -355,8 +361,8 @@ export const COMMANDS: HelpEntry[] = [
       { name: 'pipeline-cursor', kind: 'string' },
       { name: 'limit', kind: 'int', min: 1 },
     ],
-    args: '[address|--fleet] [--json] [--since ISO] [--until ISO] [--timezone IANA] [--cursor TOKEN] [--pipeline-cursor TOKEN] [--limit N]',
-    desc: 'measured token usage, cache and daily/model breakdown without conversation content; exit 2 means incomplete coverage',
+    args: '[address|--fleet|--summary [--resolution day|hour] [--provider P,..] [--model M,..] [--await-refresh] [--include-unattributed]] [--json] [--since ISO] [--until ISO] [--timezone IANA] [--cursor TOKEN] [--pipeline-cursor TOKEN] [--limit N]',
+    desc: 'measured token usage, cache and daily/hourly model breakdown without conversation content; --summary rolls up every configured provider on this machine; exit 2 means provisional, partial or truncated coverage',
   },
   {
     verb: 'state',

@@ -13,7 +13,7 @@ export const ControlClientOptionsSchema = z
     session: z.string().min(1).optional(),
     credential: z.string().min(1).optional(),
     grantToken: z.string().min(1).max(512).optional(),
-    timeoutMs: z.number().int().min(1).max(65_000).default(65_000),
+    timeoutMs: z.number().int().min(1).max(120_000).default(65_000),
   })
   .strict()
   .refine(

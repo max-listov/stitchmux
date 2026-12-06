@@ -25,6 +25,8 @@ export function makeMachine(over: Record<string, unknown> = {}): MachineConfig {
     claudeBin: '/bin/claude',
     tmuxBin: '/bin/tmux',
     projectsDir: join(DATA_DIR, 'claude', 'projects'),
+    antigravityDataDir: join(DATA_DIR, 'antigravity'),
+    opencodeDataDir: join(DATA_DIR, 'opencode'),
     rcPrefix: 'prod',
     stateDir: '/tmp/stitchmux-test-state',
     bootLabel: 'stitchmux-test.service',

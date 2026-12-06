@@ -22,6 +22,7 @@ import {
   assertProfileAllowedForGrant,
   assertSessionInPrincipalScope,
   filterControlSnapshotForGrant,
+  profileAllowedForGrant,
   requireActiveAppGrant,
 } from '../grants/policy.ts';
 import { GrantStreamRegistry } from '../grants/streams.ts';
@@ -55,7 +56,7 @@ export function controlServices(
   const accounts =
     hostOptions.accounts ??
     new AccountPublisher(m, () => effectiveMachineConfig(m, hostOptions.currentMachine));
-  const { operations, mutations, waits, reads, catalog } = createControlOperations(
+  const { operations, mutations, waits, reads, catalog, machineUsage } = createControlOperations(
     m,
     publisher,
     external,
@@ -161,6 +162,25 @@ export function controlServices(
       return operations.usage(input, signal);
     },
     'usage.list': ({ input, signal }) => operations.usageList(input, signal),
+    'usage.summary': ({ input, signal, principal }) => {
+      const caller = parsePrincipal(principal);
+      if (caller.kind === 'app-grant') {
+        const grant = requireActiveAppGrant(m, caller);
+        if (grant === null) {
+          throw refusals.errors.UNAUTHORIZED({ message: 'App grant is revoked or expired' });
+        }
+        if (grant.scope !== 'all') {
+          throw refusals.errors.FORBIDDEN({
+            message: 'Machine usage summary requires an App Grant with scope "all"',
+          });
+        }
+        return operations.usageSummary(input, signal, {
+          allowProfile: (provider, profileLabel) =>
+            profileAllowedForGrant(grant, provider, profileLabel),
+        });
+      }
+      return operations.usageSummary(input, signal);
+    },
     'identity.whois': ({ input, signal }) => operations.whois(input, signal),
     'identity.list': ({ input, signal }) => operations.identities(input, signal),
     'chat.log': ({ input, signal }) => operations.chatLog(input, signal),
@@ -466,5 +486,6 @@ export function controlServices(
     waits,
     reads,
     catalog,
+    machineUsage,
   };
 }

@@ -205,9 +205,30 @@ const summary = {
   nextCursor: null,
   reset: false,
 };
+const machineSummary = {
+  contractVersion: 1,
+  machine: 'host-a',
+  readAt: '2026-01-02T00:00:00.000Z',
+  timezone: 'UTC',
+  resolution: 'day',
+  since: '2026-01-01T00:00:00.000Z',
+  until: '2026-01-02T00:00:00.000Z',
+  provisional: false,
+  refreshing: false,
+  retryAfterMs: null,
+  scanDurationMs: 5,
+  truncated: false,
+  omittedBuckets: 0,
+  distinctSessions: 1,
+  buckets: [],
+  unattributed: [],
+  providers: [],
+  sources: [],
+};
 const client = createInjectedControlClient(async (input, init) => {
   const url = new URL(String(input));
   if (url.pathname === '/control/usage') return Response.json(summary);
+  if (url.pathname === '/control/usage/summary') return Response.json(machineSummary);
   if (url.pathname !== '/control/directories') throw new Error('canonical route lost');
   const body = JSON.parse(String(init?.body));
   return Response.json({ path: body.path, parent: null, entries: [], nextCursor: null });
@@ -230,14 +251,22 @@ try {
 if (!failed || retryProbeCalls !== 1)
   throw new Error(\`injected client retried: \${retryProbeCalls}\`);
 
-if (!controlContract.endpoints['usage.read'] || !controlContract.endpoints['usage.list'])
+if (
+  !controlContract.endpoints['usage.read'] ||
+  !controlContract.endpoints['usage.list'] ||
+  !controlContract.endpoints['usage.summary']
+)
   throw new Error('usage contract missing');
 const usage = await client['usage.read']({ address: 'host-a:agent-a' });
 if (usage.self.values.inputTokens !== 10 || usage.self.values.outputTokens !== 5)
   throw new Error('typed usage lost');
+const rolled = await client['usage.summary']({});
+if (rolled.contractVersion !== 1 || rolled.distinctSessions !== 1)
+  throw new Error('typed usage.summary lost');
 if (
   controlContract.endpoints['session.stop'].effect !== 'write' ||
-  controlContract.endpoints['fleet.list'].effect !== 'read'
+  controlContract.endpoints['fleet.list'].effect !== 'read' ||
+  controlContract.endpoints['usage.summary'].effect !== 'read'
 )
   throw new Error('operation effects lost');
 if (packageManifest.version !== ${JSON.stringify(VERSION)})
@@ -257,6 +286,11 @@ if (projectValidUntil(15_000, sample, { localWallNowMs: 20_000, localMonoNowMs: 
   throw new Error('clock freshness did not subtract RTT margin');
 if (typeof createUnaryControlClient !== 'function' || !controlHostContract.endpoints['host.doctor'])
   throw new Error('unary client or host contract missing');
+const { ControlClientOptionsSchema } = await import('@stitchmux/client/socket');
+if (ControlClientOptionsSchema.parse({ socket: '/x.sock', timeoutMs: 120_000 }).timeoutMs !== 120_000)
+  throw new Error('ControlClientOptionsSchema rejected timeoutMs 120_000');
+if (ControlClientOptionsSchema.safeParse({ socket: '/x.sock', timeoutMs: 120_001 }).success)
+  throw new Error('ControlClientOptionsSchema accepted timeoutMs > 120_000');
 `,
   );
   // StitchWire descriptor projection from the packed package.

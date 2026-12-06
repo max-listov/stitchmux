@@ -202,6 +202,7 @@ export function createDaemonApplication(
         closeClaudeHostProbes();
         owned.grantStreams.close();
         owned.controls.catalog.close();
+        owned.controls.machineUsage.close();
         await owned.observability.close();
       };
       return { value: owned };

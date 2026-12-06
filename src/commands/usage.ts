@@ -4,6 +4,7 @@ import { controlSocket } from '../control/transport/socketPath.ts';
 import { forwardIfRemote } from '../fleet/forward.ts';
 import { fleetUsage } from '../usage/fleetUsage.ts';
 import { UsageQuerySchema } from '../usage/schema.ts';
+import { MachineUsageSummaryInputSchema } from '../usage/summarySchema.ts';
 import { printLine } from '../util/stdout.ts';
 import { parseFlags } from './flags.ts';
 
@@ -14,6 +15,12 @@ export async function cmdUsage(args: string[]): Promise<number> {
     const values = {
       json: flags.bool('json'),
       fleet: flags.bool('fleet'),
+      summary: flags.bool('summary'),
+      resolution: flags.str('resolution'),
+      provider: flags.list('provider'),
+      model: flags.list('model'),
+      'await-refresh': flags.bool('await-refresh'),
+      'include-unattributed': flags.bool('include-unattributed'),
       since: flags.str('since'),
       until: flags.str('until'),
       timezone: flags.str('timezone'),
@@ -21,6 +28,54 @@ export async function cmdUsage(args: string[]): Promise<number> {
       'pipeline-cursor': flags.str('pipeline-cursor'),
       limit: flags.int('limit'),
     };
+    const summaryOnlyFlagsUsed =
+      values.resolution !== undefined ||
+      values.provider.length > 0 ||
+      values.model.length > 0 ||
+      values['await-refresh'] ||
+      values['include-unattributed'];
+    if (summaryOnlyFlagsUsed && !values.summary) {
+      throw new Error(
+        '--resolution, --provider, --model, --await-refresh and --include-unattributed require --summary',
+      );
+    }
+    if (values.summary) {
+      if (positionals.length > 0 || values.fleet) {
+        throw new Error('--summary cannot be combined with a session address or --fleet');
+      }
+      if (
+        values.cursor !== undefined ||
+        values['pipeline-cursor'] !== undefined ||
+        values.limit !== undefined
+      ) {
+        throw new Error('--summary cannot be combined with --cursor, --pipeline-cursor or --limit');
+      }
+      const input = MachineUsageSummaryInputSchema.parse({
+        ...(values.since !== undefined ? { since: values.since } : {}),
+        ...(values.until !== undefined ? { until: values.until } : {}),
+        ...(values.timezone !== undefined ? { timezone: values.timezone } : {}),
+        ...(values.resolution !== undefined ? { resolution: values.resolution } : {}),
+        ...(values.provider.length > 0 ? { providers: values.provider } : {}),
+        ...(values.model.length > 0 ? { models: values.model } : {}),
+        awaitRefresh: values['await-refresh'],
+        includeUnattributed: values['include-unattributed'],
+      });
+      const m = loadMachineConfig();
+      const client = createControlClient({ socket: controlSocket(m) });
+      try {
+        const result = await client['usage.summary'](input);
+        await printLine(JSON.stringify(result));
+        const incomplete =
+          result.provisional ||
+          result.refreshing ||
+          result.truncated ||
+          result.sources.some((s) => s.status !== 'ok' && s.status !== 'missing');
+        return incomplete ? 2 : 0;
+      } finally {
+        await client.close();
+      }
+    }
+
     if (positionals.length > 1 || (values.fleet && positionals.length))
       throw new Error('Choose one address or --fleet');
     if (values.fleet && values.cursor)

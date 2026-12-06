@@ -63,6 +63,10 @@ import {
   UsageSummarySchema,
 } from '../../usage/schema.ts';
 import {
+  MachineUsageSummaryInputSchema,
+  MachineUsageSummarySchema,
+} from '../../usage/summarySchema.ts';
+import {
   ControlCompactSchema,
   ControlContextOperationReadSchema,
   ControlContextOperationResultSchema,
@@ -222,6 +226,18 @@ export const controlContract = defineContract(
       expose: ['HTTP', 'CLI', 'MCP'],
       timeout: 7_000,
       tool: { name: 'usage_list' },
+    },
+    'usage.summary': {
+      method: 'POST',
+      path: '/usage/summary',
+      effect: 'read',
+      desc: 'Read machine-wide daily or hourly token usage buckets across all configured providers without conversation content',
+      input: MachineUsageSummaryInputSchema,
+      output: MachineUsageSummarySchema,
+      idempotent: true,
+      expose: ['HTTP', 'CLI', 'MCP'],
+      timeout: 20_000,
+      tool: { name: 'usage_summary' },
     },
     'identity.whois': {
       method: 'POST',

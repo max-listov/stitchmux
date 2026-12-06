@@ -6,6 +6,21 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+Add machine-wide usage.summary across five providers with zero-mutation SQLite scanning, browser-safe SDK schemas, and raised local client timeouts.
+
+### Added
+
+- Add `usage.summary` (`POST /control/usage/summary`, CLI `stitchmux usage --summary`, MCP `usage_summary`) to aggregate machine-wide token usage across `claude`, `codex`, `antigravity`, `opencode`, and `custom` sources ([usage.md](docs/architecture/usage.md)).
+  - Store incremental scans in an on-demand SQLite/WAL cache (`0o600` at birth) with per-root single-flight refreshes and fail-closed `768 KiB` response budgeting across buckets and unattributed slices.
+  - Export browser-safe schemas and helpers (`MachineUsageSummary*`, `classifyPromptTier`, `promptTokensOf`, `totalTokensOf`, `USAGE_SUMMARY_MAX_BYTES`) from `@stitchmux/client` ([README.md](docs/client/README.md)).
+  - Enforce App Grant default-deny, `scope: "all"`, and profile allowlist filtering on `usage.summary`, with opaque SHA-256 source fingerprints and a closed source-reason enum so raw OS paths never cross the contract boundary.
+- Add shared read-only SQLite helper `src/util/sqliteReadOnly.ts` handling cold and active WAL databases without mutating `.db`, `-wal`, missing sidecars, or parent directory mtimes, and add optional `opencodeDataDir` to `MachineConfig`.
+
+### Changed
+
+- Raise `ControlClientOptionsSchema.timeoutMs` maximum from `65_000` to `120_000` (keeping the `65_000` default) so local `@stitchmux/client/socket` callers can invoke `account.probe` without premature client aborts ([README.md](docs/client/README.md)).
+- Route `withReadOnlySummariesDb` in `src/agent/antigravity/subagentDb.ts` through the shared zero-mutation SQLite helper and update `stitchdevkit` to `0.306.3`.
+
 ## [0.103.2] — 2026-12-06
 
 Ensure tag release publish-sdk and activate jobs run after exact-SHA candidate CI reuse.

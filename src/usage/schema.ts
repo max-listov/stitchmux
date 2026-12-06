@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { IanaTimezoneSchema } from './summarySchema.ts';
 
 export const USAGE_MAX_BYTES = 256 * 1024;
 export const USAGE_SLICE_BYTES = 4 * 1024 * 1024;
@@ -76,18 +77,7 @@ export const UsageQuerySchema = z
       .datetime()
       .transform((value) => new Date(value).toISOString())
       .optional(),
-    timezone: z
-      .string()
-      .max(128)
-      .refine((value) => {
-        try {
-          new Intl.DateTimeFormat('en', { timeZone: value });
-          return true;
-        } catch {
-          return false;
-        }
-      }, 'Invalid IANA timezone')
-      .default('UTC'),
+    timezone: IanaTimezoneSchema.default('UTC'),
     cursor: z.string().max(2048).nullable().default(null),
     pipelineCursor: z.string().max(2048).nullable().default(null),
     limit: z.int().min(1).max(100).default(100),

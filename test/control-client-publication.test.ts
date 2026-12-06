@@ -18,12 +18,14 @@ import {
   type ClientArchive,
   NPM_REGISTRY,
 } from '../scripts/control-client-archive.ts';
+import { resolveClientPackageVersion } from '../scripts/package-client.ts';
 import {
   CLIENT_REPOSITORY,
   CLIENT_WORKFLOW_PATH,
   inspectClientInRegistry,
   publishAndVerifyClient,
 } from '../scripts/publish-control-client.ts';
+import { ControlClientOptionsSchema } from '../src/control/transport/connection.ts';
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -360,7 +362,24 @@ test('publishAndVerifyClient reuses an already-verified version without republis
 });
 
 test('stitchdevkit stays in devDependencies only and never enters runtime dependencies', () => {
-  expect(rootManifest.devDependencies.stitchdevkit).toBe('0.304.1');
+  expect(rootManifest.devDependencies.stitchdevkit).toBe('0.306.3');
   expect('stitchdevkit' in rootManifest.dependencies).toBe(false);
   expect('stitchdevkit' in rootManifest.peerDependencies).toBe(false);
+});
+
+test('resolveClientPackageVersion validates strict SemVer 2.0.0 prereleases and ControlClientOptionsSchema allows 120s timeoutMs', () => {
+  expect(resolveClientPackageVersion('0.103.2-dev.s0123456789ab')).toBe(
+    '0.103.2-dev.s0123456789ab',
+  );
+  // SemVer 2.0.0 forbids numeric prerelease identifiers with leading zeros.
+  expect(() => resolveClientPackageVersion('0.103.2-dev.012345')).toThrow(/Invalid client package/);
+  expect(() => resolveClientPackageVersion('not-semver')).toThrow(/Invalid client package/);
+
+  expect(ControlClientOptionsSchema.parse({ socket: '/x.sock' }).timeoutMs).toBe(65_000);
+  expect(
+    ControlClientOptionsSchema.parse({ socket: '/x.sock', timeoutMs: 120_000 }).timeoutMs,
+  ).toBe(120_000);
+  expect(
+    ControlClientOptionsSchema.safeParse({ socket: '/x.sock', timeoutMs: 120_001 }).success,
+  ).toBe(false);
 });

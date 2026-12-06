@@ -139,3 +139,79 @@ test('packed @stitchmux/client discovers IPC without provider binaries and strea
   // Packing the client is a whole build: about 1–2 minutes on a machine busy with other work (the
   // same stage took 1:53 at load average 50). The bound fails a hang, not a busy machine.
 }, 180_000);
+
+test('packageClient supports strict SemVer prerelease version override without mutating root package.json', async () => {
+  const root = mkdtempSync('/tmp/stitchmux-dev-sdk-ver-');
+  const devVersion = `${VERSION}-dev.s0123456789ab`;
+  const rootManifestBefore = readFileSync(join(REPO_ROOT, 'package.json'), 'utf8');
+  try {
+    const packed = await packageClient(root, { version: devVersion });
+    expect(packed.version).toBe(devVersion);
+    expect(packed.artifact).toEndWith(`stitchmux-client-${devVersion}.tgz`);
+    expect(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).toBe(rootManifestBefore);
+
+    const consumer = join(root, 'consumer');
+    const pkgDir = join(consumer, 'node_modules', '@stitchmux', 'client');
+    mkdirSync(pkgDir, { recursive: true });
+    const untar = Bun.spawnSync(
+      ['tar', '-xzf', packed.artifact, '-C', pkgDir, '--strip-components=1'],
+      { stdout: 'pipe', stderr: 'pipe' },
+    );
+    expect(untar.exitCode).toBe(0);
+    const pkgJson = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')) as {
+      version: string;
+    };
+    expect(pkgJson.version).toBe(devVersion);
+    symlinkSync(join(REPO_ROOT, 'node_modules', 'zod'), join(consumer, 'node_modules', 'zod'));
+    symlinkSync(
+      join(REPO_ROOT, 'node_modules', 'stitchkit'),
+      join(consumer, 'node_modules', 'stitchkit'),
+    );
+    const check = Bun.spawnSync(
+      [
+        process.execPath,
+        '--no-env-file',
+        '--no-install',
+        '--eval',
+        `const a = await import("@stitchmux/client");
+         const b = await import("@stitchmux/client/monitoring");
+         if (a.CONTROL_CLIENT_VERSION !== ${JSON.stringify(devVersion)}) throw Error("client version mismatch: " + a.CONTROL_CLIENT_VERSION);
+         if (b.MONITORING_READER_VERSION !== ${JSON.stringify(devVersion)}) throw Error("monitoring version mismatch: " + b.MONITORING_READER_VERSION);
+         console.log("ok");`,
+      ],
+      { cwd: consumer, stdout: 'pipe', stderr: 'pipe' },
+    );
+    expect({
+      code: check.exitCode,
+      out: check.stdout.toString().trim(),
+      err: check.stderr.toString(),
+    }).toEqual({ code: 0, out: 'ok', err: '' });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 180_000);
+
+test('package-client CLI rejects empty --version= and repeated --version flags', () => {
+  const script = join(REPO_ROOT, 'scripts', 'package-client.ts');
+  const empty = Bun.spawnSync([process.execPath, script, '/tmp/unused-dir', '--version='], {
+    cwd: REPO_ROOT,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  expect(empty.exitCode).not.toBe(0);
+  expect(empty.stderr.toString()).toContain('--version requires a SemVer value');
+
+  const repeated = Bun.spawnSync(
+    [
+      process.execPath,
+      script,
+      '/tmp/unused-dir',
+      '--version',
+      '0.1.0-dev.s0123456789ab',
+      '--version=0.1.0-dev.sabcdef012345',
+    ],
+    { cwd: REPO_ROOT, stdout: 'pipe', stderr: 'pipe' },
+  );
+  expect(repeated.exitCode).not.toBe(0);
+  expect(repeated.stderr.toString()).toContain('--version may only be specified once');
+});

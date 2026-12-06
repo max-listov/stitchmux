@@ -47,8 +47,10 @@ const FORBIDDEN_MODULES = [
  * refusal and effect unions cannot silently widen to `string` or `any`.
  */
 const CONSUMER_TYPECHECK_PROOF = `import {
+  AccountListResultSchema,
   AccountWatchSnapshotSchema,
   classifyControlFailure,
+  classifyPromptTier,
   controlContract,
   controlHostContract,
   type ControlUnaryClient,
@@ -69,6 +71,11 @@ const CONSUMER_TYPECHECK_PROOF = `import {
   HostMacosTmuxAgentSchema,
   isNonRetryableControlFailure,
   LogPayloadSchema,
+  type MachineUsageSummary,
+  type MachineUsageSummaryInput,
+  MachineUsageSummaryInputSchema,
+  MachineUsageSummarySchema,
+  MachineUsageTokenTotalsSchema,
   NativeContextUsageSchema,
   type OperationEffect,
   PermissionModeSchema,
@@ -83,6 +90,7 @@ const CONSUMER_TYPECHECK_PROOF = `import {
   SessionChatRequestSchema,
   SessionChatResponseSchema,
   SessionMcpServerSchema,
+  totalTokensOf,
   type UsageSummary,
 } from '@stitchmux/client';
 import { MonitoringSnapshotReadSchema, readMonitoringStatus } from '@stitchmux/client/monitoring';
@@ -112,6 +120,7 @@ const stopEffect: OperationEffect = controlContract.endpoints['session.stop'].ef
 const adoptEffect: OperationEffect = controlContract.endpoints['external.adopt'].effect;
 const discoverEffect: OperationEffect = controlContract.endpoints['external.discover'].effect;
 const chatEffect: OperationEffect = controlContract.endpoints['session.chat'].effect;
+const usageSummaryEffect: OperationEffect = controlContract.endpoints['usage.summary'].effect;
 // @ts-expect-error An unknown operation effect must be rejected by the published types.
 const invalidEffect: OperationEffect = 'not-a-control-effect';
 
@@ -120,6 +129,20 @@ const injected = createInjectedControlClient(async () => new Response('{}'), {
 });
 const unary: ControlUnaryClient = createUnaryControlClient(async () => new Response('{}'));
 const readUsage: (input: { address: string }) => Promise<UsageSummary> = injected['usage.read'];
+const readMachineUsage: (input: MachineUsageSummaryInput) => Promise<MachineUsageSummary> =
+  injected['usage.summary'];
+const listAccounts = resident['account.list'];
+const promptTier = classifyPromptTier(250_000);
+const tokenSum = totalTokensOf(
+  MachineUsageTokenTotalsSchema.parse({
+    uncachedInputTokens: 100,
+    cachedInputTokens: 200,
+    cacheCreationTokens: 50,
+    cacheCreation1hTokens: 20,
+    outputTokens: 80,
+    reasoningTokens: 30,
+  }),
+);
 const watchAccountsStream = injected.watchAccounts;
 const inspectHost = injected['host.doctor'];
 const readIdentity = injected.identity;
@@ -140,6 +163,7 @@ const sampleSubagentStep: RuntimeSubagent['activeStep'] = RuntimeSubagentActiveS
 });
 
 export {
+  AccountListResultSchema,
   AccountWatchSnapshotSchema,
   adoptEffect,
   adoptExternal,
@@ -164,12 +188,17 @@ export {
   inspectHost,
   invalidEffect,
   isNonRetryableControlFailure,
+  listAccounts,
   LogPayloadSchema,
+  MachineUsageSummaryInputSchema,
+  MachineUsageSummarySchema,
   MonitoringSnapshotReadSchema,
   NativeContextUsageSchema,
   PermissionModeSchema,
   profile,
+  promptTier,
   readIdentity,
+  readMachineUsage,
   readMonitoringStatus,
   readStatus,
   readUsage,
@@ -183,8 +212,10 @@ export {
   SessionMcpServerSchema,
   setSessionChat,
   stopEffect,
+  tokenSum,
   unary,
   unknownRefusal,
+  usageSummaryEffect,
   validUntil,
   version,
   wakeOnlyRefusal,
@@ -192,16 +223,36 @@ export {
 };
 `;
 
+const SEMVER_PRERELEASE_RE =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?$/;
+
+/** Validate an explicit client package version override (strict SemVer 2.0.0 without build meta). */
+export function resolveClientPackageVersion(override?: string): string {
+  if (override === undefined) return VERSION;
+  const trimmed = override.trim();
+  if (!SEMVER_PRERELEASE_RE.test(trimmed)) {
+    throw new Error(
+      `Invalid client package version "${override}": expected strict SemVer 2.0.0 (e.g. 1.2.3 or 1.2.3-dev.sabcdef123456)`,
+    );
+  }
+  return trimmed;
+}
+
 /**
  * Build `@stitchmux/client` over one module graph via StitchKit's `buildClientPackage`, keeping
  * `zod` and `stitchkit` as peers, replacing the root `package.json` import with `{ version }`,
  * proving Node + Bun imports and Bundler + NodeNext consumer types, and writing `client.sha256`.
  */
-export async function packageClient(directory: string): Promise<{
+export async function packageClient(
+  directory: string,
+  options: { version?: string } = {},
+): Promise<{
   artifact: string;
   sha256: string;
   bytes: number;
+  version: string;
 }> {
+  const targetVersion = resolveClientPackageVersion(options.version);
   const destination = resolve(directory);
   const sourcePackage = PackageSchema.parse(
     JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8')),
@@ -229,7 +280,7 @@ export async function packageClient(directory: string): Promise<{
 
     const built = await buildClientPackage({
       name: CLIENT_NAME,
-      version: VERSION,
+      version: targetVersion,
       entries: ENTRIES,
       tsconfig: join(ROOT, 'tsconfig.json'),
       peerDependencies: {
@@ -254,14 +305,31 @@ export async function packageClient(directory: string): Promise<{
       exportedFiles: ['./native-stream.json', './package.json'],
       // `src/util/version.ts` imports the root `package.json` for one field; ship only `version`.
       replaceModules: {
-        [join(ROOT, 'package.json')]: JSON.stringify({ version: VERSION }),
+        [join(ROOT, 'package.json')]: JSON.stringify({ version: targetVersion }),
       },
       proof: {
         typecheck: [consumerProofPath],
         exports: {
           '.': [
             'CONTROL_CLIENT_VERSION',
+            'IanaTimezoneSchema',
+            'MachineUsageBucketSchema',
+            'MachineUsageProviderSummarySchema',
+            'MachineUsageSourceSchema',
+            'MachineUsageSummaryInputSchema',
+            'MachineUsageSummarySchema',
+            'MachineUsageTokenTotalsSchema',
+            'MachineUsageUnattributedSchema',
+            'USAGE_SUMMARY_MAX_BYTES',
+            'UsageCostBasisSchema',
+            'UsagePromptTierSchema',
+            'UsageProviderSchema',
+            'UsageResolutionSchema',
+            'UsageSourceReasonSchema',
+            'UsageSourceStatusSchema',
+            'UsageSpeedSchema',
             'classifyControlFailure',
+            'classifyPromptTier',
             'controlContract',
             'controlEventsContract',
             'controlHostContract',
@@ -270,9 +338,11 @@ export async function packageClient(directory: string): Promise<{
             'externalClockNow',
             'isNonRetryableControlFailure',
             'projectValidUntil',
+            'promptTokensOf',
             'reconcileUnknownDelivery',
             'refusals',
             'sampleExternalClock',
+            'totalTokensOf',
           ],
           './socket': ['ControlClientOptionsSchema', 'createControlClient', 'createControlProxy'],
           './monitoring': [
@@ -285,7 +355,7 @@ export async function packageClient(directory: string): Promise<{
       executables: { bun: process.execPath },
     });
 
-    const expectedName = `stitchmux-client-${VERSION}.tgz`;
+    const expectedName = `stitchmux-client-${targetVersion}.tgz`;
     if (basename(built.tarball) !== expectedName) {
       throw new Error(`Unexpected client archive: ${built.tarball}`);
     }
@@ -293,14 +363,46 @@ export async function packageClient(directory: string): Promise<{
       join(destination, 'client.sha256'),
       `${built.sha256}  ${basename(built.tarball)}\n`,
     );
-    return { artifact: built.tarball, sha256: built.sha256, bytes: built.bytes };
+    return {
+      artifact: built.tarball,
+      sha256: built.sha256,
+      bytes: built.bytes,
+      version: targetVersion,
+    };
   } finally {
     await rm(work, { recursive: true, force: true });
   }
 }
 
 if (import.meta.main) {
-  const destination = Bun.argv[2];
-  if (!destination) throw new Error('usage: bun scripts/package-client.ts <output-directory>');
-  console.log(JSON.stringify(await packageClient(destination)));
+  const args = Bun.argv.slice(2);
+  let destination: string | undefined;
+  let version: string | undefined;
+  const setVersion = (value: string | undefined): void => {
+    if (version !== undefined) throw new Error('--version may only be specified once');
+    if (value === undefined || value.trim() === '') {
+      throw new Error('--version requires a SemVer value');
+    }
+    version = value;
+  };
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--version') {
+      setVersion(args[++i]);
+    } else if (arg?.startsWith('--version=')) {
+      setVersion(arg.slice('--version='.length));
+    } else if (arg && !arg.startsWith('-') && destination === undefined) {
+      destination = arg;
+    } else {
+      throw new Error(
+        `usage: bun scripts/package-client.ts <output-directory> [--version <semver>]`,
+      );
+    }
+  }
+  if (!destination) {
+    throw new Error('usage: bun scripts/package-client.ts <output-directory> [--version <semver>]');
+  }
+  console.log(
+    JSON.stringify(await packageClient(destination, version !== undefined ? { version } : {})),
+  );
 }

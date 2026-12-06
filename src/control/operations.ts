@@ -2,6 +2,7 @@ import { type ApplicationAdmission, createBoundedAdmission } from 'stitchkit/app
 import type { z } from 'zod';
 import type { ExternalStatusPublisher } from '../external/residentPublisher.ts';
 import type { MachineConfig } from '../types.ts';
+import { MachineUsageService } from '../usage/summary/service.ts';
 import { HostCatalogCache } from './modelCatalogCache.ts';
 import { readControlModels } from './models.ts';
 import { attachmentOperations } from './operations/attachment.ts';
@@ -44,6 +45,7 @@ export function createControlOperations(
   });
   // The host catalog outlives the call that asked for it; see `modelCatalogCache.ts`.
   const catalog = new HostCatalogCache((input, signal) => readControlModels(m, input, signal));
+  const machineUsage = new MachineUsageService();
   const context: OperationContext = {
     m,
     publisher,
@@ -52,6 +54,7 @@ export function createControlOperations(
     waits,
     reads,
     catalog,
+    machineUsage,
     dependencies,
   };
   const terminalPrompts = new TerminalPrompts(m);
@@ -118,7 +121,7 @@ export function createControlOperations(
         ]),
       ) as typeof operations)
     : operations;
-  return { operations: measured, mutations, waits, reads, catalog };
+  return { operations: measured, mutations, waits, reads, catalog, machineUsage };
 }
 
 export type ControlOperations = ReturnType<typeof createControlOperations>['operations'];

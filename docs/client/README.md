@@ -112,6 +112,22 @@ The root `@stitchmux/client` entry exports pure browser-safe helpers shared by r
   attempts, deadline, and `AbortSignal` to settle an uncertain message delivery without
   resubmitting it, short-circuiting immediately on non-retryable failures.
 
+## Machine usage summary and provider accounts
+
+- **`usage.summary`** (`controlContract`) returns a machine-wide token rollup across `claude`,
+  `codex`, `antigravity`, `opencode`, and `custom` sources, grouped by `day` or UTC `hourStart`,
+  `sourceFingerprint`, `provider`, `model`, `rateModel`, `speed`, `promptTier`, and `costBasis`.
+  The root `@stitchmux/client` entry exports the browser-safe schemas and helpers
+  (`MachineUsageSummaryInputSchema`, `MachineUsageSummarySchema`, `MachineUsageBucketSchema`,
+  `MachineUsageTokenTotalsSchema`, `classifyPromptTier`, `promptTokensOf`, `totalTokensOf`,
+  `USAGE_SUMMARY_MAX_BYTES`). For App Grants, `usage.summary` is default-deny and requires
+  `scope: 'all'`; returned roots are filtered by the grant's `profiles` allowlist (empty `profiles`
+  permits only `default`; pass `profiles: ['*']` to include all named profiles and sibling roots).
+- **`account.list` and `account.probe`** (`controlHostContract`, local socket client via
+  `@stitchmux/client/socket`) report configured provider accounts and live plan quota windows.
+  `createControlClient({ socket, timeoutMs })` accepts `timeoutMs` up to `120_000` (default
+  `65_000`) so local callers invoking `account.probe` can accommodate long provider probes.
+
 ## Monitoring snapshots
 
 ```ts

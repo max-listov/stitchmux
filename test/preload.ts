@@ -33,12 +33,15 @@ for (const key of [
   'STITCHMUX_CHAT_CREDENTIAL',
   'STITCHMUX_BOOTSTRAP_GENERATION',
   'STITCHMUX_RC_PREFIX',
+  'OPENCODE_DATA_DIR',
 ])
   delete process.env[key];
 process.env.STITCHMUX_STATE_DIR = join(root, 'state', 'stitchmux');
 process.env.STITCHMUX_CACHE_DIR = join(root, 'cache', 'stitchmux');
 process.env.STITCHMUX_DATA_DIR = join(root, 'data', 'stitchmux');
 process.env.STITCHMUX_CONFIG = join(root, 'config', 'stitchmux', 'machine.json');
+process.env.XDG_CONFIG_HOME = join(root, 'config');
+process.env.XDG_DATA_HOME = join(root, 'data');
 process.env.STITCHMUX_TEST_HOME = root;
 // Temporary directories the tests make through `tmpdir()` land inside this root and go with it.
 // On Linux `tmpdir()` is `/tmp`, and three full runs left more than a thousand directories there.

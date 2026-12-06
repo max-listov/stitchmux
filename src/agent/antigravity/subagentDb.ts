@@ -1,7 +1,8 @@
-import { Database } from 'bun:sqlite';
-import { existsSync, statSync } from 'node:fs';
+import type { Database } from 'bun:sqlite';
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RuntimeSubagentState } from '../../runtime/projectionSchema.ts';
+import { withReadOnlySqlite } from '../../util/sqliteReadOnly.ts';
 import { normalizeIsoTimestamp } from './subagentTelemetry.ts';
 
 export const ANTIGRAVITY_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -36,32 +37,15 @@ export function summariesDbPresence(dbPath: string): 'present' | 'absent' | 'unr
 }
 
 /**
- * Open a live WAL-mode Antigravity SQLite database read-only without `immutable=1`.
- *
- * `immutable=1` ignores uncheckpointed `-wal` frames, and Bun's Linux SQLite build does not
- * enable `SQLITE_OPEN_URI` (so `file:...?mode=ro` fails with `SQLITE_CANTOPEN` on Linux).
- * Prefer `{ readonly: true }`, falling back to `{ create: false }` + `PRAGMA query_only = ON`
- * only if a cold WAL file without `-shm` refuses read-only open.
+ * Open a live WAL-mode Antigravity SQLite database strictly read-only via the shared zero-mutation
+ * helper. Returns `null` when the file is absent or cannot be read.
  */
 export function withReadOnlySummariesDb<T>(dbPath: string, fn: (db: Database) => T): T | null {
-  if (!existsSync(dbPath)) return null;
-  for (const options of [{ readonly: true }, { create: false }] as const) {
-    let db: Database;
-    try {
-      db = new Database(dbPath, options);
-    } catch {
-      continue;
-    }
-    try {
-      db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 1000;');
-      return fn(db);
-    } catch {
-      // Try fallback open mode if read-only open could not map cold WAL state.
-    } finally {
-      db.close();
-    }
+  try {
+    return withReadOnlySqlite(dbPath, fn, { busyTimeoutMs: 1000 });
+  } catch {
+    return null;
   }
-  return null;
 }
 
 export function isTruthyFlag(value: unknown): boolean {

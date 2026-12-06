@@ -56,6 +56,25 @@ test('the package root loads in a browser: no process, SharedArrayBuffer or Node
   const client = await loadInBrowser('src/client.ts');
   const usage = client.UsageReadSchema as { safeParse: (value: unknown) => { success: boolean } };
   expect(usage.safeParse({ address: 'host-a:agent-a' }).success).toBe(true);
+  const summaryInput = client.MachineUsageSummaryInputSchema as {
+    safeParse: (value: unknown) => { success: boolean };
+  };
+  expect(summaryInput.safeParse({ resolution: 'hour', timezone: 'UTC' }).success).toBe(true);
+  const totalsSchema = client.MachineUsageTokenTotalsSchema as {
+    safeParse: (value: unknown) => { success: boolean };
+  };
+  expect(
+    totalsSchema.safeParse({
+      uncachedInputTokens: 10,
+      cachedInputTokens: 20,
+      cacheCreationTokens: 5,
+      cacheCreation1hTokens: 6,
+      outputTokens: 10,
+      reasoningTokens: 0,
+    }).success,
+  ).toBe(false);
+  expect(typeof client.classifyPromptTier).toBe('function');
+  expect(typeof client.totalTokensOf).toBe('function');
   expect(typeof client.createInjectedControlClient).toBe('function');
   expect(client.refusals).toBeDefined();
   // The client over the local socket is its own entry point.

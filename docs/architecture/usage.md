@@ -3,7 +3,7 @@ title: Инкрементальный учёт расхода сессий
 description: Native usage, SQLite checkpoints, bounded запросы и явная полнота измерений без выгрузки переписки.
 status: active
 created: 2026-09-09 15:37 +07:00
-updated: 2026-12-02 23:08 +08:00
+updated: 2026-12-06 20:20 +04:00
 type: architecture
 ---
 
@@ -206,3 +206,76 @@ snapshot readers, поэтому порядок journal → ready при promoti
 вызове; результаты целиком не кешируются. `test/file-snapshot.test.ts` проверяет отдельного
 writer, mutation caller, atomic replacement, restored mtime, symlink target, malformed config
 и promoted journal. Метрики files разделяют revision checks и повторные loads.
+
+# Machine-level сводка (`usage.summary`)
+
+Для fleet-аналитики и локальных дашбордов (расход машины целиком, включая неуправляемые и внешние
+сессии всех пяти провайдеров) в `controlContract` добавлена отдельная операция `usage.summary`
+(`POST /control/usage/summary`, timeout 20 с, `CLI` `stitchmux usage --summary`, `MCP` `usage_summary`).
+
+```sh
+stitchmux usage --summary --since 2026-12-01T00:00:00Z --until 2026-12-07T00:00:00Z --resolution day --json
+stitchmux usage --summary --resolution hour --provider claude --provider codex --await-refresh --json
+```
+
+## Провайдеры и нормализация
+
+| Провайдер | Источники | Ключевые инварианты |
+| --- | --- | --- |
+| `claude` | `~/.claude/projects` + настроенные `claudeProfiles` (`claude-multiprofile/profiles.json`) | Потоковый JSONL; 6 каналов токенов (`cacheCreation1hTokens <= cacheCreationTokens`, `reasoningTokens <= outputTokens`); `speed`, `costUSD`, вложенные `advisor_message` iterations; `<synthetic>` исключён; дубли streaming-снимков сливаются per-channel `max`. |
+| `codex` | `codexSessionsDir` и `archived_sessions` (`.jsonl` и `.jsonl.zst`) | Потоковая декомпрессия `createZstdDecompress()`; приоритет `token_usage_record` (`codex:resp:<id>`) с rebase `lastCumulative` без 2× дубля с `token_count`; `uncachedInputTokens = input - cached - cacheWrite`; `service_tier` → `speed`; подавление burst-копий при fork (<1 с); non-usage compaction lines >16 MiB пропускаются без ложного `malformed`. |
+| `antigravity` | `antigravityDataDir/conversations/*.db` + sibling-профили | Read-only SQLite; BigInt protobuf-декодер с sentinel guard (`>= 2^63`); асинхронная пагинация `gen_metadata` (16) и `steps` (`idx, metadata`, без `step_payload`, 256); таблица `MODEL_IDS` + learning + `normalizeAntigravityRateModel`; Union-Find дедупликация шагов/ретраев. |
+| `opencode` | `opencodeDataDir` (`opencode*.db` + `storage/message/**/*.json`) | Чтение обеих схем (`session_message` v2 `type IN ('assistant', 'compaction')` и `message` v1 без перезаписи v2) + рекурсивный legacy JSON + фильтрация `session_v2` fork boundaries; `outputTokens = output + reasoning`; SQLite `json_object(...)` проекция и инкрементальный скан по `(dev:ino, rowid, time_created)` с идемпотентным учётом malformed IDs. |
+| `custom` | `stateDir/usage/*.sqlite` (`contributions`) | Строго `fact.runtime === 'custom'` (через `UsageFactSchema`), USD-only `reportedCostUsd`, записи без timestamp сохраняются в `unattributed`. |
+
+## Схема, бюджет и приватность
+
+- **Browser-safe схемы** (`src/usage/summarySchema.ts`, реэкспорт из `@stitchmux/client`):
+  `MachineUsageSummaryInputSchema`, `MachineUsageSummarySchema`, `MachineUsageBucketSchema`,
+  `MachineUsageTokenTotalsSchema`, `classifyPromptTier`, `promptTokensOf`, `totalTokensOf`,
+  `USAGE_SUMMARY_MAX_BYTES` (768 KiB).
+- **Ключ бакета:** `(sourceFingerprint, day, hourStart, provider, model, rateModel, speed,
+  promptTier, costBasis)`. `day` считается в запрошенной IANA timezone с DST-safe 15-минутным
+  кэшем; `hourStart` — строгий UTC-час (`YYYY-MM-DDTHH:00:00.000Z`) при `resolution: 'hour'` и
+  `null` при `resolution: 'day'` (проверено `.refine()` на `MachineUsageSummarySchema`).
+- **Pricing-ready поля:** `promptTier` (`base`, `above_128k`, `above_200k`, `above_272k`,
+  `above_1000k`), `costBasis` (`provider-reported` | `unreported`), `rateModel`, `speed`,
+  `cacheCreation1hTokens` и `reasoningTokens` (оба — строгие подмножества `cacheCreationTokens` и
+  `outputTokens` соответственно) позволяют внешнему pricing engine считать стоимость без двойного
+  учёта и без скачивания сырых записей.
+- **Точные сессии и непрозрачные идентификаторы:** `distinctSessions` считается точно на уровнях
+  source, provider и machine (сумма `buckets[].sessions` не равна числу сессий из-за multi-day и
+  multi-model сессий). `source.fingerprint` (SHA-256 от `machine + provider + canonicalPath + dev`)
+  идентифицирует корень машины; `source.physicalSourceId` (SHA-256 от host-local `provider + dev + ino`)
+  детектирует физические алиасы директорий **в пределах одного хоста**. Сырые пути ОС и тексты
+  ошибок ОС в ответ не попадают (`reason` — закрытый enum).
+- **Бюджет ответа:** `768 KiB` fail-closed суммарно на `buckets` и `unattributed`. При превышении
+  бюджета лишние элементы отбрасываются с явными флагами `truncated: true` и `omittedBuckets > 0`.
+
+## Read-only SQLite, кэш и concurrency
+
+- **`src/util/sqliteReadOnly.ts`:** общий read-only helper (синхронный и `withReadOnlySqliteAsync`,
+  используется и в `antigravity/subagentDb.ts`). Отклоняет symlinks (`lstatSync` + `O_NOFOLLOW`),
+  проверяет 16-байтный SQLite magic и 20-байтный header до открытия live-файла: для WAL без `-shm`
+  с пустым/отсутствующим `-wal` идёт через `mode=ro&immutable=1` (или in-memory downgrade заголовка),
+  при непустом `-wal` без `-shm` копирует `.db` + `.db-wal` в приватный `0o700` temp-каталог
+  (`0o600` на копиях, защищено от read-only `0o400` источников и checkpoint-гонки `-wal`). Живые
+  `.db`, `-wal`, отсутствующие sidecars и mtime каталогов не изменяются; для активных WAL БД с уже
+  существующим `-shm` используется стандартное read-only отображение существующего `-shm`.
+- **Кэш (`src/usage/summary/cache.ts`):** реляционный SQLite/WAL (`files` + `records`) под
+  `CACHE_DIR/usage-summary/<sha256(stateDir)>.sqlite`, создаётся с правами `0o600` при рождении
+  в цепочке каталогов `0o700` через `writeFileAtomicSync({ replace: false, mode: 0o600 })`.
+- **On-demand single-flight (`src/usage/summary/service.ts` + `walkAndRefresh.ts`):** фонового
+  опроса в idle нет. Операция `usage.summary` работает вне пула `reads` (чтобы сканирование дисков
+  не вытесняло быстрые `session.*` / `usage.read` запросы). На каждый root поддерживается один
+  inflight refresh; `awaitRefresh: false` (default) отдаёт кэш сразу с `provisional: true`,
+  `retryAfterMs: 1000` (фоновые ошибки перехватываются без unhandled rejections), а
+  `awaitRefresh: true` ждёт в пределах 12-секундного бюджета и перепроверяет присоединившиеся
+  вызовы. На остановке демона все сканы прерываются через service-owned `AbortController`, кэши
+  закрываются после завершения активных проходов, а запросы получают типизированный отказ
+  `CANCELLED` / `UNAVAILABLE`.
+- **Границы доступа и изоляция:** `usage.summary` отсутствует в `DEFAULT_APP_GRANT_OPERATIONS`
+  (default-deny); для App Grant требуются явная операция `usage.summary` и `scope: 'all'`, а корни
+  провайдеров фильтруются по `grant.profiles` (Codex `archived_sessions` авторизуется как профиль
+  `default`). При `STITCHMUX_TEST_HOME` и `pluginMode: true` discovery корней fail-closed не
+  выходит в ambient `HOME` / `XDG_*` оператора.

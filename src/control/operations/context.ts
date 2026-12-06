@@ -5,6 +5,7 @@ import type { ListRow } from '../../inventory/rows.ts';
 import type { DaemonPerformance } from '../../monitoring/performance.ts';
 import type { createManagedSession } from '../../session/create.ts';
 import type { MachineConfig } from '../../types.ts';
+import type { MachineUsageService } from '../../usage/summary/service.ts';
 import type { HostCatalogCache } from '../modelCatalogCache.ts';
 import type { ControlPublisher } from '../publisher.ts';
 
@@ -34,5 +35,6 @@ export interface OperationContext {
   waits: BoundedAdmission;
   reads: BoundedAdmission;
   catalog: HostCatalogCache;
+  machineUsage?: MachineUsageService;
   dependencies: ControlOperationDependencies;
 }
