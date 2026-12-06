@@ -209,13 +209,12 @@ jobs:
           cp "$releases/$archive" "$RUNNER_TEMP/sdk/$archive"
           echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/sdk/$archive" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
-      - name: Extract changelog section
+      - name: Build GitHub Release notes
         if: steps.fresh.outputs.exists != 'true'
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          BODY=$(awk "/^## \\[$VERSION\\]/{found=1; next} /^## \\[/{if(found) exit} found{print}" CHANGELOG.md)
-          if [ -z "$BODY" ]; then BODY="stitchmux $GITHUB_REF_NAME"; fi
-          echo "$BODY" > /tmp/release-notes.md
+          bun scripts/release.ts --release-notes /tmp/release-notes.md \
+            "${GITHUB_REF_NAME#v}" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" \
+            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases"
 
       - name: Prepare GitHub draft
         if: steps.fresh.outputs.exists != 'true'
@@ -224,7 +223,10 @@ jobs:
         run: |
           if [ "${{ steps.fresh.outputs.draft }}" != 'true' ]; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" \
-              --title "stitchmux $GITHUB_REF_NAME" --notes-file /tmp/release-notes.md --draft
+              --title "StitchMux $GITHUB_REF_NAME" --notes-file /tmp/release-notes.md --draft
+          else
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --title "StitchMux $GITHUB_REF_NAME" --notes-file /tmp/release-notes.md
           fi
           gh release upload "$GITHUB_REF_NAME" --clobber \
             "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/stitchmux.js" "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/release.json" scripts/install.sh \

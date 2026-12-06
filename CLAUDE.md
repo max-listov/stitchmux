@@ -104,8 +104,22 @@ takes a release only once it is `autoUpdateSettleSeconds` old by its own `releas
 default), while `stitchmux update` on the first machine takes it at once. 0.91.1 reached production on
 the third minute of its window because nothing held it.
 
-CHANGELOG lines describe what changed for a user; "X remains intact" and "Y is retained" describe
-what did not, and do not belong there.
+### Public changelog brief (Keep a Changelog 2.0.0)
+`CHANGELOG.md` is validated fail-closed by `scripts/release.ts` (`--commit`, `--tag`, `--release-notes`)
+and CI via `stitchdevkit/release/library`:
+- Write in English only. Describe what changed for a user; "X remains intact" and "Y is retained"
+  describe what did not, and do not belong there.
+- Start each version section (and non-empty `[Unreleased]`) with one plain-text summary paragraph
+  of 10–160 characters (no backticks, markdown links, raw URLs, or headings).
+- Group entries under canonical `###` sections (`⚠️ Breaking changes` first with a required
+  `**Who must act:** <audience>` line, `Security`, `Highlights`, `Added`, `Changed`, `Deprecated`,
+  `Removed`, `Fixed`). Never write a flat bullet list before the first `###`, never split sibling
+  simple top-level bullets with blank lines, and never put breaking changes or `### Removed` in a
+  patch release.
+- Keep top-level bullet headlines ≤ 300 characters and move details into indented sub-bullets. Link
+  public `docs/...` files with relative markdown links (for example
+  `[session-identity.md](docs/architecture/session-identity.md)`) so CI verifies them on disk and
+  rewrites them to immutable `blob/<tag>/...` GitHub URLs; never cite unlinked private paths.
 
 ## One canonical working checkout
 Implementation, commits and the local release ceremony run from the maintainer's normal working

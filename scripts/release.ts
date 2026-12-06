@@ -16,11 +16,17 @@
 //                                    the check between them and reports each step as it goes.
 //   bun run stage                 → build bundle → the cache's staged/ (local `stitchmux update` test)
 //   bun scripts/release.ts --ci-assets URL  → bundle + manifest at URL (CI release job only)
+//   bun scripts/release.ts --release-notes OUT X.Y.Z TAG REPO [ASSETS_DIR] → build validated GitHub Release notes
 //   bun scripts/release.ts --stamp-released-at FILE X.Y.Z SHA [ISO] → stamp publication time in CI activate job
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  extractChangelogSummary,
+  validatePublicChangelogSection,
+} from 'stitchdevkit/release/artifacts';
+import { assertChangelogRelativeLinksExist } from 'stitchdevkit/release/library';
 import {
   assertCliPublishable,
   type CliBuildManifest,
@@ -43,6 +49,11 @@ import { buildBundle } from './bundle.ts';
 import { rollChangelogText } from './changelog.ts';
 import { packageClient } from './package-client.ts';
 import { packageSource } from './package-source.ts';
+import {
+  buildStitchmuxReleaseNotes,
+  formatChangelogFindings,
+  validateStitchmuxChangelog,
+} from './release-notes.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PKG_JSON = join(ROOT, 'package.json');
@@ -144,7 +155,8 @@ async function doCiAssets(url: string): Promise<number> {
       '--ci-assets needs STITCHMUX_RELEASE_SIGNING_KEY: an unsigned release is refused by the fleet',
     );
   const notes = changelogSection(VERSION) ?? `stitchmux v${VERSION}`;
-  const hex = await writeManifest(url, notes.split('\n')[0] ?? '', signingKey);
+  const summary = extractChangelogSummary(notes) ?? notes.split('\n')[0] ?? '';
+  const hex = await writeManifest(url, summary, signingKey);
   await buildMonitoringReader(RELEASES_DIR);
   await buildCodexRuntimeReader(RELEASES_DIR);
   await packageClient(RELEASES_DIR);
@@ -218,10 +230,27 @@ async function doCommit(version: string, notes: string): Promise<number> {
   if (rolled === null)
     return fail('CHANGELOG.md: no [Unreleased] content and no notes — nothing to release');
 
+  const validation = validatePublicChangelogSection({
+    markdown: rolled,
+    version,
+    policy: { requireDate: true },
+  });
+  if (!validation.ok || validation.sectionBody === null) {
+    return fail(
+      `CHANGELOG.md [${version}] failed Keep a Changelog 2.0.0 validation:\n${formatChangelogFindings(validation.errors)}`,
+    );
+  }
+  try {
+    await assertChangelogRelativeLinksExist({ root: ROOT, markdown: validation.sectionBody });
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+
   writeFileSync(PKG_JSON, bumped);
   writeFileSync(CHANGELOG, rolled);
 
-  const msg = notes === '' ? `${version}` : `${version}: ${notes}`;
+  const commitNotes = notes.trim() || validation.summary || '';
+  const msg = commitNotes === '' ? `${version}` : `${version}: ${commitNotes}`;
   for (const step of [
     ['add', 'package.json', 'CHANGELOG.md'],
     ['commit', '-m', msg],
@@ -249,7 +278,12 @@ async function doTag(version: string): Promise<number> {
   // Read from disk: the imported VERSION predates a `--commit` made in this same process.
   const declared = JSON.parse(readFileSync(PKG_JSON, 'utf8')).version;
   if (declared !== version) return fail(`package.json declares ${declared}, not ${version}`);
-  if (changelogSection(version) === null) return fail(`CHANGELOG.md has no [${version}] section`);
+  const validation = await validateStitchmuxChangelog({ root: ROOT, version, requireDate: true });
+  if (!validation.ok) {
+    return fail(
+      `CHANGELOG.md [${version}] failed Keep a Changelog 2.0.0 validation:\n${formatChangelogFindings(validation.errors)}`,
+    );
+  }
   for (const step of [
     ['tag', `v${version}`],
     ['push', 'origin', 'HEAD', `refs/tags/v${version}`],
@@ -301,6 +335,35 @@ function doStampReleasedAt(
   }
 }
 
+async function doReleaseNotes(
+  outFile: string,
+  version: string,
+  tag: string,
+  repository: string,
+  assetsDirectory?: string,
+): Promise<number> {
+  try {
+    const body = await buildStitchmuxReleaseNotes({
+      root: ROOT,
+      version,
+      tag,
+      repository,
+      ...(assetsDirectory === undefined ? {} : { assetsDirectory }),
+      onWarning: (warning) => {
+        console.error(
+          `release-notes warning [${warning.code}]${warning.line === undefined ? '' : ` line ${warning.line}`}: ${warning.message}`,
+        );
+      },
+    });
+    mkdirSync(dirname(outFile), { recursive: true });
+    writeFileSync(outFile, body);
+    console.log(`release notes ready: ${outFile} (${Buffer.byteLength(body, 'utf8')} bytes)`);
+    return 0;
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
 const args = Bun.argv.slice(2);
 const positional = args.filter((a) => !a.startsWith('--'));
 let code: number;
@@ -309,6 +372,12 @@ if (args.includes('--stage')) {
 } else if (args.includes('--ci-assets')) {
   const url = positional[0];
   code = url === undefined ? fail('--ci-assets <bundle-url>') : await doCiAssets(url);
+} else if (args.includes('--release-notes')) {
+  const [outFile, version, tag, repository, assetsDirectory] = positional;
+  code =
+    outFile === undefined || version === undefined || tag === undefined || repository === undefined
+      ? fail('--release-notes <out-file> <version> <tag> <repository> [assets-dir]')
+      : await doReleaseNotes(outFile, version, tag, repository, assetsDirectory);
 } else if (args.includes('--stamp-released-at')) {
   const [manifestPath, version, commit, releasedAt] = positional;
   code =
@@ -323,7 +392,7 @@ if (args.includes('--stage')) {
   code = await doCeremony(positional[0], positional.slice(1).join(' '));
 } else {
   console.log(
-    'usage: bun run release X.Y.Z "notes"   (or: --commit X.Y.Z "notes" · --tag X.Y.Z · --stage · --ci-assets URL · --stamp-released-at FILE X.Y.Z SHA [ISO])',
+    'usage: bun run release X.Y.Z "notes"   (or: --commit X.Y.Z "notes" · --tag X.Y.Z · --stage · --ci-assets URL · --release-notes OUT X.Y.Z TAG REPO [ASSETS_DIR] · --stamp-released-at FILE X.Y.Z SHA [ISO])',
   );
   code = 1;
 }

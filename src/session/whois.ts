@@ -1,5 +1,6 @@
 import { conversationTitle } from '../agent/claude/fork.ts';
 import { RC_PREFIX_RE, SESSION_NAME_RE } from '../chat/identitySchema.ts';
+import { rcName } from '../config/machine.ts';
 import { storedDir } from '../context/corpusSearch.ts';
 import { storedConversations } from '../context/storedConversations.ts';
 import type { MachineConfig, Session } from '../types.ts';
@@ -98,13 +99,42 @@ export interface MachineWhois {
   conversation: StrayConversation | null;
 }
 
+/**
+ * Sessions that can match `question` on this machine, narrowed purely from registry metadata
+ * before touching git, `.passport.json`, or conversation files.
+ *
+ * `conversation` questions cannot be narrowed by `session.uuid` alone because a Claude session may
+ * own earlier conversation ids found only by scanning its project directory.
+ */
+function candidateSessions(
+  m: MachineConfig,
+  question: WhoisQuestion,
+  sessions: readonly Session[],
+): readonly Session[] {
+  if (question.kind === 'address') {
+    if (question.machine !== m.rcPrefix) return [];
+    return sessions.filter((session) => session.name === question.name);
+  }
+  if (question.kind === 'words') {
+    return sessions.filter(
+      (session) =>
+        (question.words.length === 1 && question.words[0] === session.name) ||
+        question.words.includes(rcName(m, session.name)),
+    );
+  }
+  return sessions;
+}
+
 export async function whoisHere(
   m: MachineConfig,
   question: WhoisQuestion,
   sessions: readonly Session[] = loadSessions(m),
   cache?: IdentityCache,
 ): Promise<MachineWhois> {
-  const candidates = matchSessions(m, question, await sessionIdentities(m, sessions, cache));
+  const targeted = candidateSessions(m, question, sessions);
+  const identities =
+    targeted.length === 0 ? [] : await sessionIdentities(m, sessions, cache, { only: targeted });
+  const candidates = matchSessions(m, question, identities);
   const conversation =
     candidates.length === 0 && question.kind === 'conversation'
       ? await strayConversation(m, question.id, sessions)

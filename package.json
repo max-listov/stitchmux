@@ -30,8 +30,8 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.334",
-    "@biomejs/biome": "2.6.9",
+    "@anthropic-ai/claude-agent-sdk": "0.3.337",
+    "@biomejs/biome": "2.6.10",
     "@socket.io/bun-engine": "0.1.2",
     "@types/bun": "^1.4.5",
     "@types/node": "^26.6.11",
@@ -39,19 +39,19 @@
     "@types/react": "^19.3.3",
     "ink-testing-library": "^4.0.0",
     "socket.io": "4.8.4",
-    "stitchdevkit": "0.301.0",
-    "stitchkit": "0.137.1",
+    "stitchdevkit": "0.304.0",
+    "stitchkit": "0.138.0",
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@ai-sdk/openai-compatible": "3.0.98",
+    "@ai-sdk/openai-compatible": "3.0.100",
     "@modelcontextprotocol/ext-apps": "2.0.4",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@modelcontextprotocol/server": "2.4.0",
     "@opencode-ai/sdk": "1.19.6",
     "@openrouter/ai-sdk-provider": "3.1.0",
-    "@stitchwire/client": "0.34.0",
-    "ai": "7.0.187",
+    "@stitchwire/client": "0.36.0",
+    "ai": "7.1.1",
     "ink": "^8.0.0",
     "jpeg-js": "0.4.4",
     "pngjs": "7.0.0",
@@ -61,5 +61,26 @@
   "peerDependencies": {
     "stitchkit": ">=0.136.0 <1"
   },
+  "releaseUnits": [
+    {
+      "id": "stitchmux",
+      "kind": "package",
+      "manifest": "package.json",
+      "tagPrefix": "v",
+      "changelog": "CHANGELOG.md",
+      "shippingPaths": [
+        "src",
+        "scripts"
+      ],
+      "targets": [
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "members": [],
+      "zeroMajorBreaking": "minor"
+    }
+  ],
   "packageManager": "bun@1.4.5"
 }

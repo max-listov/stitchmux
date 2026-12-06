@@ -140,6 +140,15 @@ export function claudeLineage(
   };
 }
 
+const MODEL_MAX = 512;
+
+function observedModel(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const trimmed = value.trim();
+  if (trimmed === '') return null;
+  return trimmed.length > MODEL_MAX ? trimmed.slice(0, MODEL_MAX) : trimmed;
+}
+
 function claudeLives(
   m: MachineConfig,
   session: Session,
@@ -148,7 +157,13 @@ function claudeLives(
 ): SessionLife[] {
   const project = projectDirOf(session, m);
   if (project === null) return [];
-  const ownerOf = claudeLineage(m, sessions);
+  const title = rcName(m, session.name);
+  // Only Claude sessions sharing this session's title can collide with it in `claudeLineage`;
+  // skipping unrelated sessions avoids resolving their directories and profiles on targeted reads.
+  const sameTitle = sessions.filter(
+    (other) => other.agent === 'claude' && rcName(m, other.name) === title,
+  );
+  const ownerOf = claudeLineage(m, sameTitle);
   // An id another session reads now is that session's, whatever title its file opens with.
   const taken = new Set(sessions.filter((other) => other !== session).map((other) => other.uuid));
   const lives: SessionLife[] = [];
@@ -159,9 +174,11 @@ function claudeLives(
     const facts = factsOf(path, cache);
     if (facts === null) continue;
     const current = id === session.uuid;
+    const fileTitle = current ? null : titleOf(path, facts);
+    if (!current && fileTitle !== title) continue;
     const times = timesOf(path, facts);
     const lastAt = times.lastAt === null ? null : Date.parse(times.lastAt);
-    if (!current && ownerOf(path, titleOf(path, facts), lastAt) !== session) continue;
+    if (!current && ownerOf(path, fileTitle, lastAt) !== session) continue;
     lives.push({ id, current, ...times });
   }
   return lives;
@@ -195,18 +212,27 @@ function livesOf(
   );
 }
 
+export interface SessionIdentitiesOptions {
+  /** Restrict assembled identities to these sessions while keeping `sessions` as the full registry
+   *  context for Claude lineage collision checks and claimed conversation ids. */
+  only?: readonly Session[];
+}
+
 export async function sessionIdentities(
   m: MachineConfig,
   sessions: readonly Session[],
   cache: IdentityCache = new Map(),
+  opts?: SessionIdentitiesOptions,
 ): Promise<SessionIdentity[]> {
+  const targets = opts?.only ?? sessions;
+  if (targets.length === 0) return [];
   const inventoryByName = new Map(
     (readInventory(m)?.sessions ?? []).map((row) => [row.name, row] as const),
   );
   // Asked together: each is a `git` process, and one after another they are most of the answer's time.
-  await Promise.all(sessions.map((session) => repositoryOf(session.dir)));
+  await Promise.all(targets.map((session) => repositoryOf(session.dir)));
   const out: SessionIdentity[] = [];
-  for (const session of sessions) {
+  for (const session of targets) {
     const conversations = livesOf(m, session, sessions, cache);
     const first = conversations.map((life) => ms(life.firstAt)).filter((at) => at > 0);
     const last = conversations.map((life) => ms(life.lastAt)).filter((at) => at > 0);
@@ -226,6 +252,7 @@ export async function sessionIdentities(
       running: isRunning,
       ...(isSleeping ? { sleeping: true } : {}),
       ...(session.pinned === true ? { pinned: true } : {}),
+      model: observedModel(invRow?.model),
       conversation: session.uuid,
       conversations,
       createdAt: session.registeredAt ?? (first.length === 0 ? null : iso(Math.min(...first))),
@@ -236,9 +263,9 @@ export async function sessionIdentities(
 }
 
 /**
- * The part of an identity a follower is told about. A session's activity times move with every
- * message it exchanges; sent as changes they would turn the stream into a transcript of who is
- * busy, which the event feed already is.
+ * The part of an identity a follower is told about (including `model`, `running`, `dir`, `project`,
+ * and `conversation`). A session's activity times move with every message it exchanges; sent as
+ * changes they would turn the stream into a transcript of who is busy, which the event feed already is.
  */
 export function stableIdentity(identity: SessionIdentity): string {
   const { lastActivityAt: _last, conversations, ...rest } = identity;

@@ -13,7 +13,6 @@ import type { MachineConfig } from '../types.ts';
 import { humanizeDuration } from '../util/duration.ts';
 import { printLine } from '../util/stdout.ts';
 import { alignedLines, tableLines } from '../util/table.ts';
-import { COMMAND_SCHEMAS } from './answerSchemas.ts';
 import { parseFlags, UsageError } from './flags.ts';
 import { usageLine } from './help.ts';
 
@@ -40,6 +39,7 @@ export function identityLines(session: SessionIdentity, now: number): string[] {
     `${session.address}  ${session.provider}  ${liveness(session)}${pinMark}`,
     ...alignedLines([
       ['  title', session.title],
+      ['  model', session.model ?? '-'],
       ['  dir', session.dir],
       ['  repository', session.repository ?? '-'],
       ['  project', session.project ?? '-'],
@@ -137,14 +137,16 @@ export async function cmdWhois(args: string[]): Promise<number> {
   const flags = parseFlags('whois', args, [0, 1]);
   const json = flags.bool('json');
   const local = flags.bool('local');
+  const selfSession = process.env[SESSION_ENV]?.trim();
   // No question from inside a session is the session asking about itself.
   const self =
-    process.env[SESSION_ENV] !== undefined &&
+    selfSession !== undefined &&
+    selfSession !== '' &&
     flags.positionals.length === 0 &&
     !flags.bool('all') &&
     !flags.bool('follow') &&
     !flags.bool('schema');
-  const query = self ? process.env[SESSION_ENV] : flags.positionals[0];
+  const query = self ? selfSession : flags.positionals[0];
   const modes = [
     flags.bool('all'),
     flags.bool('follow'),
@@ -156,6 +158,8 @@ export async function cmdWhois(args: string[]): Promise<number> {
       `ask about one thing: a title, address or conversation id — or --all, --follow, --schema; with no question, a session is told about itself\n${usageLine('whois')}`,
     );
   if (flags.bool('schema')) {
+    // Loaded lazily: `answerSchemas` evaluates the full control and events contracts.
+    const { COMMAND_SCHEMAS } = await import('./answerSchemas.ts');
     await printLine(JSON.stringify(COMMAND_SCHEMAS.whois()));
     return 0;
   }
@@ -167,7 +171,11 @@ export async function cmdWhois(args: string[]): Promise<number> {
       await printLine(line);
     return 0;
   }
-  const answer = await whoisFleet(m, self ? selfAddress(m, query as string) : (query as string), {
+  if (query === undefined)
+    throw new UsageError(
+      `ask about one thing: a title, address or conversation id — or --all, --follow, --schema; with no question, a session is told about itself\n${usageLine('whois')}`,
+    );
+  const answer = await whoisFleet(m, self ? selfAddress(m, query) : query, {
     local: local || self,
   });
   for (const line of json ? [JSON.stringify(answer)] : answerLines(answer, Date.now()))

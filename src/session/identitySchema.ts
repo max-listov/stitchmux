@@ -70,6 +70,18 @@ export const SessionIdentitySchema = z.object({
   sleeping: z.boolean().optional(),
   /** True when the session is marked pinned against automatic and unforced sleep. */
   pinned: z.boolean().optional(),
+  /** Active model last observed by the machine's daemon (raw model id when known, else provider
+   *  label); null when not running, without a daemon, or not yet observed. Optional so older fleet
+   *  peers without this field remain readable. */
+  model: z
+    .string()
+    .min(1)
+    .max(512)
+    .nullable()
+    .optional()
+    .describe(
+      "Active model last observed by this machine's daemon (raw model id when known, else provider label); null when not running, without a daemon, or not yet observed. Absent only on older fleet peers.",
+    ),
   /** The provider id the session reads now. */
   conversation: z.string().min(1),
   /** Every provider id this session has lived under on its machine, oldest first. Only a Claude

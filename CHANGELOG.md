@@ -6,6 +6,19 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+Expose active session model in whois, optimize local whois lookups, adopt StitchDevKit 0.304.0 release contracts, and update dependencies.
+
+### Added
+
+- Expose the active model identifier (`model`) on `SessionIdentity` (`whois --json` and `whois` text output) using live runtime inventory across Claude, Codex, Antigravity, OpenCode, and custom sessions ([session-identity.md](docs/architecture/session-identity.md)).
+- Declare `releaseUnits` in `package.json` and build Keep a Changelog 2.0.0 GitHub Release notes with rewritten blob links, signed asset SHA-256 digests, and compare links via `scripts/release.ts --release-notes`.
+
+### Changed
+
+- Narrow `whois` candidate resolution before reading inventories, prioritize cheap title checks before 256 KB transcript reads in `claudeLives`, load `--schema` lazily, and treat empty `STITCHMUX_SESSION` as outside a managed session.
+- Enforce Keep a Changelog 2.0.0 validation in `scripts/release.ts` (`--commit` and `--tag`) and publish GitHub Releases titled `StitchMux vX.Y.Z` via `stitchdevkit/release/library`.
+- Update dependencies to `stitchkit` `0.138.0`, `@stitchwire/client` `0.36.0`, `stitchdevkit` `0.304.0`, `@biomejs/biome` `2.6.10`, `ai` `7.1.1`, `@ai-sdk/openai-compatible` `3.0.100`, and `@anthropic-ai/claude-agent-sdk` `0.3.337`.
+
 ## [0.102.2] — 2026-12-05
 
 Rename direct Claude account provider to claude, prioritize macOS Keychain for Antigravity default profile, publish native starting state, harden app grants, and update wave dependencies

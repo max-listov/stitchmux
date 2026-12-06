@@ -360,7 +360,7 @@ test('publishAndVerifyClient reuses an already-verified version without republis
 });
 
 test('stitchdevkit stays in devDependencies only and never enters runtime dependencies', () => {
-  expect(rootManifest.devDependencies.stitchdevkit).toBe('0.301.0');
+  expect(rootManifest.devDependencies.stitchdevkit).toBe('0.304.0');
   expect('stitchdevkit' in rootManifest.dependencies).toBe(false);
   expect('stitchdevkit' in rootManifest.peerDependencies).toBe(false);
 });
