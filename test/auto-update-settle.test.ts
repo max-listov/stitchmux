@@ -42,6 +42,7 @@ function installed(): void {
 function feed(ageMs: number) {
   const seen = { bundle: 0 };
   server = Bun.serve({
+    hostname: '127.0.0.1',
     port: 0,
     fetch(request) {
       const { pathname, origin } = new URL(request.url);
@@ -175,6 +176,7 @@ test('stamping releasedAt at activation preserves Ed25519 signature and holds th
   installed();
   let bundleRequests = 0;
   server = Bun.serve({
+    hostname: '127.0.0.1',
     port: 0,
     fetch(request) {
       const { pathname } = new URL(request.url);
