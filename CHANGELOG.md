@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.103.1] — 2026-12-06
+
 Speed up release CI with exact-SHA proof reuse, parallel smoke and asset builds, Actions caches, and latest Stitch family dependencies.
 
 ### Changed
