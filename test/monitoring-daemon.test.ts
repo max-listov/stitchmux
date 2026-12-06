@@ -114,11 +114,23 @@ test.skipIf(!Bun.which('tmux'))(
       }
       throw new Error('snapshot condition not observed');
     }
+    // `stitchkit/application` records lifecycle `readyAt` in `afterActivate` (after every
+    // resource activates, including the first monitoring snapshot publication). Wait for the
+    // current run to record `readyAt` before asserting readiness or testing a post-ready SIGKILL.
+    async function waitForReadyRun(pid: number) {
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        const runs = await lifecycle();
+        if (runs[0]?.pid === pid && runs[0].readyAt !== null) return runs;
+        await Bun.sleep(20);
+      }
+      throw new Error(`lifecycle readyAt not observed for pid ${pid}`);
+    }
     create();
     let daemon = start();
     try {
       const first = await waitFor((s) => s.sessions[0]?.model === 'model-a');
-      const firstRun = (await lifecycle())[0];
+      const firstRun = (await waitForReadyRun(daemon.pid))[0];
       expect(firstRun?.pid).toBe(daemon.pid);
       expect(firstRun?.termination).toBe('active');
       expect(firstRun?.readyAt).toBeString();
@@ -161,9 +173,10 @@ test.skipIf(!Bun.which('tmux'))(
       expect(runTmux('has-session', '-t', '=agent-a').exitCode).toBe(0);
       daemon = start();
       const restarted = await waitFor((s) => s.generation !== first.generation);
-      const secondRun = (await lifecycle())[0];
+      const secondRun = (await waitForReadyRun(daemon.pid))[0];
       expect(secondRun?.runId).not.toBe(firstRun?.runId);
       expect(secondRun?.pid).toBe(daemon.pid);
+      expect(secondRun?.readyAt).toBeString();
       expect(restarted.sessions[0]?.uuid).toBe(a.uuid);
       const cancellation = new AbortController();
       const cancelled = readNativeStatus({ signal: cancellation.signal });
@@ -176,7 +189,7 @@ test.skipIf(!Bun.which('tmux'))(
       expect(runTmux('has-session', '-t', '=agent-a').exitCode).toBe(0);
       daemon = start();
       await waitFor((s) => s.generation !== restarted.generation);
-      const runs = await lifecycle();
+      const runs = await waitForReadyRun(daemon.pid);
       expect(runs[0]?.pid).toBe(daemon.pid);
       expect(runs[0]?.readyAt).toBeString();
       expect(runs[1]).toMatchObject({ runId: secondRun?.runId, termination: 'abnormal' });
