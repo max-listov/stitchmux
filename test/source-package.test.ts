@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { packageSource } from '../scripts/package-source.ts';
+import { packageSource, packageSourceAsync } from '../scripts/package-source.ts';
 
 test('source package is deterministic and contains bytes from the exact commit', () => {
   const directory = mkdtempSync(join(tmpdir(), 'stitchmux-source-package-'));
@@ -24,4 +24,16 @@ test('source package is deterministic and contains bytes from the exact commit',
   }
   // Two whole packs of the source. The suite's 20 s is for a hang; at load average 160 the packs
   // alone took longer, and that says nothing about whether they are the same bytes.
+}, 60_000);
+
+test('packageSourceAsync matches packageSource byte-for-byte and rejects invalid versions', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'stitchmux-source-async-'));
+  try {
+    const syncArchive = packageSource(join(directory, 'sync'), '0.0.0');
+    const asyncArchive = await packageSourceAsync(join(directory, 'async'), '0.0.0');
+    expect(readFileSync(asyncArchive)).toEqual(readFileSync(syncArchive));
+    await expect(packageSourceAsync(directory, '../bad')).rejects.toThrow('Invalid');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }, 60_000);

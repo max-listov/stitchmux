@@ -6,6 +6,16 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+Speed up release CI with exact-SHA proof reuse, parallel smoke and asset builds, Actions caches, and latest Stitch family dependencies.
+
+### Changed
+
+- Add fail-closed exact-SHA CI proof planning in `scripts/ci-proof.ts` and `.github/workflows/ci.yml` so release pushes reuse a verified candidate run without re-running `ci`, `darwin-native`, and `smoke` while keeping privileged release/OIDC jobs cache-free ([tui-and-dev-flow.md](docs/architecture/tui-and-dev-flow.md)).
+  - Run `smoke` in parallel with `ci` and `darwin-native` rather than waiting on `ci`.
+  - Cache `~/.bun/install/cache` across verification jobs and `.cache/test-timings.json` (with sanitized parsing and promotion to `main`) to keep Linux test shards balanced.
+- Parallelize independent CI asset builders in `scripts/release.ts --ci-assets` (`packageSourceAsync`, bundle+manifest, readers, and client package) and concurrent post-install runtime/browser checks in `scripts/verify-client.ts`.
+- Update dependencies to `stitchkit` `0.139.0` and `stitchdevkit` `0.304.1`.
+
 ## [0.103.0] — 2026-12-06
 
 Expose active session model in whois, optimize local whois lookups, adopt StitchDevKit 0.304.0 release contracts, and update dependencies.

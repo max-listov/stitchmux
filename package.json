@@ -39,8 +39,8 @@
     "@types/react": "^19.3.3",
     "ink-testing-library": "^4.0.0",
     "socket.io": "4.8.4",
-    "stitchdevkit": "0.304.0",
-    "stitchkit": "0.138.0",
+    "stitchdevkit": "0.304.1",
+    "stitchkit": "0.139.0",
     "typescript": "^7.0.2"
   },
   "dependencies": {

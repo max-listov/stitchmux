@@ -1,21 +1,27 @@
 # CI + Release — one workflow for everything.
 #
 # Jobs:
-#   ci      — Biome + typecheck + full test suite (every push / PR)
-#   smoke   — build the prod bundle and RUN it (`version`, `list --json`): a bundle that
-#             cannot even load dies here, before it can ever reach the fleet
+#   plan          — exact-SHA proof check (`scripts/ci-proof.ts`): skips duplicate verification
+#                   on push (`main` / `v*`) only when an earlier non-PR run of `ci.yml` already
+#                   proved this exact commit SHA with `ci` (Ubuntu), `darwin-native` (macOS),
+#                   and `smoke` all succeeding (never skipped). Also promotes candidate test
+#                   timings into `main`'s cache scope.
+#   ci            — Biome + typecheck + full test suite (every push / PR / candidate dispatch)
+#   smoke         — build the prod bundle and RUN it (`version`, `list --json`) in parallel with `ci`
 #   darwin-native — the Darwin-only native companion test, on a macOS runner
 #   release → publish-sdk → activate — verify the draft, publish the SDK to npm, then expose the fleet release
 #
 # Release invariants (docs/architecture/tui-and-dev-flow.md → «Раздача на флот»):
 #   - a release is born ONLY from a tag, and the tag must equal package.json version;
-#   - a red check = the release physically cannot happen;
+#   - a red or unverified check = the release physically cannot happen;
 #   - the manifest url points at the VERSIONED asset (manifest+bundle are an atomic pair);
-#   - the signed draft and npm receive the same tested SDK archive.
+#   - the signed draft and npm receive the same tested SDK archive;
+#   - privileged release/signing/OIDC jobs (`release`, `publish-sdk`, `activate`) never restore
+#     mutable Actions caches.
 #
 # Release flow (ceremony is local, publish is CI):
-#   bun run release X.Y.Z "notes"   # clean-tree guard → check → bump + CHANGELOG → commit → tag → push
-#   → this workflow builds, verifies and publishes; the fleet self-updates via releaseUrl.
+#   candidate branch dispatch runs `ci` + `darwin-native` + `smoke` in parallel with local `gate`;
+#   tag + `main` push reuses that exact-SHA proof and jumps straight to `release → publish-sdk → activate`.
 
 name: CI
 
@@ -44,18 +50,89 @@ permissions:
   contents: read
 
 jobs:
-  ci:
-    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_checks: ${{ steps.decide.outputs.run_checks }}
+      reused_run_id: ${{ steps.decide.outputs.reused_run_id }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
+      - name: Decide exact-SHA verification plan
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_EVENT: ${{ github.event_name }}
+          CI_HEAD_SHA: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_REPOSITORY: ${{ github.repository }}
+          CI_WORKFLOW_FILE: ci.yml
+        run: bun scripts/ci-proof.ts
+
+      # Candidate branches cannot share caches directly with later candidate branches; promoting
+      # the verified candidate's timings into `main`'s cache scope keeps future shards balanced.
+      - name: Download candidate test timings for main cache
+        id: timings
+        if: github.ref == 'refs/heads/main' && steps.decide.outputs.run_checks == 'false' && steps.decide.outputs.reused_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSED_RUN_ID: ${{ steps.decide.outputs.reused_run_id }}
+        run: |
+          mkdir -p .cache
+          gh run download "$REUSED_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "test-timings-Linux-X64" --dir .cache 2>/dev/null || true
+          bun scripts/ci-proof.ts --validate-timings .cache/test-timings.json
+
+      - name: Promote candidate test timings to main cache
+        if: github.ref == 'refs/heads/main' && steps.decide.outputs.run_checks == 'false' && steps.timings.outputs.present == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/test-timings.json
+          key: test-timings-Linux-X64-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  ci:
+    needs: plan
+    if: needs.plan.outputs.run_checks == 'true'
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Cache Bun install cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache test shard timings
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/test-timings.json
+          key: test-timings-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-timings-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Install
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Install tmux on macOS recovery runner
         if: runner.os == 'macOS'
@@ -76,37 +153,71 @@ jobs:
       - name: Biome + typecheck + tests
         run: bun run check
 
+      - name: Upload updated test shard timings
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-${{ runner.os }}-${{ runner.arch }}
+          path: .cache/test-timings.json
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 1
+
   # The native companion test only runs on Darwin; on the default Linux runner it is skipped, so
   # without this job a broken arm64 companion would ship with every check green.
   darwin-native:
+    needs: plan
+    if: needs.plan.outputs.run_checks == 'true'
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
+      - name: Cache Bun install cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Install
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Native companion packaging
         run: bun test test/bundle-selfcontained.test.ts
 
   smoke:
+    needs: plan
+    if: needs.plan.outputs.run_checks == 'true'
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    needs: ci
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
+      - name: Cache Bun install cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Install
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Build bundle
         run: bun scripts/release.ts --stage
@@ -140,26 +251,34 @@ jobs:
           echo "list --json OK"
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [plan, ci, smoke, darwin-native]
+    if: >-
+      !cancelled() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.plan.result == 'success' &&
+      (
+        (needs.plan.outputs.run_checks == 'false' && needs.plan.outputs.reused_run_id != '') ||
+        (needs.ci.result == 'success' && needs.smoke.result == 'success' && needs.darwin-native.result == 'success')
+      )
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    needs: [ci, smoke, darwin-native]
     permissions:
       contents: write
     outputs:
       sdk-artifact: ${{ steps.sdk.outputs.artifact-id }}
       sdk-sha256: ${{ steps.test-sdk.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # full history — release notes read the CHANGELOG section for this tag
+          persist-credentials: false
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
 
       - name: Install
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Verify tag matches package version
         run: |

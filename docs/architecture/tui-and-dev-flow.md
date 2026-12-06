@@ -4,7 +4,7 @@ description: Как устроен терминальный UI (Ink) и как �
 type: architecture
 status: active
 created: 2026-06-09
-updated: 2026-12-04 17:18 +08:00
+updated: 2026-12-06 11:47 +04:00
 ---
 
 # TUI (Ink) и dev-флоу
@@ -64,9 +64,18 @@ list aggregation. It is produced by the existing daemon observation loop.
   проводника, который гоняет check между ними и сообщает каждый шаг: `--commit X.Y.Z "notes"`
   (бамп + CHANGELOG → локальный коммит) и `--tag X.Y.Z` (HEAD объявляет версию и несёт её
   секцию CHANGELOG → тег → push). Одноразовая команда — их композиция вокруг check. `--tag` (а значит и церемония) отказывает без `STITCHMUX_RELEASE_RECORDED=1`: эту переменную ставит только проводник, записывающий каждый выпуск в журнал публикаций; тег, отправленный вручную, выпустил бы релиз без записи.
-- **Проверки тега.** В `.github/workflows/ci.yml` задачи `ci`, `smoke` и `darwin-native`
-  проверяют исходники, установленный SDK, запуск бандла и нативный компонент. Версия тега
-  должна совпасть с `package.json`. Команда `--ci-assets` подписывает манифест с версионным URL.
+- **Проверки тега и exact-SHA proof.** В `.github/workflows/ci.yml` job `plan` (`scripts/ci-proof.ts`)
+  решает, нужно ли запускать проверки `ci`, `smoke` и `darwin-native` (все три идут параллельно, с
+  кэшированием `~/.bun/install/cache` и `.cache/test-timings.json` с промоушеном в кэш `main`).
+  `workflow_dispatch` (кандидатский прогон до тега) и `pull_request` всегда выполняют полный набор
+  проверок. На `push` (`main` и `refs/tags/v*`) повторный прогон пропускается только при наличии
+  завершённого `success`-прогона `ci.yml` для того же 40-символьного SHA (от `workflow_dispatch` или
+  `push`, никогда `pull_request` и не самого себя), в котором все три jobs (`ci` на `ubuntu-*`,
+  `darwin-native` на `macos-*`, `smoke`) реально завершились `success` (не `skipped`). Привилегированные
+  jobs (`release`, `publish-sdk`, `activate`) не восстанавливают изменяемые Actions-кэши. Версия тега
+  должна совпасть с `package.json`; `--ci-assets` собирает независимые ассеты параллельно и подписывает
+  манифест с версионным URL, а `scripts/verify-client.ts` гоняет проверки `bun`, `node` и `browser-vm`
+  конкурентно после установки пакета.
 - **Публикация SDK.** Job `release` устанавливает собранный архив в чистый проект и прикладывает
   его к черновику GitHub. Job `publish-sdk` получает этот же архив по ID артефакта и SHA-256.
   В настройках npm доверенный издатель пакета `@stitchmux/client` соответствует

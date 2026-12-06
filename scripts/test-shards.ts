@@ -30,7 +30,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { NativeCommandError, runNativeCommand } from 'stitchkit/process';
 import { bootstrapPackageProcess } from 'stitchkit/process/bootstrap';
 import { enterCheckRunner } from './checkRunner.ts';
-import { sharesFor } from './testShares.ts';
+import { parseTestTimingsMap, sharesFor } from './testShares.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const MAX_SHARD_OUTPUT_BYTES = 32 * 1024 * 1024;
@@ -199,7 +199,7 @@ async function main(rawArgs: string[]): Promise<number> {
 
     let known: Record<string, number> = {};
     try {
-      known = JSON.parse(readFileSync(TIMINGS, 'utf8')) as Record<string, number>;
+      known = parseTestTimingsMap(readFileSync(TIMINGS, 'utf8')) ?? {};
     } catch {
       // First run, or a cache that was cleared: every file counts the same.
     }

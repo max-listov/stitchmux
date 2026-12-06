@@ -7,6 +7,7 @@ import { VERSION } from '../src/util/version.ts';
 import { serveClientCandidate } from './client-consumer-registry.ts';
 import { CLIENT_NAME, inspectClientArchive, NPM_REGISTRY } from './control-client-archive.ts';
 import { packageClient } from './package-client.ts';
+import { settleNamedTasks } from './settle-tasks.ts';
 
 const directory = mkdtempSync('/tmp/stitchmux-packed-client-');
 const packageDir = join(directory, 'package');
@@ -296,76 +297,84 @@ assert.throws(
   await run(process.execPath, ['install', '--ignore-scripts']);
   if (candidate && candidate.downloads() === 0)
     throw new Error('Client archive was not downloaded');
-  for (const runtime of [process.execPath, 'node']) {
-    await run(runtime, ['check.mjs']);
-    await run(runtime, ['wire.mjs']);
-  }
 
-  // The published code carries only the version, not the source's package manifest or self re-exec.
-  const distScripts = [
-    ...new Bun.Glob('node_modules/@stitchmux/client/dist/**/*.js').scanSync(consumer),
-  ];
-  if (distScripts.length === 0) throw new Error('installed client package has no dist/*.js files');
-  for (const file of distScripts) {
-    const body = await Bun.file(join(consumer, file)).text();
-    if (body.includes('devDependencies') || body.includes('"scripts"'))
-      throw new Error(`${file} embeds the source package manifest`);
-    if (body.includes('resolveSelfArgv'))
-      throw new Error(`${file} embeds the command line's self re-exec`);
-  }
+  const verifyBrowserAndLayout = async (): Promise<void> => {
+    // The published code carries only the version, not the source's package manifest or self re-exec.
+    const distScripts = [
+      ...new Bun.Glob('node_modules/@stitchmux/client/dist/**/*.js').scanSync(consumer),
+    ];
+    if (distScripts.length === 0)
+      throw new Error('installed client package has no dist/*.js files');
+    for (const file of distScripts) {
+      const body = await Bun.file(join(consumer, file)).text();
+      if (body.includes('devDependencies') || body.includes('"scripts"'))
+        throw new Error(`${file} embeds the source package manifest`);
+      if (body.includes('resolveSelfArgv'))
+        throw new Error(`${file} embeds the command line's self re-exec`);
+    }
 
-  // The installed root loads in a browser: built for it with its peers and run with a browser's
-  // globals only — no process, require or SharedArrayBuffer (a page without cross-origin isolation).
-  // StitchKit's buildClientPackage proves Node and Bun runtimes, not a browser VM.
-  const installedManifest = JSON.parse(
-    readFileSync(join(consumer, 'node_modules/@stitchmux/client/package.json'), 'utf8'),
-  ) as { exports?: Record<string, { import?: string }> };
-  const rootImport = installedManifest.exports?.['.']?.import;
-  if (!rootImport) throw new Error('installed package exports no root import');
-  const browser = await Bun.build({
-    entrypoints: [join(consumer, 'node_modules/@stitchmux/client', rootImport)],
-    target: 'browser',
-    format: 'esm',
-  });
-  if (!browser.success)
-    throw new Error(`the package root does not build for a browser: ${browser.logs.join('\n')}`);
-  const page = vm.createContext({
-    console,
-    URL,
-    URLSearchParams,
-    TextEncoder,
-    TextDecoder,
-    AbortController,
-    AbortSignal,
-    Headers,
-    Request,
-    Response,
-    setTimeout,
-    clearTimeout,
-    queueMicrotask,
-    structuredClone,
-    crypto: globalThis.crypto,
-  });
-  const bundled = (await (browser.outputs[0] as Bun.BuildArtifact).text()).replace(
-    /export\s*\{[^}]*\};?\s*$/,
-    '',
-  );
-  vm.runInContext(bundled, page);
-
-  // One build of all entries: a shared module (`src/util/version.ts`) is emitted once in a chunk.
-  const versionCopies = distScripts
-    .map(
-      (file) =>
-        readFileSync(join(consumer, file), 'utf8').split(JSON.stringify(VERSION)).length - 1,
-    )
-    .reduce((sum, count) => sum + count, 0);
-  if (versionCopies !== 1)
-    throw new Error(`the module both entries import is emitted ${versionCopies} times, not once`);
-  const copies = [...new Bun.Glob('**/node_modules/stitchkit/package.json').scanSync(consumer)];
-  if (copies.length !== 1)
-    throw new Error(
-      `consumer holds ${copies.length} physical stitchkit copies: ${copies.join(', ')}`,
+    // The installed root loads in a browser: built for it with its peers and run with a browser's
+    // globals only — no process, require or SharedArrayBuffer (a page without cross-origin isolation).
+    // StitchKit's buildClientPackage proves Node and Bun runtimes, not a browser VM.
+    const installedManifest = JSON.parse(
+      readFileSync(join(consumer, 'node_modules/@stitchmux/client/package.json'), 'utf8'),
+    ) as { exports?: Record<string, { import?: string }> };
+    const rootImport = installedManifest.exports?.['.']?.import;
+    if (!rootImport) throw new Error('installed package exports no root import');
+    const browser = await Bun.build({
+      entrypoints: [join(consumer, 'node_modules/@stitchmux/client', rootImport)],
+      target: 'browser',
+      format: 'esm',
+    });
+    if (!browser.success)
+      throw new Error(`the package root does not build for a browser: ${browser.logs.join('\n')}`);
+    const page = vm.createContext({
+      console,
+      URL,
+      URLSearchParams,
+      TextEncoder,
+      TextDecoder,
+      AbortController,
+      AbortSignal,
+      Headers,
+      Request,
+      Response,
+      setTimeout,
+      clearTimeout,
+      queueMicrotask,
+      structuredClone,
+      crypto: globalThis.crypto,
+    });
+    const bundled = (await (browser.outputs[0] as Bun.BuildArtifact).text()).replace(
+      /export\s*\{[^}]*\};?\s*$/,
+      '',
     );
+    vm.runInContext(bundled, page);
+
+    // One build of all entries: a shared module (`src/util/version.ts`) is emitted once in a chunk.
+    const versionCopies = distScripts
+      .map(
+        (file) =>
+          readFileSync(join(consumer, file), 'utf8').split(JSON.stringify(VERSION)).length - 1,
+      )
+      .reduce((sum, count) => sum + count, 0);
+    if (versionCopies !== 1)
+      throw new Error(`the module both entries import is emitted ${versionCopies} times, not once`);
+    const copies = [...new Bun.Glob('**/node_modules/stitchkit/package.json').scanSync(consumer)];
+    if (copies.length !== 1)
+      throw new Error(
+        `consumer holds ${copies.length} physical stitchkit copies: ${copies.join(', ')}`,
+      );
+  };
+
+  // All read-only runtime and browser checks run concurrently; settle every child before cleanup.
+  await settleNamedTasks('Installed consumer verification failed', [
+    ['bun check.mjs', run(process.execPath, ['check.mjs'])],
+    ['bun wire.mjs', run(process.execPath, ['wire.mjs'])],
+    ['node check.mjs', run('node', ['check.mjs'])],
+    ['node wire.mjs', run('node', ['wire.mjs'])],
+    ['browser-vm & layout', verifyBrowserAndLayout()],
+  ] as const);
 
   console.log(
     JSON.stringify({

@@ -13,3 +13,26 @@ export function sharesFor(cores: number, load: number): number {
   const free = Math.floor(cores - load) - 1;
   return Math.max(Math.min(3, cores), Math.min(8, free));
 }
+
+/**
+ * Parse a cached `.cache/test-timings.json` payload into a sanitized map of file path to
+ * non-negative finite milliseconds, or `null` when the payload is not a JSON object.
+ */
+export function parseTestTimingsMap(raw: string): Record<string, number> | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (key.length > 0 && typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+      out[key] = value;
+    }
+  }
+  return out;
+}

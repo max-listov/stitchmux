@@ -48,12 +48,13 @@ import { buildMonitoringReader } from './build-monitoring-reader.ts';
 import { buildBundle } from './bundle.ts';
 import { rollChangelogText } from './changelog.ts';
 import { packageClient } from './package-client.ts';
-import { packageSource } from './package-source.ts';
+import { packageSourceAsync } from './package-source.ts';
 import {
   buildStitchmuxReleaseNotes,
   formatChangelogFindings,
   validateStitchmuxChangelog,
 } from './release-notes.ts';
+import { settleNamedTasks } from './settle-tasks.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PKG_JSON = join(ROOT, 'package.json');
@@ -74,8 +75,11 @@ async function writeManifest(
   url: string,
   notes: string,
   signingKey: string | undefined,
+  paths?: { readonly bundlePath?: string; readonly manifestPath?: string },
 ): Promise<string> {
-  const bundle = readFileSync(RELEASE_BUNDLE);
+  const bundlePath = paths?.bundlePath ?? RELEASE_BUNDLE;
+  const manifestPath = paths?.manifestPath ?? RELEASE_MANIFEST;
+  const bundle = readFileSync(bundlePath);
   const installScriptPath = join(ROOT, 'scripts', 'install.sh');
   const installScript = existsSync(installScriptPath)
     ? {
@@ -107,8 +111,8 @@ async function writeManifest(
       throw new Error('the signing key is not the one stitchmux trusts (src/release/trust.ts)');
     assertCliPublishable(await publishedManifest(), manifest);
   }
-  await Bun.write(RELEASE_MANIFEST, `${JSON.stringify(document, null, 2)}\n`);
-  return sha256(RELEASE_BUNDLE).hex;
+  await Bun.write(manifestPath, `${JSON.stringify(document, null, 2)}\n`);
+  return sha256(bundlePath).hex;
 }
 
 /** The manifest currently published as latest, when it is one: a version published twice from two
@@ -143,28 +147,96 @@ async function doStage(): Promise<number> {
   return 0;
 }
 
+export interface CiAssetsDependencies {
+  readonly buildBundle: (outputPath: string) => Promise<boolean>;
+  readonly writeManifest: (
+    url: string,
+    summary: string,
+    signingKey: string,
+    paths?: { readonly bundlePath?: string; readonly manifestPath?: string },
+  ) => Promise<string>;
+  readonly buildMonitoringReader: (outputDirectory: string) => Promise<void>;
+  readonly buildCodexRuntimeReader: (outputDirectory: string) => Promise<void>;
+  readonly packageClient: (outputDirectory: string) => Promise<unknown>;
+  readonly packageSource: (outputDirectory: string, version: string) => Promise<string>;
+}
+
+/**
+ * Build all independent CI release assets concurrently while keeping bundle → signed manifest
+ * ordered and settling every sibling task before reporting a failure.
+ */
+export async function buildCiAssets(input: {
+  readonly url: string;
+  readonly version: string;
+  readonly summary: string;
+  readonly signingKey: string;
+  readonly outputDirectory: string;
+  readonly bundlePath: string;
+  readonly manifestPath?: string;
+  readonly deps?: Partial<CiAssetsDependencies>;
+}): Promise<string> {
+  if (!input.url.startsWith('https://')) {
+    throw new Error('--ci-assets needs the versioned https bundle url');
+  }
+  if (input.signingKey === '') {
+    throw new Error(
+      '--ci-assets needs STITCHMUX_RELEASE_SIGNING_KEY: an unsigned release is refused by the fleet',
+    );
+  }
+  mkdirSync(input.outputDirectory, { recursive: true });
+  const manifestPath = input.manifestPath ?? join(input.outputDirectory, 'release.json');
+  const deps: CiAssetsDependencies = {
+    buildBundle: input.deps?.buildBundle ?? buildBundle,
+    writeManifest: input.deps?.writeManifest ?? writeManifest,
+    buildMonitoringReader: input.deps?.buildMonitoringReader ?? buildMonitoringReader,
+    buildCodexRuntimeReader: input.deps?.buildCodexRuntimeReader ?? buildCodexRuntimeReader,
+    packageClient: input.deps?.packageClient ?? packageClient,
+    packageSource: input.deps?.packageSource ?? packageSourceAsync,
+  };
+
+  const [digest] = await settleNamedTasks('CI asset build failed', [
+    [
+      'bundle+manifest',
+      (async (): Promise<string> => {
+        if (!(await deps.buildBundle(input.bundlePath))) {
+          throw new Error('build failed');
+        }
+        return await deps.writeManifest(input.url, input.summary, input.signingKey, {
+          bundlePath: input.bundlePath,
+          manifestPath,
+        });
+      })(),
+    ],
+    ['monitoring-reader', deps.buildMonitoringReader(input.outputDirectory)],
+    ['codex-runtime-reader', deps.buildCodexRuntimeReader(input.outputDirectory)],
+    ['control-client', deps.packageClient(input.outputDirectory)],
+    ['source-archive', deps.packageSource(input.outputDirectory, input.version)],
+  ] as const);
+  return digest;
+}
+
 /** Build CI's fleet assets and npm candidate from the tagged checkout.
  * The workflow installs the exact SDK archive before publishing it and opening the GitHub release. */
 async function doCiAssets(url: string): Promise<number> {
-  if (!url.startsWith('https://')) return fail('--ci-assets needs the versioned https bundle url');
-  mkdirSync(RELEASES_DIR, { recursive: true });
-  if (!(await buildBundle(RELEASE_BUNDLE))) return fail('build failed');
-  const signingKey = process.env.STITCHMUX_RELEASE_SIGNING_KEY;
-  if (signingKey === undefined || signingKey === '')
-    return fail(
-      '--ci-assets needs STITCHMUX_RELEASE_SIGNING_KEY: an unsigned release is refused by the fleet',
-    );
+  const signingKey = process.env.STITCHMUX_RELEASE_SIGNING_KEY ?? '';
   const notes = changelogSection(VERSION) ?? `stitchmux v${VERSION}`;
   const summary = extractChangelogSummary(notes) ?? notes.split('\n')[0] ?? '';
-  const hex = await writeManifest(url, summary, signingKey);
-  await buildMonitoringReader(RELEASES_DIR);
-  await buildCodexRuntimeReader(RELEASES_DIR);
-  await packageClient(RELEASES_DIR);
-  packageSource(RELEASES_DIR, VERSION);
-  console.log(
-    `assets ready: ${RELEASE_BUNDLE} + ${RELEASE_MANIFEST} (sha256 ${hex.slice(0, 12)}…)`,
-  );
-  return 0;
+  try {
+    const hex = await buildCiAssets({
+      url,
+      version: VERSION,
+      summary,
+      signingKey,
+      outputDirectory: RELEASES_DIR,
+      bundlePath: RELEASE_BUNDLE,
+    });
+    console.log(
+      `assets ready: ${RELEASE_BUNDLE} + ${RELEASE_MANIFEST} (sha256 ${hex.slice(0, 12)}…)`,
+    );
+    return 0;
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
 }
 
 /** The section body for `## [X.Y.Z]` in CHANGELOG.md, or null. */
@@ -364,36 +436,41 @@ async function doReleaseNotes(
   }
 }
 
-const args = Bun.argv.slice(2);
-const positional = args.filter((a) => !a.startsWith('--'));
-let code: number;
-if (args.includes('--stage')) {
-  code = await doStage();
-} else if (args.includes('--ci-assets')) {
-  const url = positional[0];
-  code = url === undefined ? fail('--ci-assets <bundle-url>') : await doCiAssets(url);
-} else if (args.includes('--release-notes')) {
-  const [outFile, version, tag, repository, assetsDirectory] = positional;
-  code =
-    outFile === undefined || version === undefined || tag === undefined || repository === undefined
-      ? fail('--release-notes <out-file> <version> <tag> <repository> [assets-dir]')
-      : await doReleaseNotes(outFile, version, tag, repository, assetsDirectory);
-} else if (args.includes('--stamp-released-at')) {
-  const [manifestPath, version, commit, releasedAt] = positional;
-  code =
-    manifestPath === undefined || version === undefined || commit === undefined
-      ? fail('--stamp-released-at <manifest-path> <version> <commit> [releasedAt]')
-      : doStampReleasedAt(manifestPath, version, commit, releasedAt);
-} else if (args.includes('--commit') && positional[0] !== undefined) {
-  code = await doCommit(positional[0], positional.slice(1).join(' '));
-} else if (args.includes('--tag') && positional[0] !== undefined) {
-  code = await doTag(positional[0]);
-} else if (positional.length > 0 && positional[0] !== undefined) {
-  code = await doCeremony(positional[0], positional.slice(1).join(' '));
-} else {
-  console.log(
-    'usage: bun run release X.Y.Z "notes"   (or: --commit X.Y.Z "notes" · --tag X.Y.Z · --stage · --ci-assets URL · --release-notes OUT X.Y.Z TAG REPO [ASSETS_DIR] · --stamp-released-at FILE X.Y.Z SHA [ISO])',
-  );
-  code = 1;
+if (import.meta.main) {
+  const args = Bun.argv.slice(2);
+  const positional = args.filter((a) => !a.startsWith('--'));
+  let code: number;
+  if (args.includes('--stage')) {
+    code = await doStage();
+  } else if (args.includes('--ci-assets')) {
+    const url = positional[0];
+    code = url === undefined ? fail('--ci-assets <bundle-url>') : await doCiAssets(url);
+  } else if (args.includes('--release-notes')) {
+    const [outFile, version, tag, repository, assetsDirectory] = positional;
+    code =
+      outFile === undefined ||
+      version === undefined ||
+      tag === undefined ||
+      repository === undefined
+        ? fail('--release-notes <out-file> <version> <tag> <repository> [assets-dir]')
+        : await doReleaseNotes(outFile, version, tag, repository, assetsDirectory);
+  } else if (args.includes('--stamp-released-at')) {
+    const [manifestPath, version, commit, releasedAt] = positional;
+    code =
+      manifestPath === undefined || version === undefined || commit === undefined
+        ? fail('--stamp-released-at <manifest-path> <version> <commit> [releasedAt]')
+        : doStampReleasedAt(manifestPath, version, commit, releasedAt);
+  } else if (args.includes('--commit') && positional[0] !== undefined) {
+    code = await doCommit(positional[0], positional.slice(1).join(' '));
+  } else if (args.includes('--tag') && positional[0] !== undefined) {
+    code = await doTag(positional[0]);
+  } else if (positional.length > 0 && positional[0] !== undefined) {
+    code = await doCeremony(positional[0], positional.slice(1).join(' '));
+  } else {
+    console.log(
+      'usage: bun run release X.Y.Z "notes"   (or: --commit X.Y.Z "notes" · --tag X.Y.Z · --stage · --ci-assets URL · --release-notes OUT X.Y.Z TAG REPO [ASSETS_DIR] · --stamp-released-at FILE X.Y.Z SHA [ISO])',
+    );
+    code = 1;
+  }
+  process.exit(code);
 }
-process.exit(code);
