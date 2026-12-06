@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.103.2] — 2026-12-06
+
 Ensure tag release publish-sdk and activate jobs run after exact-SHA candidate CI reuse.
 
 ### Fixed
