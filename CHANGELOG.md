@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.103.0] — 2026-12-06
+
 Expose active session model in whois, optimize local whois lookups, adopt StitchDevKit 0.304.0 release contracts, and update dependencies.
 
 ### Added
