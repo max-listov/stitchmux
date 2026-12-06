@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.104.0] — 2026-12-06
+
 Add machine-wide usage.summary across five providers with zero-mutation SQLite scanning, browser-safe SDK schemas, and raised local client timeouts.
 
 ### Added
