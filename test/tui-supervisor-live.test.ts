@@ -334,13 +334,22 @@ while :; do printf '\\033[0m' || exit 0; sleep 1; done
       const [codexPidStr, shPidStr] = readFileSync(codexPidFile, 'utf8').trim().split(' ');
       const shPid = Number(shPidStr);
       expect(Number(codexPidStr)).toBeGreaterThan(1);
-      await Bun.sleep(300);
-      const psOut = await run(['ps', '-axww', '-o', 'pid=,ppid=,command=']);
-      const rows = psOut.stdout
-        .split('\n')
-        .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
-        .filter((x): x is RegExpMatchArray => x !== null)
-        .map((x) => ({ pid: Number(x[1]), ppid: Number(x[2]), cmd: x[3] ?? '' }));
+      // Poll briefly so the one-shot `_tui-bootstrap-correlate` helper exits and is proven non-resident
+      // even on a loaded CI runner (mirrors the first test's bounded waitFor instead of a fixed sleep).
+      const rows = await waitFor(
+        async () => {
+          const psOut = await run(['ps', '-axww', '-o', 'pid=,ppid=,command=']);
+          return psOut.stdout
+            .split('\n')
+            .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
+            .filter((x): x is RegExpMatchArray => x !== null)
+            .map((x) => ({ pid: Number(x[1]), ppid: Number(x[2]), cmd: x[3] ?? '' }));
+        },
+        (snapshot) =>
+          snapshot.filter((r) => (r.pid === shPid || r.ppid === shPid) && isBunExecutable(r.cmd))
+            .length === 0,
+        5_000,
+      );
       const residentBun = rows.filter(
         (r) => (r.pid === shPid || r.ppid === shPid) && isBunExecutable(r.cmd),
       );
