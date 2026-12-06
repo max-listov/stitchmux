@@ -369,7 +369,12 @@ jobs:
 
   publish-sdk:
     needs: release
-    if: needs.release.outputs.sdk-artifact != ''
+    # Explicit `!cancelled()` is required because GitHub Actions' implicit `success()` evaluates
+    # false whenever transitive `needs` ancestors (`ci`, `smoke`, `darwin-native`) were skipped.
+    if: >-
+      !cancelled() &&
+      needs.release.result == 'success' &&
+      needs.release.outputs.sdk-artifact != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: npm-production
@@ -400,6 +405,10 @@ jobs:
 
   activate:
     needs: [release, publish-sdk]
+    if: >-
+      !cancelled() &&
+      needs.release.result == 'success' &&
+      needs.publish-sdk.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write

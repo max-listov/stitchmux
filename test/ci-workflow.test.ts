@@ -122,6 +122,15 @@ describe('.github/workflows/ci.yml structure and trust boundaries', () => {
     expect(release?.if).toContain("needs.smoke.result == 'success'");
     expect(release?.if).toContain("needs.darwin-native.result == 'success'");
 
+    // Downstream release jobs must also opt out of GitHub Actions' implicit transitive `success()`
+    // skip propagation when `ci`/`smoke`/`darwin-native` are skipped via exact-SHA reuse.
+    expect(publishSdk?.if).toContain('!cancelled()');
+    expect(publishSdk?.if).toContain("needs.release.result == 'success'");
+    expect(publishSdk?.if).toContain("needs.release.outputs.sdk-artifact != ''");
+    expect(activate?.if).toContain('!cancelled()');
+    expect(activate?.if).toContain("needs.release.result == 'success'");
+    expect(activate?.if).toContain("needs.publish-sdk.result == 'success'");
+
     // Privileged signing / OIDC / activation jobs never restore mutable Actions caches.
     for (const privileged of [release, publishSdk, activate]) {
       expect(privileged?.steps?.some((s) => s.uses?.startsWith('actions/cache'))).toBe(false);

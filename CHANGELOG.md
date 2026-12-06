@@ -6,6 +6,12 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+Ensure tag release publish-sdk and activate jobs run after exact-SHA candidate CI reuse.
+
+### Fixed
+
+- Add explicit `!cancelled()` and upstream job result checks on `publish-sdk` and `activate` in `.github/workflows/ci.yml` so skipped verification jobs from exact-SHA candidate reuse do not skip npm publication and release activation via GitHub Actions transitive `success()` propagation.
+
 ## [0.103.1] — 2026-12-06
 
 Speed up release CI with exact-SHA proof reuse, parallel smoke and asset builds, Actions caches, and latest Stitch family dependencies.
