@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, expect, test } from 'bun:test';
 import {
   mkdirSync,
@@ -23,13 +24,16 @@ import { UsageStore } from '../src/usage/store.ts';
 import { UsageSummaryCache, usageSummaryCachePath } from '../src/usage/summary/cache.ts';
 import { discoverUsageRoots } from '../src/usage/summary/roots.ts';
 import { MachineUsageClosedError, MachineUsageService } from '../src/usage/summary/service.ts';
+import { classifyScanError } from '../src/usage/summary/walkAndRefresh.ts';
 import {
   MachineUsageBucketSchema,
   MachineUsageSummaryInputSchema,
   MachineUsageSummarySchema,
   MachineUsageTokenTotalsSchema,
   totalTokensOf,
+  UsageSourceReasonSchema,
 } from '../src/usage/summarySchema.ts';
+import { ReadOnlySqliteOpenError } from '../src/util/sqliteReadOnly.ts';
 import { makeMachine } from './helpers.ts';
 
 const tempDirs: string[] = [];
@@ -719,4 +723,195 @@ test('MachineUsageSummary schemas enforce strict invariants, unattributed byte b
   await expect(
     ops.usageSummary(MachineUsageSummaryInputSchema.parse({ providers: ['claude'] })),
   ).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+});
+
+test('classifyScanError preserves too-large and parser version bump auto-rescans stale cached Claude/Antigravity files', async () => {
+  expect(UsageSourceReasonSchema.parse('too-large')).toBe('too-large');
+  expect(
+    classifyScanError(new ReadOnlySqliteOpenError('too-large', 'DB exceeds snapshot copy limit')),
+  ).toBe('too-large');
+
+  const host = makeIsolatedHost();
+  const claudeProj = join(host.claudeDir, 'proj-upgrade');
+  mkdirSync(claudeProj, { recursive: true });
+  const claudeFile = join(claudeProj, 'u2028-upgrade.jsonl');
+  writeFileSync(
+    claudeFile,
+    `${JSON.stringify({
+      type: 'assistant',
+      timestamp: '2026-12-06T12:00:00.000Z',
+      sessionId: 'sess-upgrade-c',
+      requestId: 'req-upgrade-c',
+      message: {
+        id: 'msg-upgrade-c',
+        model: 'claude-opus-5-5',
+        content: [{ type: 'text', text: 'line1\u2028line2' }],
+        usage: { input_tokens: 77, output_tokens: 11 },
+      },
+    })}\n`,
+  );
+
+  const agDir = join(host.agDir, 'conversations');
+  mkdirSync(agDir, { recursive: true });
+  const agDbPath = join(agDir, '44444444-4444-4444-8444-444444444444.db');
+
+  const codexFile = join(host.codexDir, 'rollout-2026-12-06T12-00-00-upgrade.jsonl');
+  writeFileSync(
+    codexFile,
+    `${[
+      JSON.stringify({
+        type: 'session_meta',
+        timestamp: '2026-12-06T12:00:00.000Z',
+        payload: { id: 'sess-upgrade-x', note: 'a\u2028b' },
+      }),
+      JSON.stringify({
+        type: 'turn_context',
+        timestamp: '2026-12-06T12:00:01.000Z',
+        payload: { model: 'gpt-6.2-astra' },
+      }),
+      JSON.stringify({
+        type: 'token_usage_record',
+        timestamp: '2026-12-06T12:00:02.000Z',
+        payload: {
+          response_id: 'resp-upgrade-x',
+          note: 'c\u2029d',
+          usage: { input_tokens: 44, cached_input_tokens: 4, output_tokens: 9, total_tokens: 53 },
+        },
+      }),
+    ].join('\n')}\n`,
+  );
+  const agDb = new Database(agDbPath, { create: true });
+  agDb.exec(
+    'PRAGMA journal_mode = WAL; CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB);',
+  );
+  // Minimal step protobuf carrying modelId 1535 with no explicit model name + timestamp + usage.
+  const encVarint = (n: number): Buffer => {
+    const out: number[] = [];
+    let v = n;
+    do {
+      let b = v & 0x7f;
+      v >>>= 7;
+      if (v > 0) b |= 0x80;
+      out.push(b);
+    } while (v > 0);
+    return Buffer.from(out);
+  };
+  const pbV = (f: number, n: number) => Buffer.concat([encVarint((f << 3) | 0), encVarint(n)]);
+  const pbB = (f: number, data: Buffer | string) => {
+    const buf = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
+    return Buffer.concat([encVarint((f << 3) | 2), encVarint(buf.length), buf]);
+  };
+  const tsSec = Math.floor(Date.parse('2026-12-06T12:00:00.000Z') / 1000);
+  const stepBlob = Buffer.concat([
+    pbB(8, pbV(1, tsSec)),
+    pbB(9, Buffer.concat([pbV(1, 1535), pbV(2, 55), pbV(3, 15), pbB(11, 'ag-upgrade-1')])),
+    pbB(24, pbV(1, 1535)),
+  ]);
+  agDb.query('INSERT INTO steps (idx, metadata) VALUES (?, ?)').run(0, stepBlob);
+  agDb.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  agDb.close();
+
+  const past = new Date(Date.now() - 10_000);
+  utimesSync(claudeFile, past, past);
+  utimesSync(codexFile, past, past);
+  utimesSync(agDbPath, past, past);
+  await Bun.sleep(70);
+
+  // Seed cache with stale parser versions (claude=1, codex=2, antigravity=1) matching exact
+  // current file stamps so only parser_version invalidates all three providers.
+  const svc = new MachineUsageService();
+  services.push(svc);
+  const initial = await svc.readSummary(host.machine, {
+    since: '2026-12-06T00:00:00.000Z',
+    until: '2026-12-07T00:00:00.000Z',
+    providers: ['claude', 'codex', 'antigravity'],
+    awaitRefresh: true,
+  });
+  const claudeFp = initial.sources.find((s) => s.provider === 'claude')?.fingerprint ?? '';
+  const codexFp =
+    initial.sources.find((s) => s.provider === 'codex' && s.profileLabel === 'default')
+      ?.fingerprint ?? '';
+  const agFp = initial.sources.find((s) => s.provider === 'antigravity')?.fingerprint ?? '';
+  const cache = new UsageSummaryCache(usageSummaryCachePath(host.stateDir));
+  const cRow = cache.listFilesForRoots([claudeFp]).get(realpathSync(claudeFile));
+  const xRow = cache.listFilesForRoots([codexFp]).get(realpathSync(codexFile));
+  const agRow = cache.listFilesForRoots([agFp]).get(realpathSync(agDbPath));
+  expect(cRow).toBeDefined();
+  expect(xRow).toBeDefined();
+  expect(agRow).toBeDefined();
+  cache.commitBatch([
+    {
+      provider: 'claude',
+      rootFingerprint: claudeFp,
+      canonicalPath: realpathSync(claudeFile),
+      parserVersion: 1,
+      stamp: cRow?.stamp ?? '',
+      walStamp: cRow?.walStamp ?? '',
+      malformed: 1,
+      cursorJson: null,
+      records: [],
+    },
+    {
+      provider: 'codex',
+      rootFingerprint: codexFp,
+      canonicalPath: realpathSync(codexFile),
+      parserVersion: 2,
+      stamp: xRow?.stamp ?? '',
+      walStamp: xRow?.walStamp ?? '',
+      malformed: 1,
+      cursorJson: null,
+      records: [],
+    },
+    {
+      provider: 'antigravity',
+      rootFingerprint: agFp,
+      canonicalPath: realpathSync(agDbPath),
+      parserVersion: 1,
+      stamp: agRow?.stamp ?? '',
+      walStamp: agRow?.walStamp ?? '',
+      malformed: 0,
+      cursorJson: null,
+      records: [
+        {
+          dedupeKey: 'antigravity:11:ag-upgrade-1',
+          provider: 'antigravity',
+          sessionId: '44444444-4444-4444-8444-444444444444',
+          timestampMs: Date.parse('2026-12-06T12:00:00.000Z'),
+          model: 'antigravity-model-1535',
+          rateModel: null,
+          speed: 'standard',
+          totals: {
+            uncachedInputTokens: 55,
+            cachedInputTokens: 0,
+            cacheCreationTokens: 0,
+            cacheCreation1hTokens: 0,
+            outputTokens: 15,
+            reasoningTokens: 0,
+          },
+          reportedCostUsd: null,
+        },
+      ],
+    },
+  ]);
+  cache.close();
+
+  // Next readSummary MUST detect parser_version mismatch and replace all three stale entries automatically.
+  const upgraded = await svc.readSummary(host.machine, {
+    since: '2026-12-06T00:00:00.000Z',
+    until: '2026-12-07T00:00:00.000Z',
+    providers: ['claude', 'codex', 'antigravity'],
+    awaitRefresh: true,
+  });
+  expect(upgraded.provisional).toBe(false);
+  expect(upgraded.sources.find((s) => s.provider === 'claude')?.malformedRecords).toBe(0);
+  expect(upgraded.buckets.find((b) => b.provider === 'claude')?.totals.uncachedInputTokens).toBe(
+    77,
+  );
+  expect(
+    upgraded.sources.find((s) => s.provider === 'codex' && s.profileLabel === 'default')
+      ?.malformedRecords,
+  ).toBe(0);
+  expect(upgraded.buckets.find((b) => b.provider === 'codex')?.totals.uncachedInputTokens).toBe(40);
+  expect(upgraded.buckets.some((b) => b.model === 'antigravity-model-1535')).toBe(false);
+  expect(upgraded.buckets.find((b) => b.provider === 'antigravity')?.model).toBe('gemini-4-neon');
 });

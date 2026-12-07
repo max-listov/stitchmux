@@ -59,6 +59,7 @@ export function classifyScanError(error: unknown): UsageSourceReason {
     if (error.code === 'missing') return 'missing';
     if (error.code === 'permission-denied') return 'permission-denied';
     if (error.code === 'corrupt') return 'corrupt-database';
+    if (error.code === 'too-large') return 'too-large';
     return 'unreadable';
   }
   const msg = error instanceof Error ? error.message.toLowerCase() : '';

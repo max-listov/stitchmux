@@ -6,6 +6,25 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+Fix usage.summary scanner normalization, RFC 8259 JSONL splitting, large Linux cold-WAL SQLite reads, and macOS LaunchServices bundle-swap ghosts.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Consumers using `@stitchmux/client` or validating `usage.summary` responses against `UsageSourceReasonSchema` must accept the new `too-large` source reason.
+
+- Add `too-large` to `UsageSourceReasonSchema` and map `ReadOnlySqliteOpenError` (`code: 'too-large'`) to `'too-large'` instead of collapsing it into `'unreadable'` ([usage.md](docs/architecture/usage.md)).
+
+### Fixed
+
+- Fix Antigravity model normalization and numeric-ID learning in `usage.summary` so `-xhigh`, `-minimal`, and chained suffixes normalize cleanly without poisoning model ID `1535` ([usage.md](docs/architecture/usage.md)).
+  - Strip variant suffixes iteratively in `normalizeAntigravityRateModel`, add `1535: 'gemini-4-neon'` to `ANTIGRAVITY_MODEL_IDS`, canonicalize matching variants in `rememberModel`, and bump `ANTIGRAVITY_PARSER_VERSION` so stale cached rows self-heal automatically.
+- Replace `node:readline` in Claude and Codex `usage.summary` scanners with a byte-level `\n` stream reader (`iterateStreamLines`) that preserves unescaped `U+2028` and `U+2029` inside RFC 8259 JSON strings ([usage.md](docs/architecture/usage.md)).
+  - Cap memory on lines exceeding `MAX_JSONL_LINE_BYTES` while scanning markers incrementally, forward source stream errors on `.jsonl.zst` pipes, preserve `AbortSignal` reasons, and bump `CLAUDE_PARSER_VERSION` and `CODEX_PARSER_VERSION`.
+- Open cold WAL SQLite databases with explicit `SQLITE_OPEN_READONLY | SQLITE_OPEN_URI` flags so `immutable=1` reads large (> 64 MiB) databases on Linux without hitting the in-memory fallback ([usage.md](docs/architecture/usage.md)).
+- Stage `stitchmux.app` replacements outside LaunchServices-watched Applications folders and unregister replaced and staged bundles around `RENAME_SWAP` ([macos-signed-bundle.md](docs/architecture/macos-signed-bundle.md)).
+  - Use `~/Library/Caches/<bundle-id>/install.noindex` on matching `st_dev` for `~/Applications` and `/Applications` without creating directories before probing `st_dev`, falling back to `<installed>.install.noindex` on other volumes and cleaning empty roots via `rmdir`.
+  - Run `lsregister -u` on the installed bundle before `renameatx_np(RENAME_SWAP)` (with best-effort `-f` recovery outside rollback `try`), `lsregister -u` on the displaced candidate before deletion, and `lsregister -f` on the installed bundle afterward, while isolating unit tests from host `lsregister` in `test/preload.ts`.
+
 ## [0.104.0] — 2026-12-06
 
 Add machine-wide usage.summary across five providers with zero-mutation SQLite scanning, browser-safe SDK schemas, and raised local client timeouts.

@@ -43,6 +43,8 @@ process.env.STITCHMUX_CONFIG = join(root, 'config', 'stitchmux', 'machine.json')
 process.env.XDG_CONFIG_HOME = join(root, 'config');
 process.env.XDG_DATA_HOME = join(root, 'data');
 process.env.STITCHMUX_TEST_HOME = root;
+// Never let unit tests invoke macOS host `lsregister` against temporary `.app` paths.
+process.env.STITCHMUX_DISABLE_LSREGISTER = '1';
 // Temporary directories the tests make through `tmpdir()` land inside this root and go with it.
 // On Linux `tmpdir()` is `/tmp`, and three full runs left more than a thousand directories there.
 mkdirSync(join(root, 'tmp'));

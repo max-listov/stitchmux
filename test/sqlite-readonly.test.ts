@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { ReadOnlySqliteOpenError, withReadOnlySqlite } from '../src/util/sqliteReadOnly.ts';
 
 const tempDirs: string[] = [];
@@ -172,4 +172,62 @@ test('classifies corrupt files as code=corrupt and reads 0o400 active WAL databa
     chmodSync(roDb, 0o600);
     chmodSync(`${roDb}-wal`, 0o600);
   }
+});
+
+test('opens cold WAL via SQLITE_OPEN_URI beyond maxInMemoryBytes, handles URI-special filenames, and reports too-large on active WAL cap', () => {
+  // Cold WAL with URI-special characters (spaces, ?, #, %, %20, brackets, non-ASCII) and relative path.
+  // Passing maxInMemoryBytes: 1 proves the SQLITE_OPEN_URI immutable=1 path succeeds without falling
+  // back to openColdWalInMemory (on Linux CI, where SQLITE_USE_URI is off by default, removing
+  // SQLITE_OPEN_URI turns this test red with ReadOnlySqliteOpenError code=too-large).
+  const dir = makeTempDir();
+  const dbPath = join(dir, 'cold a b?c#d%20e [1] данные.db');
+  const db = new Database(dbPath, { create: true });
+  db.exec('PRAGMA journal_mode = WAL; CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT);');
+  db.query("INSERT INTO items (id, val) VALUES (1, 'uri-ok')").run();
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  db.close();
+  for (const suffix of ['-wal', '-shm']) {
+    if (existsSync(`${dbPath}${suffix}`)) unlinkSync(`${dbPath}${suffix}`);
+  }
+  const past = new Date(Date.now() - 60_000);
+  utimesSync(dbPath, past, past);
+  const beforeDbMtime = statSync(dbPath).mtimeMs;
+  const beforeDirMtime = statSync(dir).mtimeMs;
+
+  const relPath = relative(process.cwd(), dbPath);
+  const rows = withReadOnlySqlite(
+    relPath,
+    (ro) => ro.query('SELECT id, val FROM items ORDER BY id').all(),
+    { maxInMemoryBytes: 1 },
+  );
+  expect(rows).toEqual([{ id: 1, val: 'uri-ok' }]);
+  expect(statSync(dbPath).mtimeMs).toBe(beforeDbMtime);
+  expect(statSync(dir).mtimeMs).toBe(beforeDirMtime);
+  expect(existsSync(`${dbPath}-shm`)).toBe(false);
+
+  // Active WAL (non-empty -wal, missing -shm) exceeding maxTempCopyBytes MUST fail with code=too-large.
+  const srcDb = join(dir, 'active-src.db');
+  const active = new Database(srcDb, { create: true });
+  active.exec(
+    'PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT);',
+  );
+  active.query("INSERT INTO items (id, val) VALUES (1, 'base')").run();
+  active.exec('PRAGMA wal_checkpoint(FULL);');
+  active.query("INSERT INTO items (id, val) VALUES (2, 'wal-only')").run();
+
+  const isolated = makeTempDir();
+  const cappedDb = join(isolated, 'capped.db');
+  copyFileSync(srcDb, cappedDb);
+  copyFileSync(`${srcDb}-wal`, `${cappedDb}-wal`);
+  active.close();
+
+  let tooLargeErr: unknown;
+  try {
+    withReadOnlySqlite(cappedDb, () => 1, { maxTempCopyBytes: 1 });
+  } catch (e) {
+    tooLargeErr = e;
+  }
+  expect(tooLargeErr).toBeInstanceOf(ReadOnlySqliteOpenError);
+  expect((tooLargeErr as ReadOnlySqliteOpenError).code).toBe('too-large');
+  expect(existsSync(`${cappedDb}-shm`)).toBe(false);
 });

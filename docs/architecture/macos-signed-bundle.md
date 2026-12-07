@@ -4,7 +4,7 @@ description: How StitchMux attributes macOS TCC and Login Items permissions to a
 type: architecture
 status: active
 created: 2026-11-23 12:48 +08:00
-updated: 2026-12-03 13:17 +08:00
+updated: 2026-12-06 23:27 +04:00
 ---
 
 # macOS Signed Bundle & Managed `tmux` LaunchAgent
@@ -18,7 +18,7 @@ On macOS, TCC Privacy & Security permissions (Screen Recording, Automation, Loca
    - `CFBundleDisplayName` / `CFBundleName`: `StitchMux` (the on-disk path remains `~/Applications/stitchmux.app` and the launcher binary remains `Contents/MacOS/stitchmux-launcher`).
    - `LSBackgroundOnly: true`, `AppIcon.icns`, `NSLocalNetworkUsageDescription`, `NSAppleEventsUsageDescription`.
    - Thin C launcher (`Contents/MacOS/stitchmux-launcher`): enforces `getppid() == 1` in production builds (exits `125` on direct shell invocation so shell callers cannot borrow the bundle's TCC permissions), checks every `sigprocmask`/`sigaction`/`posix_spawnattr_*` return code (exits `126` on syscall failure), spawns `argv[1..]` via `posix_spawnp` **without** `POSIX_SPAWN_SETEXEC` and **without** `responsibility_spawnattrs_setdisclaim`, forwards `SIGTERM`/`SIGINT`/`SIGHUP`/`SIGQUIT`, waits with `waitpid`, and exits with the child status (`128 + sig` on signal death).
-   - Signed strictly with a `Developer ID Application` certificate (fail-closed; ad-hoc signing is refused). Installed atomically from a `*.install.noindex` staging directory using Darwin `renameatx_np(RENAME_SWAP)` with `codesign --verify --strict` before and after the swap and rollback on failure.
+   - Signed strictly with a `Developer ID Application` certificate (fail-closed; ad-hoc signing is refused). For LaunchServices-watched install directories (`~/Applications` and `/Applications`), candidate bundles stage on the same `st_dev` under `~/Library/Caches/<bundle-id>/install.noindex` (without creating directories before verifying `st_dev`, falling back to `<installed>.install.noindex` on cross-device mounts or custom directories) so `lsd` FSEvents never registers temporary `Candidate.app` builds. Replacement runs `lsregister -u <installed>` before Darwin `renameatx_np(RENAME_SWAP)` (with best-effort `lsregister -f <installed>` recovery on exchange failure or post-swap verification rollback, outside the filesystem rollback `try` so LaunchServices errors never mask swap failures or raise a false `AggregateError`), verifies `codesign --verify --strict` before and after the swap, runs `lsregister -u <staged>` before deleting the displaced candidate, registers the installed bundle via `lsregister -f <installed>`, and cleans up empty staging roots via `rmdir` without removing sibling staging directories. Unit tests isolate LaunchServices via `STITCHMUX_DISABLE_LSREGISTER=1` in `test/preload.ts`.
    - `ensureMacosAppBundle` keeps a valid installed bundle untouched unless missing, invalid, mismatched in bundle ID or display name (when a Developer ID certificate is available), or `--force` is passed. Ordinary JS auto-updates (`src/release/update.ts`) replace only `stitchmux.js` and never rebuild or re-sign `stitchmux.app`.
 
 2. **Two separate LaunchAgents (`com.stitchmux.daemon` and `com.stitchmux.tmux`):**

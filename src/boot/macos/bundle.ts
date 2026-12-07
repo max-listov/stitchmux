@@ -12,9 +12,14 @@ import {
   macosAppPath,
   macosLauncherPath,
 } from './launcherSource.ts';
-
-const LSREGISTER =
-  '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+import {
+  LSREGISTER_PATH,
+  registerBundle,
+  removeDirIfEmpty,
+  resolveMacosStagingRoot,
+  safeRegisterBundle,
+  unregisterBundle,
+} from './launchServices.ts';
 
 export interface MacosBundleVerification {
   ok: boolean;
@@ -195,7 +200,11 @@ export function exchangeBundles(staged: string, installed: string): void {
   }
 }
 
-/** Verify before swap, exchange atomically, verify after swap, and roll back on failure. */
+/**
+ * Verify before swap, unregister the installed path before `RENAME_SWAP`, exchange atomically,
+ * verify after swap (rolling back and restoring registration on failure), unregister the displaced
+ * staged bundle before deleting it, and force-register the installed bundle.
+ */
 export function installVerifiedBundle(
   staged: string,
   installed: string,
@@ -204,11 +213,23 @@ export function installVerifiedBundle(
     if (!check.ok) throw new Error(`codesign verification failed: ${check.error ?? 'unknown'}`);
   },
   exchange: (stagedPath: string, installedPath: string) => void = exchangeBundles,
+  unregister: (path: string) => void = unregisterBundle,
+  register: (path: string) => void = registerBundle,
+  removeTree: (path: string) => void = (path) => rmSync(path, { recursive: true, force: true }),
 ): void {
   verify(staged);
   const replacing = existsSync(installed);
-  if (replacing) exchange(staged, installed);
-  else renameSync(staged, installed);
+  if (replacing) {
+    unregister(installed);
+    try {
+      exchange(staged, installed);
+    } catch (cause) {
+      safeRegisterBundle(register, installed);
+      throw cause;
+    }
+  } else {
+    renameSync(staged, installed);
+  }
   try {
     verify(installed);
   } catch (cause) {
@@ -220,9 +241,15 @@ export function installVerifiedBundle(
         cause,
       });
     }
+    if (replacing) safeRegisterBundle(register, installed);
     throw cause;
   }
-  if (replacing) rmSync(staged, { recursive: true, force: true });
+  try {
+    unregister(staged);
+    if (replacing) removeTree(staged);
+  } finally {
+    safeRegisterBundle(register, installed);
+  }
 }
 
 /** Build and Developer-ID-sign a `stitchmux.app` candidate at `destinationApp` (fail-closed). */
@@ -299,7 +326,22 @@ export function buildSignedMacosBundle(
   }
 }
 
-/** Build in `*.install.noindex`, verify, atomically swap into place, and register with LaunchServices. */
+export interface MacosBundleInstallDeps {
+  build?: typeof buildSignedMacosBundle;
+  verify?: (appPath: string) => MacosBundleVerification;
+  exchange?: (stagedPath: string, installedPath: string) => void;
+  unregister?: (appPath: string) => void;
+  register?: (appPath: string) => void;
+  watchedDirs?: readonly string[];
+  cachesDir?: string;
+  deviceId?: (path: string) => number;
+  removeTree?: (path: string) => void;
+}
+
+/**
+ * Build outside LaunchServices-watched Applications directories when possible, verify, atomically
+ * swap into place with LaunchServices unregistration/registration, and remove empty staging roots.
+ */
 export function installMacosAppBundle(
   options: {
     home?: string;
@@ -307,37 +349,63 @@ export function installMacosAppBundle(
     identity?: string | null;
     bundleId?: string;
     version?: string;
+    deps?: MacosBundleInstallDeps;
   } = {},
 ): MacosBundleInstallResult {
   const home = options.home ?? HOME;
   const installed = options.appPath ?? macosAppPath(home);
   const bundleId = resolveMacosBundleId(options.bundleId);
+  const deps = options.deps ?? {};
+  const build = deps.build ?? buildSignedMacosBundle;
+  const verifyBundle = deps.verify ?? verifyMacosBundle;
+  const exchange = deps.exchange ?? exchangeBundles;
+  const unregister = deps.unregister ?? unregisterBundle;
+  const register = deps.register ?? registerBundle;
+  const removeTree =
+    deps.removeTree ?? ((path: string) => rmSync(path, { recursive: true, force: true }));
   mkdirSync(dirname(installed), { recursive: true });
-  const stagingRoot = `${installed}.install.noindex`;
+  const stagingRoot = resolveMacosStagingRoot(installed, bundleId, {
+    home,
+    ...(deps.watchedDirs !== undefined ? { watchedDirs: deps.watchedDirs } : {}),
+    ...(deps.cachesDir !== undefined ? { cachesDir: deps.cachesDir } : {}),
+    ...(deps.deviceId !== undefined ? { deviceId: deps.deviceId } : {}),
+  });
   mkdirSync(stagingRoot, { recursive: true });
   const work = mkdtempSync(join(stagingRoot, 'candidate-'));
   const staged = join(work, 'Candidate.app');
   let keepForRecovery = false;
   try {
-    buildSignedMacosBundle(staged, {
+    build(staged, {
       ...(options.identity !== undefined ? { identity: options.identity } : {}),
       bundleId,
       ...(options.version !== undefined ? { version: options.version } : {}),
     });
-    installVerifiedBundle(staged, installed);
+    installVerifiedBundle(
+      staged,
+      installed,
+      (path) => {
+        const check = verifyBundle(path);
+        if (!check.ok) throw new Error(`codesign verification failed: ${check.error ?? 'unknown'}`);
+      },
+      exchange,
+      unregister,
+      register,
+      removeTree,
+    );
   } catch (error) {
     keepForRecovery = error instanceof AggregateError;
     throw error;
   } finally {
     if (!keepForRecovery) {
-      rmSync(work, { recursive: true, force: true });
-      rmSync(stagingRoot, { recursive: true, force: true });
+      try {
+        if (existsSync(staged)) unregister(staged);
+      } finally {
+        removeTree(work);
+        removeDirIfEmpty(stagingRoot);
+      }
     }
   }
-  if (existsSync(LSREGISTER)) {
-    Bun.spawnSync([LSREGISTER, '-f', installed], { stdout: 'ignore', stderr: 'ignore' });
-  }
-  const verified = verifyMacosBundle(installed);
+  const verified = verifyBundle(installed);
   return {
     state: 'installed',
     appPath: installed,
@@ -405,4 +473,12 @@ export function responsiblePidOf(pid: number): number | null {
   }
 }
 
-export { macosAppPath, macosLauncherPath };
+export {
+  LSREGISTER_PATH,
+  macosAppPath,
+  macosLauncherPath,
+  registerBundle,
+  removeDirIfEmpty,
+  resolveMacosStagingRoot,
+  unregisterBundle,
+};

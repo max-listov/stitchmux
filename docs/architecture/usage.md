@@ -3,7 +3,7 @@ title: Инкрементальный учёт расхода сессий
 description: Native usage, SQLite checkpoints, bounded запросы и явная полнота измерений без выгрузки переписки.
 status: active
 created: 2026-09-09 15:37 +07:00
-updated: 2026-12-06 20:20 +04:00
+updated: 2026-12-07 06:28 +04:00
 type: architecture
 ---
 
@@ -222,9 +222,9 @@ stitchmux usage --summary --resolution hour --provider claude --provider codex -
 
 | Провайдер | Источники | Ключевые инварианты |
 | --- | --- | --- |
-| `claude` | `~/.claude/projects` + настроенные `claudeProfiles` (`claude-multiprofile/profiles.json`) | Потоковый JSONL; 6 каналов токенов (`cacheCreation1hTokens <= cacheCreationTokens`, `reasoningTokens <= outputTokens`); `speed`, `costUSD`, вложенные `advisor_message` iterations; `<synthetic>` исключён; дубли streaming-снимков сливаются per-channel `max`. |
-| `codex` | `codexSessionsDir` и `archived_sessions` (`.jsonl` и `.jsonl.zst`) | Потоковая декомпрессия `createZstdDecompress()`; приоритет `token_usage_record` (`codex:resp:<id>`) с rebase `lastCumulative` без 2× дубля с `token_count`; `uncachedInputTokens = input - cached - cacheWrite`; `service_tier` → `speed`; подавление burst-копий при fork (<1 с); non-usage compaction lines >16 MiB пропускаются без ложного `malformed`. |
-| `antigravity` | `antigravityDataDir/conversations/*.db` + sibling-профили | Read-only SQLite; BigInt protobuf-декодер с sentinel guard (`>= 2^63`); асинхронная пагинация `gen_metadata` (16) и `steps` (`idx, metadata`, без `step_payload`, 256); таблица `MODEL_IDS` + learning + `normalizeAntigravityRateModel`; Union-Find дедупликация шагов/ретраев. |
+| `claude` | `~/.claude/projects` + настроенные `claudeProfiles` (`claude-multiprofile/profiles.json`) | Потоковый байтовый JSONL (`iterateStreamLines` строго по `0x0A`, с сохранением RFC 8259 `U+2028`/`U+2029` и O(1)-сливом строк свыше 16 MiB); 6 каналов токенов (`cacheCreation1hTokens <= cacheCreationTokens`, `reasoningTokens <= outputTokens`); `speed`, `costUSD`, вложенные `advisor_message` iterations; `<synthetic>` исключён; дубли streaming-снимков сливаются per-channel `max`. |
+| `codex` | `codexSessionsDir` и `archived_sessions` (`.jsonl` и `.jsonl.zst`) | Потоковая декомпрессия `createZstdDecompress()` + байтовый `iterateStreamLines` (строго по `0x0A`, RFC 8259 `U+2028`/`U+2029` и O(1)-лимит на строки >16 MiB); приоритет `token_usage_record` (`codex:resp:<id>`) с rebase `lastCumulative` без 2× дубля с `token_count`; `uncachedInputTokens = input - cached - cacheWrite`; `service_tier` → `speed`; подавление burst-копий при fork (<1 с); non-usage compaction lines >16 MiB пропускаются без ложного `malformed`. |
+| `antigravity` | `antigravityDataDir/conversations/*.db` + sibling-профили | Read-only SQLite; BigInt protobuf-декодер с sentinel guard (`>= 2^63`); асинхронная пагинация `gen_metadata` (16) и `steps` (`idx, metadata`, без `step_payload`, 256); таблица `ANTIGRAVITY_MODEL_IDS` + канонизация `rememberModel` + итеративное снятие составных суффиксов (`-xhigh`, `-minimal`, `-tiered` и др.) в `normalizeAntigravityRateModel`; Union-Find дедупликация шагов/ретраев. |
 | `opencode` | `opencodeDataDir` (`opencode*.db` + `storage/message/**/*.json`) | Чтение обеих схем (`session_message` v2 `type IN ('assistant', 'compaction')` и `message` v1 без перезаписи v2) + рекурсивный legacy JSON + фильтрация `session_v2` fork boundaries; `outputTokens = output + reasoning`; SQLite `json_object(...)` проекция и инкрементальный скан по `(dev:ino, rowid, time_created)` с идемпотентным учётом malformed IDs. |
 | `custom` | `stateDir/usage/*.sqlite` (`contributions`) | Строго `fact.runtime === 'custom'` (через `UsageFactSchema`), USD-only `reportedCostUsd`, записи без timestamp сохраняются в `unattributed`. |
 
@@ -257,11 +257,15 @@ stitchmux usage --summary --resolution hour --provider claude --provider codex -
 - **`src/util/sqliteReadOnly.ts`:** общий read-only helper (синхронный и `withReadOnlySqliteAsync`,
   используется и в `antigravity/subagentDb.ts`). Отклоняет symlinks (`lstatSync` + `O_NOFOLLOW`),
   проверяет 16-байтный SQLite magic и 20-байтный header до открытия live-файла: для WAL без `-shm`
-  с пустым/отсутствующим `-wal` идёт через `mode=ro&immutable=1` (или in-memory downgrade заголовка),
-  при непустом `-wal` без `-shm` копирует `.db` + `.db-wal` в приватный `0o700` temp-каталог
-  (`0o600` на копиях, защищено от read-only `0o400` источников и checkpoint-гонки `-wal`). Живые
-  `.db`, `-wal`, отсутствующие sidecars и mtime каталогов не изменяются; для активных WAL БД с уже
-  существующим `-shm` используется стандартное read-only отображение существующего `-shm`.
+  с пустым/отсутствующим `-wal` открывает `pathToFileURL(resolve(dbPath))?mode=ro&immutable=1` с
+  явными флагами `SQLITE_OPEN_READONLY | SQLITE_OPEN_URI` (без потолка размера и без копирования
+  на Linux и macOS; in-memory downgrade до 64 MiB остаётся последним fallback), при непустом
+  `-wal` без `-shm` копирует `.db` + `.db-wal` (до 128 MiB) в приватный `0o700` temp-каталог
+  (`0o600` на копиях, защищено от read-only `0o400` источников и checkpoint-гонки `-wal`). Превышение
+  лимитов размера пробрасывается как `reason: 'too-large'` в `UsageSourceReasonSchema` без
+  схлопывания в `'unreadable'`. Живые `.db`, `-wal`, отсутствующие sidecars и mtime каталогов не
+  изменяются; для активных WAL БД с уже существующим `-shm` используется стандартное read-only
+  отображение существующего `-shm`.
 - **Кэш (`src/usage/summary/cache.ts`):** реляционный SQLite/WAL (`files` + `records`) под
   `CACHE_DIR/usage-summary/<sha256(stateDir)>.sqlite`, создаётся с правами `0o600` при рождении
   в цепочке каталогов `0o700` через `writeFileAtomicSync({ replace: false, mode: 0o600 })`.

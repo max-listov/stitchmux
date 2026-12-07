@@ -63,28 +63,35 @@ export const ANTIGRAVITY_MODEL_IDS: Record<number, string> = {
   1527: 'gemini-4-hydrogen',
   1532: 'gemini-4-neon',
   1533: 'gemini-4-neon',
+  1535: 'gemini-4-neon',
   1537: 'gemini-pro-orchestrator-neon',
   1667: 'gemini-pro-orchestrator',
   1669: 'gemini-4-hydrogen-orchestrator',
 };
 
+const ANTIGRAVITY_RATE_SUFFIX_RE =
+  /-(?:extra-low|minimal|low|medium|xhigh|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/;
+
 /** Normalize Antigravity model variants onto their pricing model alias. */
 export function normalizeAntigravityRateModel(model: string): string | null {
   if (!model) return null;
-  const base = model.replace(
-    /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
-    '',
-  );
+  let base = model;
+  for (;;) {
+    const next = base.replace(ANTIGRAVITY_RATE_SUFFIX_RE, '');
+    if (!next || next === base) break;
+    base = next;
+  }
+  if (base.startsWith('-')) return null;
   const mapped = /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
     ? 'gemini-3.5-flash'
-    : model === 'gemini-3.7-flash-safety-le'
-      ? 'gemini-3.7-flash'
-      : model === 'gemini-pro-orchestrator-neon'
-        ? 'gemini-4-neon'
-        : model === 'gemini-pro-orchestrator-g1-pro'
-          ? 'gemini-4-argon'
-          : model === 'gemini-pro-orchestrator'
-            ? 'gemini-4-carbon'
+    : model === 'gemini-pro-orchestrator'
+      ? 'gemini-4-carbon'
+      : base === 'gemini-3.7-flash-safety-le'
+        ? 'gemini-3.7-flash'
+        : base === 'gemini-pro-orchestrator-neon'
+          ? 'gemini-4-neon'
+          : base === 'gemini-pro-orchestrator-g1-pro'
+            ? 'gemini-4-argon'
             : base === 'gemini-3-flash'
               ? 'gemini-3-flash-preview'
               : base;
@@ -253,12 +260,14 @@ export function rememberModel(models: Map<number, string | null>, id: number, mo
   const prev = models.get(id);
   if (prev === undefined) {
     models.set(id, model);
-  } else if (
-    prev !== model &&
-    (prev === null ||
-      (normalizeAntigravityRateModel(prev) ?? prev) !==
-        (normalizeAntigravityRateModel(model) ?? model))
-  ) {
+    return;
+  }
+  if (prev === model || prev === null) return;
+  const canonPrev = normalizeAntigravityRateModel(prev) ?? prev;
+  const canonModel = normalizeAntigravityRateModel(model) ?? model;
+  if (canonPrev !== canonModel) {
     models.set(id, null);
+  } else {
+    models.set(id, canonModel);
   }
 }

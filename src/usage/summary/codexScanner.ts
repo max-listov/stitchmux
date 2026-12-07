@@ -1,9 +1,9 @@
 import { createReadStream } from 'node:fs';
 import { basename } from 'node:path';
-import { createInterface } from 'node:readline';
 import { createZstdDecompress } from 'node:zlib';
 import { parseRolloutName } from '../../agent/codex/rolloutFiles.ts';
 import { isRecord, str } from '../../agent/transcript/normalize.ts';
+import { iterateStreamLines } from '../../util/readLines.ts';
 import type { UsageSpeed } from '../summarySchema.ts';
 import {
   isNonZeroTotals,
@@ -16,7 +16,7 @@ import {
   YieldTimer,
 } from './types.ts';
 
-export const CODEX_PARSER_VERSION = 2;
+export const CODEX_PARSER_VERSION = 3;
 
 /** Forks copy and restamp parent history in a tight burst (<1s); genuine child turns follow later. */
 const FORK_COPY_MAX_GAP_MS = 1_000;
@@ -367,29 +367,31 @@ export async function scanCodexFile(
   let lineNumber = 0;
   const yielder = new YieldTimer();
 
+  signal?.throwIfAborted();
   const rawStream = createReadStream(filePath, { highWaterMark: 64 * 1024 });
-  const inputStream = filePath.endsWith('.zst')
-    ? rawStream.pipe(createZstdDecompress())
-    : rawStream;
-  const rl = createInterface({ input: inputStream, crlfDelay: Infinity });
-
-  const onAbort = () => {
-    rl.close();
-    rawStream.destroy();
-    if (inputStream !== rawStream) inputStream.destroy();
+  const isCompressed = filePath.endsWith('.zst');
+  const inputStream = isCompressed ? rawStream.pipe(createZstdDecompress()) : rawStream;
+  const onRawError = (error: Error) => {
+    inputStream.destroy(error);
   };
-  signal?.addEventListener('abort', onAbort, { once: true });
+  if (isCompressed) rawStream.on('error', onRawError);
 
   try {
-    for await (const line of rl) {
+    for await (const item of iterateStreamLines(inputStream, {
+      signal,
+      maxLineBytes: MAX_JSONL_LINE_BYTES,
+      markers: CODEX_MARKERS,
+    })) {
       signal?.throwIfAborted();
       lineNumber++;
-      if (line.length > MAX_JSONL_LINE_BYTES) {
-        if (!isOversizedNonUsageCodexLine(line) && hasCodexMarker(line)) {
+      if (item.oversized) {
+        if (!isOversizedNonUsageCodexLine(item.head) && item.matchedMarkers.size > 0) {
           malformed++;
         }
+        await yielder.maybeYield(signal);
         continue;
       }
+      const line = item.text;
       if (!hasCodexMarker(line)) {
         if ((lineNumber & 255) === 0) await yielder.maybeYield(signal);
         continue;
@@ -405,8 +407,7 @@ export async function scanCodexFile(
     }
     signal?.throwIfAborted();
   } finally {
-    signal?.removeEventListener('abort', onAbort);
-    rl.close();
+    if (isCompressed) rawStream.off('error', onRawError);
     rawStream.destroy();
     if (inputStream !== rawStream) inputStream.destroy();
   }

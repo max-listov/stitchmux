@@ -22,7 +22,7 @@ import {
 
 export { decodeProtoFields, normalizeAntigravityRateModel } from './antigravityProto.ts';
 
-export const ANTIGRAVITY_PARSER_VERSION = 1;
+export const ANTIGRAVITY_PARSER_VERSION = 2;
 
 const GEN_PAGE_ROWS = 16;
 const STEP_PAGE_ROWS = 256;

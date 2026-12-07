@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { basename } from 'node:path';
-import { createInterface } from 'node:readline';
 import { isRecord, str } from '../../agent/transcript/normalize.ts';
+import { iterateStreamLines } from '../../util/readLines.ts';
 import type { UsageSpeed } from '../summarySchema.ts';
 import {
   isNonZeroTotals,
@@ -14,7 +14,8 @@ import {
   YieldTimer,
 } from './types.ts';
 
-export const CLAUDE_PARSER_VERSION = 1;
+export const CLAUDE_PARSER_VERSION = 2;
+const CLAUDE_USAGE_MARKERS = ['"usage"'] as const;
 
 function extractCacheCreation1h(usage: Record<string, unknown>, totalCacheWrite: number): number {
   const split = isRecord(usage.cache_creation) ? usage.cache_creation : null;
@@ -159,24 +160,24 @@ export async function scanClaudeFile(
   let lineNumber = 0;
   const yielder = new YieldTimer();
 
-  const stream = createReadStream(filePath, { encoding: 'utf8', highWaterMark: 64 * 1024 });
-  const rl = createInterface({ input: stream, crlfDelay: Infinity });
-  const onAbort = () => {
-    rl.close();
-    stream.destroy();
-  };
-  signal?.addEventListener('abort', onAbort, { once: true });
-
+  signal?.throwIfAborted();
+  const stream = createReadStream(filePath, { highWaterMark: 64 * 1024 });
   try {
-    for await (const line of rl) {
+    for await (const item of iterateStreamLines(stream, {
+      signal,
+      maxLineBytes: MAX_JSONL_LINE_BYTES,
+      markers: CLAUDE_USAGE_MARKERS,
+    })) {
       signal?.throwIfAborted();
       lineNumber++;
-      if (!line.includes('"usage"')) {
-        if ((lineNumber & 255) === 0) await yielder.maybeYield(signal);
+      if (item.oversized) {
+        if (item.matchedMarkers.has('"usage"')) malformed++;
+        await yielder.maybeYield(signal);
         continue;
       }
-      if (line.length > MAX_JSONL_LINE_BYTES) {
-        malformed++;
+      const line = item.text;
+      if (!line.includes('"usage"')) {
+        if ((lineNumber & 255) === 0) await yielder.maybeYield(signal);
         continue;
       }
       const parsed = parseClaudeUsageLine(line, fallbackSession, lineNumber);
@@ -192,8 +193,6 @@ export async function scanClaudeFile(
     }
     signal?.throwIfAborted();
   } finally {
-    signal?.removeEventListener('abort', onAbort);
-    rl.close();
     stream.destroy();
   }
 

@@ -64,6 +64,7 @@ export const UsageSourceReasonSchema = z.enum([
   'missing',
   'permission-denied',
   'unreadable',
+  'too-large',
   'corrupt-database',
   'partial-malformed',
   'scan-error',

@@ -1,4 +1,5 @@
 import { closeSync, fstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import type { Readable } from 'node:stream';
 
 // Byte-level jsonl line readers, shared by every layer that touches transcript files
 // (agent adapters, TUI discover, fork detection). Transcripts grow to tens of MB, so the
@@ -200,4 +201,226 @@ export function tailLines(path: string, from: number): LineTail {
     }
   };
   return { read, reset };
+}
+
+export interface StreamLineOptions {
+  signal?: AbortSignal | undefined;
+  /**
+   * Optional per-line byte ceiling (excluding a single trailing `\r` before `\n`).
+   * Lines exceeding this limit stop buffering in RAM and emit `{ oversized: true, ... }`
+   * once `\n` or EOF arrives, keeping peak memory bounded on multi-hundred-MiB lines.
+   */
+  maxLineBytes?: number;
+  /** Literal UTF-8 marker substrings scanned incrementally across oversized lines. */
+  markers?: readonly string[];
+  /** Number of leading bytes kept in `head` for oversized lines (default 4096). */
+  headBytes?: number;
+}
+
+export type StreamLineItem =
+  | { readonly oversized: false; readonly text: string }
+  | {
+      readonly oversized: true;
+      readonly head: string;
+      readonly bytes: number;
+      readonly matchedMarkers: ReadonlySet<string>;
+    };
+
+function toBufferChunk(chunk: unknown): Buffer {
+  if (Buffer.isBuffer(chunk)) return chunk;
+  if (typeof chunk === 'string') return Buffer.from(chunk, 'utf8');
+  if (chunk instanceof Uint8Array) {
+    return Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+  }
+  return Buffer.from(String(chunk), 'utf8');
+}
+
+/**
+ * Stream lines from a binary `Readable` split strictly on byte `0x0A` (`\n`), stripping at most
+ * one trailing `0x0D` (`\r`). Unlike `node:readline`, unescaped RFC 8259 JSON characters `U+2028`
+ * and `U+2029` never split a record, multi-byte UTF-8 sequences split across chunks decode intact,
+ * and lines beyond `maxLineBytes` drain in O(1) memory while still tracking `head` and `markers`.
+ */
+export async function* iterateStreamLines(
+  stream: Readable,
+  options: StreamLineOptions = {},
+): AsyncGenerator<StreamLineItem> {
+  const { signal, maxLineBytes, markers = [], headBytes = 4096 } = options;
+  if (signal?.aborted) {
+    stream.on('error', () => {});
+    stream.destroy();
+    signal.throwIfAborted();
+  }
+
+  const markerBuffers = markers
+    .filter((m) => m.length > 0)
+    .map((text) => ({ text, buf: Buffer.from(text, 'utf8') }));
+  const maxMarkerLen = markerBuffers.reduce((acc, m) => Math.max(acc, m.buf.length), 0);
+  const overlapKeep = Math.max(0, maxMarkerLen - 1);
+
+  let pending: Buffer[] = [];
+  let pendingBytes = 0;
+
+  let oversized = false;
+  let oversizedBytes = 0;
+  let headParts: Buffer[] = [];
+  let headLen = 0;
+  let overlap: Buffer = Buffer.alloc(0);
+  let matchedMarkers = new Set<string>();
+  let lastOversizedByte = -1;
+
+  const appendHead = (slice: Buffer): void => {
+    if (headLen >= headBytes || slice.length === 0) return;
+    const take = Math.min(slice.length, headBytes - headLen);
+    headParts.push(Buffer.from(slice.subarray(0, take)));
+    headLen += take;
+  };
+
+  const scanMarkers = (slice: Buffer): void => {
+    if (slice.length === 0 || markerBuffers.length === 0) return;
+    if (matchedMarkers.size === markerBuffers.length) return;
+    const hay = overlap.length > 0 ? Buffer.concat([overlap, slice]) : slice;
+    for (const marker of markerBuffers) {
+      if (!matchedMarkers.has(marker.text) && hay.indexOf(marker.buf) !== -1) {
+        matchedMarkers.add(marker.text);
+      }
+    }
+    overlap =
+      overlapKeep === 0
+        ? Buffer.alloc(0)
+        : Buffer.from(hay.subarray(Math.max(0, hay.length - overlapKeep)));
+  };
+
+  const feedOversized = (slice: Buffer): void => {
+    if (slice.length === 0) return;
+    appendHead(slice);
+    scanMarkers(slice);
+    oversizedBytes += slice.length;
+    lastOversizedByte = slice[slice.length - 1] ?? -1;
+  };
+
+  const enterOversized = (extraSlice: Buffer): void => {
+    oversized = true;
+    oversizedBytes = 0;
+    headParts = [];
+    headLen = 0;
+    overlap = Buffer.alloc(0);
+    matchedMarkers = new Set<string>();
+    lastOversizedByte = -1;
+    for (const part of pending) feedOversized(part);
+    pending = [];
+    pendingBytes = 0;
+    feedOversized(extraSlice);
+  };
+
+  const finishOversized = (): StreamLineItem => {
+    const bytes = lastOversizedByte === 0x0d ? oversizedBytes - 1 : oversizedBytes;
+    const head =
+      headParts.length === 0
+        ? ''
+        : (headParts.length === 1 ? (headParts[0] as Buffer) : Buffer.concat(headParts)).toString(
+            'utf8',
+          );
+    const matched = matchedMarkers;
+    oversized = false;
+    oversizedBytes = 0;
+    headParts = [];
+    headLen = 0;
+    overlap = Buffer.alloc(0);
+    matchedMarkers = new Set<string>();
+    lastOversizedByte = -1;
+    return { oversized: true, head, bytes, matchedMarkers: matched };
+  };
+
+  const onAbort = () => {
+    stream.destroy();
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  try {
+    for await (const rawChunk of stream) {
+      signal?.throwIfAborted();
+      const buf = toBufferChunk(rawChunk);
+      let start = 0;
+      while (start < buf.length) {
+        signal?.throwIfAborted();
+        const nl = buf.indexOf(0x0a, start);
+        if (nl !== -1) {
+          const sliceLen = nl - start;
+          if (oversized) {
+            if (sliceLen > 0) feedOversized(buf.subarray(start, nl));
+            yield finishOversized();
+          } else if (pending.length === 0) {
+            const end = sliceLen > 0 && buf[nl - 1] === 0x0d ? nl - 1 : nl;
+            const lineBytes = end - start;
+            if (maxLineBytes !== undefined && lineBytes > maxLineBytes) {
+              enterOversized(buf.subarray(start, nl));
+              yield finishOversized();
+            } else {
+              yield { oversized: false, text: buf.toString('utf8', start, end) };
+            }
+          } else {
+            if (sliceLen > 0) {
+              pending.push(Buffer.from(buf.subarray(start, nl)));
+              pendingBytes += sliceLen;
+            }
+            const lastPart = pending[pending.length - 1] as Buffer;
+            const hasCr = lastPart.length > 0 && lastPart[lastPart.length - 1] === 0x0d;
+            const lineBytes = hasCr ? pendingBytes - 1 : pendingBytes;
+            if (maxLineBytes !== undefined && lineBytes > maxLineBytes) {
+              enterOversized(Buffer.alloc(0));
+              yield finishOversized();
+            } else {
+              const combined =
+                pending.length === 1
+                  ? (pending[0] as Buffer)
+                  : Buffer.concat(pending, pendingBytes);
+              pending = [];
+              pendingBytes = 0;
+              yield { oversized: false, text: combined.toString('utf8', 0, lineBytes) };
+            }
+          }
+          start = nl + 1;
+          continue;
+        }
+
+        const slice = buf.subarray(start);
+        if (oversized) {
+          feedOversized(slice);
+        } else if (maxLineBytes !== undefined && pendingBytes + slice.length > maxLineBytes + 1) {
+          enterOversized(slice);
+        } else if (slice.length > 0) {
+          // Copy tail bytes so upstream chunk buffers (e.g. zstd decompress) cannot alias pending data.
+          pending.push(Buffer.from(slice));
+          pendingBytes += slice.length;
+        }
+        break;
+      }
+    }
+
+    signal?.throwIfAborted();
+    if (oversized) {
+      yield finishOversized();
+    } else if (pendingBytes > 0) {
+      const lastPart = pending[pending.length - 1] as Buffer;
+      const hasCr = lastPart.length > 0 && lastPart[lastPart.length - 1] === 0x0d;
+      const lineBytes = hasCr ? pendingBytes - 1 : pendingBytes;
+      if (maxLineBytes !== undefined && lineBytes > maxLineBytes) {
+        enterOversized(Buffer.alloc(0));
+        yield finishOversized();
+      } else {
+        const combined =
+          pending.length === 1 ? (pending[0] as Buffer) : Buffer.concat(pending, pendingBytes);
+        pending = [];
+        pendingBytes = 0;
+        yield { oversized: false, text: combined.toString('utf8', 0, lineBytes) };
+      }
+    }
+  } catch (error) {
+    if (signal?.aborted) signal.throwIfAborted();
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    stream.destroy();
+  }
 }

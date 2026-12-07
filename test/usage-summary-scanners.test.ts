@@ -3,8 +3,10 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { zstdCompressSync } from 'node:zlib';
 import { UsageStore } from '../src/usage/store.ts';
+import { ANTIGRAVITY_MODEL_IDS, rememberModel } from '../src/usage/summary/antigravityProto.ts';
 import {
   decodeProtoFields,
   normalizeAntigravityRateModel,
@@ -14,6 +16,7 @@ import { scanClaudeFile } from '../src/usage/summary/claudeScanner.ts';
 import { scanCodexFile } from '../src/usage/summary/codexScanner.ts';
 import { scanCustomLedgerDb } from '../src/usage/summary/customScanner.ts';
 import { scanOpenCodeDb, scanOpenCodeLegacyFile } from '../src/usage/summary/opencodeScanner.ts';
+import { iterateStreamLines } from '../src/util/readLines.ts';
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -844,4 +847,263 @@ test('custom ledger scanner includes strictly runtime=custom rows, USD-only cost
   expect(usdRow?.totals.uncachedInputTokens).toBe(120);
   const eurRow = out.records.find((r) => r.timestampMs === null);
   expect(eurRow?.reportedCostUsd).toBeNull();
+});
+
+test('antigravity rateModel strips -xhigh and chained suffixes iteratively and rememberModel avoids poisoning modelId 1535', async () => {
+  expect(ANTIGRAVITY_MODEL_IDS[1535]).toBe('gemini-4-neon');
+  expect(normalizeAntigravityRateModel('gemini-4-neon-xhigh')).toBe('gemini-4-neon');
+  expect(normalizeAntigravityRateModel('gemini-4-hydrogen-tiered-xhigh')).toBe('gemini-4-hydrogen');
+  expect(normalizeAntigravityRateModel('gemini-4-hydrogen-tiered-high')).toBe('gemini-4-hydrogen');
+  expect(normalizeAntigravityRateModel('gemini-4-neon-minimal')).toBe('gemini-4-neon');
+  expect(normalizeAntigravityRateModel('gemini-pro-orchestrator-neon-xhigh')).toBe('gemini-4-neon');
+  expect(normalizeAntigravityRateModel('gemini-3-flash-tiered-xhigh')).toBe(
+    'gemini-3-flash-preview',
+  );
+  expect(normalizeAntigravityRateModel('gemini-4-neon')).toBeNull();
+  expect(normalizeAntigravityRateModel('-high')).toBeNull();
+  expect(normalizeAntigravityRateModel('-tiered-high')).toBeNull();
+
+  // Order-independent learning across variant and canonical names on the same numeric ID.
+  const orderA = new Map<number, string | null>();
+  rememberModel(orderA, 1535, 'gemini-4-neon');
+  rememberModel(orderA, 1535, 'gemini-4-neon-xhigh');
+  expect(orderA.get(1535)).toBe('gemini-4-neon');
+
+  const orderB = new Map<number, string | null>();
+  rememberModel(orderB, 1535, 'gemini-4-neon-xhigh');
+  rememberModel(orderB, 1535, 'gemini-4-neon');
+  expect(orderB.get(1535)).toBe('gemini-4-neon');
+
+  // Unrelated model families sharing one numeric ID must still poison to null.
+  const conflict = new Map<number, string | null>();
+  rememberModel(conflict, 9999, 'gemini-4-neon');
+  rememberModel(conflict, 9999, 'gemini-4-hydrogen');
+  expect(conflict.get(9999)).toBeNull();
+
+  // End-to-end DB scan mixing 1535:gemini-4-neon, 1535:gemini-4-neon-xhigh, unlabelled 1535 step,
+  // and gemini-4-hydrogen-tiered-xhigh -> zero antigravity-model-1535 records.
+  const dir = makeTempDir();
+  const dbPath = join(dir, '33333333-3333-4333-8333-333333333333.db');
+  const db = new Database(dbPath, { create: true });
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+    CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB, step_payload BLOB);
+  `);
+  const ts = Date.parse('2026-12-06T12:00:00.000Z');
+  const mkUsage = (id: number, input: number, out: number, respId: string) =>
+    Buffer.concat([pbVarint(1, id), pbVarint(2, input), pbVarint(3, out), pbBytes(11, respId)]);
+  const mkGen = (id: number, model: string, usage: Uint8Array) =>
+    pbBytes(
+      1,
+      Buffer.concat([
+        pbVarint(3, id),
+        pbBytes(4, usage),
+        pbBytes(9, pbBytes(4, pbTimestamp(ts))),
+        pbBytes(19, model),
+      ]),
+    );
+  db.query('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(
+    0,
+    mkGen(1535, 'gemini-4-neon', mkUsage(1535, 100, 20, 'resp-neon-1')),
+  );
+  db.query('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(
+    1,
+    mkGen(1535, 'gemini-4-neon-xhigh', mkUsage(1535, 200, 40, 'resp-neon-2')),
+  );
+  db.query('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(
+    2,
+    mkGen(1525, 'gemini-4-hydrogen-tiered-xhigh', mkUsage(1525, 300, 60, 'resp-hydro-1')),
+  );
+  // Step without an explicit model string referencing only modelId 1535.
+  const unlabelledStep = Buffer.concat([
+    pbBytes(8, pbTimestamp(ts)),
+    pbBytes(9, mkUsage(1535, 50, 15, 'resp-neon-step-only')),
+    pbBytes(24, pbVarint(1, 1535)),
+  ]);
+  db.query('INSERT INTO steps (idx, metadata, step_payload) VALUES (?, ?, ?)').run(
+    99,
+    unlabelledStep,
+    Buffer.alloc(0),
+  );
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  db.close();
+
+  const out = await scanAntigravityDb(dbPath, ts);
+  expect(out.malformed).toBe(0);
+  expect(out.records.some((r) => r.model === 'antigravity-model-1535')).toBe(false);
+  const stepOnly = out.records.find((r) => r.dedupeKey === 'antigravity:11:resp-neon-step-only');
+  expect(stepOnly?.model).toBe('gemini-4-neon');
+  expect(stepOnly?.rateModel).toBeNull();
+  const xhigh = out.records.find((r) => r.dedupeKey === 'antigravity:11:resp-neon-2');
+  expect(xhigh?.model).toBe('gemini-4-neon-xhigh');
+  expect(xhigh?.rateModel).toBe('gemini-4-neon');
+  const hydro = out.records.find((r) => r.dedupeKey === 'antigravity:11:resp-hydro-1');
+  expect(hydro?.model).toBe('gemini-4-hydrogen-tiered-xhigh');
+  expect(hydro?.rateModel).toBe('gemini-4-hydrogen');
+});
+
+test('claude and codex scanners preserve unescaped U+2028/U+2029 in RFC 8259 JSONL and handle .zst errors cleanly', async () => {
+  const dir = makeTempDir();
+  const sepText = `before\u2028middle\u2029after`;
+
+  // Claude JSONL with CRLF, blank line, and unescaped U+2028/U+2029 inside message content.
+  const claudeFile = join(dir, 'u2028-claude.jsonl');
+  const claudeLine = JSON.stringify({
+    type: 'assistant',
+    timestamp: '2026-12-06T10:00:00.000Z',
+    sessionId: 'sess-u2028',
+    requestId: 'req-u2028',
+    message: {
+      id: 'msg-u2028',
+      model: 'claude-opus-5-5',
+      content: [{ type: 'text', text: sepText }],
+      usage: { input_tokens: 123, output_tokens: 45 },
+    },
+  });
+  expect(claudeLine.includes('\u2028')).toBe(true);
+  expect(claudeLine.includes('\u2029')).toBe(true);
+  writeFileSync(claudeFile, `\r\n${claudeLine}\r\n`);
+
+  const cOut = await scanClaudeFile(claudeFile);
+  expect(cOut.malformed).toBe(0);
+  expect(cOut.records).toHaveLength(1);
+  expect(cOut.records[0]?.totals.uncachedInputTokens).toBe(123);
+  expect(cOut.records[0]?.totals.outputTokens).toBe(45);
+
+  // Codex JSONL (.jsonl and .jsonl.zst) with unescaped U+2028/U+2029 in payload text.
+  const codexLines = [
+    JSON.stringify({
+      type: 'session_meta',
+      timestamp: '2026-12-06T10:00:00.000Z',
+      payload: { id: 'codex-u2028', note: sepText },
+    }),
+    JSON.stringify({
+      type: 'turn_context',
+      timestamp: '2026-12-06T10:00:01.000Z',
+      payload: { model: 'gpt-6.2-astra', prompt: sepText },
+    }),
+    JSON.stringify({
+      type: 'token_usage_record',
+      timestamp: '2026-12-06T10:00:02.000Z',
+      payload: {
+        response_id: 'resp-codex-u2028',
+        note: sepText,
+        usage: { input_tokens: 80, cached_input_tokens: 20, output_tokens: 30, total_tokens: 110 },
+      },
+    }),
+  ].join('\r\n');
+  const codexPlain = join(dir, 'rollout-2026-12-06T10-00-00-u2028.jsonl');
+  const codexZst = join(dir, 'rollout-2026-12-06T10-00-00-u2028.jsonl.zst');
+  writeFileSync(codexPlain, codexLines);
+  writeFileSync(codexZst, zstdCompressSync(Buffer.from(codexLines, 'utf8')));
+
+  for (const target of [codexPlain, codexZst]) {
+    const xOut = await scanCodexFile(target);
+    expect(xOut.malformed).toBe(0);
+    expect(xOut.records).toHaveLength(1);
+    expect(xOut.records[0]?.totals.uncachedInputTokens).toBe(60);
+    expect(xOut.records[0]?.totals.outputTokens).toBe(30);
+  }
+
+  // Missing .zst must reject cleanly via forwarded rawStream error rather than unhandled error event.
+  await expect(scanCodexFile(join(dir, 'missing.jsonl.zst'))).rejects.toThrow();
+
+  // Corrupt .zst must reject cleanly.
+  const corruptZst = join(dir, 'corrupt.jsonl.zst');
+  writeFileSync(corruptZst, Buffer.from('not-valid-zstd-frame-bytes'));
+  await expect(scanCodexFile(corruptZst)).rejects.toThrow();
+
+  // Oversized (> 16 MiB) compacted Codex line in .jsonl.zst skips with malformed=0,
+  // while oversized non-compacted usage lines increment malformed in both Codex and Claude.
+  const bigPad = 'x'.repeat(16 * 1024 * 1024 + 64);
+  const bigCodexZst = join(dir, 'rollout-2026-12-06T10-05-00-oversized.jsonl.zst');
+  const bigCodexPayload = [
+    `{"type":"compacted","payload":{"blob":"${bigPad}","note":"token_count"}}`,
+    `{"type":"event_msg","payload":{"type":"token_count","blob":"${bigPad}"}}`,
+  ].join('\n');
+  writeFileSync(bigCodexZst, zstdCompressSync(Buffer.from(`${bigCodexPayload}\n`, 'utf8')));
+  const bigCodexOut = await scanCodexFile(bigCodexZst);
+  expect(bigCodexOut.malformed).toBe(1);
+  expect(bigCodexOut.records).toEqual([]);
+
+  const bigClaudeFile = join(dir, 'oversized-claude.jsonl');
+  writeFileSync(
+    bigClaudeFile,
+    `{"type":"assistant","message":{"usage":{"input_tokens":1},"blob":"${bigPad}"}}\n{"type":"user","blob":"${bigPad}"}\n`,
+  );
+  const bigClaudeOut = await scanClaudeFile(bigClaudeFile);
+  expect(bigClaudeOut.malformed).toBe(1);
+  expect(bigClaudeOut.records).toEqual([]);
+});
+
+test('iterateStreamLines handles split UTF-8 U+2028, split CRLF, empty lines, oversized lines, and AbortSignal', async () => {
+  // Split 3-byte U+2028 (E2 80 A8) and CRLF (0D | 0A) directly across chunk boundaries.
+  const u2028Bytes = Buffer.from('\u2028', 'utf8');
+  const chunks = [
+    Buffer.concat([Buffer.from('{"a":"x'), u2028Bytes.subarray(0, 2)]),
+    Buffer.concat([u2028Bytes.subarray(2), Buffer.from('y"}\r')]),
+    Buffer.from('\n\n{"b":2}'),
+  ];
+  const items: Array<{ oversized: boolean; text?: string }> = [];
+  for await (const item of iterateStreamLines(Readable.from(chunks))) {
+    items.push(item);
+  }
+  expect(items).toEqual([
+    { oversized: false, text: '{"a":"x\u2028y"}' },
+    { oversized: false, text: '' },
+    { oversized: false, text: '{"b":2}' },
+  ]);
+
+  // Empty stream produces zero items.
+  const emptyItems = [];
+  for await (const item of iterateStreamLines(Readable.from([]))) emptyItems.push(item);
+  expect(emptyItems).toEqual([]);
+
+  // Oversized line streams markers across chunk boundaries without failing on exact-limit CRLF.
+  const exactTen = Buffer.from('0123456789\r\n');
+  const overHead = Buffer.from('{"type":"other","p":"');
+  const overMid1 = Buffer.from('aaaaaaaa"usa');
+  const overMid2 = Buffer.from('ge":true}\r\n');
+  const bounded = [];
+  for await (const item of iterateStreamLines(
+    Readable.from([exactTen, overHead, overMid1, overMid2]),
+    { maxLineBytes: 10, markers: ['"usage"'], headBytes: 16 },
+  )) {
+    bounded.push(item);
+  }
+  expect(bounded[0]).toEqual({ oversized: false, text: '0123456789' });
+  expect(bounded[1]?.oversized).toBe(true);
+  if (bounded[1]?.oversized) {
+    expect(bounded[1].head).toBe('{"type":"other",');
+    expect(bounded[1].matchedMarkers.has('"usage"')).toBe(true);
+    expect(bounded[1].bytes).toBe(overHead.length + overMid1.length + overMid2.length - 2);
+  }
+
+  // Pre-aborted signal throws signal.reason immediately.
+  const preAborted = new AbortController();
+  const customReason = new Error('pre-aborted-reason');
+  preAborted.abort(customReason);
+  await expect(async () => {
+    for await (const _ of iterateStreamLines(Readable.from([Buffer.from('hello\n')]), {
+      signal: preAborted.signal,
+    })) {
+      // unreachable
+    }
+  }).toThrow('pre-aborted-reason');
+
+  // Mid-stream abort propagates signal.reason instead of ERR_STREAM_PREMATURE_CLOSE.
+  const midAbort = new AbortController();
+  const midReason = new Error('mid-stream-abort-reason');
+  const slowStream = new Readable({
+    read() {
+      // Stays open until aborted.
+    },
+  });
+  setTimeout(() => midAbort.abort(midReason), 10);
+  await expect(async () => {
+    for await (const _ of iterateStreamLines(slowStream, { signal: midAbort.signal })) {
+      // unreachable
+    }
+  }).toThrow('mid-stream-abort-reason');
 });

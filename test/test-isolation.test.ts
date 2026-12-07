@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { registerBundle, unregisterBundle } from '../src/boot/macos/bundle.ts';
 import { machineConfigPath } from '../src/config/location.ts';
 import { CACHE_DIR, DATA_DIR, STATE_DIR } from '../src/config/paths.ts';
 import { discoverUsageRoots } from '../src/usage/summary/roots.ts';
@@ -34,6 +35,9 @@ test('every stitchmux root resolves inside the private test home, none inside th
   for (const root of discoverUsageRoots(machine)) {
     expect(root.rootPath.startsWith(`${homedir()}/`)).toBe(false);
   }
+  expect(process.env.STITCHMUX_DISABLE_LSREGISTER).toBe('1');
+  expect(registerBundle(join(home as string, 'Probe.app'))).toBe(false);
+  expect(unregisterBundle(join(home as string, 'Probe.app'))).toBe(false);
 });
 
 test('a child started without an explicit env lands in the same private home', async () => {

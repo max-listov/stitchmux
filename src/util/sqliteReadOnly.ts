@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite';
+import { Database, type DatabaseOptions, constants as sqliteConstants } from 'bun:sqlite';
 import {
   chmodSync,
   closeSync,
@@ -12,13 +12,22 @@ import {
   rmSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 /** Maximum `.db` size eligible for zero-write in-memory WAL header downgrade when URI open fails. */
 const MAX_IN_MEMORY_DB_BYTES = 64 * 1024 * 1024;
 /** Maximum combined `.db` + `.db-wal` size eligible for a private temporary snapshot copy. */
 const MAX_TEMP_COPY_BYTES = 128 * 1024 * 1024;
 const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'ascii');
+
+export interface ReadOnlySqliteOptions {
+  busyTimeoutMs?: number;
+  /** Internal/test override for the in-memory cold-WAL fallback ceiling (defaults to 64 MiB). */
+  maxInMemoryBytes?: number;
+  /** Internal/test override for the temporary active-WAL snapshot copy ceiling (defaults to 128 MiB). */
+  maxTempCopyBytes?: number;
+}
 
 export type ReadOnlySqliteFailureCode =
   | 'missing'
@@ -47,7 +56,12 @@ export function errnoCode(error: unknown): string | undefined {
 
 function isCanOpenOrReadOnly(error: unknown): boolean {
   const code = errnoCode(error);
-  return code === 'SQLITE_CANTOPEN' || code === 'SQLITE_READONLY';
+  return (
+    code === 'SQLITE_CANTOPEN' ||
+    code === 'SQLITE_READONLY' ||
+    (code !== undefined &&
+      (code.startsWith('SQLITE_CANTOPEN_') || code.startsWith('SQLITE_READONLY_')))
+  );
 }
 
 function isCorruptSqliteError(error: unknown): boolean {
@@ -62,8 +76,8 @@ function isCorruptSqliteError(error: unknown): boolean {
   );
 }
 
-function encodeSqliteUriPath(filePath: string): string {
-  return encodeURI(filePath).replaceAll('?', '%3F').replaceAll('#', '%23');
+function buildImmutableReadOnlyUri(filePath: string): string {
+  return `${pathToFileURL(resolve(filePath)).href}?mode=ro&immutable=1`;
 }
 
 function inspectFileNoFollow(filePath: string): { size: number } {
@@ -160,9 +174,23 @@ function readSqliteHeaderMode(dbPath: string, dbSize: number): { walMode: boolea
   }
 }
 
+interface ResolvedReadOnlyLimits {
+  busyTimeoutMs: number;
+  maxInMemoryBytes: number;
+  maxTempCopyBytes: number;
+}
+
+function resolveLimits(options: ReadOnlySqliteOptions): ResolvedReadOnlyLimits {
+  return {
+    busyTimeoutMs: options.busyTimeoutMs ?? 1000,
+    maxInMemoryBytes: options.maxInMemoryBytes ?? MAX_IN_MEMORY_DB_BYTES,
+    maxTempCopyBytes: options.maxTempCopyBytes ?? MAX_TEMP_COPY_BYTES,
+  };
+}
+
 function openAndProbe(
   target: string,
-  options: { readonly?: boolean; create?: boolean },
+  options: number | DatabaseOptions,
   busyTimeoutMs: number,
 ): Database {
   const db = new Database(target, options);
@@ -176,8 +204,8 @@ function openAndProbe(
   }
 }
 
-function openColdWalInMemory(dbPath: string, dbSize: number): Database {
-  if (dbSize > MAX_IN_MEMORY_DB_BYTES) {
+function openColdWalInMemory(dbPath: string, dbSize: number, maxInMemoryBytes: number): Database {
+  if (dbSize > maxInMemoryBytes) {
     throw new ReadOnlySqliteOpenError(
       'too-large',
       'Cold WAL database exceeds in-memory read limit',
@@ -201,16 +229,23 @@ function openColdWalInMemory(dbPath: string, dbSize: number): Database {
   }
 }
 
-function openColdWalReadOnly(dbPath: string, dbSize: number, busyTimeoutMs: number): Database {
-  const uri = `file:${encodeSqliteUriPath(dbPath)}?mode=ro&immutable=1`;
+function openColdWalReadOnly(
+  dbPath: string,
+  dbSize: number,
+  limits: ResolvedReadOnlyLimits,
+): Database {
+  // Pass SQLITE_OPEN_URI explicitly: Linux Bun builds omit compile-time SQLITE_USE_URI=1 so
+  // `{ readonly: true }` treats `file:...?immutable=1` as a literal path and fails with CANTOPEN.
+  const uri = buildImmutableReadOnlyUri(dbPath);
+  const uriFlags = sqliteConstants.SQLITE_OPEN_READONLY | sqliteConstants.SQLITE_OPEN_URI;
   try {
-    return openAndProbe(uri, { readonly: true }, busyTimeoutMs);
+    return openAndProbe(uri, uriFlags, limits.busyTimeoutMs);
   } catch (error) {
     if (isCorruptSqliteError(error)) {
       throw new ReadOnlySqliteOpenError('corrupt', 'SQLite database is corrupt', { cause: error });
     }
     try {
-      return openColdWalInMemory(dbPath, dbSize);
+      return openColdWalInMemory(dbPath, dbSize, limits.maxInMemoryBytes);
     } catch (fallbackError) {
       if (fallbackError instanceof ReadOnlySqliteOpenError) throw fallbackError;
       if (isCorruptSqliteError(fallbackError)) {
@@ -234,9 +269,9 @@ function openTempWalSnapshot(
   dbPath: string,
   dbSize: number,
   walSize: number,
-  busyTimeoutMs: number,
+  limits: ResolvedReadOnlyLimits,
 ): OpenedReadOnlyHandle {
-  if (dbSize + walSize > MAX_TEMP_COPY_BYTES) {
+  if (dbSize + walSize > limits.maxTempCopyBytes) {
     throw new ReadOnlySqliteOpenError(
       'too-large',
       'Active WAL database exceeds snapshot copy limit',
@@ -256,12 +291,12 @@ function openTempWalSnapshot(
       // Live writer checkpointed and unlinked `-wal` between stat and copy; read cold DB instead.
       if (errnoCode(error) === 'ENOENT') {
         rmSync(dir, { recursive: true, force: true });
-        const coldDb = openColdWalReadOnly(dbPath, dbSize, busyTimeoutMs);
+        const coldDb = openColdWalReadOnly(dbPath, dbSize, limits);
         return { db: coldDb, cleanup: () => coldDb.close() };
       }
       throw error;
     }
-    const db = openAndProbe(copiedDb, { create: false }, busyTimeoutMs);
+    const db = openAndProbe(copiedDb, { create: false }, limits.busyTimeoutMs);
     return {
       db,
       cleanup: () => {
@@ -284,7 +319,7 @@ function openTempWalSnapshot(
   }
 }
 
-function openReadOnlyHandle(dbPath: string, busyTimeoutMs: number): OpenedReadOnlyHandle {
+function openReadOnlyHandle(dbPath: string, limits: ResolvedReadOnlyLimits): OpenedReadOnlyHandle {
   const { size: dbSize } = inspectFileNoFollow(dbPath);
   const wal = inspectOptionalSidecar(`${dbPath}-wal`, 'WAL');
   const shm = inspectOptionalSidecar(`${dbPath}-shm`, 'SHM');
@@ -295,14 +330,14 @@ function openReadOnlyHandle(dbPath: string, busyTimeoutMs: number): OpenedReadOn
   // sidecars behind). Route straight to a zero-mutation path before touching the live DB.
   if (walMode && !shm.exists) {
     if (wal.exists && wal.size > 0) {
-      return openTempWalSnapshot(dbPath, dbSize, wal.size, busyTimeoutMs);
+      return openTempWalSnapshot(dbPath, dbSize, wal.size, limits);
     }
-    const coldDb = openColdWalReadOnly(dbPath, dbSize, busyTimeoutMs);
+    const coldDb = openColdWalReadOnly(dbPath, dbSize, limits);
     return { db: coldDb, cleanup: () => coldDb.close() };
   }
 
   try {
-    const db = openAndProbe(dbPath, { readonly: true }, busyTimeoutMs);
+    const db = openAndProbe(dbPath, { readonly: true }, limits.busyTimeoutMs);
     return { db, cleanup: () => db.close() };
   } catch (error) {
     if (isCorruptSqliteError(error)) {
@@ -314,9 +349,9 @@ function openReadOnlyHandle(dbPath: string, busyTimeoutMs: number): OpenedReadOn
       });
     }
     if (wal.exists && wal.size > 0) {
-      return openTempWalSnapshot(dbPath, dbSize, wal.size, busyTimeoutMs);
+      return openTempWalSnapshot(dbPath, dbSize, wal.size, limits);
     }
-    const coldDb = openColdWalReadOnly(dbPath, dbSize, busyTimeoutMs);
+    const coldDb = openColdWalReadOnly(dbPath, dbSize, limits);
     return { db: coldDb, cleanup: () => coldDb.close() };
   }
 }
@@ -328,9 +363,9 @@ function openReadOnlyHandle(dbPath: string, busyTimeoutMs: number): OpenedReadOn
 export function withReadOnlySqlite<T>(
   dbPath: string,
   fn: (db: Database) => T,
-  options: { busyTimeoutMs?: number } = {},
+  options: ReadOnlySqliteOptions = {},
 ): T {
-  const handle = openReadOnlyHandle(dbPath, options.busyTimeoutMs ?? 1000);
+  const handle = openReadOnlyHandle(dbPath, resolveLimits(options));
   try {
     return fn(handle.db);
   } finally {
@@ -342,9 +377,9 @@ export function withReadOnlySqlite<T>(
 export async function withReadOnlySqliteAsync<T>(
   dbPath: string,
   fn: (db: Database) => Promise<T>,
-  options: { busyTimeoutMs?: number } = {},
+  options: ReadOnlySqliteOptions = {},
 ): Promise<T> {
-  const handle = openReadOnlyHandle(dbPath, options.busyTimeoutMs ?? 1000);
+  const handle = openReadOnlyHandle(dbPath, resolveLimits(options));
   try {
     return await fn(handle.db);
   } finally {
