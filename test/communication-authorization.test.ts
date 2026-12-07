@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { OpenCodeProjection } from '../src/agent/opencode/projection.ts';
 import {
   readCommunicationAuthorization,
   requireCommunicationAuthorization,
@@ -9,15 +10,22 @@ import {
 import { CommunicationAuthorizationSchema } from '../src/chat/communicationAuthorizationSchema.ts';
 import { LOG_FRAME_MAX_BYTES, LogFrameSchema } from '../src/chat/feedSchema.ts';
 import { rowFromLedgerRecord, rowFromOutbound } from '../src/chat/fleetLog.ts';
-import { managedPeer, servicePrincipal } from '../src/chat/identity.ts';
+import { appGrantPrincipal, managedPeer, servicePrincipal } from '../src/chat/identity.ts';
 import { appendMessage, loadLedger } from '../src/chat/ledger.ts';
 import { boundFrame } from '../src/chat/logFeed.ts';
 import { ChatMessageSchema } from '../src/chat/messageSchema.ts';
-import { principalOrigin } from '../src/chat/origin.ts';
+import { admitMessageOrigin, principalOrigin } from '../src/chat/origin.ts';
 import { chatPaths } from '../src/chat/store.ts';
 import { acceptControlMessage } from '../src/control/message.ts';
+import { ControlPublisher } from '../src/control/publisher.ts';
 import { ControlMessageSchema } from '../src/control/schema/message.ts';
+import { createControlClient } from '../src/control/transport/client.ts';
+import { createControlServer } from '../src/control/transport/server.ts';
+import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { ManagedRuntimeStatusWriter, managedRuntimeRoot } from '../src/runtime/status.ts';
+import { privateRuntimeDirectory } from '../src/runtime/store.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
+import { atomicWrite } from '../src/util/atomic.ts';
 import {
   communicationAuthorization,
   communicationAuthorizationFile,
@@ -318,4 +326,194 @@ test('a native session with a generation still refuses attributed input that doe
     ),
   ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
   expect(loadLedger(f.m)).toHaveLength(0);
+});
+
+test('requireCommunicationAuthorization exempts bound human app-grant input and rejects every mismatch', () => {
+  const m = makeMachine({
+    stateDir: root(),
+    rcPrefix: 'host-a',
+    messageApplications: {
+      'sample-app': {
+        revision: 'r1',
+        callers: ['host-a'],
+        channels: ['space-sessions'],
+        actors: ['human', 'agent'],
+        ownerNotifications: false,
+      },
+      'other-app': {
+        revision: 'r1',
+        callers: ['host-a'],
+        channels: ['space-sessions'],
+        actors: ['human'],
+        ownerNotifications: false,
+      },
+    },
+  });
+  const grant = appGrantPrincipal('host-a', crypto.randomUUID(), 'sample-app', 'sample-ns');
+  const humanOrigin = admitMessageOrigin(
+    m,
+    grant,
+    { applicationId: 'sample-app', channelId: 'space-sessions', actor: 'human' },
+    'conversation',
+  );
+  expect(() => requireCommunicationAuthorization(grant, humanOrigin, null)).not.toThrow();
+
+  // Negative controls: unattributed, non-human actor, mismatched appId, and non-application-attested assurance all refuse.
+  expect(() => requireCommunicationAuthorization(grant, principalOrigin(grant), null)).toThrow(
+    'communicationAuthorization is required',
+  );
+  const agentOrigin = admitMessageOrigin(
+    m,
+    grant,
+    { applicationId: 'sample-app', channelId: 'space-sessions', actor: 'agent' },
+    'conversation',
+  );
+  expect(() => requireCommunicationAuthorization(grant, agentOrigin, null)).toThrow(
+    'communicationAuthorization is required',
+  );
+  const otherGrant = appGrantPrincipal('host-a', crypto.randomUUID(), 'other-app', 'other-ns');
+  const otherOrigin = admitMessageOrigin(
+    m,
+    otherGrant,
+    { applicationId: 'other-app', channelId: 'space-sessions', actor: 'human' },
+    'conversation',
+  );
+  expect(() => requireCommunicationAuthorization(grant, otherOrigin, null)).toThrow(
+    'communicationAuthorization is required',
+  );
+  expect(() =>
+    requireCommunicationAuthorization(grant, { ...humanOrigin, assurance: 'unknown' }, null),
+  ).toThrow('communicationAuthorization is required');
+});
+
+test('owned-only App Grant sends human-origin message to its own session over local control IPC without communicationAuthorization', async () => {
+  const dir = root();
+  const m = makeMachine({
+    stateDir: join(dir, 'state'),
+    rcPrefix: 'host-a',
+    chatEnabled: false,
+    messageApplications: {
+      'sample-app': {
+        revision: 'r1',
+        callers: ['host-a'],
+        channels: ['space-sessions'],
+        actors: ['human', 'agent'],
+        ownerNotifications: false,
+      },
+    },
+  });
+  const registrationGeneration = crypto.randomUUID();
+  const ownedSession = makeSession({
+    name: 'space-owned',
+    agent: 'opencode',
+    runtime: 'native',
+    dir,
+    chat: false,
+    appNamespace: 'sample-ns',
+    registrationGeneration,
+    nativeSession: { runtime: 'opencode', id: 'ses_owned', version: '1.19.6' },
+    modelSelection: { provider: 'provider-a', model: 'model-a' },
+  });
+  await writeSessionsUnlocked(m, [ownedSession]);
+  // Seed live runtime status + prepared catalog for the headless native OpenCode session so the
+  // full message.send admission pipeline (origin -> authorization -> headless human bypass ->
+  // selection validation -> ledger append) runs end-to-end with chatEnabled: false.
+  privateRuntimeDirectory(managedRuntimeRoot(m, ownedSession));
+  const projection = new OpenCodeProjection(m, ownedSession, process.pid);
+  projection.status({ type: 'idle' }, projection.revision);
+  const statusWriter = new ManagedRuntimeStatusWriter(m, ownedSession);
+  await statusWriter.write(projection.snapshot());
+  atomicWrite(
+    join(managedRuntimeRoot(m, ownedSession), 'models.json'),
+    JSON.stringify({
+      registrationGeneration,
+      models: [
+        {
+          provider: 'provider-a',
+          id: 'model-a',
+          model: 'model-a',
+          displayName: 'Model A',
+          description: '',
+          hidden: false,
+          isDefault: true,
+          inputModalities: ['text'],
+          serviceTiers: [],
+          variants: [],
+        },
+      ],
+      agents: ['build'],
+    }),
+  );
+
+  const publisher = new ControlPublisher(m);
+  const control = createControlServer(m, publisher);
+  const socket = controlSocket(m);
+  const owner = createControlClient({ socket });
+  try {
+    const issued = await owner['grant.issue']({
+      appId: 'sample-app',
+      appNamespace: 'sample-ns',
+      scope: 'owned-only',
+    });
+    const appClient = createControlClient({ socket, grantToken: issued.token });
+    try {
+      const target = managedPeer(m.rcPrefix, ownedSession);
+      // Negative controls through live IPC before the admitted send:
+      await expect(
+        appClient['message.send']({
+          target,
+          registrationGeneration,
+          messageId: crypto.randomUUID(),
+          body: 'unattributed',
+          communicationAuthorization: null,
+        }),
+      ).rejects.toMatchObject({ code: 'COMMUNICATION_AUTHORIZATION_REQUIRED' });
+      await expect(
+        appClient['message.send']({
+          target,
+          registrationGeneration,
+          messageId: crypto.randomUUID(),
+          body: 'agent actor without justification',
+          communicationAuthorization: null,
+          origin: { applicationId: 'sample-app', channelId: 'space-sessions', actor: 'agent' },
+        }),
+      ).rejects.toMatchObject({ code: 'COMMUNICATION_AUTHORIZATION_REQUIRED' });
+      await expect(
+        appClient['message.send']({
+          target,
+          registrationGeneration,
+          messageId: crypto.randomUUID(),
+          body: 'wrong app id',
+          communicationAuthorization: null,
+          origin: { applicationId: 'other-app', channelId: 'space-sessions', actor: 'human' },
+        }),
+      ).rejects.toMatchObject({ code: 'ORIGIN_REFUSED' });
+      expect(loadLedger(m)).toHaveLength(0);
+
+      // Positive control: bound human-origin message from the owned-only App Grant lands directly
+      // on its headless native OpenCode session with communicationAuthorization: null and chatEnabled: false.
+      const sent = await appClient['message.send']({
+        target,
+        registrationGeneration,
+        messageId: crypto.randomUUID(),
+        body: 'hello from space member',
+        communicationAuthorization: null,
+        origin: { applicationId: 'sample-app', channelId: 'space-sessions', actor: 'human' },
+      });
+      expect(sent.accepted).toBe(true);
+      expect(sent.origin.actor).toBe('human');
+      expect(sent.origin.assurance).toBe('application-attested');
+      expect(sent.origin.application?.applicationId).toBe('sample-app');
+      expect(loadLedger(m)).toHaveLength(1);
+      expect(loadLedger(m)[0]?.from.kind).toBe('app-grant');
+    } finally {
+      await appClient.close();
+    }
+  } finally {
+    await owner.close();
+    control.accounts.close();
+    control.grantStreams.close();
+    publisher.close();
+    await control.server.shutdown({ gracePeriodMs: 200, forceTimeoutMs: 100 });
+  }
 });

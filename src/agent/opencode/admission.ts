@@ -17,6 +17,45 @@ const AdmissionSchema = z
   .object({ generation: z.uuid(), nativeId: z.string().nullable() })
   .strict();
 
+const OpenCodeConfigSchema = z.object({
+  model: z.string().min(1).max(512).optional(),
+  default_agent: z.string().min(1).max(128).optional(),
+  agent: z
+    .record(z.string(), z.object({ model: z.string().min(1).max(512).optional() }).optional())
+    .optional(),
+});
+
+/** Parse OpenCode's `<providerID>/<modelID>` config string, preserving slashes inside model IDs. */
+export function parseOpenCodeConfigModel(
+  raw: string | undefined,
+): { providerID: string; id: string } | null {
+  if (raw === undefined) return null;
+  const trimmed = raw.trim();
+  const slash = trimmed.indexOf('/');
+  if (slash <= 0 || slash === trimmed.length - 1) return null;
+  const providerID = trimmed.slice(0, slash).trim();
+  const id = trimmed.slice(slash + 1).trim();
+  if (!providerID || !id) return null;
+  return { providerID, id };
+}
+
+async function readOpenCodeConfiguredModel(
+  client: OpenCodeServer['client'],
+  directory: string,
+  signal: AbortSignal,
+): Promise<{ providerID: string; id: string } | null> {
+  const raw = (await client.config.get({ directory }, { signal })).data;
+  const parsed = OpenCodeConfigSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  const direct = parseOpenCodeConfigModel(parsed.data.model);
+  if (direct !== null) return direct;
+  const defaultAgent = parsed.data.default_agent;
+  if (defaultAgent !== undefined) {
+    return parseOpenCodeConfigModel(parsed.data.agent?.[defaultAgent]?.model);
+  }
+  return null;
+}
+
 /** Persist intent before POST. An uncertain POST is reconciled, never repeated. */
 export async function admitOpenCode(
   m: MachineConfig,
@@ -120,7 +159,21 @@ export async function admitOpenCode(
       throw new Error('Native admission cannot be reconciled unambiguously');
     nativeId = matching[0]?.id ?? null;
   }
+  let configuredModel: { providerID: string; id: string } | null | undefined;
+  const loadConfiguredModel = async (): Promise<{ providerID: string; id: string } | null> => {
+    if (configuredModel === undefined) {
+      configuredModel = await readOpenCodeConfiguredModel(server.client, initial.dir, signal);
+    }
+    return configuredModel;
+  };
   if (nativeId === null) {
+    // OpenCode leaves `session.model` unset when `POST /session` omits `model`, even if
+    // `opencode.json` defines a default `model`. Resolve it from `GET /config` before create so
+    // the native session and StitchMux's seeded selection both pin the host-configured model.
+    const createModel =
+      initial.modelSelection !== undefined
+        ? { id: initial.modelSelection.model, providerID: initial.modelSelection.provider }
+        : await loadConfiguredModel();
     await atomicWrite(path, JSON.stringify({ generation, nativeId: null }), 0o600);
     const created = OpenCodeSessionSchema.parse(
       (
@@ -128,14 +181,7 @@ export async function admitOpenCode(
           {
             title: `StitchMux ${generation}`,
             metadata: { stitchmuxRegistration: generation },
-            ...(initial.modelSelection === undefined
-              ? {}
-              : {
-                  model: {
-                    id: initial.modelSelection.model,
-                    providerID: initial.modelSelection.provider,
-                  },
-                }),
+            ...(createModel === null ? {} : { model: createModel }),
           },
           { signal },
         )
@@ -167,12 +213,16 @@ export async function admitOpenCode(
     nativeSession: { runtime: 'opencode', id: native.id, version: server.version },
   });
   if (retained === null) {
-    if (native.model === undefined)
-      throw new Error('Native admission did not report its selected model');
+    const resolvedModel =
+      native.model ?? (initial.modelSelection === undefined ? await loadConfiguredModel() : null);
+    if (resolvedModel === null)
+      throw new Error(
+        'Native admission did not report its selected model and OpenCode config defines no default model',
+      );
     const source = fork?.source.selection;
     await seedNativeSelection(m, session, {
       runtime: 'opencode',
-      model: { provider: native.model.providerID, model: native.model.id },
+      model: { provider: resolvedModel.providerID, model: resolvedModel.id },
       ...(source?.runtime === 'opencode' && source.agent !== undefined
         ? { agent: source.agent }
         : {}),

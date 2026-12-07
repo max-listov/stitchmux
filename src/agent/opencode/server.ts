@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
@@ -90,19 +91,24 @@ export async function startOpenCodeServer(
   let spawnCwd = session.dir;
   let spawnEnv: Record<string, string> = baseEnv;
   if (identity?.sandbox !== undefined) {
-    const xdgData = baseEnv.XDG_DATA_HOME ?? join(HOME, '.local', 'share');
-    const xdgCache = baseEnv.XDG_CACHE_HOME ?? join(HOME, '.cache');
-    const xdgConfig = baseEnv.XDG_CONFIG_HOME ?? join(HOME, '.config');
-    const xdgState = baseEnv.XDG_STATE_HOME ?? join(HOME, '.local', 'state');
+    const xdgDir = (value: string | undefined, fallback: string) =>
+      value && value.trim().length > 0 ? value.trim() : fallback;
+    const xdgData = xdgDir(baseEnv.XDG_DATA_HOME, join(HOME, '.local', 'share'));
+    const xdgCache = xdgDir(baseEnv.XDG_CACHE_HOME, join(HOME, '.cache'));
+    const xdgConfig = xdgDir(baseEnv.XDG_CONFIG_HOME, join(HOME, '.config'));
+    const xdgState = xdgDir(baseEnv.XDG_STATE_HOME, join(HOME, '.local', 'state'));
+    const writableDirs = [
+      join(xdgData, 'opencode'),
+      join(xdgCache, 'opencode'),
+      join(xdgConfig, 'opencode'),
+      join(xdgState, 'opencode'),
+    ];
+    // Bubblewrap `--bind` requires each mount source directory to exist on the host before launch.
+    for (const dir of writableDirs) mkdirSync(dir, { recursive: true, mode: 0o700 });
     const sandbox = createSessionProcessSandbox(m, identity, {
       profile: identity.sandbox,
       executable: m.opencodeBin,
-      writableDirs: [
-        join(xdgData, 'opencode'),
-        join(xdgCache, 'opencode'),
-        join(xdgConfig, 'opencode'),
-        join(xdgState, 'opencode'),
-      ],
+      writableDirs,
       extraEnvKeys: declaredSessionEnvKeys(m, identity),
     });
     const wrapped = await sandbox.wrapCommand({

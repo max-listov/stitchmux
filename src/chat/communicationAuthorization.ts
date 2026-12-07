@@ -53,10 +53,11 @@ export function requireCommunicationAuthorization(
       });
     return;
   }
-  // Only the application's admitted human channel can omit agent justification. A CLI or
-  // managed runtime cannot promote itself by supplying an actor label.
+  // Only an application's admitted human channel (service or matching app-grant) can omit agent
+  // justification. A CLI or managed runtime cannot promote itself by supplying an actor label.
   if (
-    from.kind === 'service' &&
+    (from.kind === 'service' ||
+      (from.kind === 'app-grant' && origin.application?.applicationId === from.appId)) &&
     origin.actor === 'human' &&
     origin.assurance === 'application-attested' &&
     origin.application !== null

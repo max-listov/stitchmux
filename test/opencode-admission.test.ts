@@ -2,10 +2,11 @@ import { expect, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
-import { admitOpenCode } from '../src/agent/opencode/admission.ts';
+import { admitOpenCode, parseOpenCodeConfigModel } from '../src/agent/opencode/admission.ts';
 import { applyOpenCodeInput } from '../src/agent/opencode/input.ts';
 import { OpenCodeProjection } from '../src/agent/opencode/projection.ts';
 import { readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
+import { readSelection } from '../src/runtime/selection.ts';
 import { ManagedRuntimeStatusWriter, managedRuntimeRoot } from '../src/runtime/status.ts';
 import { makeMachine, makeSession, shortTempDir } from './helpers.ts';
 
@@ -147,5 +148,180 @@ test('lost prompt ACK is proven by the exact native user record and never repost
     expect(posts).toBe(1);
   } finally {
     await server.stop(true);
+  }
+});
+
+test('parseOpenCodeConfigModel splits provider from multi-slash model IDs and rejects malformed strings', () => {
+  expect(parseOpenCodeConfigModel('openrouter/google/gemini-3-flash-preview')).toEqual({
+    providerID: 'openrouter',
+    id: 'google/gemini-3-flash-preview',
+  });
+  expect(parseOpenCodeConfigModel('anthropic/claude-sonnet-4-20250514')).toEqual({
+    providerID: 'anthropic',
+    id: 'claude-sonnet-4-20250514',
+  });
+  for (const invalid of [undefined, '', '  ', 'no-slash', '/only-model', 'only-provider/', ' / ']) {
+    expect(parseOpenCodeConfigModel(invalid)).toBeNull();
+  }
+});
+
+test('admitOpenCode without modelSelection resolves OpenCode config default model and pins it on create', async () => {
+  const { m, s } = fixture();
+  const { nativeSession: _continuation, ...initial } = s;
+  let createBody: Record<string, unknown> | null = null;
+  let storedModel: { id: string; providerID: string } | undefined;
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (request.method === 'GET' && path === '/config') {
+        return Response.json({ model: 'openrouter/google/gemini-3-flash-preview' });
+      }
+      if (request.method === 'POST' && path === '/session') {
+        createBody = (await request.json()) as Record<string, unknown>;
+        storedModel = createBody.model as { id: string; providerID: string } | undefined;
+        return Response.json({
+          id: 'ses_configured',
+          directory: initial.dir,
+          version: '1.19.6',
+          metadata: createBody.metadata,
+          ...(storedModel === undefined ? {} : { model: storedModel }),
+        });
+      }
+      if (request.method === 'GET' && path === '/session/ses_configured') {
+        return Response.json({
+          id: 'ses_configured',
+          directory: initial.dir,
+          version: '1.19.6',
+          metadata: { stitchmuxRegistration: initial.registrationGeneration },
+          ...(storedModel === undefined ? {} : { model: storedModel }),
+        });
+      }
+      return new Response('not found', { status: 404 });
+    },
+  });
+  const client = createOpencodeClient({ baseUrl: server.url.href, throwOnError: true });
+  try {
+    const admitted = await admitOpenCode(
+      m,
+      initial,
+      { client, version: '1.19.6' },
+      true,
+      new AbortController().signal,
+    );
+    expect(createBody).toMatchObject({
+      model: { providerID: 'openrouter', id: 'google/gemini-3-flash-preview' },
+    });
+    expect(admitted.nativeSession).toEqual({
+      runtime: 'opencode',
+      id: 'ses_configured',
+      version: '1.19.6',
+    });
+    expect(readSelection(m, admitted)?.options).toEqual({
+      runtime: 'opencode',
+      model: { provider: 'openrouter', model: 'google/gemini-3-flash-preview' },
+    });
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test('admitOpenCode without modelSelection supports default_agent model and refuses cleanly when config has no model', async () => {
+  // 1. default_agent.model fallback when top-level config.model is unset and session.get omits model.
+  const first = fixture();
+  const { nativeSession: _c1, ...initialAgent } = first.s;
+  const agentServer = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (request.method === 'GET' && path === '/config') {
+        return Response.json({
+          default_agent: 'build',
+          agent: { build: { model: 'provider-a/model-agent' } },
+        });
+      }
+      if (request.method === 'POST' && path === '/session') {
+        return Response.json({
+          id: 'ses_agent_default',
+          directory: initialAgent.dir,
+          version: '1.19.6',
+          metadata: { stitchmuxRegistration: initialAgent.registrationGeneration },
+        });
+      }
+      if (request.method === 'GET' && path === '/session/ses_agent_default') {
+        // Simulates a server that omits `model` on GET /session/:id even after create.
+        return Response.json({
+          id: 'ses_agent_default',
+          directory: initialAgent.dir,
+          version: '1.19.6',
+          metadata: { stitchmuxRegistration: initialAgent.registrationGeneration },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    },
+  });
+  try {
+    const client = createOpencodeClient({ baseUrl: agentServer.url.href, throwOnError: true });
+    const admitted = await admitOpenCode(
+      first.m,
+      initialAgent,
+      { client, version: '1.19.6' },
+      true,
+      new AbortController().signal,
+    );
+    expect(readSelection(first.m, admitted)?.options).toEqual({
+      runtime: 'opencode',
+      model: { provider: 'provider-a', model: 'model-agent' },
+    });
+  } finally {
+    await agentServer.stop(true);
+  }
+
+  // 2. Negative control: no explicit modelSelection, no config model, and no native.model -> explicit refusal.
+  const second = fixture();
+  const { nativeSession: _c2, ...initialEmpty } = second.s;
+  const emptyServer = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (request.method === 'GET' && path === '/config') return Response.json({});
+      if (request.method === 'POST' && path === '/session') {
+        return Response.json({
+          id: 'ses_no_model',
+          directory: initialEmpty.dir,
+          version: '1.19.6',
+          metadata: { stitchmuxRegistration: initialEmpty.registrationGeneration },
+        });
+      }
+      if (request.method === 'GET' && path === '/session/ses_no_model') {
+        return Response.json({
+          id: 'ses_no_model',
+          directory: initialEmpty.dir,
+          version: '1.19.6',
+          metadata: { stitchmuxRegistration: initialEmpty.registrationGeneration },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    },
+  });
+  try {
+    const client = createOpencodeClient({ baseUrl: emptyServer.url.href, throwOnError: true });
+    await expect(
+      admitOpenCode(
+        second.m,
+        initialEmpty,
+        { client, version: '1.19.6' },
+        true,
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(
+      'Native admission did not report its selected model and OpenCode config defines no default model',
+    );
+    expect(readSelection(second.m, second.s)).toBeNull();
+  } finally {
+    await emptyServer.stop(true);
   }
 });

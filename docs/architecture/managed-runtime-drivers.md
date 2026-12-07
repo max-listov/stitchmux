@@ -4,7 +4,7 @@ description: Capability-aware native session supervision with exact continuation
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-04 17:33 +08:00
+updated: 2026-12-07 23:51 +04:00
 ---
 
 # Managed runtime drivers
@@ -59,9 +59,16 @@ request identity gate approval/input responses. A stale response must not resolv
 
 `client['runtime.list']({})` / declared-service `runtime.list` returns runtime availability and capabilities.
 `configured` means an owner binary is configured, not that its account or every model is ready;
-admission checks the actual native version and protocol. `create({ runtime: "opencode", requestId,
-name, workspace, modelSelection: { provider, model } })` uses the same create/message/native/respond/
-interrupt/wait/archive methods as Codex. `models({ runtime: "opencode" })` discovers configured native
+admission checks the actual native version and protocol. Provider binary updates applied via
+`profile.setProviderBin` take effect immediately across `runtime.list`, `session.create`,
+lifecycle/message/fork/selection operations, and `models.read` (via `effectiveMachineConfig` and
+generational `HostCatalogCache` invalidation) without restarting the daemon. `create({ runtime: "opencode",
+requestId, name, workspace, modelSelection?: { provider, model } })` uses the same create/message/native/
+respond/interrupt/wait/archive methods as Codex. When `modelSelection` is omitted on OpenCode creation,
+`admitOpenCode` reads OpenCode's configured default model from `GET /config` (`model`, falling back to
+`agent[default_agent].model`, splitting on the first `/` so multi-slash model IDs stay intact), pins it
+on `POST /session` and in `selection.json`, and refuses explicitly if neither the native session nor
+OpenCode config defines a model. `models({ runtime: "opencode" })` discovers configured native
 providers before a chat. Session-scoped model reads use that exact writer's prepared catalog.
 
 OpenCode requires 1.18.20 or newer and the pinned SDK 1.18.20. Configure/install `opencodeBin` on the
@@ -74,7 +81,15 @@ CLI creation is `stitchmux new agent-a ~/code/demo --agent opencode`; native inp
 control service, not an invented terminal composer. OpenCode does not accept Codex launch recipes or
 caller flags. Claude exposes its existing interactive lifecycle, not native model/request parity.
 
-HTTP non-image JSON reads are capped at 2 MiB and each non-image SSE frame at 256 KiB. OpenCode echoes
+HTTP non-image JSON reads are capped at 2 MiB and each non-image SSE frame at 256 KiB;
+`boundedOpenCodeFetch` sets `timeout: false` so Bun's implicit request timeout does not terminate
+quiet long-lived SSE streams while explicit caller `AbortSignal` timeouts remain enforced. Under
+`workspace-strict` sandboxing, `startOpenCodeServer` creates missing
+`XDG_{DATA,CACHE,CONFIG,STATE}_HOME/opencode` writable directories before launching `bwrap` and
+preserves loopback reachability to `127.0.0.1`. Cold observer `open()` reads use a 15 s budget
+(`OPENCODE_OPEN_READ_TIMEOUT_MS`); observer failures and SSE transport errors (`onSseError`) record
+step-attributed diagnostics and publish bounded `observer-timeout:<step>` / `observer-failed:<step>`
+reasons in `status.json` and `native.read`. OpenCode echoes
 input images inline; a bounded lexical pass elides only native PNG/JPEG data-URL payloads before
 JSON allocation (8 MiB per image, 16 MiB aggregate encoded images). Other fields keep their original
 ceilings. Startup reconciles the most recent message and its exact parent, not lifetime history.

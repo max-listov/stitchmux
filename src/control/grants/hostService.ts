@@ -42,6 +42,7 @@ export interface ControlHostServiceOptions {
   probeAccount?: typeof probe;
   doctorPathEnv?: string;
   doctorMode?: HostMode;
+  onProviderBinUpdated?: () => void;
 }
 
 /** Local-only host administration service (`controlHostContract`), never exported on StitchWire. */
@@ -179,6 +180,7 @@ export function createControlHostService(
         });
       }
       const result = await setHostProviderBin(current, input, signal);
+      options.onProviderBinUpdated?.();
       options.accounts?.refresh(getMachine());
       return result;
     },

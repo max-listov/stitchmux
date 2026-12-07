@@ -38,6 +38,7 @@ export class HostCatalogCache {
   private readonly entries = new Map<string, Entry>();
   private readonly inflight = new Map<string, Promise<Entry>>();
   private readonly lifetime = new AbortController();
+  private generation = 0;
 
   constructor(
     private readonly read: CatalogRead,
@@ -88,11 +89,13 @@ export class HostCatalogCache {
     } catch (error) {
       raw = Promise.reject(error);
     }
+    const generation = this.generation;
     const pending = raw
       .then((catalog) => {
         const now = this.options.now();
         const entry = { catalog, at: this.observedTimestamp(catalog, now) };
-        if (!this.lifetime.signal.aborted) this.entries.set(key, entry);
+        if (!this.lifetime.signal.aborted && generation === this.generation)
+          this.entries.set(key, entry);
         return entry;
       })
       .finally(() => {
@@ -127,6 +130,12 @@ export class HostCatalogCache {
         message: 'The model catalog is still being read on this host; ask again shortly',
       });
     return this.present(first.value);
+  }
+
+  invalidate(): void {
+    this.generation += 1;
+    this.entries.clear();
+    this.inflight.clear();
   }
 
   close(): void {

@@ -12,7 +12,7 @@ import { withLock } from '../../util/lock.ts';
 import { log } from '../../util/log.ts';
 import { computeStamp } from '../launch/launchStamp.ts';
 import { admitOpenCode } from './admission.ts';
-import { OpenCodeConnection } from './connection.ts';
+import { OpenCodeConnection, OpenCodeObserverError, openCodeObserverReason } from './connection.ts';
 import { startOpenCodeServer } from './server.ts';
 
 /**
@@ -88,13 +88,17 @@ export async function runOpenCodeProcess(
             reconnectDelay = 250;
           } catch (error) {
             if (abort.signal.aborted) break;
+            const step = error instanceof OpenCodeObserverError ? error.step : 'observer';
+            const reason = openCodeObserverReason(error);
             await recordRuntimeDiagnostic(m, session.name, 'observer', error, child.stderr());
             log.warn({
               msg: 'native observer unavailable',
               name: session.name,
               runtime: 'opencode',
+              step,
+              reason,
             });
-            await connection?.close('disconnected');
+            await connection?.close(reason);
             connection = null;
             await Bun.sleep(reconnectDelay);
             reconnectDelay = Math.min(reconnectDelay * 2, 5_000);

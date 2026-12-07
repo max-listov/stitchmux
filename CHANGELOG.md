@@ -6,6 +6,19 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+Fix App Grant human-origin message admission, live provider binary reloads, OpenCode default model resolution, and attributed observer diagnostics.
+
+### Fixed
+
+- Allow bound `app-grant` human-origin messages without `communicationAuthorization` when `origin.application.applicationId === from.appId` ([message-origin.md](docs/architecture/message-origin.md)).
+  - Keep strict refusal for unattributed calls, non-human actors, mismatched `appId`, and non-`application-attested` origins ([communication-authorization.md](docs/communication-authorization.md)).
+- Propagate `profile.setProviderBin` updates live to `runtime.list`, `session.create`, lifecycle/message operations, and `models.read` without restarting the daemon ([managed-runtime-drivers.md](docs/architecture/managed-runtime-drivers.md)).
+  - Read `effectiveMachineConfig` across control operations and invalidate `HostCatalogCache` generationally on provider-binary updates so pre-invalidation in-flight reads cannot overwrite fresh entries.
+- Resolve OpenCode's configured default model from `GET /config` when `session.create` omits `modelSelection` ([managed-runtime-drivers.md](docs/architecture/managed-runtime-drivers.md)).
+  - Parse `<providerID>/<modelID>` preserving multi-slash model IDs (with `default_agent` fallback), pin the resolved model on `POST /session` and in `selection.json`, and refuse clearly when neither native admission nor OpenCode config defines a model.
+- Harden OpenCode observer startup and diagnostics under `workspace-strict` sandboxing ([managed-runtime-drivers.md](docs/architecture/managed-runtime-drivers.md)).
+  - Ensure missing `XDG_{DATA,CACHE,CONFIG,STATE}_HOME/opencode` writable directories exist before sandbox launch, keep `timeout: false` on `boundedOpenCodeFetch` for quiet long-lived SSE streams, raise cold `open()` read budgets to `15s`, preserve `onSseError` details, and publish step-attributed `observer-timeout:<step>` and `observer-failed:<step>` status reasons.
+
 ## [0.105.1] — 2026-12-07
 
 Support remote machine:name fleet addressing in stitchmux new with target-host directory checks and hardened forwarding.

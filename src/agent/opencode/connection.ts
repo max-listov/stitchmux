@@ -25,6 +25,47 @@ const MessageSchema = z.object({
 });
 const HistorySchema = z.array(MessageSchema).max(1);
 
+/** Cold startup catalog and baseline reads can exceed a steady-state 5 s poll tick. */
+export const OPENCODE_OPEN_READ_TIMEOUT_MS = 15_000;
+
+export type OpenCodeObserverStep =
+  | 'event-stream'
+  | 'open-catalog'
+  | 'open-messages'
+  | 'open-parent-message'
+  | 'open-permissions'
+  | 'open-questions'
+  | 'open-status'
+  | 'tick-status'
+  | 'tick-response'
+  | 'tick-interrupt'
+  | 'tick-input';
+
+function isTimeoutError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'TimeoutError';
+}
+
+export class OpenCodeObserverError extends Error {
+  readonly step: OpenCodeObserverStep;
+  readonly timedOut: boolean;
+  constructor(step: OpenCodeObserverStep, cause: unknown) {
+    const detail = cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause);
+    super(`OpenCode observer ${step} failed: ${detail}`, { cause });
+    this.name = 'OpenCodeObserverError';
+    this.step = step;
+    this.timedOut = isTimeoutError(cause);
+  }
+}
+
+/** Bounded public status reason for an observer failure, carrying no raw provider payloads. */
+export function openCodeObserverReason(error: unknown): string {
+  if (error instanceof OpenCodeObserverError) {
+    return `${error.timedOut ? 'observer-timeout' : 'observer-failed'}:${error.step}`;
+  }
+  if (isTimeoutError(error)) return 'observer-timeout';
+  return 'disconnected';
+}
+
 export class OpenCodeConnection {
   readonly projection: OpenCodeProjection;
   private writer: ManagedRuntimeStatusWriter;
@@ -42,11 +83,14 @@ export class OpenCodeConnection {
   private contextCompletionSeen = 0;
   private contextCompletionApplied = 0;
   private contextPump: NativeContextPump;
+  private openReadTimeoutMs: number;
   constructor(
     private m: MachineConfig,
     private session: Session,
     private server: OpenCodeServer,
+    options: { openReadTimeoutMs?: number } = {},
   ) {
+    this.openReadTimeoutMs = options.openReadTimeoutMs ?? OPENCODE_OPEN_READ_TIMEOUT_MS;
     this.projection = new OpenCodeProjection(m, session, server.child.pid, (error) => {
       this.diagnostic = this.diagnostic.then(() =>
         recordRuntimeDiagnostic(m, session.name, 'native-outcome', error),
@@ -64,15 +108,29 @@ export class OpenCodeConnection {
       );
     });
   }
+  private async observeStep<T>(step: OpenCodeObserverStep, run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      if (error instanceof OpenCodeObserverError) throw error;
+      throw new OpenCodeObserverError(step, error);
+    }
+  }
   async open(signal: AbortSignal): Promise<void> {
     const combined = AbortSignal.any([signal, this.abort.signal]);
     // Native status and event callbacks must not precede the first exact readable baseline.
     await this.content.writer.flushPending();
     combined.throwIfAborted();
-    const { stream } = await this.server.client.event.subscribe(undefined, {
-      signal: combined,
-      sseMaxRetryAttempts: 1,
-    });
+    let sseError: unknown = null;
+    const { stream } = await this.observeStep('event-stream', () =>
+      this.server.client.event.subscribe(undefined, {
+        signal: combined,
+        sseMaxRetryAttempts: 1,
+        onSseError: (error) => {
+          sseError = error;
+        },
+      }),
+    );
     this.stream = (async () => {
       try {
         for await (const event of stream) {
@@ -94,36 +152,52 @@ export class OpenCodeConnection {
             }
           }
         }
-        if (!combined.aborted) throw new Error('Native event stream ended');
+        if (!combined.aborted) {
+          throw new OpenCodeObserverError(
+            'event-stream',
+            sseError ?? new Error('Native event stream ended'),
+          );
+        }
       } catch (error) {
-        this.failure = error;
-        this.projection.unavailable('disconnected');
+        const attributed =
+          error instanceof OpenCodeObserverError
+            ? error
+            : new OpenCodeObserverError('event-stream', error);
+        this.failure = attributed;
+        this.projection.unavailable(openCodeObserverReason(attributed));
         await this.writer.write(this.projection.snapshot());
       }
     })();
     const sessionID = this.session.nativeSession?.id;
     if (!sessionID) throw new Error('Native continuation is missing');
-    const readSignal = AbortSignal.any([combined, AbortSignal.timeout(5_000)]);
-    await prepareOpenCodeCatalog(this.m, this.session, this.server.client, readSignal);
+    const readSignal = AbortSignal.any([combined, AbortSignal.timeout(this.openReadTimeoutMs)]);
+    await this.observeStep('open-catalog', () =>
+      prepareOpenCodeCatalog(this.m, this.session, this.server.client, readSignal),
+    );
     // Recovery observes only the current turn. Reading the whole conversation would repeat all
     // retained images and make startup cost depend on lifetime history. History has its own API.
-    const history = HistorySchema.parse(
-      (await this.server.client.session.messages({ sessionID, limit: 1 }, { signal: readSignal }))
-        .data,
+    const history = await this.observeStep('open-messages', async () =>
+      HistorySchema.parse(
+        (await this.server.client.session.messages({ sessionID, limit: 1 }, { signal: readSignal }))
+          .data,
+      ),
     );
     const last = history[0];
     if (last?.info.role === 'assistant' && last.info.parentID) {
-      const parent = MessageSchema.parse(
-        (
-          await this.server.client.session.message(
-            { sessionID, messageID: last.info.parentID },
-            { signal: readSignal },
-          )
-        ).data,
+      const parentID = last.info.parentID;
+      const parent = await this.observeStep('open-parent-message', async () =>
+        MessageSchema.parse(
+          (
+            await this.server.client.session.message(
+              { sessionID, messageID: parentID },
+              { signal: readSignal },
+            )
+          ).data,
+        ),
       );
       if (
         parent.info.role !== 'user' ||
-        parent.info.id !== last.info.parentID ||
+        parent.info.id !== parentID ||
         parent.info.sessionID !== sessionID
       )
         throw new Error('Native recovery parent identity differs');
@@ -138,16 +212,20 @@ export class OpenCodeConnection {
       }
       this.projection.message(message.info);
     }
-    for (const request of z
-      .array(z.unknown())
-      .max(128)
-      .parse((await this.server.client.permission.list(undefined, { signal: readSignal })).data))
-      this.projection.permission(request);
-    for (const request of z
-      .array(z.unknown())
-      .max(128)
-      .parse((await this.server.client.question.list(undefined, { signal: readSignal })).data))
-      this.projection.question(request);
+    const permissions = await this.observeStep('open-permissions', async () =>
+      z
+        .array(z.unknown())
+        .max(128)
+        .parse((await this.server.client.permission.list(undefined, { signal: readSignal })).data),
+    );
+    for (const request of permissions) this.projection.permission(request);
+    const questions = await this.observeStep('open-questions', async () =>
+      z
+        .array(z.unknown())
+        .max(128)
+        .parse((await this.server.client.question.list(undefined, { signal: readSignal })).data),
+    );
+    for (const request of questions) this.projection.question(request);
     this.emittedSequence = this.projection.snapshot().sequence;
     for (const event of this.buffered) {
       this.projection.event(event);
@@ -157,7 +235,7 @@ export class OpenCodeConnection {
     this.bufferedBytes = 0;
     this.admitting = false;
     this.content.publish();
-    await this.refresh(readSignal);
+    await this.refresh(readSignal, 'open-status');
   }
   private queuePublish(): void {
     this.publishTimer ??= setTimeout(() => {
@@ -178,12 +256,14 @@ export class OpenCodeConnection {
     );
     await this.writer.write(snapshot);
   }
-  private async refresh(signal: AbortSignal): Promise<void> {
+  private async refresh(signal: AbortSignal, step: 'open-status' | 'tick-status'): Promise<void> {
     if (this.failure !== null) throw this.failure;
     const revision = this.projection.revision;
-    const statuses = z
-      .record(z.string(), OpenCodeStatusSchema)
-      .parse((await this.server.client.session.status(undefined, { signal })).data);
+    const statuses = await this.observeStep(step, async () =>
+      z
+        .record(z.string(), OpenCodeStatusSchema)
+        .parse((await this.server.client.session.status(undefined, { signal })).data),
+    );
     this.projection.status(
       statuses[this.session.nativeSession?.id ?? ''] ?? { type: 'idle' },
       revision,
@@ -192,7 +272,7 @@ export class OpenCodeConnection {
   }
   async tick(signal: AbortSignal): Promise<void> {
     if (this.failure !== null) throw this.failure;
-    await this.refresh(signal);
+    await this.refresh(signal, 'tick-status');
     this.contextPump.start(AbortSignal.any([signal, this.abort.signal]), async (contextSignal) => {
       const api = openCodeContextApi(this.m, this.session, this.server.client),
         generation = this.projection.snapshot().generation;
@@ -211,9 +291,15 @@ export class OpenCodeConnection {
         this.publishContextBoundary(),
       );
     });
-    await applyOpenCodeResponse(this.m, this.session, this.server.client, this.projection, signal);
-    await applyOpenCodeInterrupt(this.m, this.session, this.server.client, this.projection, signal);
-    await applyOpenCodeInput(this.m, this.session, this.server.client, this.projection, signal);
+    await this.observeStep('tick-response', () =>
+      applyOpenCodeResponse(this.m, this.session, this.server.client, this.projection, signal),
+    );
+    await this.observeStep('tick-interrupt', () =>
+      applyOpenCodeInterrupt(this.m, this.session, this.server.client, this.projection, signal),
+    );
+    await this.observeStep('tick-input', () =>
+      applyOpenCodeInput(this.m, this.session, this.server.client, this.projection, signal),
+    );
     await this.publish();
   }
   private async publishContextBoundary(): Promise<void> {

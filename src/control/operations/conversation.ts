@@ -11,6 +11,7 @@ import {
   readControlHistory,
 } from '../context.ts';
 import { forkControlSession } from '../fork.ts';
+import { effectiveMachineConfig } from '../host/profiles.ts';
 import { cancelControlMessage } from '../messageCancel.ts';
 import { readMessageOperation } from '../messageOperation.ts';
 import type {
@@ -28,7 +29,8 @@ import { controlRefusal } from './refusal.ts';
 
 /** One conversation's history and its controls: messages, transcript, context, fork, steering and model selection. */
 export function conversationOperations(context: OperationContext) {
-  const { m, mutations, reads } = context;
+  const { m, mutations, reads, dependencies } = context;
+  const currentMachine = () => effectiveMachineConfig(m, dependencies.currentMachine);
   return {
     messageCancel: (input: z.output<typeof ControlMessageCancelSchema>, principal: ChatPrincipal) =>
       cancelControlMessage(m, input, ChatPrincipalSchema.parse(principal)),
@@ -68,7 +70,8 @@ export function conversationOperations(context: OperationContext) {
       mutations
         .run(
           input.target.session,
-          ({ signal: admitted }) => forkControlSession(m, input, admitted, principal),
+          ({ signal: admitted }) =>
+            forkControlSession(currentMachine(), input, admitted, principal),
           { ...(signal ? { signal } : {}), timeoutMs: 60_000 },
         )
         .catch(controlRefusal),
@@ -107,7 +110,7 @@ export function conversationOperations(context: OperationContext) {
       mutations
         .run(
           input.target.session,
-          ({ signal: admitted }) => updateControlSelection(m, input, admitted),
+          ({ signal: admitted }) => updateControlSelection(currentMachine(), input, admitted),
           { ...(signal ? { signal } : {}), timeoutMs: 10_000 },
         )
         .catch(controlRefusal),

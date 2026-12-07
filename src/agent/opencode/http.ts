@@ -5,7 +5,14 @@ export const OPENCODE_EVENT_MAX_BYTES = 256 * 1024;
 
 export const boundedOpenCodeFetch: typeof fetch = Object.assign(
   async (input: string | URL | Request, init?: RequestInit) => {
-    const response = await fetch(input, { ...init, redirect: 'error' });
+    // Match `@opencode-ai/sdk`'s default fetch: disable Bun's implicit request timeout so quiet
+    // long-lived SSE streams stay open while explicit caller `AbortSignal` timeouts still fire.
+    const fetchInit: RequestInit & { timeout?: false } = {
+      ...init,
+      redirect: 'error',
+      timeout: false,
+    };
+    const response = await fetch(input, fetchInit);
     if (response.body === null) return response;
     const streaming =
       response.headers.get('content-type')?.startsWith('text/event-stream') === true;

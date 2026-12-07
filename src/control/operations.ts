@@ -3,6 +3,7 @@ import type { z } from 'zod';
 import type { ExternalStatusPublisher } from '../external/residentPublisher.ts';
 import type { MachineConfig } from '../types.ts';
 import { MachineUsageService } from '../usage/summary/service.ts';
+import { effectiveMachineConfig } from './host/profiles.ts';
 import { HostCatalogCache } from './modelCatalogCache.ts';
 import { readControlModels } from './models.ts';
 import { attachmentOperations } from './operations/attachment.ts';
@@ -44,7 +45,9 @@ export function createControlOperations(
     policy: { global: { maxConcurrent: 4 } },
   });
   // The host catalog outlives the call that asked for it; see `modelCatalogCache.ts`.
-  const catalog = new HostCatalogCache((input, signal) => readControlModels(m, input, signal));
+  const catalog = new HostCatalogCache((input, signal) =>
+    readControlModels(effectiveMachineConfig(m, dependencies.currentMachine), input, signal),
+  );
   const machineUsage = new MachineUsageService();
   const context: OperationContext = {
     m,

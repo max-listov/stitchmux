@@ -4,7 +4,7 @@ description: Preserve authenticated ingress, attributed authorship and explicit 
 type: architecture
 status: active
 created: 2026-08-31
-updated: 2026-12-04 17:18 +08:00
+updated: 2026-12-07 23:51 +04:00
 ---
 
 # Authority and attribution
@@ -91,7 +91,11 @@ Agent and unclassified callers require the [communication authorization evidence
 object. Its opening basis records why this recipient is necessary, a verbatim quote and source
 reference; a continuation inherits the recorded basis within the same exact pair and task.
 The receipt preserves a referenced peer letter without treating its words as verified human consent;
-the claim grants no authority. Human exemption depends on the host binding above, not a caller boolean.
+the claim grants no authority. Human exemption depends on the host binding above, not a caller
+boolean, and applies both to `service` callers and to `app-grant` callers whose authenticated
+`from.appId` matches `origin.application.applicationId` with `actor: 'human'` and
+`assurance: 'application-attested'` (the built-in `stitchmux-terminal` binding remains restricted
+to local `service` ingress).
 
 # Audience and projections
 

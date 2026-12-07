@@ -463,7 +463,14 @@ export function controlServices(
     parsePrincipal,
     scopeTarget,
   });
-  const host = createControlHostService(m, grantStreams, { ...hostOptions, accounts });
+  const host = createControlHostService(m, grantStreams, {
+    ...hostOptions,
+    accounts,
+    onProviderBinUpdated: () => {
+      catalog.invalidate();
+      hostOptions.onProviderBinUpdated?.();
+    },
+  });
   // A fleet reader on another machine, relayed by `stitchmux _peer-read`: answered here, where the
   // caches that make building the rows cheap are warm.
   const measure = dependencies.measure ?? (<T>(_name: string, run: () => T) => run());
