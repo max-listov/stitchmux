@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.105.2] — 2026-12-07
+
 Fix App Grant human-origin message admission, live provider binary reloads, OpenCode default model resolution, and attributed observer diagnostics.
 
 ### Fixed
