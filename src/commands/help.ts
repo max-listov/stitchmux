@@ -69,8 +69,8 @@ export const COMMANDS: HelpEntry[] = [
       { name: 'router', kind: 'boolean' },
       { name: 'timeout', kind: 'int', min: 1 },
     ],
-    args: '<name> <dir> [--agent AGENT] [--runtime MODE] [--profile NAME] [--env-file PATH] [--router] [--timeout N] [-- flags]',
-    desc: 'create a managed session; OpenCode uses authenticated native control, Codex optionally uses App Server. An interactive Claude session is returned when it is ready for messages (--timeout N seconds, default 60; exit 2 and the reason if it is not, the session stays registered)',
+    args: '<name|machine:name> <dir> [--agent AGENT] [--runtime MODE] [--profile NAME] [--env-file PATH] [--router] [--timeout N] [-- flags]',
+    desc: 'create a managed session (on another fleet machine with machine:name, passing an absolute dir for that host); OpenCode uses authenticated native control, Codex optionally uses App Server. An interactive Claude session is returned when it is ready for messages (--timeout N seconds, default 60; exit 2 and the reason if it is not, the session stays registered)',
     example: 'stitchmux new agent-a ~/code/demo --agent opencode',
   },
   {

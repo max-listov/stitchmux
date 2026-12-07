@@ -802,10 +802,11 @@ stitchmux msg host-b:api "read docs/architecture/peer-routing.md"  # recorded ha
 stitchmux doctor                                 # verifies each alias really is the machine it's mapped to
 ```
 
-Every verb that operates on an **existing** session takes an address — `start`, `stop`, `restart`,
-`rm`, `send`, `msg`, `mode`, `logs`, `transcript`, `wait`, `inbox`, `chat on|off`, `router on|off`.
-Creating is local by nature (`new`, `adopt` resolve local dirs and local history), so run those on
-the machine itself.
+Every lifecycle and session verb takes an address — `new`, `start`, `stop`, `restart`, `rm`,
+`renew`, `rename`, `dir`, `role`, `env-file`, `sleep`, `wake`, `pin`, `unpin`, `send`, `msg`,
+`mode`, `logs`, `transcript`, `wait`, `inbox`, `chat on|off`, `router on|off`. For remote `new`,
+pass an absolute `<dir>` on the target machine; `adopt` stays local because it inspects local
+external threads and history.
 
 - **Remote admission is exact and fail-closed.** The sender resolves provider+UUID, freezes one v2
   envelope, and pipes it to the receiver's transport-only `_chat-receive-v2`. The receiver revalidates

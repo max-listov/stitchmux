@@ -10,7 +10,7 @@ test('full help lists every public command', () => {
 
 test('per-command help is specific; unknown verb is null', () => {
   const n = helpText('new');
-  expect(n).toContain('new <name> <dir>');
+  expect(n).toContain('new <name|machine:name> <dir>');
   expect(n).toContain('e.g.');
   expect(helpText('bogus')).toBeNull();
 });

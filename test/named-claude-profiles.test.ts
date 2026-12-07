@@ -221,17 +221,18 @@ test('new refuses unknown names, unsupported agents and env declarations for a d
   const create = (...flags: string[]) => w.cli('new', 'worker', w.dir, ...flags);
   const unknown = await create('--profile', 'absent');
   expect(unknown.code).toBe(1);
-  expect(unknown.out).toContain('Unknown Claude profile');
+  expect(unknown.err).toContain('Unknown Claude profile');
   const wrongAgent = await create('--profile', '2', '--agent', 'codex');
-  expect(wrongAgent.out).toContain('available for Claude and Antigravity only');
+  expect(wrongAgent.err).toContain('available for Claude and Antigravity only');
   const env = join(w.dir, 'other.env');
   writeFileSync(env, `CLAUDE_CONFIG_DIR=${w.local}\n`);
-  expect((await create('--profile', '2', '--env-file', env)).out).toContain(
+  expect((await create('--profile', '2', '--env-file', env)).err).toContain(
     'conflicts with CLAUDE_CONFIG_DIR',
   );
   writeFileSync(env, 'CLAUDE_CODE_OAUTH_TOKEN=fixture-value\n');
   const credential = await create('--profile', '2', '--env-file', env);
-  expect(credential.out).toContain('conflicts with CLAUDE_CODE_OAUTH_TOKEN');
+  expect(credential.err).toContain('conflicts with CLAUDE_CODE_OAUTH_TOKEN');
+  expect(credential.err).not.toContain('fixture-value');
   expect(credential.out).not.toContain('fixture-value');
   expect(loadSessions(w.m)).toEqual([]);
   expect(w.launches()).toEqual([]);

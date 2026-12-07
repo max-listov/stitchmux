@@ -1,62 +1,149 @@
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { statSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
 import { selectAntigravityProfile } from '../agent/antigravity/namedProfiles.ts';
 import { selectClaudeProfile } from '../agent/claude/namedProfiles.ts';
 import { providerFor } from '../agent/index.ts';
-import { AgentKindSchema } from '../chat/identitySchema.ts';
+import { AgentKindSchema, SESSION_NAME_RE } from '../chat/identitySchema.ts';
 import { loadMachineConfig } from '../config/machine.ts';
+import { routeFor } from '../fleet/address.ts';
+import { forwardIfRemote } from '../fleet/forward.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import { createManagedSession } from '../session/create.ts';
 import { readLifecycleBlockForSession } from '../session/lifecycleBlocks.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import { capturePaneScreen } from '../tmux/tmux.ts';
 import { log } from '../util/log.ts';
+import { usageLine } from './help.ts';
 import { cmdWait } from './wait.ts';
 
 /** How long an interactive Claude session may take to be ready for messages, folder-trust question
  *  included. Longer than the supervisor's own watch for startup menus. */
 const READY_TIMEOUT_SEC = 60;
+/** Extra transport headroom over the remote readiness wait so a healthy create is never cut off
+ *  as an unknown transport timeout before the remote command reports its own verdict. */
+const REMOTE_TIMEOUT_MARGIN_SEC = 30;
+/** Wire command timeout ceiling (3600s) minus transport headroom. */
+export const MAX_REMOTE_NEW_TIMEOUT_SEC = 3_600 - REMOTE_TIMEOUT_MARGIN_SEC;
+
+export interface NewCommandOpts {
+  router?: boolean;
+  agent?: string;
+  envFile?: string;
+  profile?: string;
+  runtime?: string;
+  timeoutSec?: number;
+}
+
+/** Transport deadline for a forwarded `new`. Floors at 90s so small `--timeout` values still cover
+ *  native runtime bootstrap (`codexCorrelationTimeoutMs` + preflight + RTT). */
+export function remoteNewTimeoutMs(timeoutSec?: number): number {
+  return (
+    (Math.max(timeoutSec ?? READY_TIMEOUT_SEC, READY_TIMEOUT_SEC) + REMOTE_TIMEOUT_MARGIN_SEC) *
+    1_000
+  );
+}
+
+/** Build the forwarded `new` argv tail after `<session>`. Value flags use `--flag=value` so values
+ *  beginning with `-` (e.g. `--env-file=--weird`, `--profile=-h`) or empty strings cannot be
+ *  misparsed as options, help flags, or empty transport tokens on the target host. */
+export function buildRemoteNewArgs(
+  dir: string,
+  flags: readonly string[],
+  opts: NewCommandOpts,
+): string[] {
+  return [
+    dir,
+    ...(opts.agent === undefined ? [] : [`--agent=${opts.agent}`]),
+    ...(opts.runtime === undefined ? [] : [`--runtime=${opts.runtime}`]),
+    ...(opts.profile === undefined ? [] : [`--profile=${opts.profile}`]),
+    ...(opts.envFile === undefined ? [] : [`--env-file=${opts.envFile}`]),
+    ...(opts.router === true ? ['--router'] : []),
+    ...(opts.timeoutSec === undefined ? [] : [`--timeout=${opts.timeoutSec}`]),
+    ...(flags.length > 0 ? ['--', ...flags] : []),
+  ];
+}
+
+function errorCodeOf(error: unknown): string | null {
+  return error !== null && typeof error === 'object' && 'code' in error ? String(error.code) : null;
+}
 
 /**
- * Register a new managed session and start it. Flags after `--` are stored verbatim
- * as an array (e.g. `stitchmux new cc-x /dir -- --model claude-opus-4-8[1m]`).
+ * Register a new managed session and start it (locally, or on another fleet machine when given
+ * `<machine>:<name>`). Flags after `--` are stored verbatim as an array (e.g.
+ * `stitchmux new cc-x /dir -- --model claude-opus-4-8[1m]`).
  */
 export async function cmdNew(
   name: string | undefined,
   dir: string | undefined,
   flags: string[],
-  opts: {
-    router?: boolean;
-    agent?: string;
-    envFile?: string;
-    profile?: string;
-    runtime?: string;
-    timeoutSec?: number;
-  } = {},
+  opts: NewCommandOpts = {},
 ): Promise<number> {
   if (!name || !dir) {
-    console.log(
-      'usage: stitchmux new <name> <dir> [--agent AGENT] [--runtime MODE] [--router] [--profile NAME] [--env-file <path>] [--timeout N] [-- provider flags...]',
-    );
-    return 1;
-  }
-  if (name.includes('|')) {
-    console.log("name cannot contain '|'");
-    return 1;
-  }
-  const abs = resolve(dir);
-  if (!existsSync(abs)) {
-    console.log(`dir not found: ${abs}`);
+    console.error(usageLine('new'));
     return 1;
   }
   const m = loadMachineConfig();
+  const route = routeFor(name, m);
+  if (route.kind === 'error') {
+    console.error(route.message);
+    return 1;
+  }
+  const sessionName = route.session;
+  // Validate before forwarding as well as locally: a leading `-` after stripping `<machine>:` would
+  // otherwise arrive on the target host as a CLI flag (`--help`, `-h`, `--router`, `--`).
+  if (!SESSION_NAME_RE.test(sessionName) || sessionName.startsWith('-')) {
+    console.error(
+      `invalid session name '${sessionName}': must not start with '-' or contain '|', whitespace, '#' or ':'`,
+    );
+    return 1;
+  }
+  if (route.kind === 'remote') {
+    if (!isAbsolute(dir)) {
+      console.error(
+        `new ${name}: '${dir}' is not an absolute path — pass an absolute directory path on ${route.machine}`,
+      );
+      return 1;
+    }
+    if (opts.timeoutSec !== undefined && opts.timeoutSec > MAX_REMOTE_NEW_TIMEOUT_SEC) {
+      console.error(
+        `new ${name}: --timeout ${opts.timeoutSec}s exceeds the remote transport limit (max ${MAX_REMOTE_NEW_TIMEOUT_SEC}s for 3600s hop budget)`,
+      );
+      return 1;
+    }
+    const fwd = await forwardIfRemote(name, 'new', buildRemoteNewArgs(dir, flags, opts), {
+      m,
+      timeoutMs: remoteNewTimeoutMs(opts.timeoutSec),
+    });
+    if (fwd.done) return fwd.code;
+  }
+  const abs = resolve(dir);
+  let isDir = false;
+  try {
+    isDir = statSync(abs).isDirectory();
+  } catch (error) {
+    const code = errorCodeOf(error);
+    if (code === 'ENOENT') {
+      console.error(`dir not found on ${m.rcPrefix}: ${abs}`);
+    } else if (code === 'ENOTDIR') {
+      console.error(`not a directory on ${m.rcPrefix}: ${abs}`);
+    } else {
+      console.error(
+        `cannot access dir on ${m.rcPrefix}: ${abs} (${error instanceof Error ? error.message : String(error)})`,
+      );
+    }
+    return 1;
+  }
+  if (!isDir) {
+    console.error(`not a directory on ${m.rcPrefix}: ${abs}`);
+    return 1;
+  }
   try {
     // --router: this session carries the router protocol module and, since it drives stitchmux chat,
     // has chat enabled. Just DATA (a module key + a bool), resolved to live code at launch.
     const router = opts.router === true;
     const agent = AgentKindSchema.parse(opts.agent ?? 'claude');
     const session = await createManagedSession(m, {
-      name,
+      name: sessionName,
       dir: abs,
       agent,
       flags,
@@ -72,7 +159,7 @@ export async function cmdNew(
                 : selectClaudeProfile(m, agent, opts.profile),
           }),
     });
-    log.info({ msg: 'session registered', name, dir: abs, uuid: session.uuid });
+    log.info({ msg: 'session registered', name: sessionName, dir: abs, uuid: session.uuid });
     const display =
       session.profile === undefined ? session : { ...session, profile: session.profile.name };
     console.log(`added: ${JSON.stringify(display)}`);
@@ -81,9 +168,9 @@ export async function cmdNew(
     // command returns when that is true — and says why when it is not, rather than leaving a
     // question nobody is looking at.
     if (agent === 'claude' && !hasNativeRuntime(session))
-      return await untilReady(m, name, opts.timeoutSec ?? READY_TIMEOUT_SEC);
+      return await untilReady(m, sessionName, opts.timeoutSec ?? READY_TIMEOUT_SEC);
   } catch (e) {
-    console.log(e instanceof Error ? e.message : String(e));
+    console.error(e instanceof Error ? e.message : String(e));
     return 1;
   }
   return 0;

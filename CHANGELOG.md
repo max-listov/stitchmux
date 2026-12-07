@@ -6,6 +6,15 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+Support remote machine:name fleet addressing in stitchmux new with target-host directory checks and hardened forwarding.
+
+### Fixed
+
+- Support `<machine>:<name>` fleet addressing in `stitchmux new` via `forwardIfRemote`, forwarding all creation flags and `--` passthrough arguments to the target machine while validating `<dir>` there ([peer-routing.md](docs/architecture/peer-routing.md)).
+  - Require an absolute `<dir>` for remote targets, validate session names before forwarding, serialize forwarded value flags as `--flag=value`, limit CLI `--help`/`-h` interception to arguments before `--`, and keep own-prefix addresses local.
+  - Set remote `new` transport timeouts to `(max(timeout, 60) + 30)s` with an explicit `3570s` ceiling for the `3600s` wire limit, and mark `new`, `rename`, `renew`, and `env-file` as mutating verbs in `forwardIfRemote` so uncertain transport failures warn before retry.
+  - Report target machine labels and resolved paths on `stderr` when `stitchmux new` rejects missing, non-directory, or inaccessible paths, and update `stitchmux help new` to document `<name|machine:name>`.
+
 ## [0.105.0] — 2026-12-07
 
 Fix usage.summary scanner normalization, RFC 8259 JSONL splitting, large Linux cold-WAL SQLite reads, and macOS LaunchServices bundle-swap ghosts.

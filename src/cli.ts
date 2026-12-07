@@ -38,11 +38,14 @@ const HELP_VERBS = new Set(['remove', ...COMMANDS.map((c) => c.verb)]);
 
 async function dispatch(verb: string | undefined, rest: string[]): Promise<number> {
   // `stitchmux <cmd> --help` → help for that command (before the command parses args).
+  // Only inspect arguments before a literal `--`, so passthrough flags (e.g. `new ... -- --help`)
+  // reach the command untouched.
+  const helpArgs = splitDashDash(rest).positionals;
   if (
     verb !== undefined &&
     verb !== 'control' &&
     HELP_VERBS.has(verb) &&
-    (rest.includes('--help') || rest.includes('-h'))
+    (helpArgs.includes('--help') || helpArgs.includes('-h'))
   ) {
     return cmdHelp(verb === 'remove' ? 'rm' : verb);
   }

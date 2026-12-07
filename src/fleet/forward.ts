@@ -65,11 +65,15 @@ export async function forwardIfRemote(
 
 /** Mutating verbs require a delivery-certainty warning when the remote verdict is unknown. */
 const WRITES = new Set([
+  'new',
   'msg',
   'restart',
   'start',
   'stop',
   'rm',
+  'rename',
+  'renew',
+  'env-file',
   'send',
   'mode',
   'chat',
