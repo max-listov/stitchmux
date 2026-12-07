@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.106.0] — 2026-12-07
+
 Add per-grant messageOrigin bindings for App Grants so local apps attest human channels without editing machine.json or restarting the daemon.
 
 ### Added
