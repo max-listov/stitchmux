@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.105.0] — 2026-12-07
+
 Fix usage.summary scanner normalization, RFC 8259 JSONL splitting, large Linux cold-WAL SQLite reads, and macOS LaunchServices bundle-swap ghosts.
 
 ### ⚠️ Breaking changes
