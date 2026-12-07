@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.105.1] — 2026-12-07
+
 Support remote machine:name fleet addressing in stitchmux new with target-host directory checks and hardened forwarding.
 
 ### Fixed
