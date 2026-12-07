@@ -4,7 +4,7 @@ description: Typed same-user IPC, bounded live snapshots and managed daemon life
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-12-05 04:08 +04:00
+updated: 2026-12-08 02:13 +04:00
 ---
 
 # Terminal-меню
@@ -907,6 +907,14 @@ dedicated `x-stitchmux-grant` header (mutually exclusive with `x-stitchmux-sessi
   per subscriber, recomputes `omitted` inside scope, suppresses idle ticks from foreign sessions,
   and registers active `watch`/`watchNative`/`watchAccounts` streams in `GrantStreamRegistry` so
   `grant.revoke` immediately aborts every stream owned by that grant.
+- **Per-grant `messageOrigin` bindings:** `grant.issue`, `grant.request` → `grant.request.approve`,
+  `stitchmux control grant issue --message-channel <ch>... [--message-actor <actor>]...`, and
+  pre-seeded `grants.json` accept an optional `messageOrigin` binding for the grant's own `appId`
+  (`revision: "grant-<grantId>"`, `actors` defaulting to `['human']`, `ownerNotifications: false`;
+  requires `message.send` in `operations` and rejects reserved `stitchmux-terminal`). `admitMessageOrigin`
+  reads `grants.json` live without editing `machine.json` or restarting the daemon, gives
+  `grant.messageOrigin` precedence over `machine.messageApplications[appId]`, and fails closed as
+  soon as the grant is revoked, expired, or pruned. See [message-origin.md](./message-origin.md).
 - **Host-local accounts, doctor and profile management (`controlHostContract` + `watchAccounts`):**
   `account.list`, `account.probe` and `watchAccounts` project local `FleetAccount` rows with
   `ProjectedPlanLimits` without exposing `fleet.list`; sessions and configured profiles are filtered

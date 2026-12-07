@@ -4,7 +4,7 @@ description: Preserve authenticated ingress, attributed authorship and explicit 
 type: architecture
 status: active
 created: 2026-08-31
-updated: 2026-12-07 23:51 +04:00
+updated: 2026-12-08 02:13 +04:00
 ---
 
 # Authority and attribution
@@ -63,6 +63,51 @@ undelivered immediate peer letter precedes a headless human message while inter-
 human message settles via `chat-ack.jsonl` without advancing `cursors.delivered` past the held peer
 letter, so enabling chat later delivers the held peer letter without loss and never replays the human
 message. `ControlRow.capabilities.message` continues to report inter-agent `chatEnabledFor(session, m)`.
+
+## App Grant message origin bindings (personal hosts without `machine.json` edits)
+
+A local application connected via an App Grant can bind attributed channels for its own `appId`
+without manually editing `machine.json` or restarting the daemon or other running sessions. Every
+host-owner grant path accepts an optional `messageOrigin` field (`{ channels: string[], actors?:
+('human' | 'agent' | 'application')[] }`, defaulting `actors` to `['human']`, default-deny when
+omitted):
+
+- **Same-user local app self-scoping (`grant.issue`):** a trusted local desktop application issues
+  itself a scoped grant over owner local IPC (`control/api.sock`) with `messageOrigin: { channels:
+  ['desktop', 'relay'] }`, and inspects `grant.inspect` to verify whether an existing grant already
+  carries a binding.
+- **Explicit owner pairing (`grant.request` → `grant.request.approve`) & CLI (`stitchmux control
+  grant issue --message-channel <ch>... [--message-actor <actor>]...`):** `requests`, `approve`,
+  `issue`, and `list` display both channels and actors so the host owner sees any requested `agent`
+  or `application` actor before approval.
+- **Embedded `--plugin-mode` pre-seeded `grants.json`:** pre-seeded grant arrays or `{ version: 1,
+  grants: [...] }` files may include `messageOrigin: { revision: "grant-<grantId>", channels,
+  actors, ownerNotifications: false }` directly on the grant record; tampered revisions, mismatched
+  `grantId`, `ownerNotifications: true`, or reserved `stitchmux-terminal` fail closed as
+  `CORRUPT_STATE`.
+
+Issuing a grant pins `revision: "grant-<grantId>"` and `ownerNotifications: false` on the immutable
+grant record in `<stateDir>/control/grants.json` (`0600`). Validation refuses `messageOrigin` when
+`operations` omits `message.send` or when `appId` is the reserved `stitchmux-terminal`
+(`INVALID_INPUT`).
+
+At `message.send` time, `admitMessageOrigin` reads the active grant record live from `grants.json`
+by `principal.grantId` (fail-closed `grant-inactive` when revoked, expired, or pruned):
+
+- **Precedence and isolation:** when the active grant carries `messageOrigin`, that binding governs
+  the grant exclusively (`callers: [machine.rcPrefix]`, `ownerNotifications: false`) with its exact
+  `revision: "grant-<grantId>"` and canonical SHA-256 `digest` — a narrower grant never widens to a
+  broader `machine.messageApplications[appId]` entry, and its per-grant `grant-<grantId>` revision
+  cannot satisfy host `applicationDelegationAuthorities` pinned to `machine.messageApplications`
+  revisions (moreover, host delegation authority liveness checks run under `service/local`, not
+  `app-grant`). When the active grant omits `messageOrigin`, it falls back to
+  `machine.messageApplications[appId]` (if configured).
+- **Revocation and rotation:** calling `grant.revoke` removes the grant's origin binding
+  immediately without a daemon restart; subsequent `message.send` calls with the revoked token fail
+  with `UNAUTHORIZED` (and direct origin admission fails with `ORIGIN_REFUSED` / `grant-inactive`).
+  Rotating to a new grant changes `revision` and `digest`, so replaying an earlier `messageId` with
+  the replacement grant returns `IDEMPOTENCY_CONFLICT` (preserving origin immutability) while
+  `message.operation` reconciliation remains available under the application's stable principal key.
 
 # Admission and durable identity
 

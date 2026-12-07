@@ -1,4 +1,10 @@
 import { managedPeer } from '../chat/identity.ts';
+import {
+  type AttributedActor,
+  AttributedActorSchema,
+  type GrantMessageOrigin,
+  OriginTokenSchema,
+} from '../chat/originSchema.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import {
   approveGrantPairingRequest,
@@ -6,6 +12,7 @@ import {
   listGrantPairingRequests,
 } from '../control/grants/requestsStore.ts';
 import {
+  isGrantActive,
   issueAppGrant,
   listAppGrants,
   revokeAppGrant,
@@ -26,6 +33,8 @@ function takeFlags(args: string[]) {
   const positionals: string[] = [];
   const workspaces: string[] = [];
   const profiles: string[] = [];
+  const messageChannels: string[] = [];
+  const messageActors: AttributedActor[] = [];
   let namespace: string | undefined;
   let scope: 'owned-only' | 'explicit-bindings' | 'all' | undefined;
   let ops: string[] | undefined;
@@ -55,6 +64,20 @@ function takeFlags(args: string[]) {
       workspaces.push(args[++i] as string);
     } else if (arg === '--profile' && i + 1 < args.length) {
       profiles.push(args[++i] as string);
+    } else if (arg === '--message-channel') {
+      if (i + 1 >= args.length) throw new Error('Missing value for --message-channel');
+      const value = (args[++i] as string).trim();
+      if (!value) throw new Error('Missing value for --message-channel');
+      const parsed = OriginTokenSchema.safeParse(value);
+      if (!parsed.success) throw new Error(`Invalid --message-channel value: ${value}`);
+      messageChannels.push(parsed.data);
+    } else if (arg === '--message-actor') {
+      if (i + 1 >= args.length) throw new Error('Missing value for --message-actor');
+      const raw = args[++i];
+      const parsed = AttributedActorSchema.safeParse(raw);
+      if (!parsed.success)
+        throw new Error(`Invalid --message-actor value: ${raw} (expected human|agent|application)`);
+      messageActors.push(parsed.data);
     } else if (arg === '--label' && i + 1 < args.length) {
       label = args[++i];
     } else if (arg === '--ttl' && i + 1 < args.length) {
@@ -72,6 +95,8 @@ function takeFlags(args: string[]) {
     positionals,
     workspaces,
     profiles,
+    messageChannels,
+    messageActors,
     namespace,
     scope,
     ops,
@@ -107,6 +132,13 @@ function formatGrantProfiles(profiles: readonly string[]): string {
   return profiles.length === 0 ? 'default' : profiles.join(', ');
 }
 
+function formatGrantMessageOrigin(
+  origin: Pick<GrantMessageOrigin, 'channels' | 'actors'> | undefined,
+): string {
+  if (!origin) return 'none';
+  return `${origin.channels.join(', ')} (${origin.actors.join(', ')})`;
+}
+
 export async function cmdControlGrant(args: string[]): Promise<number> {
   const sub = args[0];
   const rest = args.slice(1);
@@ -116,7 +148,8 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
         'Usage: stitchmux control grant <issue|list|revoke|requests|approve|deny> [args]',
         '  issue <appId> [--namespace <ns>] [--scope owned-only|explicit-bindings|all]',
         '        [--ops op1,op2] [--profile <agent:name>]... [--workspace <dir>]...',
-        '        [--any-workspace] [--ttl <sec>] [--label <text>] [--json]',
+        '        [--any-workspace] [--message-channel <ch>]... [--message-actor human|agent|application]...',
+        '        [--ttl <sec>] [--label <text>] [--json]',
         '  list [--json]',
         '  revoke <grantId|appId> [--json]',
         '  requests [--json]',
@@ -129,9 +162,11 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
         '                     (sessions created by this grant set appNamespace, not appBindings, so they are not visible until bound)',
         '  all                all managed sessions on this host (required for --any-workspace)',
         '',
-        'Workspaces & profiles:',
-        '  --workspace <dir>  required for session.create, session.fork and external.adopt (omitted = nowhere)',
-        '  --profile <spec>   allowed profiles (<agent>:<name>, <agent>:*, *); omitted = default profile only',
+        'Workspaces, profiles & message origin:',
+        '  --workspace <dir>        required for session.create, session.fork and external.adopt (omitted = nowhere)',
+        '  --profile <spec>         allowed profiles (<agent>:<name>, <agent>:*, *); omitted = default profile only',
+        '  --message-channel <ch>   bind local message origin channel(s) for this grant appId without editing machine.json',
+        '  --message-actor <actor>  allowed attributed actors (human|agent|application; default: human; requires --message-channel)',
         '',
         'Local same-user apps:',
         '  A trusted local app running as the same OS user may call grant.issue directly on control/api.sock',
@@ -141,10 +176,18 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
     return 0;
   }
   const flags = takeFlags(rest);
+  if (sub !== 'issue' && (flags.messageChannels.length > 0 || flags.messageActors.length > 0)) {
+    throw new Error(
+      '--message-channel and --message-actor are only valid with control grant issue',
+    );
+  }
   const m = loadMachineConfig();
   if (sub === 'issue') {
     const appId = flags.positionals[0];
     if (!appId) throw new Error('Usage: stitchmux control grant issue <appId> [options]');
+    if (flags.messageActors.length > 0 && flags.messageChannels.length === 0) {
+      throw new Error('--message-actor requires at least one --message-channel');
+    }
     const input = {
       appId,
       ...(flags.namespace === undefined ? {} : { appNamespace: flags.namespace }),
@@ -153,6 +196,14 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
       ...(flags.ops === undefined ? {} : { operations: flags.ops }),
       ...(flags.profiles.length === 0 ? {} : { profiles: flags.profiles }),
       allowedWorkspaces: flags.anyWorkspace ? null : flags.workspaces,
+      ...(flags.messageChannels.length === 0
+        ? {}
+        : {
+            messageOrigin: {
+              channels: flags.messageChannels,
+              ...(flags.messageActors.length === 0 ? {} : { actors: flags.messageActors }),
+            },
+          }),
       ...(flags.ttlSeconds === undefined ? {} : { ttlSeconds: flags.ttlSeconds }),
     };
     const live = await tryDaemon((client) => client['grant.issue'](input));
@@ -163,6 +214,11 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
       await printLine(
         `Issued grant ${receipt.grant.grantId} for ${receipt.grant.appId} (namespace=${receipt.grant.appNamespace}, scope=${receipt.grant.scope})`,
       );
+      if (receipt.grant.messageOrigin) {
+        await printLine(
+          `  message origin: ${formatGrantMessageOrigin(receipt.grant.messageOrigin)}`,
+        );
+      }
       await printLine(`Token (shown once): ${receipt.token}`);
     }
     return 0;
@@ -176,18 +232,15 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
       await printLine('No app grants issued.');
     } else {
       const lines = tableLines(
-        ['GRANT ID', 'APP', 'NAMESPACE', 'SCOPE', 'STATUS', 'OPS'],
+        ['GRANT ID', 'APP', 'NAMESPACE', 'SCOPE', 'STATUS', 'OPS', 'ORIGIN'],
         grants.map((g) => [
           g.grantId,
           g.appId,
           g.appNamespace,
           g.scope,
-          g.revokedAt
-            ? 'revoked'
-            : g.expiresAt && Date.now() >= Date.parse(g.expiresAt)
-              ? 'expired'
-              : 'active',
+          g.revokedAt ? 'revoked' : isGrantActive(g) ? 'active' : 'expired',
           String(g.operations.length),
+          formatGrantMessageOrigin(g.messageOrigin),
         ]),
       );
       await printLine(lines.join('\n'));
@@ -221,13 +274,24 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
       await printLine('No grant pairing requests.');
     } else {
       const lines = tableLines(
-        ['REQUEST ID', 'APP', 'SCOPE', 'WORKSPACES', 'PROFILES', 'OPS', 'STATUS', 'EXPIRES'],
+        [
+          'REQUEST ID',
+          'APP',
+          'SCOPE',
+          'WORKSPACES',
+          'PROFILES',
+          'ORIGIN',
+          'OPS',
+          'STATUS',
+          'EXPIRES',
+        ],
         requests.map((r) => [
           r.requestId,
           r.appId,
           r.scope,
           formatGrantWorkspaces(r.allowedWorkspaces),
           formatGrantProfiles(r.profiles),
+          formatGrantMessageOrigin(r.messageOrigin),
           String(r.operations.length),
           r.status,
           r.expiresAt,
@@ -252,6 +316,7 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
       );
       await printLine(`  workspaces: ${formatGrantWorkspaces(grant.allowedWorkspaces)}`);
       await printLine(`  profiles: ${formatGrantProfiles(grant.profiles)}`);
+      await printLine(`  message origin: ${formatGrantMessageOrigin(grant.messageOrigin)}`);
       const workspaceOps = workspaceRequiredOperations(grant.operations);
       if (
         workspaceOps.length > 0 &&

@@ -6,6 +6,16 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+Add per-grant messageOrigin bindings for App Grants so local apps attest human channels without editing machine.json or restarting the daemon.
+
+### Added
+
+- Add optional `messageOrigin` bindings on App Grants so local apps attest human-origin messages without editing `machine.json` or restarting the daemon ([message-origin.md](docs/architecture/message-origin.md), [control-plane.md](docs/architecture/control-plane.md)).
+  - Supported across `grant.issue`, `grant.request` → `grant.request.approve`, `grant.inspect`, `grant.list`, and pre-seeded `grants.json` arrays; pin `revision: "grant-<grantId>"`, canonical SHA-256 `digest`, local host caller, `actors` defaulting to `['human']`, and `ownerNotifications: false`.
+  - Fail closed on revoked, expired, or pruned grants, mismatched `appId`/channel/actor, missing `message.send` operation, or reserved `stitchmux-terminal` `appId`; prefer grant `messageOrigin` over `machine.messageApplications[appId]` while preserving fallback when omitted ([communication-authorization.md](docs/communication-authorization.md)).
+- Add `--message-channel` and `--message-actor` flags to `stitchmux control grant issue` and display `messageOrigin` channels and actors in `issue`, `list`, `requests`, `approve`, and `--help`.
+- Export `GrantMessageOriginInputSchema`, `GrantMessageOriginSchema`, `AttributedActorSchema`, and `OriginTokenSchema` from the browser-safe `@stitchmux/client` package root ([README.md](docs/client/README.md)).
+
 ## [0.105.2] — 2026-12-07
 
 Fix App Grant human-origin message admission, live provider binary reloads, OpenCode default model resolution, and attributed observer diagnostics.

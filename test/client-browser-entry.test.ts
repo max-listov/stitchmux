@@ -73,6 +73,77 @@ test('the package root loads in a browser: no process, SharedArrayBuffer or Node
       reasoningTokens: 0,
     }).success,
   ).toBe(false);
+  const attributedActor = client.AttributedActorSchema as {
+    safeParse: (value: unknown) => { success: boolean };
+  };
+  expect(attributedActor.safeParse('human').success).toBe(true);
+  expect(attributedActor.safeParse('bot').success).toBe(false);
+  const originToken = client.OriginTokenSchema as {
+    safeParse: (value: unknown) => { success: boolean };
+  };
+  expect(originToken.safeParse('desktop-app').success).toBe(true);
+  expect(originToken.safeParse('bad channel').success).toBe(false);
+  const grantOriginInput = client.GrantMessageOriginInputSchema as {
+    safeParse: (value: unknown) => { success: boolean; data?: { actors: string[] } };
+  };
+  const parsedGrantOriginInput = grantOriginInput.safeParse({ channels: ['desktop'] });
+  expect(parsedGrantOriginInput.success).toBe(true);
+  expect(parsedGrantOriginInput.data?.actors).toEqual(['human']);
+  expect(
+    grantOriginInput.safeParse({ channels: ['desktop'], ownerNotifications: true }).success,
+  ).toBe(false);
+  const grantOrigin = client.GrantMessageOriginSchema as {
+    safeParse: (value: unknown) => { success: boolean };
+  };
+  const validGrantId = crypto.randomUUID();
+  expect(
+    grantOrigin.safeParse({
+      revision: `grant-${validGrantId}`,
+      channels: ['desktop'],
+      actors: ['human'],
+      ownerNotifications: false,
+    }).success,
+  ).toBe(true);
+  expect(
+    grantOrigin.safeParse({
+      revision: `grant-${validGrantId}`,
+      channels: ['desktop'],
+      actors: ['human'],
+      ownerNotifications: true,
+    }).success,
+  ).toBe(false);
+  const grantPublic = client.AppGrantPublicSchema as {
+    safeParse: (value: unknown) => { success: boolean };
+  };
+  const basePublicGrant = {
+    grantId: validGrantId,
+    appId: 'sample-app',
+    appNamespace: 'sample-ns',
+    label: null,
+    scope: 'owned-only',
+    operations: ['message.send'],
+    profiles: [],
+    allowedWorkspaces: [],
+    messageOrigin: {
+      revision: `grant-${validGrantId}`,
+      channels: ['desktop'],
+      actors: ['human'],
+      ownerNotifications: false,
+    },
+    createdAt: new Date().toISOString(),
+    expiresAt: null,
+    revokedAt: null,
+  };
+  expect(grantPublic.safeParse(basePublicGrant).success).toBe(true);
+  expect(
+    grantPublic.safeParse({
+      ...basePublicGrant,
+      messageOrigin: { ...basePublicGrant.messageOrigin, revision: `grant-${crypto.randomUUID()}` },
+    }).success,
+  ).toBe(false);
+  expect(grantPublic.safeParse({ ...basePublicGrant, operations: ['session.list'] }).success).toBe(
+    false,
+  );
   expect(typeof client.classifyPromptTier).toBe('function');
   expect(typeof client.totalTokensOf).toBe('function');
   expect(typeof client.createInjectedControlClient).toBe('function');

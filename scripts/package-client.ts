@@ -49,6 +49,8 @@ const FORBIDDEN_MODULES = [
 const CONSUMER_TYPECHECK_PROOF = `import {
   AccountListResultSchema,
   AccountWatchSnapshotSchema,
+  type AttributedActor,
+  AttributedActorSchema,
   classifyControlFailure,
   classifyPromptTier,
   controlContract,
@@ -65,6 +67,11 @@ const CONSUMER_TYPECHECK_PROOF = `import {
   ExternalDiscoverRowSchema,
   ExternalStatusSnapshotSchema,
   FleetAnswerSchema,
+  type GrantIssueInput,
+  type GrantMessageOrigin,
+  type GrantMessageOriginInput,
+  GrantMessageOriginInputSchema,
+  GrantMessageOriginSchema,
   HostDoctorResultSchema,
   HostMacosAppBundleSchema,
   HostMacosDoctorSchema,
@@ -78,6 +85,7 @@ const CONSUMER_TYPECHECK_PROOF = `import {
   MachineUsageTokenTotalsSchema,
   NativeContextUsageSchema,
   type OperationEffect,
+  OriginTokenSchema,
   PermissionModeSchema,
   projectValidUntil,
   reconcileUnknownDelivery,
@@ -161,12 +169,33 @@ const sampleSubagentStep: RuntimeSubagent['activeStep'] = RuntimeSubagentActiveS
   toolName: 'read_file',
   summary: 'src/index.ts',
 });
+const sampleGrantOriginActor: AttributedActor = AttributedActorSchema.parse('human');
+const sampleGrantOriginChannel: string = OriginTokenSchema.parse('desktop');
+const sampleGrantOriginInput: GrantMessageOriginInput = { channels: [sampleGrantOriginChannel] };
+const sampleGrantIssueInput: GrantIssueInput = {
+  appId: 'sample-app',
+  messageOrigin: sampleGrantOriginInput,
+};
+const sampleGrantOrigin: GrantMessageOrigin = GrantMessageOriginSchema.parse({
+  revision: 'grant-00000000-0000-4000-8000-000000000000',
+  channels: [sampleGrantOriginChannel],
+  actors: [sampleGrantOriginActor],
+  ownerNotifications: false,
+});
+const forbiddenOwnerNotificationOrigin: GrantMessageOrigin = {
+  revision: 'grant-00000000-0000-4000-8000-000000000000',
+  channels: ['desktop'],
+  actors: ['human'],
+  // @ts-expect-error Grant messageOrigin forbids ownerNotifications: true in published types.
+  ownerNotifications: true,
+};
 
 export {
   AccountListResultSchema,
   AccountWatchSnapshotSchema,
   adoptEffect,
   adoptExternal,
+  AttributedActorSchema,
   chatEffect,
   controlHostContract,
   createExternalStatusEncoder,
@@ -181,6 +210,9 @@ export {
   ExternalDiscoverRowSchema,
   failure,
   FleetAnswerSchema,
+  forbiddenOwnerNotificationOrigin,
+  GrantMessageOriginInputSchema,
+  GrantMessageOriginSchema,
   HostDoctorResultSchema,
   HostMacosAppBundleSchema,
   HostMacosDoctorSchema,
@@ -194,6 +226,7 @@ export {
   MachineUsageSummarySchema,
   MonitoringSnapshotReadSchema,
   NativeContextUsageSchema,
+  OriginTokenSchema,
   PermissionModeSchema,
   profile,
   promptTier,
@@ -205,6 +238,8 @@ export {
   reconcileUnknownDelivery,
   refusals,
   RuntimeSubagentSchema,
+  sampleGrantIssueInput,
+  sampleGrantOrigin,
   sampleSubagentContext,
   sampleSubagentStep,
   SessionChatRequestSchema,
@@ -311,7 +346,10 @@ export async function packageClient(
         typecheck: [consumerProofPath],
         exports: {
           '.': [
+            'AttributedActorSchema',
             'CONTROL_CLIENT_VERSION',
+            'GrantMessageOriginInputSchema',
+            'GrantMessageOriginSchema',
             'IanaTimezoneSchema',
             'MachineUsageBucketSchema',
             'MachineUsageProviderSummarySchema',
@@ -320,6 +358,7 @@ export async function packageClient(
             'MachineUsageSummarySchema',
             'MachineUsageTokenTotalsSchema',
             'MachineUsageUnattributedSchema',
+            'OriginTokenSchema',
             'USAGE_SUMMARY_MAX_BYTES',
             'UsageCostBasisSchema',
             'UsagePromptTierSchema',

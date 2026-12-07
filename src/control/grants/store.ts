@@ -2,6 +2,12 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
+import {
+  type AttributedActor,
+  type GrantMessageOriginNormalized,
+  grantOriginRevision,
+  TERMINAL_CLIENT_APPLICATION_ID,
+} from '../../chat/originSchema.ts';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
 import type { MachineConfig } from '../../types.ts';
 import { atomicWrite } from '../../util/atomic.ts';
@@ -181,10 +187,49 @@ async function saveGrantRecords(
   await atomicWrite(path, `${JSON.stringify(payload, null, 2)}\n`, 0o600);
 }
 
-function isGrantActive(grant: AppGrantRecord, now = Date.now()): boolean {
+export function isGrantActive(
+  grant: Pick<AppGrantPublic, 'revokedAt' | 'expiresAt'>,
+  now = Date.now(),
+): boolean {
   if (grant.revokedAt !== null) return false;
   if (grant.expiresAt !== null && now >= Date.parse(grant.expiresAt)) return false;
   return true;
+}
+
+/** Validate and deduplicate optional per-grant `messageOrigin` input before persisting a grant or request. */
+export function normalizeGrantMessageOrigin(
+  appId: string,
+  operations: readonly string[],
+  raw: GrantMessageOriginNormalized | undefined,
+): { channels: string[]; actors: AttributedActor[] } | undefined {
+  if (raw === undefined) return undefined;
+  if (appId === TERMINAL_CLIENT_APPLICATION_ID) {
+    throw refusals.errors.INVALID_INPUT({
+      message: `Built-in ${TERMINAL_CLIENT_APPLICATION_ID} cannot carry grant messageOrigin`,
+    });
+  }
+  if (!operations.includes('message.send')) {
+    throw refusals.errors.INVALID_INPUT({
+      message: 'messageOrigin requires the message.send operation',
+    });
+  }
+  const channels: string[] = [];
+  const seenChannels = new Set<string>();
+  for (const channel of raw.channels) {
+    if (!seenChannels.has(channel)) {
+      seenChannels.add(channel);
+      channels.push(channel);
+    }
+  }
+  const actors: AttributedActor[] = [];
+  const seenActors = new Set<AttributedActor>();
+  for (const actor of raw.actors) {
+    if (!seenActors.has(actor)) {
+      seenActors.add(actor);
+      actors.push(actor);
+    }
+  }
+  return { channels, actors };
 }
 
 export function normalizeAllowedWorkspaces(
@@ -281,6 +326,11 @@ export async function issueAppGrant(
   const input = GrantIssueInputSchema.parse(rawInput);
   const operations = normalizeGrantOperations(input.operations);
   const allowedWorkspaces = normalizeAllowedWorkspaces(input.allowedWorkspaces, input.scope);
+  const normalizedMessageOrigin = normalizeGrantMessageOrigin(
+    input.appId,
+    operations,
+    input.messageOrigin,
+  );
   privateRuntimeDirectory(dirname(grantsStorePath(m)));
   return withLock(
     grantsLockPath(m),
@@ -293,8 +343,9 @@ export async function issueAppGrant(
       if (current.length >= GRANTS_MAX_ITEMS)
         throw refusals.errors.CAPACITY({ message: 'App grant capacity reached' });
       const token = generateGrantToken();
+      const grantId = randomUUID();
       const record = AppGrantRecordSchema.parse({
-        grantId: randomUUID(),
+        grantId,
         appId: input.appId,
         appNamespace: input.appNamespace ?? input.appId,
         label: input.label ?? null,
@@ -304,6 +355,16 @@ export async function issueAppGrant(
         allowedWorkspaces,
         ...(input.sandbox === undefined ? {} : { sandbox: input.sandbox }),
         ...(input.resourceLimits === undefined ? {} : { resourceLimits: input.resourceLimits }),
+        ...(normalizedMessageOrigin === undefined
+          ? {}
+          : {
+              messageOrigin: {
+                revision: grantOriginRevision(grantId),
+                channels: normalizedMessageOrigin.channels,
+                actors: normalizedMessageOrigin.actors,
+                ownerNotifications: false as const,
+              },
+            }),
         createdAt: new Date(now).toISOString(),
         expiresAt:
           input.ttlSeconds === undefined || input.ttlSeconds === null

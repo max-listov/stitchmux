@@ -1,26 +1,51 @@
 import { z } from 'zod';
 
-const TokenSchema = z
+/** Built-in local terminal client application identity and channel for `stitchmux attach`. */
+export const TERMINAL_CLIENT_APPLICATION_ID = 'stitchmux-terminal';
+export const TERMINAL_CLIENT_CHANNEL_ID = 'attach';
+
+export const OriginTokenSchema = z
   .string()
   .min(1)
   .max(128)
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
+export const GRANT_ORIGIN_REVISION_RE =
+  /^grant-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const grantOriginRevision = (grantId: string): string => `grant-${grantId}`;
 export const AttributedActorSchema = z.enum(['human', 'agent', 'application']);
+export type AttributedActor = z.infer<typeof AttributedActorSchema>;
+export const GrantMessageOriginInputSchema = z
+  .object({
+    channels: z.array(OriginTokenSchema).min(1).max(64),
+    actors: z.array(AttributedActorSchema).min(1).max(3).default(['human']),
+  })
+  .strict();
+export type GrantMessageOriginInput = z.input<typeof GrantMessageOriginInputSchema>;
+export type GrantMessageOriginNormalized = z.output<typeof GrantMessageOriginInputSchema>;
+export const GrantMessageOriginSchema = z
+  .object({
+    revision: z.string().regex(GRANT_ORIGIN_REVISION_RE),
+    channels: z.array(OriginTokenSchema).min(1).max(64),
+    actors: z.array(AttributedActorSchema).min(1).max(3),
+    ownerNotifications: z.literal(false),
+  })
+  .strict();
+export type GrantMessageOrigin = z.infer<typeof GrantMessageOriginSchema>;
 export const MessageAttributionSchema = z
   .object({
-    applicationId: TokenSchema,
-    channelId: TokenSchema,
+    applicationId: OriginTokenSchema,
+    channelId: OriginTokenSchema,
     actor: AttributedActorSchema,
   })
   .strict();
 export const MessageApplicationsSchema = z
   .record(
-    TokenSchema,
+    OriginTokenSchema,
     z
       .object({
-        revision: TokenSchema,
-        callers: z.array(TokenSchema).min(1).max(64),
-        channels: z.array(TokenSchema).min(1).max(64),
+        revision: OriginTokenSchema,
+        callers: z.array(OriginTokenSchema).min(1).max(64),
+        channels: z.array(OriginTokenSchema).min(1).max(64),
         actors: z.array(AttributedActorSchema).min(1).max(3),
         ownerNotifications: z.boolean().default(false),
       })
@@ -33,7 +58,7 @@ export const MessageOriginSchema = z
     actor: z.enum(['human', 'agent', 'application', 'unknown']),
     assurance: z.enum(['runtime-identity', 'application-attested', 'unknown']),
     application: MessageAttributionSchema.extend({
-      revision: TokenSchema,
+      revision: OriginTokenSchema,
       digest: z.string().regex(/^[a-f0-9]{64}$/),
     })
       .strict()

@@ -67,12 +67,19 @@ export {
   MessageOperationStateSchema,
 } from '../../chat/messageOperationSchema.ts';
 export {
+  type AttributedActor,
+  AttributedActorSchema,
+  type GrantMessageOrigin,
+  type GrantMessageOriginInput,
+  GrantMessageOriginInputSchema,
+  GrantMessageOriginSchema,
   type MessageAttribution,
   MessageAttributionSchema,
   type MessageOrigin,
   MessageOriginSchema,
   type NotificationAudience,
   NotificationAudienceSchema,
+  OriginTokenSchema,
 } from '../../chat/originSchema.ts';
 // Who a session is, what was said and who sent it, and what was sent: the answers of `stitchmux whois`,
 // `search`, `transcript --message` and `msg sent`, read here as operations of this contract.

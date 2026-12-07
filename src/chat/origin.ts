@@ -1,9 +1,17 @@
 import { createHash } from 'node:crypto';
 import { stableJson } from '../agent/launch/launchInputs.ts';
+import { findActiveAppGrantById } from '../control/grants/store.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import type { ChatPrincipal, MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
-import type { MessageAttribution, MessageOrigin, NotificationAudience } from './originSchema.ts';
+import {
+  grantOriginRevision,
+  type MessageAttribution,
+  type MessageOrigin,
+  type NotificationAudience,
+  TERMINAL_CLIENT_APPLICATION_ID,
+  TERMINAL_CLIENT_CHANNEL_ID,
+} from './originSchema.ts';
 
 function refuseOrigin(reason: string): never {
   log.warn({ msg: 'message origin admission refused', reason });
@@ -26,10 +34,6 @@ export function principalOrigin(principal: ChatPrincipal): MessageOrigin {
     application: null,
   };
 }
-
-/** Built-in local terminal client application identity and channel for `stitchmux attach`. */
-export const TERMINAL_CLIENT_APPLICATION_ID = 'stitchmux-terminal';
-export const TERMINAL_CLIENT_CHANNEL_ID = 'attach';
 
 function builtinTerminalBinding(
   machine: MachineConfig,
@@ -54,18 +58,38 @@ export function admitMessageOrigin(
     if (notification === 'owner') refuseOrigin('missing-application-binding');
     return origin;
   }
-  const configured = machine.messageApplications[attribution.applicationId];
-  const binding =
-    configured ??
-    (principal.kind === 'service' &&
-    principal.transport === 'local' &&
-    attribution.applicationId === TERMINAL_CLIENT_APPLICATION_ID
-      ? builtinTerminalBinding(machine)
-      : undefined);
   if (principal.kind !== 'service' && principal.kind !== 'app-grant')
     refuseOrigin('unsupported-ingress');
-  if (principal.kind === 'app-grant' && attribution.applicationId !== principal.appId)
-    refuseOrigin('app-grant-mismatch');
+  let binding: MachineConfig['messageApplications'][string] | undefined;
+  if (principal.kind === 'app-grant') {
+    if (attribution.applicationId !== principal.appId) refuseOrigin('app-grant-mismatch');
+    const activeGrant = findActiveAppGrantById(machine, principal.grantId);
+    if (activeGrant === null) refuseOrigin('grant-inactive');
+    if (activeGrant.appId !== principal.appId) refuseOrigin('app-grant-mismatch');
+    if (activeGrant.messageOrigin !== undefined) {
+      if (activeGrant.appId === TERMINAL_CLIENT_APPLICATION_ID)
+        refuseOrigin('reserved-application-id');
+      if (activeGrant.messageOrigin.revision !== grantOriginRevision(activeGrant.grantId))
+        refuseOrigin('invalid-grant-binding');
+      binding = {
+        revision: activeGrant.messageOrigin.revision,
+        callers: [machine.rcPrefix],
+        channels: activeGrant.messageOrigin.channels,
+        actors: activeGrant.messageOrigin.actors,
+        ownerNotifications: false,
+      };
+    } else {
+      binding = machine.messageApplications[attribution.applicationId];
+    }
+  } else {
+    const configured = machine.messageApplications[attribution.applicationId];
+    binding =
+      configured ??
+      (principal.transport === 'local' &&
+      attribution.applicationId === TERMINAL_CLIENT_APPLICATION_ID
+        ? builtinTerminalBinding(machine)
+        : undefined);
+  }
   if (!binding) refuseOrigin('unknown-application');
   if (!binding.callers.includes(principal.machine)) refuseOrigin('caller-not-bound');
   if (!binding.channels.includes(attribution.channelId)) refuseOrigin('channel-not-bound');

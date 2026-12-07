@@ -144,7 +144,8 @@ originating host через `msg`. Прямое `user-instruction` остаёт�
 
 Control input содержит `communicationAuthorization`; `null` допустим только для
 `service` caller или `app-grant` caller (при совпадении `origin.application.applicationId === from.appId`)
-с human application channel, допущенным host `messageApplications`.
+с human application channel, допущенным host `messageApplications` или собственной привязкой
+`messageOrigin` активного App Grant.
 CLI и managed caller не могут объявить себя человеком. Raw remote envelope не
 предоставляет этого исключения. Attributed input дополнительно пиннит registration
 generation, когда она есть у адресуемой сессии.

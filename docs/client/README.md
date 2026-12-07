@@ -90,6 +90,16 @@ grant issue`) and the manual pairing flow (`grant.request` → `stitchmux contro
   For a read-only or bound-only grant, omit those operations from `operations`.
 - **`profiles`:** Allowlist of provider profiles (`<agent>:<name>`, `<agent>:*`, `*`). An empty or
   omitted `profiles` list permits only the implicit `default` profile.
+- **`messageOrigin`:** Optional per-grant message origin binding (`GrantMessageOriginInputSchema`:
+  `{ channels, actors? }` with `actors` defaulting to `['human']`; requires `message.send` in
+  `operations` and rejects `stitchmux-terminal`). Issued grants pin `GrantMessageOriginSchema`
+  (`{ revision: "grant-<grantId>", channels, actors, ownerNotifications: false }`) on
+  `AppGrantPublic` (`grant.inspect` / `grant.list`) and pre-seeded `grants.json` arrays so local
+  applications can submit attributed human-origin `message.send` calls with
+  `communicationAuthorization: null` without editing `machine.json` or restarting the daemon;
+  `grant.revoke` immediately removes the binding. The browser-safe package root exports
+  `GrantMessageOriginInputSchema`, `GrantMessageOriginSchema`, `AttributedActorSchema`, and
+  `OriginTokenSchema`.
 
 ## Failure classification, clock freshness, and delivery reconciliation
 

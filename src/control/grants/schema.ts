@@ -1,5 +1,12 @@
 import { z } from 'zod';
 import { AppIdSchema, AppNamespaceSchema, ManagedPeerSchema } from '../../chat/identitySchema.ts';
+import {
+  type GrantMessageOrigin,
+  GrantMessageOriginInputSchema,
+  GrantMessageOriginSchema,
+  grantOriginRevision,
+  TERMINAL_CLIENT_APPLICATION_ID,
+} from '../../chat/originSchema.ts';
 import { SandboxPolicySchema, SessionResourceLimitsSchema } from '../../runtime/sandboxSchema.ts';
 
 /** Dedicated local IPC header carrying a scoped App Grant capability token. */
@@ -33,7 +40,40 @@ export const GrantOperationNameSchema = z
   .max(128)
   .regex(/^[a-z][a-zA-Z0-9._-]*$/);
 
-export const AppGrantPublicSchema = z
+function refineGrantMessageOrigin(
+  value: {
+    readonly grantId: string;
+    readonly appId: string;
+    readonly operations: readonly string[];
+    readonly messageOrigin?: GrantMessageOrigin | undefined;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.messageOrigin === undefined) return;
+  if (value.appId === TERMINAL_CLIENT_APPLICATION_ID) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['appId'],
+      message: 'Built-in terminal applicationId cannot carry grant messageOrigin',
+    });
+  }
+  if (!value.operations.includes('message.send')) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['operations'],
+      message: 'Grant messageOrigin requires the message.send operation',
+    });
+  }
+  if (value.messageOrigin.revision !== grantOriginRevision(value.grantId)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['messageOrigin', 'revision'],
+      message: 'Grant messageOrigin revision must match its grantId',
+    });
+  }
+}
+
+const AppGrantPublicBaseSchema = z
   .object({
     grantId: z.uuid(),
     appId: AppIdSchema,
@@ -45,16 +85,21 @@ export const AppGrantPublicSchema = z
     allowedWorkspaces: z.array(z.string().startsWith('/').max(4_096)).max(64).nullable(),
     sandbox: SandboxPolicySchema.optional(),
     resourceLimits: SessionResourceLimitsSchema.optional(),
+    messageOrigin: GrantMessageOriginSchema.optional(),
     createdAt: z.iso.datetime(),
     expiresAt: z.iso.datetime().nullable().default(null),
     revokedAt: z.iso.datetime().nullable().default(null),
   })
   .strict();
+
+export const AppGrantPublicSchema = AppGrantPublicBaseSchema.superRefine(refineGrantMessageOrigin);
 export type AppGrantPublic = z.infer<typeof AppGrantPublicSchema>;
 
-export const AppGrantRecordSchema = AppGrantPublicSchema.extend({
+export const AppGrantRecordSchema = AppGrantPublicBaseSchema.extend({
   tokenHash: z.string().regex(/^[0-9a-f]{64}$/),
-}).strict();
+})
+  .strict()
+  .superRefine(refineGrantMessageOrigin);
 export type AppGrantRecord = z.infer<typeof AppGrantRecordSchema>;
 
 export const GrantIssueInputSchema = z
@@ -74,6 +119,8 @@ export const GrantIssueInputSchema = z
     allowedWorkspaces: z.array(z.string().startsWith('/').max(4_096)).max(64).nullable().optional(),
     sandbox: SandboxPolicySchema.optional(),
     resourceLimits: SessionResourceLimitsSchema.optional(),
+    /** Optional per-grant message origin binding for this grant's own `appId` (local host only, `ownerNotifications: false`). */
+    messageOrigin: GrantMessageOriginInputSchema.optional(),
     ttlSeconds: z
       .number()
       .int()
@@ -144,6 +191,7 @@ export const GrantRequestInputSchema = z
     allowedWorkspaces: z.array(z.string().startsWith('/').max(4_096)).max(64).nullable().optional(),
     sandbox: SandboxPolicySchema.optional(),
     resourceLimits: SessionResourceLimitsSchema.optional(),
+    messageOrigin: GrantMessageOriginInputSchema.optional(),
     ttlSeconds: z
       .number()
       .int()
@@ -167,6 +215,7 @@ export const GrantPairingRequestSchema = z
     allowedWorkspaces: z.array(z.string().startsWith('/').max(4_096)).max(64).nullable(),
     sandbox: SandboxPolicySchema.optional(),
     resourceLimits: SessionResourceLimitsSchema.optional(),
+    messageOrigin: GrantMessageOriginInputSchema.optional(),
     ttlSeconds: z
       .number()
       .int()

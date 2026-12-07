@@ -18,6 +18,7 @@ import {
   assertPrivateStoreFile,
   issueAppGrant,
   normalizeAllowedWorkspaces,
+  normalizeGrantMessageOrigin,
   normalizeGrantOperations,
   workspaceRequiredOperations,
 } from './store.ts';
@@ -67,6 +68,7 @@ export async function createGrantPairingRequest(
   const input = GrantRequestInputSchema.parse(rawInput);
   const operations = normalizeGrantOperations(input.operations);
   const allowedWorkspaces = normalizeAllowedWorkspaces(input.allowedWorkspaces, input.scope);
+  const messageOrigin = normalizeGrantMessageOrigin(input.appId, operations, input.messageOrigin);
   const workspaceOps = workspaceRequiredOperations(operations);
   if (workspaceOps.length > 0 && allowedWorkspaces !== null && allowedWorkspaces.length === 0) {
     throw refusals.errors.INVALID_INPUT({
@@ -99,6 +101,7 @@ export async function createGrantPairingRequest(
         allowedWorkspaces,
         ...(input.sandbox === undefined ? {} : { sandbox: input.sandbox }),
         ...(input.resourceLimits === undefined ? {} : { resourceLimits: input.resourceLimits }),
+        ...(messageOrigin === undefined ? {} : { messageOrigin }),
         ttlSeconds: input.ttlSeconds ?? null,
         status: 'pending',
         createdAt: new Date(now).toISOString(),
@@ -164,6 +167,7 @@ export async function approveGrantPairingRequest(
           allowedWorkspaces: found.allowedWorkspaces,
           ...(found.sandbox === undefined ? {} : { sandbox: found.sandbox }),
           ...(found.resourceLimits === undefined ? {} : { resourceLimits: found.resourceLimits }),
+          ...(found.messageOrigin === undefined ? {} : { messageOrigin: found.messageOrigin }),
           ttlSeconds: found.ttlSeconds,
         },
         signal,

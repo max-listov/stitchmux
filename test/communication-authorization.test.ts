@@ -16,6 +16,7 @@ import { boundFrame } from '../src/chat/logFeed.ts';
 import { ChatMessageSchema } from '../src/chat/messageSchema.ts';
 import { admitMessageOrigin, principalOrigin } from '../src/chat/origin.ts';
 import { chatPaths } from '../src/chat/store.ts';
+import { issueAppGrant } from '../src/control/grants/store.ts';
 import { acceptControlMessage } from '../src/control/message.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
 import { ControlMessageSchema } from '../src/control/schema/message.ts';
@@ -328,7 +329,7 @@ test('a native session with a generation still refuses attributed input that doe
   expect(loadLedger(f.m)).toHaveLength(0);
 });
 
-test('requireCommunicationAuthorization exempts bound human app-grant input and rejects every mismatch', () => {
+test('requireCommunicationAuthorization exempts bound human app-grant input and rejects every mismatch', async () => {
   const m = makeMachine({
     stateDir: root(),
     rcPrefix: 'host-a',
@@ -349,7 +350,17 @@ test('requireCommunicationAuthorization exempts bound human app-grant input and 
       },
     },
   });
-  const grant = appGrantPrincipal('host-a', crypto.randomUUID(), 'sample-app', 'sample-ns');
+  const issuedSample = await issueAppGrant(m, {
+    appId: 'sample-app',
+    appNamespace: 'sample-ns',
+    scope: 'owned-only',
+  });
+  const issuedOther = await issueAppGrant(m, {
+    appId: 'other-app',
+    appNamespace: 'other-ns',
+    scope: 'owned-only',
+  });
+  const grant = appGrantPrincipal('host-a', issuedSample.grant.grantId, 'sample-app', 'sample-ns');
   const humanOrigin = admitMessageOrigin(
     m,
     grant,
@@ -358,7 +369,17 @@ test('requireCommunicationAuthorization exempts bound human app-grant input and 
   );
   expect(() => requireCommunicationAuthorization(grant, humanOrigin, null)).not.toThrow();
 
-  // Negative controls: unattributed, non-human actor, mismatched appId, and non-application-attested assurance all refuse.
+  // Negative controls: unknown/pruned grantId, unattributed, non-human actor, mismatched appId,
+  // and non-application-attested assurance all refuse fail-closed.
+  const unknownGrant = appGrantPrincipal('host-a', crypto.randomUUID(), 'sample-app', 'sample-ns');
+  expect(() =>
+    admitMessageOrigin(
+      m,
+      unknownGrant,
+      { applicationId: 'sample-app', channelId: 'space-sessions', actor: 'human' },
+      'conversation',
+    ),
+  ).toThrow('Message origin or audience is not authorized');
   expect(() => requireCommunicationAuthorization(grant, principalOrigin(grant), null)).toThrow(
     'communicationAuthorization is required',
   );
@@ -371,7 +392,12 @@ test('requireCommunicationAuthorization exempts bound human app-grant input and 
   expect(() => requireCommunicationAuthorization(grant, agentOrigin, null)).toThrow(
     'communicationAuthorization is required',
   );
-  const otherGrant = appGrantPrincipal('host-a', crypto.randomUUID(), 'other-app', 'other-ns');
+  const otherGrant = appGrantPrincipal(
+    'host-a',
+    issuedOther.grant.grantId,
+    'other-app',
+    'other-ns',
+  );
   const otherOrigin = admitMessageOrigin(
     m,
     otherGrant,

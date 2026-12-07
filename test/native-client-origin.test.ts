@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { requireCommunicationAuthorization } from '../src/chat/communicationAuthorization.ts';
 import { managedPeer, servicePrincipal } from '../src/chat/identity.ts';
 import { admitMessageOrigin } from '../src/chat/origin.ts';
+import { issueAppGrant } from '../src/control/grants/store.ts';
 import { acceptControlMessage } from '../src/control/message.ts';
 import { openApplicationAuthority } from '../src/delegation/application.ts';
 import { resolveDelegation } from '../src/delegation/resolve.ts';
@@ -15,9 +16,21 @@ import { makeAppPeer, makeCli, makeMachine, makePeer, makeSession } from './help
 const { mkRoot } = createBackendTestScope();
 
 describe('1. Built-in local terminal human origin', () => {
-  test('admits local service principal with stitchmux-terminal/attach/human and enforces every negative control', () => {
-    const m = makeMachine({ rcPrefix: 'host-a', messageApplications: {} });
+  test('admits local service principal with stitchmux-terminal/attach/human and enforces every negative control', async () => {
+    const dir = mkRoot('stitchmux-native-term-');
+    const m = makeMachine({
+      stateDir: join(dir, 'state'),
+      rcPrefix: 'host-a',
+      messageApplications: {},
+    });
     const localService = servicePrincipal('host-a', 'local');
+    // Issue a real active App Grant for stitchmux-terminal (without messageOrigin) so the test
+    // exercises the exact fallback path and proves an active grant never inherits builtinTerminalBinding.
+    const activeTerminalGrant = await issueAppGrant(m, {
+      appId: 'stitchmux-terminal',
+      appNamespace: 'terminal',
+      scope: 'owned-only',
+    });
 
     const admitted = admitMessageOrigin(m, localService, TERMINAL_ATTR, 'conversation');
     expect(admitted.ingress).toBe('local-control');
@@ -45,6 +58,14 @@ describe('1. Built-in local terminal human origin', () => {
     // Non-local-service principals are all refused with ORIGIN_REFUSED
     const refusedPrincipals: ChatPrincipal[] = [
       servicePrincipal('host-a', 'declared-service'),
+      {
+        kind: 'app-grant',
+        source: 'stitchmux',
+        machine: 'host-a',
+        appId: 'stitchmux-terminal',
+        appNamespace: 'terminal',
+        grantId: activeTerminalGrant.grant.grantId,
+      },
       {
         kind: 'app-grant',
         source: 'stitchmux',

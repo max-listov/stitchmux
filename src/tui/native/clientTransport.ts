@@ -9,8 +9,11 @@ import type { ClientFetch } from 'stitchkit/http';
 import { sameTarget } from '../../chat/identity.ts';
 import { formatCursor } from '../../chat/logFeed.ts';
 import { CHAT_GENERATION } from '../../chat/messageSchema.ts';
-import { TERMINAL_CLIENT_APPLICATION_ID, TERMINAL_CLIENT_CHANNEL_ID } from '../../chat/origin.ts';
-import type { MessageAttribution } from '../../chat/originSchema.ts';
+import {
+  type MessageAttribution,
+  TERMINAL_CLIENT_APPLICATION_ID,
+  TERMINAL_CLIENT_CHANNEL_ID,
+} from '../../chat/originSchema.ts';
 import { chatLedgerPath, outboxPath } from '../../config/paths.ts';
 import {
   type ControlNativeSnapshot,

@@ -1,6 +1,6 @@
 import type { LogRow } from '../../chat/feedSchema.ts';
 import { humanLabel } from '../../chat/identity.ts';
-import { TERMINAL_CLIENT_APPLICATION_ID } from '../../chat/origin.ts';
+import { TERMINAL_CLIENT_APPLICATION_ID } from '../../chat/originSchema.ts';
 import { isHarnessText } from '../../context/corpusSearch.ts';
 import type { MessageSender } from '../../context/messageSenderSchema.ts';
 import type { MessageBadge } from './types.ts';
