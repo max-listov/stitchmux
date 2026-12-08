@@ -9,6 +9,10 @@ import {
   openCodeObserverReason,
 } from '../src/agent/opencode/connection.ts';
 import { boundedOpenCodeFetch } from '../src/agent/opencode/http.ts';
+import {
+  openCodeSandboxHomeRoot,
+  removeOpenCodeSandboxHome,
+} from '../src/agent/opencode/sandboxHome.ts';
 import { startOpenCodeServer } from '../src/agent/opencode/server.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { readControlNative } from '../src/control/nativeFeed.ts';
@@ -116,7 +120,7 @@ process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 `;
 
-test('workspace-strict sandbox creates missing XDG opencode dirs, reaches loopback opencode serve and serves native.read', async () => {
+test('workspace-strict sandbox isolates per-session XDG opencode dirs, reaches loopback opencode serve and serves native.read', async () => {
   const root = shortTempDir('stitchmux-oc-sandbox-');
   const stateDir = join(root, 'state');
   const workspace = join(root, 'workspace');
@@ -173,14 +177,24 @@ test('workspace-strict sandbox creates missing XDG opencode dirs, reaches loopba
   let connection: OpenCodeConnection | null = null;
   try {
     server = await startOpenCodeServer(m, initial, abort.signal, initial);
-    // Missing XDG opencode dirs were created automatically prior to sandbox mount.
+    // Isolated per-session XDG opencode dirs were created under DATA_DIR/sandbox-opencode/<uuid>,
+    // while shared/envFile XDG dirs were NOT created or mounted.
+    const sandboxRoot = openCodeSandboxHomeRoot(initial);
     for (const dir of [
+      join(sandboxRoot, 'data', 'opencode'),
+      join(sandboxRoot, 'cache', 'opencode'),
+      join(sandboxRoot, 'config', 'opencode'),
+      join(sandboxRoot, 'state', 'opencode'),
+    ]) {
+      expect(existsSync(dir)).toBe(true);
+    }
+    for (const sharedDir of [
       join(xdgData, 'opencode'),
       join(xdgCache, 'opencode'),
       join(xdgConfig, 'opencode'),
       join(xdgState, 'opencode'),
     ]) {
-      expect(existsSync(dir)).toBe(true);
+      expect(existsSync(sharedDir)).toBe(false);
     }
 
     // Admit without explicit modelSelection — picks up GET /config default model over loopback!
@@ -210,6 +224,7 @@ test('workspace-strict sandbox creates missing XDG opencode dirs, reaches loopba
     abort.abort();
     await connection?.close('stopped');
     await server?.close();
+    removeOpenCodeSandboxHome(initial);
     rmSync(root, { recursive: true, force: true });
   }
 });

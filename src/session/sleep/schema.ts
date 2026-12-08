@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ManagedPeerSchema } from '../../chat/identitySchema.ts';
+import { SessionEnvironmentSchema } from '../../runtime/envOverlaySchema.ts';
 import { SessionMcpServersSchema } from '../../runtime/mcpOverlaySchema.ts';
 
 const ProcessIdentitySchema = z
@@ -31,6 +32,7 @@ export const SleepRequestSchema = SleepTargetSchema.extend({
 export const WakeRequestSchema = SleepTargetSchema.extend({
   operationId: z.uuid(),
   mcpServers: SessionMcpServersSchema.optional(),
+  environment: SessionEnvironmentSchema.optional(),
 }).strict();
 export const PinRequestSchema = z
   .object({

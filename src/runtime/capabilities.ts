@@ -239,7 +239,7 @@ export interface RuntimeCapabilityOptions {
 }
 
 export function runtimeCapabilities(
-  session: Pick<Session, 'agent' | 'runtime'> & Partial<Pick<Session, 'delegation'>>,
+  session: Pick<Session, 'agent' | 'runtime'> & Partial<Pick<Session, 'delegation' | 'sandbox'>>,
   options: RuntimeCapabilityOptions = {},
 ): RuntimeCapabilities {
   const declared: RuntimeCapabilities = capabilities[session.agent];
@@ -264,10 +264,12 @@ export function runtimeCapabilities(
   const delegationSupported =
     ['codex', 'claude'].includes(session.agent) || antigravityDelegationReady;
   const delegatedAntigravity = session.agent === 'antigravity' && session.delegation !== undefined;
+  const sandboxedOpenCode = session.agent === 'opencode' && session.sandbox !== undefined;
   return {
     ...declared,
     ...(antigravityDelegationReady ? { creation: antigravityDelegatedCreation } : {}),
     delegation: delegationSupported,
+    ...(sandboxedOpenCode ? { fork: false } : {}),
     ...(session.delegation?.applicationAuthority === undefined
       ? {}
       : { turnSteering: false, approval: false, input: false }),

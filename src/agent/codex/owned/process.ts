@@ -4,9 +4,14 @@ import { verifyManagedLaunchRecipe } from '../../../config/launchRecipes.ts';
 import { contextMutationPending } from '../../../context/store.ts';
 import { delegationStopped } from '../../../delegation/cancel.ts';
 import { verifyApplicationPolicy } from '../../../policy/resolve.ts';
+import { readEnvOverlayRecord, removeEnvOverlay } from '../../../runtime/envOverlay.ts';
 import { ManagedRuntimeExit } from '../../../runtime/exit.ts';
 import { readRuntimeInput } from '../../../runtime/input.ts';
-import { buildCodexMcpOverlay, readMcpOverlay } from '../../../runtime/mcpOverlay.ts';
+import {
+  buildCodexMcpOverlay,
+  readMcpOverlay,
+  removeMcpOverlay,
+} from '../../../runtime/mcpOverlay.ts';
 import {
   createSessionProcessSandbox,
   declaredSessionEnvKeys,
@@ -22,7 +27,7 @@ import { promptInvocation } from '../../../util/env.ts';
 import { HOME } from '../../../util/home.ts';
 import { withLock } from '../../../util/lock.ts';
 import { log } from '../../../util/log.ts';
-import { grantIdentity } from '../../launch/identityEnv.ts';
+import { grantIdentity, IDENTITY_ENV_KEYS } from '../../launch/identityEnv.ts';
 import { computeStamp } from '../../launch/launchStamp.ts';
 import { launchEnv } from '../launch.ts';
 import { codexHistoryPresent } from '../resume.ts';
@@ -90,17 +95,43 @@ export async function runOwnedCodexProcess(
   );
 }
 
+/**
+ * Build the separated environments for the Codex App Server (receives per-session env & MCP
+ * overlays, with StitchMux identity vars pinned) and its interactive TUI client (never receives
+ * per-session env or MCP overlays).
+ */
+export function buildOwnedCodexProcessEnv(
+  m: MachineConfig,
+  initial: Session,
+): {
+  readonly clientEnv: Record<string, string | undefined>;
+  readonly serverEnv: Record<string, string | undefined>;
+  readonly mcpOverlayEnv: Record<string, string>;
+} {
+  const clientEnv = launchEnv(m, initial);
+  grantIdentity(clientEnv, m, initial);
+  const envOverlay = initial.delegation === undefined ? readEnvOverlayRecord(m, initial) : null;
+  const mcpOverlay = initial.delegation === undefined ? readMcpOverlay(m, initial) : null;
+  const mcpOverlayEnv =
+    mcpOverlay !== null && mcpOverlay.length > 0 ? buildCodexMcpOverlay(mcpOverlay).env : {};
+  const serverEnv: Record<string, string | undefined> =
+    envOverlay !== null || Object.keys(mcpOverlayEnv).length > 0
+      ? { ...clientEnv, ...(envOverlay ?? {}), ...mcpOverlayEnv }
+      : clientEnv;
+  if (envOverlay !== null) {
+    for (const key of IDENTITY_ENV_KEYS) {
+      if (clientEnv[key] !== undefined) serverEnv[key] = clientEnv[key];
+    }
+  }
+  return { clientEnv, serverEnv, mcpOverlayEnv };
+}
+
 async function run(
   m: MachineConfig,
   initial: Session,
   promote?: (uuid: string) => Promise<Session>,
 ): Promise<void> {
-  const env = launchEnv(m, initial);
-  grantIdentity(env, m, initial);
-  const mcpOverlay = initial.delegation === undefined ? readMcpOverlay(m, initial) : null;
-  const mcpOverlayEnv =
-    mcpOverlay !== null && mcpOverlay.length > 0 ? buildCodexMcpOverlay(mcpOverlay).env : {};
-  const serverEnv = Object.keys(mcpOverlayEnv).length > 0 ? { ...env, ...mcpOverlayEnv } : env;
+  const { clientEnv: env, serverEnv, mcpOverlayEnv } = buildOwnedCodexProcessEnv(m, initial);
   const abort = new AbortController();
   let stopping = false;
   const stop = () => {
@@ -173,9 +204,28 @@ async function run(
     }
     if (connection === null) throw new Error('Native App Server exited before admission');
     let session = await connection.admit(promote !== undefined, abort.signal);
-    if (stopping) return;
-    if (child.exitCode !== null) throw new Error('Native App Server exited during admission');
-    if (promote !== undefined) session = await promote(session.uuid);
+    const cleanupMigrated = () => {
+      if (session.delegation === undefined && session.uuid !== initial.uuid) {
+        removeMcpOverlay(m, session);
+        removeEnvOverlay(m, session);
+      }
+    };
+    if (stopping) {
+      cleanupMigrated();
+      return;
+    }
+    if (child.exitCode !== null) {
+      cleanupMigrated();
+      throw new Error('Native App Server exited during admission');
+    }
+    if (promote !== undefined) {
+      try {
+        session = await promote(session.uuid);
+      } catch (error) {
+        cleanupMigrated();
+        throw error;
+      }
+    }
     admitted = true;
     connection.activateEvents(session);
     wake = nativeRuntimeWake(m, session, abort.signal);

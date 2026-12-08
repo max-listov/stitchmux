@@ -144,6 +144,35 @@ test('the package root loads in a browser: no process, SharedArrayBuffer or Node
   expect(grantPublic.safeParse({ ...basePublicGrant, operations: ['session.list'] }).success).toBe(
     false,
   );
+  expect(
+    grantPublic.safeParse({ ...basePublicGrant, sessionEnvironment: ['SESSION_LLM_KEY'] }).success,
+  ).toBe(true);
+  expect(grantPublic.safeParse({ ...basePublicGrant, sessionEnvironment: ['PATH'] }).success).toBe(
+    false,
+  );
+  const envName = client.SessionEnvNameSchema as {
+    safeParse: (v: unknown) => { success: boolean };
+  };
+  expect(envName.safeParse('SESSION_API_KEY').success).toBe(true);
+  expect(envName.safeParse('lowercase_key').success).toBe(false);
+  expect(envName.safeParse('STITCHMUX_STATE_DIR').success).toBe(false);
+  expect(envName.safeParse('OPENCODE_CONFIG_CONTENT').success).toBe(false);
+  const envSchema = client.SessionEnvironmentSchema as {
+    safeParse: (v: unknown) => { success: boolean };
+  };
+  expect(envSchema.safeParse([{ name: 'SESSION_API_KEY', value: 'sec-1' }]).success).toBe(true);
+  expect(
+    envSchema.safeParse([
+      { name: 'SESSION_API_KEY', value: 'a' },
+      { name: 'SESSION_API_KEY', value: 'b' },
+    ]).success,
+  ).toBe(false);
+  expect(envSchema.safeParse([{ name: 'SESSION_API_KEY', value: 'bad\0nul' }]).success).toBe(false);
+  expect(typeof client.isReservedSessionEnvName).toBe('function');
+  expect((client.isReservedSessionEnvName as (k: string) => boolean)('HOME')).toBe(true);
+  expect((client.isReservedSessionEnvName as (k: string) => boolean)('SESSION_API_KEY')).toBe(
+    false,
+  );
   expect(typeof client.classifyPromptTier).toBe('function');
   expect(typeof client.totalTokensOf).toBe('function');
   expect(typeof client.createInjectedControlClient).toBe('function');

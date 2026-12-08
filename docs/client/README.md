@@ -100,6 +100,14 @@ grant issue`) and the manual pairing flow (`grant.request` → `stitchmux contro
   `grant.revoke` immediately removes the binding. The browser-safe package root exports
   `GrantMessageOriginInputSchema`, `GrantMessageOriginSchema`, `AttributedActorSchema`, and
   `OriginTokenSchema`.
+- **`sessionEnvironment`:** Optional allowlist of uppercase, non-reserved environment variable names
+  (`GrantSessionEnvironmentSchema`, default `[]`) that the grant may supply via
+  `environment: [{ name, value }]` on `session.create` and `session.wake`. Values are persisted only
+  in the session's private `0o600` `env-overlay.json`, rotated atomically on `wake`, deleted on
+  `session.remove`, and never echoed in receipts, status snapshots, `LaunchStamp`, or logs. The
+  browser-safe package root exports `SessionEnvNameSchema`, `SessionEnvEntrySchema`,
+  `SessionEnvironmentSchema`, `GrantSessionEnvironmentSchema`, `SESSION_ENV_NAME_RE`, and
+  `isReservedSessionEnvName`.
 
 ## Failure classification, clock freshness, and delivery reconciliation
 

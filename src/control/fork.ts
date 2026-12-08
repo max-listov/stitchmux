@@ -81,7 +81,12 @@ export async function forkControlSession(
     // control plane answers `runtime.list` with, and a name list beside it is a second answer that
     // goes stale the moment a runtime gains the operation.
     if (!runtimeCapabilities(current).fork)
-      throw refusals.errors.UNSUPPORTED({ message: 'Native fork is unavailable for this runtime' });
+      throw refusals.errors.UNSUPPORTED({
+        message:
+          current.agent === 'opencode' && current.sandbox !== undefined
+            ? 'Native fork is unavailable for sandboxed OpenCode sessions'
+            : 'Native fork is unavailable for this runtime',
+      });
     const sourceIdentity =
       accepted?.forkSource ??
       NativeForkSourceSchema.parse({

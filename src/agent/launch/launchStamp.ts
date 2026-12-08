@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { chatEnabledFor } from '../../config/chat.ts';
 import { LaunchRecipeMetadataSchema, ModelSelectionSchema } from '../../config/launchSchema.ts';
 import { ApplicationPolicyMetadataSchema } from '../../policy/reference.ts';
+import { readEnvOverlayKeysSafe } from '../../runtime/envOverlay.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { VERSION } from '../../util/version.ts';
 import { providerFor } from '../index.ts';
@@ -94,7 +95,12 @@ export function computeStamp(s: Session, m: MachineConfig, cli: string): Omit<La
     // Deliberately NOT in the hash: argv is the recipe, and a secret must never be an argument. The
     // launch nevertheless hands the session capabilities through the environment, and those are the
     // one part of the recipe the hash cannot see — so they are recorded beside it, by NAME only.
-    envKeys: [...providerFor(s).launchEnvKeys(m)].sort(),
+    envKeys: [
+      ...new Set([
+        ...providerFor(s).launchEnvKeys(m),
+        ...(s.delegation === undefined ? readEnvOverlayKeysSafe(m, s) : []),
+      ]),
+    ].sort(),
     // The three layers argv cannot see. Hashed, never stored in full: a rule set is somebody's
     // private text and an MCP table holds credentials, so the stamp keeps a fingerprint and nothing
     // that could be read back out of it.

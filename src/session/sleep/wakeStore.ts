@@ -19,6 +19,7 @@ const WakeOperationSchema = z
     operationId: z.uuid(),
     sleepOperationId: z.uuid(),
     mcpOverlayDigest: z.string().min(1).max(128).nullable().optional(),
+    envOverlayDigest: z.string().min(1).max(128).nullable().optional(),
     result: SleepReceiptSchema.nullable(),
   })
   .strict();

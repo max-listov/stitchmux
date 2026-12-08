@@ -1,18 +1,9 @@
 import { dirname } from 'node:path';
-import type { z } from 'zod';
-import { validateAntigravitySelection } from '../agent/antigravity/catalog.ts';
 import { selectAntigravityProfile } from '../agent/antigravity/namedProfiles.ts';
 import { selectClaudeProfile } from '../agent/claude/namedProfiles.ts';
-import { validateClaudeSelection } from '../agent/claude/native/catalog.ts';
 import { customModel, prepareCustomHost } from '../agent/custom/host.ts';
-import { validateOpenCodeSelection } from '../agent/opencode/catalog.ts';
 import { inheritAttachmentPins } from '../attachments/pins.ts';
 import { managedPeer } from '../chat/identity.ts';
-import type { ManagedPeerSchema } from '../chat/identitySchema.ts';
-import {
-  isAntigravityProfileBinding,
-  isClaudeProfileBinding,
-} from '../config/antigravityProfileSchema.ts';
 import { resolveControlLaunchRecipe } from '../config/launchRecipes.ts';
 import { validateModelSelection } from '../config/modelSelection.ts';
 import { modelSelectionFlags } from '../config/modelSelectionFlags.ts';
@@ -23,31 +14,29 @@ import { readDelegationEvidence } from '../delegation/evidence.ts';
 import { resolveDelegation } from '../delegation/resolve.ts';
 import { sessionApplicationPolicy } from '../policy/projection.ts';
 import { resolveApplicationPolicy } from '../policy/resolve.ts';
-import { cleanupSessionBackgroundProcesses } from '../runtime/backgroundProcesses.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
 import { recordRuntimeDiagnostic } from '../runtime/diagnostics.ts';
 import {
+  envOverlayFingerprint,
+  migrateEnvOverlay,
+  writeEnvOverlay,
+} from '../runtime/envOverlay.ts';
+import {
   mcpOverlayFingerprint,
   migrateMcpOverlay,
-  removeMcpOverlay,
   writeMcpOverlay,
 } from '../runtime/mcpOverlay.ts';
-import { SessionMcpServersSchema } from '../runtime/mcpOverlaySchema.ts';
-import { hasNativeRuntime, resolveRuntimeMode } from '../runtime/modes.ts';
+import { resolveRuntimeMode } from '../runtime/modes.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { privateRuntimeDirectory } from '../runtime/store.ts';
 import { createManagedSession } from '../session/create.ts';
-import { stopSessionHost } from '../session/host.ts';
 import { loadPendingSessions } from '../session/pending.ts';
-import {
-  archiveSessionExact,
-  clearUnownedChatCredential,
-  findSession,
-  loadSessions,
-} from '../session/registry.ts';
+import { clearProvisionalSessionOverlays } from '../session/registrationState.ts';
+import { findSession, loadSessions } from '../session/registry.ts';
 import type { ChatPrincipal, MachineConfig } from '../types.ts';
 import { LOCK_TIMEOUT_MS, withLock } from '../util/lock.ts';
 import { log } from '../util/log.ts';
+import { archiveControlSession } from './archive.ts';
 import {
   assertCreateSessionMatchesReceipt,
   type CreateInput,
@@ -66,8 +55,12 @@ import {
   updateCreateReceipt,
 } from './createReceipts.ts';
 import { resolveAppNamespaceForCreate, resolveGrantExecutionPolicy } from './grants/policy.ts';
+import { validateCreateModelSelection } from './modelPreflight.ts';
+import { parseAndAuthorizeSessionOverlays } from './overlayAdmission.ts';
 import { refusals } from './schema/refusals.ts';
 import { controlTarget } from './target.ts';
+
+export { archiveControlSession };
 
 export async function createControlSession(
   m: MachineConfig,
@@ -139,18 +132,12 @@ export async function createControlSession(
     throw refusals.errors.UNSUPPORTED({
       message: 'Model effort selection is unavailable for this runtime',
     });
-  const mcpServers =
-    input.mcpServers === undefined ? undefined : SessionMcpServersSchema.parse(input.mcpServers);
-  if (mcpServers !== undefined) {
-    if (input.delegation !== undefined)
-      throw refusals.errors.FORBIDDEN({
-        message: 'Delegated sessions cannot accept caller-supplied MCP servers',
-      });
-    if (!hasNativeRuntime({ agent: runtime, runtime: mode }) || runtime === 'custom')
-      throw refusals.errors.UNSUPPORTED({
-        message: 'Per-session MCP overlays require a supported native runtime',
-      });
-  }
+  const { mcpServers, environment } = parseAndAuthorizeSessionOverlays(
+    m,
+    { agent: runtime, runtime: mode, delegation: input.delegation },
+    principal,
+    { mcpServers: input.mcpServers, environment: input.environment },
+  );
   let modelSelection = input.modelSelection;
   // Pin the provider's published default alias for a new delegated Claude conversation.
   // An unspecified native choice cannot supply the typed selection needed by its first input.
@@ -270,33 +257,28 @@ export async function createControlSession(
       : { resourceLimits: execPolicy.resourceLimits }),
     ...(fork === undefined ? {} : { forkSource: fork.source }),
   };
-  const fingerprintInput =
-    mcpServers === undefined
-      ? canonical
-      : { ...canonical, mcpOverlayDigest: mcpOverlayFingerprint(mcpServers) };
+  const fingerprintInput = {
+    ...canonical,
+    ...(mcpServers === undefined ? {} : { mcpOverlayDigest: mcpOverlayFingerprint(mcpServers) }),
+    ...(environment === undefined ? {} : { envOverlayDigest: envOverlayFingerprint(environment) }),
+  };
   const digest = fingerprint(fingerprintInput);
   const accepted = loadCreateReceipts(m).find((row) => row.requestId === input.requestId);
   if (accepted !== undefined && accepted.fingerprint !== digest)
     throw refusals.errors.IDEMPOTENCY_CONFLICT({ message: 'Create request payload changed' });
   if (accepted === undefined && modelSelection !== undefined) {
-    if (runtime === 'opencode')
-      await validateOpenCodeSelection(m, workspace, modelSelection, signal);
-    else if (runtime === 'codex')
-      await validateSelection(m, resolved, workspace, modelSelection, signal);
-    else if (runtime === 'claude')
-      await validateClaudeSelection(
-        m,
-        modelSelection,
-        signal,
-        isClaudeProfileBinding(profile) ? profile : undefined,
-      );
-    else if (runtime === 'antigravity')
-      await validateAntigravitySelection(
-        m,
-        modelSelection,
-        signal,
-        isAntigravityProfileBinding(profile) ? profile : undefined,
-      );
+    await validateCreateModelSelection(m, {
+      runtime,
+      workspace,
+      modelSelection,
+      resolved,
+      profile,
+      environment,
+      sandbox: execPolicy.sandbox,
+      sandboxUnixSockets: execPolicy.sandboxUnixSockets,
+      validateCodexSelection: validateSelection,
+      signal,
+    });
   }
   privateRuntimeDirectory(dirname(storeLockPath(m)));
   return withLock(
@@ -359,6 +341,8 @@ export async function createControlSession(
               registrationGeneration: row.generation,
             };
             if (mcpServers !== undefined) await writeMcpOverlay(m, provisionalOverlay, mcpServers);
+            if (environment !== undefined)
+              await writeEnvOverlay(m, provisionalOverlay, environment);
             if (row.forkSource !== undefined)
               await prepareNativeFork(m, row.generation, row.forkSource);
             const abortDelegatedCreate = () => {
@@ -425,8 +409,12 @@ export async function createControlSession(
                   message: 'Native fork is unresolved; retry the same request',
                 });
               }
-              if (mcpServers !== undefined)
-                removeMcpOverlay(m, { name: row.name, uuid: row.generation });
+              clearProvisionalSessionOverlays(m, {
+                name: row.name,
+                uuid: row.generation,
+                agent: row.runtime ?? runtime,
+                sandbox: row.sandbox,
+              });
               await updateCreateReceipt(m, row.requestId, { status: 'failed', error: message });
               log.error({
                 msg: 'managed control create failed',
@@ -454,6 +442,13 @@ export async function createControlSession(
       const ready = session;
       if (mcpServers !== undefined && ready.uuid !== row.generation) {
         await migrateMcpOverlay(
+          m,
+          { name: row.name, uuid: row.generation, registrationGeneration: row.generation },
+          ready,
+        );
+      }
+      if (environment !== undefined && ready.uuid !== row.generation) {
+        await migrateEnvOverlay(
           m,
           { name: row.name, uuid: row.generation, registrationGeneration: row.generation },
           ready,
@@ -495,47 +490,4 @@ export async function createControlSession(
     LOCK_TIMEOUT_MS,
     signal,
   );
-}
-
-export async function archiveControlSession(
-  m: MachineConfig,
-  target: z.infer<typeof ManagedPeerSchema>,
-) {
-  const existing = findSession(loadSessions(m), target.session);
-  const result = await archiveSessionExact(m, target.session, target.threadId);
-  if (result === 'missing')
-    throw refusals.errors.IDENTITY_MISMATCH({ message: 'Managed identity changed or disappeared' });
-  const bgBefore =
-    existing !== undefined
-      ? await cleanupSessionBackgroundProcesses(m, existing).catch(() => ({
-          killedPids: [],
-          remainingPids: [],
-        }))
-      : { killedPids: [], remainingPids: [] };
-  const { killed: stopped } = await stopSessionHost(m, target.session);
-  await clearUnownedChatCredential(m, target.session);
-  const bgAfter =
-    existing !== undefined
-      ? await cleanupSessionBackgroundProcesses(m, existing).catch(() => ({
-          killedPids: [],
-          remainingPids: [],
-        }))
-      : { killedPids: [], remainingPids: [] };
-  const remainingBackgroundPids = [
-    ...new Set([...bgBefore.remainingPids, ...bgAfter.remainingPids]),
-  ].filter((pid) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  });
-  return {
-    target,
-    archived: true as const,
-    duplicate: result === 'duplicate',
-    stopped,
-    ...(remainingBackgroundPids.length === 0 ? {} : { remainingBackgroundPids }),
-  };
 }

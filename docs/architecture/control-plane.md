@@ -4,7 +4,7 @@ description: Typed same-user IPC, bounded live snapshots and managed daemon life
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-12-08 02:13 +04:00
+updated: 2026-12-08 09:02 +04:00
 ---
 
 # Terminal-меню
@@ -915,6 +915,16 @@ dedicated `x-stitchmux-grant` header (mutually exclusive with `x-stitchmux-sessi
   reads `grants.json` live without editing `machine.json` or restarting the daemon, gives
   `grant.messageOrigin` precedence over `machine.messageApplications[appId]`, and fails closed as
   soon as the grant is revoked, expired, or pruned. See [message-origin.md](./message-origin.md).
+- **Per-grant `sessionEnvironment` allowlists:** `grant.issue`, `grant.request` →
+  `grant.request.approve`, `stitchmux control grant issue --session-env <NAME>...`, and pre-seeded
+  `grants.json` accept an optional `sessionEnvironment` list of uppercase non-reserved environment
+  variable names (default `[]`). An App Grant calling `session.create` or `session.wake` with
+  `environment: [{ name, value }]` is checked against `grant.sessionEnvironment` before any session
+  is created or woken (`FORBIDDEN` on unapproved names, `IDEMPOTENCY_CONFLICT` on `requestId` /
+  `operationId` digest mismatch, `NOT_SLEEPING` on rotating an already-awake session). Secret values
+  are stored only in `<managedRuntimeRoot>/env-overlay.json` (`0o600`), replaced atomically on
+  `wake`, and deleted on `session.remove`. See
+  [managed-runtime-drivers.md](./managed-runtime-drivers.md).
 - **Host-local accounts, doctor and profile management (`controlHostContract` + `watchAccounts`):**
   `account.list`, `account.probe` and `watchAccounts` project local `FleetAccount` rows with
   `ProjectedPlanLimits` without exposing `fleet.list`; sessions and configured profiles are filtered

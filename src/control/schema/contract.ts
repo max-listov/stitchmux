@@ -547,6 +547,7 @@ export const controlContract = defineContract(
       timeout: 30000,
       refuses: [
         ...SHARED_SESSION_REFUSALS,
+        refuse.IDEMPOTENCY_CONFLICT,
         refuse.NOT_SLEEPING,
         refuse.SESSION_BLOCKED,
         refuse.SLEEP_PENDING,

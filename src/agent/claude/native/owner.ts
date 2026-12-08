@@ -18,6 +18,7 @@ import { contextMutationPending } from '../../../context/store.ts';
 import { recordDelegationApplied } from '../../../delegation/evidence.ts';
 import { tryNativeAdmission } from '../../../runtime/admission.ts';
 import { assertInferenceFreeCreate } from '../../../runtime/creation.ts';
+import { readEnvOverlayRecord } from '../../../runtime/envOverlay.ts';
 import { readRuntimeInput } from '../../../runtime/input.ts';
 import { registerRuntimeOwnership } from '../../../runtime/ownership.ts';
 import { readSelection } from '../../../runtime/selection.ts';
@@ -146,6 +147,10 @@ export class ClaudeNativeOwner {
         this.session = await adoptNativeFork(this.m, this.session, sdk, this.sessionAbort.signal);
       }
       this.sessionAbort.signal.throwIfAborted();
+      if (this.session.delegation === undefined) {
+        const envOverlay = readEnvOverlayRecord(this.m, this.session);
+        if (envOverlay !== null) Object.assign(env, envOverlay);
+      }
       grantIdentity(env, this.m, this.session);
       const profile = claudeExecutorProfile(this.m, this.session, env);
       this.usageEpoch = crypto.randomUUID();

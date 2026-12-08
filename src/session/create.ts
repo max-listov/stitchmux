@@ -42,6 +42,7 @@ import { stopSessionHostIfGeneration } from './host.ts';
 import { usesDirectHost } from './hostKind.ts';
 import { clearLifecycleBlockIfGeneration, readLifecycleBlock } from './lifecycleBlocks.ts';
 import { loadPendingSessions, removePendingSession, reservePendingSession } from './pending.ts';
+import { clearProvisionalSessionOverlays } from './registrationState.ts';
 import {
   appendSession,
   clearUnownedChatCredential,
@@ -208,6 +209,7 @@ async function rollbackPending(
   await removeSessionIfGeneration(m, pending.session.name, pending.generation);
   await clearLifecycleBlockIfGeneration(m, pending.session.name, pending.generation);
   await clearUnownedChatCredential(m, pending.session.name);
+  clearProvisionalSessionOverlays(m, provisional);
   throw err;
 }
 

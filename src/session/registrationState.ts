@@ -1,3 +1,4 @@
+import { removeOpenCodeSandboxHome } from '../agent/opencode/sandboxHome.ts';
 import {
   clearMessageJournalState,
   clearStaleMessageJournalState,
@@ -8,6 +9,11 @@ import {
   clearStaleContextState,
   hasStaleContextState,
 } from '../context/store.ts';
+import {
+  clearStaleEnvOverlay,
+  hasStaleEnvOverlay,
+  removeEnvOverlay,
+} from '../runtime/envOverlay.ts';
 import {
   clearStaleMcpOverlay,
   hasStaleMcpOverlay,
@@ -31,6 +37,19 @@ import {
 } from './sleep/store.ts';
 
 /**
+ * Remove provisional overlay files and per-session OpenCode sandbox home created before a failed
+ * session registration completed.
+ */
+export function clearProvisionalSessionOverlays(
+  m: MachineConfig,
+  s: Pick<Session, 'name' | 'uuid' | 'agent' | 'sandbox'>,
+): void {
+  removeMcpOverlay(m, s);
+  removeEnvOverlay(m, s);
+  if (s.agent === 'opencode' && s.sandbox !== undefined) removeOpenCodeSandboxHome(s);
+}
+
+/**
  * Forget all registration-scoped runtime journals for a removed session or an abandoned `(name, uuid)`
  * key. Provider conversation history stays on disk untouched.
  */
@@ -40,7 +59,7 @@ export function clearRemovedRegistrationState(m: MachineConfig, s: Session): voi
   clearContextState(m, s);
   clearMessageJournalState(m, s);
   clearSteeringState(m, s);
-  removeMcpOverlay(m, s);
+  clearProvisionalSessionOverlays(m, s);
 }
 
 export function hasStaleNativeJournals(m: MachineConfig, s: Session): boolean {
@@ -50,13 +69,14 @@ export function hasStaleNativeJournals(m: MachineConfig, s: Session): boolean {
     hasStaleContextState(m, s) ||
     hasStaleMessageJournalState(m, s) ||
     hasStaleSteeringState(m, s) ||
-    hasStaleMcpOverlay(m, s)
+    hasStaleMcpOverlay(m, s) ||
+    hasStaleEnvOverlay(m, s)
   );
 }
 
 /**
  * Remove only valid native journals (`selection`, `context`, `message-receipts`, `steering`,
- * `mcp-overlay`) that belong to a replaced registration. Never deletes corrupt files or current
+ * `mcp-overlay`, `env-overlay`) that belong to a replaced registration. Never deletes corrupt files or current
  * registration state, and is a no-op until `s.registrationGeneration` is assigned.
  */
 export function clearStaleNativeJournals(m: MachineConfig, s: Session): string[] {
@@ -67,6 +87,7 @@ export function clearStaleNativeJournals(m: MachineConfig, s: Session): string[]
   if (clearStaleMessageJournalState(m, s)) removed.push('message-receipts');
   if (clearStaleSteeringState(m, s)) removed.push('steering');
   if (clearStaleMcpOverlay(m, s)) removed.push('mcp-overlay');
+  if (clearStaleEnvOverlay(m, s)) removed.push('env-overlay');
   return removed;
 }
 

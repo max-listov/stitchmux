@@ -160,11 +160,15 @@ export function sessionOperations(context: OperationContext) {
       input: z.output<typeof WakeRequestSchema>,
       signal?: AbortSignal,
       rem?: RemainingBudget,
+      principal?: ChatPrincipal,
     ) =>
       runMutation(
         input.target.session,
         ({ signal: admitted, remaining }) =>
-          wakeSession(currentMachine(), input, admitted, { remainingTimeoutMs: remaining }),
+          wakeSession(currentMachine(), input, admitted, {
+            remainingTimeoutMs: remaining,
+            ...(principal === undefined ? {} : { principal }),
+          }),
         30_000,
         signal,
         rem,

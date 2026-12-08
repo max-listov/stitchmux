@@ -22,6 +22,7 @@ import {
   listSessionBackgroundProcesses,
 } from '../../runtime/backgroundProcesses.ts';
 import { assertInferenceFreeCreate } from '../../runtime/creation.ts';
+import { readEnvOverlayRecord } from '../../runtime/envOverlay.ts';
 import { inputTurnId, readRuntimeInput, writeRuntimeInput } from '../../runtime/input.ts';
 import { registerRuntimeOwnership } from '../../runtime/ownership.ts';
 import { assertHostProcessSandboxAvailable } from '../../runtime/processSandbox.ts';
@@ -233,6 +234,10 @@ export class AntigravityOwner {
         ),
         STITCHMUX_STATE_DIR: this.m.stateDir,
       };
+      if (this.session.delegation === undefined) {
+        const envOverlay = readEnvOverlayRecord(this.m, this.session);
+        if (envOverlay !== null) Object.assign(sessionEnv, envOverlay);
+      }
       grantIdentity(sessionEnv, this.m, this.session);
 
       this.driver = this.driverFactory(

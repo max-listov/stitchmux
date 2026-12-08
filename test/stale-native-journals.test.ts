@@ -20,6 +20,7 @@ import { acceptControlMessage } from '../src/control/message.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
 import { observeOnce } from '../src/events/observe.ts';
 import { MonitoringPublisher } from '../src/monitoring/publish.ts';
+import { readEnvOverlay, writeEnvOverlay } from '../src/runtime/envOverlay.ts';
 import { readMcpOverlay, writeMcpOverlay } from '../src/runtime/mcpOverlay.ts';
 import { readSelection, readSelectionSafe, seedNativeSelection } from '../src/runtime/selection.ts';
 import { ManagedRuntimeStatusWriter, managedRuntimeRoot } from '../src/runtime/status.ts';
@@ -125,6 +126,7 @@ async function seedAllNativeJournals(m: MachineConfig, s: Session): Promise<stri
     operations: [],
   });
   await writeMcpOverlay(m, s, [{ name: 'demo', command: 'echo', args: ['ok'], env: [] }]);
+  await writeEnvOverlay(m, s, [{ name: 'SESSION_DEMO_TOKEN', value: 'demo-secret' }]);
   const runtimeRoot = managedRuntimeRoot(m, s);
   return [
     join(runtimeRoot, 'selection.json'),
@@ -132,6 +134,7 @@ async function seedAllNativeJournals(m: MachineConfig, s: Session): Promise<stri
     join(runtimeRoot, 'message-receipts.json'),
     join(runtimeRoot, 'steering.json'),
     join(runtimeRoot, 'mcp-overlay.json'),
+    join(runtimeRoot, 'env-overlay.json'),
   ];
 }
 
@@ -151,7 +154,7 @@ async function publishControlSnapshot(m: MachineConfig, publisher: ControlPublis
 }
 
 describe('stale native journals across rm and registration reuse', () => {
-  test('removeRegisteredSession clears all five native journals and promotePendingSession clears leftover stale journals', async () => {
+  test('removeRegisteredSession clears all six native journals and promotePendingSession clears leftover stale journals', async () => {
     const root = mkRoot('stitchmux-native-rm-');
     const m = makeMachine({ stateDir: join(root, 'state'), rcPrefix: 'host-a', pluginMode: true });
     const sharedUuid = crypto.randomUUID();
@@ -162,7 +165,7 @@ describe('stale native journals across rm and registration reuse', () => {
     const files = await seedAllNativeJournals(m, first);
     for (const file of files) expect(existsSync(file)).toBe(true);
 
-    // 1. removeRegisteredSession wipes all five registration-scoped native journals.
+    // 1. removeRegisteredSession wipes all six registration-scoped native journals.
     const removed = await removeRegisteredSession(m, first.name);
     expect(removed).not.toBeNull();
     for (const file of files) expect(existsSync(file)).toBe(false);
@@ -197,6 +200,7 @@ describe('stale native journals across rm and registration reuse', () => {
     expect(readMessageJournal(m, second)).toBeNull();
     expect(readSteeringJournal(m, second).registration).toBe(gen2);
     expect(readMcpOverlay(m, second)).toBeNull();
+    expect(readEnvOverlay(m, second)).toBeNull();
   });
 
   test('ControlPublisher, seedNativeSelection, reconcileSleepRecord, and acceptControlMessage survive pre-existing stale native journals', async () => {
@@ -283,7 +287,7 @@ describe('stale native journals across rm and registration reuse', () => {
     });
 
     // 3. acceptControlMessage clears remaining stale journals (context, message-receipts, steering,
-    //    mcp-overlay) AND stale sleep.json/wake-operations.json before reading them, and admits cleanly.
+    //    mcp-overlay, env-overlay) AND stale sleep.json/wake-operations.json before reading them, and admits cleanly.
     const now = new Date().toISOString();
     const priorTarget = managedPeer(m.rcPrefix, prior);
     const staleSleep: SleepRecord = SleepRecordSchema.parse({
@@ -349,6 +353,7 @@ describe('stale native journals across rm and registration reuse', () => {
     expect(readMessageJournal(m, current)?.registrationGeneration).toBe(currentGen);
     expect(readSteeringJournal(m, current).registration).toBe(currentGen);
     expect(readMcpOverlay(m, current)).toBeNull();
+    expect(readEnvOverlay(m, current)).toBeNull();
 
     // 4. reconcileSleepRecord also cleans pre-existing stale native journals under admission lock.
     clearRemovedRegistrationState(m, current);
@@ -372,6 +377,7 @@ describe('stale native journals across rm and registration reuse', () => {
       'message-receipts.json',
       'steering.json',
       'mcp-overlay.json',
+      'env-overlay.json',
     ].map((name) => {
       const file = join(runtimeRoot, name);
       writeFileSync(file, '{broken-json', { mode: 0o600 });
@@ -397,6 +403,7 @@ describe('stale native journals across rm and registration reuse', () => {
     expect(() => readMessageJournal(m, s)).toThrow();
     expect(() => readSteeringJournal(m, s)).toThrow();
     expect(() => readMcpOverlay(m, s)).toThrow('Private journal is unreadable');
+    expect(() => readEnvOverlay(m, s)).toThrow('Private journal is unreadable');
 
     // ControlPublisher isolates corrupt selection.json without crashing publication.
     const publisher = new ControlPublisher(m);

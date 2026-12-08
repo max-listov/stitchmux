@@ -3,15 +3,18 @@ import { existsSync } from 'node:fs';
 import type { z } from 'zod';
 import { providerFor } from '../../agent/index.ts';
 import { managedPeer } from '../../chat/identity.ts';
+import { parseAndAuthorizeSessionOverlays } from '../../control/overlayAdmission.ts';
 import { type RefusalCode, refusals } from '../../control/schema/refusals.ts';
 import { controlTarget } from '../../control/target.ts';
 import { delegationStopped } from '../../delegation/cancel.ts';
 import { withNativeAdmission } from '../../runtime/admission.ts';
+import { envOverlayFingerprint, writeEnvOverlay } from '../../runtime/envOverlay.ts';
+import type { SessionEnvironment } from '../../runtime/envOverlaySchema.ts';
 import { mcpOverlayFingerprint, writeMcpOverlay } from '../../runtime/mcpOverlay.ts';
-import { type SessionMcpServers, SessionMcpServersSchema } from '../../runtime/mcpOverlaySchema.ts';
+import type { SessionMcpServers } from '../../runtime/mcpOverlaySchema.ts';
 import { hasNativeRuntime } from '../../runtime/modes.ts';
 import { capturePaneStyled } from '../../tmux/tmux.ts';
-import type { MachineConfig, Session } from '../../types.ts';
+import type { ChatPrincipal, MachineConfig, Session } from '../../types.ts';
 import { stripAnsi } from '../../util/ansi.ts';
 import { directSupervisorPath, isDirectSessionRunning } from '../host.ts';
 import { usesDirectSessionHost } from '../hostKind.ts';
@@ -145,6 +148,7 @@ async function wakeSleepingSessionWithinBudget(
   progress: WakeProgress,
   expectedSleepOperationId?: string,
   mcpServers?: SessionMcpServers,
+  environment?: SessionEnvironment,
 ): Promise<boolean> {
   if (delegationStopped(m, s)) refuse('DELEGATION_REFUSED', 'Delegated work has ended');
   const row = readSleep(m, s);
@@ -171,6 +175,9 @@ async function wakeSleepingSessionWithinBudget(
       if (current === null || current.phase === 'awake') return true;
       if (mcpServers !== undefined) {
         await writeMcpOverlay(m, s, mcpServers);
+      }
+      if (environment !== undefined) {
+        await writeEnvOverlay(m, s, environment);
       }
       await writeSleep(m, s, { ...current, phase: 'waking', updatedAt: new Date().toISOString() });
       progress.stage = 'starting the session';
@@ -257,19 +264,15 @@ async function wakeSessionWithinBudget(
   input: z.input<typeof WakeRequestSchema>,
   signal: AbortSignal,
   progress: WakeProgress,
+  principal?: ChatPrincipal,
 ) {
   const s = assertWakeTarget(m, input);
-  const mcpServers =
-    input.mcpServers === undefined ? undefined : SessionMcpServersSchema.parse(input.mcpServers);
-  if (mcpServers !== undefined) {
-    if (s.delegation !== undefined) {
-      refuse('FORBIDDEN', 'Delegated sessions cannot accept caller-supplied MCP servers');
-    }
-    if (!hasNativeRuntime(s) || s.agent === 'custom') {
-      refuse('UNSUPPORTED', 'Per-session MCP overlays require a supported native runtime');
-    }
-  }
+  const { mcpServers, environment } = parseAndAuthorizeSessionOverlays(m, s, principal, {
+    mcpServers: input.mcpServers,
+    environment: input.environment,
+  });
   const mcpOverlayDigest = mcpServers === undefined ? null : mcpOverlayFingerprint(mcpServers);
+  const envOverlayDigest = environment === undefined ? null : envOverlayFingerprint(environment);
   const admitted = await withNativeAdmission(
     m,
     s,
@@ -286,6 +289,12 @@ async function wakeSessionWithinBudget(
             'Wake operationId was already used with a different MCP overlay',
           );
         }
+        if ((prior.envOverlayDigest ?? null) !== envOverlayDigest) {
+          refuse(
+            'IDEMPOTENCY_CONFLICT',
+            'Wake operationId was already used with a different environment overlay',
+          );
+        }
         if (prior.result !== null) return { row, result: prior.result };
         if (prior.sleepOperationId !== row.operationId) {
           refuse('SLEEP_SUPERSEDED', 'The sleep addressed by this wake has been superseded');
@@ -297,12 +306,19 @@ async function wakeSessionWithinBudget(
             'Session is already awake; cannot rotate per-session MCP overlay via wake',
           );
         }
+        if (environment !== undefined && row.phase === 'awake') {
+          refuse(
+            'NOT_SLEEPING',
+            'Session is already awake; cannot rotate per-session environment overlay via wake',
+          );
+        }
         const nextJournal = appendWakeOperation(
           journal,
           {
             operationId: input.operationId,
             sleepOperationId: row.operationId,
             mcpOverlayDigest,
+            envOverlayDigest,
             result: null,
           },
           row.operationId,
@@ -322,6 +338,7 @@ async function wakeSessionWithinBudget(
     progress,
     admitted.row.operationId,
     mcpServers,
+    environment,
   );
   progress.stage = 'recording wake receipt';
   return withNativeAdmission(
@@ -365,14 +382,18 @@ export function wakeSleepingSession(
   );
 }
 
+export interface WakeSessionOptions extends WakeBudgetOptions {
+  readonly principal?: ChatPrincipal | undefined;
+}
+
 export function wakeSession(
   m: MachineConfig,
   input: z.input<typeof WakeRequestSchema>,
   signal: AbortSignal,
-  options: WakeBudgetOptions = {},
+  options: WakeSessionOptions = {},
 ) {
   return withinWakeBudget(m, input.target.session, signal, options, (bounded, progress) =>
-    wakeSessionWithinBudget(m, input, bounded, progress),
+    wakeSessionWithinBudget(m, input, bounded, progress, options.principal),
   );
 }
 

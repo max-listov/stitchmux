@@ -17,7 +17,7 @@ import { readPrivateJson } from '../../runtime/store.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { atomicWrite } from '../../util/atomic.ts';
 import { HOME } from '../../util/home.ts';
-import { type OpenCodeClient, startOpenCodeServer } from './server.ts';
+import { type OpenCodeClient, type OpenCodeServerOptions, startOpenCodeServer } from './server.ts';
 
 const ModelSchema = z.object({
   id: z.string(),
@@ -123,8 +123,9 @@ async function hostCatalog(
   m: MachineConfig,
   workspace: string,
   signal: AbortSignal,
+  options?: OpenCodeServerOptions,
 ): Promise<ControlModel[]> {
-  const server = await startOpenCodeServer(m, { dir: workspace }, signal);
+  const server = await startOpenCodeServer(m, { dir: workspace }, signal, undefined, options);
   try {
     return await nativeOpenCodeModels(server.client, signal);
   } catch (error) {
@@ -139,8 +140,9 @@ export async function validateOpenCodeSelection(
   workspace: string,
   selection: ModelSelection,
   signal: AbortSignal,
+  options?: OpenCodeServerOptions,
 ): Promise<void> {
-  const models = await hostCatalog(m, workspace, signal);
+  const models = await hostCatalog(m, workspace, signal, options);
   if (
     !models.some(
       (model) =>

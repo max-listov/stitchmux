@@ -20,6 +20,7 @@ import {
   promotePendingSession,
   removePendingSession,
 } from '../session/pending.ts';
+import { clearProvisionalSessionOverlays } from '../session/registrationState.ts';
 import {
   clearUnownedChatCredential,
   loadSessions,
@@ -78,6 +79,7 @@ async function block(generation: string, error: string): Promise<number> {
       await removeSessionIfGeneration(m, pending.session.name, generation);
       await removePendingSession(m, generation);
       await clearUnownedChatCredential(m, pending.session.name);
+      clearProvisionalSessionOverlays(m, provisional);
     }
   } else {
     // Admission may already have promoted the row. A later client/identity failure still needs

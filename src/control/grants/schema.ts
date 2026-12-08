@@ -7,6 +7,7 @@ import {
   grantOriginRevision,
   TERMINAL_CLIENT_APPLICATION_ID,
 } from '../../chat/originSchema.ts';
+import { GrantSessionEnvironmentSchema } from '../../runtime/envOverlaySchema.ts';
 import { SandboxPolicySchema, SessionResourceLimitsSchema } from '../../runtime/sandboxSchema.ts';
 
 /** Dedicated local IPC header carrying a scoped App Grant capability token. */
@@ -86,6 +87,7 @@ const AppGrantPublicBaseSchema = z
     sandbox: SandboxPolicySchema.optional(),
     resourceLimits: SessionResourceLimitsSchema.optional(),
     messageOrigin: GrantMessageOriginSchema.optional(),
+    sessionEnvironment: GrantSessionEnvironmentSchema.default([]),
     createdAt: z.iso.datetime(),
     expiresAt: z.iso.datetime().nullable().default(null),
     revokedAt: z.iso.datetime().nullable().default(null),
@@ -121,6 +123,8 @@ export const GrantIssueInputSchema = z
     resourceLimits: SessionResourceLimitsSchema.optional(),
     /** Optional per-grant message origin binding for this grant's own `appId` (local host only, `ownerNotifications: false`). */
     messageOrigin: GrantMessageOriginInputSchema.optional(),
+    /** Optional allowlist of per-session environment variable names the grant may pass in `session.create` / `session.wake`. */
+    sessionEnvironment: GrantSessionEnvironmentSchema.optional(),
     ttlSeconds: z
       .number()
       .int()
@@ -192,6 +196,7 @@ export const GrantRequestInputSchema = z
     sandbox: SandboxPolicySchema.optional(),
     resourceLimits: SessionResourceLimitsSchema.optional(),
     messageOrigin: GrantMessageOriginInputSchema.optional(),
+    sessionEnvironment: GrantSessionEnvironmentSchema.optional(),
     ttlSeconds: z
       .number()
       .int()
@@ -216,6 +221,7 @@ export const GrantPairingRequestSchema = z
     sandbox: SandboxPolicySchema.optional(),
     resourceLimits: SessionResourceLimitsSchema.optional(),
     messageOrigin: GrantMessageOriginInputSchema.optional(),
+    sessionEnvironment: GrantSessionEnvironmentSchema.default([]),
     ttlSeconds: z
       .number()
       .int()

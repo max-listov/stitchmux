@@ -18,6 +18,7 @@ import {
   ApplicationPolicyReferenceSchema,
 } from '../../policy/reference.ts';
 import { RuntimeCapabilitiesSchema } from '../../runtime/capabilities.ts';
+import { SessionEnvironmentSchema } from '../../runtime/envOverlaySchema.ts';
 import { SessionMcpServersSchema } from '../../runtime/mcpOverlaySchema.ts';
 import { SandboxPolicySchema, SessionResourceLimitsSchema } from '../../runtime/sandboxSchema.ts';
 
@@ -45,6 +46,7 @@ export const ControlCreateSchema = z
     delegation: DelegationRequestSchema.optional(),
     appNamespace: AppNamespaceSchema.optional(),
     mcpServers: SessionMcpServersSchema.optional(),
+    environment: SessionEnvironmentSchema.optional(),
   })
   .strict();
 export type ControlCreate = z.input<typeof ControlCreateSchema>;

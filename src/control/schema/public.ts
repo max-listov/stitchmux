@@ -207,6 +207,18 @@ export {
   RuntimeCatalogSchema,
 } from '../../runtime/capabilities.ts';
 export {
+  ENV_OVERLAY_LIMITS,
+  GrantSessionEnvironmentSchema,
+  isReservedSessionEnvName,
+  SESSION_ENV_NAME_RE,
+  type SessionEnvEntry,
+  SessionEnvEntrySchema,
+  type SessionEnvironment,
+  type SessionEnvironmentInput,
+  SessionEnvironmentSchema,
+  SessionEnvNameSchema,
+} from '../../runtime/envOverlaySchema.ts';
+export {
   isRemoteMcpServer,
   MCP_OVERLAY_LIMITS,
   type McpNameValue,

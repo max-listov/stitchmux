@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { sep } from 'node:path';
+import type { SessionEnvironment } from '../../runtime/envOverlaySchema.ts';
 import type { SandboxPolicy, SessionResourceLimits } from '../../runtime/sandboxSchema.ts';
 import { loadSessions } from '../../session/registry.ts';
 import type { ChatPrincipal, MachineConfig, Session } from '../../types.ts';
@@ -204,6 +205,25 @@ export function resolveAppNamespaceForCreate(
   assertWorkspaceAllowedForGrant(grant, workspacePath);
   assertProfileAllowedForGrant(grant, runtime, profileName);
   return grant.appNamespace;
+}
+
+/** Enforce per-grant `sessionEnvironment` allowlist for `session.create` and `session.wake`. */
+export function assertSessionEnvironmentAllowedForGrant(
+  m: Pick<MachineConfig, 'stateDir'>,
+  principal: ChatPrincipal | undefined,
+  environment: SessionEnvironment | undefined,
+): void {
+  if (principal === undefined || principal.kind !== 'app-grant' || environment === undefined)
+    return;
+  const grant = requireActiveAppGrant(m, principal);
+  if (grant === null) return;
+  for (const entry of environment) {
+    if (!grant.sessionEnvironment.includes(entry.name)) {
+      throw refusals.errors.FORBIDDEN({
+        message: `App grant does not allow session environment variable ${entry.name}`,
+      });
+    }
+  }
 }
 
 /** Resolve mandatory sandbox and cgroup resource limits pinned on an active App Grant. */

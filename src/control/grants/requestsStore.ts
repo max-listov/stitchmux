@@ -20,6 +20,7 @@ import {
   normalizeAllowedWorkspaces,
   normalizeGrantMessageOrigin,
   normalizeGrantOperations,
+  normalizeGrantSessionEnvironment,
   workspaceRequiredOperations,
 } from './store.ts';
 
@@ -69,6 +70,7 @@ export async function createGrantPairingRequest(
   const operations = normalizeGrantOperations(input.operations);
   const allowedWorkspaces = normalizeAllowedWorkspaces(input.allowedWorkspaces, input.scope);
   const messageOrigin = normalizeGrantMessageOrigin(input.appId, operations, input.messageOrigin);
+  const sessionEnvironment = normalizeGrantSessionEnvironment(input.sessionEnvironment);
   const workspaceOps = workspaceRequiredOperations(operations);
   if (workspaceOps.length > 0 && allowedWorkspaces !== null && allowedWorkspaces.length === 0) {
     throw refusals.errors.INVALID_INPUT({
@@ -102,6 +104,7 @@ export async function createGrantPairingRequest(
         ...(input.sandbox === undefined ? {} : { sandbox: input.sandbox }),
         ...(input.resourceLimits === undefined ? {} : { resourceLimits: input.resourceLimits }),
         ...(messageOrigin === undefined ? {} : { messageOrigin }),
+        sessionEnvironment,
         ttlSeconds: input.ttlSeconds ?? null,
         status: 'pending',
         createdAt: new Date(now).toISOString(),
@@ -168,6 +171,9 @@ export async function approveGrantPairingRequest(
           ...(found.sandbox === undefined ? {} : { sandbox: found.sandbox }),
           ...(found.resourceLimits === undefined ? {} : { resourceLimits: found.resourceLimits }),
           ...(found.messageOrigin === undefined ? {} : { messageOrigin: found.messageOrigin }),
+          ...(found.sessionEnvironment.length === 0
+            ? {}
+            : { sessionEnvironment: found.sessionEnvironment }),
           ttlSeconds: found.ttlSeconds,
         },
         signal,

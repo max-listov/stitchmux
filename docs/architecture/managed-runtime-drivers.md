@@ -4,7 +4,7 @@ description: Capability-aware native session supervision with exact continuation
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-07 23:51 +04:00
+updated: 2026-12-08 09:02 +04:00
 ---
 
 # Managed runtime drivers
@@ -72,7 +72,8 @@ OpenCode config defines a model. `models({ runtime: "opencode" })` discovers con
 providers before a chat. Session-scoped model reads use that exact writer's prepared catalog.
 
 OpenCode requires 1.18.20 or newer and the pinned SDK 1.18.20. Configure/install `opencodeBin` on the
-execution host and authenticate using OpenCode itself. The control caller supplies no credentials.
+execution host and authenticate using OpenCode itself. Provider login stays host-owned unless an
+authorized caller supplies a per-session `environment` overlay.
 When `opencodeBin` or `codexBin` is not set in `machine.json`, it is resolved from PATH and then
 from the usual install locations (`~/.bun/bin`, `~/.local/bin`, `~/.opencode/bin`,
 `/opt/homebrew/bin`, `/usr/local/bin`), so a caller started with a minimal PATH — a launchd job, a
@@ -83,10 +84,22 @@ caller flags. Claude exposes its existing interactive lifecycle, not native mode
 
 HTTP non-image JSON reads are capped at 2 MiB and each non-image SSE frame at 256 KiB;
 `boundedOpenCodeFetch` sets `timeout: false` so Bun's implicit request timeout does not terminate
-quiet long-lived SSE streams while explicit caller `AbortSignal` timeouts remain enforced. Under
-`workspace-strict` sandboxing, `startOpenCodeServer` creates missing
-`XDG_{DATA,CACHE,CONFIG,STATE}_HOME/opencode` writable directories before launching `bwrap` and
-preserves loopback reachability to `127.0.0.1`. Cold observer `open()` reads use a 15 s budget
+quiet long-lived SSE streams while explicit caller `AbortSignal` timeouts remain enforced. Under `workspace-strict` sandboxing, `startOpenCodeServer` (including ephemeral
+`validateOpenCodeSelection` preflight probes) creates a private per-session home under
+`DATA_DIR/sandbox-opencode/<uuid>/{data,cache,config,state}/opencode` (`0o700`, durable across
+process restarts — `stop`/`start`/`restart`, and ready for future `sleep`/`wake`, noting
+`session.sleep` is currently supported on `codex`, `claude`, and `antigravity` — removed on
+`session.remove`, failed `session.create`, and preflight completion), overrides `HOME` and
+`XDG_{DATA,CACHE,CONFIG,STATE}_HOME` to that root via `ProcessSandboxSpec.homeDir` and
+`writableDirs`, strips `OPENCODE_DATA_DIR`/`OPENCODE_CONFIG`/`OPENCODE_CONFIG_DIR`, mounts
+`/etc/opencode` read-only when present on the host, denies the host's shared OpenCode XDG and
+explicit `OPENCODE_*` / `opencodeDataDir` paths in `extraDenyPaths` (never `$HOME/.opencode`,
+keeping `$HOME/.opencode/bin/opencode` executable), and preserves loopback reachability to
+`127.0.0.1`. Because each sandboxed OpenCode session owns an isolated `opencode.db`,
+`runtimeCapabilities(session).fork` is `false` and `session.fork` fails closed with `UNSUPPORTED`
+for sandboxed OpenCode sessions. On Linux `bwrap`, sibling session directories are unmounted (both read and write
+isolated); on macOS Seatbelt, writes and host OpenCode XDG reads are denied while sibling directory
+isolation follows Seatbelt's default-allow-read model. Cold observer `open()` reads use a 15 s budget
 (`OPENCODE_OPEN_READ_TIMEOUT_MS`); observer failures and SSE transport errors (`onSseError`) record
 step-attributed diagnostics and publish bounded `observer-timeout:<step>` / `observer-failed:<step>`
 reasons in `status.json` and `native.read`. OpenCode echoes
@@ -309,6 +322,24 @@ ACP v1 JSON-RPC framing or delta classification.
   (`bearer_token_env_var` and `env_http_headers`) so raw credentials never enter `rollout-*.jsonl`
   or `config.mcp_servers` payloads; OpenCode merges the overlay into its dedicated child server's
   `OPENCODE_CONFIG_CONTENT`.
+- **Per-session secret environment overlays (`src/runtime/envOverlaySchema.ts`, `src/runtime/envOverlay.ts`):**
+  Non-delegated native sessions (`opencode`, native `claude`, `codex`, `antigravity`) accept
+  bounded per-session `environment: [{ name, value }]` on `session.create` (`ControlCreateSchema`)
+  and atomic replacement on `session.wake` (`WakeRequestSchema`, written inside
+  `withNativeAdmission` before `startSession`; an empty array deletes the file, while omitting
+  `environment` preserves the existing overlay). Variable names must match uppercase POSIX
+  `SESSION_ENV_NAME_RE` (aligned with `EXECUTOR_ENV_KEY_PATTERN`) and cannot use reserved POSIX,
+  loader, proxy, TLS, provider-control, or `STITCHMUX_*` names; App Grant callers are additionally
+  restricted to the names allowlisted in `grant.sessionEnvironment` (`FORBIDDEN` before creating or
+  waking). Delegated sessions refuse caller-supplied `environment` with `FORBIDDEN`, and
+  `session.fork` never inherits `environment`. Secret values live exclusively in
+  `<managedRuntimeRoot>/env-overlay.json` (`0o600`, `registrationGeneration`-pinned, removed on
+  `session.remove` and failed create rollback) and the child runtime's process environment — never
+  in `sessions.jsonl`, `create-requests.json`, `wake-operations.json` (which record SHA-256 digests
+  only), `status.json`, `monitoring-status.json`, `native.read`, receipts, `LaunchStamp` (names
+  only in `envKeys`), or logs. `declaredSessionEnvKeys` allows overlay variable names through
+  `bwrap` and Seatbelt sandboxes, and `validateOpenCodeSelection` forwards create-time overlay
+  entries ephemerally to its catalog probe without persisting them.
 - **Idle sleep/wake, external discovery and adoption (`owner.ts`, `process.ts`, `proof.ts`,
   `autoSleep.ts`, `src/session/directHost.ts`, `src/external/antigravity.ts`,
   `src/external/antigravityWriters.ts`, `src/agent/antigravity/conversationLookup.ts`,

@@ -12,6 +12,7 @@ import { recordDelegationApplied } from '../../../delegation/evidence.ts';
 import { nativePolicySkillsAcknowledged } from '../../../policy/codex.ts';
 import { applicationPolicyEvidence, verifyApplicationPolicy } from '../../../policy/resolve.ts';
 import type { MaterializedPolicy } from '../../../policy/schema.ts';
+import { migrateEnvOverlay, removeEnvOverlay } from '../../../runtime/envOverlay.ts';
 import { emitRuntimeBoundaries } from '../../../runtime/events.ts';
 import { migrateMcpOverlay, removeMcpOverlay } from '../../../runtime/mcpOverlay.ts';
 import { registerRuntimeOwnership } from '../../../runtime/ownership.ts';
@@ -204,57 +205,59 @@ export class OwnedCodexConnection {
     const currentSelection = readSelection(this.m, this.initial);
     const desiredOptions = currentSelection?.options ?? fork?.source.selection;
     const session = SessionSchema.parse({ ...this.initial, uuid: response.thread.id });
-    if (session.delegation === undefined && session.uuid !== this.initial.uuid) {
+    const migratedOverlays = session.delegation === undefined && session.uuid !== this.initial.uuid;
+    if (migratedOverlays) {
       await migrateMcpOverlay(this.m, this.initial, session);
+      await migrateEnvOverlay(this.m, this.initial, session);
     }
-    if (session.delegation !== undefined) {
-      await registerRuntimeOwnership(this.m, session, this.providerPid);
-    } else if (session.registrationGeneration !== undefined) {
-      await registerRuntimeOwnership(this.m, session, this.providerPid).catch((error) => {
-        log.warn({
-          msg: 'native codex ownership registration skipped',
-          name: session.name,
-          err: String(error),
+    try {
+      if (session.delegation !== undefined) {
+        await registerRuntimeOwnership(this.m, session, this.providerPid);
+      } else if (session.registrationGeneration !== undefined) {
+        await registerRuntimeOwnership(this.m, session, this.providerPid).catch((error) => {
+          log.warn({
+            msg: 'native codex ownership registration skipped',
+            name: session.name,
+            err: String(error),
+          });
         });
-      });
-    }
-    await recordDelegationApplied(this.m, session);
-    const projection = new OwnedCodexProjection(this.m, session, this.providerPid);
-    if (response.model !== undefined && response.modelProvider !== undefined)
-      projection.selectionEvidence({
-        model: { model: response.model, provider: response.modelProvider },
-        options: null,
-        source: 'admission',
-        turnId: null,
-      });
-    this.applicationPolicy = application;
-    if (application?.runtime === 'codex' && application.skills.length === 0)
-      projection.policyEvidence(applicationPolicyEvidence(application, 'applied'));
-    this.content = new ContentProducer(this.m, session, projection.snapshot().generation);
-    this.contentThreadId = session.uuid;
-    // Live status makes this identity readable. Commit its initial content before enabling
-    // status callbacks; native events remain buffered while the baseline write is pending.
-    await this.content.writer.flushPending();
-    signal.throwIfAborted();
-    this.liveExecutor();
-    this.projection = projection;
-    this.content.buffer.noteOmitted(this.backlog.omitted);
-    // Events were registered before thread/start or resume. Replay before applying the response;
-    // a snapshot that raced a newer event must never overwrite that event.
-    for (const event of this.backlog.events) {
-      projection.event(event);
-      this.observePolicy(event);
-      observeCodexContent(this.content.buffer, session.uuid, event);
-    }
-    for (const request of this.backlog.requests) {
-      projection.request(request);
-      observeCodexRequest(this.content.buffer, session.uuid, request);
-    }
-    this.backlog.clear();
-    this.content.publish();
-    projection.reconcile(response.thread.status, 0);
-    if (fresh && fork === null) {
-      try {
+      }
+      await recordDelegationApplied(this.m, session);
+      const projection = new OwnedCodexProjection(this.m, session, this.providerPid);
+      if (response.model !== undefined && response.modelProvider !== undefined)
+        projection.selectionEvidence({
+          model: { model: response.model, provider: response.modelProvider },
+          options: null,
+          source: 'admission',
+          turnId: null,
+        });
+      this.applicationPolicy = application;
+      if (application?.runtime === 'codex' && application.skills.length === 0)
+        projection.policyEvidence(applicationPolicyEvidence(application, 'applied'));
+      this.content = new ContentProducer(this.m, session, projection.snapshot().generation);
+      this.contentThreadId = session.uuid;
+      // Live status makes this identity readable. Commit its initial content before enabling
+      // status callbacks; native events remain buffered while the baseline write is pending.
+      await this.content.writer.flushPending();
+      signal.throwIfAborted();
+      this.liveExecutor();
+      this.projection = projection;
+      this.content.buffer.noteOmitted(this.backlog.omitted);
+      // Events were registered before thread/start or resume. Replay before applying the response;
+      // a snapshot that raced a newer event must never overwrite that event.
+      for (const event of this.backlog.events) {
+        projection.event(event);
+        this.observePolicy(event);
+        observeCodexContent(this.content.buffer, session.uuid, event);
+      }
+      for (const request of this.backlog.requests) {
+        projection.request(request);
+        observeCodexRequest(this.content.buffer, session.uuid, request);
+      }
+      this.backlog.clear();
+      this.content.publish();
+      projection.reconcile(response.thread.status, 0);
+      if (fresh && fork === null) {
         await bootstrapOwnedThread({
           executor,
           m: this.m,
@@ -268,32 +271,33 @@ export class OwnedCodexConnection {
               projection.policyEvidence(applicationPolicyEvidence(application, 'applied'));
           },
         });
-      } catch (error) {
-        if (session.delegation === undefined && session.uuid !== this.initial.uuid) {
-          removeMcpOverlay(this.m, session);
-        }
-        throw error;
       }
+      // A newly created thread has no historical turn to restore. Its bootstrap is already observed
+      // on this connection. Asking the experimental history reader here can race native thread-store
+      // materialization (some installed stores refuse list_turns before it is available).
+      if (!fresh || fork !== null) await restoreOwnedTurn(executor, projection, session.uuid);
+      await this.refresh(session);
+      await seedNativeSelection(
+        this.m,
+        session,
+        NativeTurnOptionsSchema.parse({
+          runtime: 'codex',
+          model: { provider: response.modelProvider, model: response.model },
+          mode:
+            desiredOptions?.runtime === 'codex'
+              ? desiredOptions.mode
+              : (session.launchRecipe?.collaborationMode ?? 'default'),
+          ...(response.reasoningEffort == null ? {} : { effort: response.reasoningEffort }),
+        }),
+      );
+      return session;
+    } catch (error) {
+      if (migratedOverlays) {
+        removeMcpOverlay(this.m, session);
+        removeEnvOverlay(this.m, session);
+      }
+      throw error;
     }
-    // A newly created thread has no historical turn to restore. Its bootstrap is already observed
-    // on this connection. Asking the experimental history reader here can race native thread-store
-    // materialization (some installed stores refuse list_turns before it is available).
-    if (!fresh || fork !== null) await restoreOwnedTurn(executor, projection, session.uuid);
-    await this.refresh(session);
-    await seedNativeSelection(
-      this.m,
-      session,
-      NativeTurnOptionsSchema.parse({
-        runtime: 'codex',
-        model: { provider: response.modelProvider, model: response.model },
-        mode:
-          desiredOptions?.runtime === 'codex'
-            ? desiredOptions.mode
-            : (session.launchRecipe?.collaborationMode ?? 'default'),
-        ...(response.reasoningEffort == null ? {} : { effort: response.reasoningEffort }),
-      }),
-    );
-    return session;
   }
 
   /** A read that never answers is a read that failed; a session is not held open waiting for it. */

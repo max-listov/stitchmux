@@ -232,6 +232,20 @@ export function normalizeGrantMessageOrigin(
   return { channels, actors };
 }
 
+/** Deduplicate optional per-grant `sessionEnvironment` allowlist preserving caller order. */
+export function normalizeGrantSessionEnvironment(raw: readonly string[] | undefined): string[] {
+  if (raw === undefined || raw.length === 0) return [];
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const name of raw) {
+    if (!seen.has(name)) {
+      seen.add(name);
+      names.push(name);
+    }
+  }
+  return names;
+}
+
 export function normalizeAllowedWorkspaces(
   workspaces: string[] | null | undefined,
   scope: AppGrantRecord['scope'],
@@ -331,6 +345,7 @@ export async function issueAppGrant(
     operations,
     input.messageOrigin,
   );
+  const sessionEnvironment = normalizeGrantSessionEnvironment(input.sessionEnvironment);
   privateRuntimeDirectory(dirname(grantsStorePath(m)));
   return withLock(
     grantsLockPath(m),
@@ -365,6 +380,7 @@ export async function issueAppGrant(
                 ownerNotifications: false as const,
               },
             }),
+        sessionEnvironment,
         createdAt: new Date(now).toISOString(),
         expiresAt:
           input.ttlSeconds === undefined || input.ttlSeconds === null

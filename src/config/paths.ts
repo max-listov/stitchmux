@@ -36,8 +36,9 @@ if (process.env.NODE_ENV === 'test' && process.env.STITCHMUX_TEST_HOME === undef
   );
 
 /** An XDG root, or the platform default when the variable is unset or not absolute. */
-function xdgRoot(envValue: string | undefined, fallback: string): string {
-  return envValue?.startsWith('/') ? envValue : fallback;
+export function xdgRoot(envValue: string | undefined, fallback: string): string {
+  const trimmed = envValue?.trim();
+  return trimmed?.startsWith('/') ? trimmed : fallback;
 }
 
 /** Durable: the registry, the chat ledger and its cursors, the outbox, per-session status, the log.

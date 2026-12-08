@@ -19,6 +19,7 @@ import {
   workspaceRequiredOperations,
 } from '../control/grants/store.ts';
 import { createControlClient } from '../control/transport/client.ts';
+import { SessionEnvNameSchema } from '../runtime/envOverlaySchema.ts';
 import {
   bindSessionApp,
   findSession,
@@ -35,6 +36,7 @@ function takeFlags(args: string[]) {
   const profiles: string[] = [];
   const messageChannels: string[] = [];
   const messageActors: AttributedActor[] = [];
+  const sessionEnvironment: string[] = [];
   let namespace: string | undefined;
   let scope: 'owned-only' | 'explicit-bindings' | 'all' | undefined;
   let ops: string[] | undefined;
@@ -78,6 +80,16 @@ function takeFlags(args: string[]) {
       if (!parsed.success)
         throw new Error(`Invalid --message-actor value: ${raw} (expected human|agent|application)`);
       messageActors.push(parsed.data);
+    } else if (arg === '--session-env') {
+      if (i + 1 >= args.length) throw new Error('Missing value for --session-env');
+      const value = (args[++i] as string).trim();
+      if (!value) throw new Error('Missing value for --session-env');
+      const parsed = SessionEnvNameSchema.safeParse(value);
+      if (!parsed.success)
+        throw new Error(
+          `Invalid --session-env value: ${value} (${parsed.error.issues[0]?.message ?? 'invalid'})`,
+        );
+      sessionEnvironment.push(parsed.data);
     } else if (arg === '--label' && i + 1 < args.length) {
       label = args[++i];
     } else if (arg === '--ttl' && i + 1 < args.length) {
@@ -97,6 +109,7 @@ function takeFlags(args: string[]) {
     profiles,
     messageChannels,
     messageActors,
+    sessionEnvironment,
     namespace,
     scope,
     ops,
@@ -139,6 +152,10 @@ function formatGrantMessageOrigin(
   return `${origin.channels.join(', ')} (${origin.actors.join(', ')})`;
 }
 
+function formatGrantSessionEnvironment(names: readonly string[]): string {
+  return names.length === 0 ? 'none' : names.join(', ');
+}
+
 export async function cmdControlGrant(args: string[]): Promise<number> {
   const sub = args[0];
   const rest = args.slice(1);
@@ -149,7 +166,7 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
         '  issue <appId> [--namespace <ns>] [--scope owned-only|explicit-bindings|all]',
         '        [--ops op1,op2] [--profile <agent:name>]... [--workspace <dir>]...',
         '        [--any-workspace] [--message-channel <ch>]... [--message-actor human|agent|application]...',
-        '        [--ttl <sec>] [--label <text>] [--json]',
+        '        [--session-env <NAME>]... [--ttl <sec>] [--label <text>] [--json]',
         '  list [--json]',
         '  revoke <grantId|appId> [--json]',
         '  requests [--json]',
@@ -167,6 +184,7 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
         '  --profile <spec>         allowed profiles (<agent>:<name>, <agent>:*, *); omitted = default profile only',
         '  --message-channel <ch>   bind local message origin channel(s) for this grant appId without editing machine.json',
         '  --message-actor <actor>  allowed attributed actors (human|agent|application; default: human; requires --message-channel)',
+        '  --session-env <NAME>     allow per-session secret environment variable name in session.create and session.wake',
         '',
         'Local same-user apps:',
         '  A trusted local app running as the same OS user may call grant.issue directly on control/api.sock',
@@ -176,9 +194,14 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
     return 0;
   }
   const flags = takeFlags(rest);
-  if (sub !== 'issue' && (flags.messageChannels.length > 0 || flags.messageActors.length > 0)) {
+  if (
+    sub !== 'issue' &&
+    (flags.messageChannels.length > 0 ||
+      flags.messageActors.length > 0 ||
+      flags.sessionEnvironment.length > 0)
+  ) {
     throw new Error(
-      '--message-channel and --message-actor are only valid with control grant issue',
+      '--message-channel, --message-actor, and --session-env are only valid with control grant issue',
     );
   }
   const m = loadMachineConfig();
@@ -204,6 +227,9 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
               ...(flags.messageActors.length === 0 ? {} : { actors: flags.messageActors }),
             },
           }),
+      ...(flags.sessionEnvironment.length === 0
+        ? {}
+        : { sessionEnvironment: flags.sessionEnvironment }),
       ...(flags.ttlSeconds === undefined ? {} : { ttlSeconds: flags.ttlSeconds }),
     };
     const live = await tryDaemon((client) => client['grant.issue'](input));
@@ -219,6 +245,11 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
           `  message origin: ${formatGrantMessageOrigin(receipt.grant.messageOrigin)}`,
         );
       }
+      if (receipt.grant.sessionEnvironment.length > 0) {
+        await printLine(
+          `  session env: ${formatGrantSessionEnvironment(receipt.grant.sessionEnvironment)}`,
+        );
+      }
       await printLine(`Token (shown once): ${receipt.token}`);
     }
     return 0;
@@ -232,7 +263,7 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
       await printLine('No app grants issued.');
     } else {
       const lines = tableLines(
-        ['GRANT ID', 'APP', 'NAMESPACE', 'SCOPE', 'STATUS', 'OPS', 'ORIGIN'],
+        ['GRANT ID', 'APP', 'NAMESPACE', 'SCOPE', 'STATUS', 'OPS', 'ORIGIN', 'SESSION ENV'],
         grants.map((g) => [
           g.grantId,
           g.appId,
@@ -241,6 +272,7 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
           g.revokedAt ? 'revoked' : isGrantActive(g) ? 'active' : 'expired',
           String(g.operations.length),
           formatGrantMessageOrigin(g.messageOrigin),
+          formatGrantSessionEnvironment(g.sessionEnvironment),
         ]),
       );
       await printLine(lines.join('\n'));
@@ -281,6 +313,7 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
           'WORKSPACES',
           'PROFILES',
           'ORIGIN',
+          'SESSION ENV',
           'OPS',
           'STATUS',
           'EXPIRES',
@@ -292,6 +325,7 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
           formatGrantWorkspaces(r.allowedWorkspaces),
           formatGrantProfiles(r.profiles),
           formatGrantMessageOrigin(r.messageOrigin),
+          formatGrantSessionEnvironment(r.sessionEnvironment),
           String(r.operations.length),
           r.status,
           r.expiresAt,
@@ -317,6 +351,7 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
       await printLine(`  workspaces: ${formatGrantWorkspaces(grant.allowedWorkspaces)}`);
       await printLine(`  profiles: ${formatGrantProfiles(grant.profiles)}`);
       await printLine(`  message origin: ${formatGrantMessageOrigin(grant.messageOrigin)}`);
+      await printLine(`  session env: ${formatGrantSessionEnvironment(grant.sessionEnvironment)}`);
       const workspaceOps = workspaceRequiredOperations(grant.operations);
       if (
         workspaceOps.length > 0 &&

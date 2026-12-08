@@ -72,11 +72,13 @@ const CONSUMER_TYPECHECK_PROOF = `import {
   type GrantMessageOriginInput,
   GrantMessageOriginInputSchema,
   GrantMessageOriginSchema,
+  GrantSessionEnvironmentSchema,
   HostDoctorResultSchema,
   HostMacosAppBundleSchema,
   HostMacosDoctorSchema,
   HostMacosTmuxAgentSchema,
   isNonRetryableControlFailure,
+  isReservedSessionEnvName,
   LogPayloadSchema,
   type MachineUsageSummary,
   type MachineUsageSummaryInput,
@@ -97,6 +99,12 @@ const CONSUMER_TYPECHECK_PROOF = `import {
   sampleExternalClock,
   SessionChatRequestSchema,
   SessionChatResponseSchema,
+  type SessionEnvEntry,
+  SessionEnvEntrySchema,
+  type SessionEnvironment,
+  type SessionEnvironmentInput,
+  SessionEnvironmentSchema,
+  SessionEnvNameSchema,
   SessionMcpServerSchema,
   totalTokensOf,
   type UsageSummary,
@@ -175,7 +183,20 @@ const sampleGrantOriginInput: GrantMessageOriginInput = { channels: [sampleGrant
 const sampleGrantIssueInput: GrantIssueInput = {
   appId: 'sample-app',
   messageOrigin: sampleGrantOriginInput,
+  sessionEnvironment: GrantSessionEnvironmentSchema.parse(['SESSION_API_KEY']),
 };
+const sampleEnvName: string = SessionEnvNameSchema.parse('SESSION_API_KEY');
+const sampleEnvEntry: SessionEnvEntry = SessionEnvEntrySchema.parse({
+  name: sampleEnvName,
+  value: 'opaque-secret',
+});
+const sampleEnvInput: SessionEnvironmentInput = [sampleEnvEntry];
+const sampleEnv: SessionEnvironment = SessionEnvironmentSchema.parse(sampleEnvInput);
+const reservedEnvFlag: boolean = isReservedSessionEnvName('PATH');
+type WakeRefusalCode = NonNullable<
+  ReturnType<(typeof resident)['session.wake']['refusal']>
+>['code'];
+const wakeConflictRefusal: WakeRefusalCode = 'IDEMPOTENCY_CONFLICT';
 const sampleGrantOrigin: GrantMessageOrigin = GrantMessageOriginSchema.parse({
   revision: 'grant-00000000-0000-4000-8000-000000000000',
   channels: [sampleGrantOriginChannel],
@@ -213,6 +234,7 @@ export {
   forbiddenOwnerNotificationOrigin,
   GrantMessageOriginInputSchema,
   GrantMessageOriginSchema,
+  GrantSessionEnvironmentSchema,
   HostDoctorResultSchema,
   HostMacosAppBundleSchema,
   HostMacosDoctorSchema,
@@ -220,6 +242,7 @@ export {
   inspectHost,
   invalidEffect,
   isNonRetryableControlFailure,
+  isReservedSessionEnvName,
   listAccounts,
   LogPayloadSchema,
   MachineUsageSummaryInputSchema,
@@ -238,12 +261,17 @@ export {
   reconcileUnknownDelivery,
   refusals,
   RuntimeSubagentSchema,
+  sampleEnv,
   sampleGrantIssueInput,
   sampleGrantOrigin,
   sampleSubagentContext,
   sampleSubagentStep,
+  reservedEnvFlag,
   SessionChatRequestSchema,
   SessionChatResponseSchema,
+  SessionEnvEntrySchema,
+  SessionEnvironmentSchema,
+  SessionEnvNameSchema,
   SessionMcpServerSchema,
   setSessionChat,
   stopEffect,
@@ -253,6 +281,7 @@ export {
   usageSummaryEffect,
   validUntil,
   version,
+  wakeConflictRefusal,
   wakeOnlyRefusal,
   watchAccountsStream,
 };
@@ -350,6 +379,7 @@ export async function packageClient(
             'CONTROL_CLIENT_VERSION',
             'GrantMessageOriginInputSchema',
             'GrantMessageOriginSchema',
+            'GrantSessionEnvironmentSchema',
             'IanaTimezoneSchema',
             'MachineUsageBucketSchema',
             'MachineUsageProviderSummarySchema',
@@ -359,6 +389,10 @@ export async function packageClient(
             'MachineUsageTokenTotalsSchema',
             'MachineUsageUnattributedSchema',
             'OriginTokenSchema',
+            'SESSION_ENV_NAME_RE',
+            'SessionEnvEntrySchema',
+            'SessionEnvironmentSchema',
+            'SessionEnvNameSchema',
             'USAGE_SUMMARY_MAX_BYTES',
             'UsageCostBasisSchema',
             'UsagePromptTierSchema',
@@ -376,6 +410,7 @@ export async function packageClient(
             'createUnaryControlClient',
             'externalClockNow',
             'isNonRetryableControlFailure',
+            'isReservedSessionEnvName',
             'projectValidUntil',
             'promptTokensOf',
             'reconcileUnknownDelivery',

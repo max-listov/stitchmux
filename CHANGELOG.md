@@ -6,17 +6,26 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
-## [0.106.0] — 2026-12-07
+## [0.106.0] — 2026-12-08
 
-Add per-grant messageOrigin bindings for App Grants so local apps attest human channels without editing machine.json or restarting the daemon.
+Add per-grant messageOrigin bindings and secret session environment overlays for App Grants, and isolate OpenCode XDG directories per sandboxed session.
 
 ### Added
 
 - Add optional `messageOrigin` bindings on App Grants so local apps attest human-origin messages without editing `machine.json` or restarting the daemon ([message-origin.md](docs/architecture/message-origin.md), [control-plane.md](docs/architecture/control-plane.md)).
   - Supported across `grant.issue`, `grant.request` → `grant.request.approve`, `grant.inspect`, `grant.list`, and pre-seeded `grants.json` arrays; pin `revision: "grant-<grantId>"`, canonical SHA-256 `digest`, local host caller, `actors` defaulting to `['human']`, and `ownerNotifications: false`.
   - Fail closed on revoked, expired, or pruned grants, mismatched `appId`/channel/actor, missing `message.send` operation, or reserved `stitchmux-terminal` `appId`; prefer grant `messageOrigin` over `machine.messageApplications[appId]` while preserving fallback when omitted ([communication-authorization.md](docs/communication-authorization.md)).
-- Add `--message-channel` and `--message-actor` flags to `stitchmux control grant issue` and display `messageOrigin` channels and actors in `issue`, `list`, `requests`, `approve`, and `--help`.
-- Export `GrantMessageOriginInputSchema`, `GrantMessageOriginSchema`, `AttributedActorSchema`, and `OriginTokenSchema` from the browser-safe `@stitchmux/client` package root ([README.md](docs/client/README.md)).
+- Add per-session secret `environment` overlays on `session.create` and `session.wake`, gated by App Grant `sessionEnvironment` allowlists ([control-plane.md](docs/architecture/control-plane.md), [managed-runtime-drivers.md](docs/architecture/managed-runtime-drivers.md)).
+  - Store secret values only in `<managedRuntimeRoot>/env-overlay.json` (`0o600`, `registrationGeneration`-pinned), inject into native runtimes (`opencode`, `claude`, `codex`, `antigravity`) and sandbox allowlists, record only SHA-256 digests in create/wake journals and variable names in `LaunchStamp`, replace atomically on `wake`, and delete on `session.remove`.
+  - Enforce uppercase POSIX names, reject reserved system/sandbox/provider variables, refuse unapproved grant keys with `FORBIDDEN` before creating or waking, declare `IDEMPOTENCY_CONFLICT` on `session.wake`, and refuse delegated sessions.
+- Add `--message-channel`, `--message-actor`, and `--session-env` flags to `stitchmux control grant issue` and display `ORIGIN` and `SESSION ENV` in `issue`, `list`, `requests`, `approve`, and `--help`.
+- Export message-origin and session-environment schemas from the browser-safe `@stitchmux/client` package root ([README.md](docs/client/README.md)).
+  - Added exports: `GrantMessageOriginInputSchema`, `GrantMessageOriginSchema`, `AttributedActorSchema`, `OriginTokenSchema`, `GrantSessionEnvironmentSchema`, `SessionEnvNameSchema`, `SessionEnvEntrySchema`, `SessionEnvironmentSchema`, `SESSION_ENV_NAME_RE`, and `isReservedSessionEnvName`.
+
+### Fixed
+
+- Isolate per-session OpenCode XDG and home directories under `workspace-strict` sandboxing so sessions never share host `~/.config/opencode`, `~/.local/share/opencode`, `~/.cache/opencode`, or `~/.local/state/opencode` ([managed-runtime-drivers.md](docs/architecture/managed-runtime-drivers.md)).
+  - Provision durable `0o700` per-session roots under `DATA_DIR/sandbox-opencode/<uuid>` (preserving OpenCode state across process restarts, cleaned on `session.remove` and failed `session.create`; `session.sleep`/`session.wake` remains supported on `codex`, `claude`, and `antigravity`), override `HOME` and `XDG_*_HOME` via `ProcessSandboxSpec.homeDir`, sandbox ephemeral `validateOpenCodeSelection` preflight probes, mount `/etc/opencode` read-only when present, deny host OpenCode XDG and configured data/config paths in `extraDenyPaths`, and refuse `session.fork` for sandboxed OpenCode sessions.
 
 ## [0.105.2] — 2026-12-07
 

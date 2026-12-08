@@ -12,11 +12,12 @@ import {
 } from 'stitchkit/agent-runtime/sandbox';
 import { envFilePath } from '../agent/launch/launchInputs.ts';
 import { isReservedEnvKey, readEnvFile } from '../agent/launch/sessionEnv.ts';
-import { CACHE_DIR } from '../config/paths.ts';
+import { CACHE_DIR, xdgRoot } from '../config/paths.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import { controlSocket } from '../control/transport/socketPath.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { HOME } from '../util/home.ts';
+import { readEnvOverlayKeysSafe } from './envOverlay.ts';
 import type { SandboxPolicy, SandboxUnixSocket } from './sandboxSchema.ts';
 import { privateRuntimeDirectory } from './store.ts';
 
@@ -31,12 +32,15 @@ const SESSION_IDENTITY_ENV_KEYS = [
 
 /**
  * Collect ONLY the explicitly declared environment variable names for a sandboxed session
- * (`session.envFile`, host launch recipe `requiredEnv`, and StitchMux identity vars) — never
- * ambient host `process.env` keys.
+ * (`session.envFile`, host launch recipe `requiredEnv`, per-session env overlay keys, and
+ * StitchMux identity vars) — never ambient host `process.env` keys.
  */
 export function declaredSessionEnvKeys(
-  m: Pick<MachineConfig, 'launchRecipes'>,
-  session: Pick<Session, 'dir' | 'envFile' | 'launchRecipe'>,
+  m: Pick<MachineConfig, 'stateDir' | 'launchRecipes'>,
+  session: Pick<
+    Session,
+    'dir' | 'envFile' | 'launchRecipe' | 'name' | 'uuid' | 'registrationGeneration' | 'delegation'
+  >,
 ): string[] {
   const keys = new Set<string>(SESSION_IDENTITY_ENV_KEYS);
   const declaredPath = envFilePath(session);
@@ -49,6 +53,9 @@ export function declaredSessionEnvKeys(
     session.launchRecipe === undefined ? undefined : m.launchRecipes?.[session.launchRecipe.id];
   if (recipe !== undefined) {
     for (const key of recipe.environment) keys.add(key);
+  }
+  if (session.delegation === undefined) {
+    for (const key of readEnvOverlayKeysSafe(m, session)) keys.add(key);
   }
   return [...keys];
 }
@@ -113,10 +120,10 @@ function executableReadOnlyRoots(executable: string | undefined): string[] {
     '/',
     resolvedHome,
     canonicalOrResolved(join(resolvedHome, '.local')),
-    canonicalOrResolved(process.env.XDG_DATA_HOME ?? join(resolvedHome, '.local', 'share')),
-    canonicalOrResolved(process.env.XDG_STATE_HOME ?? join(resolvedHome, '.local', 'state')),
-    canonicalOrResolved(process.env.XDG_CONFIG_HOME ?? join(resolvedHome, '.config')),
-    canonicalOrResolved(process.env.XDG_CACHE_HOME ?? join(resolvedHome, '.cache')),
+    canonicalOrResolved(xdgRoot(process.env.XDG_DATA_HOME, join(resolvedHome, '.local', 'share'))),
+    canonicalOrResolved(xdgRoot(process.env.XDG_STATE_HOME, join(resolvedHome, '.local', 'state'))),
+    canonicalOrResolved(xdgRoot(process.env.XDG_CONFIG_HOME, join(resolvedHome, '.config'))),
+    canonicalOrResolved(xdgRoot(process.env.XDG_CACHE_HOME, join(resolvedHome, '.cache'))),
   ]);
   for (const candidate of [resolve(executable), canonicalOrResolved(executable)]) {
     if (isUnderSystemPrefix(candidate)) continue;
@@ -176,6 +183,7 @@ export async function assertHostProcessSandboxAvailable(
 export interface SessionProcessSandboxOptions {
   profile: SandboxPolicy;
   executable?: string;
+  homeDir?: string;
   writableDirs?: readonly string[];
   readOnlyPaths?: readonly string[];
   extraDenyPaths?: readonly string[];
@@ -194,6 +202,10 @@ export function buildSessionProcessSandboxSpec(
   const privateTmpDir = join(CACHE_DIR, 'sandbox-tmp', session.uuid);
   privateRuntimeDirectory(privateTmpDir);
 
+  const homeDir =
+    options.homeDir !== undefined && options.homeDir.length > 0
+      ? canonicalOrResolved(options.homeDir)
+      : undefined;
   const writableDirs = [
     ...new Set((options.writableDirs ?? []).filter((p) => p.length > 0).map(canonicalOrResolved)),
   ];
@@ -230,6 +242,7 @@ export function buildSessionProcessSandboxSpec(
   return {
     profile: options.profile,
     workspace,
+    ...(homeDir === undefined ? {} : { homeDir }),
     ...(writableDirs.length === 0 ? {} : { writableDirs }),
     ...(readOnlyPaths.length === 0 ? {} : { readOnlyPaths }),
     denyPaths: [...denySet],

@@ -336,7 +336,12 @@ export function controlServices(
     'session.wake': (call) =>
       atTarget('session.wake', addressOf(call.input.target), call, () =>
         mutate(call.principal, call.input.target, () =>
-          operations.wake(call.input, call.signal, call.remainingTimeoutMs),
+          operations.wake(
+            call.input,
+            call.signal,
+            call.remainingTimeoutMs,
+            parsePrincipal(call.principal),
+          ),
         ),
       ),
     'session.pin': (call) =>
