@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.107.0] — 2026-12-08
+
 Make control responses forward-tolerant, surface delivery holds and failed-turn reasons, and fix Codex 0.174, held-letter cancel, OpenCode 2.x, and watchers.
 
 ### ⚠️ Breaking changes
