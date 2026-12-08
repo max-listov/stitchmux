@@ -118,7 +118,11 @@ export class OwnedCodexConnection {
         ? null
         : verifyApplicationPolicy(this.m, 'codex', this.initial.applicationPolicy);
     const fork = fresh ? readNativeForkIntent(this.m, this.initial) : null;
-    const { session: executor, response } = await openOwnedThread(
+    const {
+      session: executor,
+      response,
+      resolvedEffort,
+    } = await openOwnedThread(
       this.m,
       this.initial,
       fresh,
@@ -264,6 +268,7 @@ export class OwnedCodexConnection {
           session,
           clientId: this.initial.uuid,
           response,
+          defaultEffort: resolvedEffort,
           signal,
           alive: () => this.liveExecutor(),
           started: () => {
@@ -277,6 +282,12 @@ export class OwnedCodexConnection {
       // materialization (some installed stores refuse list_turns before it is available).
       if (!fresh || fork !== null) await restoreOwnedTurn(executor, projection, session.uuid);
       await this.refresh(session);
+      const desiredEffort =
+        desiredOptions?.runtime === 'codex'
+          ? desiredOptions.effort
+          : session.modelSelection !== undefined
+            ? (session.modelSelection.effort ?? resolvedEffort)
+            : (response.reasoningEffort ?? undefined);
       await seedNativeSelection(
         this.m,
         session,
@@ -287,7 +298,7 @@ export class OwnedCodexConnection {
             desiredOptions?.runtime === 'codex'
               ? desiredOptions.mode
               : (session.launchRecipe?.collaborationMode ?? 'default'),
-          ...(response.reasoningEffort == null ? {} : { effort: response.reasoningEffort }),
+          ...(desiredEffort === undefined ? {} : { effort: desiredEffort }),
         }),
       );
       return session;

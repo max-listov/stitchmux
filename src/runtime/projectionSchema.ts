@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ApplicationPolicyEvidenceSchema } from '../policy/reference.ts';
 import { RuntimeAppliedProfileSchema } from '../policy/runtimeProfile.ts';
+import { clipUtf8, redactInlineSecrets, utf8ByteLength } from '../util/redactText.ts';
 import { PermissionScopeSchema } from './permissionScope.ts';
 import { PlanLimitsSchema } from './planLimitsSchema.ts';
 import { NativeSelectionEvidenceSchema } from './selectionSchema.ts';
@@ -32,106 +33,155 @@ export type NativeState = z.infer<typeof NativeStateSchema>;
 export const TurnWakeupReasonSchema = z.enum(['timer', 'background-task', 'subagent', 'unknown']);
 export type TurnWakeupReason = z.infer<typeof TurnWakeupReasonSchema>;
 
-export const NativeTurnSchema = z
-  .object({
-    id: z.string().min(1).max(256),
-    status: z.enum(['inProgress', 'completed', 'interrupted', 'failed']),
-    startedAt: z.iso.datetime().nullable(),
-    autonomous: z.boolean().optional(),
-    wakeupReason: TurnWakeupReasonSchema.optional(),
-  })
-  .strict();
-export const NativeEventSchema = z
-  .object({
-    sequence: z.number().int().positive(),
-    at: z.iso.datetime(),
-    kind: z.enum(['state', 'turn-start', 'turn-end', 'unavailable']),
-    state: NativeStateSchema,
-    turn: NativeTurnSchema.nullable(),
-  })
-  .strict();
-export const NativeUsageSchema = z
-  .object({
-    totalTokens: z.number().int().nonnegative().nullable(),
-    inputTokens: z.number().int().nonnegative().nullable(),
-    cachedInputTokens: z.number().int().nonnegative().nullable(),
-    cacheCreationInputTokens: z.number().int().nonnegative().nullable().optional(),
-    outputTokens: z.number().int().nonnegative().nullable(),
-    reasoningOutputTokens: z.number().int().nonnegative().nullable(),
-  })
-  .strict();
+export const NATIVE_TURN_ERROR_MAX_BYTES = 1_024;
+
+export const NativeTurnErrorCodeSchema = z.enum([
+  'rate_limit',
+  'auth_required',
+  'restart_recommended',
+  'stale_turn',
+  'runtime_error',
+]);
+export type NativeTurnErrorCode = z.infer<typeof NativeTurnErrorCodeSchema>;
+
+/** Structured reason a native turn failed, carried on the turn and its terminal content record. */
+export const NativeTurnErrorSchema = z.object({
+  code: NativeTurnErrorCodeSchema,
+  message: z
+    .string()
+    .min(1)
+    .max(NATIVE_TURN_ERROR_MAX_BYTES)
+    .refine(
+      (value) => utf8ByteLength(value) <= NATIVE_TURN_ERROR_MAX_BYTES,
+      `Turn error message exceeds ${NATIVE_TURN_ERROR_MAX_BYTES} UTF-8 bytes`,
+    ),
+});
+export type NativeTurnError = z.infer<typeof NativeTurnErrorSchema>;
+
+export function makeNativeTurnError(code: NativeTurnErrorCode, message: string): NativeTurnError {
+  const cleaned = redactInlineSecrets(message)
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim();
+  const safe = cleaned.length > 0 ? cleaned : 'Turn failed';
+  return {
+    code,
+    message: clipUtf8(safe, NATIVE_TURN_ERROR_MAX_BYTES, true).text,
+  };
+}
+
+export function nativeTurnErrorFromExecutorKind(
+  kind: 'authRequired' | 'rateLimited' | 'restartRecommended' | 'staleTurn',
+  message: string,
+): NativeTurnError {
+  const code: NativeTurnErrorCode =
+    kind === 'rateLimited'
+      ? 'rate_limit'
+      : kind === 'authRequired'
+        ? 'auth_required'
+        : kind === 'staleTurn'
+          ? 'stale_turn'
+          : 'restart_recommended';
+  return makeNativeTurnError(code, message);
+}
+
+export const NativeTurnSchema = z.object({
+  id: z.string().min(1).max(256),
+  status: z.enum(['inProgress', 'completed', 'interrupted', 'failed']),
+  startedAt: z.iso.datetime().nullable(),
+  autonomous: z.boolean().optional(),
+  wakeupReason: TurnWakeupReasonSchema.optional(),
+  error: NativeTurnErrorSchema.optional(),
+});
+/** Turn summary stored inside `events[]` ring entries — omits `error` so 128 ticks stay bounded. */
+export const NativeEventTurnSchema = NativeTurnSchema.omit({ error: true });
+export type NativeEventTurn = z.infer<typeof NativeEventTurnSchema>;
+
+export function nativeEventTurn(turn: NativeTurn | null): NativeEventTurn | null {
+  if (turn === null) return null;
+  const { error: _omitted, ...summary } = turn;
+  return summary;
+}
+
+export const NativeEventSchema = z.object({
+  sequence: z.number().int().positive(),
+  at: z.iso.datetime(),
+  kind: z.enum(['state', 'turn-start', 'turn-end', 'unavailable']),
+  state: NativeStateSchema,
+  turn: NativeEventTurnSchema.nullable(),
+});
+export const NativeUsageSchema = z.object({
+  totalTokens: z.number().int().nonnegative().nullable(),
+  inputTokens: z.number().int().nonnegative().nullable(),
+  cachedInputTokens: z.number().int().nonnegative().nullable(),
+  cacheCreationInputTokens: z.number().int().nonnegative().nullable().optional(),
+  outputTokens: z.number().int().nonnegative().nullable(),
+  reasoningOutputTokens: z.number().int().nonnegative().nullable(),
+});
 export type NativeUsage = z.infer<typeof NativeUsageSchema>;
-export const NativeItemSchema = z
-  .object({
-    sequence: z.number().int().positive(),
-    at: z.iso.datetime(),
-    kind: z.enum([
-      'user',
-      'assistant',
-      'reasoning',
-      'tool',
-      'approval',
-      'input',
-      'usage',
-      'terminal',
-    ]),
-    stage: z.enum(['started', 'completed', 'updated', 'requested', 'submitted', 'resolved']),
-    nativeId: z.string().min(1).max(256),
-    turnId: z.string().min(1).max(256).nullable(),
-    requestId: z.string().min(1).max(256).nullable(),
-    status: z.string().max(64).nullable(),
-    text: z.string().max(8_192).nullable(),
-    tool: z.string().max(128).nullable(),
-    usage: NativeUsageSchema.nullable(),
-  })
-  .strict();
-const NativeQuestionSchema = z
-  .object({
-    id: z.string().min(1).max(256),
-    header: z.string().max(256),
-    question: z.string().max(2_048),
-    isOther: z.boolean(),
-    isSecret: z.boolean(),
-    options: z
-      .array(
-        z
-          .object({
-            label: z.string().max(256),
-            description: z.string().max(1_024),
-          })
-          .strict(),
-      )
-      .max(32)
-      .nullable(),
-    multiple: z.boolean().optional(),
-  })
-  .strict();
-export const NativePendingRequestSchema = z
-  .object({
-    requestId: z.string().min(1).max(256),
-    rpcId: z.union([z.number(), z.string()]),
-    kind: z.enum(['approval', 'input']),
-    /**
-     * What the runtime is asking permission for.
-     *
-     * `tool` exists because the two original values describe the two things one runtime happened to
-     * ask about. A permission request for a network fetch, a subagent task or an MCP tool is neither
-     * a command nor a file, and without a name for it such a request has nowhere to land — it would
-     * arrive as a blocking question the projection cannot classify.
-     */
-    approvalKind: z.enum(['command', 'file', 'tool']).nullable(),
-    turnId: z.string().min(1).max(256),
-    itemId: z.string().min(1).max(256),
-    reason: z.string().max(2_048).nullable(),
-    scope: PermissionScopeSchema.nullable().default(null),
-    decisions: z.array(z.enum(['accept', 'acceptForSession', 'decline', 'cancel'])).max(4),
-    // Four, because that is what a runtime is allowed to ask. A cap of three made a legal
-    // four-question request unrepresentable: the snapshot would fail to parse while the runtime sat
-    // blocked on a callback nobody could answer, and the session would strand with no reason given.
-    questions: z.array(NativeQuestionSchema).max(4),
-    requestedAt: z.iso.datetime(),
-  })
-  .strict();
+export const NativeItemSchema = z.object({
+  sequence: z.number().int().positive(),
+  at: z.iso.datetime(),
+  kind: z.enum([
+    'user',
+    'assistant',
+    'reasoning',
+    'tool',
+    'approval',
+    'input',
+    'usage',
+    'terminal',
+  ]),
+  stage: z.enum(['started', 'completed', 'updated', 'requested', 'submitted', 'resolved']),
+  nativeId: z.string().min(1).max(256),
+  turnId: z.string().min(1).max(256).nullable(),
+  requestId: z.string().min(1).max(256).nullable(),
+  status: z.string().max(64).nullable(),
+  text: z.string().max(8_192).nullable(),
+  tool: z.string().max(128).nullable(),
+  usage: NativeUsageSchema.nullable(),
+  error: NativeTurnErrorSchema.optional(),
+});
+const NativeQuestionSchema = z.object({
+  id: z.string().min(1).max(256),
+  header: z.string().max(256),
+  question: z.string().max(2_048),
+  isOther: z.boolean(),
+  isSecret: z.boolean(),
+  options: z
+    .array(
+      z.object({
+        label: z.string().max(256),
+        description: z.string().max(1_024),
+      }),
+    )
+    .max(32)
+    .nullable(),
+  multiple: z.boolean().optional(),
+});
+export const NativePendingRequestSchema = z.object({
+  requestId: z.string().min(1).max(256),
+  rpcId: z.union([z.number(), z.string()]),
+  kind: z.enum(['approval', 'input']),
+  /**
+   * What the runtime is asking permission for.
+   *
+   * `tool` exists because the two original values describe the two things one runtime happened to
+   * ask about. A permission request for a network fetch, a subagent task or an MCP tool is neither
+   * a command nor a file, and without a name for it such a request has nowhere to land — it would
+   * arrive as a blocking question the projection cannot classify.
+   */
+  approvalKind: z.enum(['command', 'file', 'tool']).nullable(),
+  turnId: z.string().min(1).max(256),
+  itemId: z.string().min(1).max(256),
+  reason: z.string().max(2_048).nullable(),
+  scope: PermissionScopeSchema.nullable().default(null),
+  decisions: z.array(z.enum(['accept', 'acceptForSession', 'decline', 'cancel'])).max(4),
+  // Four, because that is what a runtime is allowed to ask. A cap of three made a legal
+  // four-question request unrepresentable: the snapshot would fail to parse while the runtime sat
+  // blocked on a callback nobody could answer, and the session would strand with no reason given.
+  questions: z.array(NativeQuestionSchema).max(4),
+  requestedAt: z.iso.datetime(),
+});
 /**
  * How much a turn may do without asking. The set is the runtime's, not this project's invention.
  */
@@ -145,16 +195,14 @@ export type PermissionMode = z.infer<typeof PermissionModeSchema>;
  * own; they differ when a compaction policy sets a smaller one, and a reader shown only a percentage
  * cannot tell which it was against. Both are carried so the number is interpretable.
  */
-export const NativeContextUsageSchema = z
-  .object({
-    usedTokens: z.number().int().nonnegative(),
-    limitTokens: z.number().int().positive(),
-    rawLimitTokens: z.number().int().positive(),
-    percent: z.number().min(0).max(100),
-    window: z.enum(['model-limit', 'compaction-window']),
-    observedAt: z.iso.datetime(),
-  })
-  .strict();
+export const NativeContextUsageSchema = z.object({
+  usedTokens: z.number().int().nonnegative(),
+  limitTokens: z.number().int().positive(),
+  rawLimitTokens: z.number().int().positive(),
+  percent: z.number().min(0).max(100),
+  window: z.enum(['model-limit', 'compaction-window']),
+  observedAt: z.iso.datetime(),
+});
 export type NativeContextUsage = z.infer<typeof NativeContextUsageSchema>;
 
 /**
@@ -197,14 +245,12 @@ export const AccountProviderValueSchema = z
  * native supervisors written by the previous build do not fail snapshot parsing; readers normalize
  * via `normalizeNativeAccount` / `normalizeAccountProvider`.
  */
-export const NativeAccountSchema = z
-  .object({
-    label: z.string().min(1).max(256).nullable(),
-    organization: z.string().max(256).nullable(),
-    subscription: z.string().max(128).nullable(),
-    provider: z.string().max(64).nullable(),
-  })
-  .strict();
+export const NativeAccountSchema = z.object({
+  label: z.string().min(1).max(256).nullable(),
+  organization: z.string().max(256).nullable(),
+  subscription: z.string().max(128).nullable(),
+  provider: z.string().max(64).nullable(),
+});
 export type NativeAccount = z.infer<typeof NativeAccountSchema>;
 
 /** Normalize a `NativeAccount`'s provider field on read (mapping legacy `firstParty` to `claude`). */
@@ -215,9 +261,10 @@ export function normalizeNativeAccount(account: NativeAccount | null): NativeAcc
 }
 
 /** Cumulative spend the runtime reports for this conversation. Null when it reports none. */
-export const NativeSpendSchema = z
-  .object({ totalCostUsd: z.number().nonnegative().nullable(), observedAt: z.iso.datetime() })
-  .strict();
+export const NativeSpendSchema = z.object({
+  totalCostUsd: z.number().nonnegative().nullable(),
+  observedAt: z.iso.datetime(),
+});
 
 /**
  * One MCP server of a session, as its runtime reports it.
@@ -227,16 +274,14 @@ export const NativeSpendSchema = z
  * is the runtime's own sentence about a server that failed, and without it a failed server is
  * undiagnosable, which is the whole reason a status exists.
  */
-export const NativeMcpServerSchema = z
-  .object({
-    name: z.string().min(1).max(128),
-    status: z.enum(['connected', 'failed', 'needs-auth', 'pending', 'disabled', 'unknown']),
-    scope: z.string().max(64).nullable(),
-    /** How many tools it contributes. Null when it is not connected and therefore contributes none. */
-    tools: z.number().int().nonnegative().nullable(),
-    error: z.string().max(512).nullable(),
-  })
-  .strict();
+export const NativeMcpServerSchema = z.object({
+  name: z.string().min(1).max(128),
+  status: z.enum(['connected', 'failed', 'needs-auth', 'pending', 'disabled', 'unknown']),
+  scope: z.string().max(64).nullable(),
+  /** How many tools it contributes. Null when it is not connected and therefore contributes none. */
+  tools: z.number().int().nonnegative().nullable(),
+  error: z.string().max(512).nullable(),
+});
 export type NativeMcpServer = z.infer<typeof NativeMcpServerSchema>;
 
 export const PlanStepStatusSchema = z.enum([
@@ -248,33 +293,27 @@ export const PlanStepStatusSchema = z.enum([
 ]);
 export type PlanStepStatus = z.infer<typeof PlanStepStatusSchema>;
 
-export const PlanStepSchema = z
-  .object({
-    title: z.string().min(1).max(256),
-    status: PlanStepStatusSchema,
-  })
-  .strict();
+export const PlanStepSchema = z.object({
+  title: z.string().min(1).max(256),
+  status: PlanStepStatusSchema,
+});
 export type PlanStep = z.infer<typeof PlanStepSchema>;
 
 /** Read-only checklist reported by a runtime (e.g. `update_steps` or ACP `plan`). */
-export const RuntimePlanSchema = z
-  .object({
-    steps: z.array(PlanStepSchema).max(32),
-    updatedAt: z.iso.datetime().optional(),
-  })
-  .strict();
+export const RuntimePlanSchema = z.object({
+  steps: z.array(PlanStepSchema).max(32),
+  updatedAt: z.iso.datetime().optional(),
+});
 export type RuntimePlan = z.infer<typeof RuntimePlanSchema>;
 
 export const RuntimeSubagentStateSchema = z.enum(['working', 'idle', 'killed', 'unknown']);
 export type RuntimeSubagentState = z.infer<typeof RuntimeSubagentStateSchema>;
 
 /** Measured context window fill of a child subagent, absent/null when unmeasured. */
-export const RuntimeSubagentContextSchema = z
-  .object({
-    usedTokens: z.number().int().nonnegative(),
-    limitTokens: z.number().int().positive(),
-  })
-  .strict();
+export const RuntimeSubagentContextSchema = z.object({
+  usedTokens: z.number().int().nonnegative(),
+  limitTokens: z.number().int().positive(),
+});
 export type RuntimeSubagentContext = z.infer<typeof RuntimeSubagentContextSchema>;
 
 export const RuntimeSubagentActiveStepKindSchema = z.enum([
@@ -286,13 +325,11 @@ export const RuntimeSubagentActiveStepKindSchema = z.enum([
 export type RuntimeSubagentActiveStepKind = z.infer<typeof RuntimeSubagentActiveStepKindSchema>;
 
 /** Short description of the step a working subagent is currently executing. */
-export const RuntimeSubagentActiveStepSchema = z
-  .object({
-    kind: RuntimeSubagentActiveStepKindSchema,
-    toolName: z.string().min(1).max(128).nullable(),
-    summary: z.string().min(1).max(256).nullable(),
-  })
-  .strict();
+export const RuntimeSubagentActiveStepSchema = z.object({
+  kind: RuntimeSubagentActiveStepKindSchema,
+  toolName: z.string().min(1).max(128).nullable(),
+  summary: z.string().min(1).max(256).nullable(),
+});
 export type RuntimeSubagentActiveStep = z.infer<typeof RuntimeSubagentActiveStepSchema>;
 
 /**
@@ -300,62 +337,56 @@ export type RuntimeSubagentActiveStep = z.infer<typeof RuntimeSubagentActiveStep
  * `directInput: false` states honestly that the child lives inside the parent process and accepts
  * coordination only through the parent rather than direct user prompts.
  */
-export const RuntimeSubagentSchema = z
-  .object({
-    conversationId: z.uuid(),
-    parentSessionId: z.uuid(),
-    role: z.string().min(1).max(256).nullable(),
-    typeName: z.string().min(1).max(128).nullable(),
-    agentName: z.string().min(1).max(128).nullable(),
-    state: RuntimeSubagentStateSchema,
-    stepCount: z.number().int().nonnegative().nullable(),
-    nestingDepth: z.number().int().nonnegative().nullable(),
-    directInput: z.literal(false),
-    context: RuntimeSubagentContextSchema.nullable().optional(),
-    activeStep: RuntimeSubagentActiveStepSchema.nullable().optional(),
-    updatedAt: z.iso.datetime().nullable().optional(),
-  })
-  .strict();
+export const RuntimeSubagentSchema = z.object({
+  conversationId: z.uuid(),
+  parentSessionId: z.uuid(),
+  role: z.string().min(1).max(256).nullable(),
+  typeName: z.string().min(1).max(128).nullable(),
+  agentName: z.string().min(1).max(128).nullable(),
+  state: RuntimeSubagentStateSchema,
+  stepCount: z.number().int().nonnegative().nullable(),
+  nestingDepth: z.number().int().nonnegative().nullable(),
+  directInput: z.literal(false),
+  context: RuntimeSubagentContextSchema.nullable().optional(),
+  activeStep: RuntimeSubagentActiveStepSchema.nullable().optional(),
+  updatedAt: z.iso.datetime().nullable().optional(),
+});
 export type RuntimeSubagent = z.infer<typeof RuntimeSubagentSchema>;
 
 export const RuntimeBackgroundTaskStateSchema = z.enum(['running', 'exited', 'stopped', 'unknown']);
 export type RuntimeBackgroundTaskState = z.infer<typeof RuntimeBackgroundTaskStateSchema>;
 
 /** Background shell command or daemon launched by a runtime that outlives its originating tool call. */
-export const RuntimeBackgroundTaskSchema = z
-  .object({
-    callId: z.string().min(1).max(256),
-    taskId: z.string().min(1).max(256).nullable(),
-    command: z.string().min(1).max(1_024),
-    cwd: z.string().min(1).max(1_024).nullable(),
-    isDaemon: z.boolean(),
-    startedAt: z.iso.datetime(),
-    state: RuntimeBackgroundTaskStateSchema,
-    endedAt: z.iso.datetime().nullable(),
-    exitCode: z.number().int().nullable(),
-    outputPath: z.string().max(1_024).nullable(),
-    outputPreview: z.string().max(2_048).nullable(),
-    pid: z.number().int().positive().nullable(),
-  })
-  .strict();
+export const RuntimeBackgroundTaskSchema = z.object({
+  callId: z.string().min(1).max(256),
+  taskId: z.string().min(1).max(256).nullable(),
+  command: z.string().min(1).max(1_024),
+  cwd: z.string().min(1).max(1_024).nullable(),
+  isDaemon: z.boolean(),
+  startedAt: z.iso.datetime(),
+  state: RuntimeBackgroundTaskStateSchema,
+  endedAt: z.iso.datetime().nullable(),
+  exitCode: z.number().int().nullable(),
+  outputPath: z.string().max(1_024).nullable(),
+  outputPreview: z.string().max(2_048).nullable(),
+  pid: z.number().int().positive().nullable(),
+});
 export type RuntimeBackgroundTask = z.infer<typeof RuntimeBackgroundTaskSchema>;
 
 export const RuntimeScheduleWaitStateSchema = z.enum(['waiting', 'fired', 'cancelled']);
 export type RuntimeScheduleWaitState = z.infer<typeof RuntimeScheduleWaitStateSchema>;
 
 /** Scheduled timer or recurring wait opened by the runtime between turns. */
-export const RuntimeScheduleWaitSchema = z
-  .object({
-    callId: z.string().min(1).max(256),
-    prompt: z.string().max(1_024).nullable(),
-    durationSeconds: z.number().int().positive().nullable(),
-    cronExpression: z.string().max(128).nullable(),
-    startedAt: z.iso.datetime(),
-    expectedAt: z.iso.datetime().nullable(),
-    state: RuntimeScheduleWaitStateSchema,
-    firedAt: z.iso.datetime().nullable(),
-  })
-  .strict();
+export const RuntimeScheduleWaitSchema = z.object({
+  callId: z.string().min(1).max(256),
+  prompt: z.string().max(1_024).nullable(),
+  durationSeconds: z.number().int().positive().nullable(),
+  cronExpression: z.string().max(128).nullable(),
+  startedAt: z.iso.datetime(),
+  expectedAt: z.iso.datetime().nullable(),
+  state: RuntimeScheduleWaitStateSchema,
+  firedAt: z.iso.datetime().nullable(),
+});
 export type RuntimeScheduleWait = z.infer<typeof RuntimeScheduleWaitSchema>;
 
 export const NativeSnapshotSchema = z

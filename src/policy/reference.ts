@@ -16,23 +16,29 @@ export const PolicyCapabilitySchema = z.enum([
   'native-agent',
   'tool-denials',
 ]);
-export const ApplicationPolicyMetadataSchema = ApplicationPolicyReferenceSchema.extend({
+const policySourceRefFields = {
+  id: PolicyIdSchema,
+  digest: PolicyDigestSchema,
+  kind: z.enum(['instructions', 'skill', 'agent']),
+};
+const applicationPolicyMetadataCommonFields = {
+  ...ApplicationPolicyReferenceSchema.shape,
   digest: PolicyDigestSchema,
   runtime: z.enum(['codex', 'opencode']),
-  sources: z
-    .array(
-      z
-        .object({
-          id: PolicyIdSchema,
-          digest: PolicyDigestSchema,
-          kind: z.enum(['instructions', 'skill', 'agent']),
-        })
-        .strict(),
-    )
-    .min(1)
-    .max(32),
   capabilities: z.array(PolicyCapabilitySchema).min(1).max(4),
-}).strict();
+};
+/** Forward-tolerant wire-output schema for application policy metadata. */
+export const ApplicationPolicyMetadataSchema = z.object({
+  ...applicationPolicyMetadataCommonFields,
+  sources: z.array(z.object(policySourceRefFields)).min(1).max(32),
+});
+/** Strict disk/materialization variant for `create-requests.json` and materialized policies. */
+export const ApplicationPolicyMetadataRecordSchema = z
+  .object({
+    ...applicationPolicyMetadataCommonFields,
+    sources: z.array(z.object(policySourceRefFields).strict()).min(1).max(32),
+  })
+  .strict();
 export type ApplicationPolicyMetadata = z.infer<typeof ApplicationPolicyMetadataSchema>;
 /**
  * Why a policy is not applied, as a code — never a message, a path or a native error.
@@ -62,7 +68,6 @@ export const ApplicationPolicyEvidenceSchema = z
     /** Set by every producer here when the state is `unavailable`, and meaningless on any other. */
     reason: PolicyUnavailableReasonSchema.optional(),
   })
-  .strict()
   .refine(
     (value) => value.reason === undefined || value.state === 'unavailable',
     'Only an unavailable policy has a reason',

@@ -82,7 +82,7 @@ export type UsageSourceReason = z.infer<typeof UsageSourceReasonSchema>;
  * - `reasoningTokens` is the thinking/reasoning subset of `outputTokens` (`<=`).
  */
 export const MachineUsageTokenTotalsSchema = z
-  .strictObject({
+  .object({
     uncachedInputTokens: NonNegativeInt,
     cachedInputTokens: NonNegativeInt,
     cacheCreationTokens: NonNegativeInt,
@@ -119,7 +119,7 @@ export function totalTokensOf(totals: MachineUsageTokenTotals): number {
   return promptTokensOf(totals) + totals.outputTokens;
 }
 
-const BaseUsageSliceSchema = z.strictObject({
+const BaseUsageSliceSchema = z.object({
   /** Opaque SHA-256 fingerprint of the owning `sources[]` entry on this machine. */
   sourceFingerprint: Sha256HexSchema,
   provider: UsageProviderSchema,
@@ -166,7 +166,7 @@ export const MachineUsageUnattributedSchema = BaseUsageSliceSchema.refine(
 export type MachineUsageUnattributed = z.infer<typeof MachineUsageUnattributedSchema>;
 
 /** One scanned provider root on this machine, carrying opaque hashes instead of filesystem paths. */
-export const MachineUsageSourceSchema = z.strictObject({
+export const MachineUsageSourceSchema = z.object({
   fingerprint: Sha256HexSchema,
   /** Opaque same-host physical directory identity `(dev, ino)` for alias detection, null if missing. */
   physicalSourceId: Sha256HexSchema.nullable(),
@@ -185,7 +185,7 @@ export const MachineUsageSourceSchema = z.strictObject({
 export type MachineUsageSource = z.infer<typeof MachineUsageSourceSchema>;
 
 /** Per-provider summary deduplicated across all roots/profiles of that provider on this machine. */
-export const MachineUsageProviderSummarySchema = z.strictObject({
+export const MachineUsageProviderSummarySchema = z.object({
   provider: UsageProviderSchema,
   status: UsageSourceStatusSchema,
   distinctSessions: NonNegativeInt,
@@ -223,7 +223,7 @@ export type MachineUsageSummaryInput = z.input<typeof MachineUsageSummaryInputSc
 export type MachineUsageSummaryQuery = z.output<typeof MachineUsageSummaryInputSchema>;
 
 export const MachineUsageSummarySchema = z
-  .strictObject({
+  .object({
     contractVersion: z.literal(1),
     machine: z.string().min(1).max(128),
     readAt: z.iso.datetime(),

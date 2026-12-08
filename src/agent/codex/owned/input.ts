@@ -1,6 +1,7 @@
 import type { CodexSession } from 'stitchkit/agent-executor/codex';
 import { findCodexTurnByClientId } from 'stitchkit/agent-executor/codex';
 import { resolveMessageAttachments } from '../../../attachments/pins.ts';
+import { type ChatHoldKind, holdKindOf } from '../../../chat/holdKind.ts';
 import { nativeDeliveryHold } from '../../../chat/settlement.ts';
 import { contextMutationPending } from '../../../context/store.ts';
 import { tryNativeAdmission } from '../../../runtime/admission.ts';
@@ -119,14 +120,15 @@ async function applyLocked(
       await writeRuntimeInput(m, session, { ...input, phase: 'accepted', turnId: receipt.id });
     return false;
   }
-  const hold = (reason: string) => deps.hold(session.name, input.messageId, reason);
+  const hold = (reason: string, kind: ChatHoldKind = 'other') =>
+    deps.hold(session.name, input.messageId, reason, kind);
   const observed = snapshot();
   if (contextMutationPending(m, session)) return false;
   if (!observed.connected || observed.state !== 'idle' || observed.turn?.status === 'inProgress')
     return false;
   const hasTerminal = !usesDirectSessionHost(m, session);
   if (hasTerminal && (await deps.typing(m, session.name, 3))) {
-    await hold('a human typed in that pane a moment ago');
+    await hold('a human typed in that pane a moment ago', 'human-typing');
     return false;
   }
   let gated = false;
@@ -139,7 +141,7 @@ async function applyLocked(
       }
       const inspection = inspectNativeCodexInput(await deps.capture(m, session.name, 40));
       if (inspection.state !== 'deliverable') {
-        await hold(inspection.reason);
+        await hold(inspection.reason, holdKindOf(inspection.state));
         return false;
       }
     }
@@ -149,7 +151,10 @@ async function applyLocked(
         : await resumeCodexAppThreadContext(executor, session.uuid);
     const reason = appThreadHoldReason(context.thread);
     if (reason !== null || context.thread.status.type !== 'idle') {
-      await hold(reason ?? 'native runtime is not idle');
+      await hold(
+        reason ?? 'native runtime is not idle',
+        context.thread.status.type === 'active' ? 'working' : 'other',
+      );
       return false;
     }
     const current = deps.sessions(m).find((row) => row.name === session.name);

@@ -40,10 +40,86 @@ const NativeConfigReadSchema = z.object({
   config: z.looseObject({
     approval_policy: z.unknown().optional(),
     sandbox_mode: z.unknown().optional(),
+    model_reasoning_effort: z.string().nullable().optional(),
     mcp_servers: z.record(z.string(), z.unknown()).optional(),
     plugins: z.record(z.string(), z.unknown()).optional(),
   }),
 });
+
+const NativeModelListPageSchema = z.object({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      model: z.string().optional(),
+      defaultReasoningEffort: z.string().nullable().optional(),
+      supportedReasoningEfforts: z.array(z.looseObject({ reasoningEffort: z.string() })).optional(),
+    }),
+  ),
+  nextCursor: z.string().nullable(),
+});
+
+async function resolveModelDefaultEffort(
+  controls: Pick<CodexSession, 'listModels'>,
+  selectedModel: { provider: string; model: string } | undefined,
+  hostEffort: string | null | undefined,
+  preferModelDefault: boolean,
+): Promise<string | undefined> {
+  if (selectedModel === undefined || selectedModel.provider !== 'openai') {
+    return undefined;
+  }
+  const hasHostEffort = typeof hostEffort === 'string' && hostEffort.trim() !== '';
+  if (!preferModelDefault && !hasHostEffort) {
+    return undefined;
+  }
+  try {
+    let cursor: string | null = null;
+    for (let page = 0; page < 8; page++) {
+      const parsed = NativeModelListPageSchema.safeParse(
+        await controls.listModels({
+          limit: 64,
+          includeHidden: true,
+          ...(cursor === null ? {} : { cursor }),
+        }),
+      );
+      if (!parsed.success) return undefined;
+      const matched = parsed.data.data.find(
+        (entry) => (entry.model ?? entry.id) === selectedModel.model,
+      );
+      if (matched !== undefined) {
+        const supported = matched.supportedReasoningEfforts;
+        if (preferModelDefault) {
+          // Explicit `modelSelection` omitting `effort` on initial admission uses the model's own
+          // advertised default reasoning effort so host config (`model_reasoning_effort`) never
+          // leaks into `selection.json` or subsequent turns.
+          if (
+            typeof matched.defaultReasoningEffort === 'string' &&
+            matched.defaultReasoningEffort.length > 0
+          ) {
+            return matched.defaultReasoningEffort;
+          }
+          if (
+            supported !== undefined &&
+            hasHostEffort &&
+            !supported.some((item) => item.reasoningEffort === hostEffort)
+          ) {
+            const fallback = supported[0]?.reasoningEffort;
+            return typeof fallback === 'string' && fallback.length > 0 ? fallback : undefined;
+          }
+          return undefined;
+        }
+        if (supported === undefined) return undefined;
+        if (supported.some((item) => item.reasoningEffort === hostEffort)) return undefined;
+        const fallback = matched.defaultReasoningEffort ?? supported[0]?.reasoningEffort;
+        return typeof fallback === 'string' && fallback.length > 0 ? fallback : undefined;
+      }
+      if (parsed.data.nextCursor === null || parsed.data.nextCursor === cursor) break;
+      cursor = parsed.data.nextCursor;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
 
 const SandboxModeSchema = z.enum(['read-only', 'workspace-write', 'danger-full-access']);
 const ApprovalPolicySchema = z.union([
@@ -71,13 +147,22 @@ export async function openOwnedThread(
   fork: NativeForkIntent | null,
   callbacks: OpenOwnedThreadCallbacks,
   signal: AbortSignal,
-): Promise<{ session: CodexSession; response: CodexAppThreadContext }> {
+): Promise<{
+  session: CodexSession;
+  response: CodexAppThreadContext;
+  resolvedEffort: string | undefined;
+}> {
   const application =
     initial.applicationPolicy === undefined
       ? null
       : verifyApplicationPolicy(m, 'codex', initial.applicationPolicy);
   const currentSelection = readSelection(m, initial);
-  const selectedModel = currentSelection?.options.model ?? initial.modelSelection;
+  const desiredOptions = currentSelection?.options ?? fork?.source.selection;
+  const selectedModel = desiredOptions?.model ?? initial.modelSelection;
+  const selectedEffort =
+    desiredOptions?.runtime === 'codex' ? desiredOptions.effort : initial.modelSelection?.effort;
+  const preferModelDefault = desiredOptions === undefined && initial.modelSelection !== undefined;
+  let resolvedEffort: string | undefined = selectedEffort;
   const developerInstructions = ownedCodexDeveloperInstructions(initial, m);
 
   const driver = createCodexSocketDriver(ownedCodexSocket(m, initial.name), {
@@ -104,6 +189,15 @@ export async function openOwnedThread(
         const nativeConfig = NativeConfigReadSchema.parse(
           await controls.readConfig({ includeLayers: false, cwd }),
         );
+        const threadEffort =
+          selectedEffort ??
+          (await resolveModelDefaultEffort(
+            controls,
+            selectedModel,
+            nativeConfig.config.model_reasoning_effort,
+            preferModelDefault,
+          ));
+        resolvedEffort = threadEffort;
         const disabledServers: Record<string, JsonRpcValue> = Object.fromEntries(
           Object.keys(nativeConfig.config.mcp_servers ?? {}).map((name) => [
             name,
@@ -120,6 +214,7 @@ export async function openOwnedThread(
           config: {
             mcp_servers: disabledServers,
             plugins: disabledPlugins,
+            ...(threadEffort === undefined ? {} : { model_reasoning_effort: threadEffort }),
             'sandbox_workspace_write.writable_roots': [initial.dir],
             'sandbox_workspace_write.exclude_tmpdir_env_var': true,
             'sandbox_workspace_write.exclude_slash_tmp': true,
@@ -147,11 +242,25 @@ export async function openOwnedThread(
       const sandbox = parsed?.success
         ? SandboxModeSchema.safeParse(parsed.data.config.sandbox_mode)
         : null;
-      if (!approval?.success && !sandbox?.success && overlayMcp === null) return undefined;
+      const threadEffort =
+        selectedEffort ??
+        (await resolveModelDefaultEffort(
+          controls,
+          selectedModel,
+          parsed?.success ? parsed.data.config.model_reasoning_effort : undefined,
+          preferModelDefault,
+        ));
+      resolvedEffort = threadEffort;
+      const config: Record<string, JsonRpcValue> = {
+        ...(overlayMcp === null ? {} : { mcp_servers: overlayMcp }),
+        ...(threadEffort === undefined ? {} : { model_reasoning_effort: threadEffort }),
+      };
+      const hasConfig = Object.keys(config).length > 0;
+      if (!approval?.success && !sandbox?.success && !hasConfig) return undefined;
       return {
         ...(approval?.success ? { approvalPolicy: approval.data } : {}),
         ...(sandbox?.success ? { sandbox: sandbox.data } : {}),
-        ...(overlayMcp === null ? {} : { config: { mcp_servers: overlayMcp } }),
+        ...(hasConfig ? { config } : {}),
       };
     },
     verifyThread: async ({ nativeThreadId, threadContext, controls }) => {
@@ -243,7 +352,7 @@ export async function openOwnedThread(
 
   const session = await openSession();
   const response = CodexAppThreadContextSchema.parse(session.threadContext);
-  return { session, response };
+  return { session, response, resolvedEffort };
 }
 
 /** Start a managed turn through a live StitchKit `CodexSession`, enforcing `beforeStart` first. */
@@ -271,6 +380,8 @@ export async function bootstrapOwnedThread(input: {
   /** The client message id of the bootstrap turn — immutable, so a retry is the same turn. */
   clientId: string;
   response: CodexAppThreadContext;
+  /** Resolved default effort when explicit `modelSelection` omitted `effort` on initial admission. */
+  defaultEffort?: string | undefined;
   signal: AbortSignal;
   /** Throws once the connection has failed or closed. */
   alive: () => void;
@@ -278,7 +389,14 @@ export async function bootstrapOwnedThread(input: {
   started: () => void;
 }): Promise<void> {
   const { executor, m, session } = input;
-  const policy = await prepareManagedCodexTurn(executor, m, session, input.response);
+  const policy = await prepareManagedCodexTurn(
+    executor,
+    m,
+    session,
+    input.response,
+    undefined,
+    input.defaultEffort,
+  );
   const start = async () => {
     await startOwnedCodexTurn(executor, input.clientId, codexTextInput(BOOTSTRAP_PROMPT), policy);
     input.started();

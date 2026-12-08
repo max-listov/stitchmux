@@ -1,4 +1,9 @@
 import type { ExecutorDelta } from 'stitchkit/agent-executor';
+import {
+  makeNativeTurnError,
+  type NativeTurnError,
+  nativeTurnErrorFromExecutorKind,
+} from '../../../runtime/projectionSchema.ts';
 
 /**
  * What the session is doing, derived from `stitchkit/agent-executor` deltas and operator controls.
@@ -14,6 +19,8 @@ export interface TurnState {
   outstanding: number;
   /** Record types this driver did not recognise, kept so they surface instead of vanishing. */
   unhandled: readonly string[];
+  /** Structured failure captured for the current or most recently failed turn, or null. */
+  error: NativeTurnError | null;
 }
 
 export const initialTurn: TurnState = {
@@ -21,9 +28,11 @@ export const initialTurn: TurnState = {
   state: 'idle',
   outstanding: 0,
   unhandled: [],
+  error: null,
 };
 
 export type TurnEvent =
+  | { step: 'started' }
   | { step: 'delta'; delta: ExecutorDelta }
   | { step: 'answered' }
   | { step: 'interrupted' }
@@ -34,10 +43,18 @@ const isRunning = (status: TurnStatus | null): boolean =>
 
 /** Advance turn state by one `ExecutorDelta` or lifecycle step. */
 export function advanceTurn(current: TurnState, event: TurnEvent): TurnState {
+  if (event.step === 'started')
+    return { ...current, status: 'inProgress', state: 'working', error: null };
   if (event.step === 'failed')
-    return { ...current, status: 'failed', state: 'idle', outstanding: 0 };
+    return {
+      ...current,
+      status: 'failed',
+      state: 'idle',
+      outstanding: 0,
+      error: current.error ?? makeNativeTurnError('runtime_error', event.error),
+    };
   if (event.step === 'interrupted')
-    return { ...current, status: 'interrupted', state: 'idle', outstanding: 0 };
+    return { ...current, status: 'interrupted', state: 'idle', outstanding: 0, error: null };
   if (event.step === 'answered') {
     const outstanding = Math.max(0, current.outstanding - 1);
     return {
@@ -48,7 +65,13 @@ export function advanceTurn(current: TurnState, event: TurnEvent): TurnState {
   }
   const { delta } = event;
   if (delta.type === 'error') {
-    if (delta.kind !== 'unhandled') return current;
+    if (delta.kind !== 'unhandled') {
+      if (!isRunning(current.status)) return current;
+      return {
+        ...current,
+        error: nativeTurnErrorFromExecutorKind(delta.kind, delta.message),
+      };
+    }
     const label = delta.raw.type;
     return {
       ...current,
@@ -74,10 +97,12 @@ export function advanceTurn(current: TurnState, event: TurnEvent): TurnState {
     };
   }
   if (delta.type === 'turn-end') {
+    const status = isRunning(current.status) ? delta.outcome : current.status;
     return {
       ...current,
-      status: isRunning(current.status) ? delta.outcome : current.status,
+      status,
       state: current.outstanding > 0 ? current.state : 'idle',
+      error: status === 'failed' ? current.error : null,
     };
   }
   if (

@@ -51,6 +51,8 @@ const CONSUMER_TYPECHECK_PROOF = `import {
   AccountWatchSnapshotSchema,
   type AttributedActor,
   AttributedActorSchema,
+  type ChatHoldKind,
+  ChatHoldKindSchema,
   classifyControlFailure,
   classifyPromptTier,
   controlContract,
@@ -60,6 +62,8 @@ const CONSUMER_TYPECHECK_PROOF = `import {
   createInjectedControlClient,
   createUnaryControlClient,
   currentExternalStatus,
+  type DeliveryHold,
+  DeliveryHoldSchema,
   ExternalAdoptReceiptSchema,
   ExternalAdoptRequestSchema,
   ExternalDiscoverRequestSchema,
@@ -86,6 +90,10 @@ const CONSUMER_TYPECHECK_PROOF = `import {
   MachineUsageSummarySchema,
   MachineUsageTokenTotalsSchema,
   NativeContextUsageSchema,
+  type NativeTurnError,
+  type NativeTurnErrorCode,
+  NativeTurnErrorCodeSchema,
+  NativeTurnErrorSchema,
   type OperationEffect,
   OriginTokenSchema,
   PermissionModeSchema,
@@ -211,6 +219,21 @@ const forbiddenOwnerNotificationOrigin: GrantMessageOrigin = {
   ownerNotifications: true,
 };
 
+const sampleHoldKind: ChatHoldKind = ChatHoldKindSchema.parse('input-busy');
+const sampleDeliveryHold: DeliveryHold = DeliveryHoldSchema.parse({
+  messageId: '00000000-0000-4000-8000-000000000000',
+  kind: sampleHoldKind,
+  reason: 'composer occupied',
+  since: '2026-01-01T00:00:00.000Z',
+});
+const sampleTurnErrorCode: NativeTurnErrorCode = NativeTurnErrorCodeSchema.parse('rate_limit');
+// @ts-expect-error An unknown turn error code must be rejected by the published types.
+const invalidTurnErrorCode: NativeTurnErrorCode = 'not_a_turn_error';
+const sampleTurnError: NativeTurnError = NativeTurnErrorSchema.parse({
+  code: sampleTurnErrorCode,
+  message: 'Weekly limit reached',
+});
+
 export {
   AccountListResultSchema,
   AccountWatchSnapshotSchema,
@@ -218,10 +241,12 @@ export {
   adoptExternal,
   AttributedActorSchema,
   chatEffect,
+  ChatHoldKindSchema,
   controlHostContract,
   createExternalStatusEncoder,
   currentExternalStatus,
   declaredSleepRefusal,
+  DeliveryHoldSchema,
   discoverEffect,
   discoverExternal,
   ExternalAdoptReceiptSchema,
@@ -241,6 +266,7 @@ export {
   HostMacosTmuxAgentSchema,
   inspectHost,
   invalidEffect,
+  invalidTurnErrorCode,
   isNonRetryableControlFailure,
   isReservedSessionEnvName,
   listAccounts,
@@ -249,6 +275,8 @@ export {
   MachineUsageSummarySchema,
   MonitoringSnapshotReadSchema,
   NativeContextUsageSchema,
+  NativeTurnErrorCodeSchema,
+  NativeTurnErrorSchema,
   OriginTokenSchema,
   PermissionModeSchema,
   profile,
@@ -261,11 +289,13 @@ export {
   reconcileUnknownDelivery,
   refusals,
   RuntimeSubagentSchema,
+  sampleDeliveryHold,
   sampleEnv,
   sampleGrantIssueInput,
   sampleGrantOrigin,
   sampleSubagentContext,
   sampleSubagentStep,
+  sampleTurnError,
   reservedEnvFlag,
   SessionChatRequestSchema,
   SessionChatResponseSchema,
@@ -377,6 +407,8 @@ export async function packageClient(
           '.': [
             'AttributedActorSchema',
             'CONTROL_CLIENT_VERSION',
+            'ChatHoldKindSchema',
+            'DeliveryHoldSchema',
             'GrantMessageOriginInputSchema',
             'GrantMessageOriginSchema',
             'GrantSessionEnvironmentSchema',
@@ -388,6 +420,8 @@ export async function packageClient(
             'MachineUsageSummarySchema',
             'MachineUsageTokenTotalsSchema',
             'MachineUsageUnattributedSchema',
+            'NativeTurnErrorCodeSchema',
+            'NativeTurnErrorSchema',
             'OriginTokenSchema',
             'SESSION_ENV_NAME_RE',
             'SessionEnvEntrySchema',

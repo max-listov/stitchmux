@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   AgentKindSchema,
   AppNamespaceSchema,
+  ManagedPeerOutputSchema,
   ManagedPeerSchema,
   SESSION_NAME_RE,
 } from '../../chat/identitySchema.ts';
@@ -9,6 +10,7 @@ import { ProfileNameSchema } from '../../config/claudeProfileSchema.ts';
 import {
   LaunchRecipeMetadataSchema,
   LaunchRecipeReferenceSchema,
+  ModelSelectionOutputSchema,
   ModelSelectionSchema,
   NativeSessionSchema,
 } from '../../config/launchSchema.ts';
@@ -20,7 +22,10 @@ import {
 import { RuntimeCapabilitiesSchema } from '../../runtime/capabilities.ts';
 import { SessionEnvironmentSchema } from '../../runtime/envOverlaySchema.ts';
 import { SessionMcpServersSchema } from '../../runtime/mcpOverlaySchema.ts';
-import { SandboxPolicySchema, SessionResourceLimitsSchema } from '../../runtime/sandboxSchema.ts';
+import {
+  SandboxPolicySchema,
+  SessionResourceLimitsOutputSchema,
+} from '../../runtime/sandboxSchema.ts';
 
 export const ControlCreateSchema = z
   .object({
@@ -50,35 +55,31 @@ export const ControlCreateSchema = z
   })
   .strict();
 export type ControlCreate = z.input<typeof ControlCreateSchema>;
-export const ControlCreateReceiptSchema = z
-  .object({
-    requestId: z.uuid(),
-    target: ManagedPeerSchema,
-    workspace: z.string().startsWith('/').max(4_096),
-    registrationGeneration: z.uuid(),
-    duplicate: z.boolean(),
-    profile: ProfileNameSchema.optional(),
-    launchRecipe: LaunchRecipeMetadataSchema.optional(),
-    modelSelection: ModelSelectionSchema.optional(),
-    applicationPolicy: ApplicationPolicyEvidenceSchema.optional(),
-    delegation: DelegationEvidenceSchema.optional(),
-    nativeSession: NativeSessionSchema.optional(),
-    driverCapabilities: RuntimeCapabilitiesSchema.optional(),
-    appNamespace: AppNamespaceSchema.optional(),
-    sandbox: SandboxPolicySchema.optional(),
-    resourceLimits: SessionResourceLimitsSchema.optional(),
-  })
-  .strict();
+export const ControlCreateReceiptSchema = z.object({
+  requestId: z.uuid(),
+  target: ManagedPeerOutputSchema,
+  workspace: z.string().startsWith('/').max(4_096),
+  registrationGeneration: z.uuid(),
+  duplicate: z.boolean(),
+  profile: ProfileNameSchema.optional(),
+  launchRecipe: LaunchRecipeMetadataSchema.optional(),
+  modelSelection: ModelSelectionOutputSchema.optional(),
+  applicationPolicy: ApplicationPolicyEvidenceSchema.optional(),
+  delegation: DelegationEvidenceSchema.optional(),
+  nativeSession: NativeSessionSchema.optional(),
+  driverCapabilities: RuntimeCapabilitiesSchema.optional(),
+  appNamespace: AppNamespaceSchema.optional(),
+  sandbox: SandboxPolicySchema.optional(),
+  resourceLimits: SessionResourceLimitsOutputSchema.optional(),
+});
 export type ControlCreateReceipt = z.infer<typeof ControlCreateReceiptSchema>;
-export const ControlArchiveReceiptSchema = z
-  .object({
-    target: ManagedPeerSchema,
-    archived: z.literal(true),
-    duplicate: z.boolean(),
-    stopped: z.boolean(),
-    remainingBackgroundPids: z.array(z.number().int().positive()).max(64).optional(),
-  })
-  .strict();
+export const ControlArchiveReceiptSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  archived: z.literal(true),
+  duplicate: z.boolean(),
+  stopped: z.boolean(),
+  remainingBackgroundPids: z.array(z.number().int().positive()).max(64).optional(),
+});
 export type ControlArchiveReceipt = z.infer<typeof ControlArchiveReceiptSchema>;
 
 export const ControlRenameSchema = z
@@ -89,11 +90,9 @@ export const ControlRenameSchema = z
   .strict();
 export type ControlRename = z.input<typeof ControlRenameSchema>;
 
-export const ControlRenameReceiptSchema = z
-  .object({
-    previousTarget: ManagedPeerSchema,
-    target: ManagedPeerSchema,
-    restarted: z.boolean(),
-  })
-  .strict();
+export const ControlRenameReceiptSchema = z.object({
+  previousTarget: ManagedPeerOutputSchema,
+  target: ManagedPeerOutputSchema,
+  restarted: z.boolean(),
+});
 export type ControlRenameReceipt = z.infer<typeof ControlRenameReceiptSchema>;

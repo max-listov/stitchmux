@@ -9,14 +9,12 @@ export const ACCOUNT_WATCH_MAX_READERS = 16;
 export const AccountProviderSchema = z.enum(['claude', 'codex', 'antigravity']);
 export type AccountProvider = z.infer<typeof AccountProviderSchema>;
 
-export const AccountProblemSchema = z
-  .object({
-    machine: z.string(),
-    profile: z.string(),
-    provider: AccountProviderSchema,
-    reason: z.string(),
-  })
-  .strict();
+export const AccountProblemSchema = z.object({
+  machine: z.string(),
+  profile: z.string(),
+  provider: AccountProviderSchema,
+  reason: z.string(),
+});
 export type AccountProblem = z.infer<typeof AccountProblemSchema>;
 
 export const AccountListInputSchema = z
@@ -26,15 +24,13 @@ export const AccountListInputSchema = z
   .strict();
 export type AccountListInput = z.input<typeof AccountListInputSchema>;
 
-export const AccountListResultSchema = z
-  .object({
-    version: z.string(),
-    machine: z.string(),
-    observedAt: z.iso.datetime(),
-    accounts: z.array(FleetAccountSchema),
-    problems: z.array(AccountProblemSchema),
-  })
-  .strict();
+export const AccountListResultSchema = z.object({
+  version: z.string(),
+  machine: z.string(),
+  observedAt: z.iso.datetime(),
+  accounts: z.array(FleetAccountSchema),
+  problems: z.array(AccountProblemSchema),
+});
 export type AccountListResult = z.infer<typeof AccountListResultSchema>;
 
 export const AccountProbeInputSchema = z
@@ -47,14 +43,14 @@ export const AccountProbeInputSchema = z
 export type AccountProbeInput = z.input<typeof AccountProbeInputSchema>;
 
 export const AccountProbeOutcomeSchema = z.union([
-  z.strictObject({
+  z.object({
     key: z.string(),
     provider: AccountProviderSchema,
     profile: z.string(),
     action: z.literal('probed'),
     ok: z.literal(true),
   }),
-  z.strictObject({
+  z.object({
     key: z.string(),
     provider: AccountProviderSchema,
     profile: z.string(),
@@ -62,7 +58,7 @@ export const AccountProbeOutcomeSchema = z.union([
     ok: z.literal(false),
     error: z.string(),
   }),
-  z.strictObject({
+  z.object({
     key: z.string(),
     provider: AccountProviderSchema,
     profile: z.string(),
@@ -72,32 +68,28 @@ export const AccountProbeOutcomeSchema = z.union([
 ]);
 export type AccountProbeOutcome = z.infer<typeof AccountProbeOutcomeSchema>;
 
-export const AccountProbeResultSchema = z
-  .object({
-    version: z.string(),
-    machine: z.string(),
-    observedAt: z.iso.datetime(),
-    outcomes: z.array(AccountProbeOutcomeSchema),
-    accounts: z.array(FleetAccountSchema),
-    problems: z.array(AccountProblemSchema),
-  })
-  .strict();
+export const AccountProbeResultSchema = z.object({
+  version: z.string(),
+  machine: z.string(),
+  observedAt: z.iso.datetime(),
+  outcomes: z.array(AccountProbeOutcomeSchema),
+  accounts: z.array(FleetAccountSchema),
+  problems: z.array(AccountProblemSchema),
+});
 export type AccountProbeResult = z.infer<typeof AccountProbeResultSchema>;
 
-export const AccountWatchSnapshotSchema = z
-  .object({
-    protocol: z.literal(1),
-    version: z.string(),
-    machine: z.string(),
-    generation: z.uuid(),
-    sequence: z.number().int().nonnegative(),
-    status: z.enum(['live', 'unavailable']),
-    reason: z.string().nullable(),
-    observedAt: z.iso.datetime(),
-    accounts: z.array(FleetAccountSchema),
-    problems: z.array(AccountProblemSchema),
-  })
-  .strict();
+export const AccountWatchSnapshotSchema = z.object({
+  protocol: z.literal(1),
+  version: z.string(),
+  machine: z.string(),
+  generation: z.uuid(),
+  sequence: z.number().int().nonnegative(),
+  status: z.enum(['live', 'unavailable']),
+  reason: z.string().nullable(),
+  observedAt: z.iso.datetime(),
+  accounts: z.array(FleetAccountSchema),
+  problems: z.array(AccountProblemSchema),
+});
 export type AccountWatchSnapshot = z.infer<typeof AccountWatchSnapshotSchema>;
 
 export const HostModeSchema = z.enum(['system', 'plugin']);
@@ -112,110 +104,94 @@ export const HostProviderBinaryNameSchema = z.enum([
 ]);
 export type HostProviderBinaryName = z.infer<typeof HostProviderBinaryNameSchema>;
 
-export const HostBinaryCandidateSchema = z
-  .object({
-    path: z.string().min(1),
-    resolvedPath: z.string().min(1),
-    version: z.string().nullable(),
-    error: z.string().nullable(),
-  })
-  .strict();
+export const HostBinaryCandidateSchema = z.object({
+  path: z.string().min(1),
+  resolvedPath: z.string().min(1),
+  version: z.string().nullable(),
+  error: z.string().nullable(),
+});
 export type HostBinaryCandidate = z.infer<typeof HostBinaryCandidateSchema>;
 
-export const HostProviderBinaryStatusSchema = z
-  .object({
-    provider: HostProviderBinaryNameSchema,
-    configuredPath: z.string().nullable(),
-    exists: z.boolean(),
-    executable: z.boolean(),
-    version: z.string().nullable(),
-    minVersion: z.string().nullable(),
-    supported: z.boolean().nullable(),
-    error: z.string().nullable(),
-    candidates: z.array(HostBinaryCandidateSchema),
-  })
-  .strict();
+export const HostProviderBinaryStatusSchema = z.object({
+  provider: HostProviderBinaryNameSchema,
+  configuredPath: z.string().nullable(),
+  exists: z.boolean(),
+  executable: z.boolean(),
+  version: z.string().nullable(),
+  minVersion: z.string().nullable(),
+  supported: z.boolean().nullable(),
+  error: z.string().nullable(),
+  candidates: z.array(HostBinaryCandidateSchema),
+});
 export type HostProviderBinaryStatus = z.infer<typeof HostProviderBinaryStatusSchema>;
 
-export const HostPathConflictSchema = z
-  .object({
-    provider: HostProviderBinaryNameSchema,
-    binaryName: z.string().min(1),
-    configuredPath: z.string().nullable(),
-    configuredVersion: z.string().nullable(),
-    candidates: z.array(HostBinaryCandidateSchema).min(2),
-    detail: z.string().min(1),
-  })
-  .strict();
+export const HostPathConflictSchema = z.object({
+  provider: HostProviderBinaryNameSchema,
+  binaryName: z.string().min(1),
+  configuredPath: z.string().nullable(),
+  configuredVersion: z.string().nullable(),
+  candidates: z.array(HostBinaryCandidateSchema).min(2),
+  detail: z.string().min(1),
+});
 export type HostPathConflict = z.infer<typeof HostPathConflictSchema>;
 
-export const HostUnconfiguredReasonSchema = z
-  .object({
-    provider: HostProviderBinaryNameSchema,
-    code: z.string().min(1),
-    reason: z.string().min(1),
-  })
-  .strict();
+export const HostUnconfiguredReasonSchema = z.object({
+  provider: HostProviderBinaryNameSchema,
+  code: z.string().min(1),
+  reason: z.string().min(1),
+});
 export type HostUnconfiguredReason = z.infer<typeof HostUnconfiguredReasonSchema>;
 
-export const HostMacosAppBundleSchema = z
-  .object({
-    path: z.string().min(1),
-    present: z.boolean(),
-    valid: z.boolean(),
-    bundleId: z.string().nullable(),
-    displayName: z.string().nullable(),
-    authority: z.string().nullable(),
-    error: z.string().nullable(),
-  })
-  .strict();
+export const HostMacosAppBundleSchema = z.object({
+  path: z.string().min(1),
+  present: z.boolean(),
+  valid: z.boolean(),
+  bundleId: z.string().nullable(),
+  displayName: z.string().nullable(),
+  authority: z.string().nullable(),
+  error: z.string().nullable(),
+});
 export type HostMacosAppBundle = z.infer<typeof HostMacosAppBundleSchema>;
 
-export const HostMacosTmuxAgentSchema = z
-  .object({
-    label: z.string().min(1),
-    plistPresent: z.boolean(),
-    state: z.enum(['active', 'inactive', 'unknown']),
-    pid: z.number().int().positive().nullable(),
-    serverPid: z.number().int().positive().nullable(),
-    responsiblePid: z.number().int().positive().nullable(),
-    responsibleMatchesApp: z.boolean().nullable(),
-    responsibleRunsInstalledLauncher: z.boolean().nullable(),
-    associatedBundleMatchesApp: z.boolean().nullable(),
-    processTypeMatches: z.boolean().nullable(),
-    loadedMatchesPlist: z.boolean().nullable(),
-    staleLauncherAction: z.string().min(1).nullable(),
-    staleLauncherDetail: z.string().min(1).nullable(),
-  })
-  .strict();
+export const HostMacosTmuxAgentSchema = z.object({
+  label: z.string().min(1),
+  plistPresent: z.boolean(),
+  state: z.enum(['active', 'inactive', 'unknown']),
+  pid: z.number().int().positive().nullable(),
+  serverPid: z.number().int().positive().nullable(),
+  responsiblePid: z.number().int().positive().nullable(),
+  responsibleMatchesApp: z.boolean().nullable(),
+  responsibleRunsInstalledLauncher: z.boolean().nullable(),
+  associatedBundleMatchesApp: z.boolean().nullable(),
+  processTypeMatches: z.boolean().nullable(),
+  loadedMatchesPlist: z.boolean().nullable(),
+  staleLauncherAction: z.string().min(1).nullable(),
+  staleLauncherDetail: z.string().min(1).nullable(),
+});
 export type HostMacosTmuxAgent = z.infer<typeof HostMacosTmuxAgentSchema>;
 
-export const HostMacosDoctorSchema = z
-  .object({
-    appBundle: HostMacosAppBundleSchema,
-    tmuxAgent: HostMacosTmuxAgentSchema.nullable(),
-  })
-  .strict();
+export const HostMacosDoctorSchema = z.object({
+  appBundle: HostMacosAppBundleSchema,
+  tmuxAgent: HostMacosTmuxAgentSchema.nullable(),
+});
 export type HostMacosDoctor = z.infer<typeof HostMacosDoctorSchema>;
 
 export const HostDoctorInputSchema = z.object({}).strict();
 export type HostDoctorInput = z.input<typeof HostDoctorInputSchema>;
 
-export const HostDoctorResultSchema = z
-  .object({
-    version: z.string(),
-    observedAt: z.iso.datetime(),
-    machine: z.string(),
-    mode: HostModeSchema,
-    os: z.string(),
-    configFile: z.string(),
-    stateDir: z.string(),
-    providers: z.array(HostProviderBinaryStatusSchema),
-    pathConflicts: z.array(HostPathConflictSchema),
-    unconfiguredReasons: z.array(HostUnconfiguredReasonSchema),
-    macos: HostMacosDoctorSchema.nullable(),
-  })
-  .strict();
+export const HostDoctorResultSchema = z.object({
+  version: z.string(),
+  observedAt: z.iso.datetime(),
+  machine: z.string(),
+  mode: HostModeSchema,
+  os: z.string(),
+  configFile: z.string(),
+  stateDir: z.string(),
+  providers: z.array(HostProviderBinaryStatusSchema),
+  pathConflicts: z.array(HostPathConflictSchema),
+  unconfiguredReasons: z.array(HostUnconfiguredReasonSchema),
+  macos: HostMacosDoctorSchema.nullable(),
+});
 export type HostDoctorResult = z.infer<typeof HostDoctorResultSchema>;
 
 export const ProfileAgentSchema = z.enum(['claude', 'codex', 'antigravity']);
@@ -227,17 +203,15 @@ export type ProfileSource = z.infer<typeof ProfileSourceSchema>;
 export const ProfileStorageSchema = z.enum(['default', 'file']);
 export type ProfileStorage = z.infer<typeof ProfileStorageSchema>;
 
-export const ProfileEntrySchema = z
-  .object({
-    agent: ProfileAgentSchema,
-    name: ProfileNameSchema,
-    source: ProfileSourceSchema,
-    storage: ProfileStorageSchema,
-    directory: z.string().nullable(),
-    directoryExists: z.boolean(),
-    email: z.string().nullable(),
-  })
-  .strict();
+export const ProfileEntrySchema = z.object({
+  agent: ProfileAgentSchema,
+  name: ProfileNameSchema,
+  source: ProfileSourceSchema,
+  storage: ProfileStorageSchema,
+  directory: z.string().nullable(),
+  directoryExists: z.boolean(),
+  email: z.string().nullable(),
+});
 export type ProfileEntry = z.infer<typeof ProfileEntrySchema>;
 
 export const ProfileListInputSchema = z
@@ -247,11 +221,9 @@ export const ProfileListInputSchema = z
   .strict();
 export type ProfileListInput = z.input<typeof ProfileListInputSchema>;
 
-export const ProfileListResultSchema = z
-  .object({
-    profiles: z.array(ProfileEntrySchema),
-  })
-  .strict();
+export const ProfileListResultSchema = z.object({
+  profiles: z.array(ProfileEntrySchema),
+});
 export type ProfileListResult = z.infer<typeof ProfileListResultSchema>;
 
 export const ProfileSelectorInputSchema = z
@@ -262,24 +234,22 @@ export const ProfileSelectorInputSchema = z
   .strict();
 export type ProfileSelectorInput = z.input<typeof ProfileSelectorInputSchema>;
 
-export const ProfileDoctorResultSchema = z
-  .object({
-    agent: ProfileAgentSchema,
-    profile: ProfileNameSchema,
-    source: ProfileSourceSchema,
-    storage: ProfileStorageSchema,
-    directory: z.string().nullable(),
-    directoryExists: z.boolean(),
-    executable: z.string().nullable(),
-    version: z.string().nullable(),
-    minVersion: z.string().nullable(),
-    loggedIn: z.boolean().nullable(),
-    authMethod: z.string().nullable(),
-    email: z.string().nullable(),
-    ok: z.boolean(),
-    error: z.string().nullable(),
-  })
-  .strict();
+export const ProfileDoctorResultSchema = z.object({
+  agent: ProfileAgentSchema,
+  profile: ProfileNameSchema,
+  source: ProfileSourceSchema,
+  storage: ProfileStorageSchema,
+  directory: z.string().nullable(),
+  directoryExists: z.boolean(),
+  executable: z.string().nullable(),
+  version: z.string().nullable(),
+  minVersion: z.string().nullable(),
+  loggedIn: z.boolean().nullable(),
+  authMethod: z.string().nullable(),
+  email: z.string().nullable(),
+  ok: z.boolean(),
+  error: z.string().nullable(),
+});
 export type ProfileDoctorResult = z.infer<typeof ProfileDoctorResultSchema>;
 
 export const ProfileCreateInputSchema = z
@@ -291,27 +261,23 @@ export const ProfileCreateInputSchema = z
   .strict();
 export type ProfileCreateInput = z.input<typeof ProfileCreateInputSchema>;
 
-export const ProfileCreateResultSchema = z
-  .object({
-    profile: ProfileEntrySchema,
-    createdDirectory: z.boolean(),
-    configFile: z.string(),
-  })
-  .strict();
+export const ProfileCreateResultSchema = z.object({
+  profile: ProfileEntrySchema,
+  createdDirectory: z.boolean(),
+  configFile: z.string(),
+});
 export type ProfileCreateResult = z.infer<typeof ProfileCreateResultSchema>;
 
-export const ProfileAuthStatusResultSchema = z
-  .object({
-    agent: ProfileAgentSchema,
-    profile: ProfileNameSchema,
-    directory: z.string().nullable(),
-    loggedIn: z.boolean().nullable(),
-    authMethod: z.string().nullable(),
-    email: z.string().nullable(),
-    subscription: z.string().nullable(),
-    error: z.string().nullable(),
-  })
-  .strict();
+export const ProfileAuthStatusResultSchema = z.object({
+  agent: ProfileAgentSchema,
+  profile: ProfileNameSchema,
+  directory: z.string().nullable(),
+  loggedIn: z.boolean().nullable(),
+  authMethod: z.string().nullable(),
+  email: z.string().nullable(),
+  subscription: z.string().nullable(),
+  error: z.string().nullable(),
+});
 export type ProfileAuthStatusResult = z.infer<typeof ProfileAuthStatusResultSchema>;
 
 export const ProfileAuthStartInputSchema = z
@@ -324,14 +290,14 @@ export const ProfileAuthStartInputSchema = z
 export type ProfileAuthStartInput = z.input<typeof ProfileAuthStartInputSchema>;
 
 export const ProfileAuthStartResultSchema = z.discriminatedUnion('outcome', [
-  z.strictObject({
+  z.object({
     outcome: z.literal('already-authenticated'),
     agent: ProfileAgentSchema,
     profile: ProfileNameSchema,
     email: z.string().nullable(),
     authMethod: z.string().nullable(),
   }),
-  z.strictObject({
+  z.object({
     outcome: z.literal('browser-opened'),
     agent: ProfileAgentSchema,
     profile: ProfileNameSchema,
@@ -339,7 +305,7 @@ export const ProfileAuthStartResultSchema = z.discriminatedUnion('outcome', [
     command: z.array(z.string()).min(1),
     detail: z.string(),
   }),
-  z.strictObject({
+  z.object({
     outcome: z.literal('device-code'),
     agent: ProfileAgentSchema,
     profile: ProfileNameSchema,
@@ -347,7 +313,7 @@ export const ProfileAuthStartResultSchema = z.discriminatedUnion('outcome', [
     userCode: z.string(),
     detail: z.string(),
   }),
-  z.strictObject({
+  z.object({
     outcome: z.literal('external-command-required'),
     agent: ProfileAgentSchema,
     profile: ProfileNameSchema,
@@ -356,7 +322,7 @@ export const ProfileAuthStartResultSchema = z.discriminatedUnion('outcome', [
     verificationUrl: z.string().nullable(),
     reason: z.string(),
   }),
-  z.strictObject({
+  z.object({
     outcome: z.literal('unsupported'),
     agent: ProfileAgentSchema,
     profile: ProfileNameSchema,
@@ -373,13 +339,11 @@ export const ProfileSetProviderBinInputSchema = z
   .strict();
 export type ProfileSetProviderBinInput = z.input<typeof ProfileSetProviderBinInputSchema>;
 
-export const ProfileSetProviderBinResultSchema = z
-  .object({
-    provider: HostProviderBinaryNameSchema,
-    configKey: z.enum(['claudeBin', 'codexBin', 'antigravityBin', 'opencodeBin', 'tmuxBin']),
-    path: z.string().nullable(),
-    version: z.string().nullable(),
-    configFile: z.string(),
-  })
-  .strict();
+export const ProfileSetProviderBinResultSchema = z.object({
+  provider: HostProviderBinaryNameSchema,
+  configKey: z.enum(['claudeBin', 'codexBin', 'antigravityBin', 'opencodeBin', 'tmuxBin']),
+  path: z.string().nullable(),
+  version: z.string().nullable(),
+  configFile: z.string(),
+});
 export type ProfileSetProviderBinResult = z.infer<typeof ProfileSetProviderBinResultSchema>;

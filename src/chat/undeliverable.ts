@@ -3,7 +3,7 @@ import { chatLedgerPath, sessionsPath } from '../config/paths.ts';
 import type { MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
 import { appendAck, loadAcks } from './ackLog.ts';
-import { loadCursors, saveCursors } from './cursors.ts';
+import { loadCursors, type RecipientCursorUpdate, saveRecipientCursors } from './cursors.ts';
 import { chatTargetKey, targetLabel } from './identity.ts';
 import { loadLedger } from './ledger.ts';
 import { isConditional, letterState } from './settlement.ts';
@@ -80,9 +80,11 @@ export async function settleUndeliverable(m: MachineConfig): Promise<number> {
     });
   }
   if (advanced.size > 0) {
-    for (const [key, next] of advanced)
-      cursors.delivered[key] = Math.max(cursors.delivered[key] ?? 0, next);
-    await saveCursors(m, cursors);
+    const updates = new Map<string, RecipientCursorUpdate>();
+    for (const [key, next] of advanced) {
+      updates.set(key, { delivered: next });
+    }
+    await saveRecipientCursors(m, updates);
   }
   // Recorded only after the pass completed: a throw halfway through must leave the next tick
   // looking again, not trusting a scan that did not finish.

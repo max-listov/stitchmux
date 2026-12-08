@@ -201,8 +201,8 @@ export function controlServices(
       operations.externalDiscover(input, parsePrincipal(principal), signal, remainingTimeoutMs),
     'external.adopt': ({ input, principal, signal, remainingTimeoutMs }) =>
       operations.externalAdopt(input, parsePrincipal(principal), signal, remainingTimeoutMs),
-    'message.cancel': ({ input, principal }) =>
-      operations.messageCancel(input, parsePrincipal(principal)),
+    'message.cancel': ({ input, principal, signal }) =>
+      operations.messageCancel(input, parsePrincipal(principal), signal),
     'message.operation': ({ input, principal }) => {
       const caller = scopeTarget(principal, input.target);
       return operations.messageOperation(input, caller);

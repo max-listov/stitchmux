@@ -89,6 +89,7 @@ export async function prepareManagedCodexTurn(
   session: Session,
   context: CodexAppThreadContext,
   options?: NativeTurnOptions,
+  defaultEffort?: string,
 ): Promise<CodexAppTurnPolicy | undefined> {
   const beforeStart = () => {
     if (delegationStopped(m, session)) delegationRefused('Delegated work has ended');
@@ -137,7 +138,7 @@ export async function prepareManagedCodexTurn(
       ? options.runtime === 'codex'
         ? options.effort
         : undefined
-      : session.modelSelection?.effort;
+      : (session.modelSelection?.effort ?? defaultEffort);
   if (mode === undefined)
     return {
       ...execution,
@@ -169,7 +170,9 @@ export async function prepareManagedCodexTurn(
         reasoning_effort:
           effort ??
           (preset.reasoning_effort === undefined
-            ? (context.reasoningEffort ?? null)
+            ? options !== undefined || session.modelSelection !== undefined
+              ? null
+              : (context.reasoningEffort ?? null)
             : preset.reasoning_effort),
         developer_instructions: null,
       },

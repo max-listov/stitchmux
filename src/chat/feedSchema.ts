@@ -1,14 +1,14 @@
 import { z } from 'zod';
 import { CommunicationAuthorizationSchema } from './communicationAuthorizationSchema.ts';
 import { CommunicationReceiptSchema } from './communicationReceiptSchema.ts';
-import { ChatPrincipalSchema, ChatTargetSchema } from './identitySchema.ts';
+import { ChatPrincipalOutputSchema, ChatTargetOutputSchema } from './identitySchema.ts';
 import { MessageOriginSchema, NotificationAudienceSchema } from './originSchema.ts';
 
 /** Browser-safe wire data only. Labels do not establish author or notification authority. */
 export const LogRowSchema = z.object({
   messageId: z.uuid().nullable(),
-  sender: ChatPrincipalSchema.nullable(),
-  target: ChatTargetSchema.nullable(),
+  sender: ChatPrincipalOutputSchema.nullable(),
+  target: ChatTargetOutputSchema.nullable(),
   origin: MessageOriginSchema,
   communicationAuthorization: CommunicationAuthorizationSchema.optional().describe(
     'Unverified caller claim; absence means no evidence was recorded, not permission.',
@@ -50,7 +50,7 @@ export const LOG_FRAME_MAX_BYTES = 32 * 1024;
 
 /** The cursor is an opaque producer position; consumers return it unchanged. */
 export const LogFrameSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('row'), cursor: z.string(), row: LogRowSchema }).strict(),
-  z.object({ kind: z.literal('machine'), cursor: z.string(), machine: LogMachineSchema }).strict(),
+  z.object({ kind: z.literal('row'), cursor: z.string(), row: LogRowSchema }),
+  z.object({ kind: z.literal('machine'), cursor: z.string(), machine: LogMachineSchema }),
 ]);
 export type LogFrame = z.infer<typeof LogFrameSchema>;

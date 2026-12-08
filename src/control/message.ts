@@ -27,6 +27,7 @@ import { withSessionRegistryLock } from '../session/registryLock.ts';
 import { wakeSleepingSession } from '../session/sleep/operations.ts';
 import { clearStaleRegistrationStateIfActive } from '../session/sleep/reconcile.ts';
 import { readSleep } from '../session/sleep/store.ts';
+import { readDeliveryHold } from '../session/status.ts';
 import type { ChatPrincipal, MachineConfig } from '../types.ts';
 import type { RemainingBudget } from './operations/refusal.ts';
 import { type ControlMessage, ControlMessageSchema } from './schema/message.ts';
@@ -122,6 +123,7 @@ export async function acceptControlMessage(
             });
           }
           if (hasNativeRuntime(session)) advanceMessageOperation(m, session, prior.id, 'queued');
+          const priorHold = readDeliveryHold(session.name);
           return {
             messageId: prior.id,
             origin: prior.origin ?? unknownMessageOrigin(),
@@ -130,6 +132,9 @@ export async function acceptControlMessage(
             accepted: true as const,
             duplicate: true,
             turnOptions: prior.turnOptions ?? null,
+            ...(priorHold !== null && priorHold.messageId === prior.id
+              ? { deliveryHold: priorHold }
+              : {}),
           };
         }
         if (session.delegation?.applicationAuthority !== undefined) {
@@ -239,6 +244,7 @@ export async function acceptControlMessage(
           throw refusals.errors.IDEMPOTENCY_CONFLICT({
             message: 'Message identity changed during acceptance; reconcile before retry',
           });
+        const activeHold = readDeliveryHold(session.name);
         return {
           messageId: envelope.id,
           origin,
@@ -247,6 +253,7 @@ export async function acceptControlMessage(
           accepted: true as const,
           duplicate: false,
           turnOptions: envelope.turnOptions ?? null,
+          ...(activeHold === null ? {} : { deliveryHold: activeHold }),
         };
       },
       signal,

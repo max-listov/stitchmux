@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AttachmentReferencesSchema } from '../attachments/reference.ts';
-import { ManagedPeerSchema } from '../chat/identitySchema.ts';
+import { ManagedPeerOutputSchema, ManagedPeerSchema } from '../chat/identitySchema.ts';
 
 export const STEERING_LIMITS = {
   operations: 256,
@@ -27,26 +27,35 @@ export const SteeringInputSchema = SteeringSelectorSchema.extend({
     (value) => new TextEncoder().encode(value.body).length <= STEERING_LIMITS.bodyBytes,
     'Steering text exceeds its byte limit',
   );
+const steeringReceiptCommonFields = {
+  protocol: z.literal(1),
+  operationId: z.uuid(),
+  registrationGeneration: z.uuid(),
+  generation: z.uuid(),
+  turnId: z.string().min(1).max(256),
+  clientUserMessageId: z.string().max(64),
+  state: z.enum(['submitted', 'uncertain']),
+  observedAt: z.iso.datetime(),
+};
+const steeringIdentityMatches = (value: { clientUserMessageId: string; operationId: string }) =>
+  value.clientUserMessageId === `steer:${value.operationId}`;
+
 export const SteeringReceiptSchema = z
   .object({
-    protocol: z.literal(1),
-    operationId: z.uuid(),
+    ...steeringReceiptCommonFields,
+    target: ManagedPeerOutputSchema,
+  })
+  .refine(steeringIdentityMatches, 'Native steering identity must match the operation');
+const SteeringReceiptRecordSchema = z
+  .object({
+    ...steeringReceiptCommonFields,
     target: ManagedPeerSchema,
-    registrationGeneration: z.uuid(),
-    generation: z.uuid(),
-    turnId: z.string().min(1).max(256),
-    clientUserMessageId: z.string().max(64),
-    state: z.enum(['submitted', 'uncertain']),
-    observedAt: z.iso.datetime(),
   })
   .strict()
-  .refine(
-    (value) => value.clientUserMessageId === `steer:${value.operationId}`,
-    'Native steering identity must match the operation',
-  );
-export const SteeringReadResultSchema = z
-  .object({ operation: SteeringReceiptSchema.nullable() })
-  .strict();
+  .refine(steeringIdentityMatches, 'Native steering identity must match the operation');
+export const SteeringReadResultSchema = z.object({
+  operation: SteeringReceiptSchema.nullable(),
+});
 export type SteeringInput = z.output<typeof SteeringInputSchema>;
 export type SteeringSelector = z.output<typeof SteeringSelectorSchema>;
 export type SteeringReceipt = z.output<typeof SteeringReceiptSchema>;
@@ -56,7 +65,7 @@ export const SteeringOperationSchema = z
     fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
     principal: z.string().min(1).max(1024),
     phase: z.enum(['intent', 'submitted', 'uncertain']),
-    receipt: SteeringReceiptSchema,
+    receipt: SteeringReceiptRecordSchema,
     reason: z.string().max(128).nullable(),
   })
   .strict();

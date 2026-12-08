@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { utf8ByteLength } from '../util/redactText.ts';
 
 export const TOOL_PAYLOAD_LIMITS = {
   titleMaxChars: 256,
@@ -11,9 +12,6 @@ export const TOOL_PAYLOAD_LIMITS = {
   outputMaxBytes: 2048,
 } as const;
 
-const utf8Encoder = new TextEncoder();
-const utf8ByteLength = (value: string) => utf8Encoder.encode(value).byteLength;
-
 export const ToolNameSchema = z.string().min(1).max(128);
 export const ToolLifecycleSchema = z.enum(['pending', 'running', 'completed', 'unknown']);
 export const ToolOutcomeSchema = z.enum([
@@ -23,12 +21,10 @@ export const ToolOutcomeSchema = z.enum([
   'interrupted',
   'declined',
 ]);
-export const ToolLocationSchema = z
-  .object({
-    path: z.string().min(1).max(TOOL_PAYLOAD_LIMITS.locationPathMaxChars),
-    line: z.number().int().positive().nullable().optional(),
-  })
-  .strict();
+export const ToolLocationSchema = z.object({
+  path: z.string().min(1).max(TOOL_PAYLOAD_LIMITS.locationPathMaxChars),
+  line: z.number().int().positive().nullable().optional(),
+});
 export type ToolLocation = z.infer<typeof ToolLocationSchema>;
 
 export const ToolObservationSchema = z
@@ -63,7 +59,6 @@ export const ToolObservationSchema = z
       .optional(),
     outputTruncated: z.boolean().optional(),
   })
-  .strict()
   .refine(
     (tool) =>
       tool.lifecycle === 'completed' || (tool.outcome === 'unknown' && tool.exitCode === null),

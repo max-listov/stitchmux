@@ -9,21 +9,17 @@ const Resource = z
     (value) => new TextEncoder().encode(value).byteLength <= 1024,
     'Permission pattern exceeds byte budget',
   );
-const Resources = z
-  .object({
-    patterns: z.array(Resource).max(8),
-    omitted: z.number().int().nonnegative(),
-    complete: z.boolean(),
-  })
-  .strict();
-export const PermissionScopeSchema = z
-  .object({
-    operation: z.string().min(1).max(128),
-    kind: z.literal('filesystem-patterns'),
-    requested: Resources,
-    session: Resources,
-  })
-  .strict();
+const Resources = z.object({
+  patterns: z.array(Resource).max(8),
+  omitted: z.number().int().nonnegative(),
+  complete: z.boolean(),
+});
+export const PermissionScopeSchema = z.object({
+  operation: z.string().min(1).max(128),
+  kind: z.literal('filesystem-patterns'),
+  requested: Resources,
+  session: Resources,
+});
 export type PermissionScope = z.infer<typeof PermissionScopeSchema>;
 
 function resources(values: string[] | undefined): z.infer<typeof Resources> {

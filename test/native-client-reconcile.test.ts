@@ -405,4 +405,91 @@ describe('transcript & live reconciliation (src/tui/native/state.ts)', () => {
     expect(entries.filter((e) => e.kind === 'tool')).toHaveLength(1);
     expect(entries.filter((e) => e.kind === 'assistant')).toHaveLength(1);
   });
+
+  test('applyTranscriptResult retains failed terminal notices when transcript cursor advances while retiring completed ones', () => {
+    let state = applyTranscriptResult(
+      createInitialNativeClientState({ target: TARGET, isRemote: false }),
+      makeTranscript(
+        [makeTranscriptMsg({ id: 'u1', role: 'user', kind: 'message', text: 'go' })],
+        1,
+      ),
+    );
+    state = applyNativeSnapshot(
+      state,
+      makeSnapshot({
+        sequence: 2,
+        state: 'idle',
+        turn: {
+          id: 'turn-fail',
+          status: 'failed',
+          startedAt: NOW,
+          error: { code: 'rate_limit', message: "You've hit your weekly limit" },
+        },
+        records: [
+          makeTerminalRecord({
+            sequence: 2,
+            turnId: 'turn-fail',
+            itemId: 'turn-fail:end',
+            status: 'failed',
+            text: "You've hit your weekly limit",
+          }),
+        ],
+      }),
+    );
+
+    // Transcript cursor advances (e.g. next user message or synthetic log line): failed terminal survives.
+    state = applyTranscriptResult(
+      state,
+      makeTranscript(
+        [
+          makeTranscriptMsg({ id: 'u1', role: 'user', kind: 'message', text: 'go' }),
+          makeTranscriptMsg({ id: 'u2', role: 'user', kind: 'message', text: 'retry' }),
+        ],
+        2,
+      ),
+    );
+    const notices = buildTimelineEntries(state).filter((e) => e.kind === 'notice');
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({
+      kind: 'notice',
+      level: 'error',
+      text: "You've hit your weekly limit",
+    });
+
+    // Negative control: a completed terminal record for a newer turn is still retired once cursor advances.
+    state = applyNativeSnapshot(
+      state,
+      makeSnapshot({
+        sequence: 3,
+        state: 'idle',
+        turn: { id: 'turn-ok', status: 'completed', startedAt: NOW },
+        records: [
+          makeTerminalRecord({
+            sequence: 3,
+            turnId: 'turn-ok',
+            itemId: 'turn-ok:end',
+            status: 'completed',
+            text: null,
+          }),
+        ],
+      }),
+    );
+    state = applyTranscriptResult(
+      state,
+      makeTranscript(
+        [
+          makeTranscriptMsg({ id: 'u1', role: 'user', kind: 'message', text: 'go' }),
+          makeTranscriptMsg({ id: 'u2', role: 'user', kind: 'message', text: 'retry' }),
+          makeAssistantMsg('a2', 'Recovered'),
+        ],
+        3,
+      ),
+    );
+    expect([...state.liveItems.values()].some((it) => it.turnId === 'turn-ok')).toBe(false);
+    expect(
+      [...state.liveItems.values()].some(
+        (it) => it.turnId === 'turn-fail' && it.kind === 'terminal' && it.status === 'failed',
+      ),
+    ).toBe(true);
+  });
 });

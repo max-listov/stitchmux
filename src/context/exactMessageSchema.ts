@@ -24,24 +24,21 @@ export const ExactMessageOutcomeSchema = z.enum([
   'unavailable',
 ]);
 
-export const ExactMessageResultSchema = z
-  .object({
-    target: z.string().min(1),
-    messageId: z.string().min(1),
-    outcome: ExactMessageOutcomeSchema,
-    observedAt: z.iso.datetime(),
-    message: z
-      .object({
-        /** The id a window read gives this message: the record's id and the part of it. */
-        id: z.string().min(1),
-        seq: z.int().positive(),
-        recordedAt: z.string().nullable(),
-        /** The whole text, nothing cut and nothing added. */
-        text: z.string(),
-        sender: MessageSenderSchema,
-      })
-      .strict()
-      .nullable(),
-  })
-  .strict();
+export const ExactMessageResultSchema = z.object({
+  target: z.string().min(1),
+  messageId: z.string().min(1),
+  outcome: ExactMessageOutcomeSchema,
+  observedAt: z.iso.datetime(),
+  message: z
+    .object({
+      /** The id a window read gives this message: the record's id and the part of it. */
+      id: z.string().min(1),
+      seq: z.int().positive(),
+      recordedAt: z.string().nullable(),
+      /** The whole text, nothing cut and nothing added. */
+      text: z.string(),
+      sender: MessageSenderSchema,
+    })
+    .nullable(),
+});
 export type ExactMessageResult = z.infer<typeof ExactMessageResultSchema>;

@@ -1,5 +1,12 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  type WatchListener,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -17,7 +24,12 @@ import {
   WhoisEventSchema,
 } from '../src/session/identitySchema.ts';
 import { readQuestion, whoisHere } from '../src/session/whois.ts';
-import { followIdentities, whoisAll, whoisFleet } from '../src/session/whoisFleet.ts';
+import {
+  followIdentities,
+  isWhoisWatchEvent,
+  whoisAll,
+  whoisFleet,
+} from '../src/session/whoisFleet.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { writeEphemeralSnapshot } from '../src/util/atomic.ts';
 import { makeMachine, makeSession } from './helpers.ts';
@@ -294,6 +306,99 @@ test('SessionIdentitySchema and whois --schema declare optional nullable bounded
   ).toBe(false);
 });
 
+test('isWhoisWatchEvent matches target files, null, and stitchkit atomic staging names while ignoring siblings', () => {
+  const watched = new Set(['sessions.jsonl', 'inventory.json']);
+  expect(isWhoisWatchEvent(null, watched)).toBe(true);
+  expect(isWhoisWatchEvent('sessions.jsonl', watched)).toBe(true);
+  expect(isWhoisWatchEvent('inventory.json', watched)).toBe(true);
+  expect(isWhoisWatchEvent('.stitchkit-0123456789abcdef01234567.tmp', watched)).toBe(true);
+  expect(isWhoisWatchEvent(Buffer.from('.stitchkit-0123456789abcdef01234567.tmp'), watched)).toBe(
+    true,
+  );
+  // Negative controls: unrelated siblings and non-staging temp names do not trigger re-reads.
+  expect(isWhoisWatchEvent('unrelated.json', watched)).toBe(false);
+  expect(isWhoisWatchEvent('.other-temp.tmp', watched)).toBe(false);
+  expect(isWhoisWatchEvent('inventory.json.bak', watched)).toBe(false);
+});
+
+test('followIdentities resolves pre-rename atomic staging events via follow-up while ignoring unrelated stateDir staging churn', async () => {
+  const { m, api } = createWorkspace();
+  const session = makeSession({ name: 'agent-a', uuid: NOW, dir: api });
+  writeInventory(m, [makeInventoryRow(m, session, { running: true, model: null })], {
+    sequence: 1,
+  });
+
+  let listener: WatchListener<string | Buffer> | null = null;
+  let sessionsCalls = 0;
+  const events: WhoisEvent[] = [];
+  const stop = followIdentities(
+    m,
+    (event) => {
+      if (event.event !== 'machine') events.push(event);
+    },
+    {
+      local: true,
+      recheckMs: 3_600_000,
+      sessions: () => {
+        sessionsCalls += 1;
+        return [session];
+      },
+      watchDirectory: (_dir, cb) => {
+        listener = cb;
+        return { close() {} };
+      },
+    },
+  );
+  try {
+    await until('initial session announced', () => events.length === 1);
+    expect(sessionsCalls).toBe(1);
+    if (listener === null) throw new Error('expected fake watcher listener');
+    const emitWatch = listener as WatchListener<string | Buffer>;
+
+    // Negative control: unrelated atomic staging write in m.stateDir (e.g. monitoring-status.json)
+    // does NOT change sessions.jsonl / inventory.json stamps and must not re-run pass().
+    writeEphemeralSnapshot(join(m.stateDir, 'monitoring-status.json'), '{"ok":true}');
+    emitWatch('rename', '.stitchkit-0123456789abcdef01234567.tmp');
+    await Bun.sleep(60);
+    expect(sessionsCalls).toBe(1);
+    expect(events).toHaveLength(1);
+
+    // Positive control (pre-rename race): OS delivers ONLY the `.stitchkit-*.tmp` event BEFORE
+    // rename completes and drops the final `inventory.json` rename event. The coalesced post-rename
+    // follow-up still observes the new inventory stamp and announces the model transition.
+    emitWatch('rename', '.stitchkit-fedcba9876543210fedcba98.tmp');
+    await Bun.sleep(10);
+    writeInventory(m, [makeInventoryRow(m, session, { running: true, model: 'claude-opus-4-6' })], {
+      sequence: 2,
+    });
+    await until('post-rename follow-up announced model', () => events.length === 2);
+    expect(events[1]?.event === 'session' && events[1].session.model).toBe('claude-opus-4-6');
+    expect(sessionsCalls).toBe(2);
+
+    // Overlapping staging race: an unrelated sibling staging event arms the 25ms follow-up at t=0,
+    // then our target's staging event arrives at t=20ms right before the first timer fires at t=25ms,
+    // and our target rename lands at t=32ms (with no target rename event). The bounded trailing
+    // follow-up catches the rename cleanly instead of dropping it until the 1h fallback poll.
+    writeEphemeralSnapshot(join(m.stateDir, 'monitoring-status.json'), '{"tick":2}');
+    emitWatch('rename', '.stitchkit-111111111111111111111111.tmp');
+    await Bun.sleep(20);
+    emitWatch('rename', '.stitchkit-222222222222222222222222.tmp');
+    await Bun.sleep(12);
+    writeInventory(
+      m,
+      [makeInventoryRow(m, session, { running: true, model: 'claude-sonnet-4-6' })],
+      {
+        sequence: 3,
+      },
+    );
+    await until('overlapping trailing follow-up announced model', () => events.length === 3);
+    expect(events[2]?.event === 'session' && events[2].session.model).toBe('claude-sonnet-4-6');
+    expect(sessionsCalls).toBe(3);
+  } finally {
+    stop();
+  }
+});
+
 test('model transitions change stableIdentity and emit session events in followIdentities', async () => {
   const { m, api } = createWorkspace();
   const session = makeSession({ name: 'agent-a', uuid: NOW, dir: api });
@@ -328,7 +433,7 @@ test('model transitions change stableIdentity and emit session events in followI
     expect(events[0]?.event === 'session' && events[0].session.model).toBeNull();
 
     // Wait briefly so the directory watcher is armed before atomic rename of inventory.json.
-    await Bun.sleep(40);
+    await Bun.sleep(150);
     writeInventory(m, [makeInventoryRow(m, session, { running: true, model: 'claude-opus-4-6' })], {
       sequence: 2,
     });

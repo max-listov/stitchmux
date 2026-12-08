@@ -1,7 +1,5 @@
+import { clipUtf8, redactInlineSecrets, utf8ByteLength } from '../util/redactText.ts';
 import { TOOL_PAYLOAD_LIMITS, type ToolLocation, type ToolObservation } from './toolSchema.ts';
-
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 
 const REDACTED = '[REDACTED]';
 const MAX_REDACT_DEPTH = 8;
@@ -31,22 +29,6 @@ const TOKEN_COUNT_KEYS = new Set([
 
 const SECRET_KEY_RE =
   /(?:^|_)(?:password|passwd|pwd|secret|token|api_?key|access_?key|private_?key|client_?secret|authorization|auth_?header|cookie|set_?cookie|credential|credentials|bearer|passphrase|signing_?key|webhook_?secret|ssh_?key|jwt)(?:$|_)/i;
-
-const INLINE_SECRET_PATTERNS: readonly [RegExp, string][] = [
-  [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, REDACTED],
-  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${REDACTED}`],
-  [/\bsk-[A-Za-z0-9_-]{16,}/g, REDACTED],
-  [/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, REDACTED],
-  [/\bAIza[0-9A-Za-z_-]{20,}/g, REDACTED],
-  [/\bxox[baprs]-[0-9A-Za-z-]{10,}/g, REDACTED],
-  [/\bAKIA[0-9A-Z]{16}\b/g, REDACTED],
-  [/(Authorization|X-Api-Key|Cookie|Set-Cookie)\s*:\s*[^\r\n]+/gi, `$1: ${REDACTED}`],
-  [
-    /\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|PRIVATE_KEY|CREDENTIAL)[A-Z0-9_]*)=([^\s'"`;|&]{4,}|'[^']*'|"[^"]*")/gi,
-    `$1=${REDACTED}`,
-  ],
-  [/(https?:\/\/)([^:@\s/]+):([^@\s/]+)@/gi, `$1${REDACTED}:${REDACTED}@`],
-];
 
 const PATH_KEYS = [
   'Path',
@@ -113,13 +95,9 @@ export function isSecretKey(key: string, value?: unknown): boolean {
 }
 
 /** Scrub inline credential patterns from any tool string before projection. */
-export function redactToolText(text: string): string {
-  let out = text;
-  for (const [pattern, replacement] of INLINE_SECRET_PATTERNS) {
-    out = out.replace(pattern, replacement);
-  }
-  return out;
-}
+export const redactToolText = redactInlineSecrets;
+
+export { clipUtf8 };
 
 /** Recursively redact secret keys and inline secret patterns without throwing on cycles. */
 export function redactToolValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
@@ -144,24 +122,9 @@ export function redactToolValue(value: unknown, depth = 0, seen = new WeakSet<ob
   }
 }
 
-/** Clip a string strictly to `maxBytes` UTF-8 bytes without splitting multi-byte code points. */
-export function clipUtf8(
-  text: string,
-  maxBytes: number,
-  ellipsis = false,
-): { text: string; truncated: boolean } {
-  const bytes = encoder.encode(text);
-  if (bytes.byteLength <= maxBytes) return { text, truncated: false };
-  const suffix = ellipsis && maxBytes >= 4 ? '…' : '';
-  const suffixBytes = suffix === '' ? 0 : encoder.encode(suffix).byteLength;
-  let end = Math.max(0, maxBytes - suffixBytes);
-  while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end--;
-  return { text: `${decoder.decode(bytes.subarray(0, end))}${suffix}`, truncated: true };
-}
-
 function singleLineClip(text: string, maxChars: number): string {
   const flat = redactToolText(text).replace(/\s+/g, ' ').trim();
-  if (flat.length <= maxChars && encoder.encode(flat).byteLength <= maxChars) return flat;
+  if (flat.length <= maxChars && utf8ByteLength(flat) <= maxChars) return flat;
   const clipped = clipUtf8(flat, maxChars, true).text;
   return clipped.length <= maxChars ? clipped : `${clipped.slice(0, maxChars - 1)}…`;
 }
@@ -211,7 +174,7 @@ export function boundToolPayloadValue(
     return { text: null, truncated: false };
   }
   if (serialized === undefined) return { text: null, truncated: false };
-  if (encoder.encode(serialized).byteLength <= maxBytes) {
+  if (utf8ByteLength(serialized) <= maxBytes) {
     return { text: serialized, truncated: false };
   }
   // Shrink long string leaves first so valid JSON and short metadata keys (Path, CommandLine, Role) survive.
@@ -221,7 +184,7 @@ export function boundToolPayloadValue(
     [48, 4],
   ] as const) {
     const candidate = JSON.stringify(shrinkValue(redacted, leafBytes, maxArray));
-    if (candidate !== undefined && encoder.encode(candidate).byteLength <= maxBytes) {
+    if (candidate !== undefined && utf8ByteLength(candidate) <= maxBytes) {
       return { text: candidate, truncated: true };
     }
   }
@@ -263,7 +226,7 @@ export function extractToolLocations(
     const line = positiveInt(rawLine);
     const key = `${path}:${line ?? ''}`;
     if (seen.has(key)) return;
-    const entryBytes = encoder.encode(path).byteLength + 16;
+    const entryBytes = utf8ByteLength(path) + 16;
     if (usedBytes + entryBytes > TOOL_PAYLOAD_LIMITS.locationsTotalMaxBytes) return;
     seen.add(key);
     usedBytes += entryBytes;

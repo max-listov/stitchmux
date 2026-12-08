@@ -1,4 +1,4 @@
-import { mkdirSync, watch } from 'node:fs';
+import { type FSWatcher, mkdirSync, type WatchListener, watch } from 'node:fs';
 import { basename } from 'node:path';
 import { z } from 'zod';
 import { inventoryPath, sessionsPath } from '../config/paths.ts';
@@ -12,6 +12,7 @@ import {
 import { loadPeerHeld, PackedSchema, unpack } from '../fleet/peerDelta.ts';
 import { type Peer, peersOf } from '../fleet/transport.ts';
 import type { MachineConfig, Session } from '../types.ts';
+import { classifyAtomicWatchEvent, createAtomicWatchController } from '../util/atomicWatch.ts';
 import { type IdentityCache, sessionIdentities, stableIdentity } from './identity.ts';
 import {
   type SessionIdentity,
@@ -207,6 +208,14 @@ async function peerIdentities(
  * that stops answering is said so once, with the reason, and its sessions are NOT called gone: they
  * were not looked at. What left while it was away is said when it answers again.
  */
+/** True when a `stateDir` watch event could reflect a write or atomic rename of a watched file. */
+export function isWhoisWatchEvent(
+  filename: string | Buffer | null,
+  watched: ReadonlySet<string>,
+): boolean {
+  return classifyAtomicWatchEvent(filename, (name) => watched.has(name)) !== 'ignore';
+}
+
 export function followIdentities(
   m: MachineConfig,
   emit: (event: WhoisEvent) => void,
@@ -217,6 +226,10 @@ export function followIdentities(
     /** Only this machine. */
     local?: boolean;
     runPeer?: PeerRunner;
+    watchDirectory?: (
+      path: string,
+      listener: WatchListener<string | Buffer>,
+    ) => Pick<FSWatcher, 'close'>;
   } = {},
 ): () => void {
   const cache: IdentityCache = new Map();
@@ -280,14 +293,19 @@ export function followIdentities(
       running = false;
     }
   };
-  const watched = new Set([basename(sessionsPath(m)), basename(inventoryPath(m))]);
-  let watcher: ReturnType<typeof watch> | null = null;
+  const watchedPaths = [sessionsPath(m), inventoryPath(m)];
+  const watched = new Set(watchedPaths.map((path) => basename(path)));
+  const watchController = createAtomicWatchController(() => void pass(), { watchedPaths });
+  let watcher: Pick<FSWatcher, 'close'> | null = null;
   try {
     mkdirSync(m.stateDir, { recursive: true });
     // The directory, not the files: both are replaced by rename, which leaves a file watcher
-    // holding an inode nobody writes to any more.
-    watcher = watch(m.stateDir, (_event, filename) => {
-      if (filename === null || watched.has(filename)) void pass();
+    // holding an inode nobody writes to any more. Staging events (`.stitchkit-*.tmp`) are
+    // stamp-gated against `watchedPaths` with a short post-rename follow-up so unrelated atomic
+    // writes in `stateDir` never churn `pass()`.
+    const watchDir = opts.watchDirectory ?? watch;
+    watcher = watchDir(m.stateDir, (_event, filename) => {
+      watchController.handle(classifyAtomicWatchEvent(filename, (name) => watched.has(name)));
     });
   } catch {
     watcher = null;
@@ -331,6 +349,7 @@ export function followIdentities(
     stopped = true;
     leaving.abort();
     clearInterval(timer);
+    watchController.clear();
     for (const wait of waits) clearTimeout(wait);
     watcher?.close();
   };

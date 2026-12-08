@@ -3,12 +3,17 @@ import type { ContentBuffer } from '../../content/buffer.ts';
 import { buildToolPayload } from '../../content/toolPayload.ts';
 import { observedToolName } from '../../content/toolSchema.ts';
 import {
+  makeNativeTurnError,
   NATIVE_RUNTIME_MAX_EVENTS,
   NATIVE_RUNTIME_MAX_NATIVE_ITEMS,
   NATIVE_RUNTIME_TTL_MS,
   type NativePendingRequest,
   type NativeSnapshot,
+  type NativeTurnError,
+  type NativeTurnErrorCode,
   type NativeUsage,
+  nativeEventTurn,
+  nativeTurnErrorFromExecutorKind,
   type PermissionMode,
   type RuntimePlan,
   type RuntimeSubagent,
@@ -17,6 +22,7 @@ import {
 import { type ManagedRuntimeSnapshot, ManagedRuntimeSnapshotSchema } from '../../runtime/schema.ts';
 import type { NativeModelSelection } from '../../runtime/selectionSchema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
+import { clipUtf8, sanitizeRuntimeErrorMessage } from '../../util/redactText.ts';
 import { VERSION } from '../../util/version.ts';
 import {
   buildAcpContextUsage,
@@ -41,6 +47,7 @@ export class AntigravityProjection {
   private sessionDir: string;
   private autonomousTurnId: string | null = null;
   private autonomousSeq = 0;
+  private turnError: NativeTurnError | null = null;
 
   constructor(
     m: MachineConfig,
@@ -184,6 +191,8 @@ export class AntigravityProjection {
     const turnId = this.autonomousTurnId;
     if (turnId === null) return false;
     this.autonomousTurnId = null;
+    this.turnError = null;
+    this.value.reason = null;
     this.finishActiveText();
     this.content.completeText(turnId);
     this.markTurnTextItemsCompleted(turnId);
@@ -221,6 +230,8 @@ export class AntigravityProjection {
     const startedAt = new Date().toISOString();
     this.autonomousTurnId = turnId;
     this.activeTextItem = null;
+    this.turnError = null;
+    this.value.reason = null;
     this.value.turn = {
       id: turnId,
       status: 'inProgress',
@@ -272,23 +283,54 @@ export class AntigravityProjection {
   startTurn(turnId: string, startedAt: string): void {
     this.finalizeAutonomousTurn();
     this.activeTextItem = null;
+    this.turnError = null;
+    this.value.reason = null;
     this.value.turn = { id: turnId, status: 'inProgress', startedAt };
     this.syncState();
     this.touch('turn-start');
   }
 
-  failTurn(turnId: string, status: 'failed' | 'interrupted', reason?: string): void {
+  failTurn(
+    turnId: string,
+    status: 'failed' | 'interrupted',
+    reason?: string,
+    code: NativeTurnErrorCode = 'runtime_error',
+  ): void {
     this.activeTextItem = null;
+    const cleanedReason =
+      reason === undefined
+        ? undefined
+        : code === 'runtime_error'
+          ? sanitizeRuntimeErrorMessage(reason)
+          : reason;
+    const terminalError =
+      status === 'failed'
+        ? (this.turnError ?? (cleanedReason ? makeNativeTurnError(code, cleanedReason) : null))
+        : null;
+    this.turnError = null;
+    const terminalText = status === 'failed' ? (terminalError?.message ?? null) : null;
     this.value.turn = {
       id: turnId,
       status,
       startedAt: this.value.turn?.startedAt ?? new Date().toISOString(),
+      ...(terminalError === null ? {} : { error: terminalError }),
     };
-    if (reason !== undefined) {
-      this.value.reason = reason.slice(0, 256);
+    if (status === 'failed' && terminalError !== null) {
+      this.value.reason = clipUtf8(`${terminalError.code}: ${terminalError.message}`, 256).text;
+    } else if (reason !== undefined) {
+      this.value.reason = clipUtf8(reason, 256).text;
+    } else {
+      this.value.reason = null;
     }
     this.value.pendingRequests = [];
-    this.content.lifecycle('terminal', turnId, `${turnId}:end`, status, reason);
+    this.content.lifecycle(
+      'terminal',
+      turnId,
+      `${turnId}:end`,
+      status,
+      terminalText,
+      terminalError ?? undefined,
+    );
     this.appendItem({
       kind: 'terminal',
       stage: 'completed',
@@ -296,7 +338,8 @@ export class AntigravityProjection {
       turnId,
       requestId: null,
       status,
-      text: reason?.slice(0, 8_192) ?? null,
+      text: terminalText,
+      ...(terminalError === null ? {} : { error: terminalError }),
       tool: null,
       usage: null,
     });
@@ -392,13 +435,27 @@ export class AntigravityProjection {
         if (this.background.onTurnEnd()) {
           this.syncBackgroundFields(true, false);
         }
+        const terminalError = delta.outcome === 'failed' ? this.turnError : null;
+        this.turnError = null;
+        this.value.reason =
+          terminalError === null
+            ? null
+            : clipUtf8(`${terminalError.code}: ${terminalError.message}`, 256).text;
         this.value.turn = {
           id: delta.turnId,
           status: delta.outcome,
           startedAt: this.value.turn?.startedAt ?? new Date().toISOString(),
+          ...(terminalError === null ? {} : { error: terminalError }),
         };
         this.value.pendingRequests = [];
-        this.content.lifecycle('terminal', delta.turnId, `${delta.turnId}:end`, delta.outcome);
+        this.content.lifecycle(
+          'terminal',
+          delta.turnId,
+          `${delta.turnId}:end`,
+          delta.outcome,
+          terminalError?.message ?? null,
+          terminalError ?? undefined,
+        );
         this.appendItem({
           kind: 'terminal',
           stage: 'completed',
@@ -406,7 +463,8 @@ export class AntigravityProjection {
           turnId: delta.turnId,
           requestId: null,
           status: delta.outcome,
-          text: null,
+          text: terminalError?.message ?? null,
+          ...(terminalError === null ? {} : { error: terminalError }),
           tool: null,
           usage: null,
         });
@@ -415,8 +473,15 @@ export class AntigravityProjection {
         return;
       }
       case 'error': {
-        if (delta.kind !== 'unhandled') {
-          this.value.reason = `${delta.kind}: ${delta.message}`.slice(0, 256);
+        if (
+          delta.kind !== 'unhandled' &&
+          (this.value.turn === null || this.value.turn.status === 'inProgress')
+        ) {
+          this.turnError = nativeTurnErrorFromExecutorKind(delta.kind, delta.message);
+          this.value.reason = clipUtf8(
+            `${this.turnError.code}: ${this.turnError.message}`,
+            256,
+          ).text;
         }
         this.touch();
         return;
@@ -452,7 +517,7 @@ export class AntigravityProjection {
       at: this.value.observedAt,
       kind,
       state: this.value.state,
-      turn: this.value.turn === null ? null : { ...this.value.turn },
+      turn: nativeEventTurn(this.value.turn),
     });
     if (this.value.events.length > NATIVE_RUNTIME_MAX_EVENTS) this.value.events.shift();
   }

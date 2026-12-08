@@ -4,6 +4,7 @@ import {
   type NativeSnapshot,
   NativeSnapshotSchema,
 } from '../../../runtime/projectionSchema.ts';
+import { clipUtf8 } from '../../../util/redactText.ts';
 import type { TurnState } from './turn.ts';
 
 /**
@@ -54,6 +55,9 @@ export interface SnapshotInput {
  */
 function reasonFor(input: SnapshotInput): string | null {
   if (!input.connected) return 'runtime-disconnected';
+  if (input.turn.status === 'failed' && input.turn.error !== null) {
+    return clipUtf8(`${input.turn.error.code}: ${input.turn.error.message}`, 256).text;
+  }
   if (input.turn.unhandled.length === 0) return null;
   // Unrecognised members are surfaced rather than dropped: a build older than the runtime it drives
   // will otherwise present a partial conversation as a complete one.
@@ -85,7 +89,14 @@ export function composeSnapshot(input: SnapshotInput): NativeSnapshot {
     turn:
       input.turnId === null || input.turn.status === null
         ? null
-        : { id: input.turnId, status: input.turn.status, startedAt: input.turnStartedAt },
+        : {
+            id: input.turnId,
+            status: input.turn.status,
+            startedAt: input.turnStartedAt,
+            ...(input.turn.status === 'failed' && input.turn.error !== null
+              ? { error: input.turn.error }
+              : {}),
+          },
     events: [],
     nativeSequence: input.items.length,
     // Newest kept, oldest dropped: a bounded window that discarded the RECENT end would answer

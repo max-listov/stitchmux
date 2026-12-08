@@ -13,51 +13,45 @@ export const EXTERNAL_MAX_BYTES = 1024 * 1024;
 export const EXTERNAL_MAX_READERS = 32;
 export const EXTERNAL_INTERVAL_MS = 2000;
 export const EXTERNAL_TTL_MS = 5000;
-export const ExternalStatusRowSchema = z
-  .object({
-    identity: z
-      .object({
-        provider: z.literal('codex'),
-        machine: z.string().min(1).max(128),
-        threadId: z.uuid(),
-      })
-      .strict(),
-    name: z.string().max(4096).nullable(),
-    dir: z.string().max(4096).nullable(),
-    updatedAt: z.iso.datetime().nullable(),
-    turnState: ExternalTurnStateSchema,
-  })
-  .strict();
-export type ExternalStatusRow = z.infer<typeof ExternalStatusRowSchema>;
-export const ExternalStatusSnapshotSchema = z
-  .object({
-    protocol: z.literal(1),
-    version: z.string().max(64),
+export const ExternalStatusRowSchema = z.object({
+  identity: z.object({
+    provider: z.literal('codex'),
     machine: z.string().min(1).max(128),
-    generation: z.uuid(),
-    sequence: z.number().int().nonnegative(),
-    source: z.literal('codex-app-server'),
-    status: z.enum(['live', 'stale', 'unavailable']),
-    reason: z
-      .enum([
-        'observation-pending',
-        ...CONNECTION_REASONS,
-        'unsupported-runtime',
-        'deadline',
-        'invalid-response',
-        'config-changed',
-        'daemon-stopped',
-        'observation-expired',
-        'clock-skew',
-      ])
-      .nullable(),
-    observedAt: z.iso.datetime().nullable(),
-    expiresAt: z.iso.datetime().nullable(),
-    truncated: z.boolean(),
-    omitted: z.number().int().nonnegative(),
-    sessions: z.array(ExternalStatusRowSchema).max(EXTERNAL_MAX_ROWS),
-  })
-  .strict();
+    threadId: z.uuid(),
+  }),
+  name: z.string().max(4096).nullable(),
+  dir: z.string().max(4096).nullable(),
+  updatedAt: z.iso.datetime().nullable(),
+  turnState: ExternalTurnStateSchema,
+});
+export type ExternalStatusRow = z.infer<typeof ExternalStatusRowSchema>;
+export const ExternalStatusSnapshotSchema = z.object({
+  protocol: z.literal(1),
+  version: z.string().max(64),
+  machine: z.string().min(1).max(128),
+  generation: z.uuid(),
+  sequence: z.number().int().nonnegative(),
+  source: z.literal('codex-app-server'),
+  status: z.enum(['live', 'stale', 'unavailable']),
+  reason: z
+    .enum([
+      'observation-pending',
+      ...CONNECTION_REASONS,
+      'unsupported-runtime',
+      'deadline',
+      'invalid-response',
+      'config-changed',
+      'daemon-stopped',
+      'observation-expired',
+      'clock-skew',
+    ])
+    .nullable(),
+  observedAt: z.iso.datetime().nullable(),
+  expiresAt: z.iso.datetime().nullable(),
+  truncated: z.boolean(),
+  omitted: z.number().int().nonnegative(),
+  sessions: z.array(ExternalStatusRowSchema).max(EXTERNAL_MAX_ROWS),
+});
 export type ExternalStatusSnapshot = z.infer<typeof ExternalStatusSnapshotSchema>;
 
 /** Transport health does not prove that a thread is loaded by this particular runtime. */

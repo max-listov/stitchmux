@@ -32,12 +32,14 @@ export function isDue(msg: Pick<ChatMessage, 'notBefore'>, now: number): boolean
  * Where one letter stands, from the two records that decide it.
  *
  * A conditional letter is settled by the ack log, whatever the cursors say; an immediate one is
- * settled either by its recipient's delivery cursor passing it or by an explicit ack-log entry
- * (used for cancellation, undeliverability, and off-cursor headless human delivery when an earlier
- * peer letter is held while inter-agent chat is off). A letter to the owner is settled by the
- * Telegram mirror's index, because the owner has no pane and no delivery cursor ever advances for
- * them. An immediate letter the undeliverable sweep closed reads as `delivered`: the sweep closes it
- * by moving the same cursor, and the two are not told apart by this record.
+ * settled either by an explicit `'cancelled'` / `'undeliverable'` ack-log entry (which takes
+ * precedence even after `armPickup` has moved the recipient's delivery cursor past a held native
+ * `intent` pickup), by its recipient's delivery cursor passing it, or by an explicit `'delivered'`
+ * ack-log entry (used for off-cursor headless human delivery when an earlier peer letter is held
+ * while inter-agent chat is off). A letter to the owner is settled by the Telegram mirror's index,
+ * because the owner has no pane and no delivery cursor ever advances for them. An immediate letter
+ * the undeliverable sweep closed reads as `delivered`: the sweep closes it by moving the same
+ * cursor, and the two are not told apart by this record.
  */
 export type LetterState = 'pending' | 'delivered' | 'cancelled' | 'undeliverable';
 
@@ -48,12 +50,13 @@ export function letterState(
   cursors: Pick<ChatCursors, 'delivered' | 'telegram'>,
 ): LetterState {
   if (isConditional(msg)) return acks.get(msg.id) ?? 'pending';
+  const ack = acks.get(msg.id);
+  if (ack === 'cancelled' || ack === 'undeliverable') return ack;
   const passed =
     msg.to.kind === 'owner'
       ? (cursors.telegram ?? 0) > index
       : (cursors.delivered[chatTargetKey(msg.to)] ?? 0) > index;
   if (passed) return 'delivered';
-  const ack = acks.get(msg.id);
   if (ack !== undefined) return ack;
   return 'pending';
 }

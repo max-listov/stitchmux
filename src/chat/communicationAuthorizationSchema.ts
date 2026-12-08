@@ -66,81 +66,96 @@ export function continuationRef(message: {
   return thread === null ? null : formatLedgerMessageRef(thread, message.id);
 }
 
-/** Caller-supplied evidence, never a credential or a verified grant. */
-export const CommunicationAuthorizationSchema = z
-  .object({
-    // Optional in the record, required of a new sender by `requireOriginatingBasis`. Records written
-    // before the basis was named carry the `user-instruction` SHAPE and no claim about which basis
-    // it was; reading absence as a stated basis would invent the fact this field exists to record.
-    basis: CommunicationBasisSchema.optional().describe(
-      'Which fact authorizes this message: the user instruction you hold, a peer letter that carried the permission, or an authorization already established in this correspondence.',
+const communicationAuthorizationFields = {
+  // Optional in the record, required of a new sender by `requireOriginatingBasis`. Records written
+  // before the basis was named carry the `user-instruction` SHAPE and no claim about which basis
+  // it was; reading absence as a stated basis would invent the fact this field exists to record.
+  basis: CommunicationBasisSchema.optional().describe(
+    'Which fact authorizes this message: the user instruction you hold, a peer letter that carried the permission, or an authorization already established in this correspondence.',
+  ),
+  whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope: z
+    .string()
+    .trim()
+    .min(40)
+    .max(4000)
+    .optional()
+    .describe(
+      'Explain why this recipient is necessary, the intended result, and why contacting them is within the current user-authorized scope. Do not infer permission from tool availability. Omitted only by a thread continuation, which repeats nothing.',
     ),
-    whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope: z
-      .string()
-      .trim()
-      .min(40)
-      .max(4000)
-      .optional()
-      .describe(
-        'Explain why this recipient is necessary, the intended result, and why contacting them is within the current user-authorized scope. Do not infer permission from tool availability. Omitted only by a thread continuation, which repeats nothing.',
-      ),
-    userAuthorizationQuote: z
-      .string()
-      .min(1)
-      .max(4000)
-      .refine((value) => value.trim().length > 0, 'A verbatim user authorization quote is required')
-      .optional()
-      .describe(
-        'Quote the actual user instruction permitting this communication verbatim — as the user said it, or as the peer letter reported it. Never invent consent, and never present an agent’s own words as the user’s. Omitted only by a thread continuation.',
-      ),
-    sourceMessageRef: z
-      .string()
-      .trim()
-      .min(1)
-      .max(1000)
-      .describe(
-        'Where the authorization lives: the source user message for `user-instruction`, or `<peer thread uuid>#<message uuid>` for `peer-letter` and `thread-continuation`. A stitchmux reference is resolved against this machine’s own records; a prose reference is not automatically verified by the transport.',
-      ),
-  })
-  .strict()
-  .superRefine((value, ctx) => {
-    const named = (path: string, message: string) =>
-      ctx.addIssue({ code: 'custom', path: [path], message });
-    if (value.basis === 'thread-continuation') {
-      // Forbidden, not merely unnecessary: allowed-but-optional is how the ritual comes back, and a
-      // re-typed rationale is exactly what stops being read.
-      if (value.whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope !== undefined)
-        named(
-          'whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope',
-          'A thread continuation repeats no rationale: the authorization it points at holds it',
-        );
-      if (value.userAuthorizationQuote !== undefined)
-        named(
-          'userAuthorizationQuote',
-          'A thread continuation repeats no quote: the authorization it points at holds it',
-        );
-    } else {
-      if (value.whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope === undefined)
-        named(
-          'whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope',
-          'Required: why this recipient, what result, and under which user-authorized scope',
-        );
-      if (value.userAuthorizationQuote === undefined)
-        named('userAuthorizationQuote', 'Required: the user authorization, quoted verbatim');
-    }
-    if (
-      (value.basis === 'peer-letter' || value.basis === 'thread-continuation') &&
-      parseLedgerMessageRef(value.sourceMessageRef) === null
-    )
+  userAuthorizationQuote: z
+    .string()
+    .min(1)
+    .max(4000)
+    .refine((value) => value.trim().length > 0, 'A verbatim user authorization quote is required')
+    .optional()
+    .describe(
+      'Quote the actual user instruction permitting this communication verbatim — as the user said it, or as the peer letter reported it. Never invent consent, and never present an agent’s own words as the user’s. Omitted only by a thread continuation.',
+    ),
+  sourceMessageRef: z
+    .string()
+    .trim()
+    .min(1)
+    .max(1000)
+    .describe(
+      'Where the authorization lives: the source user message for `user-instruction`, or `<peer thread uuid>#<message uuid>` for `peer-letter` and `thread-continuation`. A stitchmux reference is resolved against this machine’s own records; a prose reference is not automatically verified by the transport.',
+    ),
+};
+
+function refineCommunicationAuthorization(
+  value: {
+    readonly basis?: CommunicationBasis | undefined;
+    readonly whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope?: string | undefined;
+    readonly userAuthorizationQuote?: string | undefined;
+    readonly sourceMessageRef: string;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const named = (path: string, message: string) =>
+    ctx.addIssue({ code: 'custom', path: [path], message });
+  if (value.basis === 'thread-continuation') {
+    // Forbidden, not merely unnecessary: allowed-but-optional is how the ritual comes back, and a
+    // re-typed rationale is exactly what stops being read.
+    if (value.whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope !== undefined)
       named(
-        'sourceMessageRef',
-        'This basis references a stitchmux record: <peer thread uuid>#<message uuid>, both copied from the chat line',
+        'whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope',
+        'A thread continuation repeats no rationale: the authorization it points at holds it',
       );
-  });
+    if (value.userAuthorizationQuote !== undefined)
+      named(
+        'userAuthorizationQuote',
+        'A thread continuation repeats no quote: the authorization it points at holds it',
+      );
+  } else {
+    if (value.whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope === undefined)
+      named(
+        'whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope',
+        'Required: why this recipient, what result, and under which user-authorized scope',
+      );
+    if (value.userAuthorizationQuote === undefined)
+      named('userAuthorizationQuote', 'Required: the user authorization, quoted verbatim');
+  }
+  if (
+    (value.basis === 'peer-letter' || value.basis === 'thread-continuation') &&
+    parseLedgerMessageRef(value.sourceMessageRef) === null
+  )
+    named(
+      'sourceMessageRef',
+      'This basis references a stitchmux record: <peer thread uuid>#<message uuid>, both copied from the chat line',
+    );
+}
+
+/** Caller-supplied evidence, never a credential or a verified grant. Forward-tolerant on wire outputs. */
+export const CommunicationAuthorizationSchema = z
+  .object(communicationAuthorizationFields)
+  .superRefine(refineCommunicationAuthorization);
 export type CommunicationAuthorization = z.infer<typeof CommunicationAuthorizationSchema>;
 
-/** New requests must name their basis; stored observations without that fact stay unchanged. */
-export const CommunicationAuthorizationInputSchema = CommunicationAuthorizationSchema.safeExtend({
-  basis: CommunicationBasisSchema,
-});
+/** New requests must name their basis and remain strict on unknown keys. */
+export const CommunicationAuthorizationInputSchema = z
+  .object({
+    ...communicationAuthorizationFields,
+    basis: CommunicationBasisSchema,
+  })
+  .strict()
+  .superRefine(refineCommunicationAuthorization);
 export type CommunicationAuthorizationInput = z.infer<typeof CommunicationAuthorizationInputSchema>;

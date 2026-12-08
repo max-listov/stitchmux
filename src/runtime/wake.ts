@@ -1,6 +1,7 @@
 import { type FSWatcher, type WatchListener, watch } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { createRevisionSignal } from 'stitchkit/application';
+import { isAtomicStagingName } from 'stitchkit/files';
 import { pendingSessionsPath, sessionsPath } from '../config/paths.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { fileStamp } from '../util/fileStamp.ts';
@@ -56,17 +57,33 @@ export class RuntimeWake {
     this.reconcile = reconcile;
     if (reconcileEveryMs !== undefined) this.fallback = setInterval(reconcile, reconcileEveryMs);
     const inputs = new Set(paths.map((path) => basename(path)));
+    let stagingPending = false;
+    const scheduleReconcile = (delayMs: number): void => {
+      if (this.eventTimer !== null || this.closed) return;
+      this.eventTimer = setTimeout(() => {
+        this.eventTimer = null;
+        const hadStaging = stagingPending;
+        stagingPending = false;
+        const before = this.inputRevision;
+        reconcile();
+        if (hadStaging && this.inputRevision === before && !this.closed) {
+          scheduleReconcile(25);
+        }
+      }, delayMs);
+      if (delayMs > 10) this.eventTimer.unref();
+    };
     for (const directory of new Set(paths.map(dirname))) {
       try {
         const watcher = watchDirectory(directory, (_event, filename) => {
-          if (filename !== null && !inputs.has(filename) && !/(?:^LOCK$|\.lock$)/i.test(filename))
+          const name = filename === null ? null : basename(String(filename));
+          const isStaging = name !== null && isAtomicStagingName(name);
+          if (name !== null && !inputs.has(name) && !/(?:^LOCK$|\.lock$)/i.test(name) && !isStaging)
             return;
-          // A coalesced macOS event can name a LOCK rather than the changed command. Inspect
-          // exact input stamps after the rename turn; output-only events never wake the owner.
-          this.eventTimer ??= setTimeout(() => {
-            this.eventTimer = null;
-            reconcile();
-          }, 10);
+          if (isStaging) stagingPending = true;
+          // A coalesced macOS event can name a LOCK or stitchkit atomic staging temp file rather
+          // than the changed command. Inspect exact input stamps after the rename turn; output-only
+          // events never wake the owner.
+          scheduleReconcile(10);
         });
         watcher.on('error', () => {
           watcher.close();

@@ -16,7 +16,6 @@ import {
 import type { SandboxPolicy, SandboxUnixSocket } from '../../runtime/sandboxSchema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
-import { compareSemver } from '../../util/version.ts';
 import { stopOwnedChildGroup } from '../codex/owned/child.ts';
 import { clearIdentity, grantIdentity } from '../launch/identityEnv.ts';
 import { sessionEnvRecipe } from '../launch/sessionEnv.ts';
@@ -27,6 +26,7 @@ import {
   removeOpenCodeSandboxHome,
   systemOpenCodeReadOnlyPaths,
 } from './sandboxHome.ts';
+import { probeOpenCodeVersionSync } from './version.ts';
 
 export interface OpenCodeServerOptions {
   /** Ephemeral validated env vars passed only for catalog preflight (`identity === undefined`). */
@@ -40,21 +40,10 @@ export interface OpenCodeServerOptions {
 
 const HealthSchema = z.object({ healthy: z.literal(true), version: z.string().min(1).max(64) });
 
-/** The native schema is pinned; older native servers must not silently drop correlation metadata. */
+/** The native schema is pinned to OpenCode 1.18.20–1.x; older servers and 2.x are refused explicitly. */
 export function preflightOpenCode(m: MachineConfig): void {
   if (m.opencodeBin === undefined) throw new Error('OpenCode executable is not configured');
-  const result = Bun.spawnSync([m.opencodeBin, '--version'], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-    timeout: 5_000,
-  });
-  const version = result.stdout.toString().trim();
-  if (
-    result.exitCode !== 0 ||
-    !/^\d+\.\d+\.\d+$/.test(version) ||
-    compareSemver(version, '1.18.20') < 0
-  )
-    throw new Error('Managed OpenCode requires version 1.18.20 or newer');
+  probeOpenCodeVersionSync(m.opencodeBin);
 }
 
 async function ephemeralPort(): Promise<number> {

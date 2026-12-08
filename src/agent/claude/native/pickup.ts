@@ -132,6 +132,7 @@ export interface PickupTarget {
     clientId: string;
     parts: AgentMessagePart[];
   }) => Promise<void>;
+  publish?: () => Promise<void>;
 }
 
 /** Takes queued turns off the session's mailbox and hands them to `ClaudeSdkSession`, one at a time. */
@@ -167,32 +168,42 @@ export class TurnPickup {
       t.projection.turn.status !== 'inProgress'
     ) {
       this.dispatched = input.nativeId;
-      t.projection.turnId = input.nativeId;
-      t.projection.turnStartedAt = new Date().toISOString();
-      t.projection.turn = { ...t.projection.turn, status: 'inProgress', state: 'working' };
-      await writeRuntimeInput(t.m, t.session, {
-        ...input,
-        phase: 'dispatching',
-        receiptKind: 'client-id',
-        dispatchedAt: t.projection.turnStartedAt,
-      });
-      const options = input.turnOptions?.options;
-      if (options?.runtime === 'claude') {
-        if (options.model.model !== t.projection.selection?.model.model)
-          await t.selectModel(options.model.model, input.nativeId);
-        if (options.effort !== undefined)
-          await t.sdkSession?.applyFlagSettings({
-            effortLevel: options.effort as EffortLevel,
-          });
+      const startedAt = new Date().toISOString();
+      t.projection.beginTurn(input.nativeId, startedAt);
+      let turnStarted = false;
+      try {
+        await writeRuntimeInput(t.m, t.session, {
+          ...input,
+          phase: 'dispatching',
+          receiptKind: 'client-id',
+          dispatchedAt: startedAt,
+        });
+        const options = input.turnOptions?.options;
+        if (options?.runtime === 'claude') {
+          if (options.model.model !== t.projection.selection?.model.model)
+            await t.selectModel(options.model.model, input.nativeId);
+          if (options.effort !== undefined)
+            await t.sdkSession?.applyFlagSettings({
+              effortLevel: options.effort as EffortLevel,
+            });
+        }
+        if (delegationStopped(t.m, t.session)) throw new Error('Delegated work has ended');
+        const parts = await buildTurnParts(t.m, t.session, input, t.setResolvedFiles);
+        await t.startTurn({
+          turnId: input.nativeId,
+          clientId: input.messageId,
+          parts,
+        });
+        turnStarted = true;
+        await writeRuntimeInput(t.m, t.session, { ...input, phase: 'accepted' });
+      } catch (error) {
+        if (!turnStarted && t.projection.isTurnInProgress()) {
+          t.projection.failActiveTurn(error);
+          await t.projection.content?.writer.flushPending().catch(() => undefined);
+          await t.publish?.().catch(() => undefined);
+        }
+        throw error;
       }
-      if (delegationStopped(t.m, t.session)) throw new Error('Delegated work has ended');
-      const parts = await buildTurnParts(t.m, t.session, input, t.setResolvedFiles);
-      await t.startTurn({
-        turnId: input.nativeId,
-        clientId: input.messageId,
-        parts,
-      });
-      await writeRuntimeInput(t.m, t.session, { ...input, phase: 'accepted' });
     }
   }
 }

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ManagedPeerSchema } from '../../chat/identitySchema.ts';
+import { ManagedPeerOutputSchema, ManagedPeerSchema } from '../../chat/identitySchema.ts';
 
 export const SessionChatRequestSchema = z
   .object({
@@ -10,13 +10,11 @@ export const SessionChatRequestSchema = z
   .strict();
 export type SessionChatRequest = z.infer<typeof SessionChatRequestSchema>;
 
-export const SessionChatResponseSchema = z
-  .object({
-    target: ManagedPeerSchema,
-    /** Stored per-session override after the update (`null` when inheriting machine default). */
-    override: z.boolean().nullable(),
-    /** Effective inter-agent chat state after the update (`override ?? machine.chatEnabled`). */
-    chatEnabled: z.boolean(),
-  })
-  .strict();
+export const SessionChatResponseSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  /** Stored per-session override after the update (`null` when inheriting machine default). */
+  override: z.boolean().nullable(),
+  /** Effective inter-agent chat state after the update (`override ?? machine.chatEnabled`). */
+  chatEnabled: z.boolean(),
+});
 export type SessionChatResponse = z.infer<typeof SessionChatResponseSchema>;

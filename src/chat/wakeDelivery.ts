@@ -80,7 +80,7 @@ export async function triggerSleepingWake(
     );
     return;
   }
-  await writeChatHold(s.name, msgId, 'waking sleeping session…', 'other');
+  await writeChatHold(s.name, msgId, 'waking sleeping session…', 'sleeping');
   if (signal?.aborted) return;
   const wakeSignal = signal ?? wakeOuterSignal(WAKE_READY_BUDGET_MS);
   const task = wakeSleepingSession(m, s, wakeSignal, { readyBudgetMs: WAKE_READY_BUDGET_MS })

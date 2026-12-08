@@ -46,7 +46,6 @@ export const ExternalTurnStateSchema = z
     // print. Null is not "unknown": it says this state resolves without anyone acting.
     remedy: z.string().min(1).max(200).nullable(),
   })
-  .strict()
   .superRefine((value, ctx) => {
     if (
       (value.startedAt !== null && value.turnId === null) ||

@@ -71,6 +71,8 @@ try {
     join(consumer, 'check.mjs'),
     `import { createControlClient } from '@stitchmux/client/socket';
 import {
+  AppGrantPublicSchema,
+  ChatHoldKindSchema,
   classifyControlFailure,
   controlContract,
   controlHostContract,
@@ -78,10 +80,13 @@ import {
   createInjectedControlClient,
   createUnaryControlClient,
   currentExternalStatus,
+  DeliveryHoldSchema,
   ExternalStatusSnapshotSchema,
   FleetAnswerSchema,
   isNonRetryableControlFailure,
   LogPayloadSchema,
+  NativeTurnErrorCodeSchema,
+  NativeTurnErrorSchema,
   projectValidUntil,
   refusals,
   sampleExternalClock,
@@ -229,6 +234,23 @@ const client = createInjectedControlClient(async (input, init) => {
   const url = new URL(String(input));
   if (url.pathname === '/control/usage') return Response.json(summary);
   if (url.pathname === '/control/usage/summary') return Response.json(machineSummary);
+  if (url.pathname === '/control-host/grants/inspect') {
+    return Response.json({
+      grantId: '33333333-3333-4333-8333-333333333333',
+      appId: 'consumer-app',
+      appNamespace: 'consumer-app',
+      label: null,
+      scope: 'owned-only',
+      operations: ['grant.inspect'],
+      profiles: [],
+      allowedWorkspaces: [],
+      sessionEnvironment: ['SESSION_API_KEY'],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      expiresAt: null,
+      revokedAt: null,
+      futureDaemonField: 'forward-compatible',
+    });
+  }
   if (url.pathname !== '/control/directories') throw new Error('canonical route lost');
   const body = JSON.parse(String(init?.body));
   return Response.json({ path: body.path, parent: null, entries: [], nextCursor: null });
@@ -236,6 +258,37 @@ const client = createInjectedControlClient(async (input, init) => {
 if (!controlContract.endpoints['directory.list']) throw new Error('canonical contract missing');
 const result = await client['directory.list']({ path: '/tmp' });
 if (result.path !== '/tmp' || result.entries.length !== 0) throw new Error('typed client failed');
+const inspectedGrant = await client['grant.inspect']({});
+if (
+  inspectedGrant.appId !== 'consumer-app' ||
+  inspectedGrant.sessionEnvironment[0] !== 'SESSION_API_KEY' ||
+  'futureDaemonField' in inspectedGrant
+)
+  throw new Error('packed client grant.inspect forward-compat failed');
+const parsedHold = DeliveryHoldSchema.safeParse({
+  messageId: '33333333-3333-4333-8333-333333333333',
+  kind: 'input-busy',
+  reason: 'composer occupied',
+  since: '2026-01-01T00:00:00.000Z',
+  futureField: true,
+});
+const parsedTurnError = NativeTurnErrorSchema.safeParse({
+  code: 'rate_limit',
+  message: 'Weekly limit reached',
+  futureField: true,
+});
+if (
+  AppGrantPublicSchema.safeParse({ ...inspectedGrant, sessionEnvironment: ['HOME'] }).success ||
+  ChatHoldKindSchema.safeParse('input-busy').success !== true ||
+  !parsedHold.success ||
+  'futureField' in parsedHold.data ||
+  NativeTurnErrorCodeSchema.safeParse('rate_limit').success !== true ||
+  NativeTurnErrorCodeSchema.safeParse('unknown_code').success ||
+  !parsedTurnError.success ||
+  'futureField' in parsedTurnError.data ||
+  NativeTurnErrorSchema.safeParse({ code: 'rate_limit', message: '' }).success
+)
+  throw new Error('packed client schema checks failed');
 
 let retryProbeCalls = 0;
 const failingClient = createInjectedControlClient(async () => {

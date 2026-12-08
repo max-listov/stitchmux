@@ -1,6 +1,6 @@
 import { defineContract, type OperationEffect } from 'stitchkit/contract';
 import { z } from 'zod';
-import { AttachmentReferenceSchema } from '../../attachments/reference.ts';
+import { AttachmentReferenceOutputSchema } from '../../attachments/reference.ts';
 import {
   AttachmentBeginSchema,
   AttachmentCancelReceiptSchema,
@@ -656,7 +656,7 @@ export const controlContract = defineContract(
       effect: 'write',
       desc: 'Verify complete image bytes and return an immutable reference',
       input: AttachmentUploadSelectorSchema,
-      output: AttachmentReferenceSchema,
+      output: AttachmentReferenceOutputSchema,
       idempotent: true,
     },
     'attachment.cancel': {

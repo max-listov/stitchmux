@@ -32,8 +32,30 @@ export function conversationOperations(context: OperationContext) {
   const { m, mutations, reads, dependencies } = context;
   const currentMachine = () => effectiveMachineConfig(m, dependencies.currentMachine);
   return {
-    messageCancel: (input: z.output<typeof ControlMessageCancelSchema>, principal: ChatPrincipal) =>
-      cancelControlMessage(m, input, ChatPrincipalSchema.parse(principal)),
+    messageCancel: (
+      input: z.output<typeof ControlMessageCancelSchema>,
+      principal: ChatPrincipal,
+      signal?: AbortSignal,
+    ) =>
+      mutations
+        .run(
+          `message-cancel/${input.messageId}`,
+          async ({ signal: admitted }) => {
+            const result = await cancelControlMessage(
+              m,
+              input,
+              ChatPrincipalSchema.parse(principal),
+              admitted,
+            );
+            if (result.outcome === 'cancelled') {
+              dependencies.wakeObservation?.();
+              dependencies.wakeDelivery?.();
+            }
+            return result;
+          },
+          { ...(signal ? { signal } : {}), timeoutMs: 10_000 },
+        )
+        .catch(controlRefusal),
     messageOperation: (
       input: z.output<typeof MessageOperationReadSchema>,
       principal: ChatPrincipal,

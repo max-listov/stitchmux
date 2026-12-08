@@ -19,6 +19,7 @@ import {
   writeNativeCommand,
 } from '../runtime/response.ts';
 import { readSelection } from '../runtime/selection.ts';
+import { readDeliveryHold } from '../session/status.ts';
 import type { MachineConfig } from '../types.ts';
 import type { ControlNativeSnapshot } from './schema/native.ts';
 import { refusals } from './schema/refusals.ts';
@@ -58,6 +59,7 @@ function nativeFrame(
   );
   if (content.generation !== snapshot.generation)
     throw refusals.errors.UNAVAILABLE({ message: 'Native generation changed' });
+  const deliveryHold = session.archived ? null : readDeliveryHold(session.name);
   return {
     ...content,
     observedAt: snapshot.observedAt,
@@ -84,6 +86,7 @@ function nativeFrame(
       ? {}
       : { backgroundTasks: snapshot.backgroundTasks }),
     ...(snapshot.scheduledWaits === undefined ? {} : { scheduledWaits: snapshot.scheduledWaits }),
+    ...(deliveryHold === null ? {} : { deliveryHold }),
   };
 }
 
@@ -122,6 +125,7 @@ export async function* subscribeControlNative(
         frame.subagents,
         frame.backgroundTasks,
         frame.scheduledWaits,
+        frame.deliveryHold ?? null,
       ]);
       if (stamp === last) continue;
       last = stamp;

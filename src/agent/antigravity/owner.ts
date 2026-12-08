@@ -486,11 +486,26 @@ export class AntigravityOwner {
     this.liveUsage.beginTurn(nativeId, antigravityTranscriptPath(this.session, this.m));
     this.observation.projection.startTurn(nativeId, startedAt);
     await this.publishNow();
-    const turn = await session.startTurn({
-      turnId: nativeId,
-      clientId: crypto.randomUUID(),
-      input: [{ type: 'text', text: '/compact' }],
-    });
+    let turn: AgentEngineTurn;
+    try {
+      turn = await session.startTurn({
+        turnId: nativeId,
+        clientId: crypto.randomUUID(),
+        input: [{ type: 'text', text: '/compact' }],
+      });
+    } catch (error) {
+      this.liveUsage.clear();
+      this.observation.projection.failTurn(
+        nativeId,
+        'failed',
+        error instanceof Error ? error.message : String(error),
+        'runtime_error',
+      );
+      this.observation.content.publish();
+      await this.observation.content.writer.flushPending().catch(() => undefined);
+      await this.publishNow().catch(() => undefined);
+      throw error;
+    }
     this.activeTurn = turn;
     await this.drainTurn(turn, nativeId);
     signal.throwIfAborted();
@@ -707,7 +722,7 @@ export class AntigravityOwner {
               ? detectAntigravityQuotaError(turnText, hadToolCalls)
               : null;
           if (quotaError !== null) {
-            this.observation.projection.failTurn(turnId, 'failed', quotaError);
+            this.observation.projection.failTurn(turnId, 'failed', quotaError, 'rate_limit');
             await this.markInputTerminal(turnId, 'failed');
             this.observation.content.publish();
             await this.observation.content.writer.flushPending();
@@ -747,7 +762,12 @@ export class AntigravityOwner {
         if (this.activeTurn === turn) {
           this.activeTurn = null;
         }
-        this.observation.projection.failTurn(turnId, 'failed');
+        this.observation.projection.failTurn(
+          turnId,
+          'failed',
+          'Native Antigravity turn ended without a terminal result',
+          'runtime_error',
+        );
         await this.markInputTerminal(turnId, 'failed');
         this.observation.content.publish();
         await this.observation.content.writer.flushPending();
@@ -759,7 +779,12 @@ export class AntigravityOwner {
         this.activeTurn = null;
       }
       if (!sawTerminal) {
-        this.observation.projection.failTurn(turnId, 'failed');
+        this.observation.projection.failTurn(
+          turnId,
+          'failed',
+          error instanceof Error ? error.message : String(error),
+          'runtime_error',
+        );
         await this.markInputTerminal(turnId, 'failed').catch(() => undefined);
         this.observation.content.publish();
         await this.observation.content.writer.flushPending().catch(() => undefined);

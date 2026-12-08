@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  ApplicationPolicyMetadataSchema,
+  ApplicationPolicyMetadataRecordSchema,
   PolicyDigestSchema as DigestSchema,
   PolicyIdSchema as IdSchema,
 } from './reference.ts';
@@ -12,6 +12,7 @@ export type {
 } from './reference.ts';
 export {
   ApplicationPolicyEvidenceSchema,
+  ApplicationPolicyMetadataRecordSchema,
   ApplicationPolicyMetadataSchema,
   ApplicationPolicyReferenceSchema,
 } from './reference.ts';
@@ -71,7 +72,7 @@ export const MaterializedPolicySchema = z.discriminatedUnion('runtime', [
   z
     .object({
       runtime: z.literal('codex'),
-      metadata: ApplicationPolicyMetadataSchema,
+      metadata: ApplicationPolicyMetadataRecordSchema,
       instructionSources: z.array(PrivateSourceSchema),
       skills: z.array(PrivateSourceSchema.extend({ name: IdSchema }).strict()),
     })
@@ -79,7 +80,7 @@ export const MaterializedPolicySchema = z.discriminatedUnion('runtime', [
   z
     .object({
       runtime: z.literal('opencode'),
-      metadata: ApplicationPolicyMetadataSchema,
+      metadata: ApplicationPolicyMetadataRecordSchema,
       agent: z.object({ name: IdSchema, source: PrivateSourceSchema, prompt: z.string() }).strict(),
       denyTools: z.array(IdSchema),
     })

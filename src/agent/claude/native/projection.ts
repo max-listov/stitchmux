@@ -8,6 +8,7 @@ import type {
   NativeUsage,
   PermissionMode,
 } from '../../../runtime/projectionSchema.ts';
+import { sanitizeRuntimeErrorMessage } from '../../../util/redactText.ts';
 import { summarise } from './permission.ts';
 import { composeSnapshot, type SnapshotIdentity } from './snapshot.ts';
 import { advanceTurn, initialTurn, type TurnState } from './turn.ts';
@@ -65,6 +66,59 @@ export class NativeProjection {
   mcpServers: NativeSnapshot['mcpServers'];
   /** Cumulative spend, as reported by the runtime on `usage` deltas. */
   spend: NativeSnapshot['spend'];
+
+  /** Start a new turn and clear any prior turn error so stale failures never bleed across turns. */
+  beginTurn(turnId: string, startedAt: string): void {
+    this.turnId = turnId;
+    this.turnStartedAt = startedAt;
+    this.turn = advanceTurn(this.turn, { step: 'started' });
+  }
+
+  isTurnInProgress(): boolean {
+    return this.turn.status === 'inProgress';
+  }
+
+  /** Complete any open streaming assistant text items for a completed turn. */
+  private completeOpenText(turnId: string): void {
+    this.content?.buffer.completeText(turnId);
+    const at = this.textItem.get(`${turnId}:text`);
+    if (at !== undefined) {
+      const existing = this.items[at];
+      if (existing && existing.stage === 'updated') {
+        this.items[at] = { ...existing, stage: 'completed' };
+      }
+    }
+  }
+
+  /** Fail the active turn when the runtime stream ends or errors without a `turn-end` delta. */
+  failActiveTurn(error: unknown): void {
+    const message = sanitizeRuntimeErrorMessage(error);
+    this.turn = advanceTurn(this.turn, { step: 'failed', error: message });
+    const turnId = this.turnId;
+    if (turnId === null) return;
+    const terminalError = this.turn.error;
+    this.content?.buffer.lifecycle(
+      'terminal',
+      turnId,
+      `${turnId}:end`,
+      'failed',
+      terminalError?.message ?? null,
+      terminalError ?? undefined,
+    );
+    this.appendItem({
+      kind: 'terminal',
+      stage: 'completed',
+      nativeId: `${turnId}:end`,
+      turnId,
+      requestId: null,
+      status: 'failed',
+      text: terminalError?.message ?? null,
+      ...(terminalError === null ? {} : { error: terminalError }),
+      tool: null,
+      usage: null,
+    });
+    this.content?.publish();
+  }
 
   applyDelta(delta: ExecutorDelta): void {
     this.turn = advanceTurn(this.turn, { step: 'delta', delta });
@@ -168,18 +222,19 @@ export class NativeProjection {
     }
 
     if (delta.type === 'turn-end') {
-      if (delta.outcome === 'completed') {
-        this.content?.buffer.completeText(turnId);
-        const at = this.textItem.get(`${turnId}:text`);
-        if (at !== undefined) {
-          const existing = this.items[at];
-          if (existing && existing.stage === 'updated') {
-            this.items[at] = { ...existing, stage: 'completed' };
-          }
-        }
+      const terminalStatus = this.turn.status === 'interrupted' ? 'interrupted' : delta.outcome;
+      if (terminalStatus === 'completed') {
+        this.completeOpenText(turnId);
       }
-      const terminalStatus = delta.outcome === 'failed' ? 'failed' : 'completed';
-      this.content?.buffer.lifecycle('terminal', turnId, `${turnId}:end`, terminalStatus);
+      const terminalError = terminalStatus === 'failed' ? this.turn.error : null;
+      this.content?.buffer.lifecycle(
+        'terminal',
+        turnId,
+        `${turnId}:end`,
+        terminalStatus,
+        terminalError?.message ?? null,
+        terminalError ?? undefined,
+      );
       this.appendItem({
         kind: 'terminal',
         stage: 'completed',
@@ -187,7 +242,8 @@ export class NativeProjection {
         turnId,
         requestId: null,
         status: terminalStatus,
-        text: null,
+        text: terminalError?.message ?? null,
+        ...(terminalError === null ? {} : { error: terminalError }),
         tool: null,
         usage: null,
       });

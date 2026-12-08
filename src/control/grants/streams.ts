@@ -1,7 +1,17 @@
 import { existsSync, type FSWatcher, watch } from 'node:fs';
 import { dirname } from 'node:path';
 import type { MachineConfig } from '../../types.ts';
+import {
+  type AtomicWatchController,
+  classifyAtomicWatchEvent,
+  createAtomicWatchController,
+} from '../../util/atomicWatch.ts';
 import { findActiveAppGrantById, grantsStorePath } from './store.ts';
+
+/** True when a grants directory watch event could reflect a write or atomic rename of `grants.json`. */
+export function isGrantsWatchEvent(filename: string | Buffer | null): boolean {
+  return classifyAtomicWatchEvent(filename, (name) => name === 'grants.json') !== 'ignore';
+}
 
 /**
  * Tracks active streaming subscriptions (`watch`, `watchNative`) keyed by `grantId` so revoking
@@ -11,6 +21,7 @@ import { findActiveAppGrantById, grantsStorePath } from './store.ts';
 export class GrantStreamRegistry {
   private readonly active = new Map<string, Set<AbortController>>();
   private watcher: FSWatcher | null = null;
+  private watchController: AtomicWatchController | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private syncSuppressionDepth = 0;
 
@@ -97,14 +108,29 @@ export class GrantStreamRegistry {
 
   private ensureWatcher(): void {
     if (this.watcher === null) {
-      const dir = dirname(grantsStorePath(this.m));
+      const storePath = grantsStorePath(this.m);
+      const dir = dirname(storePath);
       if (existsSync(dir)) {
         try {
+          const controller = createAtomicWatchController(() => this.syncFromDisk(), {
+            watchedPaths: [storePath],
+          });
+          this.watchController = controller;
           this.watcher = watch(dir, (_event, filename) => {
-            if (filename === null || filename === 'grants.json') this.syncFromDisk();
+            controller.handle(classifyAtomicWatchEvent(filename, (name) => name === 'grants.json'));
+          });
+          this.watcher.on('error', () => {
+            if (this.watchController === controller) {
+              controller.clear();
+              this.watchController = null;
+            }
+            this.watcher?.close();
+            this.watcher = null;
           });
           this.watcher.unref();
         } catch {
+          this.watchController?.clear();
+          this.watchController = null;
           this.watcher = null;
         }
       }
@@ -117,6 +143,10 @@ export class GrantStreamRegistry {
   }
 
   private stopWatcher(): void {
+    if (this.watchController !== null) {
+      this.watchController.clear();
+      this.watchController = null;
+    }
     if (this.watcher !== null) {
       this.watcher.close();
       this.watcher = null;

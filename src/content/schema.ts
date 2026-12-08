@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { ManagedPeerSchema } from '../chat/identitySchema.ts';
+import { ManagedPeerOutputSchema, ManagedPeerSchema } from '../chat/identitySchema.ts';
+import { NativeTurnErrorSchema } from '../runtime/projectionSchema.ts';
 import { ToolObservationSchema } from './toolSchema.ts';
 
 export const CONTENT_FILE_MAX_BYTES = 512 * 1024;
@@ -28,25 +29,24 @@ export const ContentKindSchema = z.enum([
   'terminal',
 ]);
 export type ContentKind = z.infer<typeof ContentKindSchema>;
-export const ContentRecordSchema = z
-  .object({
-    sequence: z.number().int().nonnegative(),
-    at: z.iso.datetime(),
-    kind: ContentKindSchema,
-    operation: z.enum(['append', 'replace', 'lifecycle']),
-    turnId: z.string().min(1).max(256).nullable(),
-    itemId: z.string().min(1).max(256),
-    revision: z.number().int().positive(),
-    offsetBytes: z.number().int().nonnegative(),
-    prefixKnown: z.boolean(),
-    text: z.string().nullable(),
-    totalBytes: z.number().int().nonnegative(),
-    omittedBytes: z.number().int().nonnegative(),
-    complete: z.boolean(),
-    status: z.string().max(128).nullable(),
-    tool: ToolObservationSchema.nullable().default(null),
-  })
-  .strict();
+export const ContentRecordSchema = z.object({
+  sequence: z.number().int().nonnegative(),
+  at: z.iso.datetime(),
+  kind: ContentKindSchema,
+  operation: z.enum(['append', 'replace', 'lifecycle']),
+  turnId: z.string().min(1).max(256).nullable(),
+  itemId: z.string().min(1).max(256),
+  revision: z.number().int().positive(),
+  offsetBytes: z.number().int().nonnegative(),
+  prefixKnown: z.boolean(),
+  text: z.string().nullable(),
+  totalBytes: z.number().int().nonnegative(),
+  omittedBytes: z.number().int().nonnegative(),
+  complete: z.boolean(),
+  status: z.string().max(128).nullable(),
+  tool: ToolObservationSchema.nullable().default(null),
+  error: NativeTurnErrorSchema.optional(),
+});
 export type ContentRecord = z.infer<typeof ContentRecordSchema>;
 export const ContentSnapshotSchema = z
   .object({
@@ -65,12 +65,12 @@ export const ContentSnapshotSchema = z
   })
   .strict();
 export type ContentSnapshot = z.infer<typeof ContentSnapshotSchema>;
-export const ContentReadSchema = ContentSnapshotSchema.omit({
-  droppedThrough: true,
-  contextBoundary: true,
-})
-  .extend({
-    reset: z.enum(['initial', 'gap', 'generation', 'context']).nullable(),
-  })
-  .strict();
+export const ContentReadSchema = z.object({
+  ...ContentSnapshotSchema.omit({
+    droppedThrough: true,
+    contextBoundary: true,
+  }).shape,
+  target: ManagedPeerOutputSchema,
+  reset: z.enum(['initial', 'gap', 'generation', 'context']).nullable(),
+});
 export type ContentRead = z.infer<typeof ContentReadSchema>;

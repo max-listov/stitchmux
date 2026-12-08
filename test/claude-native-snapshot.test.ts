@@ -76,6 +76,36 @@ test('a healthy connected runtime gives no reason, because the state says it', (
   expect(composeSnapshot(input()).reason).toBeNull();
 });
 
+test('a failed turn publishes turn.error and snapshot.reason, while a completed turn omits both', () => {
+  const error = {
+    code: 'rate_limit' as const,
+    message: "You've hit your weekly limit · resets Dec 14 at 2pm",
+  };
+  const failed = composeSnapshot(
+    input({
+      turnId: 'turn-limit',
+      turn: { ...initialTurn, status: 'failed', state: 'idle', error },
+    }),
+  );
+  expect(failed.turn).toEqual({
+    id: 'turn-limit',
+    status: 'failed',
+    startedAt: null,
+    error,
+  });
+  expect(failed.reason).toBe("rate_limit: You've hit your weekly limit · resets Dec 14 at 2pm");
+
+  // Negative control: completed turn has neither turn.error nor failure reason.
+  const completed = composeSnapshot(
+    input({
+      turnId: 'turn-ok',
+      turn: { ...initialTurn, status: 'completed', state: 'idle', error },
+    }),
+  );
+  expect(completed.turn).toEqual({ id: 'turn-ok', status: 'completed', startedAt: null });
+  expect(completed.reason).toBeNull();
+});
+
 test('the bounded window keeps the RECENT end', () => {
   // Dropping the newest would answer "what is happening now" with what happened first — the bound
   // is there to limit size, not to freeze the session at its beginning.

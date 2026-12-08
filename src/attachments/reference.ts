@@ -29,25 +29,35 @@ export const ATTACHMENT_LIMITS = {
 
 export const AttachmentMediaTypeSchema = z.enum(['image/png', 'image/jpeg']);
 export const AttachmentDigestSchema = z.string().regex(/^[0-9a-f]{64}$/);
+const attachmentReferenceFields = {
+  id: z.uuid(),
+  digest: AttachmentDigestSchema,
+  mediaType: AttachmentMediaTypeSchema,
+  bytes: z.number().int().positive().max(ATTACHMENT_LIMITS.imageBytes),
+  width: z.number().int().positive().max(ATTACHMENT_LIMITS.dimension),
+  height: z.number().int().positive().max(ATTACHMENT_LIMITS.dimension),
+};
+const withinPixelBudget = (value: { width: number; height: number }) =>
+  value.width * value.height <= ATTACHMENT_LIMITS.pixels;
+const withinMessageBudget = (values: ReadonlyArray<{ bytes: number }>) =>
+  values.reduce((bytes, value) => bytes + value.bytes, 0) <= ATTACHMENT_LIMITS.messageBytes;
+
 export const AttachmentReferenceSchema = z
-  .object({
-    id: z.uuid(),
-    digest: AttachmentDigestSchema,
-    mediaType: AttachmentMediaTypeSchema,
-    bytes: z.number().int().positive().max(ATTACHMENT_LIMITS.imageBytes),
-    width: z.number().int().positive().max(ATTACHMENT_LIMITS.dimension),
-    height: z.number().int().positive().max(ATTACHMENT_LIMITS.dimension),
-  })
+  .object(attachmentReferenceFields)
   .strict()
-  .refine((value) => value.width * value.height <= ATTACHMENT_LIMITS.pixels);
+  .refine(withinPixelBudget);
+export const AttachmentReferenceOutputSchema = z
+  .object(attachmentReferenceFields)
+  .refine(withinPixelBudget);
 
 export const AttachmentReferencesSchema = z
   .array(AttachmentReferenceSchema)
   .max(ATTACHMENT_LIMITS.imagesPerMessage)
-  .refine(
-    (values) =>
-      values.reduce((bytes, value) => bytes + value.bytes, 0) <= ATTACHMENT_LIMITS.messageBytes,
-  );
+  .refine(withinMessageBudget);
+export const AttachmentReferencesOutputSchema = z
+  .array(AttachmentReferenceOutputSchema)
+  .max(ATTACHMENT_LIMITS.imagesPerMessage)
+  .refine(withinMessageBudget);
 
 export type AttachmentReference = z.infer<typeof AttachmentReferenceSchema>;
 export type AttachmentMediaType = z.infer<typeof AttachmentMediaTypeSchema>;

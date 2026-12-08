@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { DeliveryHoldSchema } from '../../chat/holdKind.ts';
+import { ManagedPeerOutputSchema } from '../../chat/identitySchema.ts';
 import { LaunchRecipeMetadataSchema, NativeSessionSchema } from '../../config/launchSchema.ts';
 import { ContentCursorSchema, ContentReadSchema } from '../../content/schema.ts';
 import { TranscriptJsonSchema } from '../../context/transcriptJsonSchema.ts';
@@ -17,7 +19,7 @@ import {
   RuntimeSubagentSchema,
 } from '../../runtime/projectionSchema.ts';
 import {
-  AcceptedTurnOptionsSchema,
+  AcceptedTurnOptionsOutputSchema,
   NativeSelectionEvidenceSchema,
 } from '../../runtime/selectionSchema.ts';
 import { ControlTargetSchema } from './core.ts';
@@ -48,18 +50,21 @@ export const ControlTranscriptReadSchema = ControlTargetSchema.extend({
     .nullable()
     .default(null),
 }).strict();
-export const ControlTranscriptResultSchema = TranscriptJsonSchema.extend(
-  ControlTargetSchema.shape,
-).strict();
+export const ControlTranscriptResultSchema = z.object({
+  ...TranscriptJsonSchema.shape,
+  target: ManagedPeerOutputSchema,
+});
 
 export const ControlNativeCursorSchema = ContentCursorSchema;
 export const ControlNativeReadSchema = ControlTargetSchema.extend({
   cursor: ControlNativeCursorSchema.nullable().default(null),
 }).strict();
-export const ControlNativeSnapshotSchema = ContentReadSchema.extend({
+export const ControlNativeSnapshotSchema = z.object({
+  ...ContentReadSchema.shape,
+  target: ManagedPeerOutputSchema,
   observedAt: z.iso.datetime(),
   expiresAt: z.iso.datetime(),
-  pending: z.array(NativePendingRequestSchema.omit({ rpcId: true })).max(16),
+  pending: z.array(NativePendingRequestSchema.omit({ rpcId: true }).strip()).max(16),
   /**
    * How many pending requests exist that this snapshot does not carry.
    *
@@ -72,7 +77,7 @@ export const ControlNativeSnapshotSchema = ContentReadSchema.extend({
    */
   omittedPending: z.number().int().nonnegative(),
   launchRecipe: LaunchRecipeMetadataSchema.optional(),
-  selection: AcceptedTurnOptionsSchema.nullable(),
+  selection: AcceptedTurnOptionsOutputSchema.nullable(),
   nativeSelection: NativeSelectionEvidenceSchema.nullable(),
   applicationPolicy: ApplicationPolicyEvidenceSchema.optional(),
   nativeSession: NativeSessionSchema.optional(),
@@ -87,7 +92,8 @@ export const ControlNativeSnapshotSchema = ContentReadSchema.extend({
   subagents: z.array(RuntimeSubagentSchema).max(32).optional(),
   backgroundTasks: z.array(RuntimeBackgroundTaskSchema).max(32).optional(),
   scheduledWaits: z.array(RuntimeScheduleWaitSchema).max(32).optional(),
-}).strict();
+  deliveryHold: DeliveryHoldSchema.optional(),
+});
 export type ControlNativeSnapshot = z.infer<typeof ControlNativeSnapshotSchema>;
 export const ControlNativeResponseSchema = ControlTargetSchema.extend({
   operationId: z.uuid(),
@@ -101,11 +107,9 @@ export const ControlNativeResponseSchema = ControlTargetSchema.extend({
     .default(null),
 }).strict();
 export type ControlNativeResponse = z.input<typeof ControlNativeResponseSchema>;
-export const ControlNativeResponseReceiptSchema = z
-  .object({
-    operationId: z.uuid(),
-    requestId: z.string(),
-    outcome: z.enum(['submitted', 'uncertain']),
-  })
-  .strict();
+export const ControlNativeResponseReceiptSchema = z.object({
+  operationId: z.uuid(),
+  requestId: z.string(),
+  outcome: z.enum(['submitted', 'uncertain']),
+});
 export type ControlNativeResponseReceipt = z.infer<typeof ControlNativeResponseReceiptSchema>;

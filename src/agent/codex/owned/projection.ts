@@ -11,6 +11,7 @@ import {
   type NativeItem,
   type NativePendingRequest,
   type NativeTurn,
+  nativeEventTurn,
 } from '../../../runtime/projectionSchema.ts';
 import {
   type NativeSelectionEvidence,
@@ -287,7 +288,7 @@ export class OwnedCodexProjection {
       kind,
       at: new Date(now).toISOString(),
       state: this.value.state,
-      turn: this.value.turn === null ? null : { ...this.value.turn },
+      turn: nativeEventTurn(this.value.turn),
     };
     this.value.events = [...this.value.events, event].slice(-NATIVE_RUNTIME_MAX_EVENTS);
   }

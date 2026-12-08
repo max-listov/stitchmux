@@ -1,11 +1,18 @@
-import { type FSWatcher, watch } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { type FSWatcher, mkdirSync, watch } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { type BoundedChannel, createBoundedChannel } from 'stitchkit/application';
 import { ownedCodexStatusPath } from '../agent/codex/owned/paths.ts';
+import { STATUS_DIR } from '../config/paths.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { readPrivateJson } from '../runtime/store.ts';
+import { chatHoldFilename } from '../session/status.ts';
 import type { MachineConfig, Session } from '../types.ts';
+import {
+  type AtomicWatchController,
+  classifyAtomicWatchEvent,
+  createAtomicWatchController,
+} from '../util/atomicWatch.ts';
 import {
   CONTENT_FILE_MAX_BYTES,
   CONTENT_MAX_READERS,
@@ -67,11 +74,42 @@ export function readContent(
 
 type WatchGroup = {
   watchers: FSWatcher[];
+  controllers: AtomicWatchController[];
   readers: Set<BoundedChannel<number>>;
   expiry: ReturnType<typeof setInterval>;
 };
 const groups = new Map<string, WatchGroup>();
 let readers = 0;
+
+const matchesHoldTarget = (name: string, holdFile: string): boolean => name.startsWith(holdFile);
+const matchesContentDirTarget = (name: string, contentFile: string): boolean =>
+  name === contentFile ||
+  name.startsWith(`${contentFile}.notice`) ||
+  name.startsWith('status.json') ||
+  name.startsWith('selection.json') ||
+  name.startsWith('sleep.json');
+const matchesStatusFileTarget = (name: string, statusFile: string): boolean =>
+  name.startsWith(statusFile);
+
+/** True when a `STATUS_DIR` watch event could reflect a write or removal of `holdFile`. */
+export function isHoldWatchEvent(file: string | Buffer | null, holdFile: string): boolean {
+  return classifyAtomicWatchEvent(file, (name) => matchesHoldTarget(name, holdFile)) !== 'ignore';
+}
+
+/** True when a runtime directory watch event could reflect a content or status file update. */
+export function isContentDirWatchEvent(file: string | Buffer | null, contentFile: string): boolean {
+  return (
+    classifyAtomicWatchEvent(file, (name) => matchesContentDirTarget(name, contentFile)) !==
+    'ignore'
+  );
+}
+
+/** True when a status directory watch event could reflect a write or atomic rename of `statusFile`. */
+export function isStatusFileWatchEvent(file: string | Buffer | null, statusFile: string): boolean {
+  return (
+    classifyAtomicWatchEvent(file, (name) => matchesStatusFileTarget(name, statusFile)) !== 'ignore'
+  );
+}
 
 /** Notifications and a shared lease-expiry check retain notices, never queued content copies. */
 export async function* subscribeContent(
@@ -79,6 +117,7 @@ export async function* subscribeContent(
   session: Session,
   cursor: ContentCursor | null,
   signal: AbortSignal,
+  opts?: { expiryMs?: number },
 ): AsyncIterable<ContentRead> {
   signal.throwIfAborted();
   if (readers >= CONTENT_MAX_READERS)
@@ -91,35 +130,54 @@ export async function* subscribeContent(
       for (const peer of peers) peer.offer(1);
     };
     const watchers: FSWatcher[] = [];
+    const controllers: AtomicWatchController[] = [];
     try {
+      const contentDir = dirname(path);
+      const contentFile = basename(path);
+      const contentDirController = createAtomicWatchController(notify, {
+        watchedPaths: [
+          path,
+          `${path}.notice`,
+          join(contentDir, 'status.json'),
+          join(contentDir, 'selection.json'),
+          join(contentDir, 'sleep.json'),
+        ],
+      });
+      controllers.push(contentDirController);
       watchers.push(
-        watch(dirname(path), (_event, file) => {
-          const name = file === null ? null : basename(String(file));
-          if (
-            name === null ||
-            name === basename(path) ||
-            name.startsWith(`${basename(path)}.notice`) ||
-            name.startsWith('status.json') ||
-            name.startsWith('selection.json') ||
-            name.startsWith('sleep.json')
-          )
-            notify();
+        watch(contentDir, (_event, file) => {
+          contentDirController.handle(
+            classifyAtomicWatchEvent(file, (name) => matchesContentDirTarget(name, contentFile)),
+          );
         }),
       );
       watchers.push(watch(`${path}.notice`, notify));
       if (session.agent === 'codex') {
         const statusPath = ownedCodexStatusPath(m, session.name);
+        const statusFile = basename(statusPath);
+        const statusController = createAtomicWatchController(notify, {
+          watchedPaths: [statusPath],
+        });
+        controllers.push(statusController);
         watchers.push(
           watch(dirname(statusPath), (_event, file) => {
-            if (file === null || basename(String(file)).startsWith(basename(statusPath))) notify();
+            statusController.handle(
+              classifyAtomicWatchEvent(file, (name) => matchesStatusFileTarget(name, statusFile)),
+            );
           }),
         );
       }
     } catch {
+      for (const controller of controllers) controller.clear();
       for (const watcher of watchers) watcher.close();
       throw refusals.errors.UNAVAILABLE({ message: 'Native content notifications unavailable' });
     }
-    group = { watchers, readers: peers, expiry: setInterval(notify, 1_000) };
+    group = {
+      watchers,
+      controllers,
+      readers: peers,
+      expiry: setInterval(notify, opts?.expiryMs ?? 1_000),
+    };
     groups.set(path, group);
     for (const active of watchers)
       active.on('error', () => {
@@ -128,6 +186,29 @@ export async function* subscribeContent(
             refusals.errors.UNAVAILABLE({ message: 'Native content notifications unavailable' }),
           );
       });
+    // Cross-process delivery holds live in STATUS_DIR (lazily created). Watching it is best-effort:
+    // an error or unavailable directory falls back to the 1 s group timer rather than breaking the
+    // live content stream.
+    const holdFile = chatHoldFilename(session.name);
+    try {
+      mkdirSync(STATUS_DIR, { recursive: true });
+      const holdController = createAtomicWatchController(notify, {
+        watchedPaths: [join(STATUS_DIR, holdFile)],
+      });
+      const holdWatcher = watch(STATUS_DIR, (_event, file) => {
+        holdController.handle(
+          classifyAtomicWatchEvent(file, (name) => matchesHoldTarget(name, holdFile)),
+        );
+      });
+      holdWatcher.on('error', () => {
+        holdController.clear();
+        holdWatcher.close();
+      });
+      controllers.push(holdController);
+      watchers.push(holdWatcher);
+    } catch {
+      // Best-effort hold watcher; the 1 s interval above still observes deliveryHold changes.
+    }
   }
   const channel = createBoundedChannel<number>({
     policy: 'latest',
@@ -155,6 +236,7 @@ export async function* subscribeContent(
     readers--;
     if (group.readers.size === 0) {
       clearInterval(group.expiry);
+      for (const controller of group.controllers) controller.clear();
       for (const watcher of group.watchers) watcher.close();
       groups.delete(path);
     }

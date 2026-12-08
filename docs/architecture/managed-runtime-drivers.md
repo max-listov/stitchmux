@@ -4,7 +4,7 @@ description: Capability-aware native session supervision with exact continuation
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-08 09:02 +04:00
+updated: 2026-12-08 22:45 +04:00
 ---
 
 # Managed runtime drivers
@@ -52,7 +52,9 @@ told apart only here. The composed harness version lives in the manifest, not in
 
 Prepared native projections are bounded in bytes, events and requests, leased by observation time
 and tied to producer liveness. Native identifiers, selected model/provider and runtime version are
-evidence; launch secrets and provider error payloads are not public metadata. Exact generation and
+evidence; launch secrets and raw provider error payloads are not public metadata (failed turns
+publish only a bounded, secret-redacted `NativeTurnError` `{ code, message }`, capped at 1024 UTF-8
+bytes, on `turn.error` and the `terminal` record). Exact generation and
 request identity gate approval/input responses. A stale response must not resolve a new request.
 
 ## Public use and limits
@@ -71,9 +73,35 @@ on `POST /session` and in `selection.json`, and refuses explicitly if neither th
 OpenCode config defines a model. `models({ runtime: "opencode" })` discovers configured native
 providers before a chat. Session-scoped model reads use that exact writer's prepared catalog.
 
-OpenCode requires 1.18.20 or newer and the pinned SDK 1.18.20. Configure/install `opencodeBin` on the
-execution host and authenticate using OpenCode itself. Provider login stays host-owned unless an
-authorized caller supplies a per-session `environment` overlay.
+OpenCode requires `1.18.20` through `1.x` (pinned `@opencode-ai/sdk` v1 protocol); OpenCode `2.x`
+exposes an incompatible `/api/*` HTTP surface and is refused explicitly rather than misreported as
+older than `1.18.20`. `src/agent/opencode/version.ts` parses `1.19.6`, `v1.19.6`, and
+`opencode v2.4.5` forms with a file-stamp cache of successful probes only: `preflightOpenCode`,
+`profile.setProviderBin` (`PRECONDITION_FAILED`), `model.list` (`UNSUPPORTED`), and
+`session.create` (`UNSUPPORTED` before mutating `create-requests.json`) return the exact path-free
+version refusal (with transient execution/timeout failures mapped to retryable `UNAVAILABLE`),
+`runtime.list` reports the closed code `runtime-version-unsupported` (or
+`runtime-version-probe-failed`), and `host.doctor` reports `supported: false`, parsed `version`,
+and `version-unsupported` with the configured binary path for host repair diagnostics.
+Configure/install `opencodeBin` on the execution host and authenticate using OpenCode itself.
+Provider login stays host-owned unless an authorized caller supplies a per-session `environment`
+overlay.
+
+For Codex CLI terminal panes (`src/agent/codex/pane.ts`), empty composer detection handles both the
+legacy `›` prompt marker and the Codex CLI `0.174.0` `»` marker framed by horizontal rules (`─`),
+plus footer lines that omit the `% context left` suffix, so echoed prior user turns (`› …`) never
+falsely hold delivery as `input-busy`.
+For Codex reasoning-effort selection, `openOwnedThread` forwards `config.model_reasoning_effort` in
+`prepareThread` (using `currentSelection`, `fork.source.selection`, or `modelSelection.effort` by
+object presence, and resolving the selected OpenAI model's advertised `defaultReasoningEffort` on
+initial admission whenever an explicit `modelSelection` omits `effort`, or falling back to a
+compatible effort on resume when host `config.toml` sets an unsupported effort),
+`OwnedCodexConnection.admit` seeds `selection.json` from that requested or resolved model-default
+effort rather than host `thread/start` defaults (so subsequent `message.send` calls without
+`options` carry the model's effort explicitly rather than `null` or host `config.toml`),
+`prepareManagedCodexTurn` preserves preset efforts without falling back to host `context.reasoningEffort`
+when explicit selection omits `effort`, and `session.fork` preserves source `effort` in the forked
+session's `modelSelection`.
 When `opencodeBin` or `codexBin` is not set in `machine.json`, it is resolved from PATH and then
 from the usual install locations (`~/.bun/bin`, `~/.local/bin`, `~/.opencode/bin`,
 `/opt/homebrew/bin`, `/usr/local/bin`), so a caller started with a minimal PATH — a launchd job, a
@@ -112,7 +140,8 @@ Question responses preserve native option labels, multiplicity and exact questio
 The native process owns its full transcript; the control feed carries bounded, secret-redacted
 tool summaries, locations, inputs and outputs (`ToolObservationSchema`, capped at 2 KiB each for
 `input` and `output` so records remain safely inside the 32 KiB / 64 KiB native stream ceilings)
-while still omitting raw private reasoning text and provider error payloads. Last private native
+while still omitting raw private reasoning text and raw provider error payloads (publishing only a
+bounded, secret-redacted `NativeTurnError` on failed turns and `terminal` records). Last private native
 diagnostics are bounded owner-only files under `native-diagnostics/`, not streamed metadata or
 stderr mirrors.
 
@@ -625,7 +654,13 @@ The mode runs as Claude Code rather than as a bare agent loop: the product syste
 the user, project and local setting sources are all requested, so `CLAUDE.md` and the operator's
 settings apply exactly as they do in a terminal session. Incremental output is enabled, and the
 deltas are the transcript — the finished message and the terminal result repeat the same text, and
-recording all three wrote every answer three times.
+recording all three wrote every answer three times. When a turn fails with an executor error delta
+(for example, a `rateLimited` plan-limit refusal or `authRequired`) or an unexpected stream exit,
+`NativeProjection` retains the structured `NativeTurnError` (`code`, `message`), publishes it on
+the `terminal` content record (`text` and `error`), on `turn.error`, on the `terminal` native item,
+and in `snapshot.reason`, flushes pending content before publishing turn completion, and clears the
+error when the next turn starts. The ACP (`antigravity`) projection applies the same `ExecutorDelta`
+error mapping so failed turns share one error shape across `ExecutorDelta` drivers.
 
 Model, effort and images are turn options here, exactly as they are for the other native runtimes.
 The catalog is published by the session owner into `models.json` beside its status file — only that

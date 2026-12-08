@@ -10,7 +10,7 @@ import { refusals } from '../schema/refusals.ts';
 import {
   type AppGrantPublic,
   type GrantPairingRequest,
-  GrantPairingRequestSchema,
+  GrantPairingRequestRecordSchema,
   type GrantRequestInput,
   GrantRequestInputSchema,
 } from './schema.ts';
@@ -30,7 +30,7 @@ const REQUEST_TTL_MS = 15 * 60_000;
 const RequestsFileSchema = z
   .object({
     version: z.literal(1).default(1),
-    requests: z.array(GrantPairingRequestSchema).max(REQUESTS_MAX_ITEMS),
+    requests: z.array(GrantPairingRequestRecordSchema).max(REQUESTS_MAX_ITEMS),
   })
   .strict();
 
@@ -92,7 +92,7 @@ export async function createGrantPairingRequest(
       }
       if (current.length >= REQUESTS_MAX_ITEMS)
         throw refusals.errors.CAPACITY({ message: 'Grant pairing request capacity reached' });
-      const request = GrantPairingRequestSchema.parse({
+      const request = GrantPairingRequestRecordSchema.parse({
         requestId: randomUUID(),
         appId: input.appId,
         appNamespace: input.appNamespace ?? input.appId,

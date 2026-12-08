@@ -1,4 +1,5 @@
 import { existsSync, statSync } from 'node:fs';
+import type { ChatPaneState } from '../chat/holdKind.ts';
 import { rcName } from '../config/machine.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 
@@ -45,14 +46,7 @@ export interface PaneScan {
   context: ContextInfo; // structured
 }
 
-export type ChatPaneState =
-  | 'deliverable'
-  | 'working'
-  | 'queued-input'
-  | 'menu'
-  | 'input-busy'
-  | 'not-drawn'
-  | 'unknown';
+export type { ChatPaneState };
 
 export interface ChatPaneInspection {
   state: ChatPaneState;

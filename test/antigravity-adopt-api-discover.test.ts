@@ -55,12 +55,15 @@ describe('externalAdopt browser-safe schemas', () => {
       },
     };
     expect(ExternalDiscoverRowSchema.safeParse(base).success).toBe(true);
-    expect(
-      ExternalDiscoverRowSchema.safeParse({ ...base, path: '/Users/u/.gemini/x' }).success,
-    ).toBe(false);
-    expect(
-      ExternalDiscoverRowSchema.safeParse({ ...base, lastMessage: { text: 'secret' } }).success,
-    ).toBe(false);
+    const withPath = ExternalDiscoverRowSchema.safeParse({ ...base, path: '/Users/u/.gemini/x' });
+    expect(withPath.success).toBe(true);
+    if (withPath.success) expect('path' in withPath.data).toBe(false);
+    const withLastMessage = ExternalDiscoverRowSchema.safeParse({
+      ...base,
+      lastMessage: { text: 'secret' },
+    });
+    expect(withLastMessage.success).toBe(true);
+    if (withLastMessage.success) expect('lastMessage' in withLastMessage.data).toBe(false);
   });
 
   test('ExternalAdoptRequestSchema requires takeover pair and forbids it in cold/fork', () => {

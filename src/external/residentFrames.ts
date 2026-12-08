@@ -17,21 +17,19 @@ import { type ExternalStatusSnapshot, ExternalStatusSnapshotSchema } from './res
  * approximation of it. It names the sequence it follows: a reader holding anything else (it missed
  * a line, or reopened) cannot apply it and must reopen, and a reopened stream starts with a snapshot.
  */
-export const ExternalStatusRenewalSchema = z
-  .object({
-    frame: z.literal('renewal'),
-    generation: z.uuid(),
-    /** The sequence the reader must hold for this renewal to apply. */
-    after: z.number().int().nonnegative(),
-    sequence: z.number().int().nonnegative(),
-    observedAt: z.iso.datetime().nullable(),
-    expiresAt: z.iso.datetime().nullable(),
-  })
-  .strict();
+export const ExternalStatusRenewalSchema = z.object({
+  frame: z.literal('renewal'),
+  generation: z.uuid(),
+  /** The sequence the reader must hold for this renewal to apply. */
+  after: z.number().int().nonnegative(),
+  sequence: z.number().int().nonnegative(),
+  observedAt: z.iso.datetime().nullable(),
+  expiresAt: z.iso.datetime().nullable(),
+});
 export type ExternalStatusRenewal = z.infer<typeof ExternalStatusRenewalSchema>;
 
 export const ExternalStatusFrameSchema = z.discriminatedUnion('frame', [
-  z.object({ frame: z.literal('snapshot'), snapshot: ExternalStatusSnapshotSchema }).strict(),
+  z.object({ frame: z.literal('snapshot'), snapshot: ExternalStatusSnapshotSchema }),
   ExternalStatusRenewalSchema,
 ]);
 export type ExternalStatusFrame = z.infer<typeof ExternalStatusFrameSchema>;

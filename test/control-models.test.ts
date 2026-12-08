@@ -625,23 +625,25 @@ test('zod model schemas accept canonical safe shapes only', () => {
       nextCursor: 'cursor',
     }).success,
   ).toBe(true);
-  expect(
-    ControlModelCatalogSchema.safeParse({
-      target: peer,
-      source,
-      data: [
-        {
-          id: 'model-a',
-          displayName: 'A',
-          description: '',
-          hidden: false,
-          isDefault: true,
-          inputModalities: ['text'],
-          serviceTiers: [],
-          extra: 1,
-        },
-      ],
-      nextCursor: null,
-    }).success,
-  ).toBe(false);
+  const catalogWithAdditive = ControlModelCatalogSchema.safeParse({
+    target: peer,
+    source,
+    data: [
+      {
+        id: 'model-a',
+        displayName: 'A',
+        description: '',
+        hidden: false,
+        isDefault: true,
+        inputModalities: ['text'],
+        serviceTiers: [],
+        extra: 1,
+      },
+    ],
+    nextCursor: null,
+  });
+  expect(catalogWithAdditive.success).toBe(true);
+  if (catalogWithAdditive.success) {
+    expect('extra' in (catalogWithAdditive.data.data[0] ?? {})).toBe(false);
+  }
 });

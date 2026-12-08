@@ -28,19 +28,20 @@ export const SandboxUnixSocketSchema = z
   .strict();
 export type SandboxUnixSocket = z.infer<typeof SandboxUnixSocketSchema>;
 
+const sessionResourceLimitsFields = {
+  memoryMaxMb: z.number().int().min(64).max(262_144).optional(),
+  memorySwapMaxMb: z.number().int().min(0).max(262_144).optional(),
+  cpuQuotaPercent: z.number().int().min(1).max(12_800).optional(),
+  cpuWeight: z.number().int().min(1).max(10_000).optional(),
+  runtimeMaxSeconds: z.number().int().min(1).max(31_536_000).optional(),
+};
 /**
  * Cgroup resource limits applied outside `_run` via `stitchkit/service-host/work`
- * (`WorkScopeLimits`).
+ * (`WorkScopeLimits`). Strict for inputs and disk config; `SessionResourceLimitsOutputSchema`
+ * strips unknown additive keys in wire outputs.
  */
-export const SessionResourceLimitsSchema = z
-  .object({
-    memoryMaxMb: z.number().int().min(64).max(262_144).optional(),
-    memorySwapMaxMb: z.number().int().min(0).max(262_144).optional(),
-    cpuQuotaPercent: z.number().int().min(1).max(12_800).optional(),
-    cpuWeight: z.number().int().min(1).max(10_000).optional(),
-    runtimeMaxSeconds: z.number().int().min(1).max(31_536_000).optional(),
-  })
-  .strict();
+export const SessionResourceLimitsSchema = z.object(sessionResourceLimitsFields).strict();
+export const SessionResourceLimitsOutputSchema = z.object(sessionResourceLimitsFields);
 export type SessionResourceLimits = z.infer<typeof SessionResourceLimitsSchema>;
 
 /** Combine two resource limit policies, always keeping the stricter (smaller) bound per field. */

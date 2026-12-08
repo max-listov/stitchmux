@@ -2,6 +2,7 @@ import { chatEnabledFor } from '../config/chat.ts';
 import { contextMutationPending } from '../context/store.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
 import {
+  clearRuntimeInput,
   inputTurnId,
   type RuntimeInput,
   readRuntimeInput,
@@ -14,13 +15,17 @@ import { loadSessions } from '../session/registry.ts';
 import { clearChatHold, readChatHold, writeChatHold } from '../session/status.ts';
 import type { ChatCursors, ChatMessage, MachineConfig, Session } from '../types.ts';
 import { promptInvocation } from '../util/env.ts';
-import { appendAck } from './ackLog.ts';
-import { type loadCursors, saveCursors } from './cursors.ts';
+import { appendAck, loadAckedIds } from './ackLog.ts';
+import { loadCursors, saveRecipientCursor } from './cursors.ts';
 import { formatChatInjection } from './format.ts';
 import { isHeadlessHumanMessage } from './headlessHuman.ts';
+import type { ChatHoldKind } from './holdKind.ts';
 import { managedPeer, managedPeerKey } from './identity.ts';
 import type { LedgerSlot } from './ledger.ts';
-import { advanceMessageOperation } from './messageOperationStore.ts';
+import {
+  advanceMessageOperation,
+  removeUnadmittedMessageOperationBestEffort,
+} from './messageOperationStore.ts';
 import { replyRouteToSender } from './replyRoute.ts';
 import {
   type DeliveryFilter,
@@ -91,8 +96,18 @@ export async function deliverNativeRuntimePending(
       deliverLocked(m, s, ledger, cursors, acked, rateHeld, now, allow),
     );
   } catch (error) {
-    const held = pendingMessageId(ledger, recipientKey, cursors, acked, now, allow);
-    if (held !== undefined) await writeChatHold(s.name, held, nativeDeliveryHold(error));
+    let freshAcked: ReadonlySet<string> = acked;
+    let freshCursors = cursors;
+    try {
+      freshAcked = new Set([...acked, ...loadAckedIds(m)]);
+      freshCursors = loadCursors(m);
+    } catch {
+      // Fall back to pass-level snapshots if disk state is unreadable.
+    }
+    const held = pendingMessageId(ledger, recipientKey, freshCursors, freshAcked, now, allow);
+    if (held !== undefined && !freshAcked.has(held)) {
+      await writeChatHold(s.name, held, nativeDeliveryHold(error));
+    }
     throw error;
   }
 }
@@ -109,16 +124,50 @@ async function deliverLocked(
 ): Promise<number> {
   const recipient = managedPeer(m.rcPrefix, s);
   const key = managedPeerKey(recipient);
-  const pickup = cursors.pickups[key];
+  // Union the pass-level snapshot with fresh disk acks under the session admission lock so a
+  // concurrent `message.cancel` can never be overridden by a stale ack set from before the lock.
+  const effectiveAcked = new Set([...acked, ...loadAckedIds(m)]);
+  let pickup = cursors.pickups[key];
+  const current = loadSessions(m).find((row) => row.name === s.name);
+  const identityMatches =
+    current?.uuid === s.uuid &&
+    current.registrationGeneration === s.registrationGeneration &&
+    current.nativeSession?.id === s.nativeSession?.id;
+
+  // Crash-recovery & concurrent-cancel reap for an unadmitted native intent pickup. Runs before
+  // checking runtime liveness so a stopped runtime does not stamp an unavailable hold onto an
+  // already-cancelled letter, and only clears `input.json` when still `queued` for this message.
+  if (
+    pickup !== undefined &&
+    pickup.native?.phase === 'intent' &&
+    effectiveAcked.has(pickup.messageId) &&
+    identityMatches
+  ) {
+    const input = readRuntimeInput(m, s);
+    if (input === null || input.messageId !== pickup.messageId || input.phase === 'queued') {
+      if (input !== null && input.messageId === pickup.messageId && input.phase === 'queued') {
+        clearRuntimeInput(m, s, pickup.messageId);
+      }
+      if (readChatHold(s.name, Number.POSITIVE_INFINITY)?.msgId === pickup.messageId) {
+        clearChatHold(s.name);
+      }
+      removeUnadmittedMessageOperationBestEffort(m, s, pickup.messageId);
+      const cancelledId = pickup.messageId;
+      delete cursors.pickups[key];
+      pickup = undefined;
+      await saveRecipientCursor(m, key, { clearPickupIfMessageId: cancelledId });
+    }
+  }
+
   const selection = pickPendingDelivery(
     ledger,
     key,
     cursors.delivered[key] ?? 0,
-    acked,
+    effectiveAcked,
     now,
     allow,
   );
-  const messageId = pendingMessageId(ledger, key, cursors, acked, now, allow);
+  const messageId = pendingMessageId(ledger, key, cursors, effectiveAcked, now, allow);
   if (messageId === undefined) return 0;
   const hold = (reason: string) => writeChatHold(s.name, messageId, reason);
   const read = readManagedRuntimeStatus(m, s);
@@ -126,13 +175,7 @@ async function deliverLocked(
     await hold('native runtime is unavailable');
     return 0;
   }
-  const current = loadSessions(m).find((row) => row.name === s.name);
-  if (
-    current?.uuid !== s.uuid ||
-    current.registrationGeneration !== s.registrationGeneration ||
-    current.nativeSession?.id !== s.nativeSession?.id
-  )
-    throw new Error('Managed identity changed before native dispatch');
+  if (!identityMatches) throw new Error('Managed identity changed before native dispatch');
   const input = readRuntimeInput(m, s);
   if (pickup !== undefined) {
     if (input?.messageId !== pickup.messageId) {
@@ -206,7 +249,9 @@ async function deliverLocked(
       if (pickup.conditional) appendAck(m, pickup.messageId, 'daemon', recipient);
       delete cursors.pickups[key];
       clearChatHold(s.name);
-      const nextAcked = pickup.conditional ? new Set([...acked, pickup.messageId]) : acked;
+      const nextAcked = pickup.conditional
+        ? new Set([...effectiveAcked, pickup.messageId])
+        : effectiveAcked;
       const nextSelection = pickPendingDelivery(
         ledger,
         key,
@@ -219,7 +264,11 @@ async function deliverLocked(
         cursors.delivered[key] = nextSelection.cursor;
         cursors.read[key] = Math.max(cursors.read[key] ?? 0, nextSelection.cursor);
       }
-      await saveCursors(m, cursors);
+      await saveRecipientCursor(m, key, {
+        delivered: cursors.delivered[key],
+        read: cursors.read[key],
+        pickup: null,
+      });
       if (nextSelection.pick === null) return 0;
       return await dispatchNativePick(
         m,
@@ -233,7 +282,11 @@ async function deliverLocked(
         now,
       );
     }
-    await saveCursors(m, cursors);
+    await saveRecipientCursor(m, key, {
+      delivered: cursors.delivered[key],
+      read: cursors.read[key],
+      pickup: cursors.pickups[key] ?? null,
+    });
     return 0;
   }
   if (selection.pick === null) return 0;
@@ -261,13 +314,21 @@ async function dispatchNativePick(
   rateHeld: boolean,
   now: number,
 ): Promise<number> {
-  const hold = (reason: string) => writeChatHold(s.name, pick.msg.id, reason);
+  const hold = (reason: string, kind: ChatHoldKind = 'other') =>
+    writeChatHold(s.name, pick.msg.id, reason, kind);
   if (contextMutationPending(m, s)) {
     await hold('native context operation is unresolved');
     return 0;
   }
   if (rateHeld || snapshot.state !== 'idle' || snapshot.turn?.status === 'inProgress') {
-    await hold(rateHeld ? 'native chat inbound rate limit' : `native runtime is ${snapshot.state}`);
+    await hold(
+      rateHeld ? 'native chat inbound rate limit' : `native runtime is ${snapshot.state}`,
+      rateHeld
+        ? 'rate-limited'
+        : snapshot.state === 'working' || snapshot.turn?.status === 'inProgress'
+          ? 'working'
+          : 'other',
+    );
     return 0;
   }
   advanceMessageOperation(m, s, pick.msg.id, 'uncertain', null, now);
@@ -294,7 +355,11 @@ async function dispatchNativePick(
       native: { phase: 'intent', turnId: null },
     });
   }
-  await saveCursors(m, cursors);
+  await saveRecipientCursor(m, key, {
+    delivered: cursors.delivered[key],
+    read: cursors.read[key],
+    pickup: cursors.pickups[key] ?? null,
+  });
   await writeRuntimeInput(m, s, {
     messageId: pick.msg.id,
     nativeId: runtimeInputId(s, pick.msg.id, now),

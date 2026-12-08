@@ -14,7 +14,8 @@ import { withLock } from '../util/lock.ts';
 import {
   ApplicationAuthorityCapabilitiesSchema,
   ApplicationAuthorityOpenSchema,
-  ApplicationAuthoritySchema,
+  ApplicationAuthorityRecordSchema,
+  type ApplicationAuthoritySchema,
   type ApplicationAuthoritySelectorSchema,
   type ApplicationAuthorityUpdateSchema,
 } from './applicationSchema.ts';
@@ -25,14 +26,14 @@ const OperationSchema = z
   .object({
     id: z.uuid(),
     fingerprint: z.string(),
-    result: ApplicationAuthoritySchema.pick({
+    result: ApplicationAuthorityRecordSchema.pick({
       expiresAt: true,
       closedAt: true,
       lastOperationId: true,
     }),
   })
   .strict();
-const RecordSchema = ApplicationAuthoritySchema.extend({
+const RecordSchema = ApplicationAuthorityRecordSchema.extend({
   operations: z.array(OperationSchema).max(4097),
 });
 type Record = z.infer<typeof RecordSchema>;

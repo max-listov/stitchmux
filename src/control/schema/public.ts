@@ -48,6 +48,12 @@ export {
   LogRowSchema,
 } from '../../chat/feedSchema.ts';
 export {
+  type ChatHoldKind,
+  ChatHoldKindSchema,
+  type DeliveryHold,
+  DeliveryHoldSchema,
+} from '../../chat/holdKind.ts';
+export {
   AppGrantPrincipalSchema,
   AppIdSchema,
   AppNamespaceSchema,
@@ -244,6 +250,10 @@ export {
   type NativeState,
   NativeStateSchema,
   type NativeTurn,
+  type NativeTurnError,
+  type NativeTurnErrorCode,
+  NativeTurnErrorCodeSchema,
+  NativeTurnErrorSchema,
   NativeTurnSchema,
   type PermissionMode,
   PermissionModeSchema,

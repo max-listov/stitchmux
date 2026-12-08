@@ -241,17 +241,18 @@ test('an oversized record still advances the stream — it keeps its position', 
 
 // ── the frame contract ───────────────────────────────────────────────────────────────────────────
 
-test('one strict schema covers both frame kinds, and rejects an unknown key', () => {
-  // A consumer branches on `kind`; an extra key here is a protocol error, not a courtesy.
+test('one schema covers both frame kinds, strips additive unknown keys, and rejects unknown kinds', () => {
   expect(LogFrameSchema.safeParse(machineFrame('host-a', ZERO_CURSOR)).success).toBe(true);
-  expect(
-    LogFrameSchema.safeParse({
-      kind: 'machine',
-      cursor: '2.0.0',
-      machine: { machine: 'host-a', ok: true, error: null },
-      extra: 1,
-    }).success,
-  ).toBe(false);
+  const parsed = LogFrameSchema.safeParse({
+    kind: 'machine',
+    cursor: '2.0.0',
+    machine: { machine: 'host-a', ok: true, error: null },
+    extra: 1,
+  });
+  expect(parsed.success).toBe(true);
+  if (parsed.success) {
+    expect('extra' in parsed.data).toBe(false);
+  }
   expect(LogFrameSchema.safeParse({ kind: 'what', cursor: '2.0.0' }).success).toBe(false);
 });
 

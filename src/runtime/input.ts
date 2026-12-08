@@ -8,7 +8,7 @@ import type { MachineConfig, Session } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
 import { AcceptedTurnOptionsSchema } from './selectionSchema.ts';
 import { managedRuntimeRoot } from './status.ts';
-import { readPrivateJson } from './store.ts';
+import { readPrivateJson, removePrivateJsonIf } from './store.ts';
 
 export const RuntimeInputSchema = z
   .object({
@@ -68,6 +68,23 @@ export const writeRuntimeInput = (
   s: Session,
   input: z.input<typeof RuntimeInputSchema>,
 ): Promise<void> => atomicWrite(path(m, s), JSON.stringify(RuntimeInputSchema.parse(input)), 0o600);
+
+/**
+ * Withdraw a queued native message input slot only if it still carries `messageId` in `queued`
+ * phase with `kind: 'message'`.
+ *
+ * Uses `removePrivateJsonIf` (schema + predicate + statStamp check) so cancellation can never wipe
+ * a previously accepted turn receipt, a `command.run` entry, or an in-flight dispatch.
+ */
+export function clearRuntimeInput(m: MachineConfig, s: Session, messageId: string): boolean {
+  return removePrivateJsonIf(
+    path(m, s),
+    RuntimeInputSchema,
+    128 * 1024,
+    (value) =>
+      value.messageId === messageId && value.phase === 'queued' && value.kind === 'message',
+  ).removed;
+}
 
 /** Native IDs embed creation order. The durable ledger ID provides the collision-resistant suffix. */
 export function openCodeMessageId(messageId: string, timestamp: number): string {

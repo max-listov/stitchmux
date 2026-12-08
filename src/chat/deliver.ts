@@ -1,4 +1,4 @@
-import { type AgentProvider, type ChatPaneState, providerFor } from '../agent/index.ts';
+import { type AgentProvider, providerFor } from '../agent/index.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { delegationStopped } from '../delegation/cancel.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
@@ -7,7 +7,7 @@ import { sessionHostRunningNames } from '../session/host.ts';
 import { readLifecycleBlockForSession } from '../session/lifecycleBlocks.ts';
 import { loadSessions } from '../session/registry.ts';
 import { readSleepSafe } from '../session/sleep/store.ts';
-import { type ChatHoldKind, clearChatHold, writeChatHold } from '../session/status.ts';
+import { clearChatHold, writeChatHold } from '../session/status.ts';
 import {
   capturePaneStyled,
   clientTypingRecently,
@@ -22,10 +22,16 @@ import { promptInvocation } from '../util/env.ts';
 import { log } from '../util/log.ts';
 import { appendAck, loadAckedIds } from './ackLog.ts';
 import { coalesce } from './coalesce.ts';
-import { loadCursors, saveCursors } from './cursors.ts';
+import {
+  loadCursors,
+  type RecipientCursorUpdate,
+  saveRecipientCursor,
+  saveRecipientCursors,
+} from './cursors.ts';
 import { deliverAppPending } from './deliverApp.ts';
 import { formatChatInjection } from './format.ts';
 import { isHeadlessHumanMessage } from './headlessHuman.ts';
+import { type ChatHoldKind, holdKindOf } from './holdKind.ts';
 import { managedPeer, managedPeerKey, principalLabel } from './identity.ts';
 import { loadLedger } from './ledger.ts';
 import { deliverNativeRuntimePending } from './nativeRuntime.ts';
@@ -50,15 +56,6 @@ import {
   transcriptLineCount,
 } from './turnProgress.ts';
 import { WHY_TEXT } from './turnState.ts';
-
-/**
- * The pane state, as the kind a consumer reads. `deliverable` and `unknown` are not holds — the
- * first is not a refusal at all, and the second says the inspection could not tell, which is
- * exactly what `other` means here: the text is all there is.
- */
-function holdKindOf(state: ChatPaneState): ChatHoldKind {
-  return state === 'deliverable' || state === 'unknown' ? 'other' : state;
-}
 
 // Backstop against a runaway (e.g. an A→B→A loop): a single pass delivers at most this many
 // messages fleet-wide. Combined with one-message-per-recipient-per-pass, chat can't flood a tick.
@@ -185,7 +182,7 @@ export async function deliverPending(m: MachineConfig, signal?: AbortSignal): Pr
   const cursors = loadCursors(m);
   const acked = loadAckedIds(m); // conditional messages already injected (Stop hook or a prior pass)
   const now = Date.now();
-  let changed = false;
+  const dirtyKeys = new Set<string>();
   let deliveries = 0;
 
   for (const s of sessions) {
@@ -293,12 +290,12 @@ export async function deliverPending(m: MachineConfig, signal?: AbortSignal): Pr
       });
       if (!pickupTurn.settled) continue;
       await finishPickup(m, cursors, recipientKey, recipient);
-      changed = false;
+      dirtyKeys.delete(recipientKey);
     }
 
     // Defer-readiness needs the pane and is checked after capture, below.
     const { pick, moved } = nextDelivery(ledger, recipientKey, cursors, acked, now);
-    if (moved) changed = true;
+    if (moved) dirtyKeys.add(recipientKey);
     if (pick === null) continue; // nothing to deliver to s
 
     if (recentInboundCount(recipient, ledger, now) > RATE_MAX_INBOUND) {
@@ -351,14 +348,19 @@ export async function deliverPending(m: MachineConfig, signal?: AbortSignal): Pr
     if (pick.msg.defer && !ts.settled) {
       // Name the gate that is actually unmet. One sentence for several gates is how the old note
       // ended up asserting "has not finished its turn" about a turn that was over.
-      await writeChatHold(s.name, pick.msg.id, WHY_TEXT[ts.why]);
+      await writeChatHold(
+        s.name,
+        pick.msg.id,
+        WHY_TEXT[ts.why],
+        ts.why === 'working' ? 'working' : 'not-settled',
+      );
       continue;
     }
 
-    // Re-read the ack for THIS id immediately before typing. The set loaded at the top of the pass is
-    // a snapshot, and a Stop hook that fired since then has already injected this very message — the
-    // window is narrow but it is a double-injection, not a lost letter, so it is worth one cheap read.
-    if (isConditional(pick.msg) && loadAckedIds(m).has(pick.msg.id)) continue;
+    // Re-read the ack log for THIS id immediately before typing. The set loaded at the top of the
+    // pass is a snapshot, and either a Stop hook or a concurrent `message.cancel` (for conditional
+    // or immediate mail) may have settled this message since then.
+    if (loadAckedIds(m).has(pick.msg.id)) continue;
 
     const transcriptPickup = provider.chatPickup === 'transcript';
     // Everything else that has been waiting for this same boundary travels with it. Not on the
@@ -378,7 +380,12 @@ export async function deliverPending(m: MachineConfig, signal?: AbortSignal): Pr
         armPickup(cursors, recipientKey, pick, new Date(now).toISOString(), {
           transcriptLine: transcriptLineCount(m, s),
         });
-        await saveCursors(m, cursors);
+        await saveRecipientCursor(m, recipientKey, {
+          delivered: cursors.delivered[recipientKey],
+          read: cursors.read[recipientKey],
+          pickup: cursors.pickups[recipientKey] ?? null,
+        });
+        dirtyKeys.delete(recipientKey);
       },
       signal,
     );
@@ -404,8 +411,8 @@ export async function deliverPending(m: MachineConfig, signal?: AbortSignal): Pr
       cursors.delivered[recipientKey] = pick.idx + 1;
       // mark read so `stitchmux inbox` won't re-show a pushed message
       cursors.read[recipientKey] = Math.max(cursors.read[recipientKey] ?? 0, pick.idx + 1);
+      dirtyKeys.add(recipientKey);
     }
-    changed = true;
     deliveries += 1;
     log.info({
       msg: 'chat delivered',
@@ -417,7 +424,17 @@ export async function deliverPending(m: MachineConfig, signal?: AbortSignal): Pr
 
   const app = await deliverAppPending(m, ledger, cursors, acked, now, MAX_PER_PASS - deliveries);
   deliveries += app.deliveries;
-  changed ||= app.changed;
+  for (const key of app.dirtyKeys) dirtyKeys.add(key);
 
-  if (changed) await saveCursors(m, cursors);
+  if (dirtyKeys.size > 0) {
+    const updates = new Map<string, RecipientCursorUpdate>();
+    for (const key of dirtyKeys) {
+      updates.set(key, {
+        delivered: cursors.delivered[key],
+        read: cursors.read[key],
+        pickup: cursors.pickups[key] ?? null,
+      });
+    }
+    await saveRecipientCursors(m, updates);
+  }
 }

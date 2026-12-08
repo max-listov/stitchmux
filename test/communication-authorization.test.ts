@@ -7,7 +7,10 @@ import {
   readCommunicationAuthorization,
   requireCommunicationAuthorization,
 } from '../src/chat/communicationAuthorization.ts';
-import { CommunicationAuthorizationSchema } from '../src/chat/communicationAuthorizationSchema.ts';
+import {
+  CommunicationAuthorizationInputSchema,
+  CommunicationAuthorizationSchema,
+} from '../src/chat/communicationAuthorizationSchema.ts';
 import { LOG_FRAME_MAX_BYTES, LogFrameSchema } from '../src/chat/feedSchema.ts';
 import { rowFromLedgerRecord, rowFromOutbound } from '../src/chat/fleetLog.ts';
 import { appGrantPrincipal, managedPeer, servicePrincipal } from '../src/chat/identity.ts';
@@ -65,9 +68,21 @@ test('contract requires the object; bounds reject empty claims and preserve the 
       whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope: 'because I can',
     },
     { ...communicationAuthorization, userAuthorizationQuote: 'x'.repeat(4001) },
-    { ...communicationAuthorization, approved: true },
   ])
     expect(CommunicationAuthorizationSchema.safeParse(invalid).success).toBe(false);
+  // Request input stays strict on unknown keys; wire output strips unrecognized additive keys.
+  expect(
+    CommunicationAuthorizationInputSchema.safeParse({
+      ...communicationAuthorization,
+      approved: true,
+    }).success,
+  ).toBe(false);
+  const stripped = CommunicationAuthorizationSchema.safeParse({
+    ...communicationAuthorization,
+    approved: true,
+  });
+  expect(stripped.success).toBe(true);
+  if (stripped.success) expect('approved' in stripped.data).toBe(false);
   const quote = '  Send the fixture message.\n';
   expect(
     CommunicationAuthorizationSchema.parse({

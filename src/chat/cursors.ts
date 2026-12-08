@@ -82,6 +82,75 @@ export async function saveCursors(m: MachineConfig, c: ChatCursors): Promise<voi
   await commitCursors(m, (fresh) => ({ ...c, read: furthest(fresh.read, c.read) }));
 }
 
+export type RecipientCursorUpdate = {
+  delivered?: number | undefined;
+  read?: number | undefined;
+  /** Set a pickup, clear it (`null`), or omit to leave the recipient's pickup untouched. */
+  pickup?: ChatCursors['pickups'][string] | null | undefined;
+  /** Clear `pickups[key]` only when it still carries this exact `messageId`. */
+  clearPickupIfMessageId?: string | undefined;
+};
+
+function applyRecipientCursorUpdate(
+  fresh: ChatCursors,
+  recipientKey: string,
+  update: RecipientCursorUpdate,
+): ChatCursors {
+  const delivered =
+    update.delivered === undefined
+      ? fresh.delivered
+      : {
+          ...fresh.delivered,
+          [recipientKey]: Math.max(fresh.delivered[recipientKey] ?? 0, update.delivered),
+        };
+  const read =
+    update.read === undefined
+      ? fresh.read
+      : { ...fresh.read, [recipientKey]: Math.max(fresh.read[recipientKey] ?? 0, update.read) };
+  let pickups = fresh.pickups;
+  if (update.clearPickupIfMessageId !== undefined) {
+    if (fresh.pickups[recipientKey]?.messageId === update.clearPickupIfMessageId) {
+      const { [recipientKey]: _removed, ...rest } = fresh.pickups;
+      pickups = rest;
+    }
+  } else if (update.pickup === null) {
+    if (recipientKey in fresh.pickups) {
+      const { [recipientKey]: _removed, ...rest } = fresh.pickups;
+      pickups = rest;
+    }
+  } else if (update.pickup !== undefined) {
+    pickups = { ...fresh.pickups, [recipientKey]: update.pickup };
+  }
+  return { ...fresh, delivered, read, pickups };
+}
+
+/**
+ * Persist cursor changes for ONE recipient without clobbering sibling recipients' pickups or
+ * delivery cursors (for example a concurrent `message.cancel` clearing another session's pickup).
+ */
+export async function saveRecipientCursor(
+  m: MachineConfig,
+  recipientKey: string,
+  update: RecipientCursorUpdate,
+): Promise<void> {
+  await commitCursors(m, (fresh) => applyRecipientCursorUpdate(fresh, recipientKey, update));
+}
+
+/** Persist per-recipient cursor updates atomically without clobbering untouched recipients. */
+export async function saveRecipientCursors(
+  m: MachineConfig,
+  updates: ReadonlyMap<string, RecipientCursorUpdate>,
+): Promise<void> {
+  if (updates.size === 0) return;
+  await commitCursors(m, (fresh) => {
+    let next = fresh;
+    for (const [key, update] of updates) {
+      next = applyRecipientCursorUpdate(next, key, update);
+    }
+    return next;
+  });
+}
+
 /** Advance a recipient's read cursor to the whole-ledger length (everything up to now seen). */
 export async function markRead(
   m: MachineConfig,

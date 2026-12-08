@@ -1,17 +1,43 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
+import { AntigravityProjection } from '../src/agent/antigravity/projection.ts';
 import { adoptNativeFork } from '../src/agent/claude/native/fork.ts';
 import { ClaudeNativeOwner } from '../src/agent/claude/native/owner.ts';
+import { TurnPickup } from '../src/agent/claude/native/pickup.ts';
+import { NativeProjection } from '../src/agent/claude/native/projection.ts';
 import { managedPeer } from '../src/chat/identity.ts';
+import { ContentBuffer } from '../src/content/buffer.ts';
+import { ContentProducer } from '../src/content/producer.ts';
+import { readContent } from '../src/content/read.ts';
+import { ContentSnapshotSchema } from '../src/content/schema.ts';
+import { contentPath } from '../src/content/store.ts';
 import { controlMcpServer, readControlMcpServers } from '../src/control/command.ts';
+import { readControlNative } from '../src/control/nativeFeed.ts';
+import { ControlPublisher } from '../src/control/publisher.ts';
+import { ControlRowSchema } from '../src/control/schema/core.ts';
+import { ControlNativeSnapshotSchema } from '../src/control/schema/native.ts';
+import {
+  ControlNativeStreamFrameSchema,
+  controlNativeStreamFrame,
+} from '../src/control/schema/nativeStreamContract.ts';
+import { MonitoringSnapshotSchema } from '../src/monitoring/schema.ts';
 import { RuntimeInputSchema, writeRuntimeInput } from '../src/runtime/input.ts';
+import {
+  NATIVE_RUNTIME_MAX_BYTES,
+  NATIVE_RUNTIME_MAX_EVENTS,
+} from '../src/runtime/projectionSchema.ts';
 import { nativeResponseFingerprint, writeNativeCommand } from '../src/runtime/response.ts';
 import { seedNativeSelection } from '../src/runtime/selection.ts';
-import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
+import {
+  ManagedRuntimeStatusWriter,
+  readManagedRuntimeStatus,
+  readPriorManagedRuntimeSnapshot,
+} from '../src/runtime/status.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
+import { VERSION } from '../src/util/version.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 const roots: string[] = [];
@@ -641,5 +667,680 @@ test('adoptNativeFork and AntigravityOwner.open honor external AbortSignal clean
     expect(driverCreated).toBe(false);
   } finally {
     await agyOwner.close();
+  }
+});
+
+test('ClaudeNativeOwner surfaces synthetic rate_limit failure reason and clears it on the next completed turn', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'stitchmux-claude-rate-limit-'));
+  roots.push(root);
+  const sdkDir = join(root, 'sdk');
+  mkdirSync(sdkDir);
+  const limitText = "You've hit your weekly limit · resets Dec 14 at 2pm";
+  writeFileSync(
+    join(sdkDir, 'sdk.mjs'),
+    `
+export function query({ prompt }) {
+  const queue = [];
+  let wake = null;
+  let closed = false;
+  const push = (item) => {
+    if (wake) {
+      const resolve = wake;
+      wake = null;
+      resolve({ value: item, done: false });
+    } else {
+      queue.push(item);
+    }
+  };
+  const end = () => {
+    closed = true;
+    if (wake) {
+      const resolve = wake;
+      wake = null;
+      resolve({ value: undefined, done: true });
+    }
+  };
+  (async () => {
+    for await (const msg of prompt) {
+      const text = typeof msg.message?.content === 'string'
+        ? msg.message.content
+        : msg.message?.content?.find((p) => p.type === 'text')?.text ?? '';
+      if (text === 'hit-limit') {
+        push({
+          type: 'rate_limit_event',
+          rate_limit_info: {
+            status: 'rejected',
+            rateLimitType: 'seven_day',
+            utilization: 1,
+            resetsAt: 1797242400,
+          },
+        });
+        push({
+          type: 'assistant',
+          isApiErrorMessage: true,
+          error: 'rate_limit',
+          api_error_status: 429,
+          message: {
+            id: 'msg-synthetic-limit',
+            model: '<synthetic>',
+            role: 'assistant',
+            content: [{ type: 'text', text: ${JSON.stringify(limitText)} }],
+          },
+        });
+        push({
+          type: 'result',
+          subtype: 'success',
+          is_error: true,
+          api_error_status: 429,
+          terminal_reason: 'api_error',
+          result: ${JSON.stringify(limitText)},
+          usage: { input_tokens: 0, output_tokens: 0 },
+          modelUsage: {},
+        });
+      } else {
+        push({
+          type: 'stream_event',
+          api_message_id: 'm-ok',
+          event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'recovered' } },
+        });
+        push({
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          result: 'recovered',
+          total_cost_usd: 0.002,
+          modelUsage: { 'claude-sonnet': { inputTokens: 8, outputTokens: 3 } },
+        });
+      }
+    }
+  })().catch(() => {});
+  return {
+    async *[Symbol.asyncIterator]() {
+      while (true) {
+        if (queue.length > 0) { yield queue.shift(); continue; }
+        if (closed) return;
+        const next = await new Promise((resolve) => { wake = resolve; });
+        if (next.done) return;
+        yield next.value;
+      }
+    },
+    initializationResult: async () => ({ hooks_applied: true }),
+    supportedModels: async () => [{ value: 'sonnet', displayName: 'Sonnet', description: '' }],
+    supportedCommands: async () => [],
+    accountInfo: async () => ({ email: 'u@example.com' }),
+    mcpServerStatus: async () => [],
+    getContextUsage: async () => ({ totalTokens: 0, maxTokens: 200_000, rawMaxTokens: 200_000, percentage: 0 }),
+    usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
+      subscription_type: 'max',
+      rate_limits_available: true,
+      rate_limits: { seven_day: { utilization: 100, resets_at: '2026-12-14T10:00:00.000Z' } },
+    }),
+    interrupt: async () => {},
+    close: () => end(),
+  };
+}
+`,
+  );
+
+  const generation = '99999999-9999-4999-8999-999999999999';
+  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const session = makeSession({
+    name: 'agent-rate-limit',
+    uuid: generation,
+    dir: root,
+    agent: 'claude',
+    runtime: 'native',
+    registrationGeneration: generation,
+    nativeSession: { runtime: 'claude', id: generation, version: '0.3.336' },
+  });
+
+  const errors: unknown[] = [];
+  const owner = new ClaudeNativeOwner(m, session, async (error) => {
+    errors.push(error);
+  });
+  await owner.open();
+  try {
+    await writeRuntimeInput(
+      m,
+      session,
+      RuntimeInputSchema.parse({
+        messageId: '11111111-1111-4111-8111-111111111111',
+        nativeId: 'turn-limit-1',
+        text: 'hit-limit',
+        phase: 'queued',
+      }),
+    );
+    await owner.tick(true);
+    await waitFor(() => {
+      const snap = readManagedRuntimeStatus(m, session);
+      return snap.status === 'live' && snap.snapshot?.turn?.status === 'failed';
+    }, 'failed rate_limit turn');
+
+    const failedStatus = readManagedRuntimeStatus(m, session);
+    expect(failedStatus.status).toBe('live');
+    if (failedStatus.status !== 'live' || failedStatus.snapshot === null)
+      throw new Error('expected live snapshot');
+    expect(failedStatus.snapshot.turn).toMatchObject({
+      id: 'turn-limit-1',
+      status: 'failed',
+      error: { code: 'rate_limit', message: limitText },
+    });
+    expect(failedStatus.snapshot.reason).toBe(`rate_limit: ${limitText}`);
+    const terminalItem = failedStatus.snapshot.nativeItems.find(
+      (item) => item.kind === 'terminal' && item.turnId === 'turn-limit-1',
+    );
+    expect(terminalItem).toMatchObject({
+      kind: 'terminal',
+      status: 'failed',
+      text: limitText,
+      usage: null,
+      error: { code: 'rate_limit', message: limitText },
+    });
+
+    const content = readContent(m, session, null);
+    const terminalRecord = content.baseline.find(
+      (record) => record.kind === 'terminal' && record.turnId === 'turn-limit-1',
+    );
+    expect(terminalRecord).toMatchObject({
+      kind: 'terminal',
+      status: 'failed',
+      text: limitText,
+      error: { code: 'rate_limit', message: limitText },
+    });
+
+    // End-to-end public control-plane projection (`native.read`, `watchNative` wire frame, and `ControlRow`).
+    await writeSessionsUnlocked(m, [session]);
+    const target = managedPeer(m.rcPrefix, session);
+    const nativeRead = ControlNativeSnapshotSchema.parse(readControlNative(m, target, null));
+    expect(nativeRead.turn).toMatchObject({
+      id: 'turn-limit-1',
+      status: 'failed',
+      error: { code: 'rate_limit', message: limitText },
+    });
+    expect(
+      nativeRead.baseline.find((r) => r.kind === 'terminal' && r.turnId === 'turn-limit-1'),
+    ).toMatchObject({
+      status: 'failed',
+      text: limitText,
+      error: { code: 'rate_limit', message: limitText },
+    });
+    const wireFrame = ControlNativeStreamFrameSchema.parse(controlNativeStreamFrame(nativeRead));
+    expect(wireFrame.channel).toBe('data');
+
+    const publisher = new ControlPublisher(m);
+    const nowIso = new Date().toISOString();
+    publisher.publish(
+      m,
+      MonitoringSnapshotSchema.parse({
+        protocol: 1,
+        version: VERSION,
+        generation,
+        sequence: 1,
+        pid: process.pid,
+        rcPrefix: m.rcPrefix,
+        scope: 'managed',
+        observedAt: nowIso,
+        generatedAt: nowIso,
+        refreshDurationMs: 1,
+        maxAgeMs: 10_000,
+        limits: { items: 256, bytes: 512 * 1024 },
+        omitted: 0,
+        idleSleep: {
+          enabled: false,
+          idleAfterMinutes: 60,
+          minAwakePerProfile: 1,
+          checkIntervalSeconds: 60,
+        },
+        sessions: [
+          {
+            plane: 'managed',
+            name: session.name,
+            agent: 'claude',
+            uuid: session.uuid,
+            rc: `${m.rcPrefix}-${session.name}`,
+            address: `${m.rcPrefix}:${session.name}`,
+            dir: session.dir,
+            archived: false,
+            running: true,
+            state: 'idle',
+            model: 'claude-sonnet',
+            modelReason: null,
+            contextPercent: null,
+            statusLineRendersPerMinute: null,
+            uptimeSeconds: 1,
+            startedAt: nowIso,
+            lastActivityAt: nowIso,
+            turnStartedAt: null,
+            step: null,
+            atPrompt: null,
+            waitingFor: null,
+            sleeping: false,
+            pinned: false,
+            memoryBytes: 1024,
+            registrationGeneration: session.registrationGeneration ?? null,
+            boundary: null,
+            profile: { name: 'default', source: 'default' },
+            observedAt: nowIso,
+          },
+        ],
+      }),
+    );
+    const row = ControlRowSchema.parse(publisher.read().sessions[0]);
+    publisher.close();
+    expect(row.turn).toMatchObject({
+      id: 'turn-limit-1',
+      status: 'failed',
+      error: { code: 'rate_limit', message: limitText },
+    });
+    // `ControlRow.reason` stays availability-only (`null` on live rows); clients read `turn.error`.
+    expect(row.reason).toBeNull();
+
+    // Negative control: a subsequent normal turn clears turn.error and snapshot.reason and emits terminal text: null.
+    await writeRuntimeInput(
+      m,
+      session,
+      RuntimeInputSchema.parse({
+        messageId: '22222222-2222-4222-8222-222222222222',
+        nativeId: 'turn-ok-2',
+        text: 'after-reset',
+        phase: 'queued',
+      }),
+    );
+    await owner.tick(true);
+    await waitFor(() => {
+      const snap = readManagedRuntimeStatus(m, session);
+      return (
+        snap.status === 'live' &&
+        snap.snapshot?.turn?.id === 'turn-ok-2' &&
+        snap.snapshot.turn.status === 'completed'
+      );
+    }, 'subsequent completed turn');
+
+    const okStatus = readManagedRuntimeStatus(m, session);
+    if (okStatus.status !== 'live' || okStatus.snapshot === null)
+      throw new Error('expected live snapshot');
+    expect(okStatus.snapshot.turn?.error).toBeUndefined();
+    expect(okStatus.snapshot.reason).toBeNull();
+    const okContent = readContent(m, session, null);
+    const okTerminal = okContent.baseline.find(
+      (record) => record.kind === 'terminal' && record.turnId === 'turn-ok-2',
+    );
+    expect(okTerminal).toMatchObject({ kind: 'terminal', status: 'completed', text: null });
+    expect(okTerminal?.error).toBeUndefined();
+    expect(errors).toEqual([]);
+  } finally {
+    await owner.close();
+  }
+});
+
+test('AntigravityProjection maps ExecutorDelta error onto turn.error and terminal content record', () => {
+  const root = mkdtempSync(join(tmpdir(), 'stitchmux-agy-turn-error-'));
+  roots.push(root);
+  const generation = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const m = makeMachine({ stateDir: root });
+  const nativeSession = { runtime: 'antigravity' as const, id: generation, version: '1.0.0' };
+  const session = {
+    ...makeSession({
+      name: 'agent-agy-err',
+      uuid: generation,
+      dir: root,
+      agent: 'antigravity',
+      runtime: 'native',
+      registrationGeneration: generation,
+      nativeSession,
+    }),
+    nativeSession,
+  };
+  const content = new ContentBuffer(m, session, generation);
+  const projection = new AntigravityProjection(m, session, content, generation, process.pid);
+  projection.ready();
+  projection.startTurn('turn-err-1', new Date().toISOString());
+  projection.applyDelta({
+    type: 'error',
+    turnId: 'turn-err-1',
+    itemId: 'failure',
+    kind: 'rateLimited',
+    message: 'Quota exceeded until tomorrow',
+    raw: { source: 'acp', type: 'error' },
+  });
+  projection.applyDelta({
+    type: 'turn-end',
+    turnId: 'turn-err-1',
+    itemId: 'end',
+    outcome: 'failed',
+    raw: { source: 'acp', type: 'turn-end' },
+  });
+  expect(projection.snapshot().turn).toMatchObject({
+    id: 'turn-err-1',
+    status: 'failed',
+    error: { code: 'rate_limit', message: 'Quota exceeded until tomorrow' },
+  });
+  expect(
+    content.snapshot().baseline.find((r) => r.kind === 'terminal' && r.turnId === 'turn-err-1'),
+  ).toMatchObject({
+    status: 'failed',
+    text: 'Quota exceeded until tomorrow',
+    error: { code: 'rate_limit', message: 'Quota exceeded until tomorrow' },
+  });
+  // Negative control: starting next turn clears previous failure reason.
+  projection.startTurn('turn-ok-2', new Date().toISOString());
+  expect(projection.snapshot().reason).toBeNull();
+  expect(projection.snapshot().turn?.error).toBeUndefined();
+
+  // Negative control: interrupted failTurn keeps terminal.text null and omits error.
+  projection.failTurn('turn-ok-2', 'interrupted', 'owner-restarted');
+  expect(projection.snapshot().turn?.error).toBeUndefined();
+  const interruptedTerm = content
+    .snapshot()
+    .baseline.find((r) => r.kind === 'terminal' && r.turnId === 'turn-ok-2');
+  expect(interruptedTerm).toMatchObject({ status: 'interrupted', text: null });
+  expect(interruptedTerm?.error).toBeUndefined();
+
+  // Negative control: an error delta followed by completed turn-end clears snapshot.reason.
+  projection.startTurn('turn-ok-3', new Date().toISOString());
+  projection.applyDelta({
+    type: 'error',
+    turnId: 'turn-ok-3',
+    itemId: 'transient',
+    kind: 'rateLimited',
+    message: 'transient 429',
+    raw: { source: 'acp', type: 'error' },
+  });
+  projection.applyDelta({
+    type: 'turn-end',
+    turnId: 'turn-ok-3',
+    itemId: 'end',
+    outcome: 'completed',
+    raw: { source: 'acp', type: 'turn-end' },
+  });
+  expect(projection.snapshot().reason).toBeNull();
+  expect(projection.snapshot().turn?.error).toBeUndefined();
+
+  // Explicit quota code on failTurn preserves rate_limit code, and autonomous turn clears reason.
+  projection.startTurn('turn-quota-4', new Date().toISOString());
+  projection.failTurn('turn-quota-4', 'failed', 'Quota limit reached', 'rate_limit');
+  expect(projection.snapshot().turn?.error).toEqual({
+    code: 'rate_limit',
+    message: 'Quota limit reached',
+  });
+  projection.applyPostSettleDelta({
+    type: 'text',
+    turnId: 'bg',
+    itemId: 'bg-1',
+    text: 'background note',
+    raw: { source: 'acp', type: 'text' },
+  });
+  expect(projection.snapshot().reason).toBeNull();
+  // An error delta during an autonomous turn must not linger after finalizeAutonomousTurn().
+  projection.applyPostSettleDelta({
+    type: 'error',
+    turnId: 'bg',
+    itemId: 'bg-err',
+    kind: 'rateLimited',
+    message: 'transient bg 429',
+    raw: { source: 'acp', type: 'error' },
+  });
+  projection.finalizeAutonomousTurn();
+  expect(projection.snapshot().reason).toBeNull();
+  expect(projection.snapshot().turn?.error).toBeUndefined();
+});
+
+test('AntigravityProjection keeps 128 idle ticks under NATIVE_RUNTIME_MAX_BYTES with max-size multi-byte turn.error', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'stitchmux-agy-byte-budget-'));
+  roots.push(root);
+  const generation = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const m = makeMachine({ stateDir: root });
+  const nativeSession = { runtime: 'antigravity' as const, id: generation, version: '1.0.0' };
+  const session = {
+    ...makeSession({
+      name: 'agent-agy-budget',
+      uuid: generation,
+      dir: root,
+      agent: 'antigravity',
+      runtime: 'native',
+      registrationGeneration: generation,
+      nativeSession,
+    }),
+    nativeSession,
+  };
+  const content = new ContentBuffer(m, session, generation);
+  const projection = new AntigravityProjection(m, session, content, generation, process.pid);
+  projection.ready();
+  projection.startTurn('turn-huge-err', new Date().toISOString());
+  projection.applyDelta({
+    type: 'error',
+    turnId: 'turn-huge-err',
+    itemId: 'failure',
+    kind: 'rateLimited',
+    message: '🚀'.repeat(400),
+    raw: { source: 'acp', type: 'error' },
+  });
+  projection.applyDelta({
+    type: 'turn-end',
+    turnId: 'turn-huge-err',
+    itemId: 'end',
+    outcome: 'failed',
+    raw: { source: 'acp', type: 'turn-end' },
+  });
+
+  // Simulate 128 consecutive idle heartbeats — events[] must omit turn.error so status.json stays bounded.
+  for (let i = 0; i < NATIVE_RUNTIME_MAX_EVENTS; i++) {
+    projection.touch();
+  }
+  const snap = projection.snapshot();
+  expect(snap.events).toHaveLength(NATIVE_RUNTIME_MAX_EVENTS);
+  expect(snap.turn?.error?.code).toBe('rate_limit');
+  for (const ev of snap.events) {
+    expect(ev.turn !== null && 'error' in ev.turn).toBe(false);
+  }
+  expect(Buffer.byteLength(JSON.stringify(snap))).toBeLessThan(NATIVE_RUNTIME_MAX_BYTES);
+  const statusWriter = new ManagedRuntimeStatusWriter(m, session);
+  await statusWriter.write(snap);
+  const readBack = readManagedRuntimeStatus(m, session);
+  expect(readBack.status).toBe('live');
+  expect(readBack.snapshot?.turn?.error?.code).toBe('rate_limit');
+});
+
+test('ClaudeNativeOwner fails active turn cleanly on silent EOF and TurnPickup fails on pre-startTurn exception', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'stitchmux-claude-eof-pickup-'));
+  roots.push(root);
+  const sdkDir = join(root, 'fake-sdk');
+  mkdirSync(sdkDir, { recursive: true });
+  writeFileSync(
+    join(sdkDir, 'sdk.mjs'),
+    `export function query({ prompt }) {
+  return {
+    async *[Symbol.asyncIterator]() {
+      for await (const _msg of prompt) {
+        // Close turn stream silently without yielding a result/turn-end event.
+        return;
+      }
+    },
+    initializationResult: async () => ({ hooks_applied: true }),
+    supportedModels: async () => [{ value: 'sonnet', displayName: 'Sonnet', description: '' }],
+    supportedCommands: async () => [],
+    accountInfo: async () => ({ email: 'u@example.com' }),
+    mcpServerStatus: async () => [],
+    getContextUsage: async () => ({ totalTokens: 0, maxTokens: 200_000, rawMaxTokens: 200_000, percentage: 0 }),
+    usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({}),
+    interrupt: async () => {},
+    close: () => {},
+  };
+}
+`,
+  );
+
+  const generation = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const session = makeSession({
+    name: 'agent-eof',
+    uuid: generation,
+    dir: root,
+    agent: 'claude',
+    runtime: 'native',
+    registrationGeneration: generation,
+    nativeSession: { runtime: 'claude', id: generation, version: '0.3.336' },
+  });
+
+  const owner = new ClaudeNativeOwner(m, session, async () => {});
+  await owner.open();
+  try {
+    await writeRuntimeInput(
+      m,
+      session,
+      RuntimeInputSchema.parse({
+        messageId: '33333333-3333-4333-8333-333333333333',
+        nativeId: 'turn-eof-1',
+        text: 'hello',
+        phase: 'queued',
+      }),
+    );
+    await owner.tick(true);
+    await waitFor(() => {
+      const prior = readPriorManagedRuntimeSnapshot(m, session);
+      return prior?.turn?.status === 'failed';
+    }, 'silent EOF failed turn');
+    const priorSnap = readPriorManagedRuntimeSnapshot(m, session);
+    expect(priorSnap?.turn).toMatchObject({
+      id: 'turn-eof-1',
+      status: 'failed',
+      error: { code: 'runtime_error' },
+    });
+    const diskContent = ContentSnapshotSchema.parse(
+      JSON.parse(readFileSync(contentPath(m, session), 'utf8')),
+    );
+    expect(
+      diskContent.baseline.find((r) => r.kind === 'terminal' && r.turnId === 'turn-eof-1'),
+    ).toMatchObject({ status: 'failed', error: { code: 'runtime_error' } });
+  } finally {
+    await owner.close();
+  }
+
+  // TurnPickup pre-startTurn exception: never leaves turn stuck in inProgress, redacts secrets/paths.
+  const pickupSession = makeSession({
+    name: 'agent-pickup-fail',
+    uuid: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+    dir: root,
+    agent: 'claude',
+    runtime: 'native',
+    registrationGeneration: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+    nativeSession: {
+      runtime: 'claude',
+      id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      version: '0.3.336',
+    },
+  });
+  const projection = new NativeProjection();
+  projection.connected = true;
+  projection.content = new ContentProducer(
+    m,
+    pickupSession,
+    'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+  );
+  let published = 0;
+  await writeRuntimeInput(
+    m,
+    pickupSession,
+    RuntimeInputSchema.parse({
+      messageId: '44444444-4444-4444-8444-444444444444',
+      nativeId: 'turn-pickup-err',
+      text: 'go',
+      phase: 'queued',
+    }),
+  );
+  const pickup = new TurnPickup();
+  try {
+    await expect(
+      pickup.run({
+        m,
+        session: pickupSession,
+        projection,
+        sdkSession: null,
+        selectModel: async () => {},
+        setResolvedFiles: () => {},
+        startTurn: async () => {
+          throw new Error(
+            'Cannot read /Users/u/secret.key with Bearer sk-ant-api03-abcdef01234567890',
+          );
+        },
+        publish: async () => {
+          published += 1;
+        },
+      }),
+    ).rejects.toThrow();
+    expect(projection.turn.status).toBe('failed');
+    expect(projection.turn.error?.code).toBe('runtime_error');
+    expect(projection.turn.error?.message).not.toContain('/Users/u');
+    expect(projection.turn.error?.message).not.toContain('sk-ant-api03-');
+    expect(published).toBe(1);
+    const termRec = projection.content.buffer
+      .snapshot()
+      .baseline.find((r) => r.kind === 'terminal' && r.turnId === 'turn-pickup-err');
+    expect(termRec).toMatchObject({ status: 'failed', error: { code: 'runtime_error' } });
+  } finally {
+    await projection.content.close();
+  }
+});
+
+test('ClaudeNativeOwner.compactTurn fails turn cleanly instead of stranding inProgress on startTurn throw', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'stitchmux-claude-compact-fail-'));
+  roots.push(root);
+  const sdkDir = join(root, 'fake-sdk');
+  mkdirSync(sdkDir, { recursive: true });
+  writeFileSync(
+    join(sdkDir, 'sdk.mjs'),
+    `export function query() {
+  let closed = false;
+  return {
+    async *[Symbol.asyncIterator]() {
+      while (!closed) await new Promise((r) => setTimeout(r, 50));
+    },
+    initializationResult: async () => ({ hooks_applied: true }),
+    supportedModels: async () => [{ value: 'sonnet', displayName: 'Sonnet', description: '' }],
+    supportedCommands: async () => [],
+    accountInfo: async () => ({ email: 'u@example.com' }),
+    mcpServerStatus: async () => [],
+    getContextUsage: async () => ({ totalTokens: 0, maxTokens: 200_000, rawMaxTokens: 200_000, percentage: 0 }),
+    usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({}),
+    interrupt: async () => {},
+    close: () => { closed = true; },
+  };
+}
+`,
+  );
+
+  const generation = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const session = makeSession({
+    name: 'agent-compact-fail',
+    uuid: generation,
+    dir: root,
+    agent: 'claude',
+    runtime: 'native',
+    registrationGeneration: generation,
+    nativeSession: { runtime: 'claude', id: generation, version: '0.3.336' },
+  });
+
+  const owner = new ClaudeNativeOwner(m, session, async () => {});
+  await owner.open();
+  try {
+    // Force startTurn to throw inside compactTurn by clearing sdkSession.
+    (owner as unknown as { sdkSession: unknown }).sdkSession = null;
+    await expect(
+      (owner as unknown as { compactTurn: (signal: AbortSignal) => Promise<void> }).compactTurn(
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('Native Claude session is not open');
+    const live = readManagedRuntimeStatus(m, session);
+    expect(live.status).toBe('live');
+    expect(live.snapshot?.turn?.status).toBe('failed');
+    expect(live.snapshot?.turn?.error).toEqual({
+      code: 'runtime_error',
+      message: 'Native Claude session is not open',
+    });
+    const content = readContent(m, session, null);
+    expect(content.baseline.some((r) => r.kind === 'terminal' && r.status === 'failed')).toBe(true);
+  } finally {
+    await owner.close();
   }
 });

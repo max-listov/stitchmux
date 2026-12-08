@@ -40,7 +40,7 @@
     "ink-testing-library": "^4.0.0",
     "socket.io": "4.8.4",
     "stitchdevkit": "0.306.3",
-    "stitchkit": "0.139.0",
+    "stitchkit": "0.141.0",
     "typescript": "^7.0.2"
   },
   "dependencies": {

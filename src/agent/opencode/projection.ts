@@ -3,7 +3,7 @@ import type { ApplicationPolicyEvidence } from '../../policy/reference.ts';
 import { ApplicationPolicyEvidenceSchema } from '../../policy/reference.ts';
 import { openCodePermissionScope } from '../../runtime/permissionScope.ts';
 import type { NativeItem, NativePendingRequest } from '../../runtime/projectionSchema.ts';
-import { NATIVE_RUNTIME_TTL_MS } from '../../runtime/projectionSchema.ts';
+import { NATIVE_RUNTIME_TTL_MS, nativeEventTurn } from '../../runtime/projectionSchema.ts';
 import type { ManagedRuntimeSnapshot } from '../../runtime/schema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { openCodeUsage, recordUsage } from '../../usage/live.ts';
@@ -89,7 +89,7 @@ export class OpenCodeProjection {
       kind,
       at: this.value.observedAt,
       state: this.value.state,
-      turn: this.value.turn === null ? null : { ...this.value.turn },
+      turn: nativeEventTurn(this.value.turn),
     });
     if (this.value.events.length > 128) this.value.events.shift();
   }

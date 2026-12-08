@@ -1,6 +1,6 @@
 import type { ChatMessage, MachineConfig, TelegramConfig } from '../types.ts';
 import { log } from '../util/log.ts';
-import { loadCursors, saveCursors } from './cursors.ts';
+import { commitCursors, loadCursors } from './cursors.ts';
 import { courierNote } from './external.ts';
 import { humanLabel, humanTargetLabel, principalLabel, targetLabel } from './identity.ts';
 import { loadLedger } from './ledger.ts';
@@ -90,7 +90,7 @@ export async function mirrorPending(m: MachineConfig, send = sendTelegram): Prom
   // a live feed of what happens from now on; replaying history would dump every past conversation
   // into the chat the moment someone configures a bot.
   if (cursors.telegram === null) {
-    await saveCursors(m, { ...cursors, telegram: ledger.length });
+    await commitCursors(m, (fresh) => ({ ...fresh, telegram: fresh.telegram ?? ledger.length }));
     log.info({
       msg: 'telegram mirror armed — starting from now, history not replayed',
       from: ledger.length,
@@ -141,5 +141,7 @@ export async function mirrorPending(m: MachineConfig, send = sendTelegram): Prom
     if (result === 'ok') log.info({ msg: 'telegram mirror delivered', messageId: msg.id });
     cur++; // ok or permanent → move past it
   }
-  if (cur !== start) await saveCursors(m, { ...cursors, telegram: cur });
+  if (cur !== start) {
+    await commitCursors(m, (fresh) => ({ ...fresh, telegram: Math.max(fresh.telegram ?? 0, cur) }));
+  }
 }

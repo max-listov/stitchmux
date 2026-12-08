@@ -1,14 +1,15 @@
 import { z } from 'zod';
 import { AttachmentReferencesSchema } from '../../attachments/reference.ts';
 import { CommunicationAuthorizationInputSchema } from '../../chat/communicationAuthorizationSchema.ts';
-import { ManagedPeerSchema } from '../../chat/identitySchema.ts';
+import { DeliveryHoldSchema } from '../../chat/holdKind.ts';
+import { ManagedPeerOutputSchema } from '../../chat/identitySchema.ts';
 import {
   MessageAttributionSchema,
   MessageOriginSchema,
   NotificationAudienceSchema,
 } from '../../chat/originSchema.ts';
 import {
-  AcceptedTurnOptionsSchema,
+  AcceptedTurnOptionsOutputSchema,
   NativeTurnOptionsSchema,
 } from '../../runtime/selectionSchema.ts';
 import { ControlTargetSchema } from './core.ts';
@@ -41,17 +42,16 @@ export const ControlMessageSchema = ControlTargetSchema.extend({
   // handler instead, which knows the session (see `acceptControlMessage`).
   .refine((value) => value.body.length > 0 || value.images.length > 0, 'Message input is empty');
 export type ControlMessage = z.input<typeof ControlMessageSchema>;
-export const ControlMessageReceiptSchema = z
-  .object({
-    messageId: z.uuid(),
-    origin: MessageOriginSchema,
-    notification: NotificationAudienceSchema,
-    registrationGeneration: z.uuid().nullable(),
-    accepted: z.literal(true),
-    duplicate: z.boolean(),
-    turnOptions: AcceptedTurnOptionsSchema.nullable(),
-  })
-  .strict();
+export const ControlMessageReceiptSchema = z.object({
+  messageId: z.uuid(),
+  origin: MessageOriginSchema,
+  notification: NotificationAudienceSchema,
+  registrationGeneration: z.uuid().nullable(),
+  accepted: z.literal(true),
+  duplicate: z.boolean(),
+  turnOptions: AcceptedTurnOptionsOutputSchema.nullable(),
+  deliveryHold: DeliveryHoldSchema.optional(),
+});
 /**
  * Take back a letter that was accepted but has not been delivered.
  *
@@ -64,23 +64,21 @@ export const ControlMessageReceiptSchema = z
  * someone else's conversation.
  */
 export const ControlMessageCancelSchema = z.object({ messageId: z.uuid() }).strict();
-export const ControlMessageCancelReceiptSchema = z
-  .object({
-    messageId: z.uuid(),
-    /**
-     * Four answers, kept apart because they call for different things from a caller.
-     *
-     * `cancelled` — it will not be delivered. `delivered` — too late, the recipient has it, and a
-     * caller that renders this as "cancelled" is telling its user the opposite of what happened.
-     * `undeliverable` — the recipient session no longer exists, so the letter was closed without
-     * ever being received; reporting that as `delivered` would credit a letter nobody read.
-     * `unknown` — no such letter on this machine. `not-yours` — it exists and belongs to someone
-     * else; said plainly rather than disguised as `unknown`, which would make a permissions answer
-     * look like a missing one.
-     */
-    outcome: z.enum(['cancelled', 'delivered', 'undeliverable', 'unknown', 'not-yours']),
-  })
-  .strict();
+export const ControlMessageCancelReceiptSchema = z.object({
+  messageId: z.uuid(),
+  /**
+   * Five answers, kept apart because they call for different things from a caller.
+   *
+   * `cancelled` — it will not be delivered. `delivered` — too late, the recipient has it, and a
+   * caller that renders this as "cancelled" is telling its user the opposite of what happened.
+   * `undeliverable` — the recipient session no longer exists, so the letter was closed without
+   * ever being received; reporting that as `delivered` would credit a letter nobody read.
+   * `unknown` — no such letter on this machine. `not-yours` — it exists and belongs to someone
+   * else (or lies outside the caller's App Grant session scope); said plainly rather than
+   * disguised as `unknown`, which would make a permissions answer look like a missing one.
+   */
+  outcome: z.enum(['cancelled', 'delivered', 'undeliverable', 'unknown', 'not-yours']),
+});
 
 export const ControlInterruptSchema = ControlTargetSchema.extend({
   generation: z.uuid(),
@@ -94,18 +92,17 @@ export const ControlKeysSchema = ControlTargetSchema.extend({
     .max(16 * 1024),
 }).strict();
 /** What stopping or removing found beside the fact that it happened. */
-export const ControlStopReceiptSchema = z
-  .object({
-    target: ManagedPeerSchema,
-    accepted: z.literal(true),
-    /** False when the session was already down: the state asked for, reached without a kill. */
-    stopped: z.boolean(),
-    /** A process group that outlived the session; null when nothing did. */
-    lingering: z.int().nullable(),
-    /** Background task PIDs that outlived session stop cleanup, when any remain. */
-    remainingBackgroundPids: z.array(z.number().int().positive()).max(64).optional(),
-  })
-  .strict();
-export const ControlActionReceiptSchema = z
-  .object({ target: ManagedPeerSchema, accepted: z.literal(true) })
-  .strict();
+export const ControlStopReceiptSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  accepted: z.literal(true),
+  /** False when the session was already down: the state asked for, reached without a kill. */
+  stopped: z.boolean(),
+  /** A process group that outlived the session; null when nothing did. */
+  lingering: z.int().nullable(),
+  /** Background task PIDs that outlived session stop cleanup, when any remain. */
+  remainingBackgroundPids: z.array(z.number().int().positive()).max(64).optional(),
+});
+export const ControlActionReceiptSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  accepted: z.literal(true),
+});

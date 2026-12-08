@@ -11,6 +11,7 @@ import {
   removePrivateJsonIf,
 } from '../runtime/store.ts';
 import type { ChatPrincipal, MachineConfig, Session } from '../types.ts';
+import { log } from '../util/log.ts';
 import { chatPrincipalKey } from './identity.ts';
 import {
   MESSAGE_OPERATION_LIMITS,
@@ -190,4 +191,50 @@ export function advanceMessageOperation(
     ? new Date(now + MESSAGE_OPERATION_LIMITS.terminalTtlMs).toISOString()
     : null;
   write(m, s, journal);
+}
+
+const UNADMITTED_PHASES = new Set<MessageOperationRecord['phase']>([
+  'preparing',
+  'queued',
+  'uncertain',
+]);
+
+/**
+ * Drop a cancelled letter's pre-admission receipt so `message.operation` does not keep reporting a
+ * stale `queued`/`uncertain` state forever (nor consume a non-expiring journal slot).
+ *
+ * Refuses to remove any record with a bound `turnId` or an admitted/terminal phase.
+ */
+export function removeUnadmittedMessageOperation(
+  m: MachineConfig,
+  s: Session,
+  messageId: string,
+): boolean {
+  const journal = readMessageJournal(m, s);
+  if (!journal) return false;
+  const index = journal.records.findIndex((item) => item.messageId === messageId);
+  if (index < 0) return false;
+  const record = journal.records[index];
+  if (!record || record.turnId !== null || !UNADMITTED_PHASES.has(record.phase)) return false;
+  journal.records.splice(index, 1);
+  write(m, s, journal);
+  return true;
+}
+
+/** Best-effort wrapper for cancellation/reap paths: logs cleanup failures without aborting withdrawal. */
+export function removeUnadmittedMessageOperationBestEffort(
+  m: MachineConfig,
+  s: Session,
+  messageId: string,
+): void {
+  try {
+    removeUnadmittedMessageOperation(m, s, messageId);
+  } catch (error) {
+    log.warn({
+      msg: 'failed to remove cancelled message operation receipt',
+      name: s.name,
+      messageId,
+      error: String(error),
+    });
+  }
 }

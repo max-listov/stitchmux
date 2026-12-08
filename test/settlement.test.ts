@@ -55,13 +55,17 @@ test('a letter is settled by the record that owns its track, and no other', () =
   // Conditional: the ack log decides, and a cursor already past it changes nothing.
   expect(letterState(deferred, 0, new Map(), cursors)).toBe('pending');
   expect(letterState(deferred, 0, new Map([[id(1), 'cancelled']]), cursors)).toBe('cancelled');
-  // Immediate: the recipient's cursor decides delivery, and an explicit ack ('delivered' for
-  // off-cursor headless human mail or 'cancelled' tombstone) also settles an undelivered letter.
+  // Immediate: an explicit `'cancelled'` / `'undeliverable'` ack takes precedence even after
+  // `armPickup` moved `cursors.delivered` past a held native `intent` pickup; otherwise the
+  // recipient's cursor decides delivery, and an explicit `'delivered'` ack settles off-cursor mail.
   expect(letterState(immediate, 1, new Map(), cursors)).toBe('delivered');
   expect(letterState(immediate, 2, new Map(), cursors)).toBe('pending');
   expect(letterState(immediate, 2, new Map([[id(2), 'delivered']]), cursors)).toBe('delivered');
   expect(letterState(immediate, 2, new Map([[id(2), 'cancelled']]), cursors)).toBe('cancelled');
-  expect(letterState(immediate, 1, new Map([[id(2), 'cancelled']]), cursors)).toBe('delivered');
+  expect(letterState(immediate, 1, new Map([[id(2), 'cancelled']]), cursors)).toBe('cancelled');
+  expect(letterState(immediate, 1, new Map([[id(2), 'undeliverable']]), cursors)).toBe(
+    'undeliverable',
+  );
   const nextAfterCancel = pickPendingDelivery([immediate], key, 0, new Set([id(2)]), now);
   expect(nextAfterCancel.pick).toBeNull();
   // The owner has no pane: the mirror's index is the only cursor that ever moves for them.

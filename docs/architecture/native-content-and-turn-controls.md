@@ -4,7 +4,7 @@ description: Current image, content replay, selection, steering and context cont
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-02 15:28 +08:00
+updated: 2026-12-08 22:45 +04:00
 ---
 
 # One current control surface
@@ -64,7 +64,12 @@ caller/registration authorization and retention are specified in the
 Generation/sequence bind the observer epoch. Reset is `initial`, `generation`, `gap` or `context`.
 Consumers deduplicate by sequence; `replace` starts an item revision, while `append` uses its byte
 offset. `prefixKnown`, `omittedBytes`, `totalBytes` and `complete` distinguish observed text from
-truncated or missed prefixes. Terminal lifecycle completes a turn; EOF never does.
+truncated or missed prefixes. Terminal lifecycle completes a turn; EOF never does. When a turn ends
+as `failed` with a runtime or API failure (such as a provider plan rate limit or auth error), the
+`terminal` record carries the bounded failure text in `text` and a structured `error: { code,
+message }` (`NativeTurnErrorSchema`: `rate_limit | auth_required | restart_recommended | stale_turn
+| runtime_error`), mirrored on `turn.error` (`NativeTurnSchema`) and cleared when the next turn
+starts; completed and interrupted turns omit `error` and keep `terminal.text` as `null`.
 
 The cache retains 512 records within 192 KiB replay, 64 baseline items within 192 KiB, 64 KiB text
 per item and a 512 KiB serialized snapshot. Each text record is at most 4096 bytes; UTF-8 boundaries
@@ -89,6 +94,11 @@ clock — is older than a snapshot the runtime wrote in between, and called a li
 The monitoring snapshot reader judges by the same moment.
 There are at most 32 readers with one coalesced notice each, a 50 ms write interval and shared
 filesystem watchers and a shared one-second lease check. A stable notification inode is updated only after atomic snapshot publication.
+Directory watchers (`src/util/atomicWatch.ts`, shared across `whoisFleet.ts`, `content/read.ts`,
+and `grants/streams.ts`, plus `isAtomicStagingName` in `runtime/wake.ts`) match both the target
+filenames and `stitchkit/files` atomic staging names (`isAtomicStagingName`), gating staging
+wakeups on watched file stamps with a short coalesced post-rename follow-up so atomic renames wake
+subscribers immediately without churn from unrelated sibling files or waiting for fallback timers.
 Readers add no provider connection, token queue, transcript poll or observer pass.
 
 Native admission commits its initial identity-bound content baseline before enabling live status
@@ -101,8 +111,10 @@ also process terminal/request entries in the baseline; those outcomes need not a
 
 OpenCode's own image echoes are bounded/elided before SDK JSON allocation. Non-image JSON budgets
 remain unchanged; native user image references are joined to existing authorized pins for history.
-Neither raw reasoning nor tool inputs/outputs, errors, local image paths or credentials are public
-content. Explicit omissions are not described as a complete transcript.
+Neither raw reasoning nor arbitrary raw provider error dumps, stack traces, local image paths or
+credentials are public content (bounded secret-redacted tool payloads use `ToolObservationSchema`,
+and bounded secret-redacted failed-turn summaries use `NativeTurnErrorSchema`). Explicit omissions
+are not described as a complete transcript.
 OpenCode native `synthetic` text and internal compaction-summary text are not authored conversation
 content. History keeps their metadata with explicit omitted-byte counts; public live content omits
 them. This is native-metadata selection, not text-pattern sanitization of user or assistant messages.

@@ -14,6 +14,7 @@ import {
 } from '../../agent/antigravity/namedProfiles.ts';
 import { ANTIGRAVITY_MIN_VERSION, antigravityDataDir } from '../../agent/antigravity/preflight.ts';
 import { namedClaudeProfiles } from '../../agent/claude/namedProfiles.ts';
+import { classifyOpenCodeVersion } from '../../agent/opencode/version.ts';
 import { machineConfigPath } from '../../config/location.ts';
 import { MachineConfigSchema } from '../../config/machineSchema.ts';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
@@ -195,6 +196,19 @@ export async function setHostProviderBin(
       if (compareSemver(probed.version, ANTIGRAVITY_MIN_VERSION) < 0) {
         throw refusals.errors.PRECONDITION_FAILED({
           message: `Antigravity requires agy ${ANTIGRAVITY_MIN_VERSION} or newer (found ${probed.version})`,
+        });
+      }
+    }
+    if (input.provider === 'opencode') {
+      if (probed.version === null) {
+        throw refusals.errors.INVALID_INPUT({
+          message: `OpenCode binary failed version check: ${probed.error ?? 'unreadable output'}`,
+        });
+      }
+      const check = classifyOpenCodeVersion(probed.version);
+      if (!check.ok) {
+        throw refusals.errors.PRECONDITION_FAILED({
+          message: check.message,
         });
       }
     }

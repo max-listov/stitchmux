@@ -60,6 +60,55 @@ test('a coalesced event naming a lock still detects the changed command', async 
   }
 });
 
+test('a coalesced atomic staging event detects a delayed command rename and ignores unrelated sibling writes', async () => {
+  const root = mkdtempSync('/tmp/stitchmux-wake-staging-');
+  const command = join(root, 'input.json');
+  let event: WatchListener<string> = () => {
+    throw new Error('watcher not registered');
+  };
+  const wake = new RuntimeWake([command], new AbortController().signal, (_path, listener) => {
+    event = listener;
+    return new TestWatcher();
+  });
+  try {
+    // Negative control: staging event for an unrelated producer output (status.json) never wakes.
+    let woke = false;
+    const waiting = wake.wait(60_000).then(() => {
+      woke = true;
+    });
+    writeFileSync(join(root, 'status.json'), '{"live":true}');
+    event('rename', '.stitchkit-0123456789abcdef01234567.tmp');
+    await Bun.sleep(60);
+    expect(woke).toBe(false);
+
+    // Positive control: staging event fires BEFORE rename finishes (delayed 15 ms) with no target
+    // rename event delivered; the staging follow-up catches the new stamp and wakes the waiter.
+    event('rename', '.stitchkit-fedcba9876543210fedcba98.tmp');
+    await Bun.sleep(15);
+    writeFileSync(command, '{"phase":"queued"}');
+    await waiting;
+    expect(woke).toBe(true);
+
+    // Overlapping staging race: sibling staging arms the 10ms+25ms window, then a second staging
+    // event arrives at t=25ms while the 25ms follow-up is in flight and renames at t=42ms.
+    let wokeSecond = false;
+    const waitingSecond = wake.wait(60_000).then(() => {
+      wokeSecond = true;
+    });
+    writeFileSync(join(root, 'status.json'), '{"live":true,"seq":2}');
+    event('rename', '.stitchkit-aaaaaaaaaaaaaaaaaaaaaaaa.tmp');
+    await Bun.sleep(25);
+    event('rename', '.stitchkit-bbbbbbbbbbbbbbbbbbbbbbbb.tmp');
+    await Bun.sleep(17);
+    writeFileSync(command, '{"phase":"queued","seq":2}');
+    await waitingSecond;
+    expect(wokeSecond).toBe(true);
+  } finally {
+    wake.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('wake retains changes during work and cancellation releases an idle owner', async () => {
   const abort = new AbortController();
   const wake = new RuntimeWake([], abort.signal);

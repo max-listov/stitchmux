@@ -238,8 +238,9 @@ test('subscribeControlNative detects plan and subagent updates without changing 
   });
   await appendSession(m, s);
   const writer = new ManagedRuntimeStatusWriter(m, s);
-  const baseAt = new Date().toISOString();
-  const baseExp = new Date(Date.now() + 5_000).toISOString();
+  const baseNow = Date.now();
+  const baseAt = new Date(baseNow).toISOString();
+  const baseExp = new Date(baseNow + 5_000).toISOString();
   const baseSnap = {
     protocol: 1 as const,
     provider: 'antigravity' as const,

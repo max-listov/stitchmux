@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
 import type { ExecutorDelta } from 'stitchkit/agent-executor';
+import { NativeProjection } from '../src/agent/claude/native/projection.ts';
 import { advanceTurn, initialTurn, type TurnEvent } from '../src/agent/claude/native/turn.ts';
+import {
+  makeNativeTurnError,
+  NATIVE_TURN_ERROR_MAX_BYTES,
+  NativeTurnErrorSchema,
+} from '../src/runtime/projectionSchema.ts';
+import { sanitizeRuntimeErrorMessage, utf8ByteLength } from '../src/util/redactText.ts';
 
 const raw = (type: string) => ({ source: 'claude', type });
 const run = (events: readonly TurnEvent[]) => events.reduce(advanceTurn, initialTurn);
@@ -122,4 +129,141 @@ test('a terminal delta never overwrites a status the turn already reached', () =
 test('a failed turn-end outcome marks the turn failed, not completed', () => {
   const failed = advanceTurn(run([textDelta()]), endDelta('failed'));
   expect(failed.status).toBe('failed');
+});
+
+test('error deltas record structured turn errors and clear on next turn or non-failed end', () => {
+  const rateLimited: TurnEvent = {
+    step: 'delta',
+    delta: {
+      type: 'error',
+      turnId: 't1',
+      itemId: 'failure',
+      kind: 'rateLimited',
+      message: "You've hit your weekly limit · resets Dec 14 at 2pm",
+      raw: raw('result/success'),
+    },
+  };
+  const failed = run([rateLimited, endDelta('failed')]);
+  expect(failed.status).toBe('failed');
+  expect(failed.error).toEqual({
+    code: 'rate_limit',
+    message: "You've hit your weekly limit · resets Dec 14 at 2pm",
+  });
+
+  // Negative control: starting the next turn clears prior turn error.
+  const nextStarted = advanceTurn(failed, { step: 'started' });
+  expect(nextStarted.status).toBe('inProgress');
+  expect(nextStarted.error).toBeNull();
+
+  // Negative control: a completed turn drops any stale error.
+  const completed = advanceTurn(run([rateLimited]), endDelta('completed'));
+  expect(completed.status).toBe('completed');
+  expect(completed.error).toBeNull();
+
+  // All non-unhandled ExecutorErrorKind variants map explicitly.
+  expect(
+    advanceTurn(initialTurn, {
+      step: 'delta',
+      delta: {
+        type: 'error',
+        turnId: 't2',
+        itemId: 'f2',
+        kind: 'authRequired',
+        message: 'HTTP 401',
+        raw: raw('result'),
+      },
+    }).error,
+  ).toEqual({ code: 'auth_required', message: 'HTTP 401' });
+
+  // Runtime step failure falls back to runtime_error, but preserves a typed rate_limit error.
+  expect(advanceTurn(initialTurn, { step: 'failed', error: 'stream ended' }).error).toEqual({
+    code: 'runtime_error',
+    message: 'stream ended',
+  });
+  expect(advanceTurn(run([rateLimited]), { step: 'failed', error: 'exit 1' }).error).toEqual({
+    code: 'rate_limit',
+    message: "You've hit your weekly limit · resets Dec 14 at 2pm",
+  });
+
+  // Race guard: an interrupted turn ignores late error + turn-end(failed) deltas.
+  const interrupted = advanceTurn(run([textDelta()]), { step: 'interrupted' });
+  const afterLateError = advanceTurn(interrupted, rateLimited);
+  expect(afterLateError.status).toBe('interrupted');
+  expect(afterLateError.error).toBeNull();
+  const afterLateEnd = advanceTurn(afterLateError, endDelta('failed'));
+  expect(afterLateEnd.status).toBe('interrupted');
+  expect(afterLateEnd.error).toBeNull();
+
+  // Projection mirrors interrupted status on terminal item instead of raw delta.outcome.
+  const proj = new NativeProjection();
+  proj.beginTurn('t-race', new Date().toISOString());
+  proj.applyDelta({
+    type: 'text',
+    turnId: 't-race',
+    itemId: 'i1',
+    text: 'partial',
+    raw: raw('stream_event'),
+  });
+  proj.turn = advanceTurn(proj.turn, { step: 'interrupted' });
+  proj.applyDelta({
+    type: 'error',
+    turnId: 't-race',
+    itemId: 'failure',
+    kind: 'rateLimited',
+    message: 'late error',
+    raw: raw('result'),
+  });
+  proj.applyDelta({
+    type: 'turn-end',
+    turnId: 't-race',
+    itemId: 'end',
+    outcome: 'failed',
+    raw: raw('result'),
+  });
+  const term = proj.items.find((it) => it.kind === 'terminal' && it.turnId === 't-race');
+  expect(term).toMatchObject({ status: 'interrupted', text: null });
+  expect(term?.error).toBeUndefined();
+  const textItem = proj.items.find((it) => it.kind === 'assistant' && it.turnId === 't-race');
+  // Partial assistant output on an interrupted turn stays `updated` (not finalized as complete).
+  expect(textItem?.stage).toBe('updated');
+});
+
+test('makeNativeTurnError and sanitizeRuntimeErrorMessage redact secrets, strip paths, and enforce UTF-8 byte budget', () => {
+  const redacted = makeNativeTurnError(
+    'auth_required',
+    'Invalid Authorization: Bearer sk-ant-api03-1234567890abcdef1234567890 and API_KEY=supersecretvalue',
+  );
+  expect(redacted.message).not.toContain('sk-ant-api03-');
+  expect(redacted.message).not.toContain('supersecretvalue');
+  expect(redacted.message).toContain('[REDACTED]');
+
+  const multiByte = makeNativeTurnError('rate_limit', '🚀'.repeat(400));
+  expect(utf8ByteLength(multiByte.message)).toBeLessThanOrEqual(NATIVE_TURN_ERROR_MAX_BYTES);
+  expect(NativeTurnErrorSchema.safeParse(multiByte).success).toBe(true);
+  // Ensure no unpaired surrogate code units were left at the truncation boundary.
+  expect(multiByte.message.isWellFormed()).toBe(true);
+
+  const sanitized = sanitizeRuntimeErrorMessage(
+    new Error(
+      'ENOENT: open /Users/u/private/token.json failed with Bearer secret_token_12345678\n    at internal (/Users/u/app.ts:42:5)',
+    ),
+  );
+  expect(sanitized).not.toContain('/Users/u');
+  expect(sanitized).not.toContain('secret_token_12345678');
+  expect(sanitized).not.toContain('\n');
+  expect(sanitized).toContain('[path]');
+  expect(sanitized).toContain('[REDACTED]');
+
+  // URL paths must not be misclassified as local filesystem paths.
+  const urlErr = sanitizeRuntimeErrorMessage(
+    new Error('Upstream 503 from https://api.example.com/tmp/v1/messages'),
+  );
+  expect(urlErr).toBe('Upstream 503 from https://api.example.com/tmp/v1/messages');
+
+  // Negative controls on NativeTurnErrorSchema.
+  expect(NativeTurnErrorSchema.safeParse({ code: 'rate_limit', message: '' }).success).toBe(false);
+  expect(NativeTurnErrorSchema.safeParse({ code: 'bogus', message: 'fail' }).success).toBe(false);
+  expect(
+    NativeTurnErrorSchema.safeParse({ code: 'rate_limit', message: 'я'.repeat(600) }).success,
+  ).toBe(false);
 });

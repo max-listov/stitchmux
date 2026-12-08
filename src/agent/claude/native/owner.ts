@@ -58,7 +58,6 @@ import {
 import { approvalRequest, type PendingApproval } from './permission.ts';
 import { TurnPickup } from './pickup.ts';
 import { NativeProjection } from './projection.ts';
-import { advanceTurn } from './turn.ts';
 
 /**
  * The single-writer owner for one native Claude conversation, driven through
@@ -278,10 +277,9 @@ export class ClaudeNativeOwner {
     this.projection.connected = false;
     this.pending.clear();
     if (this.projection.turn.status === 'inProgress') {
-      this.projection.turn = advanceTurn(this.projection.turn, {
-        step: 'failed',
-        error: String(error),
-      });
+      this.projection.failActiveTurn(
+        error ?? 'Native Claude query exited before completing the turn',
+      );
     }
     void this.report(error);
     void this.publish().catch(() => undefined);
@@ -340,8 +338,10 @@ export class ClaudeNativeOwner {
   }
 
   private async drainTurn(turn: AgentEngineTurn): Promise<void> {
+    let sawTerminal = false;
     try {
       for await (const delta of turn.deltas) {
+        if (delta.type === 'turn-end') sawTerminal = true;
         if (delta.type === 'request-resolved') {
           this.pending.delete(delta.interactionId);
         }
@@ -349,6 +349,7 @@ export class ClaudeNativeOwner {
         const turnEnded =
           this.projection.turn.status !== null && this.projection.turn.status !== 'inProgress';
         if (turnEnded) {
+          await this.projection.content?.writer.flushPending();
           await refreshContextUsage(this.discovery);
         }
         await this.publish();
@@ -361,15 +362,24 @@ export class ClaudeNativeOwner {
           });
         }
       }
+      if (
+        !sawTerminal &&
+        !this.sessionAbort.signal.aborted &&
+        this.projection.turn.status === 'inProgress'
+      ) {
+        this.projection.failActiveTurn('Native Claude turn ended without a terminal result');
+        await this.projection.content?.writer.flushPending().catch(() => undefined);
+        await this.publish().catch(() => undefined);
+      }
     } catch (error) {
       if (!this.sessionAbort.signal.aborted) {
         this.failure ??= new Error('Native Claude stream failed', {
           cause: { error, stderr: this.providerDiagnostic },
         });
-        this.projection.turn = advanceTurn(this.projection.turn, {
-          step: 'failed',
-          error: String(error),
-        });
+        if (this.projection.turn.status === 'inProgress') {
+          this.projection.failActiveTurn(error);
+          await this.projection.content?.writer.flushPending().catch(() => undefined);
+        }
         await this.report(error);
       }
     } finally {
@@ -407,15 +417,21 @@ export class ClaudeNativeOwner {
 
   private async compactTurn(signal: AbortSignal): Promise<void> {
     const nativeId = `compact-${Date.now()}`;
-    this.projection.turnId = nativeId;
-    this.projection.turnStartedAt = new Date().toISOString();
-    this.projection.turn = { ...this.projection.turn, status: 'inProgress', state: 'working' };
+    this.projection.beginTurn(nativeId, new Date().toISOString());
     this.resolvedFiles.clear();
-    await this.startAndDrainTurn({
-      turnId: nativeId,
-      clientId: randomUUID(),
-      parts: [{ type: 'text', text: '/compact' }],
-    });
+    try {
+      await this.startAndDrainTurn({
+        turnId: nativeId,
+        clientId: randomUUID(),
+        parts: [{ type: 'text', text: '/compact' }],
+      });
+    } catch (error) {
+      if (this.projection.isTurnInProgress()) {
+        this.projection.failActiveTurn(error);
+        await this.publish().catch(() => undefined);
+      }
+      throw error;
+    }
     await this.publish();
     signal.throwIfAborted();
   }
@@ -454,6 +470,7 @@ export class ClaudeNativeOwner {
             this.resolvedFiles = files;
           },
           startTurn: (turnInput) => this.startAndDrainTurn(turnInput),
+          publish: () => this.publish(),
         });
       });
     await this.publish();
@@ -463,6 +480,11 @@ export class ClaudeNativeOwner {
     const generation = this.session.registrationGeneration;
     const threadId = this.session.nativeSession?.id;
     if (!generation || !threadId) return;
+    // Preserve causal order: whenever a turn has reached a terminal state, flush `content.json`
+    // (including the `terminal` record) before publishing `status.json`, regardless of caller.
+    if (this.projection.turn.status !== null && this.projection.turn.status !== 'inProgress') {
+      await this.projection.content?.writer.flushPending().catch(() => undefined);
+    }
     await this.writer.write({
       ...this.projection.snapshot(
         {

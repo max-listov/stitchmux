@@ -64,6 +64,28 @@ Every operation and its schemas are in `controlContract`, `controlEventsContract
 `controlHostContract`; each refusal a call can return is in `refusals`, with its code, HTTP status,
 and whether a retry can succeed.
 
+Response, event-stream, and standalone frame schemas strip unrecognized additive fields so a newer
+daemon release does not break `N-1` `@stitchmux/client` consumers. Request input schemas are
+exported as `.strict()` for typing and optional caller-side validation, and are enforced fail-closed
+by the daemon on ingress (`400 VALIDATION_ERROR` with `unrecognized_keys`; `createClient` itself
+validates wire responses and forwards caller request payloads to the daemon).
+
+When delivery of an accepted message is actively held by a delivery gate (busy turn, pending menu,
+unsent composer text, human typing, rate limit, sleep, or unsettle), `ControlRow`,
+`ControlNativeSnapshot`, and `ControlMessageReceipt` carry an optional `deliveryHold` object
+(`{ messageId: string | null, kind, reason, since }`, omitted when no active hold exists). The
+browser-safe root exports `DeliveryHoldSchema` and `ChatHoldKindSchema`.
+
+When a managed native turn fails (for example on an exhausted plan limit, authentication failure, or
+aborted runtime stream), `ControlRow.turn.error`, `ControlNativeSnapshot.turn.error`, and the
+turn's `terminal` `ContentRecord` (`status: 'failed'`) carry an optional bounded, secret-redacted
+`NativeTurnError` (`{ code, message }`, up to 1024 UTF-8 bytes) with `terminal.text` set to the
+same message. Completed and interrupted turns omit `error` and keep `terminal.text` as `null`.
+Consumers should read failed-turn causes from `turn.error` and `terminal` content records rather
+than `ControlRow.reason`, which stays availability-only (`null` for live rows). The browser-safe
+root exports `NativeTurnErrorSchema` and `NativeTurnErrorCodeSchema` (`rate_limit`, `auth_required`,
+`restart_recommended`, `stale_turn`, `runtime_error`).
+
 ## App Grants and scopes
 
 Local applications authenticate to `control/api.sock` with a scoped `x-stitchmux-grant` capability

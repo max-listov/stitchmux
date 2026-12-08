@@ -1,18 +1,16 @@
 import { z } from 'zod';
 import { ControlCommandSchema } from '../../agent/claude/native/commandSchema.ts';
-import { ManagedPeerSchema } from '../../chat/identitySchema.ts';
+import { ManagedPeerOutputSchema } from '../../chat/identitySchema.ts';
 import { NativeMcpServerSchema, PermissionModeSchema } from '../../runtime/projectionSchema.ts';
 import { RewindResultSchema } from '../../runtime/rewindSchema.ts';
 import { ControlRowSchema, type ControlSnapshot, ControlTargetSchema } from './core.ts';
 
 export const ControlCommandsReadSchema = ControlTargetSchema.strict();
-export const ControlCommandCatalogSchema = z
-  .object({
-    target: ManagedPeerSchema,
-    /** What the runtime named, verbatim: this project does not add commands of its own. */
-    data: z.array(ControlCommandSchema).max(512),
-  })
-  .strict();
+export const ControlCommandCatalogSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  /** What the runtime named, verbatim: this project does not add commands of its own. */
+  data: z.array(ControlCommandSchema).max(512),
+});
 export const ControlRunCommandSchema = ControlTargetSchema.extend({
   /** The command's name, with or without its leading slash; an alias the runtime declared resolves. */
   command: z.string().min(1).max(128),
@@ -23,16 +21,14 @@ export const ControlRunCommandSchema = ControlTargetSchema.extend({
    */
   operationId: z.uuid(),
 }).strict();
-export const ControlRunCommandReceiptSchema = z
-  .object({
-    target: ManagedPeerSchema,
-    accepted: z.literal(true),
-    /** The turn this command became, so a caller can follow it in the session's own stream. */
-    turnId: z.string().min(1).max(256),
-    /** The exact text delivered, so a caller never has to guess how its arguments were framed. */
-    text: z.string().min(1).max(4_224),
-  })
-  .strict();
+export const ControlRunCommandReceiptSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  accepted: z.literal(true),
+  /** The turn this command became, so a caller can follow it in the session's own stream. */
+  turnId: z.string().min(1).max(256),
+  /** The exact text delivered, so a caller never has to guess how its arguments were framed. */
+  text: z.string().min(1).max(4_224),
+});
 export const ControlPermissionModeSchema = ControlTargetSchema.extend({
   /**
    * The caller's name for this request, so a retry is the same request rather than a second one.
@@ -44,9 +40,10 @@ export const ControlPermissionModeSchema = ControlTargetSchema.extend({
   operationId: z.uuid(),
   mode: PermissionModeSchema,
 }).strict();
-export const ControlPermissionModeReceiptSchema = z
-  .object({ target: ManagedPeerSchema, mode: PermissionModeSchema })
-  .strict();
+export const ControlPermissionModeReceiptSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  mode: PermissionModeSchema,
+});
 
 /**
  * Reading and replacing the permission mode of a live session.
@@ -59,19 +56,14 @@ export const ControlPermissionModeReceiptSchema = z
 export const ControlPermissionReadSchema = ControlTargetSchema.extend({
   registrationGeneration: z.uuid(),
 }).strict();
-export const ControlPermissionResultSchema = z
-  .object({
-    target: ManagedPeerSchema,
-    /** What the runtime reports, and when it was seen. Null while it is not live: not knowing is
-     * a different answer from running without a mode. */
-    native: z
-      .object({ mode: PermissionModeSchema, observedAt: z.string().max(64) })
-      .strict()
-      .nullable(),
-    /** What this runtime accepts, reported rather than assumed: the sets differ per runtime. */
-    supported: z.array(PermissionModeSchema).max(16),
-  })
-  .strict();
+export const ControlPermissionResultSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  /** What the runtime reports, and when it was seen. Null while it is not live: not knowing is
+   * a different answer from running without a mode. */
+  native: z.object({ mode: PermissionModeSchema, observedAt: z.string().max(64) }).nullable(),
+  /** What this runtime accepts, reported rather than assumed: the sets differ per runtime. */
+  supported: z.array(PermissionModeSchema).max(16),
+});
 export const ControlPermissionUpdateSchema = ControlTargetSchema.extend({
   registrationGeneration: z.uuid(),
   operationId: z.uuid(),
@@ -94,27 +86,28 @@ export const ControlRewindSchema = ControlTargetSchema.extend({
   dryRun: z.boolean().default(false),
   operationId: z.uuid(),
 }).strict();
-export const ControlRewindReceiptSchema = z
-  .object({ target: ManagedPeerSchema, dryRun: z.boolean(), result: RewindResultSchema })
-  .strict();
+export const ControlRewindReceiptSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  dryRun: z.boolean(),
+  result: RewindResultSchema,
+});
 
 export const ControlMcpReadSchema = ControlTargetSchema.strict();
-export const ControlMcpListSchema = z
-  .object({ target: ManagedPeerSchema, data: z.array(NativeMcpServerSchema).max(64) })
-  .strict();
+export const ControlMcpListSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  data: z.array(NativeMcpServerSchema).max(64),
+});
 export const ControlMcpControlSchema = ControlTargetSchema.extend({
   server: z.string().min(1).max(128),
   action: z.enum(['enable', 'disable', 'reconnect']),
   operationId: z.uuid(),
 }).strict();
-export const ControlMcpControlReceiptSchema = z
-  .object({
-    target: ManagedPeerSchema,
-    server: z.string().min(1).max(128),
-    /** What the server looks like AFTER the operation, not that the request was taken. */
-    status: z.string().min(1).max(64),
-  })
-  .strict();
+export const ControlMcpControlReceiptSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  server: z.string().min(1).max(128),
+  /** What the server looks like AFTER the operation, not that the request was taken. */
+  status: z.string().min(1).max(64),
+});
 
 export const ControlBackgroundStopSchema = ControlTargetSchema.extend({
   operationId: z.uuid(),
@@ -126,28 +119,24 @@ export const ControlBackgroundStopSchema = ControlTargetSchema.extend({
     (value) => value.callId !== undefined || value.taskId !== undefined,
     'Specify callId or taskId to stop a background task',
   );
-export const ControlBackgroundStopReceiptSchema = z
-  .object({
-    target: ManagedPeerSchema,
-    operationId: z.uuid(),
-    callId: z.string().min(1).max(256).nullable(),
-    taskId: z.string().min(1).max(256).nullable(),
-    stopped: z.boolean(),
-    killedPids: z.array(z.number().int().positive()).max(64),
-    remainingPids: z.array(z.number().int().positive()).max(64),
-  })
-  .strict();
+export const ControlBackgroundStopReceiptSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  operationId: z.uuid(),
+  callId: z.string().min(1).max(256).nullable(),
+  taskId: z.string().min(1).max(256).nullable(),
+  stopped: z.boolean(),
+  killedPids: z.array(z.number().int().positive()).max(64),
+  remainingPids: z.array(z.number().int().positive()).max(64),
+});
 
 export const ControlWaitSchema = ControlTargetSchema.extend({
   timeoutMs: z.number().int().min(1).max(60_000).default(30_000),
 }).strict();
-export const ControlWaitResultSchema = z
-  .object({
-    target: ManagedPeerSchema,
-    outcome: z.enum(['idle', 'completed', 'interrupted', 'failed', 'timeout', 'unavailable']),
-    state: ControlRowSchema.nullable(),
-  })
-  .strict();
+export const ControlWaitResultSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  outcome: z.enum(['idle', 'completed', 'interrupted', 'failed', 'timeout', 'unavailable']),
+  state: ControlRowSchema.nullable(),
+});
 
 /** A retained or delayed snapshot cannot extend the producer's observation lease. */
 export function currentControlSnapshot(
@@ -164,12 +153,14 @@ export function currentControlSnapshot(
     current.reason = 'observation-expired';
   }
   for (const row of current.sessions) {
-    if (
-      row.availability === 'live' &&
-      (Date.parse(row.expiresAt) <= now ||
-        Date.parse(row.observedAt) > now ||
-        current.status !== 'live')
-    ) {
+    const expired =
+      Date.parse(row.expiresAt) <= now ||
+      Date.parse(row.observedAt) > now ||
+      current.status !== 'live';
+    if (expired) {
+      delete row.deliveryHold;
+    }
+    if (row.availability === 'live' && expired) {
       row.availability = current.status === 'unavailable' ? 'unavailable' : 'stale';
       row.state = 'unknown';
       row.reason = current.reason ?? 'observation-expired';

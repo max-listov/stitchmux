@@ -9,7 +9,7 @@ import type { AgentHarnessPendingApproval } from 'stitchkit/agent-runtime/harnes
 import type { ContentBuffer } from '../../content/buffer.ts';
 import type { RuntimeAppliedProfile } from '../../policy/runtimeProfile.ts';
 import type { NativePendingRequest } from '../../runtime/projectionSchema.ts';
-import { NATIVE_RUNTIME_TTL_MS } from '../../runtime/projectionSchema.ts';
+import { NATIVE_RUNTIME_TTL_MS, nativeEventTurn } from '../../runtime/projectionSchema.ts';
 import type { ManagedRuntimeSnapshot } from '../../runtime/schema.ts';
 import type { NativeModelSelection } from '../../runtime/selectionSchema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
@@ -116,7 +116,7 @@ export class CustomProjection {
       at: this.value.observedAt,
       kind,
       state: this.value.state,
-      turn: this.value.turn === null ? null : { ...this.value.turn },
+      turn: nativeEventTurn(this.value.turn),
     });
     if (this.value.events.length > 128) this.value.events.shift();
   }

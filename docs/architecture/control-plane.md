@@ -4,7 +4,7 @@ description: Typed same-user IPC, bounded live snapshots and managed daemon life
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-12-08 09:02 +04:00
+updated: 2026-12-08 19:40 +04:00
 ---
 
 # Terminal-меню
@@ -115,7 +115,12 @@ Object-valued flags such as `--target` accept JSON; `--json` selects compact out
 
 The service uses the unversioned prefix `/stitchmux/control`, envelope revision **current** and sole
 native stream profile **stitchmux-native**. There is no numbered dispatcher, compatibility client or
-text-only alias. Envelope and cursor format guards remain strict; they do not select a legacy path. See
+text-only alias. Request input schemas (exported by `@stitchmux/client` for typing and optional
+local validation, enforced by the daemon on ingress with `400 VALIDATION_ERROR` and
+`unrecognized_keys`), envelope/cursor format guards, and persisted trust stores remain `.strict()`;
+wire-output, stream-item, and standalone client-frame schemas strip unrecognized additive fields so
+an auto-updated daemon does not break `N-1` `@stitchmux/client` consumers (see
+[2026-12-08-control-response-additive-tolerance.md](../decisions/2026-12-08-control-response-additive-tolerance.md)). See
 [native content and turn controls](native-content-and-turn-controls.md) for the current model,
 attachment, content-replay, steering and context contracts.
 
@@ -220,7 +225,13 @@ the same sender/target/body/defer/notBefore/task with that UUID returns `duplica
 Reusing it for different content or identity is `IDEMPOTENCY_CONFLICT`. Acceptance means stored,
 not delivered or completed. Existing delivery gates hold messages during busy turns, approvals,
 input requests, partial composers and ambiguous native pickup. The API never types into those UI
-states. `interrupt({target,generation,turnId})` requires the exact session identity, observer
+states. When delivery is actively held, the daemon surfaces an optional `deliveryHold` object
+(`{ messageId: string | null, kind, reason, since }`, omitted when no active hold exists) on
+`ControlRow` (`session.list`, `session.get`, `watch`, cleared on stale expiry),
+`ControlNativeSnapshot` (`native.read`, `watchNative` via a live hold watcher), and
+`ControlMessageReceipt` (`message.send` when a live hold matches the message or active hold);
+`ChatHoldKind` classifies the cause (`working`, `queued-input`, `menu`, `input-busy`, `not-drawn`,
+`rate-limited`, `human-typing`, `not-settled`, `sleeping`, `other`). `interrupt({target,generation,turnId})` requires the exact session identity, observer
 generation and in-progress native turn ID. Working, waiting-approval and waiting-input are
 cancellable; stale generation, unknown/idle state and a different turn refuse. The existing owner
 rechecks before native cancellation and never answers or accepts an approval/input request.
@@ -602,13 +613,23 @@ credentials and exact service/revision/operation/effect grants.
 `message.cancel` withdraws one letter the caller itself queued and that has not been delivered. The
 mechanism was already there — a cancel tombstone in the ack log — reachable only from the command
 line, so a consumer's stop button answered "nothing to stop" about a letter it had sent and that was
-sitting waiting for a turn boundary. By id, and only the caller's own. Its five outcomes stay apart
-because they ask different things of a caller: `cancelled` will not arrive, `delivered` already has,
-`undeliverable` never did and never will — the recipient session was removed while the letter
-waited, and reporting that as a delivery would credit a letter nobody read — `unknown` is no such
-letter here, and `not-yours` is one that exists and belongs to someone else — said plainly rather
-than disguised as `unknown`, which would make a permissions answer look like a missing one. An immediate letter answers `delivered`: it is delivered off the in-order cursor and
-never waits, so there is no interval in which to take it back.
+sitting waiting for a turn boundary. By id, and only the caller's own (and within the caller's App
+Grant session scope when targeting a managed session). Its five outcomes stay apart because they ask
+different things of a caller: `cancelled` will not arrive, `delivered` already has, `undeliverable`
+never did and never will — the recipient session was removed while the letter waited, and reporting
+that as a delivery would credit a letter nobody read — `unknown` is no such letter here, and
+`not-yours` is one that exists and belongs to someone else (or outside the grant's session scope) —
+said plainly rather than disguised as `unknown`, which would make a permissions answer look like a
+missing one. Both deferred/dated and immediate (`defer: false`) letters are withdrawable while still
+unacked / behind the recipient's delivery cursor, and while held in a native runtime's `intent`
+pickup before owner dispatch starts (`input.json` in `queued` phase or absent — e.g. held by
+`input-busy`,
+`human-typing`, `menu`, or `not-drawn`). Native withdrawal runs under the session's admission lock
+in crash-safe order (`clearRuntimeInput` → `cancel` ack → `clearChatHold` → unadmitted
+`message.operation` cleanup → per-recipient pickup removal) and wakes observation and delivery so
+`deliveryHold` clears immediately and queued follow-up mail proceeds; once native dispatch has
+started (`dispatching`, `uncertain`, or `accepted`) or a non-native TUI pickup has been pasted,
+`message.cancel` reports `delivered`.
 
 `transcript.read` answers a bounded window of a session's conversation — the newest `tail`,
 everything after a `cursor`, or a page `before` a line — with the same builder and the same cursor

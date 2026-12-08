@@ -217,7 +217,7 @@ describe('4. terminalClient machine config schema', () => {
 });
 
 describe('5. session.chat operation, schema, and setSessionChatEnabled AbortSignal', () => {
-  test('SessionChatRequestSchema and SessionChatResponseSchema are strict and browser-safe', async () => {
+  test('SessionChatRequestSchema is strict, SessionChatResponseSchema strips additive keys, and both are browser-safe', async () => {
     const target = makePeer({ machine: 'host-a', session: 'agent-a' });
     expect(SessionChatRequestSchema.parse({ target, enabled: true })).toEqual({
       target,
@@ -233,14 +233,17 @@ describe('5. session.chat operation, schema, and setSessionChatEnabled AbortSign
     expect(SessionChatResponseSchema.parse({ target, override: null, chatEnabled: false })).toEqual(
       { target, override: null, chatEnabled: false },
     );
-    expect(
-      SessionChatResponseSchema.safeParse({
-        target,
-        override: true,
-        chatEnabled: true,
-        extra: 1,
-      }).success,
-    ).toBe(false);
+    const stripped = SessionChatResponseSchema.safeParse({
+      target,
+      override: true,
+      chatEnabled: true,
+      extra: 1,
+    });
+    expect(stripped.success).toBe(true);
+    if (stripped.success) {
+      expect(stripped.data).toEqual({ target, override: true, chatEnabled: true });
+      expect('extra' in stripped.data).toBe(false);
+    }
 
     // Verify browser bundle succeeds with zero Node imports
     const built = await Bun.build({

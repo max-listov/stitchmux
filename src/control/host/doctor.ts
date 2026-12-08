@@ -8,6 +8,11 @@ import {
   readAntigravityVersion,
 } from '../../agent/antigravity/preflight.ts';
 import {
+  classifyOpenCodeVersion,
+  OPENCODE_MIN_VERSION,
+  probeOpenCodeVersionAsync,
+} from '../../agent/opencode/version.ts';
+import {
   MACOS_STALE_TMUX_LAUNCHER_ACTION,
   type MacosRuntimeDoctor,
   type MacosRuntimeDoctorOptions,
@@ -64,7 +69,7 @@ const PROVIDERS: readonly ProviderSpec[] = [
   {
     provider: 'opencode',
     binaryName: 'opencode',
-    minVersion: null,
+    minVersion: OPENCODE_MIN_VERSION,
     versionArgs: ['--version'],
     configuredPath: (m) => m.opencodeBin ?? null,
   },
@@ -114,6 +119,12 @@ export async function probeProviderBinaryVersion(
     return probed.ok
       ? { version: probed.version, error: null }
       : { version: null, error: `${probed.reason}: ${probed.detail}` };
+  }
+  if (provider === 'opencode') {
+    const probed = await probeOpenCodeVersionAsync(executable, VERSION_TIMEOUT_MS, signal);
+    return probed.ok
+      ? { version: probed.version, error: null }
+      : { version: null, error: probed.message };
   }
   const spec = PROVIDERS.find((p) => p.provider === provider);
   const args = spec?.versionArgs ?? ['--version'];
@@ -270,12 +281,18 @@ export async function runHostDoctor(
           }
         }
 
+        const openCodeCheck =
+          spec.provider === 'opencode' && version !== null
+            ? classifyOpenCodeVersion(version)
+            : null;
         const supported =
           version === null
             ? null
-            : spec.minVersion === null
-              ? true
-              : compareSemver(version, spec.minVersion) >= 0;
+            : openCodeCheck !== null
+              ? openCodeCheck.ok
+              : spec.minVersion === null
+                ? true
+                : compareSemver(version, spec.minVersion) >= 0;
 
         const status: HostProviderBinaryStatus = {
           provider: spec.provider,
@@ -320,7 +337,10 @@ export async function runHostDoctor(
           reasons.push({
             provider: spec.provider,
             code: 'version-unsupported',
-            reason: `${spec.provider} requires ${spec.binaryName} ${spec.minVersion} or newer (found ${version} at ${configuredPath})`,
+            reason:
+              openCodeCheck !== null && !openCodeCheck.ok
+                ? `${openCodeCheck.message} at ${configuredPath}`
+                : `${spec.provider} requires ${spec.binaryName} ${spec.minVersion} or newer (found ${version} at ${configuredPath})`,
           });
         } else if (version === null && error !== null) {
           reasons.push({

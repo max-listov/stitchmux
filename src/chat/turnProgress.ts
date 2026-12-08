@@ -16,7 +16,7 @@ import type {
 } from '../types.ts';
 import { stripAnsi } from '../util/ansi.ts';
 import { appendAck } from './ackLog.ts';
-import { type loadCursors, saveCursors } from './cursors.ts';
+import { type loadCursors, saveRecipientCursor } from './cursors.ts';
 import { isConditional } from './settlement.ts';
 import { assistantEndedCurrentTurn, type TurnState, turnState } from './turnState.ts';
 
@@ -197,5 +197,9 @@ export async function finishPickup(
   }
   const { [recipientKey]: _finished, ...remaining } = cursors.pickups;
   cursors.pickups = remaining;
-  await saveCursors(m, cursors);
+  await saveRecipientCursor(m, recipientKey, {
+    delivered: cursors.delivered[recipientKey],
+    read: cursors.read[recipientKey],
+    pickup: null,
+  });
 }

@@ -2,6 +2,8 @@ import { dirname } from 'node:path';
 import { selectAntigravityProfile } from '../agent/antigravity/namedProfiles.ts';
 import { selectClaudeProfile } from '../agent/claude/namedProfiles.ts';
 import { customModel, prepareCustomHost } from '../agent/custom/host.ts';
+import { preflightOpenCode } from '../agent/opencode/server.ts';
+import { OpenCodeVersionError, openCodeVersionRefusal } from '../agent/opencode/version.ts';
 import { inheritAttachmentPins } from '../attachments/pins.ts';
 import { managedPeer } from '../chat/identity.ts';
 import { resolveControlLaunchRecipe } from '../config/launchRecipes.ts';
@@ -54,13 +56,40 @@ import {
   storeLockPath,
   updateCreateReceipt,
 } from './createReceipts.ts';
-import { resolveAppNamespaceForCreate, resolveGrantExecutionPolicy } from './grants/policy.ts';
+import {
+  requireActiveAppGrant,
+  resolveAppNamespaceForCreate,
+  resolveGrantExecutionPolicy,
+  sessionVisibleToGrant,
+} from './grants/policy.ts';
 import { validateCreateModelSelection } from './modelPreflight.ts';
 import { parseAndAuthorizeSessionOverlays } from './overlayAdmission.ts';
 import { refusals } from './schema/refusals.ts';
 import { controlTarget } from './target.ts';
 
 export { archiveControlSession };
+
+/**
+ * Name a duplicate-session conflict only when the caller can already observe the existing session.
+ * Out-of-scope App Grant sessions stay behind the generic refusal message (zero existence oracle).
+ */
+function visibleDuplicateSessionMessage(
+  m: MachineConfig,
+  name: string,
+  principal?: ChatPrincipal,
+): string | null {
+  const existing = findSession(loadSessions(m), name);
+  if (existing === undefined) return null;
+  if (principal?.kind === 'app-grant') {
+    const grant = requireActiveAppGrant(m, principal);
+    if (grant !== null && !sessionVisibleToGrant(grant, existing)) return null;
+  }
+  return `Session '${name}' already exists`;
+}
+
+function isDuplicateNameError(error: unknown, name: string): boolean {
+  return error instanceof Error && error.message === `'${name}' already exists`;
+}
 
 export async function createControlSession(
   m: MachineConfig,
@@ -266,6 +295,21 @@ export async function createControlSession(
   const accepted = loadCreateReceipts(m).find((row) => row.requestId === input.requestId);
   if (accepted !== undefined && accepted.fingerprint !== digest)
     throw refusals.errors.IDEMPOTENCY_CONFLICT({ message: 'Create request payload changed' });
+  if (
+    accepted === undefined &&
+    runtime === 'opencode' &&
+    create === createManagedSession &&
+    m.opencodeBin !== undefined
+  ) {
+    try {
+      preflightOpenCode(m);
+    } catch (error) {
+      if (error instanceof OpenCodeVersionError) {
+        throw openCodeVersionRefusal(error);
+      }
+      throw error;
+    }
+  }
   if (accepted === undefined && modelSelection !== undefined) {
     await validateCreateModelSelection(m, {
       runtime,
@@ -323,8 +367,16 @@ export async function createControlSession(
         signal,
       );
       signal.throwIfAborted();
-      if (row.status === 'failed')
-        throw refusals.errors.CREATE_FAILED({ message: 'Managed session create failed' });
+      if (row.status === 'failed') {
+        const duplicateMessage =
+          row.error === `Error: '${row.name}' already exists` ||
+          row.error === `'${row.name}' already exists`
+            ? visibleDuplicateSessionMessage(m, row.name, principal)
+            : null;
+        throw refusals.errors.CREATE_FAILED({
+          message: duplicateMessage ?? 'Managed session create failed',
+        });
+      }
       let session = matchingSession(m, row);
       if (row.status === 'complete' && session === null)
         throw refusals.errors.IDENTITY_MISMATCH({
@@ -399,6 +451,25 @@ export async function createControlSession(
             session = matchingSession(m, row);
             if (session === null) {
               const message = String(error).slice(0, 512);
+              if (error instanceof OpenCodeVersionError) {
+                clearProvisionalSessionOverlays(m, {
+                  name: row.name,
+                  uuid: row.generation,
+                  agent: row.runtime ?? runtime,
+                  sandbox: row.sandbox,
+                });
+                await updateCreateReceipt(m, row.requestId, {
+                  status: 'failed',
+                  error: error.message,
+                });
+                log.error({
+                  msg: 'managed control create refused for OpenCode preflight failure',
+                  requestId: row.requestId,
+                  reason: error.reason,
+                  error: error.message,
+                });
+                throw openCodeVersionRefusal(error);
+              }
               if (row.forkSource !== undefined) {
                 log.error({
                   msg: 'managed native fork remains unresolved',
@@ -422,7 +493,12 @@ export async function createControlSession(
                 recipeId: row.launchRecipe?.id ?? null,
                 error: message,
               });
-              throw refusals.errors.CREATE_FAILED({ message: 'Managed session create failed' });
+              const duplicateMessage = isDuplicateNameError(error, row.name)
+                ? visibleDuplicateSessionMessage(m, row.name, principal)
+                : null;
+              throw refusals.errors.CREATE_FAILED({
+                message: duplicateMessage ?? 'Managed session create failed',
+              });
             }
           }
         }

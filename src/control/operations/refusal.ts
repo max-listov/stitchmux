@@ -1,4 +1,5 @@
 import { BoundedAdmissionRefusalError, BoundedOperationWaitError } from 'stitchkit/application';
+import { ExclusiveLockError } from 'stitchkit/files';
 import { refusals } from '../schema/refusals.ts';
 
 /** Monotonic remaining call deadline reader provided by `stitchkit/server`. */
@@ -62,6 +63,11 @@ export function controlRefusal(error: unknown): never {
   if (error instanceof BoundedOperationWaitError) {
     throw refusals.errors[error.reason === 'timed-out' ? 'TIMEOUT' : 'CANCELLED']({
       message: 'Control call did not finish within its caller budget',
+    });
+  }
+  if (error instanceof ExclusiveLockError && error.code === 'LOCK_TIMEOUT') {
+    throw refusals.errors.BUSY({
+      message: 'Control resource lock timed out',
     });
   }
   if (error instanceof Error && error.name === 'TimeoutError') {

@@ -13,7 +13,7 @@ import { throwIfInactiveNativeSession } from '../runtime/inactiveRefusal.ts';
 import { readRuntimeInput } from '../runtime/input.ts';
 import { readSelection } from '../runtime/selection.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
-import { createNativeBootstrap } from '../session/create.ts';
+import { type createManagedSession, createNativeBootstrap } from '../session/create.ts';
 import type { ChatPrincipal, MachineConfig } from '../types.ts';
 import { loadCreateReceipts } from './createReceipts.ts';
 import { createControlSession } from './lifecycle.ts';
@@ -26,6 +26,8 @@ export async function forkControlSession(
   raw: NativeForkRequest,
   signal: AbortSignal,
   principal?: ChatPrincipal,
+  create?: typeof createManagedSession,
+  validateSelection: typeof validateModelSelection = validateModelSelection,
 ) {
   const input = NativeForkRequestSchema.parse(raw),
     sourceTarget = input.target;
@@ -138,6 +140,12 @@ export async function forkControlSession(
     verifyManagedLaunchRecipe(m, policySession);
     if (launch.applicationPolicy !== undefined)
       verifyApplicationPolicy(m, current.agent, launch.applicationPolicy);
+    const forkSelection = sourceIdentity.selection;
+    const forkEffort = 'effort' in forkSelection ? forkSelection.effort : undefined;
+    const forkModelSelection = accepted?.modelSelection ?? {
+      ...forkSelection.model,
+      ...(forkEffort === undefined ? {} : { effort: forkEffort }),
+    };
     return createControlSession(
       m,
       {
@@ -153,7 +161,7 @@ export async function forkControlSession(
           ? { mode: current.runtime }
           : {}),
         flags: [],
-        modelSelection: accepted?.modelSelection ?? sourceIdentity.selection.model,
+        modelSelection: forkModelSelection,
         ...(principal?.kind === 'app-grant'
           ? { appNamespace: principal.appNamespace }
           : current.appNamespace === undefined
@@ -161,14 +169,15 @@ export async function forkControlSession(
             : { appNamespace: current.appNamespace }),
       },
       signal,
-      (machine, destination, opts) =>
-        createNativeBootstrap(
-          machine,
-          destination,
-          { kind: 'fork', sourceThreadId: current.uuid },
-          opts,
-        ),
-      validateModelSelection,
+      create ??
+        ((machine, destination, opts) =>
+          createNativeBootstrap(
+            machine,
+            destination,
+            { kind: 'fork', sourceThreadId: current.uuid },
+            opts,
+          )),
+      validateSelection,
       { source: sourceIdentity, launch },
       principal,
     );

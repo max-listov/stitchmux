@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   AppNamespaceSchema,
-  ManagedPeerSchema,
+  ManagedPeerOutputSchema,
   RC_PREFIX_RE,
   SESSION_NAME_RE,
 } from '../../chat/identitySchema.ts';
@@ -14,7 +14,10 @@ import {
   WriterEvidenceSchema,
   WriterRuntimeSchema,
 } from '../../external/sessionSchema.ts';
-import { SandboxPolicySchema, SessionResourceLimitsSchema } from '../../runtime/sandboxSchema.ts';
+import {
+  SandboxPolicySchema,
+  SessionResourceLimitsOutputSchema,
+} from '../../runtime/sandboxSchema.ts';
 
 /** Bounded discovery defaults and wire payload limits for `external.discover`. */
 export const EXTERNAL_DISCOVER_DEFAULT_LIMIT = 64;
@@ -50,34 +53,30 @@ export type ExternalDiscoverRequestOutput = z.output<typeof ExternalDiscoverRequ
  * Bounded external discovery row projected over the control wire.
  * Deliberately omits host storage paths (`path`) and transcript snippets (`lastMessage`).
  */
-export const ExternalDiscoverRowSchema = z
-  .object({
-    key: z.string().min(1).max(256),
-    provider: ExternalDiscoverProviderSchema,
-    host: z.string().regex(RC_PREFIX_RE).max(128),
-    threadId: z.uuid(),
-    profile: ProfileNameSchema.optional(),
-    dir: z.string().startsWith('/').max(4_096).nullable(),
-    title: z.string().max(256).nullable(),
-    updatedAt: z.iso.datetime().nullable(),
-    storage: ExternalStorageSchema,
-    origin: ExternalOriginSchema,
-    writerEvidence: WriterEvidenceSchema,
-    writerRuntime: WriterRuntimeSchema.nullable(),
-    capabilities: ExternalCapabilitiesSchema,
-  })
-  .strict();
+export const ExternalDiscoverRowSchema = z.object({
+  key: z.string().min(1).max(256),
+  provider: ExternalDiscoverProviderSchema,
+  host: z.string().regex(RC_PREFIX_RE).max(128),
+  threadId: z.uuid(),
+  profile: ProfileNameSchema.optional(),
+  dir: z.string().startsWith('/').max(4_096).nullable(),
+  title: z.string().max(256).nullable(),
+  updatedAt: z.iso.datetime().nullable(),
+  storage: ExternalStorageSchema,
+  origin: ExternalOriginSchema,
+  writerEvidence: WriterEvidenceSchema,
+  writerRuntime: WriterRuntimeSchema.nullable(),
+  capabilities: ExternalCapabilitiesSchema,
+});
 export type ExternalDiscoverRow = z.infer<typeof ExternalDiscoverRowSchema>;
 
-export const ExternalDiscoverResultSchema = z
-  .object({
-    machine: z.string().min(1).max(128),
-    observedAt: z.iso.datetime(),
-    truncated: z.boolean(),
-    omitted: z.number().int().nonnegative(),
-    sessions: z.array(ExternalDiscoverRowSchema).max(EXTERNAL_DISCOVER_MAX_ROWS),
-  })
-  .strict();
+export const ExternalDiscoverResultSchema = z.object({
+  machine: z.string().min(1).max(128),
+  observedAt: z.iso.datetime(),
+  truncated: z.boolean(),
+  omitted: z.number().int().nonnegative(),
+  sessions: z.array(ExternalDiscoverRowSchema).max(EXTERNAL_DISCOVER_MAX_ROWS),
+});
 export type ExternalDiscoverResult = z.infer<typeof ExternalDiscoverResultSchema>;
 
 export const ExternalAdoptRequestSchema = z
@@ -129,28 +128,24 @@ export type ExternalAdoptRequest = z.input<typeof ExternalAdoptRequestSchema>;
 export type ExternalAdoptRequestOutput = z.output<typeof ExternalAdoptRequestSchema>;
 
 /** Identity of a newly promoted managed session matching `session.create` receipts. */
-export const ControlSessionIdentitySchema = z
-  .object({
-    target: ManagedPeerSchema,
-    workspace: z.string().startsWith('/').max(4_096),
-    registrationGeneration: z.uuid().nullable(),
-    nativeSession: NativeSessionSchema.optional(),
-    appNamespace: AppNamespaceSchema.optional(),
-    sandbox: SandboxPolicySchema.optional(),
-    resourceLimits: SessionResourceLimitsSchema.optional(),
-  })
-  .strict();
+export const ControlSessionIdentitySchema = z.object({
+  target: ManagedPeerOutputSchema,
+  workspace: z.string().startsWith('/').max(4_096),
+  registrationGeneration: z.uuid().nullable(),
+  nativeSession: NativeSessionSchema.optional(),
+  appNamespace: AppNamespaceSchema.optional(),
+  sandbox: SandboxPolicySchema.optional(),
+  resourceLimits: SessionResourceLimitsOutputSchema.optional(),
+});
 export type ControlSessionIdentity = z.infer<typeof ControlSessionIdentitySchema>;
 
-export const ExternalAdoptReceiptSchema = z
-  .object({
-    session: ControlSessionIdentitySchema,
-    provider: ExternalDiscoverProviderSchema,
-    threadId: z.uuid(),
-    profile: ProfileNameSchema.optional(),
-    mode: ExternalAdoptModeSchema,
-    terminatedPid: z.number().int().positive().nullable(),
-    chatEnabled: z.boolean(),
-  })
-  .strict();
+export const ExternalAdoptReceiptSchema = z.object({
+  session: ControlSessionIdentitySchema,
+  provider: ExternalDiscoverProviderSchema,
+  threadId: z.uuid(),
+  profile: ProfileNameSchema.optional(),
+  mode: ExternalAdoptModeSchema,
+  terminatedPid: z.number().int().positive().nullable(),
+  chatEnabled: z.boolean(),
+});
 export type ExternalAdoptReceipt = z.infer<typeof ExternalAdoptReceiptSchema>;

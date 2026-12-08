@@ -6,9 +6,53 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+Make control responses forward-tolerant, surface delivery holds and failed-turn reasons, and fix Codex 0.174, held-letter cancel, OpenCode 2.x, and watchers.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Consumers still pinned to `@stitchmux/client` `<= 0.106.x` (whose response schemas rejected unknown fields) must upgrade to `>= 0.107.0` so active `deliveryHold` fields on `ControlRow`, `ControlNativeSnapshot`, and `ControlMessageReceipt` and optional `error` metadata on failed `NativeTurn` / `terminal` `ContentRecord` entries parse cleanly; both are omitted when absent.
+
+- Emit optional `deliveryHold` on control rows, native frames, and message receipts, and optional `error` (`{ code, message }`) on failed turns and `terminal` records ([control-plane.md](docs/architecture/control-plane.md), [native-content-and-turn-controls.md](docs/architecture/native-content-and-turn-controls.md)).
+
+### Added
+
+- Surface active `deliveryHold` metadata across `session.list`, `session.get`, `watch`, `native.read`, `watchNative`, and `message.send`, and export `DeliveryHoldSchema` and `ChatHoldKindSchema` from `@stitchmux/client` ([control-plane.md](docs/architecture/control-plane.md), [README.md](docs/client/README.md)).
+  - Carries `{ messageId: string | null, kind, reason, since }`, unifies `ChatHoldKind` (`working`, `queued-input`, `menu`, `input-busy`, `not-drawn`, `rate-limited`, `human-typing`, `not-settled`, `sleeping`, `other`) in browser-safe `src/chat/holdKind.ts`, adds a resilient `STATUS_DIR` watcher for `watchNative`, clears `deliveryHold` on stale snapshot expiry, and matches `messageId` on duplicate `message.send` receipts.
+- Export `NativeTurnErrorSchema` and `NativeTurnErrorCodeSchema` (`rate_limit`, `auth_required`, `restart_recommended`, `stale_turn`, `runtime_error`) from `@stitchmux/client` ([native-content-and-turn-controls.md](docs/architecture/native-content-and-turn-controls.md), [README.md](docs/client/README.md)).
+
+### Changed
+
+- Strip unrecognized additive daemon fields across all wire-output, stream-item, and standalone client-frame schemas ([2026-12-08-control-response-additive-tolerance.md](docs/decisions/2026-12-08-control-response-additive-tolerance.md), [README.md](docs/client/README.md)).
+  - Covers every output and stream item in `controlContract`, `controlHostContract`, and `controlEventsContract`, plus `ControlNativeStreamFrameSchema`, `ExternalStatusFrameSchema`, `ExternalStatusRenewalSchema`, and `LogFrameSchema`.
+  - Keep every request input schema (enforced by the daemon on ingress with `400 VALIDATION_ERROR`, exported by `@stitchmux/client` for typing and optional local validation) and security/trust disk-storage schema (`grants.json`, `grant-requests.json`, `create-requests.json`, `message-receipts.json`, `selection.json`, `application-authorities`, `machine.json` recipes/grants, `attachments.json`, steering journals, and sleep records) `.strict()` via shared field definitions.
+- Update `stitchkit` to `0.141.0`.
+
+### Fixed
+
+- Recognize the Codex CLI `0.174.0` `»` composer prompt marker, horizontal rule borders (`─`), and footer variants without `% context left` in `src/agent/codex/pane.ts` so echoed prior user turns (`› …`) no longer falsely hold delivery as `input-busy` ([managed-runtime-drivers.md](docs/architecture/managed-runtime-drivers.md)).
+- Preserve requested Codex reasoning effort across `session.create`, `session.fork`, and restarts instead of seeding the host's default `model_reasoning_effort` from `thread/start` ([managed-runtime-drivers.md](docs/architecture/managed-runtime-drivers.md)).
+  - Forward `model_reasoning_effort` in `openOwnedThread` (`prepareThread`) for both delegated and non-delegated sessions, resolve and seed the selected model's advertised `defaultReasoningEffort` into `selection.json` and bootstrap/follow-up turns whenever an explicit `modelSelection` omits `effort` (so subsequent `message.send` calls without `options` run with the model default instead of `null` or host `config.toml`), prevent `prepareManagedCodexTurn` from leaking host `context.reasoningEffort` when explicit selection omits `effort`, and carry `effort` through `session.fork`.
+- Report `Session '<name>' already exists` on `409 CREATE_FAILED` when `session.create` collides with a session visible to the caller, while keeping the generic refusal for out-of-scope App Grant sessions.
+- Allow `message.cancel` to withdraw held unadmitted native letters (`outcome: 'cancelled'`) instead of reporting `delivered` while a turn has not started ([control-plane.md](docs/architecture/control-plane.md)).
+  - Serialize native cancellation under `withNativeAdmission` with App Grant session-scope checks and per-recipient cursor updates (`saveRecipientCursor`), clear queued `input.json`, `deliveryHold`, and stale unadmitted `message.operation` receipts in crash-safe order (for both `defer: true` and `defer: false`), wake observation/delivery immediately, add crash-recovery reaping in `deliverNativeRuntimePending`, and preserve `delivered` for started/dispatched turns and pasted TUI pickups.
+- Parse `opencode v<x.y.z>`, `v<x.y.z>`, and `<x.y.z>` version outputs in `src/agent/opencode/version.ts` and refuse OpenCode `2.x` explicitly as `UNSUPPORTED` instead of misreporting it as older than `1.18.20` ([managed-runtime-drivers.md](docs/architecture/managed-runtime-drivers.md)).
+  - Return the path-free `OpenCode <major>.x is not supported, found <version> (managed OpenCode requires 1.18.20–1.x)` refusal in `preflightOpenCode`, `profile.setProviderBin` (`PRECONDITION_FAILED`), `model.list`, and `session.create` (before writing `create-requests.json`, with transient probe failures mapped to retryable `UNAVAILABLE`), report `runtime-version-unsupported` in `runtime.list`, and report `supported: false` / `version-unsupported` in `host.doctor`, caching only successful `--version` probes by binary file stamp.
+- Propagate failed native Claude and Antigravity turn error reasons onto `terminal` content records, `turn.error`, `nativeItems`, and `snapshot.reason` ([managed-runtime-drivers.md](docs/architecture/managed-runtime-drivers.md), [native-content-and-turn-controls.md](docs/architecture/native-content-and-turn-controls.md)).
+  - Carries structured `{ code, message }` (such as `rate_limit` with reset text) and `terminal.text`, flushes pending content before publishing turn completion, and clears the error when the next turn starts.
+- Match `stitchkit/files` atomic staging names (`isAtomicStagingName`) in directory `fs.watch` filters with stamp-gated post-rename follow-up so atomic renames wake subscribers under heavy macOS load ([native-content-and-turn-controls.md](docs/architecture/native-content-and-turn-controls.md)).
+  - Shared via `src/util/atomicWatch.ts` across `src/session/whoisFleet.ts`, `src/content/read.ts`, and `src/control/grants/streams.ts`, and added to `src/runtime/wake.ts`.
+
 ## [0.106.0] — 2026-12-08
 
 Add per-grant messageOrigin bindings and secret session environment overlays for App Grants, and isolate OpenCode XDG directories per sandboxed session.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Consumers using `@stitchmux/client` `<= 0.105.x` must upgrade to `>= 0.106.0` (or `>= 0.107.0` for forward-tolerant response schemas) to read `AppGrantPublic` and `GrantPairingRequest` responses carrying `sessionEnvironment` and optional `messageOrigin`; operators running sandboxed (`workspace-strict` or `workspace-readonly`) OpenCode sessions that relied on host `~/.local/share/opencode/auth.json` or `~/.config/opencode` must migrate shared config to read-only `/etc/opencode` or pass per-session credentials via App Grant `sessionEnvironment` and `environment`.
+
+- Add `sessionEnvironment` and optional `messageOrigin` to `AppGrantPublic` and `GrantPairingRequest` responses, which strict `<= 0.105.x` client schemas reject with `unrecognized_keys` ([control-plane.md](docs/architecture/control-plane.md)).
+  - Affects `grant.inspect`, `grant.list`, `grant.issue`, `grant.request`, `grant.request.list`, `grant.request.approve`, and `grant.request.deny`.
+- Isolate `HOME` and `XDG_*` directories per sandboxed (`workspace-strict` and `workspace-readonly`) OpenCode session and deny host `~/.local/share/opencode` and `~/.config/opencode`, hiding host-user OpenCode provider credentials from sandboxed sessions ([managed-runtime-drivers.md](docs/architecture/managed-runtime-drivers.md)).
 
 ### Added
 

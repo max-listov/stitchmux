@@ -147,7 +147,61 @@ test('the package root loads in a browser: no process, SharedArrayBuffer or Node
   expect(
     grantPublic.safeParse({ ...basePublicGrant, sessionEnvironment: ['SESSION_LLM_KEY'] }).success,
   ).toBe(true);
+  const forwardGrant = (
+    client.AppGrantPublicSchema as {
+      safeParse: (value: unknown) => { success: boolean; data?: Record<string, unknown> };
+    }
+  ).safeParse({
+    ...basePublicGrant,
+    futureDaemonField: 'tolerated',
+  });
+  expect(forwardGrant.success).toBe(true);
+  expect(forwardGrant.data && 'futureDaemonField' in forwardGrant.data).toBe(false);
   expect(grantPublic.safeParse({ ...basePublicGrant, sessionEnvironment: ['PATH'] }).success).toBe(
+    false,
+  );
+  const holdKindSchema = client.ChatHoldKindSchema as {
+    safeParse: (v: unknown) => { success: boolean };
+  };
+  expect(holdKindSchema.safeParse('input-busy').success).toBe(true);
+  expect(holdKindSchema.safeParse('bogus-kind').success).toBe(false);
+  const deliveryHoldSchema = client.DeliveryHoldSchema as {
+    safeParse: (v: unknown) => { success: boolean; data?: Record<string, unknown> };
+  };
+  const parsedHold = deliveryHoldSchema.safeParse({
+    messageId: validGrantId,
+    kind: 'input-busy',
+    reason: 'composer occupied',
+    since: new Date().toISOString(),
+    futureField: 123,
+  });
+  expect(parsedHold.success).toBe(true);
+  expect(parsedHold.data && 'futureField' in parsedHold.data).toBe(false);
+  expect(
+    deliveryHoldSchema.safeParse({
+      messageId: '',
+      kind: 'input-busy',
+      reason: 'empty id',
+      since: new Date().toISOString(),
+    }).success,
+  ).toBe(false);
+  const turnErrorCodeSchema = client.NativeTurnErrorCodeSchema as {
+    safeParse: (v: unknown) => { success: boolean };
+  };
+  expect(turnErrorCodeSchema.safeParse('rate_limit').success).toBe(true);
+  expect(turnErrorCodeSchema.safeParse('bogus').success).toBe(false);
+  const turnErrorSchema = client.NativeTurnErrorSchema as {
+    safeParse: (v: unknown) => { success: boolean; data?: Record<string, unknown> };
+  };
+  const parsedTurnErr = turnErrorSchema.safeParse({
+    code: 'rate_limit',
+    message: 'Weekly limit reached',
+    futureRetryAt: '2026-12-14T10:00:00.000Z',
+  });
+  expect(parsedTurnErr.success).toBe(true);
+  expect(parsedTurnErr.data && 'futureRetryAt' in parsedTurnErr.data).toBe(false);
+  expect(turnErrorSchema.safeParse({ code: 'rate_limit', message: '' }).success).toBe(false);
+  expect(turnErrorSchema.safeParse({ code: 'rate_limit', message: 'я'.repeat(600) }).success).toBe(
     false,
   );
   const envName = client.SessionEnvNameSchema as {

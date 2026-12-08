@@ -34,26 +34,22 @@ export const WriterRuntimeKindSchema = z.enum([
   'unknown',
 ]);
 
-export const WriterRuntimeSchema = z
-  .object({
-    kind: WriterRuntimeKindSchema,
-    pid: z.number().int().positive().nullable(),
-    startTime: z.string().nullable(),
-    processGroup: z.number().int().positive().nullable(),
-    reason: z.string().min(1),
-  })
-  .strict();
+export const WriterRuntimeSchema = z.object({
+  kind: WriterRuntimeKindSchema,
+  pid: z.number().int().positive().nullable(),
+  startTime: z.string().nullable(),
+  processGroup: z.number().int().positive().nullable(),
+  reason: z.string().min(1),
+});
 
-export const ExternalCapabilitiesSchema = z
-  .object({
-    inspect: z.boolean(),
-    attemptAdopt: z.boolean(),
-    fork: z.boolean(),
-    terminateAndAdopt: z.boolean(),
-    releaseAtSource: z.boolean(),
-    reasons: z.array(z.string().min(1)),
-  })
-  .strict();
+export const ExternalCapabilitiesSchema = z.object({
+  inspect: z.boolean(),
+  attemptAdopt: z.boolean(),
+  fork: z.boolean(),
+  terminateAndAdopt: z.boolean(),
+  releaseAtSource: z.boolean(),
+  reasons: z.array(z.string().min(1)),
+});
 
 export const ExternalSessionSchema = z
   .object({

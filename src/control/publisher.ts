@@ -10,6 +10,7 @@ import { readSelectionSafe } from '../runtime/selection.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { loadSessions } from '../session/registry.ts';
 import { readSleepSafe, showsAsSleepingForRecord } from '../session/sleep/store.ts';
+import { readDeliveryHold } from '../session/status.ts';
 import type { MachineConfig } from '../types.ts';
 import { SnapshotPublisher } from '../util/snapshotPublisher.ts';
 import { VERSION } from '../util/version.ts';
@@ -52,6 +53,10 @@ function projectControlRow(
       : owned
         ? readManagedRuntimeStatus(m, session)
         : null;
+  const deliveryHold =
+    !session.archived && !stopped && (item.running || sleeping)
+      ? readDeliveryHold(session.name)
+      : null;
   const expiry = new Date(Date.parse(item.observedAt) + maxAgeMs).toISOString();
   return {
     ...(session.delegation === undefined ? {} : { delegation: readDelegationEvidence(m, session) }),
@@ -101,6 +106,7 @@ function projectControlRow(
     ...(session.appBindings === undefined || session.appBindings.length === 0
       ? {}
       : { appBindings: session.appBindings }),
+    ...(deliveryHold === null ? {} : { deliveryHold }),
     ...sessionApplicationPolicy(m, session, session.applicationPolicy, native),
     capabilities: {
       message: chatEnabledFor(session, m),

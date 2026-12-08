@@ -14,22 +14,25 @@ export const GRANT_ORIGIN_REVISION_RE =
 export const grantOriginRevision = (grantId: string): string => `grant-${grantId}`;
 export const AttributedActorSchema = z.enum(['human', 'agent', 'application']);
 export type AttributedActor = z.infer<typeof AttributedActorSchema>;
-export const GrantMessageOriginInputSchema = z
-  .object({
-    channels: z.array(OriginTokenSchema).min(1).max(64),
-    actors: z.array(AttributedActorSchema).min(1).max(3).default(['human']),
-  })
-  .strict();
+const grantMessageOriginInputFields = {
+  channels: z.array(OriginTokenSchema).min(1).max(64),
+  actors: z.array(AttributedActorSchema).min(1).max(3).default(['human']),
+};
+export const GrantMessageOriginInputSchema = z.object(grantMessageOriginInputFields).strict();
+export const GrantMessageOriginInputOutputSchema = z.object(grantMessageOriginInputFields);
 export type GrantMessageOriginInput = z.input<typeof GrantMessageOriginInputSchema>;
 export type GrantMessageOriginNormalized = z.output<typeof GrantMessageOriginInputSchema>;
-export const GrantMessageOriginSchema = z
-  .object({
-    revision: z.string().regex(GRANT_ORIGIN_REVISION_RE),
-    channels: z.array(OriginTokenSchema).min(1).max(64),
-    actors: z.array(AttributedActorSchema).min(1).max(3),
-    ownerNotifications: z.literal(false),
-  })
-  .strict();
+
+const grantMessageOriginFields = {
+  revision: z.string().regex(GRANT_ORIGIN_REVISION_RE),
+  channels: z.array(OriginTokenSchema).min(1).max(64),
+  actors: z.array(AttributedActorSchema).min(1).max(3),
+  ownerNotifications: z.literal(false),
+};
+/** Strict disk-storage variant for `grants.json`. */
+export const GrantMessageOriginRecordSchema = z.object(grantMessageOriginFields).strict();
+/** Forward-tolerant wire-output variant for `AppGrantPublic`. */
+export const GrantMessageOriginSchema = z.object(grantMessageOriginFields);
 export type GrantMessageOrigin = z.infer<typeof GrantMessageOriginSchema>;
 export const MessageAttributionSchema = z
   .object({
@@ -52,19 +55,18 @@ export const MessageApplicationsSchema = z
       .strict(),
   )
   .default({});
-export const MessageOriginSchema = z
-  .object({
-    ingress: z.enum(['cli', 'local-control', 'service', 'managed', 'codex-app', 'unknown']),
-    actor: z.enum(['human', 'agent', 'application', 'unknown']),
-    assurance: z.enum(['runtime-identity', 'application-attested', 'unknown']),
-    application: MessageAttributionSchema.extend({
+export const MessageOriginSchema = z.object({
+  ingress: z.enum(['cli', 'local-control', 'service', 'managed', 'codex-app', 'unknown']),
+  actor: z.enum(['human', 'agent', 'application', 'unknown']),
+  assurance: z.enum(['runtime-identity', 'application-attested', 'unknown']),
+  application: z
+    .object({
+      ...MessageAttributionSchema.shape,
       revision: OriginTokenSchema,
       digest: z.string().regex(/^[a-f0-9]{64}$/),
     })
-      .strict()
-      .nullable(),
-  })
-  .strict();
+    .nullable(),
+});
 export const NotificationAudienceSchema = z.enum(['conversation', 'owner']);
 export type MessageOrigin = z.infer<typeof MessageOriginSchema>;
 export type MessageAttribution = z.infer<typeof MessageAttributionSchema>;

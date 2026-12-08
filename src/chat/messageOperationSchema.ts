@@ -1,37 +1,40 @@
 import { z } from 'zod';
 import { ChatHoldKindSchema } from './holdKind.ts';
-import { ManagedPeerSchema } from './identitySchema.ts';
+import { ManagedPeerOutputSchema, ManagedPeerSchema } from './identitySchema.ts';
 
-const NativeMessageSessionSchema = z
-  .object({
-    runtime: z.enum(['codex', 'opencode', 'custom', 'claude', 'antigravity']),
-    id: z.string().min(1).max(256),
-  })
-  .strict();
+const nativeMessageSessionFields = {
+  runtime: z.enum(['codex', 'opencode', 'custom', 'claude', 'antigravity']),
+  id: z.string().min(1).max(256),
+};
+const NativeMessageSessionSchema = z.object(nativeMessageSessionFields);
+const NativeMessageSessionRecordSchema = z.object(nativeMessageSessionFields).strict();
 
 export const MESSAGE_OPERATION_LIMITS = {
   records: 256,
   bytes: 512 * 1024,
   terminalTtlMs: 7 * 24 * 60 * 60 * 1000,
 };
-export const NativeContinuationSchema = z
-  .object({
-    requestId: z.string().min(1).max(256),
-    parentTurnId: z.string().min(1).max(256),
-    responseOperationId: z.uuid(),
-    responseFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-    turnId: z.string().min(1).max(256),
-    decision: z.enum(['accept', 'decline']),
-  })
-  .strict();
-export const NativePendingApprovalSchema = z
-  .object({
-    requestId: z.string().min(1).max(256),
-    turnId: z.string().min(1).max(256),
-    callId: z.string().min(1).max(256),
-  })
-  .strict();
+const nativeContinuationFields = {
+  requestId: z.string().min(1).max(256),
+  parentTurnId: z.string().min(1).max(256),
+  responseOperationId: z.uuid(),
+  responseFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  turnId: z.string().min(1).max(256),
+  decision: z.enum(['accept', 'decline']),
+};
+export const NativeContinuationSchema = z.object(nativeContinuationFields);
+const NativeContinuationRecordSchema = z.object(nativeContinuationFields).strict();
+
+const nativePendingApprovalFields = {
+  requestId: z.string().min(1).max(256),
+  turnId: z.string().min(1).max(256),
+  callId: z.string().min(1).max(256),
+};
+export const NativePendingApprovalSchema = z.object(nativePendingApprovalFields);
+const NativePendingApprovalRecordSchema = z.object(nativePendingApprovalFields).strict();
+
 export const NativeContinuationsSchema = z.array(NativeContinuationSchema).max(32);
+const NativeContinuationsRecordSchema = z.array(NativeContinuationRecordSchema).max(32);
 export type NativeContinuation = z.infer<typeof NativeContinuationSchema>;
 export const MessageOperationReadSchema = z
   .object({
@@ -50,10 +53,8 @@ export const MessageOperationStateSchema = z.enum([
 ]);
 /** A message's binding to the native turn that carries it — the same fields in the evidence a
  *  caller reads and in the record the journal keeps, so the two cannot describe it differently. */
-const binding = {
+const bindingCommon = {
   turnId: z.string().min(1).max(256).nullable(),
-  continuations: NativeContinuationsSchema.default([]),
-  pendingApprovals: z.array(NativePendingApprovalSchema).max(16).default([]),
   observedAt: z.iso.datetime(),
   expiresAt: z.iso.datetime().nullable(),
 };
@@ -63,7 +64,9 @@ export const MessageOperationEvidenceSchema = z
   .object({
     state: MessageOperationStateSchema,
     nativeSession: NativeMessageSessionSchema,
-    ...binding,
+    ...bindingCommon,
+    continuations: NativeContinuationsSchema.default([]),
+    pendingApprovals: z.array(NativePendingApprovalSchema).max(16).default([]),
     /**
      * Why this is still waiting, when the daemon is holding it and said so.
      *
@@ -84,11 +87,9 @@ export const MessageOperationEvidenceSchema = z
         text: z.string().max(512),
         heldForMs: z.number().int().nonnegative(),
       })
-      .strict()
       .nullable()
       .default(null),
   })
-  .strict()
   .refine(
     (value) =>
       (value.state === 'queued' || value.state === 'uncertain') === (value.turnId === null),
@@ -98,11 +99,14 @@ export const MessageOperationEvidenceSchema = z
     (value) => TERMINAL.includes(value.state) === (value.expiresAt !== null),
     'Retention deadline does not match terminal state',
   );
-export const MessageOperationResultSchema = MessageOperationReadSchema.extend({
-  outcome: z.enum(['available', 'unavailable', 'expired']),
-  evidence: MessageOperationEvidenceSchema.nullable(),
-})
-  .strict()
+export const MessageOperationResultSchema = z
+  .object({
+    target: ManagedPeerOutputSchema,
+    registrationGeneration: z.uuid(),
+    messageId: z.uuid(),
+    outcome: z.enum(['available', 'unavailable', 'expired']),
+    evidence: MessageOperationEvidenceSchema.nullable(),
+  })
   .refine(
     (value) => (value.outcome === 'available') === (value.evidence !== null),
     'Unavailable evidence must not carry a binding',
@@ -113,7 +117,9 @@ export const MessageOperationRecordSchema = z
     principal: z.string().regex(/^[0-9a-f]{64}$/),
     fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
     phase: z.enum(['preparing', ...MessageOperationStateSchema.options]),
-    ...binding,
+    ...bindingCommon,
+    continuations: NativeContinuationsRecordSchema.default([]),
+    pendingApprovals: z.array(NativePendingApprovalRecordSchema).max(16).default([]),
   })
   .strict()
   .refine(
@@ -128,7 +134,7 @@ export const MessageOperationRecordSchema = z
 export const MessageOperationJournalSchema = z
   .object({
     registrationGeneration: z.uuid(),
-    nativeSession: NativeMessageSessionSchema,
+    nativeSession: NativeMessageSessionRecordSchema,
     records: z.array(MessageOperationRecordSchema).max(MESSAGE_OPERATION_LIMITS.records),
   })
   .strict()

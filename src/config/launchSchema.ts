@@ -3,9 +3,13 @@ import { CustomLaunchConfigSchema } from '../agent/custom/config.ts';
 import {
   SandboxPolicySchema,
   SandboxUnixSocketSchema,
+  SessionResourceLimitsOutputSchema,
   SessionResourceLimitsSchema,
 } from '../runtime/sandboxSchema.ts';
-import { NativeModelSelectionSchema } from '../runtime/selectionSchema.ts';
+import {
+  NativeModelSelectionOutputSchema,
+  NativeModelSelectionSchema,
+} from '../runtime/selectionSchema.ts';
 
 /*
  * Launch inputs: permission modes, native session identity and launch recipes. Every persisted or
@@ -24,13 +28,11 @@ export const PermissionModeSchema = z.enum([
 ]);
 
 /** Provider continuation is not the managed registration UUID. */
-export const NativeSessionSchema = z
-  .object({
-    runtime: z.enum(['opencode', 'custom', 'claude', 'antigravity']),
-    id: z.string().min(1).max(256),
-    version: z.string().min(1).max(64),
-  })
-  .strict();
+export const NativeSessionSchema = z.object({
+  runtime: z.enum(['opencode', 'custom', 'claude', 'antigravity']),
+  id: z.string().min(1).max(256),
+  version: z.string().min(1).max(64),
+});
 
 /** Public-safe identity of an execution-host launch recipe. The reference contains no path,
  * command, environment value or provider credential. */
@@ -58,17 +60,32 @@ export const LaunchRecipeReferenceSchema = z
     revision: LaunchRecipeRevisionSchema,
   })
   .strict();
-export const ModelSelectionSchema = NativeModelSelectionSchema.extend({
+const modelSelectionEffortField = {
   /** Optional initial reasoning effort selected at session creation (validated per runtime catalog). */
   effort: z.string().min(1).max(64).optional(),
-}).strict();
-export const LaunchRecipeMetadataSchema = LaunchRecipeReferenceSchema.extend({
+};
+export const ModelSelectionSchema =
+  NativeModelSelectionSchema.extend(modelSelectionEffortField).strict();
+export const ModelSelectionOutputSchema =
+  NativeModelSelectionOutputSchema.extend(modelSelectionEffortField);
+const launchRecipeMetadataCommonFields = {
+  ...LaunchRecipeReferenceSchema.shape,
   digest: z.string().regex(/^[0-9a-f]{64}$/),
   capabilities: z.array(LaunchRecipeCapabilitySchema).max(32),
   collaborationMode: CodexCollaborationModeSchema.optional(),
   sandbox: SandboxPolicySchema.optional(),
-  resourceLimits: SessionResourceLimitsSchema.optional(),
-}).strict();
+};
+export const LaunchRecipeMetadataSchema = z.object({
+  ...launchRecipeMetadataCommonFields,
+  resourceLimits: SessionResourceLimitsOutputSchema.optional(),
+});
+/** Strict disk-storage variant for `create-requests.json`. */
+export const LaunchRecipeMetadataRecordSchema = z
+  .object({
+    ...launchRecipeMetadataCommonFields,
+    resourceLimits: SessionResourceLimitsSchema.optional(),
+  })
+  .strict();
 
 /** Private host configuration. Values stay on the execution host; only LaunchRecipeMetadata is
  * projected through control APIs. `environment` names capabilities the recipe requires without

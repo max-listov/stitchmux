@@ -212,7 +212,13 @@ export function applyTranscriptResult(
         it.turnId === turnId &&
         (it.kind !== 'tool' || (it.tool?.callId != null && seenTools.has(it.tool.callId)))
       ) {
-        if (['assistant', 'reasoning-summary', 'terminal', 'tool'].includes(it.kind)) drop(k);
+        if (
+          it.kind === 'assistant' ||
+          it.kind === 'reasoning-summary' ||
+          it.kind === 'tool' ||
+          (it.kind === 'terminal' && it.status !== 'failed')
+        )
+          drop(k);
       }
     }
     nextTerm.delete(turnId);

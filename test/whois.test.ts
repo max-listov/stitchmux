@@ -50,6 +50,7 @@ import { sentKeysOf } from '../src/session/sentKeys.ts';
 import { readQuestion } from '../src/session/whois.ts';
 import { followIdentities, whoisAll, whoisFleet } from '../src/session/whoisFleet.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
+import { atomicWrite } from '../src/util/atomic.ts';
 import { makeChatMessage, makeMachine, makeSession } from './helpers.ts';
 
 /**
@@ -532,8 +533,10 @@ test('a registry change is heard from the file, not only from the slow re-read',
     });
     try {
       await until('the session announced', () => events.length === 1);
+      // Allow macOS FSEvents async directory watcher registration to arm before atomic write.
+      await Bun.sleep(150);
       registry = sessions;
-      writeFileSync(join(m.stateDir, 'sessions.jsonl'), 'changed\n');
+      await atomicWrite(sessionsPath(m), 'changed\n');
       await until('the new session announced', () => events.length === 2);
       expect(events[1]?.event === 'session' && events[1].session.address).toBe(
         'host-a:agent-a-two',

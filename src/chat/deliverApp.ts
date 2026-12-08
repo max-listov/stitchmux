@@ -5,7 +5,7 @@ import { promptInvocation } from '../util/env.ts';
 import { log } from '../util/log.ts';
 import { appendAck, loadAckedIds } from './ackLog.ts';
 import { deliverCodexAppMessage } from './codexApp.ts';
-import { type loadCursors, saveCursors } from './cursors.ts';
+import { type loadCursors, saveRecipientCursor } from './cursors.ts';
 import { formatChatInjection } from './format.ts';
 import { chatTargetKey, principalLabel, targetLabel } from './identity.ts';
 import type { LedgerSlot } from './ledger.ts';
@@ -61,9 +61,9 @@ export async function deliverAppPending(
   acked: ReadonlySet<string>,
   now: number,
   budget: number,
-): Promise<{ deliveries: number; changed: boolean }> {
+): Promise<{ deliveries: number; dirtyKeys: string[] }> {
   let deliveries = 0;
-  let changed = false;
+  const dirtyKeys = new Set<string>();
   const appRecipients = new Map<string, Extract<ChatTarget, { kind: 'codex-app' }>>();
   for (const slot of ledger) {
     if (slot?.to.kind !== 'codex-app' || slot.to.machine !== m.rcPrefix) continue;
@@ -105,7 +105,7 @@ export async function deliverAppPending(
       continue;
     }
     const { pick, moved } = nextDelivery(ledger, recipientKey, cursors, acked, now);
-    if (moved) changed = true;
+    if (moved) dirtyKeys.add(recipientKey);
     if (pick === null) continue;
     if (recentInboundCount(recipient, ledger, now) > RATE_MAX_INBOUND) {
       log.warn({
@@ -114,14 +114,19 @@ export async function deliverAppPending(
       });
       continue;
     }
-    if (isConditional(pick.msg) && loadAckedIds(m).has(pick.msg.id)) continue;
+    if (loadAckedIds(m).has(pick.msg.id)) continue;
     try {
       const text = formatChatInjection(pick.msg, {
         cli: promptInvocation(),
         reply: replyRouteToSender(m, pick.msg.from),
       });
       armPickup(cursors, recipientKey, pick, new Date(now).toISOString());
-      await saveCursors(m, cursors);
+      await saveRecipientCursor(m, recipientKey, {
+        delivered: cursors.delivered[recipientKey],
+        read: cursors.read[recipientKey],
+        pickup: cursors.pickups[recipientKey] ?? null,
+      });
+      dirtyKeys.delete(recipientKey);
       // This barrier was created in this process immediately before the first submission, so there
       // is no prior accepted turn to scan for. A restarted process takes the activePickup path above
       // and performs the persisted client-id proof before it retries.
@@ -138,7 +143,7 @@ export async function deliverAppPending(
       if (isConditional(pick.msg)) appendAck(m, pick.msg.id, 'daemon', recipient);
       const { [recipientKey]: _completed, ...remaining } = cursors.pickups;
       cursors.pickups = remaining;
-      changed = true;
+      dirtyKeys.add(recipientKey);
       deliveries += 1;
       log.info({
         msg: 'chat delivered to Codex App',
@@ -156,5 +161,5 @@ export async function deliverAppPending(
     }
   }
 
-  return { deliveries, changed };
+  return { deliveries, dirtyKeys: [...dirtyKeys] };
 }

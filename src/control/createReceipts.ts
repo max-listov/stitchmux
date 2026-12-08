@@ -6,12 +6,12 @@ import { stableJson } from '../agent/launch/launchInputs.ts';
 import { AgentKindSchema, AppNamespaceSchema } from '../chat/identitySchema.ts';
 import { SessionProfileBindingSchema } from '../config/antigravityProfileSchema.ts';
 import type { ResolvedControlLaunch } from '../config/launchRecipes.ts';
-import { LaunchRecipeMetadataSchema, ModelSelectionSchema } from '../config/launchSchema.ts';
+import { LaunchRecipeMetadataRecordSchema, ModelSelectionSchema } from '../config/launchSchema.ts';
 import { type NativeForkSource, NativeForkSourceSchema } from '../context/fork.ts';
-import { DelegationRequestSchema, DelegationSchema } from '../delegation/schema.ts';
+import { DelegationRecordSchema, DelegationRequestSchema } from '../delegation/schema.ts';
 import {
   type ApplicationPolicyMetadata,
-  ApplicationPolicyMetadataSchema,
+  ApplicationPolicyMetadataRecordSchema,
 } from '../policy/schema.ts';
 import { assertInferenceFreeCreate } from '../runtime/creation.ts';
 import { hasNativeRuntime, type RuntimeMode } from '../runtime/modes.ts';
@@ -52,11 +52,11 @@ export const CreateRowSchema = z
     flags: z.array(z.string()),
     envFile: z.string().min(1).optional(),
     profile: SessionProfileBindingSchema.optional(),
-    launchRecipe: LaunchRecipeMetadataSchema.optional(),
+    launchRecipe: LaunchRecipeMetadataRecordSchema.optional(),
     modelSelection: ModelSelectionSchema.optional(),
     initialization: z.literal('no-inference').optional(),
-    applicationPolicy: ApplicationPolicyMetadataSchema.optional(),
-    delegation: DelegationSchema.optional(),
+    applicationPolicy: ApplicationPolicyMetadataRecordSchema.optional(),
+    delegation: DelegationRecordSchema.optional(),
     delegationRequest: DelegationRequestSchema.optional(),
     /** The execution mode the caller asked for, where the agent offers a choice. */
     mode: z.enum(['tui', 'native']).optional(),

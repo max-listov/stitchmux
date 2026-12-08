@@ -18,6 +18,7 @@ import type { MachineConfig, Session } from '../../types.ts';
 import { atomicWrite } from '../../util/atomic.ts';
 import { HOME } from '../../util/home.ts';
 import { type OpenCodeClient, type OpenCodeServerOptions, startOpenCodeServer } from './server.ts';
+import { OpenCodeVersionError, openCodeVersionRefusal } from './version.ts';
 
 const ModelSchema = z.object({
   id: z.string(),
@@ -125,7 +126,15 @@ async function hostCatalog(
   signal: AbortSignal,
   options?: OpenCodeServerOptions,
 ): Promise<ControlModel[]> {
-  const server = await startOpenCodeServer(m, { dir: workspace }, signal, undefined, options);
+  let server: Awaited<ReturnType<typeof startOpenCodeServer>>;
+  try {
+    server = await startOpenCodeServer(m, { dir: workspace }, signal, undefined, options);
+  } catch (error) {
+    if (error instanceof OpenCodeVersionError) {
+      throw openCodeVersionRefusal(error);
+    }
+    throw error;
+  }
   try {
     return await nativeOpenCodeModels(server.client, signal);
   } catch (error) {

@@ -10,11 +10,17 @@ import { managedPeer } from '../src/chat/identity.ts';
 import { streamRefusal } from '../src/commands/controlNativeStream.ts';
 import { lifecycleBlockPath } from '../src/config/paths.ts';
 import { ContentProducer } from '../src/content/producer.ts';
+import {
+  isContentDirWatchEvent,
+  isStatusFileWatchEvent,
+  subscribeContent,
+} from '../src/content/read.ts';
 import { contentPath } from '../src/content/store.ts';
 import { readNativeHistory } from '../src/context/service.ts';
 import { readControlMcpServers } from '../src/control/command.ts';
 import { compactControlContext, readControlHistory } from '../src/control/context.ts';
 import { forkControlSession } from '../src/control/fork.ts';
+import { isGrantsWatchEvent } from '../src/control/grants/streams.ts';
 import { readControlModels } from '../src/control/models.ts';
 import { readControlNative, subscribeControlNative } from '../src/control/nativeFeed.ts';
 import { readControlPermission, updateControlPermission } from '../src/control/permission.ts';
@@ -454,16 +460,82 @@ describe('nativeFeed inactive session refusals', () => {
       // Kill provider without rewriting status.json, then write sleep.json — watcher wakes immediately.
       sleeper.kill('SIGKILL');
       await sleeper.exited;
-      const started = Date.now();
       await writeSleep(m, s, sleepRecord(m, s, 'sleeping'));
 
       const err = await nextErr;
-      expect(Date.now() - started).toBeLessThan(800);
       expect(err).toMatchObject({
         code: 'SESSION_SLEEPING',
         status: 409,
         retryable: false,
       });
+    } finally {
+      abort.abort();
+      try {
+        sleeper.kill('SIGKILL');
+      } catch {
+        // already exited
+      }
+      await producer.close();
+    }
+  });
+
+  test('directory watcher predicates accept stitchkit atomic staging names and reject unrelated files', () => {
+    const staging = '.stitchkit-0123456789abcdef01234567.tmp';
+    expect(isContentDirWatchEvent(null, 'content.json')).toBe(true);
+    expect(isContentDirWatchEvent('sleep.json', 'content.json')).toBe(true);
+    expect(isContentDirWatchEvent('status.json', 'content.json')).toBe(true);
+    expect(isContentDirWatchEvent('selection.json', 'content.json')).toBe(true);
+    expect(isContentDirWatchEvent('content.json.notice', 'content.json')).toBe(true);
+    expect(isContentDirWatchEvent(staging, 'content.json')).toBe(true);
+    expect(isContentDirWatchEvent(Buffer.from(staging), 'content.json')).toBe(true);
+    expect(isContentDirWatchEvent('other.json', 'content.json')).toBe(false);
+    expect(isContentDirWatchEvent('.other.tmp', 'content.json')).toBe(false);
+
+    expect(isStatusFileWatchEvent(null, 'agent.json')).toBe(true);
+    expect(isStatusFileWatchEvent('agent.json', 'agent.json')).toBe(true);
+    expect(isStatusFileWatchEvent(staging, 'agent.json')).toBe(true);
+    expect(isStatusFileWatchEvent('other-agent.json', 'agent.json')).toBe(false);
+
+    expect(isGrantsWatchEvent(null)).toBe(true);
+    expect(isGrantsWatchEvent('grants.json')).toBe(true);
+    expect(isGrantsWatchEvent(staging)).toBe(true);
+    expect(isGrantsWatchEvent('grant-requests.json')).toBe(false);
+  });
+
+  test('subscribeContent wakes from writeSleep via directory fs.watch even when fallback expiryMs is 60s', async () => {
+    const root = shortTempDir('stitchmux-feed-sleep-fs-watch-');
+    const m = makeMachine({ stateDir: root, rcPrefix: 'host-a' });
+    const s = makeNativeSession(root, { agent: 'antigravity' });
+    await appendSession(m, s);
+    const sleeper = Bun.spawn(['sleep', '30'], { stdout: 'ignore', stderr: 'ignore' });
+    const snap = liveSnapshot(m, s, { providerPid: sleeper.pid });
+    const writer = new ManagedRuntimeStatusWriter(m, s);
+    await writer.write(snap);
+    const producer = new ContentProducer(m, s, snap.generation);
+    const abort = new AbortController();
+    try {
+      producer.buffer.text('assistant', 'turn-1', 'item-1', 'alive', 'replace', true);
+      producer.publish();
+      await producer.writer.flushPending();
+
+      const iterator = subscribeContent(m, s, null, abort.signal, { expiryMs: 60_000 })[
+        Symbol.asyncIterator
+      ]();
+      const first = await iterator.next();
+      expect(first.done).toBe(false);
+      expect(first.value?.status).toBe('live');
+
+      // Allow macOS FSEvents async directory watcher registration to arm before atomic sleep write.
+      await Bun.sleep(150);
+      sleeper.kill('SIGKILL');
+      await sleeper.exited;
+      const nextFrame = iterator.next();
+      await writeSleep(m, s, sleepRecord(m, s, 'sleeping'));
+      const second = await nextFrame;
+      expect(second.done).toBe(false);
+      // Strictly falsifiable: cannot be satisfied by a stale buffered live frame; requires the
+      // post-sleep watcher wakeup after provider exit (without rewriting status.json).
+      expect(second.value?.status).toBe('unavailable');
     } finally {
       abort.abort();
       try {

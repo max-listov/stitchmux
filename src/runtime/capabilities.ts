@@ -3,87 +3,78 @@ import { AgentKindSchema } from '../chat/identitySchema.ts';
 import type { Session } from '../types.ts';
 import { hasNativeRuntime } from './modes.ts';
 
-export const RuntimeCapabilitiesSchema = z
-  .object({
-    runtime: AgentKindSchema,
-    structured: z.boolean(),
-    creation: z
-      .object({
-        noInference: z.boolean(),
-        inference: z.enum(['required', 'not-guaranteed', 'deferred']),
-        requirements: z
-          .array(z.enum(['delegation', 'explicit-model']))
-          .max(2)
-          .optional(),
-        reason: z.enum([
-          'native-rollout-requires-bootstrap',
-          'provider-initialization-not-certified',
-          'delegated-input-only',
-        ]),
-      })
-      .strict(),
-    delegation: z.boolean().optional(),
-    sleep: z.boolean().optional(),
-    modelCatalog: z.boolean(),
-    modelSelection: z.boolean(),
-    approval: z.boolean(),
-    input: z.boolean(),
-    nativeStream: z.boolean(),
-    interrupt: z.boolean(),
-    resume: z.boolean(),
-    imageInput: z.boolean(),
-    selectionDefaults: z.boolean(),
-    turnOptions: z.boolean(),
-    turnSteering: z.boolean(),
-    history: z.boolean(),
-    fork: z.boolean(),
-    compaction: z.boolean(),
-    rollback: z.boolean(),
-    applicationPolicy: z.boolean(),
-    /** The runtime names its own slash commands, and one can be run as a turn. */
-    commandCatalog: z.boolean(),
-    /** The permission mode a turn runs under can be read and changed while the session lives. */
-    permissionModes: z.boolean(),
-    /** The runtime can record the files a turn modifies and put them back on request. */
-    fileCheckpoints: z.boolean(),
-    /** The session's MCP servers can be read, and one can be enabled, disabled or reconnected. */
-    mcpControl: z.boolean(),
-    /**
-     * Subagent observation and direct-input capability for runtimes that own child conversations.
-     * Absent on runtimes that do not publish child subagent summaries.
-     */
-    subagents: z
-      .object({
-        observe: z.boolean(),
-        transcript: z.boolean(),
-        directInput: z.boolean(),
-      })
-      .strict()
+export const RuntimeCapabilitiesSchema = z.object({
+  runtime: AgentKindSchema,
+  structured: z.boolean(),
+  creation: z.object({
+    noInference: z.boolean(),
+    inference: z.enum(['required', 'not-guaranteed', 'deferred']),
+    requirements: z
+      .array(z.enum(['delegation', 'explicit-model']))
+      .max(2)
       .optional(),
-  })
-  .strict();
+    reason: z.enum([
+      'native-rollout-requires-bootstrap',
+      'provider-initialization-not-certified',
+      'delegated-input-only',
+    ]),
+  }),
+  delegation: z.boolean().optional(),
+  sleep: z.boolean().optional(),
+  modelCatalog: z.boolean(),
+  modelSelection: z.boolean(),
+  approval: z.boolean(),
+  input: z.boolean(),
+  nativeStream: z.boolean(),
+  interrupt: z.boolean(),
+  resume: z.boolean(),
+  imageInput: z.boolean(),
+  selectionDefaults: z.boolean(),
+  turnOptions: z.boolean(),
+  turnSteering: z.boolean(),
+  history: z.boolean(),
+  fork: z.boolean(),
+  compaction: z.boolean(),
+  rollback: z.boolean(),
+  applicationPolicy: z.boolean(),
+  /** The runtime names its own slash commands, and one can be run as a turn. */
+  commandCatalog: z.boolean(),
+  /** The permission mode a turn runs under can be read and changed while the session lives. */
+  permissionModes: z.boolean(),
+  /** The runtime can record the files a turn modifies and put them back on request. */
+  fileCheckpoints: z.boolean(),
+  /** The session's MCP servers can be read, and one can be enabled, disabled or reconnected. */
+  mcpControl: z.boolean(),
+  /**
+   * Subagent observation and direct-input capability for runtimes that own child conversations.
+   * Absent on runtimes that do not publish child subagent summaries.
+   */
+  subagents: z
+    .object({
+      observe: z.boolean(),
+      transcript: z.boolean(),
+      directInput: z.boolean(),
+    })
+    .optional(),
+});
 export type RuntimeCapabilities = z.infer<typeof RuntimeCapabilitiesSchema>;
 export const RuntimeCatalogInputSchema = z.object({}).strict();
-export const RuntimeCatalogSchema = z
-  .object({
-    runtimes: z
-      .array(
-        z
-          .object({
-            // The agent family. It is not a unique key: an agent with more than one execution mode
-            // contributes one row per mode, and `mode` is what separates them.
-            runtime: AgentKindSchema,
-            /** The execution mode this row describes, because availability differs per mode. */
-            mode: z.enum(['tui', 'app-server', 'native']),
-            availability: z.enum(['configured', 'unavailable']),
-            reason: z.string().nullable(),
-            capabilities: RuntimeCapabilitiesSchema,
-          })
-          .strict(),
-      )
-      .max(8),
-  })
-  .strict();
+export const RuntimeCatalogSchema = z.object({
+  runtimes: z
+    .array(
+      z.object({
+        // The agent family. It is not a unique key: an agent with more than one execution mode
+        // contributes one row per mode, and `mode` is what separates them.
+        runtime: AgentKindSchema,
+        /** The execution mode this row describes, because availability differs per mode. */
+        mode: z.enum(['tui', 'app-server', 'native']),
+        availability: z.enum(['configured', 'unavailable']),
+        reason: z.string().nullable(),
+        capabilities: RuntimeCapabilitiesSchema,
+      }),
+    )
+    .max(8),
+});
 
 const uncertifiedCreation = {
   noInference: false,

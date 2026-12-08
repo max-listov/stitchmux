@@ -152,6 +152,13 @@ Preserve durable state and one-writer/idempotency guarantees through an explicit
 when necessary, not through a second permanent runtime path. The prohibited branch arose from
 assuming an installed-client requirement that the project does not have.
 
+One current contract is orthogonal to additive response tolerance: wire-output, stream-item, and
+standalone client-frame schemas strip unrecognized additive fields so an auto-updated daemon does
+not break `N-1` `@stitchmux/client` consumers, while request input schemas (enforced by the daemon
+on ingress with `400 VALIDATION_ERROR`, exported by `@stitchmux/client` for typing and optional
+local validation) and security/trust disk stores remain `.strict()`
+([docs/decisions/2026-12-08-control-response-additive-tolerance.md](docs/decisions/2026-12-08-control-response-additive-tolerance.md)).
+
 ## ⚠️ TUI: горячий цикл и сироты (если «комп горячий»)
 Интерактивный TUI (Ink) умеет жечь ядро и сиротеть — это **реальный инцидент** (`stitchmux-dev -f`
 держал ~84% ядра 14ч). Полный разбор + инварианты + пошаговый дебаг — **`docs/architecture/tui-and-dev-flow.md`

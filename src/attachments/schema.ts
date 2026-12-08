@@ -4,6 +4,7 @@ import {
   ATTACHMENT_LIMITS,
   AttachmentDigestSchema,
   AttachmentMediaTypeSchema,
+  AttachmentReferenceOutputSchema,
   AttachmentReferenceSchema,
   AttachmentReferencesSchema,
 } from './reference.ts';
@@ -31,27 +32,24 @@ export const AttachmentReadSchema = z
     offset: z.number().int().nonnegative().max(ATTACHMENT_LIMITS.imageBytes),
   })
   .strict();
-export const AttachmentUploadReceiptSchema = z
-  .object({
-    uploadId: z.uuid(),
-    receivedBytes: z.number().int().nonnegative().max(ATTACHMENT_LIMITS.imageBytes),
-    totalBytes: z.number().int().positive().max(ATTACHMENT_LIMITS.imageBytes),
-    expiresAt: z.iso.datetime(),
-    phase: z.enum(['uploading', 'verified', 'retained']),
-  })
-  .strict();
-export const AttachmentReadReceiptSchema = z
-  .object({
-    reference: AttachmentReferenceSchema,
-    offset: z.number().int().nonnegative(),
-    data: z.string().max((ATTACHMENT_LIMITS.chunkBytes / 3) * 4),
-    nextOffset: z.number().int().nonnegative(),
-    complete: z.boolean(),
-  })
-  .strict();
-export const AttachmentCancelReceiptSchema = z
-  .object({ uploadId: z.uuid(), cancelled: z.literal(true) })
-  .strict();
+export const AttachmentUploadReceiptSchema = z.object({
+  uploadId: z.uuid(),
+  receivedBytes: z.number().int().nonnegative().max(ATTACHMENT_LIMITS.imageBytes),
+  totalBytes: z.number().int().positive().max(ATTACHMENT_LIMITS.imageBytes),
+  expiresAt: z.iso.datetime(),
+  phase: z.enum(['uploading', 'verified', 'retained']),
+});
+export const AttachmentReadReceiptSchema = z.object({
+  reference: AttachmentReferenceOutputSchema,
+  offset: z.number().int().nonnegative(),
+  data: z.string().max((ATTACHMENT_LIMITS.chunkBytes / 3) * 4),
+  nextOffset: z.number().int().nonnegative(),
+  complete: z.boolean(),
+});
+export const AttachmentCancelReceiptSchema = z.object({
+  uploadId: z.uuid(),
+  cancelled: z.literal(true),
+});
 
 export const AttachmentRecordSchema = z
   .object({

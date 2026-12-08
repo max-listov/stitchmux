@@ -2,7 +2,12 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { z } from 'zod';
 import type { PaneScan } from '../agent/index.ts';
 import { type LaunchStamp, LaunchStampSchema } from '../agent/launch/launchStamp.ts';
-import { type ChatHoldKind, ChatHoldKindSchema } from '../chat/holdKind.ts';
+import {
+  type ChatHoldKind,
+  ChatHoldKindSchema,
+  type DeliveryHold,
+  DeliveryHoldSchema,
+} from '../chat/holdKind.ts';
 import type { TurnState } from '../chat/turnState.ts';
 import { STATUS_DIR } from '../config/paths.ts';
 import { atomicWrite } from '../util/atomic.ts';
@@ -97,7 +102,8 @@ export function resolveLiveState(
 
 const safe = (name: string): string => name.replace(/[^\w.-]/g, '_');
 const lifecyclePath = (name: string): string => `${STATUS_DIR}/${safe(name)}.lifecycle.json`;
-const chatHoldPath = (name: string): string => `${STATUS_DIR}/${safe(name)}.chathold.json`;
+export const chatHoldFilename = (name: string): string => `${safe(name)}.chathold.json`;
+const chatHoldPath = (name: string): string => `${STATUS_DIR}/${chatHoldFilename(name)}`;
 const launchPath = (name: string): string => `${STATUS_DIR}/${safe(name)}.launch.json`;
 const waitingPath = (name: string): string => `${STATUS_DIR}/${safe(name)}.waiting.json`;
 
@@ -209,6 +215,28 @@ export function readChatHold(
         heldForMs: Math.max(0, now - (h.since ?? h.ts)),
       }
     : null;
+}
+
+/**
+ * Bounded control-plane projection of an active chat hold. Clamps untrusted on-disk text and
+ * validates timestamps so an oversized or malformed hold record never aborts snapshot publishing.
+ */
+export function readDeliveryHold(name: string, maxAgeMs = 15_000): DeliveryHold | null {
+  const h = ChatHoldSchema.safeParse(readRaw(chatHoldPath(name))).data;
+  if (h === undefined) return null;
+  const now = Date.now();
+  if (now - h.ts > maxAgeMs) return null;
+  const sinceMs = h.since ?? h.ts;
+  if (!Number.isFinite(sinceMs)) return null;
+  const sinceDate = new Date(sinceMs);
+  if (Number.isNaN(sinceDate.getTime())) return null;
+  const parsed = DeliveryHoldSchema.safeParse({
+    messageId: h.msgId !== null && h.msgId.length > 0 ? h.msgId.slice(0, 256) : null,
+    kind: h.kind,
+    reason: h.reason.slice(0, 512),
+    since: sinceDate.toISOString(),
+  });
+  return parsed.success ? parsed.data : null;
 }
 
 export function clearChatHold(name: string): void {

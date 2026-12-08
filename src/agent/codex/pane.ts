@@ -5,11 +5,19 @@ import type { ChatPaneInspection, PaneScan } from '../index.ts';
 const WORKING_RE = /\bWorking\b[^\n]*(?:esc to interrupt|\d+s)/i;
 const WORKED_RE = /\bWorked for\b/i;
 const FOOTER_RE = /^\s*gpt-[^\n]+\s+·\s+.+$/im;
-const DRAFT_FOOTER_RE = /^\s*tab to queue message\s+\d+% context left\s*$/m;
+const DRAFT_FOOTER_RE = /^\s*tab to queue message(?:\s+\d+% context left)?\s*$/m;
 const CONTEXT_RE = /[\d.]+[kKMG]\/[\d.]+[kKMG] +\d+%|\d+%\s*context/i;
 const MENU_CONFIRM_RE =
   /Press enter to (?:continue|confirm)|Press enter to confirm or esc to go back/i;
-const MENU_OPTION_RE = /^\s*(?:›\s*)?\d+\.\s+\S/m;
+const MENU_OPTION_RE = /^\s*(?:[›»]\s*)?\d+\.\s+\S/m;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: The native composer marker can follow ANSI SGR bytes.
+const COMPOSER_PROMPT_RE = /^(?:\s|\u001b\[[0-9;]*m)*([›»])/;
+const COMPOSER_RULE_RE = /^─{3,}$/;
+
+function isComposerFooterLine(line: string): boolean {
+  const plain = stripAnsi(line);
+  return FOOTER_RE.test(plain) || DRAFT_FOOTER_RE.test(plain);
+}
 
 function menuTitle(plain: string): string | null {
   const tail = plain.split('\n').slice(-40).join('\n');
@@ -20,7 +28,7 @@ function menuTitle(plain: string): string | null {
   for (let i = 0; i < rawLines.length; i++) {
     const line = rawLines[i] ?? '';
     if (MENU_CONFIRM_RE.test(line)) confirmAt = i;
-    if (/^\s*›/.test(line) || FOOTER_RE.test(line)) newerChromeAt = i;
+    if (/^\s*[›»]/.test(line) || FOOTER_RE.test(line)) newerChromeAt = i;
   }
   if (newerChromeAt > confirmAt) return null;
   const lines = rawLines.map((line) => line.trim()).filter((line) => line !== '');
@@ -32,16 +40,32 @@ function menuTitle(plain: string): string | null {
 
 function composerLine(styled: string): string | null {
   const lines = styled.split('\n');
-  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 40); i--) {
+  const start = Math.max(0, lines.length - 40);
+  // Locate the bottom-most footer line as a lower bound so stray prompt glyphs below the footer
+  // never masquerade as the live composer, then slice from the matched composer down to the FIRST
+  // footer line beneath it (so a model line above `tab to queue message` is never read as draft).
+  let scanFrom = lines.length - 1;
+  for (let i = lines.length - 1; i >= start; i--) {
     const line = lines[i];
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: The native composer marker can follow ANSI SGR bytes.
-    if (line !== undefined && /^\s*(?:\u001b\[[0-9;]*m)*›/.test(line)) {
+    if (line !== undefined && isComposerFooterLine(line)) {
+      scanFrom = i - 1;
+      break;
+    }
+  }
+  for (let i = scanFrom; i >= start; i--) {
+    const line = lines[i];
+    if (line !== undefined && COMPOSER_PROMPT_RE.test(line)) {
       const tail = lines.slice(i);
-      const footer = tail.findIndex(
-        (text, index) =>
-          index > 0 && (FOOTER_RE.test(stripAnsi(text)) || DRAFT_FOOTER_RE.test(stripAnsi(text))),
-      );
-      return tail.slice(0, footer < 0 ? undefined : footer).join('\n');
+      const footer = tail.findIndex((text, index) => index > 0 && isComposerFooterLine(text));
+      const body = tail.slice(0, footer < 0 ? undefined : footer);
+      // Trim trailing blank lines and at most ONE bottom composer border rule (`────...`) drawn by
+      // Codex 0.174.0+ between the composer and the footer, keeping index 0 (the marker line) intact.
+      while (body.length > 1 && stripAnsi(body[body.length - 1] ?? '').trim() === '') body.pop();
+      if (body.length > 1 && COMPOSER_RULE_RE.test(stripAnsi(body[body.length - 1] ?? ''))) {
+        body.pop();
+        while (body.length > 1 && stripAnsi(body[body.length - 1] ?? '').trim() === '') body.pop();
+      }
+      return body.join('\n');
     }
   }
   return null;
@@ -49,7 +73,9 @@ function composerLine(styled: string): string | null {
 
 function composerOccupied(line: string | null): boolean {
   if (line === null) return false;
-  const after = line.slice(line.indexOf('›') + 1);
+  const match = COMPOSER_PROMPT_RE.exec(line);
+  if (match === null) return false;
+  const after = line.slice(match[0].length);
   // Codex, like Claude, may dim only the proposed completion after real typed bytes. Dropping the
   // whole line when ANY dim SGR exists turns `typed<dim completion>` into an empty composer.
   return typedText(after) !== '';

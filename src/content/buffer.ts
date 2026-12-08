@@ -1,4 +1,5 @@
 import { managedPeer } from '../chat/identity.ts';
+import type { NativeTurnError } from '../runtime/projectionSchema.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import {
   CONTENT_BASELINE_BYTES,
@@ -174,10 +175,18 @@ export class ContentBuffer {
     itemId: string,
     status: string | null,
     text: string | null = null,
+    error?: NativeTurnError,
   ): void {
     const key = keyOf(turnId, itemId),
       previous = this.states.get(key);
-    if (previous?.kind === kind && previous.status === status && previous.text === text) return;
+    if (
+      previous?.kind === kind &&
+      previous.status === status &&
+      previous.text === text &&
+      previous.error?.code === error?.code &&
+      previous.error?.message === error?.message
+    )
+      return;
     const record = this.push({
       kind,
       turnId,
@@ -192,6 +201,7 @@ export class ContentBuffer {
       complete: kind === 'terminal' || status === 'completed' || status === 'resolved',
       status,
       tool: null,
+      ...(error === undefined ? {} : { error }),
     });
     this.states.delete(key);
     this.states.set(key, record);

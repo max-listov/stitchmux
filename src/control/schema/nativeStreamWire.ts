@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { managedPeerKey } from '../../chat/identity.ts';
 import { ManagedPeerSchema } from '../../chat/identitySchema.ts';
+import { utf8ByteLength } from '../../util/redactText.ts';
 import { ControlNativeCursorSchema } from './native.ts';
 import { refusals } from './refusals.ts';
 
@@ -29,11 +30,7 @@ export const STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES = 32 * 1024;
 export const STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES = STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES * 2;
 export const STITCHMUX_NATIVE_STREAM_HEARTBEAT_MS = 2000;
 
-const encoder = new TextEncoder();
-
-export function utf8ByteLength(text: string): number {
-  return encoder.encode(text).byteLength;
-}
+export { utf8ByteLength };
 
 const ControlNativeStreamCursorPayloadSchema = z
   .object({
@@ -92,7 +89,6 @@ export const ControlNativeStreamFrameSchema = z
     data: z.string(),
     cursor: ControlNativeStreamCursorTokenSchema,
   })
-  .strict()
   // Checked on the LINE, not on `data`. Checking the payload and enforcing on the remote transport is one
   // number answering two different questions, and the gap between them is where a frame nobody
   // could parse got through: the consumer's framed reader hit its buffer bound, died, reconnected,
@@ -118,7 +114,7 @@ export function encodeControlNativeStreamCursor(
   const payload = JSON.stringify(
     ControlNativeStreamCursorPayloadSchema.parse({ v: 2, target, cursor }),
   );
-  const bytes = encoder.encode(payload);
+  const bytes = new TextEncoder().encode(payload);
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return `ccn_${btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')}`;

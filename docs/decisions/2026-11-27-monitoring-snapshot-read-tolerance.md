@@ -4,7 +4,7 @@ description: Two schemas for the protocol-1 monitoring snapshot — the producer
 type: decision
 status: active
 created: 2026-11-27
-updated: 2026-11-27 21:45 +0800
+updated: 2026-12-08 13:30 +04:00
 ---
 
 # Decision
@@ -19,8 +19,11 @@ updated: 2026-11-27 21:45 +0800
   protocol 1 may be absent. Identities, timestamps, bounds, `limits` and the protocol number stay
   strict: a row that breaks them is broken, not newer.
 
-The control API's answers (`ControlRowSchema` and the rest of `controlContract`) get no such
-tolerance. A field the daemon always sends is required there.
+The monitoring snapshot's read-schema enum `.catch('unknown')` and optional-field tolerance remains
+scoped to `monitoring-status.json`. Control API response schemas keep required fields and closed
+enums strict on known keys, while stripping unrecognized additive daemon keys per
+[2026-12-08-control-response-additive-tolerance.md](2026-12-08-control-response-additive-tolerance.md)
+(superseding the earlier rule that control responses reject unknown keys).
 
 # Why
 

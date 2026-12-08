@@ -1,14 +1,25 @@
 import { z } from 'zod';
-import { AppIdSchema, AppNamespaceSchema, ManagedPeerSchema } from '../../chat/identitySchema.ts';
+import {
+  AppIdSchema,
+  AppNamespaceSchema,
+  ManagedPeerOutputSchema,
+  ManagedPeerSchema,
+} from '../../chat/identitySchema.ts';
 import {
   type GrantMessageOrigin,
+  GrantMessageOriginInputOutputSchema,
   GrantMessageOriginInputSchema,
+  GrantMessageOriginRecordSchema,
   GrantMessageOriginSchema,
   grantOriginRevision,
   TERMINAL_CLIENT_APPLICATION_ID,
 } from '../../chat/originSchema.ts';
 import { GrantSessionEnvironmentSchema } from '../../runtime/envOverlaySchema.ts';
-import { SandboxPolicySchema, SessionResourceLimitsSchema } from '../../runtime/sandboxSchema.ts';
+import {
+  SandboxPolicySchema,
+  SessionResourceLimitsOutputSchema,
+  SessionResourceLimitsSchema,
+} from '../../runtime/sandboxSchema.ts';
 
 /** Dedicated local IPC header carrying a scoped App Grant capability token. */
 export const APP_GRANT_HEADER = 'x-stitchmux-grant';
@@ -74,32 +85,38 @@ function refineGrantMessageOrigin(
   }
 }
 
-const AppGrantPublicBaseSchema = z
-  .object({
-    grantId: z.uuid(),
-    appId: AppIdSchema,
-    appNamespace: AppNamespaceSchema,
-    label: z.string().min(1).max(128).nullable().default(null),
-    scope: GrantScopeModeSchema,
-    operations: z.array(GrantOperationNameSchema).max(128),
-    profiles: z.array(GrantProfilePatternSchema).max(64).default([]),
-    allowedWorkspaces: z.array(z.string().startsWith('/').max(4_096)).max(64).nullable(),
-    sandbox: SandboxPolicySchema.optional(),
-    resourceLimits: SessionResourceLimitsSchema.optional(),
-    messageOrigin: GrantMessageOriginSchema.optional(),
-    sessionEnvironment: GrantSessionEnvironmentSchema.default([]),
-    createdAt: z.iso.datetime(),
-    expiresAt: z.iso.datetime().nullable().default(null),
-    revokedAt: z.iso.datetime().nullable().default(null),
-  })
-  .strict();
+const appGrantCommonFields = {
+  grantId: z.uuid(),
+  appId: AppIdSchema,
+  appNamespace: AppNamespaceSchema,
+  label: z.string().min(1).max(128).nullable().default(null),
+  scope: GrantScopeModeSchema,
+  operations: z.array(GrantOperationNameSchema).max(128),
+  profiles: z.array(GrantProfilePatternSchema).max(64).default([]),
+  allowedWorkspaces: z.array(z.string().startsWith('/').max(4_096)).max(64).nullable(),
+  sandbox: SandboxPolicySchema.optional(),
+  sessionEnvironment: GrantSessionEnvironmentSchema.default([]),
+  createdAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime().nullable().default(null),
+  revokedAt: z.iso.datetime().nullable().default(null),
+};
 
-export const AppGrantPublicSchema = AppGrantPublicBaseSchema.superRefine(refineGrantMessageOrigin);
+export const AppGrantPublicSchema = z
+  .object({
+    ...appGrantCommonFields,
+    resourceLimits: SessionResourceLimitsOutputSchema.optional(),
+    messageOrigin: GrantMessageOriginSchema.optional(),
+  })
+  .superRefine(refineGrantMessageOrigin);
 export type AppGrantPublic = z.infer<typeof AppGrantPublicSchema>;
 
-export const AppGrantRecordSchema = AppGrantPublicBaseSchema.extend({
-  tokenHash: z.string().regex(/^[0-9a-f]{64}$/),
-})
+export const AppGrantRecordSchema = z
+  .object({
+    ...appGrantCommonFields,
+    resourceLimits: SessionResourceLimitsSchema.optional(),
+    messageOrigin: GrantMessageOriginRecordSchema.optional(),
+    tokenHash: z.string().regex(/^[0-9a-f]{64}$/),
+  })
   .strict()
   .superRefine(refineGrantMessageOrigin);
 export type AppGrantRecord = z.infer<typeof AppGrantRecordSchema>;
@@ -136,19 +153,15 @@ export const GrantIssueInputSchema = z
   .strict();
 export type GrantIssueInput = z.input<typeof GrantIssueInputSchema>;
 
-export const GrantIssueReceiptSchema = z
-  .object({
-    grant: AppGrantPublicSchema,
-    token: z.string().min(16).max(256),
-  })
-  .strict();
+export const GrantIssueReceiptSchema = z.object({
+  grant: AppGrantPublicSchema,
+  token: z.string().min(16).max(256),
+});
 export type GrantIssueReceipt = z.infer<typeof GrantIssueReceiptSchema>;
 
-export const GrantListResultSchema = z
-  .object({
-    grants: z.array(AppGrantPublicSchema).max(256),
-  })
-  .strict();
+export const GrantListResultSchema = z.object({
+  grants: z.array(AppGrantPublicSchema).max(256),
+});
 export type GrantListResult = z.infer<typeof GrantListResultSchema>;
 
 export const GrantRevokeInputSchema = z
@@ -163,12 +176,10 @@ export const GrantRevokeInputSchema = z
   );
 export type GrantRevokeInput = z.input<typeof GrantRevokeInputSchema>;
 
-export const GrantRevokeReceiptSchema = z
-  .object({
-    revokedGrantIds: z.array(z.uuid()).max(256),
-    abortedStreams: z.number().int().nonnegative(),
-  })
-  .strict();
+export const GrantRevokeReceiptSchema = z.object({
+  revokedGrantIds: z.array(z.uuid()).max(256),
+  abortedStreams: z.number().int().nonnegative(),
+});
 export type GrantRevokeReceipt = z.infer<typeof GrantRevokeReceiptSchema>;
 
 export const GrantInspectInputSchema = z
@@ -208,40 +219,51 @@ export const GrantRequestInputSchema = z
   .strict();
 export type GrantRequestInput = z.input<typeof GrantRequestInputSchema>;
 
-export const GrantPairingRequestSchema = z
-  .object({
-    requestId: z.uuid(),
-    appId: AppIdSchema,
-    appNamespace: AppNamespaceSchema,
-    label: z.string().min(1).max(128).nullable(),
-    scope: GrantScopeModeSchema,
-    operations: z.array(GrantOperationNameSchema).max(128),
-    profiles: z.array(GrantProfilePatternSchema).max(64),
-    allowedWorkspaces: z.array(z.string().startsWith('/').max(4_096)).max(64).nullable(),
-    sandbox: SandboxPolicySchema.optional(),
-    resourceLimits: SessionResourceLimitsSchema.optional(),
-    messageOrigin: GrantMessageOriginInputSchema.optional(),
-    sessionEnvironment: GrantSessionEnvironmentSchema.default([]),
-    ttlSeconds: z
-      .number()
-      .int()
-      .min(60)
-      .max(365 * 24 * 3600)
-      .nullable(),
-    status: z.enum(['pending', 'approved', 'denied', 'expired']),
-    createdAt: z.iso.datetime(),
-    expiresAt: z.iso.datetime(),
-    resolvedAt: z.iso.datetime().nullable(),
-    grantId: z.uuid().nullable(),
-  })
-  .strict();
+const grantPairingRequestCommonFields = {
+  requestId: z.uuid(),
+  appId: AppIdSchema,
+  appNamespace: AppNamespaceSchema,
+  label: z.string().min(1).max(128).nullable(),
+  scope: GrantScopeModeSchema,
+  operations: z.array(GrantOperationNameSchema).max(128),
+  profiles: z.array(GrantProfilePatternSchema).max(64),
+  allowedWorkspaces: z.array(z.string().startsWith('/').max(4_096)).max(64).nullable(),
+  sandbox: SandboxPolicySchema.optional(),
+  sessionEnvironment: GrantSessionEnvironmentSchema.default([]),
+  ttlSeconds: z
+    .number()
+    .int()
+    .min(60)
+    .max(365 * 24 * 3600)
+    .nullable(),
+  status: z.enum(['pending', 'approved', 'denied', 'expired']),
+  createdAt: z.iso.datetime(),
+  expiresAt: z.iso.datetime(),
+  resolvedAt: z.iso.datetime().nullable(),
+  grantId: z.uuid().nullable(),
+};
+
+/** Forward-tolerant wire-output schema for pairing requests. */
+export const GrantPairingRequestSchema = z.object({
+  ...grantPairingRequestCommonFields,
+  resourceLimits: SessionResourceLimitsOutputSchema.optional(),
+  messageOrigin: GrantMessageOriginInputOutputSchema.optional(),
+});
 export type GrantPairingRequest = z.infer<typeof GrantPairingRequestSchema>;
 
-export const GrantRequestListResultSchema = z
+/** Strict disk-storage schema for `grant-requests.json`. */
+export const GrantPairingRequestRecordSchema = z
   .object({
-    requests: z.array(GrantPairingRequestSchema).max(256),
+    ...grantPairingRequestCommonFields,
+    resourceLimits: SessionResourceLimitsSchema.optional(),
+    messageOrigin: GrantMessageOriginInputSchema.optional(),
   })
   .strict();
+export type GrantPairingRequestRecord = z.infer<typeof GrantPairingRequestRecordSchema>;
+
+export const GrantRequestListResultSchema = z.object({
+  requests: z.array(GrantPairingRequestSchema).max(256),
+});
 export type GrantRequestListResult = z.infer<typeof GrantRequestListResultSchema>;
 
 export const GrantRequestSelectorSchema = z
@@ -259,11 +281,9 @@ export const SessionBindingInputSchema = z
   .strict();
 export type SessionBindingInput = z.input<typeof SessionBindingInputSchema>;
 
-export const SessionBindingReceiptSchema = z
-  .object({
-    target: ManagedPeerSchema,
-    appId: AppIdSchema,
-    bindings: z.array(AppIdSchema).max(32),
-  })
-  .strict();
+export const SessionBindingReceiptSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  appId: AppIdSchema,
+  bindings: z.array(AppIdSchema).max(32),
+});
 export type SessionBindingReceipt = z.infer<typeof SessionBindingReceiptSchema>;
