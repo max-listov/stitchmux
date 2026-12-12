@@ -6,6 +6,12 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+Build the daemon and verify the installed client with StitchKit 0.143.1 and StitchWire client 0.37.1.
+
+### Changed
+
+- Use StitchKit 0.143.1 for HTTP transport and `@stitchwire/client` 0.37.1 for the Wire control service.
+
 ## [0.108.0] — 2026-12-12
 
 Add Antigravity remote OAuth and logout, runtime signals, pending mail reads and typed transcripts. Clean up session monitors on restart.

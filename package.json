@@ -40,7 +40,7 @@
     "ink-testing-library": "^4.0.0",
     "socket.io": "4.8.4",
     "stitchdevkit": "0.312.0",
-    "stitchkit": "0.143.0",
+    "stitchkit": "0.143.1",
     "typescript": "^7.0.2"
   },
   "dependencies": {
@@ -50,7 +50,7 @@
     "@modelcontextprotocol/server": "2.5.0",
     "@opencode-ai/sdk": "1.19.6",
     "@openrouter/ai-sdk-provider": "3.1.0",
-    "@stitchwire/client": "0.37.0",
+    "@stitchwire/client": "0.37.1",
     "ai": "7.1.5",
     "ink": "^8.0.0",
     "jpeg-js": "0.4.4",
