@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.108.1] — 2026-12-12
+
 Build the daemon and verify the installed client with StitchKit 0.143.1 and StitchWire client 0.37.1.
 
 ### Changed
