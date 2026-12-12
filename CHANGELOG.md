@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.108.0] — 2026-12-12
+
 Add Antigravity remote OAuth and logout, runtime signals, pending mail reads and typed transcripts. Clean up session monitors on restart.
 
 ### Added
