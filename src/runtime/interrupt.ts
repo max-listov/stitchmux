@@ -15,7 +15,7 @@ export function isCancellableTurn(
     snapshot.generation === generation &&
     snapshot.turn?.id === turnId &&
     snapshot.turn.status === 'inProgress' &&
-    ['working', 'waiting-approval', 'waiting-input'].includes(snapshot.state)
+    ['working', 'compacting', 'waiting-approval', 'waiting-input'].includes(snapshot.state)
   );
 }
 

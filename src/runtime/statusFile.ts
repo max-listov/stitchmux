@@ -39,6 +39,14 @@ export function validateRuntimeLiveness<Snapshot extends ManagedRuntimeSnapshot>
     account === undefined || account === null || account === snapshot.account
       ? snapshot
       : { ...snapshot, account };
+  const startupPhase =
+    !live &&
+    !snapshot.connected &&
+    snapshot.reason === 'starting' &&
+    lease.reason === 'starting' &&
+    snapshot.startupPhase !== undefined
+      ? snapshot.startupPhase
+      : undefined;
   return {
     protocol: 1,
     status: lease.status,
@@ -46,8 +54,14 @@ export function validateRuntimeLiveness<Snapshot extends ManagedRuntimeSnapshot>
     ...(lease.transient ? { transient: true } : {}),
     snapshot: live ? normalized : null,
     // The state goes, the identity stays. Everything a stale projection could lie about is dropped
-    // above; which account this session was signed into is not one of those things.
-    retained: live ? null : { account: account ?? null },
+    // above; which account this session was signed into is not one of those things, nor is an
+    // active pre-connect startup phase reported by a live booting producer.
+    retained: live
+      ? null
+      : {
+          account: account ?? null,
+          ...(startupPhase === undefined ? {} : { startupPhase }),
+        },
   };
 }
 

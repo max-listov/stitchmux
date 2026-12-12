@@ -1,4 +1,5 @@
 import { PLATFORM } from '../../util/home.ts';
+import { closeActiveAntigravityAuthFlows } from './antigravityAuthFlow.ts';
 
 const AUTH_START_CAPTURE_MS = 3_000;
 const AUTH_HELPER_TTL_MS = 5 * 60_000;
@@ -39,13 +40,14 @@ function trackAuthHelper(key: string, proc: Bun.Subprocess<'ignore', 'pipe', 'pi
   activeAuthHelpers.set(key, { key, proc, timer });
 }
 
-/** Terminate any background browser-login helpers (used during server shutdown and tests). */
+/** Terminate any background browser-login and code-entry helpers (server shutdown and tests). */
 export function closeActiveAuthProcesses(): void {
   for (const helper of activeAuthHelpers.values()) {
     clearTimeout(helper.timer);
     helper.proc.kill('SIGTERM');
   }
   activeAuthHelpers.clear();
+  closeActiveAntigravityAuthFlows();
 }
 
 export function canOpenDesktopBrowser(): boolean {

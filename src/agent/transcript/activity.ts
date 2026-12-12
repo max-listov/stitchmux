@@ -18,8 +18,10 @@ export type TailMessageParser = (
 ) => TranscriptMessage[];
 
 export interface TailActivity {
-  /** Most recent parsed transcript entry (display/step/turn-boundary signal). */
+  /** Most recent parsed transcript entry (display/step signal). */
   lastMessage: TranscriptMessage | null;
+  /** Most recent real conversation entry (turn-boundary signal; excludes runtime/local-command notices). */
+  lastConversationMessage: TranscriptMessage | null;
   /** Epoch ms of the most recent real conversation activity, never bare file mtime. */
   lastActivityMs: number | null;
   /** Most recent real model id observed in the same tail window, when an extractor was supplied. */
@@ -48,37 +50,44 @@ export function messageActivityMs(
   return null;
 }
 
+/** Local slash-command harness wrappers written by Claude CLI on the user side (e.g. `/clear`). */
+const NON_TURN_USER_TAG =
+  /^\s*<(?:local-command-(?:caveat|stdout|stderr)|command-(?:name|message|args))>/;
+
 /**
  * Whether a parsed transcript entry counts as real conversation activity.
  *
  * Runtime-injected `<task-notification>` user records (for example orphaned background-shell
- * notices emitted at `SessionStart:resume` after a host reboot) are bookkeeping notices rather than
- * conversation turns. If the assistant acts on one, its subsequent turn carries the real timestamp.
+ * notices emitted at `SessionStart:resume` after a host reboot) and local slash-command harness
+ * records (`<local-command-caveat>`, `<command-name>/clear</command-name>`, local command
+ * stdout/stderr) are bookkeeping notices rather than conversation turns. If the assistant acts on
+ * one, its subsequent turn carries the real timestamp.
  */
 export function isConversationActivity(
-  message: Pick<TranscriptMessage, 'role' | 'kind' | 'title'>,
+  message: Pick<TranscriptMessage, 'role' | 'kind' | 'title' | 'text'>,
 ): boolean {
-  return !(
-    message.role === 'user' &&
-    message.kind === 'message' &&
-    message.title === 'task-notification'
-  );
+  if (message.role === 'user' && message.kind === 'message') {
+    if (message.title === 'task-notification') return false;
+    if (typeof message.text === 'string' && NON_TURN_USER_TAG.test(message.text)) return false;
+  }
+  return true;
 }
 
-/** Extract the latest entry and the latest real conversation timestamp from parsed messages. */
+/** Extract the latest entry, latest real conversation entry, and latest real conversation timestamp from parsed messages. */
 export function tailActivityFromMessages(messages: readonly TranscriptMessage[]): TailActivity {
   const lastMessage = messages.at(-1) ?? null;
+  let lastConversationMessage: TranscriptMessage | null = null;
   let lastActivityMs: number | null = null;
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
     if (!message || !isConversationActivity(message)) continue;
+    if (lastConversationMessage === null) lastConversationMessage = message;
     const ms = messageActivityMs(message);
-    if (ms !== null) {
+    if (ms !== null && (lastActivityMs === null || ms > lastActivityMs)) {
       lastActivityMs = ms;
-      break;
     }
   }
-  return { lastMessage, lastActivityMs };
+  return { lastMessage, lastConversationMessage, lastActivityMs };
 }
 
 /**
@@ -97,7 +106,7 @@ export function readTailActivity(
   const fastLines = readTailLines(path, FAST_TAIL_LINES, DEFAULT_TAIL_BYTES);
   const fastBase =
     fastLines.length === 0
-      ? { lastMessage: null, lastActivityMs: null }
+      ? { lastMessage: null, lastConversationMessage: null, lastActivityMs: null }
       : tailActivityFromMessages(parse(fastLines, 1, textLimit));
   const fastModel = extractModel ? extractModel(fastLines) : undefined;
   let size: number | null = null;
@@ -138,7 +147,7 @@ export function readTailActivity(
       fastBase.lastActivityMs !== null
         ? fastBase
         : lines.length === 0
-          ? { lastMessage: null, lastActivityMs: null }
+          ? { lastMessage: null, lastConversationMessage: null, lastActivityMs: null }
           : tailActivityFromMessages(parse(lines, 1, textLimit));
     const model = extractModel ? extractModel(lines) : undefined;
     widened = {

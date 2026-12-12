@@ -305,7 +305,7 @@ const ago = (ms: number, what: string): string => {
 };
 
 /** A duration in words. Used both for "until" and for "ago", so it never carries a direction. */
-const humanizeUntil = (ms: number): string => {
+export const humanizeUntil = (ms: number): string => {
   if (!Number.isFinite(ms) || ms <= 0) return 'now';
   const minutes = Math.round(ms / 60_000);
   if (minutes < 60) return `${minutes}m`;

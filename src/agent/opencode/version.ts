@@ -5,11 +5,24 @@ import type { MachineConfig } from '../../types.ts';
 import { run } from '../../util/spawn.ts';
 import { compareSemver } from '../../util/version.ts';
 
-/** Minimum OpenCode 1.x version supported by the `@opencode-ai/sdk` v1 driver. */
+/** Minimum OpenCode 1.x version supported through `@opencode-ai/sdk`. */
 export const OPENCODE_MIN_VERSION = '1.18.20';
 
-/** First major version whose HTTP API is incompatible with the `@opencode-ai/sdk` v1 driver. */
-export const OPENCODE_MAX_EXCLUSIVE_MAJOR = 2;
+/** First major version with no protocol adapter: 1.x speaks the classic API, 2.x the `/api` one. */
+export const OPENCODE_MAX_EXCLUSIVE_MAJOR = 3;
+
+/** The supported range, as every refusal names it. */
+export const OPENCODE_SUPPORTED_RANGE = `${OPENCODE_MIN_VERSION}–2.x`;
+
+/** Which native HTTP API a supported OpenCode serves: 1.x the classic one, 2.x `/api` (`v2/`). */
+export type OpenCodeProtocol = 'classic' | 'v2';
+
+export function openCodeProtocol(version: string): OpenCodeProtocol {
+  const parsed = parseOpenCodeVersion(version);
+  if (parsed === null)
+    throw new OpenCodeVersionError('unparseable', 'OpenCode version is unreadable');
+  return parsed.major >= 2 ? 'v2' : 'classic';
+}
 
 const VERSION_TIMEOUT_MS = 5_000;
 const OPENCODE_VERSION_RE =
@@ -33,11 +46,7 @@ export type OpenCodeVersionClassification =
     };
 
 export type OpenCodeVersionErrorReason =
-  | 'exec-failed'
-  | 'timeout'
-  | 'unparseable'
-  | 'too-old'
-  | 'major-unsupported';
+  'exec-failed' | 'timeout' | 'unparseable' | 'too-old' | 'major-unsupported';
 
 /**
  * Typed refusal error for incompatible or unreadable OpenCode binaries.
@@ -86,7 +95,7 @@ export function parseOpenCodeVersion(rawOutput: string): ParsedOpenCodeVersion |
   };
 }
 
-/** Classify raw OpenCode `--version` output against the supported `1.18.20–1.x` range. */
+/** Classify raw OpenCode `--version` output against the supported `1.18.20–2.x` range. */
 export function classifyOpenCodeVersion(rawOutput: string): OpenCodeVersionClassification {
   const parsed = parseOpenCodeVersion(rawOutput);
   if (parsed === null) {
@@ -95,7 +104,7 @@ export function classifyOpenCodeVersion(rawOutput: string): OpenCodeVersionClass
       reason: 'unparseable',
       version: null,
       major: null,
-      message: `Could not parse OpenCode version output (managed OpenCode requires ${OPENCODE_MIN_VERSION}–1.x)`,
+      message: `Could not parse OpenCode version output (managed OpenCode requires ${OPENCODE_SUPPORTED_RANGE})`,
     };
   }
   if (parsed.major >= OPENCODE_MAX_EXCLUSIVE_MAJOR) {
@@ -104,7 +113,7 @@ export function classifyOpenCodeVersion(rawOutput: string): OpenCodeVersionClass
       reason: 'major-unsupported',
       version: parsed.display,
       major: parsed.major,
-      message: `OpenCode ${parsed.major}.x is not supported, found ${parsed.display} (managed OpenCode requires ${OPENCODE_MIN_VERSION}–1.x)`,
+      message: `OpenCode ${parsed.major}.x is not supported, found ${parsed.display} (managed OpenCode requires ${OPENCODE_SUPPORTED_RANGE})`,
     };
   }
   const cmp = compareSemver(parsed.version, OPENCODE_MIN_VERSION);
@@ -114,7 +123,7 @@ export function classifyOpenCodeVersion(rawOutput: string): OpenCodeVersionClass
       reason: 'too-old',
       version: parsed.display,
       major: parsed.major,
-      message: `Managed OpenCode requires version ${OPENCODE_MIN_VERSION} or newer (1.x), found ${parsed.display}`,
+      message: `Managed OpenCode requires version ${OPENCODE_MIN_VERSION} or newer (up to 2.x), found ${parsed.display}`,
     };
   }
   return { ok: true, version: parsed.display, major: parsed.major };
@@ -248,7 +257,7 @@ export async function probeOpenCodeVersionAsync(
       return {
         ok: false,
         reason: 'unparseable',
-        message: `Could not parse OpenCode version output (managed OpenCode requires ${OPENCODE_MIN_VERSION}–1.x)`,
+        message: `Could not parse OpenCode version output (managed OpenCode requires ${OPENCODE_SUPPORTED_RANGE})`,
       };
     }
     writeCachedRawOutput(executable, raw);

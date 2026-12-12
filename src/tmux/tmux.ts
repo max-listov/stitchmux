@@ -1,4 +1,5 @@
 import { waitForManagedTmuxReady } from '../boot/macos/tmuxAgent.ts';
+import { captureSessionTree, reapSessionTree } from '../session/descendants.ts';
 import { clearStatus } from '../session/status.ts';
 import type { MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
@@ -168,36 +169,32 @@ export async function killSession(
     '-p',
     '-t',
     target,
-    '#{pane_pid}',
+    '#{session_name}|#{pane_pid}',
   ]);
-  const panePid = Number.parseInt(pane.stdout.trim(), 10);
-  let processGroup: number | null = null;
-  if (pane.code === 0 && Number.isInteger(panePid) && panePid > 1) {
-    const pg = Bun.spawnSync(['ps', '-o', 'pgid=', '-p', String(panePid)], {
-      stdout: 'pipe',
-      stderr: 'ignore',
-    });
-    const value = Number.parseInt(pg.stdout.toString().trim(), 10);
-    if (pg.exitCode === 0 && Number.isInteger(value) && value > 1) processGroup = value;
-  }
+  const [owner, panePid] = pane.stdout.trim().split('|');
+  const tree = pane.code === 0 && owner === name ? await captureSessionTree(Number(panePid)) : null;
   forgetAgentPane(m, name);
   const { code } = await run(tmuxArgv(m, 'kill-session', '-t', exactTarget(name)));
   // Single funnel for stop/rm/restart (CLI + TUI) — drop the session's structured status files so a
   // stopped/removed session never shows a stale live state; a restart re-writes them via SessionStart.
   clearStatus(name);
-  if (code === 0 && processGroup !== null) {
+  if (code === 0 && tree !== null) {
+    const processGroup = tree.group;
     const deadline = Date.now() + lingerDeadlineMs;
-    while (Date.now() < deadline) {
+    const lingering = await reapSessionTree(tree, deadline);
+    do {
       const ps = Bun.spawnSync(['ps', '-axo', 'pgid='], { stdout: 'pipe', stderr: 'ignore' });
-      const alive =
-        ps.exitCode === 0 &&
-        ps.stdout
-          .toString()
-          .split('\n')
-          .some((line) => Number.parseInt(line.trim(), 10) === processGroup);
-      if (!alive) return { killed: true, lingering: null };
-      await Bun.sleep(50);
-    }
+      if (ps.exitCode !== 0) {
+        log.warn({ msg: 'could not check process group after shutdown', processGroup });
+        return { killed: true, lingering: processGroup };
+      }
+      const alive = ps.stdout
+        .toString()
+        .split('\n')
+        .some((line) => Number.parseInt(line.trim(), 10) === processGroup);
+      if (!alive) return { killed: true, lingering };
+      if (Date.now() < deadline) await Bun.sleep(50);
+    } while (Date.now() < deadline);
     return { killed: true, lingering: processGroup };
   }
   return { killed: code === 0, lingering: null };

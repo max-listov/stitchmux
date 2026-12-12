@@ -1,3 +1,7 @@
+import {
+  parseTranscriptMessageEnvelope,
+  type TranscriptMessageEnvelope,
+} from '../../chat/envelope.ts';
 import type { LogRow } from '../../chat/feedSchema.ts';
 import { humanLabel } from '../../chat/identity.ts';
 import { TERMINAL_CLIENT_APPLICATION_ID } from '../../chat/originSchema.ts';
@@ -6,13 +10,6 @@ import type { MessageSender } from '../../context/messageSenderSchema.ts';
 import type { MessageBadge } from './types.ts';
 
 const STOP_HOOK_PREFIX = /^\s*Stop hook feedback:\s*/;
-const HEADER_ID_RE = /· id: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/;
-const HEADER_TASK_RE = /· task: ([^·\]]+)/;
-const HEADER_BEHALF_RE = /\bon behalf of ([^·\]]+)/;
-const APP_INPUT_RE =
-  /^\[application input via ([^·\]]+?) · application: ([^·\]]+?) · channel: ([^·\]]+?) · attributed author: (human|agent|application)\b[^\]]*\]\s*([\s\S]*)$/;
-const UNKNOWN_INPUT_RE = /^\[input via ([^·\]]+?) · author: unknown;[^\]]*\]\s*([\s\S]*)$/;
-const CHAT_FROM_RE = /^\[chat from ([^·\]]+?)(?: · ([^\]]*))?\]\s*([\s\S]*)$/;
 
 export interface ParsedFramedMessage {
   readonly body: string;
@@ -33,13 +30,14 @@ export function shortenSenderLabel(raw: string): string {
   return /^codex-app@([^#\s]+)(?:#[0-9a-f-]+)?$/i.exec(t)?.[1] ?? t;
 }
 
-/** Extract the StitchMux message UUID from any `formatChatInjection` header. */
-export function extractMessageId(rawText: string | null | undefined): string | null {
+/** Extract the StitchMux message UUID from a typed envelope or framed message text. */
+export function extractMessageId(
+  rawText: string | null | undefined,
+  envelope?: TranscriptMessageEnvelope | null,
+): string | null {
+  if (envelope?.messageId) return envelope.messageId;
   if (!rawText) return null;
-  const inner = rawText.replace(STOP_HOOK_PREFIX, '');
-  if (!inner.startsWith('[')) return null;
-  const end = inner.indexOf(']');
-  return end === -1 ? null : (HEADER_ID_RE.exec(inner.slice(0, end + 1))?.[1] ?? null);
+  return parseTranscriptMessageEnvelope(rawText)?.messageId ?? null;
 }
 
 const mkBadge = (
@@ -61,74 +59,73 @@ function appBadge(appId: string, chan: string, actor: string, task?: string): Me
   return mkBadge('routed-input', `routed via ${appId}`, `${actor}/${chan}`, task);
 }
 
-/** Parse all 3 `formatChatInjection` header formats (+ optional `Stop hook feedback:`). */
+/** Build display framing from a typed `TranscriptMessageEnvelope` (or parse raw text via the shared parser). */
 export function parseFramedUserMessage(
   rawText: string,
   sender?: MessageSender | null,
+  preParsedEnvelope?: TranscriptMessageEnvelope | null,
 ): ParsedFramedMessage {
-  const hooked = STOP_HOOK_PREFIX.test(rawText);
+  const envelope = preParsedEnvelope ?? parseTranscriptMessageEnvelope(rawText);
+  const hooked = envelope ? envelope.delivery !== null : STOP_HOOK_PREFIX.test(rawText);
   const inner = hooked ? rawText.replace(STOP_HOOK_PREFIX, '') : rawText;
-  const end = inner.startsWith('[') ? inner.indexOf(']') : -1;
-  const header = end > 0 ? inner.slice(0, end + 1) : '';
-  const messageId = header ? (HEADER_ID_RE.exec(header)?.[1] ?? null) : null;
-  const task = header ? HEADER_TASK_RE.exec(header)?.[1]?.trim() : undefined;
   const unverified = sender?.verdict === 'unverifiable';
 
-  const app = APP_INPUT_RE.exec(inner);
-  if (app) {
-    const appId = app[2]?.trim() ?? 'app';
-    const badge = unverified
-      ? mkBadge('unverifiable', `unverified ${appId}`, sender?.reason, task)
-      : appBadge(appId, app[3]?.trim() ?? '', app[4]?.trim() ?? 'application', task);
-    return { body: app[5] ?? '', messageId, hooked, badge };
-  }
-  const unk = UNKNOWN_INPUT_RE.exec(inner);
-  if (unk) {
-    const via = shortenSenderLabel(unk[1] ?? 'unknown');
-    const behalf = HEADER_BEHALF_RE.exec(header)?.[1]?.trim();
-    const kind = unverified ? 'unverifiable' : 'routed-input';
-    return {
-      body: unk[2] ?? '',
-      messageId,
-      hooked,
-      badge: mkBadge(
-        kind,
-        `routed input (${via})`,
-        behalf ? `on behalf of ${behalf}` : undefined,
-        task,
-      ),
-    };
-  }
-  const chat = CHAT_FROM_RE.exec(inner);
-  if (chat) {
-    const rawWho = chat[1]?.trim() ?? 'peer';
-    const bm = HEADER_BEHALF_RE.exec(rawWho);
-    const who = bm ? rawWho.slice(0, bm.index).trim() : rawWho;
+  if (envelope !== null) {
+    const task = envelope.task ?? undefined;
+    if (envelope.kind === 'application-input') {
+      const appId = envelope.application ?? 'app';
+      const badge = unverified
+        ? mkBadge('unverifiable', `unverified ${appId}`, sender?.reason, task)
+        : appBadge(appId, envelope.channel ?? '', envelope.attributedAuthor ?? 'application', task);
+      return { body: envelope.body, messageId: envelope.messageId, hooked, badge };
+    }
+    if (envelope.kind === 'routed-input') {
+      const via = envelope.peer?.address ?? shortenSenderLabel(envelope.from ?? 'unknown');
+      const kind = unverified ? 'unverifiable' : 'routed-input';
+      return {
+        body: envelope.body,
+        messageId: envelope.messageId,
+        hooked,
+        badge: mkBadge(
+          kind,
+          `routed input (${via})`,
+          envelope.onBehalfOf ? `on behalf of ${envelope.onBehalfOf}` : undefined,
+          task,
+        ),
+      };
+    }
+    const who = envelope.peer?.address ?? shortenSenderLabel(envelope.from ?? 'peer');
     const kind = unverified ? 'unverifiable' : 'session-letter';
     return {
-      body: chat[3] ?? '',
-      messageId,
+      body: envelope.body,
+      messageId: envelope.messageId,
       hooked,
       badge: mkBadge(
         kind,
-        `letter from ${shortenSenderLabel(who)}`,
-        bm?.[1] ? `on behalf of ${bm[1].trim()}` : undefined,
+        `letter from ${who}`,
+        envelope.onBehalfOf ? `on behalf of ${envelope.onBehalfOf}` : undefined,
         task,
       ),
     };
   }
+
   if (sender?.verdict === 'harness' || hooked || isHarnessText(rawText))
-    return { body: inner, messageId, hooked, badge: mkBadge('harness', 'harness') };
+    return { body: inner, messageId: null, hooked, badge: mkBadge('harness', 'harness') };
   if (sender?.verdict === 'stitchmux-keys')
-    return { body: rawText, messageId, hooked, badge: mkBadge('keys', 'keys', sender.reason) };
+    return {
+      body: rawText,
+      messageId: null,
+      hooked,
+      badge: mkBadge('keys', 'keys', sender.reason),
+    };
   if (unverified)
     return {
       body: rawText,
-      messageId,
+      messageId: null,
       hooked,
       badge: mkBadge('unverifiable', 'unverified', sender.reason),
     };
-  return { body: rawText, messageId, hooked, badge: mkBadge('you', 'you') };
+  return { body: rawText, messageId: null, hooked, badge: mkBadge('you', 'you') };
 }
 
 /** Build a display badge for a live `watchChatLog` row. */

@@ -57,6 +57,10 @@ function projectControlRow(
     !session.archived && !stopped && (item.running || sleeping)
       ? readDeliveryHold(session.name)
       : null;
+  const startupPhase =
+    sleeping || stopped
+      ? undefined
+      : (native?.snapshot?.startupPhase ?? native?.retained?.startupPhase ?? undefined);
   const expiry = new Date(Date.parse(item.observedAt) + maxAgeMs).toISOString();
   return {
     ...(session.delegation === undefined ? {} : { delegation: readDelegationEvidence(m, session) }),
@@ -107,6 +111,16 @@ function projectControlRow(
       ? {}
       : { appBindings: session.appBindings }),
     ...(deliveryHold === null ? {} : { deliveryHold }),
+    ...(startupPhase === undefined ? {} : { startupPhase }),
+    ...(sleeping || stopped || native?.snapshot?.stopState === undefined
+      ? {}
+      : { stopState: native.snapshot.stopState }),
+    ...(sleeping || stopped || native?.snapshot?.usageLimit === undefined
+      ? {}
+      : { usageLimit: native.snapshot.usageLimit }),
+    ...(sleeping || stopped || native?.snapshot?.threadDisposition === undefined
+      ? {}
+      : { threadDisposition: native.snapshot.threadDisposition }),
     ...sessionApplicationPolicy(m, session, session.applicationPolicy, native),
     capabilities: {
       message: chatEnabledFor(session, m),
@@ -120,6 +134,8 @@ function projectControlRow(
 /** One producer; readers retain revision notices, never an unbounded queue of snapshots. */
 export class ControlPublisher extends SnapshotPublisher<ControlSnapshot> {
   private freshness = '';
+  /** What the last observation pass saw of each session, to re-project one row between passes. */
+  private observed = new Map<string, { uuid: string; item: ObservedRowInput; maxAgeMs: number }>();
 
   constructor(m: MachineConfig) {
     const now = new Date().toISOString();
@@ -144,6 +160,12 @@ export class ControlPublisher extends SnapshotPublisher<ControlSnapshot> {
   publish(m: MachineConfig, source: MonitoringSnapshot): void {
     if (this.readers.closed) return;
     const sessions = new Map(loadSessions(m).map((s) => [s.name, s]));
+    this.observed = new Map(
+      source.sessions.map((item) => [
+        item.name,
+        { uuid: item.uuid, item, maxAgeMs: source.maxAgeMs },
+      ]),
+    );
     const rows: ControlRow[] = [];
     let omitted = source.omitted;
     let bytes = 4096;
@@ -176,32 +198,41 @@ export class ControlPublisher extends SnapshotPublisher<ControlSnapshot> {
   }
 
   /**
-   * Immediately project a freshly promoted native session whose own status file is already `live`,
-   * so `session.get` and `watch` do not wait for the next periodic daemon observation pass.
+   * Re-project one native session's row from its own status file now, instead of serving what the
+   * last observation pass saw. The pass runs every few seconds; the status file is what `wait` and
+   * the native stream read, so without this a caller that saw a turn end there and then asked for
+   * the row got the turn still `inProgress` for up to a pass. Also how a freshly promoted session
+   * appears before its first pass. Fields only the pass measures (memory) are kept from it.
    */
   upsertNativeSession(m: MachineConfig, session: import('../types.ts').Session): boolean {
     if (this.readers.closed || this.snapshot.status !== 'live' || !hasNativeRuntime(session))
       return false;
     const native = readManagedRuntimeStatus(m, session);
     if (native.status !== 'live' || native.snapshot === null) return false;
+    const seen = this.observed.get(session.name);
+    const observed = seen?.uuid === session.uuid ? seen : undefined;
     const row = ControlRowSchema.parse(
       projectControlRow(
         m,
         session,
-        {
+        observed?.item ?? {
           running: true,
           state: native.snapshot.state,
           model: native.snapshot.nativeSelection?.model.model ?? null,
           observedAt: native.snapshot.observedAt,
         },
-        0,
+        observed?.maxAgeMs ?? 0,
         native,
       ),
     );
-    const remaining = this.snapshot.sessions.filter(
-      (existing) => existing.identity.session !== row.identity.session,
+    const at = this.snapshot.sessions.findIndex(
+      (existing) => existing.identity.session === row.identity.session,
     );
-    const nextSessions = [...remaining, row];
+    if (at >= 0 && JSON.stringify(this.snapshot.sessions[at]) === JSON.stringify(row)) return true;
+    const nextSessions =
+      at >= 0
+        ? this.snapshot.sessions.map((existing, i) => (i === at ? row : existing))
+        : [...this.snapshot.sessions, row];
     const next = ControlSnapshotSchema.safeParse({
       ...this.snapshot,
       sequence: this.snapshot.sequence + 1,

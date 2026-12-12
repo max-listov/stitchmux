@@ -1344,3 +1344,261 @@ test('ClaudeNativeOwner.compactTurn fails turn cleanly instead of stranding inPr
     await owner.close();
   }
 });
+
+test('ClaudeNativeOwner preserves synthetic assistant error and result.errors fallbacks via stitchkit/agent-executor/claude-sdk', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'stitchmux-claude-fallback-err-'));
+  roots.push(root);
+  const sdkDir = join(root, 'sdk');
+  mkdirSync(sdkDir);
+  const limitText = "You've hit your weekly limit · resets Dec 14 at 2pm";
+  writeFileSync(
+    join(sdkDir, 'sdk.mjs'),
+    `
+export function query({ prompt }) {
+  const queue = [];
+  let wake = null;
+  let closed = false;
+  const push = (item) => {
+    if (wake) {
+      const resolve = wake;
+      wake = null;
+      resolve({ value: item, done: false });
+    } else {
+      queue.push(item);
+    }
+  };
+  const end = () => {
+    closed = true;
+    if (wake) {
+      const resolve = wake;
+      wake = null;
+      resolve({ value: undefined, done: true });
+    }
+  };
+  (async () => {
+    for await (const msg of prompt) {
+      const text = typeof msg.message?.content === 'string'
+        ? msg.message.content
+        : msg.message?.content?.find((p) => p.type === 'text')?.text ?? '';
+      if (text === 'synthetic-no-status') {
+        push({
+          type: 'assistant',
+          isApiErrorMessage: true,
+          error: 'rate_limit',
+          message: {
+            id: 'msg-syn-limit',
+            model: '<synthetic>',
+            role: 'assistant',
+            content: [{ type: 'text', text: ${JSON.stringify(limitText)} }],
+          },
+        });
+        push({
+          type: 'result',
+          subtype: 'error_during_execution',
+          is_error: true,
+          usage: { input_tokens: 0, output_tokens: 0 },
+          modelUsage: {},
+        });
+      } else if (text === 'auth-400-errors-array') {
+        push({
+          type: 'assistant',
+          isApiErrorMessage: true,
+          error: 'account_on_hold',
+          api_error_status: 400,
+          message: {
+            id: 'msg-syn-auth',
+            model: '<synthetic>',
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Synthetic text superseded by errors[]' }],
+          },
+        });
+        push({
+          type: 'result',
+          subtype: 'error_during_execution',
+          is_error: true,
+          api_error_status: 400,
+          errors: ['Account on hold', 'Contact billing'],
+          usage: { input_tokens: 0, output_tokens: 0 },
+          modelUsage: {},
+        });
+      } else {
+        push({
+          type: 'assistant',
+          parent_tool_use_id: 'sub-tool-1',
+          isApiErrorMessage: true,
+          error: 'rate_limit',
+          message: {
+            id: 'msg-subagent-err',
+            model: '<synthetic>',
+            role: 'assistant',
+            content: [{ type: 'text', text: 'Subagent error must stay isolated' }],
+          },
+        });
+        push({
+          type: 'stream_event',
+          api_message_id: 'm-ok',
+          event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'clean' } },
+        });
+        push({
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          result: 'clean',
+          total_cost_usd: 0.001,
+          modelUsage: { 'claude-sonnet': { inputTokens: 6, outputTokens: 2 } },
+        });
+      }
+    }
+  })().catch(() => {});
+  return {
+    async *[Symbol.asyncIterator]() {
+      while (true) {
+        if (queue.length > 0) { yield queue.shift(); continue; }
+        if (closed) return;
+        const next = await new Promise((resolve) => { wake = resolve; });
+        if (next.done) return;
+        yield next.value;
+      }
+    },
+    initializationResult: async () => ({ hooks_applied: true }),
+    supportedModels: async () => [{ value: 'sonnet', displayName: 'Sonnet', description: '' }],
+    supportedCommands: async () => [],
+    accountInfo: async () => ({ email: 'u@example.com' }),
+    mcpServerStatus: async () => [],
+    getContextUsage: async () => ({ totalTokens: 0, maxTokens: 200_000, rawMaxTokens: 200_000, percentage: 0 }),
+    usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({}),
+    interrupt: async () => {},
+    close: () => end(),
+  };
+}
+`,
+  );
+
+  const generation = '12121212-1212-4121-8121-121212121212';
+  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const session = makeSession({
+    name: 'agent-fallback-err',
+    uuid: generation,
+    dir: root,
+    agent: 'claude',
+    runtime: 'native',
+    registrationGeneration: generation,
+    nativeSession: { runtime: 'claude', id: generation, version: '0.3.337' },
+  });
+
+  const errors: unknown[] = [];
+  const owner = new ClaudeNativeOwner(m, session, async (error) => {
+    errors.push(error);
+  });
+  await owner.open();
+  try {
+    // 1. Synthetic assistant rate_limit without api_error_status or result.result falls back cleanly.
+    await writeRuntimeInput(
+      m,
+      session,
+      RuntimeInputSchema.parse({
+        messageId: '31313131-3131-4313-8313-313131313131',
+        nativeId: 'turn-fallback-1',
+        text: 'synthetic-no-status',
+        phase: 'queued',
+      }),
+    );
+    await owner.tick(true);
+    await waitFor(() => {
+      const snap = readManagedRuntimeStatus(m, session);
+      return (
+        snap.status === 'live' &&
+        snap.snapshot?.turn?.id === 'turn-fallback-1' &&
+        snap.snapshot.turn.status === 'failed'
+      );
+    }, 'synthetic fallback rate_limit turn');
+
+    const first = readManagedRuntimeStatus(m, session);
+    if (first.status !== 'live' || first.snapshot === null) throw new Error('expected live');
+    expect(first.snapshot.turn?.error).toEqual({ code: 'rate_limit', message: limitText });
+    expect(first.snapshot.nativeSelection?.model.model).not.toBe('<synthetic>');
+    expect(
+      readContent(m, session, null).baseline.find(
+        (r) => r.kind === 'terminal' && r.turnId === 'turn-fallback-1',
+      ),
+    ).toMatchObject({
+      status: 'failed',
+      text: limitText,
+      error: { code: 'rate_limit', message: limitText },
+    });
+
+    // 2. HTTP 400 + account_on_hold + result.errors[] surfaces auth_required with joined errors[].
+    await writeRuntimeInput(
+      m,
+      session,
+      RuntimeInputSchema.parse({
+        messageId: '32323232-3232-4323-8323-323232323232',
+        nativeId: 'turn-fallback-2',
+        text: 'auth-400-errors-array',
+        phase: 'queued',
+      }),
+    );
+    await owner.tick(true);
+    await waitFor(() => {
+      const snap = readManagedRuntimeStatus(m, session);
+      return (
+        snap.status === 'live' &&
+        snap.snapshot?.turn?.id === 'turn-fallback-2' &&
+        snap.snapshot.turn.status === 'failed'
+      );
+    }, 'auth_required errors[] fallback turn');
+
+    const second = readManagedRuntimeStatus(m, session);
+    if (second.status !== 'live' || second.snapshot === null) throw new Error('expected live');
+    expect(second.snapshot.turn?.error).toEqual({
+      code: 'auth_required',
+      message: 'Account on hold; Contact billing',
+    });
+    expect(
+      readContent(m, session, null).baseline.find(
+        (r) => r.kind === 'terminal' && r.turnId === 'turn-fallback-2',
+      ),
+    ).toMatchObject({
+      status: 'failed',
+      text: 'Account on hold; Contact billing',
+      error: { code: 'auth_required', message: 'Account on hold; Contact billing' },
+    });
+
+    // 3. Negative control: subagent synthetic error does not taint the parent turn.
+    await writeRuntimeInput(
+      m,
+      session,
+      RuntimeInputSchema.parse({
+        messageId: '33333333-3333-4333-8333-333333333333',
+        nativeId: 'turn-fallback-3',
+        text: 'subagent-isolated',
+        phase: 'queued',
+      }),
+    );
+    await owner.tick(true);
+    await waitFor(() => {
+      const snap = readManagedRuntimeStatus(m, session);
+      return (
+        snap.status === 'live' &&
+        snap.snapshot?.turn?.id === 'turn-fallback-3' &&
+        snap.snapshot.turn.status === 'completed'
+      );
+    }, 'isolated subagent completed turn');
+
+    const third = readManagedRuntimeStatus(m, session);
+    if (third.status !== 'live' || third.snapshot === null) throw new Error('expected live');
+    expect(third.snapshot.turn?.error).toBeUndefined();
+    expect(third.snapshot.reason).toBeNull();
+    expect(
+      readContent(m, session, null).baseline.find(
+        (r) => r.kind === 'terminal' && r.turnId === 'turn-fallback-3',
+      ),
+    ).toMatchObject({
+      status: 'completed',
+      text: null,
+    });
+    expect(errors).toEqual([]);
+  } finally {
+    await owner.close();
+  }
+});

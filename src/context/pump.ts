@@ -77,6 +77,25 @@ export async function observeContextCompletion(
     await persist();
   });
 }
+/**
+ * Called by an async compaction owner when its compaction turn fails or is interrupted without
+ * producing a completion marker, so the operation does not remain `running` forever.
+ */
+export async function observeContextFailure(
+  m: MachineConfig,
+  s: Session,
+  generation: string,
+): Promise<void> {
+  await withContextJournal(m, s, async (journal, persist) => {
+    const operation = journal.operations.find(
+      (row) => row.generation === generation && ['dispatching', 'running'].includes(row.state),
+    );
+    if (!operation) return;
+    operation.state = 'rejected';
+    operation.updatedAt = Date.now();
+    await persist();
+  });
+}
 async function history(
   m: MachineConfig,
   s: Session,

@@ -122,7 +122,10 @@ test('named Antigravity profiles pin directory + accountDigest, enforce >= 1.5.1
     const launch2 = antigravityLaunchOptions(m, binding, root);
     expect(launch2.forceFileStorage).toBe(true);
     expect(launch2.dirFlags).toEqual(['--app_data_dir', 'antigravity-cli-2']);
-    expect(launch2.extraEnv).toEqual({ AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' });
+    expect(launch2.extraEnv).toMatchObject({
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1',
+    });
 
     const bindingCustom = selectAntigravityProfile(m, 'custom', { home: root });
     const launchCustom = antigravityLaunchOptions(m, bindingCustom, root);

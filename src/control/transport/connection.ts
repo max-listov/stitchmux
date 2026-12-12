@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { machineConfigPath, resolveMonitoringLocation } from '../../config/location.ts';
 import { APP_GRANT_HEADER } from '../grants/schema.ts';
 import { CONTROL_MAX_READERS, CONTROL_RESPONSE_MAX_BYTES } from '../schema/core.ts';
+import { CONTROL_MESSAGE_MAX_JSON_BODY_BYTES } from '../schema/message.ts';
 import { controlSocket } from './socketPath.ts';
 
 export const ControlClientOptionsSchema = z
@@ -43,7 +44,7 @@ export function createControlConnection(options: ControlClientOptions) {
     );
   const common = {
     socketPath: socket,
-    maxRequestBytes: 64 * 1024,
+    maxRequestBytes: CONTROL_MESSAGE_MAX_JSON_BODY_BYTES,
     maxHeaderBytes: 16 * 1024,
     headersTimeoutMs: config.timeoutMs,
   };

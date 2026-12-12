@@ -948,6 +948,18 @@ describe('streamRefusal and cursor error classification', () => {
     // Non-catalog ApiError codes: non-retryable preserved, retryable collapses to STREAM_UNAVAILABLE
     expect(
       streamRefusal(
+        new ApiError('RESPONSE_CONTRACT_MISMATCH', {
+          status: 0,
+          retryable: false,
+          message: 'Response contract mismatch',
+        }),
+      ),
+    ).toEqual({
+      error: 'RESPONSE_CONTRACT_MISMATCH',
+      retryable: false,
+    });
+    expect(
+      streamRefusal(
         new ApiError('STREAM_ITEM_INVALID', {
           status: 502,
           retryable: false,

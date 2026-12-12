@@ -486,15 +486,13 @@ test('lastActivityAt tracks last real conversation message past >120 bookkeeping
   ).toBe('2026-11-25T01:04:30.000Z');
 });
 
-test('active turn liveness in observe and readTurnState still uses file mtime independently of old message timestamps', async () => {
+test('active turn liveness tracks real conversation writes and ignores non-turn bookkeeping appends', async () => {
   const m = fixture();
   const s = makeSession({ name: `turn-${crypto.randomUUID()}`, dir: m.stateDir });
   const history = histFile(s.dir, s.uuid, m.projectsDir);
   mkdirSync(dirname(history), { recursive: true });
   const turnStart = Date.parse('2026-11-26T12:00:00.000Z');
-  // 50s into the turn the file was written, so 20s later (70s past turnStart, > 60s threshold)
-  // ONLY file mtime proves the turn is still alive — an old message timestamp would prematurely close it.
-  const fileWrite = turnStart + 50_000;
+  const bookkeepingAt = turnStart + 50_000;
   writeFileSync(
     history,
     `${[
@@ -504,13 +502,53 @@ test('active turn liveness in observe and readTurnState still uses file mtime in
         message: { role: 'user', content: 'earlier turn' },
       }),
       JSON.stringify({ type: 'bridge-session' }),
+      JSON.stringify({
+        type: 'data-flow-records',
+        v: 1,
+        sessionId: s.uuid,
+        records: [],
+        snapshot: true,
+      }),
     ].join('\n')}\n`,
   );
-  utimesSync(history, new Date(fileWrite), new Date(fileWrite));
+  utimesSync(history, new Date(bookkeepingAt), new Date(bookkeepingAt));
   await writeLifecycle(s.name, { state: 'working', ts: turnStart, event: 'UserPromptSubmit' });
 
-  // 20s after a fresh transcript write (70s past turnStart): turn stays live despite old message.
-  const freshNow = fileWrite + 20_000;
+  // 70s past turnStart (> 60s threshold): trailing bookkeeping with a fresh file mtime does NOT
+  // keep an abandoned turn alive — it settles cleanly as interrupted at turnStart.
+  const staleNow = bookkeepingAt + 20_000;
+  const staleObserved = observe(m, s, true, '❯\n? for shortcuts', staleNow);
+  expect(staleObserved.turnOverMs).toBe(turnStart);
+  expect(staleObserved.turnInterrupted).toBe(true);
+  expect(readTurnState(m, s, claudeProvider, '❯\n? for shortcuts', staleNow)).toEqual({
+    settled: true,
+    why: 'idle-after-interrupt',
+  });
+
+  // Negative control: a real conversation step (tool_use) written 50s into the turn keeps it live
+  // 20s later (70s past turnStart), and settles cleanly 61s after that real step.
+  const stepAt = turnStart + 50_000;
+  writeFileSync(
+    history,
+    `${[
+      JSON.stringify({
+        type: 'user',
+        timestamp: '2026-11-26T11:00:00.000Z',
+        message: { role: 'user', content: 'earlier turn' },
+      }),
+      JSON.stringify({
+        type: 'assistant',
+        timestamp: new Date(stepAt).toISOString(),
+        message: {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'true' } }],
+        },
+      }),
+    ].join('\n')}\n`,
+  );
+  utimesSync(history, new Date(stepAt), new Date(stepAt));
+
+  const freshNow = stepAt + 20_000;
   const liveObserved = observe(m, s, true, '❯\n? for shortcuts', freshNow);
   expect(liveObserved.turnOverMs).toBeNull();
   expect(readTurnState(m, s, claudeProvider, '❯\n? for shortcuts', freshNow)).toEqual({
@@ -520,18 +558,180 @@ test('active turn liveness in observe and readTurnState still uses file mtime in
   expect(projectMonitoringRow(m, s, 1, '❯\n? for shortcuts', liveObserved, freshNow)).toMatchObject(
     {
       state: 'working',
-      lastActivityAt: '2026-11-26T11:00:00.000Z',
+      lastActivityAt: new Date(stepAt).toISOString(),
     },
   );
 
-  // Past the 60s interrupted threshold: turn settles cleanly and dates turnOverMs to the last write.
-  const quietNow = fileWrite + 61_000;
+  const quietNow = stepAt + 61_000;
   const closedObserved = observe(m, s, true, '❯\n? for shortcuts', quietNow);
-  expect(closedObserved.turnOverMs).toBe(fileWrite);
+  expect(closedObserved.turnOverMs).toBe(stepAt);
   expect(closedObserved.turnInterrupted).toBe(true);
   expect(readTurnState(m, s, claudeProvider, '❯\n? for shortcuts', quietNow)).toEqual({
     settled: true,
     why: 'idle-after-interrupt',
+  });
+});
+
+test('non-turn JSONL metadata and /clear harness records never flip an idle Claude session to working', async () => {
+  const m = fixture();
+  const s = makeSession({ name: `idle-clear-${crypto.randomUUID()}`, dir: m.stateDir });
+  const history = histFile(s.dir, s.uuid, m.projectsDir);
+  mkdirSync(dirname(history), { recursive: true });
+  const priorTurnAt = Date.parse('2026-11-26T00:15:04.000Z');
+  const clearAt = Date.parse('2026-11-26T00:15:14.568Z');
+  const sessionStartAt = Date.parse('2026-11-26T00:15:14.737Z');
+  const baseLines = [
+    // Even an unfinished user/tool record 10s BEFORE /clear must not flip the session to working
+    // after SessionStart.
+    JSON.stringify({
+      type: 'user',
+      timestamp: new Date(priorTurnAt).toISOString(),
+      message: { role: 'user', content: 'old question before clear' },
+    }),
+    JSON.stringify({
+      type: 'user',
+      timestamp: new Date(clearAt).toISOString(),
+      message: {
+        role: 'user',
+        content:
+          '<local-command-caveat>Caveat: The messages below were generated by the user while running local commands.</local-command-caveat>',
+      },
+    }),
+    JSON.stringify({
+      type: 'user',
+      timestamp: new Date(clearAt).toISOString(),
+      message: {
+        role: 'user',
+        content:
+          '<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>',
+      },
+    }),
+    JSON.stringify({
+      type: 'system',
+      subtype: 'local_command',
+      timestamp: new Date(clearAt).toISOString(),
+      content: '',
+    }),
+  ];
+  writeFileSync(history, `${baseLines.join('\n')}\n`);
+  utimesSync(history, new Date(clearAt), new Date(clearAt));
+  await writeLifecycle(s.name, { state: 'idle', ts: sessionStartAt, event: 'SessionStart' });
+  await writeSessionsUnlocked(m, [s]);
+
+  const startedSec = Math.floor(Date.parse('2026-11-25T20:00:00.000Z') / 1000);
+  const idlePane = '❯\n? for shortcuts';
+  const draftPane = '❯ draft text\n? for shortcuts';
+
+  // Immediately after /clear (2s after SessionStart, 12s after prior user turn): stays idle with
+  // either an empty composer or an unsent draft in the composer.
+  const rightAfterClear = sessionStartAt + 2_000;
+  const obsImmediate = observe(m, s, true, draftPane, rightAfterClear);
+  expect(
+    projectMonitoringRow(m, s, startedSec, draftPane, obsImmediate, rightAfterClear),
+  ).toMatchObject({
+    state: 'idle',
+    turnStartedAt: null,
+  });
+  expect(readTurnState(m, s, claudeProvider, idlePane, rightAfterClear)).toEqual({
+    settled: true,
+    why: 'never-spoke',
+  });
+
+  // Hours later, Claude appends background non-turn bookkeeping records, advancing file mtime to now.
+  const hoursLater = Date.now();
+  const bookkeepingLines = [
+    ...baseLines,
+    JSON.stringify({
+      type: 'data-flow-records',
+      v: 1,
+      sessionId: s.uuid,
+      records: [{ kind: 'snapshot' }],
+      snapshot: true,
+    }),
+    JSON.stringify({ type: 'file-history-snapshot', messageId: 'm1', snapshot: {} }),
+    JSON.stringify({ type: 'bridge-session', sessionId: s.uuid }),
+    JSON.stringify({ type: 'cost-state', totalCostUsd: 0.12 }),
+    JSON.stringify({ type: 'custom-title', customTitle: 'host-a-idle-clear' }),
+    JSON.stringify({ type: 'session-owner', owner: 'cli' }),
+    JSON.stringify({ type: 'last-prompt', prompt: '/clear' }),
+    JSON.stringify({
+      type: 'api-request-blob',
+      hash: 'abc',
+      message: { role: 'user', content: 'x' },
+    }),
+  ];
+  writeFileSync(history, `${bookkeepingLines.join('\n')}\n`);
+  utimesSync(history, new Date(hoursLater), new Date(hoursLater));
+
+  // Within the 60s window after the bookkeeping write: observe, monitoring, inventory, and
+  // readTurnState all stay idle (including with an unsent draft in the composer).
+  const afterBookkeeping = hoursLater + 1_000;
+  const obsLater = observe(m, s, true, draftPane, afterBookkeeping);
+  expect(
+    projectMonitoringRow(m, s, startedSec, draftPane, obsLater, afterBookkeeping),
+  ).toMatchObject({
+    state: 'idle',
+    turnStartedAt: null,
+    lastActivityAt: new Date(priorTurnAt).toISOString(),
+  });
+  expect(readTurnState(m, s, claudeProvider, idlePane, afterBookkeeping)).toEqual({
+    settled: true,
+    why: 'never-spoke',
+  });
+  const [invRow] = await collectRows(m, {
+    only: s.name,
+    observation: {
+      created: new Map([[s.name, startedSec]]),
+      agentPanes: new Map(),
+      panes: new Map([[s.name, draftPane]]),
+    },
+  });
+  expect(invRow?.state).toBe('idle');
+  expect(invRow?.turnStartedAt).toBeNull();
+
+  // Negative control 1: a real pane spinner still flips the session to working even under SessionStart.
+  const workingPane = '✻ Working… (esc to interrupt)\n❯';
+  const obsSpinner = observe(m, s, true, workingPane, afterBookkeeping);
+  expect(
+    projectMonitoringRow(m, s, startedSec, workingPane, obsSpinner, afterBookkeeping),
+  ).toMatchObject({
+    state: 'working',
+  });
+
+  // Negative control 2: a real user/tool turn written AFTER SessionStart flips to working even
+  // when no UserPromptSubmit hook updated lifecycle yet.
+  const realTurnAt = afterBookkeeping + 5_000;
+  writeFileSync(
+    history,
+    `${[
+      ...bookkeepingLines,
+      JSON.stringify({
+        type: 'user',
+        timestamp: new Date(realTurnAt).toISOString(),
+        message: { role: 'user', content: 'run the suite' },
+      }),
+    ].join('\n')}\n`,
+  );
+  utimesSync(history, new Date(realTurnAt), new Date(realTurnAt));
+  const duringRealTurn = realTurnAt + 2_000;
+  const obsRealTurn = observe(m, s, true, idlePane, duringRealTurn);
+  expect(
+    projectMonitoringRow(m, s, startedSec, idlePane, obsRealTurn, duringRealTurn),
+  ).toMatchObject({
+    state: 'working',
+    lastActivityAt: new Date(realTurnAt).toISOString(),
+  });
+  expect(readTurnState(m, s, claudeProvider, idlePane, duringRealTurn)).toEqual({
+    settled: false,
+    why: 'quiet-unproven',
+  });
+
+  // Negative control 3: lifecycle.state === 'working' reports working with turnStartedAt populated.
+  await writeLifecycle(s.name, { state: 'working', ts: realTurnAt, event: 'UserPromptSubmit' });
+  const obsHook = observe(m, s, true, idlePane, duringRealTurn);
+  expect(projectMonitoringRow(m, s, startedSec, idlePane, obsHook, duringRealTurn)).toMatchObject({
+    state: 'working',
+    turnStartedAt: new Date(realTurnAt).toISOString(),
   });
 });
 
@@ -571,7 +771,17 @@ test('codex lastActivityAt ignores trailing non-message event_msg timestamps and
   const laterMtime = new Date('2026-11-26T10:00:00.000Z');
   utimesSync(rollout, laterMtime, laterMtime);
 
-  const row = projectMonitoringRow(m, s, 1, '› ', UNSEEN, Date.parse('2026-11-26T14:00:00.000Z'));
+  // Even 1 second after a trailing non-message event_msg bumped file mtime, the idle Codex session
+  // remains idle rather than entering a false settling/working window.
+  const row = projectMonitoringRow(
+    m,
+    s,
+    1,
+    '› \n  gpt-5 · 90% left · ~/work',
+    UNSEEN,
+    laterMtime.getTime() + 1_000,
+  );
+  expect(row.state).toBe('idle');
   expect(row.lastActivityAt).toBe(replyAt);
   expect(lastActivityMs(s, m)).toBe(Date.parse(replyAt));
   expect(transcriptMtimeMs(s, m)).toBe(laterMtime.getTime());

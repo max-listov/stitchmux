@@ -6,7 +6,6 @@ import { readRuntimeInput } from '../runtime/input.ts';
 import { requestRuntimeInterrupt } from '../runtime/interrupt.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
-import { withSessionRegistryLock } from '../session/registryLock.ts';
 import type { MachineConfig, ManagedPeer } from '../types.ts';
 import type { ControlPublisher } from './publisher.ts';
 import { refusals } from './schema/refusals.ts';
@@ -20,16 +19,17 @@ export async function interruptControlTurn(
   turnId: string,
   signal: AbortSignal,
 ) {
-  return withSessionRegistryLock(m, async () => {
-    signal.throwIfAborted();
-    const session = controlTarget(m, target);
-    if (!hasNativeRuntime(session))
-      throw refusals.errors.UNSUPPORTED({
-        message: 'Native interruption is unavailable for this runtime',
-      });
-    await requestRuntimeInterrupt(m, session, generation, turnId, signal);
-    return { target, accepted: true } satisfies { target: ManagedPeer; accepted: true };
-  });
+  signal.throwIfAborted();
+  const session = controlTarget(m, target);
+  if (!hasNativeRuntime(session))
+    throw refusals.errors.UNSUPPORTED({
+      message: 'Native interruption is unavailable for this runtime',
+    });
+  // Do NOT hold the global session registry lock while polling the per-session interrupt mailbox
+  // (up to 5 s): concurrent `message.send({ defer: false })` and other control calls must remain
+  // free to acquire the registry lock without hitting `429 BUSY` / `LOCK_TIMEOUT`.
+  await requestRuntimeInterrupt(m, session, generation, turnId, signal);
+  return { target, accepted: true } satisfies { target: ManagedPeer; accepted: true };
 }
 
 export async function waitControlSession(

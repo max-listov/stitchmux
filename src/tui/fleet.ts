@@ -176,7 +176,10 @@ export function buildItems(
       ext: null,
       status: deriveStatus({
         running: row.running,
-        isWorking: row.state === 'working' || recentlyActive(row.lastActivityMs),
+        isWorking:
+          row.state === 'working' ||
+          row.state === 'compacting' ||
+          recentlyActive(row.lastActivityMs),
         lastMessage: row.lastMessage,
         blocked: row.state === 'blocked',
         sleeping: row.sleeping,

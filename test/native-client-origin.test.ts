@@ -1,12 +1,22 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { writeAntigravityCatalog } from '../src/agent/antigravity/catalog.ts';
+import { AntigravityProjection } from '../src/agent/antigravity/projection.ts';
+import { loadAckedIds } from '../src/chat/ackLog.ts';
 import { requireCommunicationAuthorization } from '../src/chat/communicationAuthorization.ts';
+import { loadCursors } from '../src/chat/cursors.ts';
 import { managedPeer, servicePrincipal } from '../src/chat/identity.ts';
+import { loadLedger } from '../src/chat/ledger.ts';
+import { deliverNativeRuntimePending } from '../src/chat/nativeRuntime.ts';
 import { admitMessageOrigin } from '../src/chat/origin.ts';
+import { ContentBuffer } from '../src/content/buffer.ts';
 import { issueAppGrant } from '../src/control/grants/store.ts';
 import { acceptControlMessage } from '../src/control/message.ts';
 import { openApplicationAuthority } from '../src/delegation/application.ts';
 import { resolveDelegation } from '../src/delegation/resolve.ts';
+import { readRuntimeInput } from '../src/runtime/input.ts';
+import { seedNativeSelection } from '../src/runtime/selection.ts';
+import { ManagedRuntimeStatusWriter } from '../src/runtime/status.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
 import type { ChatPrincipal } from '../src/types.ts';
 import { communicationAuthorization } from './communication-fixture.ts';
@@ -221,5 +231,148 @@ describe('1. Built-in local terminal human origin', () => {
         new AbortController().signal,
       ),
     ).rejects.toMatchObject({ code: 'DELEGATION_REFUSED' });
+  });
+
+  test('deliverNativeRuntimePending delivers clean body for rawHumanPrompt: true while preserving structured origin in ledger and receipt, and frames default bindings', async () => {
+    const root = mkRoot('stitchmux-raw-human-');
+    const m = makeMachine({
+      stateDir: join(root, 'state'),
+      rcPrefix: 'host-a',
+      chatEnabled: false,
+      messageApplications: {
+        'trusted-ui': {
+          revision: '1',
+          callers: ['host-a'],
+          channels: ['composer'],
+          actors: ['human'],
+          ownerNotifications: false,
+          rawHumanPrompt: true,
+        },
+        'framed-ui': {
+          revision: '1',
+          callers: ['host-a'],
+          channels: ['composer'],
+          actors: ['human'],
+          ownerNotifications: false,
+        },
+      },
+    });
+    const makeIdleSession = async (name: string) => {
+      const session = {
+        ...makeSession({
+          name,
+          dir: root,
+          agent: 'antigravity',
+          runtime: 'native',
+          registrationGeneration: crypto.randomUUID(),
+        }),
+        nativeSession: {
+          runtime: 'antigravity' as const,
+          id: crypto.randomUUID(),
+          version: '1.5.27',
+        },
+      };
+      const generation = session.registrationGeneration as string;
+      const projection = new AntigravityProjection(
+        m,
+        session,
+        new ContentBuffer(m, session, generation),
+        generation,
+        process.pid,
+      );
+      projection.setSelection(
+        { provider: 'antigravity', model: 'gemini-4-neon' },
+        undefined,
+        'admission',
+        null,
+      );
+      projection.ready();
+      await new ManagedRuntimeStatusWriter(m, session).write(projection.snapshot());
+      await writeAntigravityCatalog(
+        m,
+        session,
+        [
+          {
+            id: 'model',
+            category: 'model',
+            currentValue: 'gemini-4-neon',
+            options: [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
+          },
+        ],
+        false,
+      );
+      await seedNativeSelection(m, session, {
+        runtime: 'antigravity',
+        model: { provider: 'antigravity', model: 'gemini-4-neon' },
+      });
+      return session;
+    };
+    const rawSession = await makeIdleSession('agent-raw');
+    const framedSession = await makeIdleSession('agent-framed');
+    await writeSessionsUnlocked(m, [rawSession, framedSession]);
+
+    const principal = servicePrincipal('host-a', 'local');
+    const rawMsgId = crypto.randomUUID();
+    const rawReceipt = await acceptControlMessage(
+      m,
+      principal,
+      {
+        target: managedPeer(m.rcPrefix, rawSession),
+        registrationGeneration: rawSession.registrationGeneration,
+        messageId: rawMsgId,
+        body: 'Plain human request from trusted UI',
+        communicationAuthorization: null,
+        origin: { applicationId: 'trusted-ui', channelId: 'composer', actor: 'human' },
+      },
+      AbortSignal.timeout(5_000),
+    );
+    expect(rawReceipt.origin).toMatchObject({
+      actor: 'human',
+      assurance: 'application-attested',
+      application: { applicationId: 'trusted-ui', channelId: 'composer', actor: 'human' },
+    });
+    expect(
+      loadLedger(m).find((row) => row?.id === rawMsgId)?.origin?.application?.applicationId,
+    ).toBe('trusted-ui');
+    expect(
+      await deliverNativeRuntimePending(
+        m,
+        rawSession,
+        loadLedger(m),
+        loadCursors(m),
+        loadAckedIds(m),
+        false,
+      ),
+    ).toBe(1);
+    expect(readRuntimeInput(m, rawSession)?.text).toBe('Plain human request from trusted UI');
+
+    // Negative control: default binding without rawHumanPrompt: true still delivers framed prompt.
+    const framedMsgId = crypto.randomUUID();
+    await acceptControlMessage(
+      m,
+      principal,
+      {
+        target: managedPeer(m.rcPrefix, framedSession),
+        registrationGeneration: framedSession.registrationGeneration,
+        messageId: framedMsgId,
+        body: 'Framed human request',
+        communicationAuthorization: null,
+        origin: { applicationId: 'framed-ui', channelId: 'composer', actor: 'human' },
+      },
+      AbortSignal.timeout(5_000),
+    );
+    expect(
+      await deliverNativeRuntimePending(
+        m,
+        framedSession,
+        loadLedger(m),
+        loadCursors(m),
+        loadAckedIds(m),
+        false,
+      ),
+    ).toBe(1);
+    expect(readRuntimeInput(m, framedSession)?.text).toContain(
+      '[application input via stitchmux/service@host-a · application: framed-ui · channel: composer · attributed author: human',
+    );
   });
 });

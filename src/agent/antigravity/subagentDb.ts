@@ -1,8 +1,9 @@
 import type { Database } from 'bun:sqlite';
-import { statSync } from 'node:fs';
-import { join } from 'node:path';
+import { lstatSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import type { RuntimeSubagentState } from '../../runtime/projectionSchema.ts';
 import { withReadOnlySqlite } from '../../util/sqliteReadOnly.ts';
+import { antigravityManagedPath } from './managedPath.ts';
 import { normalizeIsoTimestamp } from './subagentTelemetry.ts';
 
 export const ANTIGRAVITY_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -28,7 +29,8 @@ export function antigravitySummariesDbPath(dataDir: string): string {
 /** Check whether `conversation_summaries.db` exists, is absent, or cannot be stat'd (fail-closed). */
 export function summariesDbPresence(dbPath: string): 'present' | 'absent' | 'unreadable' {
   try {
-    statSync(dbPath);
+    const stat = lstatSync(dbPath);
+    if (stat.isSymbolicLink() || !stat.isFile()) return 'unreadable';
     return 'present';
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -36,13 +38,30 @@ export function summariesDbPresence(dbPath: string): 'present' | 'absent' | 'unr
   }
 }
 
+function resolveNonSymlinkDbPath(dbPath: string): string | null {
+  const dir = dirname(dbPath);
+  const file = basename(dbPath);
+  const resolved = antigravityManagedPath(dir, [file], 'file');
+  if (resolved === null) return null;
+  try {
+    const walStat = lstatSync(`${resolved}-wal`);
+    if (walStat.isSymbolicLink() || !walStat.isFile()) return null;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') return null;
+  }
+  return resolved;
+}
+
 /**
  * Open a live WAL-mode Antigravity SQLite database strictly read-only via the shared zero-mutation
- * helper. Returns `null` when the file is absent or cannot be read.
+ * helper. Returns `null` when the file is absent, symlinked, or cannot be read.
  */
 export function withReadOnlySummariesDb<T>(dbPath: string, fn: (db: Database) => T): T | null {
+  const safePath = resolveNonSymlinkDbPath(dbPath);
+  if (safePath === null) return null;
   try {
-    return withReadOnlySqlite(dbPath, fn, { busyTimeoutMs: 1000 });
+    return withReadOnlySqlite(safePath, fn, { busyTimeoutMs: 1000 });
   } catch {
     return null;
   }
@@ -189,7 +208,8 @@ export function querySubagentStatesById(
     ...new Set(ids.map((id) => id.toLowerCase()).filter((id) => ANTIGRAVITY_UUID_RE.test(id))),
   ];
   if (valid.length === 0) return result;
-  const dbPath = antigravitySummariesDbPath(dataDir);
+  const dbPath = antigravityManagedPath(dataDir, ['conversation_summaries.db'], 'file');
+  if (dbPath === null) return result;
   withReadOnlySummariesDb(dbPath, (db) => {
     const stmt = db.query<RawSummaryRow, [string]>(`
       SELECT
@@ -260,16 +280,18 @@ export function isDescendantInDb(dbPath: string, parentId: string, childId: stri
 
 /** Fast filesystem stamp covering both the SQLite DB and its `-wal` journal to avoid idle queries. */
 export function subagentDbStamp(dataDir: string): string {
-  const dbPath = antigravitySummariesDbPath(dataDir);
-  const part = (p: string) => {
+  const part = (segment: string) => {
+    const resolved = antigravityManagedPath(dataDir, [segment], 'file');
+    if (resolved === null) return 'absent';
     try {
-      const s = statSync(p);
+      const s = lstatSync(resolved);
+      if (s.isSymbolicLink() || !s.isFile()) return 'absent';
       return `${s.mtimeMs}:${s.size}`;
     } catch {
       return 'absent';
     }
   };
-  return `${part(dbPath)}|${part(`${dbPath}-wal`)}`;
+  return `${part('conversation_summaries.db')}|${part('conversation_summaries.db-wal')}`;
 }
 
 export interface AntigravityIdleCheck {
@@ -283,6 +305,7 @@ interface RawIdleRow {
   status: string | null;
   not_fully_idle: unknown;
   killed: unknown;
+  title?: unknown;
 }
 
 interface RawDescendantIdleRow extends RawIdleRow {
@@ -380,6 +403,8 @@ export interface AntigravityConversationSummaryRow {
   readonly lastModifiedTime: string;
   readonly notFullyIdle: boolean;
   readonly killed: boolean;
+  /** The name Antigravity gave the conversation (its list label); `null` while it has none. */
+  readonly title: string | null;
 }
 
 export interface RawConversationRow {
@@ -392,6 +417,7 @@ export interface RawConversationRow {
   last_modified_time: string | null;
   not_fully_idle: unknown;
   killed: unknown;
+  title?: unknown;
 }
 
 /** Normalize a raw `conversation_summaries` SQLite row, or return `null` if its UUID is invalid. */
@@ -414,7 +440,40 @@ export function normalizeConversationSummaryRow(
     lastModifiedTime: typeof raw.last_modified_time === 'string' ? raw.last_modified_time : '',
     notFullyIdle: isTruthyFlag(raw.not_fully_idle),
     killed: isTruthyFlag(raw.killed),
+    title: conversationTitle(raw.title),
   };
+}
+
+/** Antigravity stores "no title yet" as `''`; a title is one line, bounded like the wire's. */
+function conversationTitle(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const line = raw.replace(/\s+/g, ' ').trim();
+  return line === '' ? null : [...line].slice(0, 256).join('');
+}
+
+/**
+ * The column list a summary row is read with. `title` is read where the store has it: a store
+ * without the column still lists its conversations instead of failing the whole read.
+ */
+export function conversationSummaryColumns(db: Database): string {
+  const hasTitle =
+    db
+      .query<{ name: string }, []>(
+        "SELECT name FROM pragma_table_info('conversation_summaries') WHERE name = 'title'",
+      )
+      .get() !== null;
+  return [
+    'conversation_id',
+    'parent_conversation_id',
+    'nesting_depth',
+    'workspace_uris',
+    'status',
+    'source',
+    'last_modified_time',
+    'not_fully_idle',
+    'killed',
+    hasTitle ? 'title' : 'NULL AS title',
+  ].join(', ');
 }
 
 /** Read bounded conversation summary rows from a profile's WAL SQLite DB strictly read-only. */
@@ -425,16 +484,7 @@ export function listAntigravityConversations(
   const rows = withReadOnlySummariesDb(dbPath, (db) =>
     db
       .query<RawConversationRow, [number]>(`
-        SELECT
-          conversation_id,
-          parent_conversation_id,
-          nesting_depth,
-          workspace_uris,
-          status,
-          source,
-          last_modified_time,
-          not_fully_idle,
-          killed
+        SELECT ${conversationSummaryColumns(db)}
         FROM conversation_summaries
         ORDER BY last_modified_time DESC, conversation_id ASC
         LIMIT ?1

@@ -61,6 +61,7 @@ export const DEFAULT_APP_GRANT_OPERATIONS = [
   'mcp.list',
   'message.cancel',
   'message.operation',
+  'message.pending',
   'message.read',
   'message.send',
   'model.list',

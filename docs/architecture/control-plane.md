@@ -4,7 +4,7 @@ description: Typed same-user IPC, bounded live snapshots and managed daemon life
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-12-08 19:40 +04:00
+updated: 2026-12-12 17:41 +04:00
 ---
 
 # Terminal-меню
@@ -111,7 +111,7 @@ Object-valued flags such as `--target` accept JSON; `--json` selects compact out
 | `compact` / `contextOperation` | POST `/control/context/compact` / `/control/context/operation` | Native compaction admission and completion evidence |
 | `fork` | POST `/control/fork` | Same-workspace native fork with a new managed identity |
 | `session.idle` / `session.sleep` / `session.wake` / `session.pin` / `session.chat` | POST `/control/session/{idle,sleep,wake,pin,chat}` | Idle proof (`read`), reversible sleep with optional `forcePolicy`, wake, pinned flag, and per-session inter-agent chat override (`write`, default-deny for App Grants); all five forward across fleet peers |
-| `external.discover` / `external.adopt` | POST `/control/external/{discover,adopt}` | Host-local bounded external thread discovery (`read`, timeout 15 s, no host `path`/`lastMessage`) and cold/takeover adopt (`write`, timeout 30 s, requires `(confirmWriterPid, confirmWriterStartTime)` for takeover); `managed` callers forbidden, default-deny for App Grants |
+| `external.discover` / `external.adopt` | POST `/control/external/{discover,adopt}` | Host-local bounded external thread discovery (`read`, timeout 15 s, no host `path`/`lastMessage`; `title` is the provider's own conversation name — Antigravity's `conversation_summaries.title` — and `null` until the provider names it, and for Codex and Claude) and cold/takeover adopt (`write`, timeout 30 s, requires `(confirmWriterPid, confirmWriterStartTime)` for takeover); `managed` callers forbidden, default-deny for App Grants |
 
 The service uses the unversioned prefix `/stitchmux/control`, envelope revision **current** and sole
 native stream profile **stitchmux-native**. There is no numbered dispatcher, compatibility client or
@@ -225,7 +225,12 @@ the same sender/target/body/defer/notBefore/task with that UUID returns `duplica
 Reusing it for different content or identity is `IDEMPOTENCY_CONFLICT`. Acceptance means stored,
 not delivered or completed. Existing delivery gates hold messages during busy turns, approvals,
 input requests, partial composers and ambiguous native pickup. The API never types into those UI
-states. When delivery is actively held, the daemon surfaces an optional `deliveryHold` object
+states. `session.get` projects a native session's `ControlRow` from the session's own runtime status file at
+read time, the same file `stitchmux wait` and `native.read` read; so once `wait` reports a turn
+ended, `session.get` reports that turn ended (`turn.status`, `turn.error`) too. `session.list` and
+`watch` rows follow the daemon's observation pass (every 2 seconds) and are also refreshed by any
+`session.get` of that session (`src/control/publisher.ts` `upsertNativeSession`).
+When delivery is actively held, the daemon surfaces an optional `deliveryHold` object
 (`{ messageId: string | null, kind, reason, since }`, omitted when no active hold exists) on
 `ControlRow` (`session.list`, `session.get`, `watch`, cleared on stale expiry),
 `ControlNativeSnapshot` (`native.read`, `watchNative` via a live hold watcher), and
@@ -591,21 +596,24 @@ The npm package `@stitchmux/client` (built by `scripts/package-client.ts` throug
 exported JSON files. The root (`src/client.ts`) exports the contract, the schemas, `refusals`, the
 resident status frames and `createInjectedControlClient` for a caller's transport, and loading it
 runs no Node code: a browser imports it as it is (`test/client-browser-entry.test.ts`;
-`scripts/verify-client.ts` runs the installed root in a VM context with a browser's globals only).
+StitchKit bundles the installed root with its peers and checks its exports in a VM without Node globals).
 `./socket` (`src/client-socket.ts`) has `createControlClient` for the local daemon socket, which
 reads the machine's configuration and loads the Unix transport; `./monitoring` exports the
 monitoring snapshot reader. `buildClientPackage` builds all entry points over one module graph with
 shared chunks, keeps `zod` and `stitchkit` as peers, replaces the root `package.json` import with
 `{ version }` via `replaceModules`, refuses CLI/daemon/self-re-exec modules (`src/util/env.ts`; the
 default state root takes its home directory from `src/util/home.ts`) via `forbiddenModules`,
-normalizes emitted declarations for ESM, and proves the installed archive in Node and Bun plus a
+checks module names in declarations and across the browser graph, normalizes declarations for
+ESM and proves the installed archive in Node and Bun plus a
 strict consumer typecheck (`proof.typecheck`, including `@ts-expect-error` assertions for narrowed
 refusals and operation effects) under both `bundler` and `NodeNext`. `scripts/package-client.ts`
 also writes `client.sha256` beside the tarball, and the GitHub release carries both. The package
 exports `./native-stream.json` and its own `./package.json` via `exportedFiles`: each operation's
 `effect` travels with `controlContract`, and the package version is the service revision, so a node
 serving a descriptor from an older client says which release that is. `scripts/verify-client.ts`
-adds archive privacy inspection, the browser-VM check of root `.`, StitchWire descriptor projection
+checks the archive hash against the build result and runs StitchKit's browser proof on a
+consumer of the installed root for prebuilt archives and registry installs. It also checks archive
+privacy, StitchWire descriptor projection
 from the installed package, and runtime `refusal()` checks for `session.sleep`. The package grants
 nothing and opens no connection. The operator owns the transport's socket path, node binding,
 credentials and exact service/revision/operation/effect grants.
@@ -630,6 +638,17 @@ in crash-safe order (`clearRuntimeInput` → `cancel` ack → `clearChatHold` �
 `deliveryHold` clears immediately and queued follow-up mail proceeds; once native dispatch has
 started (`dispatching`, `uncertain`, or `accepted`) or a non-native TUI pickup has been pasted,
 `message.cancel` reports `delivered`.
+
+`message.pending` (`POST /message/pending`, `effect: 'read'`, covered by `service-read` and App
+Grant session scoping) lists all undelivered, uncancelled letters waiting for one managed `target`
+in planned delivery order (unadmitted active native `intent` pickup → immediate `defer: false`
+Track A → due conditional `defer: true` Track B → future `notBefore` ascending), returning
+`{ items: [{ messageId, ts, from, body, defer, task, notBefore, cancellable }] }` where
+`cancellable` shares `canCancelControlMessage` with `message.cancel`. `turn.interrupt` runs under a
+dedicated per-session `interrupt/<session>` mutation key without holding `withSessionRegistryLock`
+across mailbox polling and wakes delivery/observation on acceptance, so concurrent or back-to-back
+`turn.interrupt` + `message.send({ defer: false })` proceed without `429 BUSY` and preempt queued
+`defer: true` mail cleanly.
 
 `transcript.read` answers a bounded window of a session's conversation — the newest `tail`,
 everything after a `cursor`, or a page `before` a line — with the same builder and the same cursor
@@ -658,7 +677,7 @@ shows a code's sentence and branches on its `retryable` without a dictionary of 
 codes each handler can reach, on the local path, through the hand-over to the target machine and
 through the mutation and admission wrappers. A typed client's `client['session.sleep'].refusal(error)`
 narrows `code` to those codes plus StitchKit's own, and a code the operation does not declare does
-not type-check (`scripts/verify-client.ts`, under `Bundler` and `NodeNext`). The server holds the
+not type-check (`scripts/client-consumer-probe.ts`, under `Bundler` and `NodeNext`). The server holds the
 handler to the list: an undeclared code leaves as `INTERNAL_SERVER_ERROR` (500), and the daemon logs
 `control operation refused with a code it does not declare` with the code it replaced
 (`test/peer-operation.test.ts`), which is how a missing entry, or a target machine on another
@@ -723,7 +742,9 @@ or sleeping (`sleeping`/`requested`) refuse directly from `nativeFeed` and sibli
 operations instead of masking those states behind transient `UNAVAILABLE`, while `waking` stays
 retryable. `ControlNativeSnapshot` (`native.read` and `watchNative`) also projects optional live
 `state`, `turn`, `chatEnabled`, `permissionMode`, and `contextUsage`, and `transcript.read`
-populates optional `sender` from the single `transcriptJson` builder. An oversized frame does not degrade a consumer — it ends its stream, and the reconnect
+populates optional `sender` and typed `envelope` (`TranscriptMessageEnvelopeSchema`: `kind`,
+clean `body`, `from`, `peer`, `application`, `channel`, `attributedAuthor`, `onBehalfOf`, `task`,
+`messageId`, `reply`, `delivery`) from the single `transcriptJson` builder. An oversized frame does not degrade a consumer — it ends its stream, and the reconnect
 that follows fetches the same line again.
 
 # Bounds and freshness
@@ -744,7 +765,15 @@ that follows fetches the same line again.
   32 KiB of payload — the transport's bound, not this project's — heartbeats every 2 seconds.
   Unix transport applies physical socket backpressure; no cumulative lifetime cap on a stream.
 - Mutations: 8 concurrent globally, 1 per target, at most 256 active target keys, no queue.
-  Waits: 16 concurrent, deadline at most 60 seconds. Provider model reads: 4 concurrent with an
+  Waits: 16 concurrent, deadline at most 60 seconds. Reads (history, discovery, usage, transcript,
+  search and the other read operations): 4 concurrent; the next ones wait for a slot in arrival
+  order, at most 64 waiting, each within its own caller deadline
+  (`src/control/operations/waitingAdmission.ts`). A read is refused `BUSY`/429 only when 64 already
+  wait or its deadline passes while waiting; one client's burst no longer refuses its neighbour's
+  read. Inside a read, building an external history snapshot and scanning an external source are
+  memory-bound: 2 of each run at once, and the next wait for a slot the same way, within the
+  read's own deadline (`src/util/waitingSlots.ts`); `RESOURCE_EXHAUSTED` only past 64 waiting.
+  Provider model reads: 4 concurrent with an
   8-second deadline (inside the 10-second `model.list` contract timeout); one page holds at most 64
   models and the declared-service response budget is
   256 KiB. Body/request cap: 64 KiB; client response
@@ -955,6 +984,10 @@ dedicated `x-stitchmux-grant` header (mutually exclusive with `x-stitchmux-sessi
   (`system` / `plugin`), provider binaries, `PATH` version conflicts and explicit
   `unconfiguredReasons`. `profile.list`, `profile.doctor`, `profile.authStatus` (default-allowed for
   App Grants within their `profiles` allowlist) and opt-in/owner mutations `profile.create`,
-  `profile.authStart` (non-hanging discriminated outcomes) and `profile.setProviderBin` allow GUI
-  onboarding without CLI commands or manual `machine.json` edits. None of these `controlHostContract`
-  operations are exported by `wireControlDescriptor`.
+  `profile.authStart` (non-hanging discriminated outcomes, including Antigravity headless
+  `code-entry` flows), `profile.authRespond` (`POST /profiles/auth-respond`, submitting an
+  authorization code or callback URL to a principal-owned active flow), `profile.authLogout`
+  (`POST /profiles/auth-logout`, performing an ACP `initialize` → `logout` handshake while refusing
+  with `PRECONDITION_FAILED` if active or starting sessions use that profile), and
+  `profile.setProviderBin` allow GUI onboarding without CLI commands or manual `machine.json` edits.
+  None of these `controlHostContract` operations are exported by `wireControlDescriptor`.

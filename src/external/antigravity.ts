@@ -283,6 +283,7 @@ function buildExternalRow(
     lastModel: null,
     usedTokens: summary.usedTokens,
     lastMessage: summary.lastMessage,
+    ...(row.title === null ? {} : { title: row.title }),
   };
 }
 

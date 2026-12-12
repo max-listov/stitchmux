@@ -30,14 +30,13 @@ export function openCodeToolObservation(
   const state = part.state;
   const lifecycle = state?.status === 'error' ? 'completed' : (state?.status ?? 'unknown');
   const terminal = lifecycle === 'completed';
-  const exitCode = terminal && part.tool === 'bash' ? (state?.metadata?.exit ?? null) : null;
+  // OpenCode 1.x names its shell tool `bash`, 2.x `shell`; both report the exit status in metadata.
+  const shell = part.tool === 'bash' || part.tool === 'shell';
+  const exitCode = terminal && shell ? (state?.metadata?.exit ?? null) : null;
   let outcome: ToolObservation['outcome'] = 'unknown';
   if (terminal) {
     if (state?.metadata?.interrupted === true) outcome = 'interrupted';
-    else if (
-      state?.status === 'error' ||
-      (part.tool === 'bash' && state?.metadata?.timeout === true)
-    )
+    else if (state?.status === 'error' || (shell && state?.metadata?.timeout === true))
       outcome = 'failed';
     else if (exitCode !== null) outcome = exitCode === 0 ? 'succeeded' : 'failed';
   }

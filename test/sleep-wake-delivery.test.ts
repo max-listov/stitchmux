@@ -274,6 +274,7 @@ describe('wake-on-demand selection, control/message, heal, restart --all, inbox 
       afterSeconds: 300,
       toAgent: null,
       toThread: null,
+      despitePlanLimit: false,
       communicationAuthorization,
     });
     expect(letterOutcome.status).toBe('sent');

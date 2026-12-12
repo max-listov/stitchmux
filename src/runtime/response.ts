@@ -142,7 +142,10 @@ export function nativeResponseRefusal(
     if (
       !question.isOther &&
       question.options !== null &&
-      answers.some((answer) => !question.options?.some((option) => option.label === answer))
+      answers.some(
+        (answer) =>
+          !question.options?.some((option) => option.value === answer || option.label === answer),
+      )
     )
       return 'answer-is-not-available';
   }

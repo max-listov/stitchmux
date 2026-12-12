@@ -314,6 +314,15 @@ export const ProfileAuthStartResultSchema = z.discriminatedUnion('outcome', [
     detail: z.string(),
   }),
   z.object({
+    outcome: z.literal('code-entry'),
+    agent: ProfileAgentSchema,
+    profile: ProfileNameSchema,
+    flowId: z.string().min(1),
+    authorizationUrl: z.url(),
+    expiresAt: z.iso.datetime(),
+    detail: z.string(),
+  }),
+  z.object({
     outcome: z.literal('external-command-required'),
     agent: ProfileAgentSchema,
     profile: ProfileNameSchema,
@@ -330,6 +339,64 @@ export const ProfileAuthStartResultSchema = z.discriminatedUnion('outcome', [
   }),
 ]);
 export type ProfileAuthStartResult = z.infer<typeof ProfileAuthStartResultSchema>;
+
+export const ProfileAuthRespondInputSchema = z
+  .object({
+    agent: ProfileAgentSchema,
+    profile: ProfileNameSchema.default('default'),
+    flowId: z.string().min(1).max(128),
+    codeOrUrl: z.string().min(1).max(4096),
+  })
+  .strict();
+export type ProfileAuthRespondInput = z.input<typeof ProfileAuthRespondInputSchema>;
+
+export const ProfileAuthRespondResultSchema = z.discriminatedUnion('outcome', [
+  z.object({
+    outcome: z.literal('authenticated'),
+    agent: ProfileAgentSchema,
+    profile: ProfileNameSchema,
+    email: z.string().nullable(),
+    authMethod: z.string().nullable(),
+    detail: z.string(),
+  }),
+  z.object({
+    outcome: z.literal('failed'),
+    agent: ProfileAgentSchema,
+    profile: ProfileNameSchema,
+    reason: z.string(),
+  }),
+]);
+export type ProfileAuthRespondResult = z.infer<typeof ProfileAuthRespondResultSchema>;
+
+export const ProfileAuthLogoutInputSchema = z
+  .object({
+    agent: ProfileAgentSchema,
+    profile: ProfileNameSchema.default('default'),
+  })
+  .strict();
+export type ProfileAuthLogoutInput = z.input<typeof ProfileAuthLogoutInputSchema>;
+
+export const ProfileAuthLogoutResultSchema = z.discriminatedUnion('outcome', [
+  z.object({
+    outcome: z.literal('logged-out'),
+    agent: ProfileAgentSchema,
+    profile: ProfileNameSchema,
+    detail: z.string(),
+  }),
+  z.object({
+    outcome: z.literal('unsupported'),
+    agent: ProfileAgentSchema,
+    profile: ProfileNameSchema,
+    reason: z.string(),
+  }),
+  z.object({
+    outcome: z.literal('failed'),
+    agent: ProfileAgentSchema,
+    profile: ProfileNameSchema,
+    reason: z.string(),
+  }),
+]);
+export type ProfileAuthLogoutResult = z.infer<typeof ProfileAuthLogoutResultSchema>;
 
 export const ProfileSetProviderBinInputSchema = z
   .object({

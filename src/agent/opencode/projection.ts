@@ -18,6 +18,7 @@ import {
   OpenCodeStatusSchema,
   openCodeTerminal,
 } from './protocol.ts';
+import { openCodeTurnError } from './turnError.ts';
 
 type Item = Omit<NativeItem, 'sequence' | 'at'>;
 const ItemDefaults = { requestId: null, status: null, text: null, tool: null, usage: null };
@@ -190,6 +191,8 @@ export class OpenCodeProjection {
       };
     const outcome = openCodeTerminal(message);
     if (!complete || outcome === null || this.value.turn.status !== 'inProgress') return;
+    const failure =
+      outcome === 'failed' && message.error !== undefined ? openCodeTurnError(message.error) : null;
     if (outcome === 'failed') this.report?.({ messageId: message.id, error: message.error });
     const tokens = message.tokens;
     if (tokens)
@@ -209,6 +212,7 @@ export class OpenCodeProjection {
         },
       });
     this.value.turn.status = outcome;
+    if (failure !== null) this.value.turn.error = failure;
     // Native abort removes suspended permissions without necessarily emitting permission.replied.
     // The exact terminal turn is authoritative; never synthesize an accept/decline decision.
     for (const request of [...this.value.pendingRequests])
@@ -221,6 +225,7 @@ export class OpenCodeProjection {
       nativeId: message.id,
       turnId: message.parentID,
       status: outcome,
+      ...(failure === null ? {} : { text: failure.message, error: failure }),
     });
     this.touch('turn-end');
   }

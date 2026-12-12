@@ -492,8 +492,9 @@ test('Antigravity subagents publish measured context, activeStep, and updatedAt 
     });
     expect(byId.get(childOtherModel)).toMatchObject({
       state: 'working',
+      stepCount: 6,
       context: null,
-      activeStep: { kind: 'thinking', toolName: null, summary: null },
+      activeStep: { kind: 'thinking', toolName: 'read_file', summary: '/a.ts' },
       updatedAt: '2026-11-29T12:00:04.000Z',
     });
     expect(byId.get(childNoTranscript)).toMatchObject({
@@ -508,6 +509,200 @@ test('Antigravity subagents publish measured context, activeStep, and updatedAt 
     expect(withoutParentWindow.find((s) => s.conversationId === childWorking)?.context).toBeNull();
   } finally {
     await owner.close();
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity subagent telemetry advances live stepCount past stale SQLite counts and tracks activeStep across tool/thinking/responding transitions', () => {
+  const f = antigravityFixture();
+  try {
+    const parentId = crypto.randomUUID();
+    const childLive = crypto.randomUUID();
+    const childFresh = crypto.randomUUID();
+    const childIdle = crypto.randomUUID();
+
+    // SQLite holds stale step_count = 6 for childLive while transcript.jsonl has progressed to step 59.
+    const db = new Database(antigravitySummariesDbPath(f.dataDir));
+    db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE conversation_summaries (
+        conversation_id text PRIMARY KEY,
+        title text NOT NULL DEFAULT "",
+        preview text NOT NULL DEFAULT "",
+        step_count integer NOT NULL DEFAULT 0,
+        last_modified_time datetime NOT NULL,
+        workspace_uris text NOT NULL DEFAULT "",
+        status text NOT NULL DEFAULT "",
+        source text NOT NULL DEFAULT "",
+        project_id text NOT NULL DEFAULT "",
+        agent_name text NOT NULL DEFAULT "",
+        parent_conversation_id text NOT NULL DEFAULT "",
+        nesting_depth integer NOT NULL DEFAULT 0,
+        not_fully_idle numeric NOT NULL DEFAULT 0,
+        killed numeric NOT NULL DEFAULT 0
+      );
+    `);
+    const ins = db.query(`
+      INSERT INTO conversation_summaries (
+        conversation_id, parent_conversation_id, nesting_depth, agent_name,
+        status, not_fully_idle, killed, step_count, last_modified_time
+      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+    `);
+    ins.run(
+      childLive,
+      parentId,
+      1,
+      'research',
+      'CASCADE_RUN_STATUS_RUNNING',
+      1,
+      0,
+      6,
+      '2026-12-09 17:10:00+00:00',
+    );
+    ins.run(
+      childFresh,
+      parentId,
+      1,
+      'research',
+      'CASCADE_RUN_STATUS_RUNNING',
+      1,
+      0,
+      1,
+      '2026-12-09 17:10:00+00:00',
+    );
+    ins.run(
+      childIdle,
+      parentId,
+      1,
+      'research',
+      'CASCADE_RUN_STATUS_IDLE',
+      0,
+      0,
+      6,
+      '2026-12-09 17:10:00+00:00',
+    );
+    db.close();
+
+    const trLive = antigravityChildTranscriptPath(f.dataDir, childLive);
+    const trFresh = antigravityChildTranscriptPath(f.dataDir, childFresh);
+    const trIdle = antigravityChildTranscriptPath(f.dataDir, childIdle);
+    for (const p of [trLive, trFresh, trIdle]) {
+      mkdirSync(join(p, '..'), { recursive: true });
+    }
+
+    // 1. After completed read_file (GENERIC DONE) at step 59: stepCount advances to 60 and activeStep keeps toolName/summary.
+    writeFileSync(
+      trLive,
+      `${[
+        JSON.stringify({
+          step_index: 58,
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          created_at: '2026-12-09T17:12:00Z',
+          model: 'gemini-4-neon-xhigh',
+          input_tokens: 10_000,
+          cache_read_tokens: 170_000,
+          output_tokens: 500,
+          tool_calls: [{ name: 'read_file', args: { Path: '"/src/live.ts"' } }],
+        }),
+        JSON.stringify({
+          step_index: 59,
+          type: 'GENERIC',
+          status: 'DONE',
+          created_at: '2026-12-09T17:12:01Z',
+          content: 'file contents',
+        }),
+      ].join('\n')}\n`,
+    );
+
+    // Negative control 1: fresh SYSTEM_MESSAGE without any tool yet -> thinking with null toolName/summary.
+    writeFileSync(
+      trFresh,
+      `${JSON.stringify({
+        step_index: 0,
+        type: 'SYSTEM_MESSAGE',
+        status: 'DONE',
+        created_at: '2026-12-09T17:12:00Z',
+        content: 'Task prompt',
+      })}\n`,
+    );
+
+    // Negative control 2: idle child keeps live stepCount=144 from transcript, but activeStep MUST stay null.
+    writeFileSync(
+      trIdle,
+      `${JSON.stringify({
+        step_index: 143,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-09T17:15:00Z',
+        content: 'Final verdict ready.',
+      })}\n`,
+    );
+
+    const first = discoverAntigravitySubagents(f.dataDir, parentId, new Map());
+    const live1 = first.find((s) => s.conversationId === childLive);
+    expect(live1?.stepCount).toBe(60);
+    expect(live1?.activeStep).toEqual({
+      kind: 'thinking',
+      toolName: 'read_file',
+      summary: '/src/live.ts',
+    });
+    expect(first.find((s) => s.conversationId === childFresh)).toMatchObject({
+      stepCount: 1,
+      activeStep: { kind: 'thinking', toolName: null, summary: null },
+    });
+    expect(first.find((s) => s.conversationId === childIdle)).toMatchObject({
+      state: 'idle',
+      stepCount: 144,
+      activeStep: null,
+    });
+
+    // 2. Next step starts a pending run_command -> stepCount=61, kind='tool'.
+    writeFileSync(
+      trLive,
+      `${JSON.stringify({
+        step_index: 60,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-09T17:12:05Z',
+        tool_calls: [{ name: 'run_command', args: { CommandLine: '"bun test"' } }],
+      })}\n`,
+      { flag: 'a' },
+    );
+    const second = discoverAntigravitySubagents(f.dataDir, parentId, new Map());
+    expect(second.find((s) => s.conversationId === childLive)).toMatchObject({
+      stepCount: 61,
+      activeStep: { kind: 'tool', toolName: 'run_command', summary: 'bun test' },
+    });
+
+    // 3. Final response text while still working -> kind='responding' with clipped summary.
+    writeFileSync(
+      trLive,
+      `${JSON.stringify({
+        step_index: 61,
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-12-09T17:12:08Z',
+        content: 'ok',
+      })}\n${JSON.stringify({
+        step_index: 62,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-09T17:12:09Z',
+        content: 'All validation checks passed cleanly.',
+      })}\n`,
+      { flag: 'a' },
+    );
+    const third = discoverAntigravitySubagents(f.dataDir, parentId, new Map());
+    expect(third.find((s) => s.conversationId === childLive)).toMatchObject({
+      stepCount: 63,
+      activeStep: {
+        kind: 'responding',
+        toolName: null,
+        summary: 'All validation checks passed cleanly.',
+      },
+    });
+  } finally {
     rmSync(f.dir, { recursive: true, force: true });
   }
 });

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { stableJson } from '../agent/launch/launchInputs.ts';
 import { findActiveAppGrantById } from '../control/grants/store.ts';
 import { refusals } from '../control/schema/refusals.ts';
-import type { ChatPrincipal, MachineConfig } from '../types.ts';
+import type { ChatMessage, ChatPrincipal, MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
 import {
   grantOriginRevision,
@@ -106,4 +106,37 @@ export function admitMessageOrigin(
       digest: createHash('sha256').update(stableJson(binding)).digest('hex'),
     },
   };
+}
+
+/**
+ * Whether a host-configured `messageApplications` binding explicitly opts this human UI message
+ * into clean prompt delivery without the `[application input via ...]` wrapper.
+ *
+ * Fail-closed: requires `from.kind === 'service'`, `task === null`, `onBehalfOf === null`,
+ * `application-attested` `actor === 'human'`, and a matching host `messageApplications` binding
+ * with `rawHumanPrompt: true`. Peer mail, unknown ingress, App Grants, agent/application actors,
+ * and task-tagged messages always retain their framing tags.
+ */
+export function allowsRawHumanPrompt(
+  machine: Pick<MachineConfig, 'messageApplications'>,
+  msg: Pick<ChatMessage, 'from' | 'origin' | 'task' | 'onBehalfOf'>,
+): boolean {
+  if (msg.from.kind !== 'service') return false;
+  if (msg.task !== null || msg.onBehalfOf !== null) return false;
+  const origin = msg.origin;
+  if (
+    origin?.assurance !== 'application-attested' ||
+    origin.actor !== 'human' ||
+    origin.application === null
+  ) {
+    return false;
+  }
+  const binding = machine.messageApplications[origin.application.applicationId];
+  if (binding?.rawHumanPrompt !== true) return false;
+  return (
+    binding.revision === origin.application.revision &&
+    binding.callers.includes(msg.from.machine) &&
+    binding.channels.includes(origin.application.channelId) &&
+    binding.actors.includes('human')
+  );
 }

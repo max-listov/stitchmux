@@ -24,6 +24,7 @@ export const NATIVE_RUNTIME_MAX_NATIVE_ITEMS = 128;
 
 export const NativeStateSchema = z.enum([
   'working',
+  'compacting',
   'idle',
   'waiting-approval',
   'waiting-input',
@@ -32,6 +33,32 @@ export const NativeStateSchema = z.enum([
 export type NativeState = z.infer<typeof NativeStateSchema>;
 export const TurnWakeupReasonSchema = z.enum(['timer', 'background-task', 'subagent', 'unknown']);
 export type TurnWakeupReason = z.infer<typeof TurnWakeupReasonSchema>;
+
+/** Pre-ready startup lifecycle phase observed while a managed native runtime boots or resumes. */
+export const NativeStartupPhaseSchema = z.enum([
+  'spawning',
+  'initializing',
+  'connecting',
+  'resuming',
+  'ready',
+]);
+export type NativeStartupPhase = z.infer<typeof NativeStartupPhaseSchema>;
+
+/** Two-stage stop state reported after an interrupt has been sent to an active native turn. */
+export const NativeStopStateSchema = z.enum(['stopping', 'unresponsive']);
+export type NativeStopState = z.infer<typeof NativeStopStateSchema>;
+
+/** Structured usage/quota/validation limit reported by a native runtime when a turn is blocked. */
+export const NativeUsageLimitSchema = z.object({
+  reason: z.string().min(1).max(512),
+  resetsAt: z.iso.datetime().nullable().optional(),
+  validationUrl: z.url().max(1_024).nullable().optional(),
+});
+export type NativeUsageLimit = z.infer<typeof NativeUsageLimitSchema>;
+
+/** Whether a native conversation's upstream history can be reused or must start fresh. */
+export const NativeThreadDispositionSchema = z.enum(['reusable', 'broken']);
+export type NativeThreadDisposition = z.infer<typeof NativeThreadDispositionSchema>;
 
 export const NATIVE_TURN_ERROR_MAX_BYTES = 1_024;
 
@@ -152,6 +179,7 @@ const NativeQuestionSchema = z.object({
       z.object({
         label: z.string().max(256),
         description: z.string().max(1_024),
+        value: z.string().min(1).max(256).optional(),
       }),
     )
     .max(32)
@@ -181,6 +209,8 @@ export const NativePendingRequestSchema = z.object({
   // blocked on a callback nobody could answer, and the session would strand with no reason given.
   questions: z.array(NativeQuestionSchema).max(4),
   requestedAt: z.iso.datetime(),
+  /** Optional security or safety warning surfaced by the runtime alongside a permission prompt. */
+  warning: z.string().max(1_024).nullable().optional(),
 });
 /**
  * How much a turn may do without asking. The set is the runtime's, not this project's invention.
@@ -453,6 +483,14 @@ export const NativeSnapshotSchema = z
     backgroundTasks: z.array(RuntimeBackgroundTaskSchema).max(32).optional(),
     /** Timers and scheduled waits opened by this runtime between turns. */
     scheduledWaits: z.array(RuntimeScheduleWaitSchema).max(32).optional(),
+    /** Startup phase observed while booting/resuming, transitioning to `'ready'` once live. */
+    startupPhase: NativeStartupPhaseSchema.optional(),
+    /** Two-stage stop state after an interrupt is sent to a running turn. */
+    stopState: NativeStopStateSchema.optional(),
+    /** Active quota/rate-limit/verification barrier reported by the runtime. */
+    usageLimit: NativeUsageLimitSchema.nullable().optional(),
+    /** Whether the native thread's upstream history remains reusable or is broken. */
+    threadDisposition: NativeThreadDispositionSchema.optional(),
   })
   .strict();
 export type NativeSnapshot = z.infer<typeof NativeSnapshotSchema>;

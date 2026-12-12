@@ -9,6 +9,7 @@ import { type loadCursors, saveRecipientCursor } from './cursors.ts';
 import { formatChatInjection } from './format.ts';
 import { chatTargetKey, principalLabel, targetLabel } from './identity.ts';
 import type { LedgerSlot } from './ledger.ts';
+import { allowsRawHumanPrompt } from './origin.ts';
 import { RATE_MAX_INBOUND, recentInboundCount } from './rateGuard.ts';
 import { replyRouteToSender } from './replyRoute.ts';
 import { isConditional, nextDelivery } from './settlement.ts';
@@ -79,6 +80,7 @@ export async function deliverAppPending(
         const text = formatChatInjection(activeMessage, {
           cli: promptInvocation(),
           reply: replyRouteToSender(m, activeMessage.from),
+          rawHumanPrompt: allowsRawHumanPrompt(m, activeMessage),
         });
         const result = await deliverCodexAppMessage(m, activeMessage, text);
         if (!result.delivered) {
@@ -119,6 +121,7 @@ export async function deliverAppPending(
       const text = formatChatInjection(pick.msg, {
         cli: promptInvocation(),
         reply: replyRouteToSender(m, pick.msg.from),
+        rawHumanPrompt: allowsRawHumanPrompt(m, pick.msg),
       });
       armPickup(cursors, recipientKey, pick, new Date(now).toISOString());
       await saveRecipientCursor(m, recipientKey, {

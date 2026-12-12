@@ -10,8 +10,12 @@ import { RuntimeCapabilitiesSchema } from '../../runtime/capabilities.ts';
 import {
   NativeContextUsageSchema,
   NativePendingRequestSchema,
+  NativeStartupPhaseSchema,
   NativeStateSchema,
+  NativeStopStateSchema,
+  NativeThreadDispositionSchema,
   NativeTurnSchema,
+  NativeUsageLimitSchema,
   PermissionModeSchema,
   RuntimeBackgroundTaskSchema,
   RuntimePlanSchema,
@@ -93,6 +97,10 @@ export const ControlNativeSnapshotSchema = z.object({
   backgroundTasks: z.array(RuntimeBackgroundTaskSchema).max(32).optional(),
   scheduledWaits: z.array(RuntimeScheduleWaitSchema).max(32).optional(),
   deliveryHold: DeliveryHoldSchema.optional(),
+  startupPhase: NativeStartupPhaseSchema.optional(),
+  stopState: NativeStopStateSchema.optional(),
+  usageLimit: NativeUsageLimitSchema.nullable().optional(),
+  threadDisposition: NativeThreadDispositionSchema.optional(),
 });
 export type ControlNativeSnapshot = z.infer<typeof ControlNativeSnapshotSchema>;
 export const ControlNativeResponseSchema = ControlTargetSchema.extend({

@@ -16,6 +16,7 @@ import { NativeAccountSchema } from '../runtime/projectionSchema.ts';
  *  external = a live Claude session running OUTSIDE stitchmux (discovered, read-only). */
 export const SessionStateSchema = z.enum([
   'working',
+  'compacting',
   'idle',
   'stopped',
   'blocked',

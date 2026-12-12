@@ -9,6 +9,7 @@ export const TOOL_PAYLOAD_LIMITS = {
   maxLocations: 16,
   locationsTotalMaxBytes: 1536,
   inputMaxBytes: 2048,
+  promptInputMaxBytes: 12 * 1024,
   outputMaxBytes: 2048,
 } as const;
 
@@ -40,9 +41,9 @@ export const ToolObservationSchema = z
     locations: z.array(ToolLocationSchema).max(TOOL_PAYLOAD_LIMITS.maxLocations).optional(),
     input: z
       .string()
-      .max(TOOL_PAYLOAD_LIMITS.inputMaxBytes)
+      .max(TOOL_PAYLOAD_LIMITS.promptInputMaxBytes)
       .refine(
-        (v) => utf8ByteLength(v) <= TOOL_PAYLOAD_LIMITS.inputMaxBytes,
+        (v) => utf8ByteLength(v) <= TOOL_PAYLOAD_LIMITS.promptInputMaxBytes,
         'Tool input exceeds byte budget',
       )
       .nullable()

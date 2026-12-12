@@ -356,3 +356,25 @@ test('real local and declared-service readers share one nonmutating external ope
   current = m;
   expect((await service['external.history']({ target: p.target })).outcome).toBe('available');
 });
+
+test('concurrent history reads past the build capacity wait their turn instead of failing', async () => {
+  const p = await fixture();
+  const targets = Array.from({ length: 6 }, () => ({
+    provider: 'codex' as const,
+    machine: p.m.rcPrefix,
+    threadId: crypto.randomUUID(),
+  }));
+  for (const [i, target] of targets.entries())
+    await writeFile(
+      join(p.storage, 'nested', `rollout-fixture-${target.threadId}.jsonl`),
+      meta(target.threadId) + message(`hello ${i}`, 'user') + message('x'.repeat(200_000)),
+      { mode: 0o600 },
+    );
+  const results = await Promise.allSettled(
+    targets.map((target) => readExternalContent(p.m, { target, cursor: null, limit: 4 }, signal())),
+  );
+  expect(results.map((result) => result.status)).toEqual(Array(6).fill('fulfilled'));
+  expect(
+    results.map((result) => (result.status === 'fulfilled' ? result.value.outcome : null)),
+  ).toEqual(Array(6).fill('available'));
+});

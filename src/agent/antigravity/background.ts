@@ -6,27 +6,91 @@ import type {
 } from '../../runtime/projectionSchema.ts';
 import { isRecord, str } from '../transcript/normalize.ts';
 import { decodeAntigravityArgs } from './plan.ts';
+import { extractAntigravityExitCode } from './toolExitCode.ts';
+import { canonicalToolArgs } from './toolOutputBackfill.ts';
+import { stripTimestampHeaders } from './transcript.ts';
 
 const MAX_BACKGROUND_TASKS = 32;
 const MAX_SCHEDULED_WAITS = 32;
 const WAKEUP_TRIGGER_WINDOW_MS = 15_000;
 const PROCESS_RECONCILE_GRACE_MS = 2_000;
 
-const BG_TASK_ID_RE = /running as a background task with task id:\s*([^\s"'<>]+)/i;
-const BG_TASK_LOG_RE = /Task logs are available at:\s*(?:file:\/\/)?([^\s"'<>]+)/i;
+const BG_TASK_ID_RE =
+  /^\s*Tool is running as a background task with task id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/task-\d+)(?=$|[\r\n])/i;
+const BG_TASK_LOG_RE = /(?:^|\r?\n)Task logs are available at:\s*(?:file:\/\/)?([^\s"'<>]+)/i;
+const TASK_FINISHED_RE =
+  /Task id\s+"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/task-\d+)"\s+finished with result/gi;
 const ALL_STOPPED_RE = /All your subagents and background tasks have been stopped/i;
 const QUOTA_REACHED_RE =
   /^\s*⚠?\s*(?:(?:Individual|Account|Model)\s+)?quota\s+(?:reached|exceeded)\b/i;
 const QUOTA_RESETS_RE = /\bresets\s+in\b/i;
+
+export interface AntigravityBackgroundTaskInfo {
+  readonly taskId: string;
+  readonly outputPath: string | null;
+}
+
+/**
+ * Strictly parse Antigravity's background-task handoff header from the start of a `run_command`
+ * result (after optional `Created At:` / `Completed At:` headers). Rejects mid-stdout mentions and
+ * foreign session UUIDs whenever `ownSessionId` is known.
+ */
+export function extractAntigravityBackgroundTaskInfo(
+  rawText: string,
+  ownSessionId?: string | null,
+): AntigravityBackgroundTaskInfo | null {
+  if (!rawText) return null;
+  const cleaned = stripTimestampHeaders(rawText);
+  const bgMatch = BG_TASK_ID_RE.exec(cleaned);
+  if (bgMatch === null || !bgMatch[1]) return null;
+  const taskId = bgMatch[1].slice(0, 256);
+  const normalizedOwn = ownSessionId?.trim().toLowerCase() ?? '';
+  if (normalizedOwn.length > 0 && !taskId.toLowerCase().startsWith(`${normalizedOwn}/`)) {
+    return null;
+  }
+  const logMatch = BG_TASK_LOG_RE.exec(cleaned);
+  const outputPath = logMatch?.[1]?.slice(0, 1_024) ?? null;
+  return { taskId, outputPath };
+}
+
+/**
+ * Extract finished background task IDs from an Antigravity `SYSTEM_MESSAGE`, scoped strictly to
+ * `ownSessionId` when known so foreign logs echoed into a message never close local tasks.
+ */
+export function extractAntigravityFinishedTaskIds(
+  rawText: string,
+  ownSessionId?: string | null,
+): string[] {
+  if (!rawText?.includes('finished with result')) return [];
+  const normalizedOwn = ownSessionId?.trim().toLowerCase() ?? '';
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  TASK_FINISHED_RE.lastIndex = 0;
+  for (
+    let match = TASK_FINISHED_RE.exec(rawText);
+    match !== null;
+    match = TASK_FINISHED_RE.exec(rawText)
+  ) {
+    const taskId = match[1]?.slice(0, 256);
+    if (!taskId) continue;
+    const lowered = taskId.toLowerCase();
+    if (normalizedOwn.length > 0 && !lowered.startsWith(`${normalizedOwn}/`)) continue;
+    if (seen.has(lowered)) continue;
+    seen.add(lowered);
+    ids.push(taskId);
+  }
+  return ids;
+}
 
 export interface LiveBackgroundProcess {
   readonly pid: number;
   readonly command: string;
 }
 
-interface PendingRunCommand {
+export interface PendingRunCommand {
   readonly callId: string;
   readonly command: string;
+  readonly canonicalInput: string | null;
   readonly cwd: string | null;
   readonly isDaemon: boolean;
   readonly startedAt: string;
@@ -55,15 +119,6 @@ function positiveInt(value: unknown): number | null {
   return null;
 }
 
-function integerVal(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isInteger(value)) return value;
-  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) {
-    const parsed = Number.parseInt(value.trim(), 10);
-    return Number.isSafeInteger(parsed) ? parsed : null;
-  }
-  return null;
-}
-
 function extractOutputText(rawOutput: unknown): string {
   if (typeof rawOutput === 'string') return rawOutput;
   if (!isRecord(rawOutput)) return '';
@@ -72,11 +127,6 @@ function extractOutputText(rawOutput: unknown): string {
     if (typeof candidate === 'string' && candidate.trim().length > 0) return candidate;
   }
   return '';
-}
-
-function extractExitCode(rawOutput: unknown): number | null {
-  if (!isRecord(rawOutput)) return null;
-  return integerVal(rawOutput.exit_code ?? rawOutput.exitCode ?? rawOutput.code);
 }
 
 function isEmptyOutput(rawOutput: unknown): boolean {
@@ -141,6 +191,12 @@ export class AntigravityBackgroundTracker {
   private waits = new Map<string, RuntimeScheduleWait>();
   private pendingManage = new Map<string, PendingManageTask>();
   private triggers: RecentTrigger[] = [];
+  private ownSessionId: string | null;
+
+  constructor(ownSessionId?: string | null) {
+    const normalized = ownSessionId?.trim().toLowerCase() ?? '';
+    this.ownSessionId = normalized.length > 0 ? normalized : null;
+  }
 
   get backgroundTasks(): RuntimeBackgroundTask[] {
     return [...this.tasks.values()];
@@ -150,11 +206,30 @@ export class AntigravityBackgroundTracker {
     return [...this.waits.values()];
   }
 
+  getPendingInFlightCommands(): PendingRunCommand[] {
+    return [...this.inFlightCommands.values()];
+  }
+
   hasRunningTasks(): boolean {
     for (const task of this.tasks.values()) {
       if (task.state === 'running') return true;
     }
     return false;
+  }
+
+  hasWaitingSchedules(): boolean {
+    for (const wait of this.waits.values()) {
+      if (wait.state === 'waiting') return true;
+    }
+    return false;
+  }
+
+  hasInFlightCommands(): boolean {
+    return this.inFlightCommands.size > 0;
+  }
+
+  hasActiveBackgroundWork(): boolean {
+    return this.hasRunningTasks() || this.hasWaitingSchedules();
   }
 
   recordToolCall(
@@ -175,6 +250,7 @@ export class AntigravityBackgroundTracker {
       const pending: PendingRunCommand = {
         callId: callId.slice(0, 256),
         command: command.slice(0, 1_024),
+        canonicalInput: canonicalToolArgs(decoded),
         cwd: cwd.slice(0, 1_024),
         isDaemon,
         startedAt: nowIso,
@@ -259,13 +335,12 @@ export class AntigravityBackgroundTracker {
 
     if (toolName === 'run_command' || this.tasks.has(callId) || this.inFlightCommands.has(callId)) {
       const inFlight = this.inFlightCommands.get(callId);
-      const bgMatch = text.match(BG_TASK_ID_RE);
-      const logMatch = text.match(BG_TASK_LOG_RE);
-      const taskId = bgMatch?.[1]?.slice(0, 256) ?? null;
-      const outputPath = logMatch?.[1]?.slice(0, 1_024) ?? null;
+      const bgInfo = extractAntigravityBackgroundTaskInfo(text, this.ownSessionId);
+      const taskId = bgInfo?.taskId ?? null;
+      const outputPath = bgInfo?.outputPath ?? null;
       const existing = this.tasks.get(callId);
 
-      if (bgMatch !== null) {
+      if (bgInfo !== null && (existing === undefined || existing.taskId === null)) {
         const base = existing ?? {
           callId: callId.slice(0, 256),
           taskId,
@@ -284,25 +359,29 @@ export class AntigravityBackgroundTracker {
           ...base,
           taskId: taskId ?? base.taskId,
           outputPath: outputPath ?? base.outputPath,
-          state: 'running',
+          state:
+            existing?.state === 'exited' || existing?.state === 'stopped'
+              ? existing.state
+              : 'running',
         });
         this.inFlightCommands.delete(callId);
         changedTasks = true;
       } else if (existing !== undefined) {
         const nextState = outcome === 'interrupted' ? 'stopped' : 'exited';
-        const exitCode = extractExitCode(rawOutput);
+        const exitCode = extractAntigravityExitCode(rawOutput);
+        const alreadyTerminal = existing.state === 'exited' || existing.state === 'stopped';
         this.upsertTask({
           ...existing,
           taskId: taskId ?? existing.taskId,
           outputPath: outputPath ?? existing.outputPath,
-          state: nextState,
-          endedAt: nowIso,
+          state: alreadyTerminal ? existing.state : nextState,
+          endedAt: existing.endedAt ?? nowIso,
           exitCode: exitCode ?? existing.exitCode,
-          outputPreview: text ? text.slice(-2_048) : existing.outputPreview,
+          outputPreview: text && bgInfo === null ? text.slice(-2_048) : existing.outputPreview,
         });
         this.inFlightCommands.delete(callId);
         changedTasks = true;
-        this.pushTrigger('background-task', nowMs);
+        if (!alreadyTerminal) this.pushTrigger('background-task', nowMs);
       } else {
         this.inFlightCommands.delete(callId);
       }
@@ -371,6 +450,80 @@ export class AntigravityBackgroundTracker {
     }
 
     return { changedTasks, changedWaits, enrichedOutput };
+  }
+
+  /**
+   * Promote an open `run_command` to `backgroundTasks[]` (`state: 'running'`) once `transcript.jsonl`
+   * confirms `Tool is running as a background task with task id: <ownSessionId>/task-<N>`.
+   */
+  promoteCommandToBackground(input: {
+    readonly callId: string;
+    readonly taskId: string;
+    readonly outputPath: string | null;
+    readonly nowIso: string;
+  }): boolean {
+    const inFlight = this.inFlightCommands.get(input.callId);
+    const existing = this.tasks.get(input.callId);
+    if (inFlight === undefined && existing === undefined) return false;
+    if (existing !== undefined && (existing.state === 'exited' || existing.state === 'stopped')) {
+      this.inFlightCommands.delete(input.callId);
+      return false;
+    }
+    const base = existing ?? {
+      callId: (inFlight?.callId ?? input.callId).slice(0, 256),
+      taskId: null,
+      command: inFlight?.command ?? 'run_command',
+      cwd: inFlight?.cwd ?? null,
+      isDaemon: inFlight?.isDaemon ?? false,
+      startedAt: inFlight?.startedAt ?? input.nowIso,
+      state: 'running' as const,
+      endedAt: null,
+      exitCode: null,
+      outputPath: null,
+      outputPreview: null,
+      pid: null,
+    };
+    const nextTaskId = input.taskId.slice(0, 256);
+    const nextOutputPath = input.outputPath?.slice(0, 1_024) ?? base.outputPath;
+    const unchanged =
+      existing !== undefined &&
+      existing.state === 'running' &&
+      existing.taskId === nextTaskId &&
+      existing.outputPath === nextOutputPath &&
+      inFlight === undefined;
+    this.inFlightCommands.delete(input.callId);
+    if (unchanged) return false;
+    this.upsertTask({
+      ...base,
+      taskId: nextTaskId,
+      outputPath: nextOutputPath,
+      state: 'running',
+    });
+    return true;
+  }
+
+  /**
+   * Mark a running background task as `'exited'` when a matching `SYSTEM_MESSAGE` reports
+   * `Task id "<ownSessionId>/task-<N>" finished with result`.
+   */
+  markTaskExited(taskId: string, nowIso: string, exitCode: number | null = null): boolean {
+    const lowered = taskId.trim().toLowerCase();
+    if (lowered.length === 0) return false;
+    const nowMs = Date.parse(nowIso);
+    let changed = false;
+    for (const [key, task] of this.tasks) {
+      if (task.state !== 'running') continue;
+      if (task.taskId?.toLowerCase() !== lowered) continue;
+      this.tasks.set(key, {
+        ...task,
+        state: 'exited',
+        endedAt: nowIso,
+        exitCode: exitCode ?? task.exitCode,
+      });
+      this.pushTrigger('background-task', nowMs);
+      changed = true;
+    }
+    return changed;
   }
 
   /**

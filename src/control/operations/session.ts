@@ -237,12 +237,14 @@ export function sessionOperations(context: OperationContext) {
               row.identity.session === input.target.session &&
               row.identity.threadId === input.target.threadId,
           );
-      const existing = findRow();
-      if (existing) return existing;
+      // A native session's row is projected from its status file now (`upsertNativeSession`); a
+      // row the last pass saw answers only when that file is not live.
       if (publisher.upsertNativeSession(m, session)) {
         const projected = findRow();
         if (projected) return projected;
       }
+      const existing = findRow();
+      if (existing) return existing;
       throw refusals.errors.UNAVAILABLE({ message: 'Session has no prepared observation' });
     },
     create: (input: CreateInput, signal?: AbortSignal, principal?: ChatPrincipal) => {
@@ -489,9 +491,19 @@ export function sessionOperations(context: OperationContext) {
     interrupt: (input: InterruptInput, signal?: AbortSignal) =>
       mutations
         .run(
-          input.target.session,
-          ({ signal: admitted }) =>
-            interruptControlTurn(m, input.target, input.generation, input.turnId, admitted),
+          `interrupt/${input.target.session}`,
+          async ({ signal: admitted }) => {
+            const receipt = await interruptControlTurn(
+              m,
+              input.target,
+              input.generation,
+              input.turnId,
+              admitted,
+            );
+            dependencies.wakeObservation?.();
+            dependencies.wakeDelivery?.();
+            return receipt;
+          },
           { ...(signal ? { signal } : {}), timeoutMs: 10_000 },
         )
         .catch(controlRefusal),

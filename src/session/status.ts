@@ -73,6 +73,20 @@ export {
 import { type MetricsStatus, metricsPath } from './metricsFile.ts';
 
 /**
+ * Lower bound (epoch ms) after which anonymous activity must occur to override an idle lifecycle
+ * boundary.
+ *
+ * `SessionStart` (including `/clear`) and `stitchmux:turn-closed` establish that no turn is running
+ * at `lifecycle.ts`: older transcript or pane timestamps predate that boundary and must not produce
+ * a false `quiet-unproven`/`settling` window, while newer activity (`> lifecycle.ts`) still proves
+ * a subsequent anonymous turn. `Stop` is left to `resolveLiveState`'s direct idle short-circuit and
+ * `readTurnState`'s normal `settling`/`turn-ended` semantics.
+ */
+export function idleBoundaryMs(lifecycle: LifecycleStatus | null): number | null {
+  return lifecycle?.state === 'idle' && lifecycle.event !== 'Stop' ? lifecycle.ts : null;
+}
+
+/**
  * Resolve live working/idle once for every snapshot consumer. A positive pane marker is immediate
  * proof of work. A lifecycle Stop or structural pane idle is immediate proof of idle. An
  * indeterminate frame is resolved by bounded turn evidence even when a hook identity is absent or

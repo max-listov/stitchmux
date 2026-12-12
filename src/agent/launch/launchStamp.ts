@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import { z } from 'zod';
 import { chatEnabledFor } from '../../config/chat.ts';
 import { LaunchRecipeMetadataSchema, ModelSelectionSchema } from '../../config/launchSchema.ts';
 import { ApplicationPolicyMetadataSchema } from '../../policy/reference.ts';
 import { readEnvOverlayKeysSafe } from '../../runtime/envOverlay.ts';
+import { hasNativeRuntime } from '../../runtime/modes.ts';
 import type { MachineConfig, Session } from '../../types.ts';
+import { runningBundlePath } from '../../util/env.ts';
 import { VERSION } from '../../util/version.ts';
 import { providerFor } from '../index.ts';
 import { envInput, type LaunchInput } from './launchInputs.ts';
@@ -54,11 +57,58 @@ export const LaunchStampSchema = z.object({
    * written before this field — unknown, never stale, the same doctrine as the rest.
    */
   dir: z.string().nullable().default(null),
+  /**
+   * Short SHA-256 digest of the `stitchmux.js` bundle this resident native owner was launched
+   * from. `null` for interactive TUI sessions (whose hooks resolve the binary on each run), dev
+   * TypeScript runs, or legacy stamps written before this field existed.
+   */
+  runtimeBundle: z.string().nullable().optional(),
   ts: z.number(),
 });
 export type LaunchStamp = z.infer<typeof LaunchStampSchema>;
 
+export interface RuntimeBundleInfo {
+  readonly digest: string;
+  readonly mtimeMs: number;
+}
+
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16);
+
+let cachedBundlePath: string | null = null;
+let cachedBundleStamp = '';
+let cachedBundleInfo: RuntimeBundleInfo | null = null;
+
+/**
+ * Short SHA-256 digest and mtime of the installed `stitchmux.js` bundle on disk, cached by
+ * `(path, size, mtimeMs)` so inventory reads stay O(1) across sessions and immediately observe
+ * atomic bundle replacements from a development install or `stitchmux update`. Returns `null` outside an
+ * on-disk bundle (live TypeScript source or single-file compiled binary).
+ */
+export function currentRuntimeBundleInfo(
+  bundlePath: string | null = runningBundlePath(),
+): RuntimeBundleInfo | null {
+  if (bundlePath === null) return null;
+  let stat: ReturnType<typeof statSync>;
+  try {
+    stat = statSync(bundlePath);
+  } catch {
+    return null;
+  }
+  const stamp = `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+  if (cachedBundlePath === bundlePath && cachedBundleStamp === stamp && cachedBundleInfo !== null) {
+    return cachedBundleInfo;
+  }
+  try {
+    const digest = createHash('sha256').update(readFileSync(bundlePath)).digest('hex').slice(0, 16);
+    const info: RuntimeBundleInfo = { digest, mtimeMs: stat.mtimeMs };
+    cachedBundlePath = bundlePath;
+    cachedBundleStamp = stamp;
+    cachedBundleInfo = info;
+    return info;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Everything a launch reads that argv does not carry: the provider's own external files, plus the
@@ -86,7 +136,12 @@ const digestMap = (inputs: readonly LaunchInput[]): Record<string, string | null
  * to compare, which is why the hash is taken over the very argv the session is spawned with rather
  * than over a hand-picked list that could drift from it.
  */
-export function computeStamp(s: Session, m: MachineConfig, cli: string): Omit<LaunchStamp, 'ts'> {
+export function computeStamp(
+  s: Session,
+  m: MachineConfig,
+  cli: string,
+  bundleInfo: RuntimeBundleInfo | null = currentRuntimeBundleInfo(),
+): Omit<LaunchStamp, 'ts'> {
   const argv = providerFor(s).buildArgv(s, m, cli, true);
   const normalized = argv.map((a) => a.split(s.uuid).join('<uuid>'));
   return {
@@ -106,6 +161,7 @@ export function computeStamp(s: Session, m: MachineConfig, cli: string): Omit<La
     // that could be read back out of it.
     inputs: digestMap(launchInputsFor(s, m)),
     dir: s.dir,
+    runtimeBundle: hasNativeRuntime(s) && bundleInfo !== null ? bundleInfo.digest : null,
     permissionMode: s.permissionMode ?? m.permissionMode,
     chatEnabled: chatEnabledFor(s, m),
     promptModules: [...s.promptModules].sort(),
@@ -127,15 +183,19 @@ export function launchStaleReasons(
   s: Session,
   m: MachineConfig,
   cli: string,
+  bundleInfo: RuntimeBundleInfo | null = currentRuntimeBundleInfo(),
 ): { reasons: string[]; unknown: string | null } {
   let now: Omit<LaunchStamp, 'ts'>;
   try {
-    now = computeStamp(s, m, cli);
+    now = computeStamp(s, m, cli, bundleInfo);
   } catch (error) {
     const cause = error instanceof Error ? error.message : String(error);
     return { reasons: [], unknown: `launch recipe cannot be built: ${cause}`.slice(0, 200) };
   }
-  return { reasons: staleReasons(stamp, now), unknown: null };
+  return {
+    reasons: staleReasons(stamp, now, { bundleMtimeMs: bundleInfo?.mtimeMs ?? null }),
+    unknown: null,
+  };
 }
 
 /**
@@ -143,7 +203,11 @@ export function launchStaleReasons(
  * A MISSING stamp yields empty too: "we don't know" must never be displayed as "stale", or the
  * first upgrade of stitchmux itself would paint the whole fleet red for no reason.
  */
-export function staleReasons(stamp: LaunchStamp | null, now: Omit<LaunchStamp, 'ts'>): string[] {
+export function staleReasons(
+  stamp: LaunchStamp | null,
+  now: Omit<LaunchStamp, 'ts'>,
+  options?: { readonly bundleMtimeMs?: number | null },
+): string[] {
   if (stamp === null) return [];
   const out: string[] = [];
   // NOTE what is NOT compared: `version`. It was, and it did exactly what the paragraph above warns
@@ -184,6 +248,22 @@ export function staleReasons(stamp: LaunchStamp | null, now: Omit<LaunchStamp, '
   // signal is that the declared directory differs from the one this session was launched in, not
   // that some path is missing.
   if (stamp.dir !== null && stamp.dir !== now.dir) out.push('dir');
+  // Resident native owners execute the installed `stitchmux.js` bundle in-memory, so replacing the
+  // bundle during a development install or `stitchmux update` only reaches them on restart. Interactive TUI
+  // sessions keep `now.runtimeBundle === null` because their hooks re-resolve the binary per call.
+  if (now.runtimeBundle !== undefined && now.runtimeBundle !== null) {
+    const priorBundle = stamp.runtimeBundle ?? null;
+    if (priorBundle !== null) {
+      if (priorBundle !== now.runtimeBundle) out.push('runtime-bundle');
+    } else if (
+      stamp.version !== now.version ||
+      (options?.bundleMtimeMs !== undefined &&
+        options.bundleMtimeMs !== null &&
+        stamp.ts < options.bundleMtimeMs)
+    ) {
+      out.push('runtime-bundle');
+    }
+  }
   if (stamp.chatEnabled !== now.chatEnabled) out.push('chat');
   if (stamp.permissionMode !== now.permissionMode) out.push('mode');
   // Sorted on BOTH sides, not just when written: a stamp on disk may predate the sorting, and

@@ -15,6 +15,7 @@ import {
 } from './directHost.ts';
 import { hasTmuxHost, usesDirectSessionHost } from './hostKind.ts';
 
+export { pidExists } from '../external/terminate.ts';
 export {
   buildDirectChildEnv,
   type DirectSupervisorInventory,
@@ -23,7 +24,6 @@ export {
   directSupervisorsDir,
   isDirectSessionRunning,
   listDirectSupervisors,
-  pidExists,
   startDirectSupervisor,
   stopDirectSupervisor,
   stopDirectSupervisorIfGeneration,

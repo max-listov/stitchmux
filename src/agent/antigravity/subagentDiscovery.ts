@@ -18,6 +18,36 @@ import {
   readSubagentTranscriptTelemetry,
   type SubagentTelemetryCache,
 } from './subagentTelemetry.ts';
+import { readAntigravitySwarmMembers, swarmMembersStamp } from './swarm.ts';
+
+export interface SubagentDiscoveryStamps {
+  db: string;
+  transcript: string;
+  children?: string;
+  parentContext?: string;
+  swarm?: string;
+}
+
+function stampsUnchanged(
+  prev: SubagentDiscoveryStamps,
+  next: {
+    readonly db: string;
+    readonly transcript: string;
+    readonly children: string;
+    readonly parentContext: string;
+    readonly swarm: string;
+  },
+  hasMissingMeta: boolean,
+): boolean {
+  const transcriptChanged = next.transcript !== prev.transcript;
+  return (
+    next.db === prev.db &&
+    next.children === (prev.children ?? '') &&
+    next.parentContext === (prev.parentContext ?? '') &&
+    next.swarm === (prev.swarm ?? '') &&
+    (!hasMissingMeta || !transcriptChanged)
+  );
+}
 
 /**
  * Discover bounded child subagent summaries for a parent Antigravity session by merging live
@@ -45,12 +75,17 @@ export function discoverAntigravitySubagents(
 
   for (const row of dbRows) {
     const meta = knownMeta.get(row.conversationId);
+    const telemetry = readTelemetry(row.conversationId);
     const enrichment = buildSubagentEnrichment({
       state: row.state,
       dbLastModifiedTime: row.lastModifiedTime,
       parentContext,
-      telemetry: readTelemetry(row.conversationId),
+      telemetry,
     });
+    const stepCount =
+      row.stepCount !== null && telemetry.stepCount !== null
+        ? Math.max(row.stepCount, telemetry.stepCount)
+        : (telemetry.stepCount ?? row.stepCount);
     const parsed = RuntimeSubagentSchema.safeParse({
       conversationId: row.conversationId,
       parentSessionId: row.parentConversationId,
@@ -58,7 +93,7 @@ export function discoverAntigravitySubagents(
       typeName: meta?.typeName ?? null,
       agentName: row.agentName,
       state: row.state,
-      stepCount: row.stepCount,
+      stepCount,
       nestingDepth: row.nestingDepth,
       directInput: false,
       context: enrichment.context,
@@ -68,15 +103,53 @@ export function discoverAntigravitySubagents(
     if (parsed.success) byId.set(row.conversationId, parsed.data);
   }
 
+  // Merge live native swarm workers from `brain/<parentId>/.system_generated/swarm/members.json`.
+  const swarmMembers = readAntigravitySwarmMembers(dataDir, parentSessionId);
+  for (const member of swarmMembers) {
+    const existing = byId.get(member.conversationId);
+    if (existing !== undefined) {
+      const mergedState =
+        existing.state === 'killed' || member.state === 'killed' ? 'killed' : member.state;
+      const parsed = RuntimeSubagentSchema.safeParse({
+        ...existing,
+        role: existing.role ?? member.role,
+        typeName: 'swarm',
+        agentName: member.agentName ?? existing.agentName,
+        state: mergedState,
+        nestingDepth: existing.nestingDepth ?? member.nestingDepth,
+        activeStep: mergedState === 'working' ? (existing.activeStep ?? null) : null,
+      });
+      if (parsed.success) byId.set(member.conversationId, parsed.data);
+      continue;
+    }
+    if (byId.size >= MAX_SUBAGENTS) continue;
+    const telemetry = readTelemetry(member.conversationId);
+    const enrichment = buildSubagentEnrichment({
+      state: member.state,
+      dbLastModifiedTime: null,
+      parentContext,
+      telemetry,
+    });
+    const parsed = RuntimeSubagentSchema.safeParse({
+      ...member,
+      stepCount: telemetry.stepCount,
+      context: enrichment.context,
+      activeStep: enrichment.activeStep,
+      updatedAt: enrichment.updatedAt,
+    });
+    if (parsed.success) byId.set(member.conversationId, parsed.data);
+  }
+
   // Include freshly spawned subagents observed from `invoke_subagent` before SQLite flushes.
   for (const [conversationId, meta] of knownMeta) {
     if (byId.size >= MAX_SUBAGENTS) break;
     if (byId.has(conversationId) || !ANTIGRAVITY_UUID_RE.test(conversationId)) continue;
+    const telemetry = readTelemetry(conversationId);
     const enrichment = buildSubagentEnrichment({
       state: 'unknown',
       dbLastModifiedTime: null,
       parentContext,
-      telemetry: readTelemetry(conversationId),
+      telemetry,
     });
     const parsed = RuntimeSubagentSchema.safeParse({
       conversationId,
@@ -85,7 +158,7 @@ export function discoverAntigravitySubagents(
       typeName: meta.typeName,
       agentName: null,
       state: 'unknown',
-      stepCount: null,
+      stepCount: telemetry.stepCount,
       nestingDepth: 1,
       directInput: false,
       context: enrichment.context,
@@ -108,7 +181,7 @@ export function syncAntigravitySubagents(input: {
   parentId: string;
   transcriptPath: string | null;
   force: boolean;
-  stamps: { db: string; transcript: string; children?: string; parentContext?: string };
+  stamps: SubagentDiscoveryStamps;
   current: readonly RuntimeSubagent[];
   known: ReadonlyMap<string, SubagentInvocationMeta>;
   seed: (entries: ReadonlyMap<string, SubagentInvocationMeta>) => void;
@@ -117,6 +190,7 @@ export function syncAntigravitySubagents(input: {
 }): RuntimeSubagent[] | null {
   const dbStamp = subagentDbStamp(input.dataDir);
   const transcriptStamp = subagentTranscriptStamp(input.transcriptPath);
+  const swarmStamp = swarmMembersStamp(input.dataDir, input.parentId);
   const trackedIds = [
     ...new Set([...input.current.map((s) => s.conversationId), ...input.known.keys()]),
   ];
@@ -130,20 +204,26 @@ export function syncAntigravitySubagents(input: {
       : `${input.parentContext.model ?? ''}:${input.parentContext.limitTokens}`;
   const hasMissingMeta = input.current.some((sub) => sub.role === null && sub.typeName === null);
   const transcriptChanged = transcriptStamp !== input.stamps.transcript;
-  const childrenChanged = childrenStamp !== (input.stamps.children ?? '');
-  const parentContextChanged = parentCtxStamp !== (input.stamps.parentContext ?? '');
   if (
     !input.force &&
-    dbStamp === input.stamps.db &&
-    !childrenChanged &&
-    !parentContextChanged &&
-    (!hasMissingMeta || !transcriptChanged)
+    stampsUnchanged(
+      input.stamps,
+      {
+        db: dbStamp,
+        transcript: transcriptStamp,
+        children: childrenStamp,
+        parentContext: parentCtxStamp,
+        swarm: swarmStamp,
+      },
+      hasMissingMeta,
+    )
   ) {
     return null;
   }
   input.stamps.db = dbStamp;
   input.stamps.children = childrenStamp;
   input.stamps.parentContext = parentCtxStamp;
+  input.stamps.swarm = swarmStamp;
   let subagents = discoverAntigravitySubagents(input.dataDir, input.parentId, input.known, {
     parentContext: input.parentContext ?? null,
     ...(input.cache === undefined ? {} : { cache: input.cache }),
@@ -163,5 +243,14 @@ export function syncAntigravitySubagents(input: {
       });
     }
   }
+  const finalTrackedIds = [
+    ...new Set([...subagents.map((s) => s.conversationId), ...input.known.keys()]),
+  ];
+  const finalChildPaths = finalTrackedIds.map((id) =>
+    antigravityChildTranscriptPath(input.dataDir, id),
+  );
+  input.stamps.children = input.cache
+    ? input.cache.stampFor(finalChildPaths)
+    : finalChildPaths.map((p) => subagentTranscriptStamp(p)).join('|');
   return subagents.length > 0 || input.current.length > 0 ? subagents : null;
 }

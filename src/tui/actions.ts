@@ -86,8 +86,7 @@ export async function sendMessage(m: MachineConfig, name: string, text: string):
 /** Outcome of an adopt attempt from the TUI: adopted cleanly, or blocked by live writers
  *  (the caller then offers fork/takeover), or failed. */
 export type OwnershipResult =
-  | { ok: true; name: string }
-  | { ok: false; writers: Writer[] | null; error: string };
+  { ok: true; name: string } | { ok: false; writers: Writer[] | null; error: string };
 
 export interface ExternalActionDependencies {
   adoptAntigravity?: typeof adoptAntigravityExternal;

@@ -2,11 +2,12 @@ import { z } from 'zod';
 import type { PlanLimits, PlanWindow } from '../runtime/planLimitsSchema.ts';
 
 /**
- * What `agy -p "/usage" --output-format json` prints, read into StitchMux's unified plan windows.
+ * What `agy usage --json` prints, read into StitchMux's unified plan windows.
  *
- * The `/usage` slash command is handled locally by `agy` without running a model turn
- * (`num_turns: 0`, `command.name: "usage"`). Any answer that ran a turn or executed another command
- * is refused fail-closed so an unexpected prompt response can never be stored as quota data.
+ * The `usage` subcommand is handled locally by `agy` without running a model turn or creating a
+ * saved conversation (`num_turns: 0`, `command.name: "usage"`). Any answer that ran a turn or
+ * executed another command is refused fail-closed so an unexpected response can never be stored
+ * as quota data.
  *
  * Sign convention: `agy` reports `remaining_fraction` (fraction LEFT, 0..1), whereas StitchMux's
  * `PlanWindow.percent` is percentage USED (0..100). An unstarted window reports epoch zero
@@ -76,23 +77,23 @@ export function parseAntigravityUsage(text: string, now: number): AntigravityUsa
     return {
       ok: false,
       error: first
-        ? `agy /usage returned invalid JSON: ${first}`
-        : 'agy /usage returned empty output',
+        ? `agy usage returned invalid JSON: ${first}`
+        : 'agy usage returned empty output',
     };
   }
   const parsed = AntigravityUsageJsonSchema.safeParse(raw);
   if (!parsed.success) {
-    return { ok: false, error: 'agy /usage response did not match the expected JSON shape' };
+    return { ok: false, error: 'agy usage response did not match the expected JSON shape' };
   }
   const data = parsed.data;
   if (data.status !== 'SUCCESS') {
-    return { ok: false, error: `agy /usage status was ${data.status.slice(0, 64)}` };
+    return { ok: false, error: `agy usage status was ${data.status.slice(0, 64)}` };
   }
   if (data.num_turns !== 0) {
-    return { ok: false, error: `agy /usage executed ${data.num_turns} model turn(s)` };
+    return { ok: false, error: `agy usage executed ${data.num_turns} model turn(s)` };
   }
   if (data.command?.name !== 'usage' || data.command.data === undefined) {
-    return { ok: false, error: 'agy /usage did not return local usage command data' };
+    return { ok: false, error: 'agy usage did not return local usage command data' };
   }
 
   const windows: PlanWindow[] = [];
@@ -117,7 +118,7 @@ export function parseAntigravityUsage(text: string, now: number): AntigravityUsa
   }
 
   if (windows.length === 0) {
-    return { ok: false, error: 'agy /usage reported no active quota windows' };
+    return { ok: false, error: 'agy usage reported no active quota windows' };
   }
 
   return {
@@ -138,7 +139,7 @@ const OAUTH_SUCCESS_RE = /OAuth:\s*authenticated successfully as\s+([^\s,;]+)/;
 
 /**
  * Extract the authenticated account email and auth method emitted by `agy` into a dedicated
- * `--log-file` during our own `/usage` probe. Never reads or parses any credential/token value.
+ * `--log-file` during our own `usage` probe. Never reads or parses any credential/token value.
  */
 export function parseAntigravityLogIdentity(logText: string): {
   email: string | null;

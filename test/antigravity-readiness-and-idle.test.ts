@@ -2,18 +2,27 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildAntigravityDriverConfig } from '../src/agent/antigravity/acpMeta.ts';
+import type { AcpDriver } from 'stitchkit/agent-executor/acp';
+import { createStubAcpSession } from 'stitchkit/agent-executor/testing';
+import {
+  buildAntigravityDriverConfig,
+  configuredAntigravityAcpMode,
+} from '../src/agent/antigravity/acpMeta.ts';
 import {
   readAntigravityModels,
   validateAntigravitySelection,
   writeAntigravityCatalog,
 } from '../src/agent/antigravity/catalog.ts';
-import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
+import {
+  AntigravityOwner,
+  isRetryableAntigravityResumeTimeout,
+} from '../src/agent/antigravity/owner.ts';
 import {
   antigravityAcpArgs,
   readAntigravityVersion,
   resetAntigravityVersionMemoryCache,
 } from '../src/agent/antigravity/preflight.ts';
+import { formatAntigravityRuntimeFailure } from '../src/agent/antigravity/process.ts';
 import { validateClaudeSelection, writeClaudeCatalog } from '../src/agent/claude/native/catalog.ts';
 import { loadAckedIds } from '../src/chat/ackLog.ts';
 import { loadCursors } from '../src/chat/cursors.ts';
@@ -38,6 +47,7 @@ import { readRuntimeInput } from '../src/runtime/input.ts';
 import { nativeProvider } from '../src/runtime/provider.ts';
 import { initialTurnOptions, readSelection } from '../src/runtime/selection.ts';
 import { NativeTurnOptionsSchema } from '../src/runtime/selectionSchema.ts';
+import { writeRuntimeMode } from '../src/runtime/sessionMode.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { appendSession } from '../src/session/registry.ts';
 import type { ChatMessage, Session } from '../src/types.ts';
@@ -336,6 +346,8 @@ test('selection.update succeeds immediately after terminal before delivery reaps
 
     // Negative control C: sending a second due message via control API wakes delivery AND blocks
     // selection.update with 409 NOT_IDLE even though msg1's pickup is settled.
+    const wakesBeforeSend2 = deliveryWakes;
+    expect(wakesBeforeSend2).toBe(1);
     const sent2 = await client['message.send']({
       messageId: crypto.randomUUID(),
       target,
@@ -343,7 +355,7 @@ test('selection.update succeeds immediately after terminal before delivery reaps
       communicationAuthorization,
     });
     expect(sent2.accepted).toBe(true);
-    expect(deliveryWakes).toBe(1);
+    expect(deliveryWakes).toBe(wakesBeforeSend2 + 1);
     expect(blockingInbound(f.m, admitted, Date.now()).map((m) => m.id)).toEqual([sent2.messageId]);
     await expect(
       client['selection.update']({
@@ -674,6 +686,291 @@ test('Antigravity ACP omits --sandbox for unsandboxed full-access sessions and p
       '--sandbox',
       '--include-default-customizations=false',
     ]);
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('buildAntigravityDriverConfig inherits session/machine permissionMode, prioritizes savedMode, and keeps delegated fail-closed', async () => {
+  const f = antigravityFixture();
+  try {
+    const generation = crypto.randomUUID();
+    const session: Session = { ...f.session, registrationGeneration: generation };
+    const makeCfg = (overrides: {
+      m?: Partial<typeof f.m>;
+      session?: Partial<Session>;
+      delegated?: Parameters<typeof buildAntigravityDriverConfig>[0]['delegated'];
+    }) =>
+      buildAntigravityDriverConfig({
+        m: { ...f.m, ...overrides.m },
+        session: { ...session, ...overrides.session },
+        executable: f.m.antigravityBin ?? '/usr/bin/agy',
+        dirFlags: [],
+        dataDir: f.m.antigravityDataDir ?? f.dir,
+        extraEnv: {},
+        delegated: overrides.delegated ?? null,
+        sandboxProfile: undefined,
+        resolveFile: async () => new Uint8Array(),
+      });
+
+    // Unconfigured machine default ('auto') and non-ACP modes stay on ACP default (mode: undefined).
+    expect(makeCfg({ m: { permissionMode: 'auto' } }).mode).toBeUndefined();
+    expect(makeCfg({ m: { permissionMode: 'manual' } }).mode).toBeUndefined();
+    expect(makeCfg({ m: { permissionMode: 'dontAsk' } }).mode).toBeUndefined();
+
+    // Positive control: machine permissionMode maps onto ACP mode when no savedMode exists.
+    expect(makeCfg({ m: { permissionMode: 'bypassPermissions' } }).mode).toBe('auto');
+    expect(makeCfg({ m: { permissionMode: 'acceptEdits' } }).mode).toBe('accept-edits');
+    expect(makeCfg({ m: { permissionMode: 'plan' } }).mode).toBe('plan');
+
+    // Positive control: per-session permissionMode overrides machine default (both up and down).
+    expect(
+      makeCfg({
+        m: { permissionMode: 'bypassPermissions' },
+        session: { permissionMode: 'plan' },
+      }).mode,
+    ).toBe('plan');
+    expect(
+      makeCfg({
+        m: { permissionMode: 'bypassPermissions' },
+        session: { permissionMode: 'manual' },
+      }).mode,
+    ).toBeUndefined();
+    expect(
+      makeCfg({
+        m: { permissionMode: 'auto' },
+        session: { permissionMode: 'bypassPermissions' },
+      }).mode,
+    ).toBe('auto');
+
+    // Priority: a completed savedMode for the current generation overrides session & machine defaults.
+    await writeRuntimeMode(f.m, session, {
+      operationId: crypto.randomUUID(),
+      generation,
+      mode: 'acceptEdits',
+      phase: 'complete',
+      reason: null,
+    });
+    expect(
+      makeCfg({
+        m: { permissionMode: 'bypassPermissions' },
+        session: { permissionMode: 'plan' },
+      }).mode,
+    ).toBe('accept-edits');
+
+    // Priority (downgrade): an explicit savedMode of 'default' prevents re-escalation to machine bypassPermissions.
+    await writeRuntimeMode(f.m, session, {
+      operationId: crypto.randomUUID(),
+      generation,
+      mode: 'default',
+      phase: 'complete',
+      reason: null,
+    });
+    expect(makeCfg({ m: { permissionMode: 'bypassPermissions' } }).mode).toBe('default');
+
+    // Stale generation savedMode is ignored and falls back to configured mode.
+    await writeRuntimeMode(f.m, session, {
+      operationId: crypto.randomUUID(),
+      generation: crypto.randomUUID(),
+      mode: 'plan',
+      phase: 'complete',
+      reason: null,
+    });
+    expect(makeCfg({ m: { permissionMode: 'bypassPermissions' } }).mode).toBe('auto');
+
+    // Negative control: delegated read-only sessions stay fail-closed even when machine, session,
+    // and savedMode all request bypassPermissions.
+    await writeRuntimeMode(f.m, session, {
+      operationId: crypto.randomUUID(),
+      generation,
+      mode: 'bypassPermissions',
+      phase: 'complete',
+      reason: null,
+    });
+    expect(
+      makeCfg({
+        m: { permissionMode: 'bypassPermissions' },
+        session: { permissionMode: 'bypassPermissions' },
+        delegated: {
+          includeDefaultCustomizations: false,
+          sandboxProfile: 'workspace-readonly',
+        },
+      }).mode,
+    ).toBeUndefined();
+
+    // Negative control: root daemon without allowEscalatedUnderRoot refuses bypassPermissions escalation.
+    expect(configuredAntigravityAcpMode('bypassPermissions', true, false)).toBeUndefined();
+    expect(configuredAntigravityAcpMode('bypassPermissions', true, true)).toBe('auto');
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('AntigravityOwner retries once on session/resume timeout, stays fail-closed on non-timeout or exhausted retries, and surfaces concise lifecycle errors', async () => {
+  const f = antigravityFixture();
+  try {
+    const threadId = crypto.randomUUID();
+    const generation = crypto.randomUUID();
+    const resumedSession: Session = {
+      ...f.session,
+      registrationGeneration: generation,
+      nativeSession: { runtime: 'antigravity', id: threadId, version: '1.5.27' },
+    };
+
+    const cfg = buildAntigravityDriverConfig({
+      m: f.m,
+      session: resumedSession,
+      executable: f.m.antigravityBin ?? '/usr/bin/agy',
+      dirFlags: [],
+      dataDir: f.m.antigravityDataDir ?? f.dir,
+      extraEnv: {},
+      delegated: null,
+      sandboxProfile: undefined,
+      resolveFile: async () => new Uint8Array(),
+    });
+    expect(cfg.requestTimeoutMs).toBe(60_000);
+
+    // Helper classification: local ACP open/resume timeouts are retryable; others are not.
+    expect(
+      isRetryableAntigravityResumeTimeout(
+        new Error('session/resume had no answer within 60000 ms'),
+      ),
+    ).toBe(true);
+    expect(
+      isRetryableAntigravityResumeTimeout(new Error('session/load had no answer within 60000 ms')),
+    ).toBe(true);
+    expect(isRetryableAntigravityResumeTimeout(new Error('You are not logged in'))).toBe(false);
+    expect(isRetryableAntigravityResumeTimeout(new DOMException('Aborted', 'AbortError'))).toBe(
+      false,
+    );
+
+    // Positive control: first session/resume timeout retries once with a fresh ACP open and succeeds.
+    let positiveAttempts = 0;
+    const positiveReported: unknown[] = [];
+    const stubSession = createStubAcpSession({
+      nativeThreadId: threadId,
+      configOptions: [
+        {
+          id: 'model',
+          category: 'model',
+          currentValue: 'gemini-4-neon',
+          options: [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
+        },
+        { id: 'mode', category: 'mode', currentValue: 'default', options: [] },
+      ],
+    });
+    const retryOnceDriver = (() =>
+      ({
+        open: async () => {
+          positiveAttempts += 1;
+          if (positiveAttempts === 1) {
+            throw new Error('session/resume had no answer within 60000 ms');
+          }
+          return stubSession;
+        },
+        close: async () => undefined,
+      }) as unknown as AcpDriver) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
+
+    const ownerOk = new AntigravityOwner(
+      f.m,
+      resumedSession,
+      async (err) => {
+        positiveReported.push(err);
+      },
+      retryOnceDriver,
+      100,
+      0,
+    );
+    await ownerOk.open();
+    try {
+      expect(positiveAttempts).toBe(2);
+      expect(positiveReported).toHaveLength(1);
+      expect(readManagedRuntimeStatus(f.m, ownerOk.identity).snapshot?.state).toBe('idle');
+    } finally {
+      await ownerOk.close();
+    }
+
+    // Negative control 1: two consecutive session/resume timeouts stop at 2 attempts and throw.
+    let exhaustedAttempts = 0;
+    const alwaysTimeoutDriver = (() =>
+      ({
+        open: async () => {
+          exhaustedAttempts += 1;
+          throw new Error('session/resume had no answer within 60000 ms');
+        },
+        close: async () => undefined,
+      }) as unknown as AcpDriver) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
+    const ownerFail = new AntigravityOwner(
+      f.m,
+      resumedSession,
+      async () => undefined,
+      alwaysTimeoutDriver,
+      100,
+      0,
+    );
+    await expect(ownerFail.open()).rejects.toThrow('session/resume had no answer within 60000 ms');
+    expect(exhaustedAttempts).toBe(2);
+
+    // Negative control 2: non-timeout failures and fresh session/new opens do NOT retry.
+    let authAttempts = 0;
+    const authFailDriver = (() =>
+      ({
+        open: async () => {
+          authAttempts += 1;
+          throw new Error('You are not logged into Antigravity');
+        },
+        close: async () => undefined,
+      }) as unknown as AcpDriver) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
+    const ownerAuth = new AntigravityOwner(
+      f.m,
+      resumedSession,
+      async () => undefined,
+      authFailDriver,
+      100,
+      0,
+    );
+    await expect(ownerAuth.open()).rejects.toThrow('You are not logged into Antigravity');
+    expect(authAttempts).toBe(1);
+
+    let freshAttempts = 0;
+    const freshTimeoutDriver = (() =>
+      ({
+        open: async () => {
+          freshAttempts += 1;
+          throw new Error('initialize had no answer within 60000 ms');
+        },
+        close: async () => undefined,
+      }) as unknown as AcpDriver) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
+    const freshSession: Session = {
+      ...f.session,
+      registrationGeneration: generation,
+      nativeSession: undefined,
+    };
+    const ownerFresh = new AntigravityOwner(
+      f.m,
+      freshSession,
+      async () => undefined,
+      freshTimeoutDriver,
+      100,
+      0,
+    );
+    await expect(ownerFresh.open()).rejects.toThrow('initialize had no answer within 60000 ms');
+    expect(freshAttempts).toBe(1);
+
+    // Lifecycle failure formatting: surfaces concise cause, scrubs secrets/paths, keeps log pointer.
+    const formattedTimeout = formatAntigravityRuntimeFailure(
+      'agent-a',
+      new Error('session/resume had no answer within 60000 ms\n    at stack:1:1'),
+    );
+    expect(formattedTimeout).toBe(
+      'Antigravity runtime failed: session/resume had no answer within 60000 ms (run `stitchmux logs agent-a` for details)',
+    );
+    const leaked = ['Bearer secret-tok', 'en-12345 at /Users/', 'u/file.json'].join('');
+    const formattedSecret = formatAntigravityRuntimeFailure('agent-a', new Error(leaked));
+    expect(formattedSecret).not.toContain('secret-token-12345');
+    expect(formattedSecret).not.toContain(['/Users/', 'u/file.json'].join(''));
+    expect(formattedSecret).toContain('[REDACTED]');
+    expect(formattedSecret).toContain('stitchmux logs agent-a');
   } finally {
     rmSync(f.dir, { recursive: true, force: true });
   }

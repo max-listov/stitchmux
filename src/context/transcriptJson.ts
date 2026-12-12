@@ -1,5 +1,6 @@
 import { DEFAULT_TEXT_LIMIT } from '../agent/transcript/normalize.ts';
 import type { TranscriptRead } from '../agent/transcript/transcriptRead.ts';
+import { parseTranscriptMessageEnvelope } from '../chat/envelope.ts';
 import { rcName } from '../config/machine.ts';
 import type { MachineConfig, Session, TranscriptJson } from '../types.ts';
 import { VERSION } from '../util/version.ts';
@@ -30,7 +31,16 @@ export async function transcriptJson(
   );
   const messages = read.messages.map((message) => {
     const sender = judge(message);
-    return sender === null ? message : { ...message, sender };
+    const envelope =
+      message.role === 'user' && message.kind === 'message' && message.text !== null
+        ? parseTranscriptMessageEnvelope(message.text)
+        : null;
+    if (sender === null && envelope === null) return message;
+    return {
+      ...message,
+      ...(sender === null ? {} : { sender }),
+      ...(envelope === null ? {} : { envelope }),
+    };
   });
   return transcriptReadJson(m, s, { ...read, messages });
 }

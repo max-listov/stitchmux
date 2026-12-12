@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { DiagnosticJournalStatusSchema } from 'stitchkit/application';
 import { escalationRefusal } from '../agent/claude/launch.ts';
+import { type ClaudeTemporaryReport, claudeTemporaryReport } from '../agent/claude/temporary.ts';
 import { UNKNOWN_CODEX_PANE } from '../agent/codex/pane.ts';
 import { supportsManagedInput } from '../agent/index.ts';
 import { envFilePath, envInput, inheritedEnvInput } from '../agent/launch/launchInputs.ts';
@@ -74,6 +75,7 @@ export async function daemonState(
  * told everything was fine exactly when a person reading the text was told it was not.
  */
 export interface DoctorReport {
+  claudeTemporary: ClaudeTemporaryReport | null;
   version: string;
   generatedAt: string;
   os: NodeJS.Platform;
@@ -111,9 +113,13 @@ export interface DoctorReport {
 }
 
 export async function buildDoctorReport(m: MachineConfig): Promise<DoctorReport> {
-  const [daemon, macos] = await Promise.all([
+  const claude = loadSessions(m).filter((session) => session.agent === 'claude');
+  const [daemon, macos, claudeTemporary] = await Promise.all([
     daemonState(PLATFORM, m.bootLabel),
     macosRuntimeState(m),
+    claude.length || (m.claudeBin && existsSync(m.claudeBin))
+      ? claudeTemporaryReport(m, claude)
+      : null,
   ]);
   // The fleet map is verified for both outputs: a mis-mapped alias is the single failure that
   // silently delivers mail to the wrong machine, and the reader least able to eyeball a warning is
@@ -191,6 +197,7 @@ export async function buildDoctorReport(m: MachineConfig): Promise<DoctorReport>
     launchInputs: externalInputOrigins(m),
     daemon,
     macos,
+    claudeTemporary,
     chat: { stalled, unreadableRecords, problems },
     atPrompt,
   };

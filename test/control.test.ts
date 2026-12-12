@@ -24,6 +24,7 @@ import { ContentBuffer } from '../src/content/buffer.ts';
 import { ContentWriter } from '../src/content/store.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
 import { CONTROL_MAX_BYTES, CONTROL_MAX_READERS } from '../src/control/schema/core.ts';
+import { CONTROL_MESSAGE_MAX_JSON_BODY_BYTES } from '../src/control/schema/message.ts';
 import { currentControlSnapshot } from '../src/control/schema/runtimeOps.ts';
 import { createControlClient, createControlProxy } from '../src/control/transport/client.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
@@ -383,10 +384,23 @@ test.each(['client', 'proxy'] as const)(
       unix: f.socket,
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ body: 'x'.repeat(70_000) }),
+      body: JSON.stringify({ body: 'x'.repeat(CONTROL_MESSAGE_MAX_JSON_BODY_BYTES + 1024) }),
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({
+      error: {
+        code: 'BAD_REQUEST',
+        message: `JSON body exceeds the ${CONTROL_MESSAGE_MAX_JSON_BODY_BYTES}-byte limit`,
+      },
+    });
+    const otherEndpointResponse = await fetch('http://stitchmux.local/control/keys', {
+      unix: f.socket,
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'x'.repeat(70_000) }),
+    });
+    expect(otherEndpointResponse.status).toBe(400);
+    expect(await otherEndpointResponse.json()).toMatchObject({
       error: { code: 'BAD_REQUEST', message: 'JSON body exceeds the 65536-byte limit' },
     });
     const entered = Promise.withResolvers<void>(),

@@ -24,6 +24,7 @@ export function buildEnvelope(
     defer?: boolean;
     onBehalfOf?: string | null;
     notBefore?: string | null;
+    despitePlanLimit?: boolean;
     communicationAuthorization?: CommunicationAuthorization | null | undefined;
     communicationReceipt?:
       | (Omit<CommunicationReceipt, 'rootMessageId'> & { rootMessageId?: string })
@@ -60,5 +61,6 @@ export function buildEnvelope(
     defer: opts?.defer ?? true,
     onBehalfOf: opts?.onBehalfOf ?? null,
     notBefore: opts?.notBefore ?? null,
+    ...(opts?.despitePlanLimit === true ? { despitePlanLimit: true } : {}),
   });
 }

@@ -81,7 +81,7 @@ function cachedTranscriptEntry(m: TranscriptMessage): CachedTranscriptEntry {
   if (hit) return hit;
   let built: CachedTranscriptEntry;
   if (m.role === 'user' && m.kind === 'message') {
-    const p = parseFramedUserMessage(m.text ?? '', m.sender);
+    const p = parseFramedUserMessage(m.text ?? '', m.sender, m.envelope);
     built = {
       entry: {
         kind: 'user',

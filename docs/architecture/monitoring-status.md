@@ -4,7 +4,7 @@ description: A bounded local snapshot from the daemon observation loop, with no 
 type: architecture
 status: active
 created: 2026-08-27
-updated: 2026-12-04 21:30 +04:00
+updated: 2026-12-09 16:33 +04:00
 ---
 
 # Monitoring status
@@ -191,7 +191,11 @@ a managed lifecycle promise and is never relabelled as one in this snapshot.
   promise about total JS heap/RSS. The monitoring path uses the last-tail (message + conversation
   activity timestamp) and model caches. File device/inode, size, mtime and ctime invalidate
   replacement, rotation and truncation; active-turn liveness (`lastSignOfLife` / `turnState`)
-  reads raw transcript file mtime separately from user-facing `lastActivityAt`.
+  uses the latest real conversation record's timestamp (falling back to raw file mtime only when
+  that conversation record has no timestamp) and ignores activity at or before an idle
+  `SessionStart` or supervisor turn-close boundary, so non-turn bookkeeping appends
+  (`data-flow-records`, `file-history-snapshot`, `bridge-session`, `cost-state`) and local
+  slash-command harness wrappers (`/clear`) never flip an idle session to `working`.
 - Transient transcript reads retain bounded windows: a 120-line / 512 KiB fast tail for
   last-message and conversation activity that widens via `readTailUntil` up to 2000 lines / 4 MiB
   when trailing bookkeeping exceeds the fast window, and up to 4 MiB for model metadata. Raw
@@ -296,16 +300,18 @@ every few minutes and is stale after five.
   ask the same profile together make one call (a lock per profile; the second reads the first's answer).
 - Codex: a short `codex app-server` with `CODEX_HOME` answers `account/read` (`email`, `planType`, `type`)
   and `account/rateLimits/read`, mapped by the same reader the native Codex runtime uses.
-- Antigravity: before running `agy -p "/usage" --output-format json`, a fail-closed preflight
-  verifies cached login state (a valid `<dataDir>/antigravity-oauth-token` file for file-backed
-  profiles, or `antigravityAuthPresent` plus metadata-only `security find-generic-password -s gemini
-  -a antigravity` without `-w`/`-g` on macOS default profiles) so an unsigned profile never launches
-  an interactive browser OAuth window. Responses must satisfy `status === "SUCCESS"`,
+- Antigravity: before running `agy [--gemini_dir … --app_data_dir …] --log-file <file> usage --json`
+  (global directory and log flags precede the `usage` subcommand, which answers without creating a
+  saved conversation or `brain/` directory), a fail-closed preflight verifies cached login state (a
+  valid `<dataDir>/antigravity-oauth-token` file for file-backed profiles, or
+  `antigravityAuthPresent` plus metadata-only `security find-generic-password -s gemini -a
+  antigravity` without `-w`/`-g` on macOS default profiles) so an unsigned profile never launches an
+  interactive browser OAuth window. Responses must satisfy `status === "SUCCESS"`,
   `num_turns === 0`, and `command.name === "usage"`; `remaining_fraction` is inverted into used
   percentage, `reset_time <= 1970-01-01T00:00:00Z` normalizes to `resetsAt: null`, and buckets with
   `disabled: true` are omitted. Account identity comes from `id_token_email` / `auth_method` in
   `antigravity-oauth-token` (the `token` field is never read), or for Keychain-backed default
-  profiles from the ephemeral `--log-file` written by the `/usage` command itself (`applyAuthResult:
+  profiles from the ephemeral `--log-file` written by the `usage` command itself (`applyAuthResult:
   email=…`), with zero Keychain secret reads. Named profiles pass `--gemini_dir`/`--app_data_dir`
   and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`.
 

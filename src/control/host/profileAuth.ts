@@ -23,6 +23,8 @@ import { compareSemver } from '../../util/version.ts';
 import { profileAllowedForGrant } from '../grants/policy.ts';
 import type { AppGrantRecord } from '../grants/schema.ts';
 import { refusals } from '../schema/refusals.ts';
+import { respondAntigravityCodeAuth, startAntigravityCodeAuth } from './antigravityAuthFlow.ts';
+import { logoutAntigravityProfile } from './antigravityLogoutRpc.ts';
 import {
   type BrowserAuthLaunchResult,
   canOpenDesktopBrowser,
@@ -30,6 +32,14 @@ import {
 } from './authProcess.ts';
 import {
   type ProfileAgent,
+  type ProfileAuthLogoutInput,
+  ProfileAuthLogoutInputSchema,
+  type ProfileAuthLogoutResult,
+  ProfileAuthLogoutResultSchema,
+  type ProfileAuthRespondInput,
+  ProfileAuthRespondInputSchema,
+  type ProfileAuthRespondResult,
+  ProfileAuthRespondResultSchema,
   type ProfileAuthStartInput,
   ProfileAuthStartInputSchema,
   type ProfileAuthStartResult,
@@ -39,6 +49,42 @@ import {
   type ProfileSelectorInput,
   ProfileSelectorInputSchema,
 } from './schema.ts';
+
+function resolveAntigravityBinding(
+  m: MachineConfig,
+  profile: string,
+  createDir = false,
+): ReturnType<typeof selectAntigravityProfile> {
+  try {
+    return selectAntigravityProfile(m, profile, { allowMissingDir: true, createDir });
+  } catch {
+    throw refusals.errors.NOT_FOUND({ message: `Unknown Antigravity profile: ${profile}` });
+  }
+}
+
+async function resolveAntigravityCli(
+  m: MachineConfig,
+  forceFileStorage: boolean,
+  action: 'login' | 'logout',
+): Promise<{ ok: true; executable: string } | { ok: false; reason: string }> {
+  const executable = antigravityBin(m);
+  if (executable === undefined) {
+    return { ok: false, reason: 'Antigravity CLI (agy) is not configured on this host' };
+  }
+  const minVersion = forceFileStorage
+    ? ANTIGRAVITY_MULTIPROFILE_MIN_VERSION
+    : ANTIGRAVITY_MIN_VERSION;
+  const probed = await readAntigravityVersion(executable);
+  if (!probed.ok || compareSemver(probed.version, minVersion) < 0) {
+    return {
+      ok: false,
+      reason: probed.ok
+        ? `Antigravity ${action} requires agy ${minVersion} or newer (found ${probed.version})`
+        : `Antigravity version probe failed: ${probed.detail}`,
+    };
+  }
+  return { ok: true, executable };
+}
 
 function assertGrantProfileAllowed(
   grant: AppGrantRecord | null,
@@ -101,14 +147,7 @@ export async function getHostProfileAuthStatus(
   assertGrantProfileAllowed(grant, input.agent, input.profile);
 
   if (input.agent === 'antigravity') {
-    let binding: ReturnType<typeof selectAntigravityProfile>;
-    try {
-      binding = selectAntigravityProfile(m, input.profile, { allowMissingDir: true });
-    } catch {
-      throw refusals.errors.NOT_FOUND({
-        message: `Unknown Antigravity profile: ${input.profile}`,
-      });
-    }
+    const binding = resolveAntigravityBinding(m, input.profile);
     const launch = antigravityLaunchOptions(m, binding);
     const gate = await antigravityCanProbeUsage(launch.dataDir, {
       forceFileStorage: launch.forceFileStorage,
@@ -293,39 +332,31 @@ export async function startHostProfileAuth(
   }
 
   if (input.agent === 'antigravity') {
-    const binding = selectAntigravityProfile(m, input.profile, {
-      allowMissingDir: true,
-      createDir: true,
-    });
+    const binding = resolveAntigravityBinding(m, input.profile, true);
     const launch = antigravityLaunchOptions(m, binding);
-    const minVersion = launch.forceFileStorage
-      ? ANTIGRAVITY_MULTIPROFILE_MIN_VERSION
-      : ANTIGRAVITY_MIN_VERSION;
-    const executable = antigravityBin(m);
-    if (executable === undefined) {
-      return unsupportedAuth(
-        'antigravity',
-        input.profile,
-        'Antigravity CLI (agy) is not configured on this host',
-      );
+    const cli = await resolveAntigravityCli(m, launch.forceFileStorage, 'login');
+    if (!cli.ok) return unsupportedAuth('antigravity', input.profile, cli.reason);
+    const started = await startAntigravityCodeAuth({
+      executable: cli.executable,
+      dirFlags: launch.dirFlags,
+      forceFileStorage: launch.forceFileStorage,
+      profile: input.profile,
+      principalKey: grant?.grantId ?? 'owner',
+      signal,
+    });
+    if (!started.ok) {
+      throw refusals.errors.UNAVAILABLE({ message: started.reason });
     }
-    const probed = await readAntigravityVersion(executable);
-    if (!probed.ok || compareSemver(probed.version, minVersion) < 0) {
-      return unsupportedAuth(
-        'antigravity',
-        input.profile,
-        probed.ok
-          ? `Antigravity login requires agy ${minVersion} or newer (found ${probed.version})`
-          : `Antigravity version probe failed: ${probed.detail}`,
-      );
-    }
-    return externalAuthRequired(
-      'antigravity',
-      input.profile,
-      [executable, 'acp', ...launch.dirFlags, '--login'],
-      launch.extraEnv,
-      'Antigravity CLI login reads the OAuth authorization code from an interactive terminal and exits immediately when stdin is closed',
-    );
+    return ProfileAuthStartResultSchema.parse({
+      outcome: 'code-entry',
+      agent: 'antigravity',
+      profile: input.profile,
+      flowId: started.flowId,
+      authorizationUrl: started.authorizationUrl,
+      expiresAt: started.expiresAt,
+      detail:
+        'Open the Google authorization URL, then submit the resulting code or callback URL via profile.authRespond',
+    });
   }
 
   if (input.agent === 'claude') {
@@ -394,5 +425,134 @@ export async function startHostProfileAuth(
     env,
     launched,
     'Codex browser login started on local callback server; complete sign-in in your browser',
+  );
+}
+
+/**
+ * Complete a pending code-entry OAuth flow (`profile.authRespond`) by submitting the authorization
+ * code or callback URL to the tracked login subprocess owned by the caller principal.
+ */
+export async function respondHostProfileAuth(
+  m: MachineConfig,
+  grant: AppGrantRecord | null,
+  rawInput: ProfileAuthRespondInput,
+  signal?: AbortSignal,
+): Promise<ProfileAuthRespondResult> {
+  const input = ProfileAuthRespondInputSchema.parse(rawInput);
+  assertGrantProfileAllowed(grant, input.agent, input.profile);
+
+  if (input.agent !== 'antigravity') {
+    throw refusals.errors.INVALID_INPUT({
+      message: `Agent ${input.agent} does not support code-entry authentication responses`,
+    });
+  }
+
+  const binding = resolveAntigravityBinding(m, input.profile);
+  const launch = antigravityLaunchOptions(m, binding);
+
+  const response = await respondAntigravityCodeAuth({
+    flowId: input.flowId,
+    profile: input.profile,
+    principalKey: grant?.grantId ?? 'owner',
+    codeOrUrl: input.codeOrUrl,
+    signal,
+  });
+  if (response.kind === 'not-found') throw refusals.errors.NOT_FOUND({ message: response.reason });
+  if (response.kind === 'invalid-input') {
+    throw refusals.errors.INVALID_INPUT({ message: response.reason });
+  }
+  if (response.kind === 'failed') {
+    return ProfileAuthRespondResultSchema.parse({
+      outcome: 'failed',
+      agent: 'antigravity',
+      profile: input.profile,
+      reason: response.reason,
+    });
+  }
+
+  const status = await getHostProfileAuthStatus(
+    m,
+    grant,
+    { agent: 'antigravity', profile: input.profile },
+    signal,
+  );
+  if (status.loggedIn !== true) {
+    return ProfileAuthRespondResultSchema.parse({
+      outcome: 'failed',
+      agent: 'antigravity',
+      profile: input.profile,
+      reason: status.error
+        ? `Antigravity login exited without persisting credentials (${status.error})`
+        : 'Antigravity login exited without persisting credentials; start sign-in again',
+    });
+  }
+  return ProfileAuthRespondResultSchema.parse({
+    outcome: 'authenticated',
+    agent: 'antigravity',
+    profile: input.profile,
+    email: status.email,
+    authMethod: status.authMethod ?? (launch.forceFileStorage ? 'file-oauth' : 'default'),
+    detail: 'Antigravity sign-in completed',
+  });
+}
+
+/**
+ * Sign out a provider profile (`profile.authLogout`). For Antigravity, refuses with
+ * `PRECONDITION_FAILED` if live sessions are running on that profile and otherwise performs an
+ * ACP `initialize` → `logout` handshake.
+ */
+export async function logoutHostProfileAuth(
+  m: MachineConfig,
+  grant: AppGrantRecord | null,
+  rawInput: ProfileAuthLogoutInput,
+  signal?: AbortSignal,
+): Promise<ProfileAuthLogoutResult> {
+  const input = ProfileAuthLogoutInputSchema.parse(rawInput);
+  assertGrantProfileAllowed(grant, input.agent, input.profile);
+
+  if (input.agent !== 'antigravity') {
+    return ProfileAuthLogoutResultSchema.parse({
+      outcome: 'unsupported',
+      agent: input.agent,
+      profile: input.profile,
+      reason: `Programmatic logout is not supported for ${input.agent} profiles`,
+    });
+  }
+
+  const binding = resolveAntigravityBinding(m, input.profile);
+  const launch = antigravityLaunchOptions(m, binding);
+  const cli = await resolveAntigravityCli(m, launch.forceFileStorage, 'logout');
+  if (!cli.ok) {
+    return ProfileAuthLogoutResultSchema.parse({
+      outcome: 'unsupported',
+      agent: 'antigravity',
+      profile: input.profile,
+      reason: cli.reason,
+    });
+  }
+
+  const result = await logoutAntigravityProfile({
+    m,
+    executable: cli.executable,
+    dirFlags: launch.dirFlags,
+    dataDir: launch.dataDir,
+    forceFileStorage: launch.forceFileStorage,
+    profile: input.profile,
+    signal,
+  });
+  return ProfileAuthLogoutResultSchema.parse(
+    result.outcome === 'logged-out'
+      ? {
+          outcome: 'logged-out',
+          agent: 'antigravity',
+          profile: input.profile,
+          detail: result.detail,
+        }
+      : {
+          outcome: result.outcome,
+          agent: 'antigravity',
+          profile: input.profile,
+          reason: result.reason,
+        },
   );
 }

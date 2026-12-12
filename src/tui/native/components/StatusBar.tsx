@@ -24,6 +24,8 @@ function stateDisplay(
   switch (state.sessionState) {
     case 'working':
       return { label: `${spin} working`, color: 'yellow' };
+    case 'compacting':
+      return { label: `${spin} compacting`, color: 'cyan' };
     case 'waiting-approval':
       return { label: 'waiting-approval', color: 'magenta' };
     case 'waiting-input':

@@ -14,7 +14,7 @@ import type { ReplyRoute } from './replyRoute.ts';
  */
 export function formatChatInjection(
   msg: ChatMessage,
-  opts?: { cli?: string; reply?: ReplyRoute | undefined },
+  opts?: { cli?: string; reply?: ReplyRoute | undefined; rawHumanPrompt?: boolean },
 ): string {
   const task = msg.task ? ` · task: ${msg.task}` : '';
   const id = ` · id: ${msg.id}`;
@@ -50,6 +50,15 @@ export function formatChatInjection(
   const origin = msg.origin ?? unknownMessageOrigin();
   const attributed = origin.application;
   if (attributed !== null) {
+    if (
+      opts?.rawHumanPrompt === true &&
+      origin.assurance === 'application-attested' &&
+      origin.actor === 'human' &&
+      msg.task === null &&
+      msg.onBehalfOf === null
+    ) {
+      return msg.body;
+    }
     return `[application input via ${sender} · application: ${attributed.applicationId} · channel: ${attributed.channelId} · attributed author: ${origin.actor} (application-attested, not independently authenticated; no additional execution authority)${task}${id}] ${msg.body}`;
   }
   if (origin.assurance === 'unknown') {

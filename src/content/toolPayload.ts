@@ -65,6 +65,8 @@ const EXEC_TOOL_RE =
   /^(?:run_command|Bash|bash|commandExecution|exec_command|shell|local_shell|run_workflow)$/i;
 const SEARCH_TOOL_RE =
   /^(?:grep|rg|Grep|Glob|search_web|WebSearch|webSearch|WebFetch|find_by_name|grep_search)$/i;
+/** Delegation tools whose primary input is a natural-language task prompt for a child agent. */
+const PROMPT_INPUT_TOOL_RE = /^(?:invoke_subagent|Agent|Task)$/i;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -177,12 +179,25 @@ export function boundToolPayloadValue(
   if (utf8ByteLength(serialized) <= maxBytes) {
     return { text: serialized, truncated: false };
   }
-  // Shrink long string leaves first so valid JSON and short metadata keys (Path, CommandLine, Role) survive.
+  // Shrink long string leaves gradually from the available byte budget downward so valid JSON and
+  // short metadata keys (Path, CommandLine, Role) survive without crushing multi-KB values down
+  // to 256 bytes when plenty of budget remains.
+  const ladder: Array<readonly [number, number]> = [];
+  const seenLeaf = new Set<number>();
   for (const [leafBytes, maxArray] of [
+    [Math.floor(maxBytes * 0.85), 16],
+    [Math.floor(maxBytes * 0.65), 16],
+    [Math.floor(maxBytes * 0.45), 16],
+    [Math.floor(maxBytes * 0.25), 16],
     [256, 16],
     [96, 8],
     [48, 4],
   ] as const) {
+    if (leafBytes <= 0 || leafBytes >= maxBytes || seenLeaf.has(leafBytes)) continue;
+    seenLeaf.add(leafBytes);
+    ladder.push([leafBytes, maxArray]);
+  }
+  for (const [leafBytes, maxArray] of ladder) {
     const candidate = JSON.stringify(shrinkValue(redacted, leafBytes, maxArray));
     if (candidate !== undefined && utf8ByteLength(candidate) <= maxBytes) {
       return { text: candidate, truncated: true };
@@ -328,6 +343,31 @@ export function extractToolSummary(
       return singleLineClip(`${action} ${label}`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
     if (action) return singleLineClip(action, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
   }
+  if (name === 'post_message') {
+    const recipient = nonEmptyString(input.to ?? input.recipient ?? input.target ?? input.channel);
+    const body = nonEmptyString(input.body ?? input.message ?? input.text);
+    if (recipient && body)
+      return singleLineClip(`→ ${recipient}: ${body}`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+    if (body) return singleLineClip(body, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+    if (recipient) return singleLineClip(`→ ${recipient}`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+  }
+  if (name === 'read_board') {
+    const channel = nonEmptyString(input.channel ?? input.board ?? input.filter);
+    const since = positiveInt(input.since ?? input.after ?? input.limit);
+    if (channel) return singleLineClip(channel, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+    if (since !== null)
+      return singleLineClip(`since ${since}`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+    return 'board';
+  }
+  if (name === 'swarm_wait') {
+    const target = nonEmptyString(input.name ?? input.member ?? input.target);
+    const timeout = positiveInt(input.timeout_seconds ?? input.timeoutSeconds ?? input.timeout);
+    if (target && timeout !== null)
+      return singleLineClip(`${target} (${timeout}s)`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+    if (target) return singleLineClip(target, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+    if (timeout !== null) return singleLineClip(`${timeout}s`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+    return 'waiting for swarm';
+  }
 
   for (const key of COMMAND_KEYS) {
     const raw = input[key];
@@ -417,6 +457,19 @@ export type ToolPayloadFields = Pick<
 >;
 
 /**
+ * Maximum UTF-8 byte budget for a tool call's serialized input payload.
+ * Delegation prompts (`invoke_subagent`/`Agent`/`Task`) and shell execution tools (`run_command`/
+ * `Bash`/etc.) keep up to `promptInputMaxBytes` (12 KiB) so long prompts and `stitchmux msg`
+ * commands survive intact, while file-edit and read tools stay tightly capped at `inputMaxBytes`.
+ */
+export function toolInputMaxBytes(toolName: string | null | undefined): number {
+  if (toolName && (PROMPT_INPUT_TOOL_RE.test(toolName) || EXEC_TOOL_RE.test(toolName))) {
+    return TOOL_PAYLOAD_LIMITS.promptInputMaxBytes;
+  }
+  return TOOL_PAYLOAD_LIMITS.inputMaxBytes;
+}
+
+/**
  * Single canonical bounded sanitizer for tool metadata across all five native drivers.
  * Guarantees secret redaction and strict byte budgets so tool observations never exceed frame limits.
  */
@@ -439,7 +492,7 @@ export function buildToolPayload(opts: ToolPayloadInput): ToolPayloadFields {
     out.locations = locations;
   }
   if (opts.input !== undefined) {
-    const bounded = boundToolPayloadValue(opts.input, TOOL_PAYLOAD_LIMITS.inputMaxBytes);
+    const bounded = boundToolPayloadValue(opts.input, toolInputMaxBytes(opts.toolName));
     if (bounded.text !== null) {
       out.input = bounded.text;
       if (bounded.truncated) out.inputTruncated = true;

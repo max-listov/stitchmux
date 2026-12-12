@@ -1,5 +1,13 @@
 import { Database } from 'bun:sqlite';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -123,7 +131,7 @@ export function createFakeAgyBinary(
   const binPath = join(root, 'bin', 'agy');
   mkdirSync(dirname(binPath), { recursive: true });
   const script = `#!/usr/bin/env bun
-import { appendFileSync, openSync, closeSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, closeSync, openSync, renameSync, writeFileSync } from 'node:fs';
 
 const logPath = ${JSON.stringify(opts.logPath)};
 const version = ${JSON.stringify(opts.version ?? '1.5.18')};
@@ -143,7 +151,11 @@ if (process.argv.includes('--hold-files') || process.argv.includes('--hold-reado
   for (const p of process.argv.slice(holdIdx + 2)) {
     fds.push(openSync(p, readonly ? 'r' : 'r+'));
   }
-  if (readyFile) appendFileSync(readyFile, String(process.pid) + '\\n');
+  if (readyFile) {
+    const tmp = readyFile + '.tmp.' + process.pid;
+    writeFileSync(tmp, String(process.pid) + '\\n');
+    renameSync(tmp, readyFile);
+  }
   const cleanup = () => {
     for (const fd of fds) {
       try { closeSync(fd); } catch {}
@@ -152,7 +164,21 @@ if (process.argv.includes('--hold-files') || process.argv.includes('--hold-reado
   };
   process.on('SIGTERM', cleanup);
   process.on('SIGINT', cleanup);
-  setInterval(() => {}, 1000);
+  const watchPid = Number(process.env.STITCHMUX_TEST_WATCH_PID);
+  const startedAt = Date.now();
+  setInterval(() => {
+    if (Date.now() - startedAt > 60_000) {
+      cleanup();
+      return;
+    }
+    if (Number.isInteger(watchPid) && watchPid > 1) {
+      try {
+        process.kill(watchPid, 0);
+      } catch {
+        cleanup();
+      }
+    }
+  }, 250);
 } else {
   const envSnapshot = {};
   for (const [k, v] of Object.entries(process.env)) {
@@ -243,6 +269,77 @@ export async function waitUntil(
     await Bun.sleep(40);
   }
   return await predicate();
+}
+
+export interface DetachedHolder {
+  readonly pid: number;
+  kill: (sig?: number | NodeJS.Signals) => void;
+}
+
+/**
+ * Spawn a fake external `agy` holder reparented to init/launchd via double-fork so it does not
+ * inherit the test runner's process ancestry (e.g. `stitchmux _bootstrap`, desktop apps, or editor
+ * hosts). A `STITCHMUX_TEST_WATCH_PID` liveness guard ensures the detached process exits on its own
+ * if the test process dies before `harness.cleanup()`.
+ */
+export async function spawnDetachedExternalHolder(
+  harness: AdoptHarness,
+  agyBin: string,
+  readyFile: string,
+  files: readonly string[],
+  opts: { readonly?: boolean } = {},
+): Promise<DetachedHolder> {
+  const modeFlag = opts.readonly ? '--hold-readonly' : '--hold-files';
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (
+      v !== undefined &&
+      !k.startsWith('STITCHMUX_') &&
+      !k.startsWith('ANTIGRAVITY_') &&
+      k !== 'AGY_CLI_FORCE_FILE_TOKEN_STORAGE'
+    ) {
+      env[k] = v;
+    }
+  }
+  env.STITCHMUX_TEST_WATCH_PID = String(process.pid);
+  const launcherScript = `
+    import { spawn } from 'node:child_process';
+    const [bin, ...args] = JSON.parse(process.argv[1]);
+    const child = spawn(bin, args, { detached: true, stdio: 'ignore' });
+    child.unref();
+  `;
+  const launcher = Bun.spawn(
+    [
+      process.execPath,
+      '-e',
+      launcherScript,
+      JSON.stringify([agyBin, modeFlag, readyFile, ...files]),
+    ],
+    { env, stdout: 'ignore', stderr: 'pipe' },
+  );
+  const [stderr, code] = await Promise.all([new Response(launcher.stderr).text(), launcher.exited]);
+  if (code !== 0) {
+    throw new Error(`detached holder launcher failed (${code}): ${stderr.trim()}`);
+  }
+  const ready = await waitUntil(() => existsSync(readyFile));
+  if (!ready) {
+    throw new Error(`detached holder did not create readyFile: ${readyFile}`);
+  }
+  const rawPid = readFileSync(readyFile, 'utf8').trim();
+  const pid = Number(rawPid);
+  if (!Number.isInteger(pid) || pid <= 1) {
+    throw new Error(`detached holder wrote invalid pid: ${rawPid}`);
+  }
+  const handle: DetachedHolder = {
+    pid,
+    kill(sig = 'SIGKILL') {
+      try {
+        process.kill(pid, sig);
+      } catch {}
+    },
+  };
+  harness.trackChild(handle);
+  return handle;
 }
 
 export function makeTakeoverExternal(

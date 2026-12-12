@@ -78,6 +78,11 @@ export function appendOutboxAck(m: MachineConfig, id: string, how?: 'refused'): 
 /** How long a failed send stays worth retrying. Past this it is stale news — delivering a
  *  day-old "the build is green" is worse than not delivering it. */
 export const RETRY_WINDOW_MS = 60 * 60 * 1000;
+
+/** What `_chat-receive-v2` exits with when it refuses a letter that will be refused the same way
+ *  until something changes on its side (the recipient's plan window is full): the sender settles it
+ *  instead of retrying it for the window above. */
+export const RECEIVE_REFUSED_EXIT = 3;
 /** Attempts per tick, so one blackholed host cannot eat the whole delivery loop. */
 export const MAX_PER_TICK = 3;
 
@@ -173,7 +178,7 @@ export async function flushOutbox(m: MachineConfig): Promise<void> {
     // allowlist, or policy forbids the call. Retrying it every tick for an hour is noise that also
     // hides the real answer, so it settles and says why. A temporary one (capacity) stays queued —
     // that is exactly the case the retry window exists for.
-    if (r.permanent === true) {
+    if (r.permanent === true || (!r.transportFailed && r.code === RECEIVE_REFUSED_EXIT)) {
       appendOutboxAck(m, rec.envelope.id, 'refused');
       log.warn({
         msg: 'outbox: permanently refused — settling',

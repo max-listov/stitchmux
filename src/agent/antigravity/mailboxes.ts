@@ -13,6 +13,7 @@ import { answerNativeCommand } from '../../runtime/response.ts';
 import { readSelection } from '../../runtime/selection.ts';
 import { readRuntimeMode, writeRuntimeMode } from '../../runtime/sessionMode.ts';
 import type { MachineConfig, Session } from '../../types.ts';
+import { elicitationAnswer } from './elicitation.ts';
 import { toAcpMode } from './preflight.ts';
 import type { AntigravityProjection } from './projection.ts';
 
@@ -22,6 +23,7 @@ export interface AntigravityMailboxes {
   generation: string;
   acpSession: AcpSession | null;
   activeTurn: () => AgentEngineTurn | null;
+  isTurnBusy?: () => boolean;
   projection: AntigravityProjection;
   resolvedFiles: Map<string, Uint8Array>;
   syncConfigState: (
@@ -31,11 +33,13 @@ export interface AntigravityMailboxes {
   ) => Promise<void>;
   publishNow: () => Promise<void>;
   report: (error: unknown) => Promise<void>;
+  onInterruptAccepted?: (turnId: string) => void;
 }
 
 export async function applyAntigravityMode(ctx: AntigravityMailboxes): Promise<void> {
   const session = ctx.acpSession;
-  if (!session || ctx.activeTurn() !== null) return;
+  const busy = ctx.isTurnBusy ? ctx.isTurnBusy() : ctx.activeTurn() !== null;
+  if (!session || busy) return;
   const request = readRuntimeMode(ctx.m, ctx.session);
   if (request === null || request.phase !== 'queued') return;
   if (request.generation !== ctx.session.registrationGeneration) return;
@@ -67,18 +71,54 @@ export async function applyAntigravityResponse(ctx: AntigravityMailboxes): Promi
   await answerNativeCommand(ctx.m, ctx.session.name, {
     generation: ctx.generation,
     pending: (requestId) => ctx.projection.pendingRequest(requestId),
-    submit: async (command) => {
+    submit: async (command, request) => {
       if (ctx.session.delegation !== undefined) {
         throw new Error('Delegated execution policy refuses approval escalation');
       }
-      const turn = ctx.activeTurn();
-      if (turn === null || command.decision === null)
+      const session = ctx.acpSession;
+      if (session === null) {
+        throw new Error('ACP session is unavailable for response');
+      }
+      if (command.kind === 'input') {
+        const fields = ctx.projection.elicitationFields(command.requestId);
+        if (fields !== null) {
+          if (command.answers === null) throw new Error('Validated input answers disappeared');
+          await session.respond(command.requestId, {
+            kind: 'input',
+            value: elicitationAnswer(fields, command.answers),
+          });
+          ctx.projection.resolvePending(command.requestId, 'submitted');
+          await ctx.publishNow();
+          return;
+        }
+        const question = request.questions[0];
+        if (!question || command.answers === null) {
+          throw new Error('Validated input question disappeared');
+        }
+        const answers = command.answers[question.id] ?? [];
+        const selectedAnswer = answers[0];
+        if (selectedAnswer === undefined) {
+          throw new Error('Input answer is missing');
+        }
+        const matched = question.options?.find(
+          (option) => option.value === selectedAnswer || option.label === selectedAnswer,
+        );
+        const optionId = matched?.value ?? selectedAnswer;
+        await session.respond(command.requestId, { kind: 'input', value: { optionId } });
+        ctx.projection.resolvePending(command.requestId, 'submitted');
+        await ctx.publishNow();
+        return;
+      }
+      if (command.decision === null) {
         throw new Error('Validated approval disappeared');
+      }
       const reply =
-        command.decision === 'accept' || command.decision === 'acceptForSession'
-          ? ({ kind: 'approve' } as const)
-          : ({ kind: 'deny', message: 'Denied by operator' } as const);
-      await turn.respond(command.requestId, reply);
+        command.decision === 'acceptForSession'
+          ? ({ kind: 'approve', scope: 'session' } as const)
+          : command.decision === 'accept'
+            ? ({ kind: 'approve' } as const)
+            : ({ kind: 'deny', message: 'Denied by operator' } as const);
+      await session.respond(command.requestId, reply);
       ctx.projection.resolvePending(command.requestId, command.decision);
       await ctx.publishNow();
     },
@@ -107,6 +147,7 @@ export async function applyAntigravityInterrupt(ctx: AntigravityMailboxes): Prom
     await ctx.report(error);
     return;
   }
+  ctx.onInterruptAccepted?.(command.turnId);
   await writeRuntimeInterrupt(ctx.m, ctx.session, { ...command, phase: 'accepted' });
   await ctx.publishNow();
 }

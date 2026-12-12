@@ -23,6 +23,7 @@ import {
   createFakeAgyBinary,
   createSummariesDb,
   insertConversation,
+  spawnDetachedExternalHolder,
   waitUntil,
   writeMachineConfigFile,
   writeTranscript,
@@ -317,12 +318,7 @@ describe('Antigravity cold adopt, rollback, concurrency, bootstrap TOCTOU, and b
     const convDb = join(dataDir, 'conversations', `${TOCTOU_ID}.db`);
     writeFileSync(convDb, 'db');
     const readyFile = join(root, 'toctou-ready');
-    const holder = Bun.spawn([agyBin, '--hold-files', readyFile, convDb], {
-      stdout: 'ignore',
-      stderr: 'ignore',
-    });
-    harness.trackChild(holder);
-    expect(await waitUntil(() => existsSync(readyFile))).toBe(true);
+    await spawnDetachedExternalHolder(harness, agyBin, readyFile, [convDb]);
 
     const m = makeMachine({
       stateDir: join(root, 'state'),

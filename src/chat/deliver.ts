@@ -34,7 +34,8 @@ import { isHeadlessHumanMessage } from './headlessHuman.ts';
 import { type ChatHoldKind, holdKindOf } from './holdKind.ts';
 import { managedPeer, managedPeerKey, principalLabel } from './identity.ts';
 import { loadLedger } from './ledger.ts';
-import { deliverNativeRuntimePending } from './nativeRuntime.ts';
+import { deliverNativeRuntimePending, type NativeDeliveryOptions } from './nativeRuntime.ts';
+import { allowsRawHumanPrompt } from './origin.ts';
 import { recordPaneSubmission } from './paneSubmission.ts';
 import { RATE_MAX_INBOUND, recentInboundCount } from './rateGuard.ts';
 import { replyRouteToSender } from './replyRoute.ts';
@@ -79,11 +80,13 @@ async function deliverToPane(
   // used to produce two injections, and the second landed inside the turn the first had just
   // started — the recipient was interrupted by its own mail. Each keeps its own header, so who wrote
   // what and how to answer each of them is unchanged; only the number of turns is.
+  const transcriptPickup = provider.chatPickup === 'transcript';
   const text = batch
     .map((msg) =>
       formatChatInjection(msg, {
         cli: promptInvocation(),
         reply: replyRouteToSender(m, msg.from),
+        rawHumanPrompt: !transcriptPickup && batch.length === 1 && allowsRawHumanPrompt(m, msg),
       }),
     )
     .join('\n\n');
@@ -174,7 +177,13 @@ const TYPING_WINDOW_SEC = 3;
  * one delivery per recipient per pass.
  * Cheap when idle: only recipients with something to deliver ever capture a pane.
  */
-export async function deliverPending(m: MachineConfig, signal?: AbortSignal): Promise<void> {
+export type DeliverPendingOptions = NativeDeliveryOptions;
+
+export async function deliverPending(
+  m: MachineConfig,
+  signal?: AbortSignal,
+  options?: DeliverPendingOptions,
+): Promise<void> {
   const ledger = loadLedger(m);
   if (ledger.length === 0) return;
   const sessions = loadSessions(m);
@@ -241,6 +250,7 @@ export async function deliverPending(m: MachineConfig, signal?: AbortSignal): Pr
           acked,
           recentInboundCount(recipient, ledger, now) > RATE_MAX_INBOUND,
           now,
+          options,
         );
       } catch (error) {
         // The hold itself is recorded by the deliverer, which already knows which letter the pass

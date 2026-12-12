@@ -63,11 +63,7 @@ export function isLocalAddress(hostname: string): boolean {
 }
 
 export type EndpointRefusal =
-  | 'not-a-url'
-  | 'protocol'
-  | 'embedded-credentials'
-  | 'query-or-fragment'
-  | 'not-local';
+  'not-a-url' | 'protocol' | 'embedded-credentials' | 'query-or-fragment' | 'not-local';
 
 /** Parse a declared local endpoint, naming the exact reason it is refused. */
 export function parseLocalEndpoint(raw: string): { url: URL } | { refused: EndpointRefusal } {

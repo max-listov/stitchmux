@@ -3,6 +3,7 @@ import type { Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { createZstdDecompress } from 'node:zlib';
 import { refusals } from '../control/schema/refusals.ts';
+import { WaitingSlots } from '../util/waitingSlots.ts';
 import { projectContent } from './contentProjection.ts';
 import {
   type ExternalContentEntry,
@@ -26,8 +27,13 @@ export interface ContentSnapshot {
 
 const snapshots = new Map<string, ContentSnapshot>();
 let retainedBytes = 0;
-let building = 0;
-let scanning = 0;
+/**
+ * Builds and scans are memory-bound, so few run at once; the next ones wait their turn within their
+ * caller's budget (`signal`) instead of being refused, and are refused only past `WAITING`.
+ */
+const WAITING = 64;
+const builds = new WaitingSlots(limits.concurrentBuilds, WAITING);
+const scans = new WaitingSlots(limits.concurrentBuilds, WAITING);
 export const fileIdentity = (stat: Stats, path: string) =>
   JSON.stringify([path, stat.dev, stat.ino]);
 export const contentStamp = (stat: Stats) =>
@@ -79,11 +85,11 @@ export async function scan(
   consume?: (chunk: Buffer, offset: number) => void,
   start = 0,
 ) {
-  if (scanning >= limits.concurrentBuilds)
+  const release = await scans.acquire(signal);
+  if (release === null)
     throw refusals.errors.RESOURCE_EXHAUSTED({
       message: 'External history reader capacity is busy',
     });
-  scanning++;
   try {
     const hash = createHash('sha256');
     const buffer = Buffer.alloc(limits.chunkBytes);
@@ -104,7 +110,7 @@ export async function scan(
     signal.throwIfAborted();
     return hash.digest('hex');
   } finally {
-    scanning--;
+    release();
   }
 }
 
@@ -118,11 +124,11 @@ export async function scanCompressed(
   signal: AbortSignal,
   consume: (chunk: Buffer) => void,
 ): Promise<string | null> {
-  if (scanning >= limits.concurrentBuilds)
+  const release = await scans.acquire(signal);
+  if (release === null)
     throw refusals.errors.RESOURCE_EXHAUSTED({
       message: 'External history reader capacity is busy',
     });
-  scanning++;
   const stream = file
     .createReadStream({ start: 0, highWaterMark: limits.chunkBytes, autoClose: false })
     .pipe(createZstdDecompress());
@@ -140,7 +146,7 @@ export async function scanCompressed(
     return hash.digest('hex');
   } finally {
     stream.destroy();
-    scanning--;
+    release();
   }
 }
 
@@ -153,11 +159,11 @@ export async function buildContentSnapshot(
   target: ExternalContentTarget,
   signal: AbortSignal,
 ) {
-  if (building >= limits.concurrentBuilds)
+  const release = await builds.acquire(signal);
+  if (release === null)
     throw refusals.errors.RESOURCE_EXHAUSTED({
       message: 'External history snapshot capacity is busy',
     });
-  building++;
   try {
     const entries: ExternalContentEntry[] = [];
     const start = Math.max(0, stat.size - limits.sourceBytes);
@@ -218,7 +224,7 @@ export async function buildContentSnapshot(
     };
     return snapshot;
   } finally {
-    building--;
+    release();
   }
 }
 

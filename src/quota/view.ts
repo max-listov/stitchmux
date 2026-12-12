@@ -11,7 +11,8 @@ import {
   statusLinePlanLimits,
 } from '../runtime/planLimits.ts';
 import type { PlanLimits } from '../runtime/planLimitsSchema.ts';
-import type { NativeAccount } from '../runtime/projectionSchema.ts';
+import { type NativeAccount, normalizeNativeAccount } from '../runtime/projectionSchema.ts';
+import type { ManagedRuntimeRead } from '../runtime/schema.ts';
 import { readMetricsFile } from '../session/metricsFile.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { HOME } from '../util/home.ts';
@@ -229,6 +230,25 @@ export function viewsBySession(
       out.set(name, view);
     }
   return out;
+}
+
+/**
+ * The account a session runs on and that account's windows, as every reader of one session sees
+ * them: what the runtime says about itself first, then what the session's PROFILE says — the same
+ * account is signed in under every session of a profile, and its window is one window, so a session
+ * with nothing to report of its own shows the profile's newest measurement. A blocked session still
+ * ran on an account, so the answer kept from before it stopped counts too.
+ */
+export function sessionAccount(
+  read: Pick<ManagedRuntimeRead, 'snapshot' | 'retained'> | null,
+  profile: ProfileView | undefined,
+): { account: NativeAccount | null; limits: PlanLimits | null } {
+  return {
+    account: normalizeNativeAccount(
+      read?.snapshot?.account ?? read?.retained?.account ?? profile?.account ?? null,
+    ),
+    limits: freshestLimits(read?.snapshot?.planLimits, profile?.limits),
+  };
 }
 
 /** The profiles of this machine, in the shape the fleet grouping takes. */

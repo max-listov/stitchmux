@@ -8,6 +8,7 @@ import type { MachineConfig } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
 import { run } from '../../util/spawn.ts';
 import { compareSemver } from '../../util/version.ts';
+import { buildAntigravityProcessEnv } from './envHygiene.ts';
 
 /** Minimum Antigravity CLI version verified with `agy acp --stdio`. */
 export const ANTIGRAVITY_MIN_VERSION = '1.5.14';
@@ -19,9 +20,17 @@ export type AntigravityVersionProbe =
   | { ok: true; version: string }
   | { ok: false; reason: 'timeout' | 'exec-failed' | 'unparseable'; detail: string };
 
+export type AntigravityAcpHelpProbe =
+  { ok: true; stdout: string } | { ok: false; reason: 'timeout' | 'exec-failed'; detail: string };
+
 interface CachedVersion {
   stamp: string;
   version: string;
+}
+
+interface CachedAcpHelp {
+  stamp: string;
+  stdout: string;
 }
 
 const VersionDiskCacheSchema = z.record(
@@ -31,6 +40,8 @@ const VersionDiskCacheSchema = z.record(
 
 const versionCache = new Map<string, CachedVersion>();
 const inFlightProbes = new Map<string, Promise<AntigravityVersionProbe>>();
+const acpHelpCache = new Map<string, CachedAcpHelp>();
+const inFlightAcpHelpProbes = new Map<string, Promise<AntigravityAcpHelpProbe>>();
 
 const versionCachePath = () => join(CACHE_DIR, 'antigravity-version-cache.json');
 
@@ -70,9 +81,28 @@ function writeDiskVersionCache(executable: string, stamp: string, version: strin
   }
 }
 
-/** Clear in-memory version cache (tests verifying disk-cache fallback / invalidation). */
+/** Clear in-memory version and ACP help caches (tests verifying fallback / invalidation). */
 export function resetAntigravityVersionMemoryCache(): void {
   versionCache.clear();
+  acpHelpCache.clear();
+}
+
+function executableStamp(
+  executable: string,
+): { ok: true; stamp: string } | { ok: false; detail: string } {
+  try {
+    const realPath = realpathSync(executable);
+    const stat = statSync(realPath);
+    return {
+      ok: true,
+      stamp: `${realPath}:${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.size}`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      detail: error instanceof Error ? error.message : 'binary cannot be stat-ed',
+    };
+  }
 }
 
 /**
@@ -118,8 +148,8 @@ function canonicalPath(path: string): string {
 }
 
 /**
- * CLI flags that direct `agy` (both root `agy -p` and `agy acp`) to a specific profile data
- * directory without overriding `HOME`.
+ * CLI flags that direct `agy` (both global root commands such as `agy ... usage` and `agy acp`)
+ * to a specific profile data directory without overriding `HOME`.
  *
  * `agy` requires `--app_data_dir` to be relative to `--gemini_dir` (passing an absolute path to
  * `--app_data_dir` fails at startup). Profiles living directly under `~/.gemini/` only pass
@@ -160,12 +190,23 @@ export function supportsAntigravityVersion(
   return version !== null && compareSemver(version, minVersion) >= 0;
 }
 
+function definedEnv(source: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
 async function probeVersionOnce(
   executable: string,
   timeoutMs: number,
 ): Promise<AntigravityVersionProbe> {
   try {
-    const result = await run([executable, '--version'], { timeoutMs });
+    const result = await run([executable, '--version'], {
+      timeoutMs,
+      env: definedEnv(buildAntigravityProcessEnv()),
+    });
     if (result.timedOut) {
       return {
         ok: false,
@@ -196,6 +237,76 @@ async function probeVersionOnce(
   }
 }
 
+async function probeAcpHelpOnce(
+  executable: string,
+  timeoutMs: number,
+): Promise<AntigravityAcpHelpProbe> {
+  try {
+    const result = await run([executable, 'acp', '--help'], {
+      timeoutMs,
+      env: definedEnv(buildAntigravityProcessEnv()),
+    });
+    if (result.timedOut) {
+      return {
+        ok: false,
+        reason: 'timeout',
+        detail: `agy acp --help timed out after ${timeoutMs}ms`,
+      };
+    }
+    if (result.code !== 0) {
+      const detail =
+        result.stderr.trim() || result.stdout.trim() || `exited with code ${result.code}`;
+      return { ok: false, reason: 'exec-failed', detail: detail.slice(0, 240) };
+    }
+    return { ok: true, stdout: result.stdout };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: 'exec-failed',
+      detail: error instanceof Error ? error.message : 'failed to spawn agy acp --help',
+    };
+  }
+}
+
+/**
+ * Diagnostic probe verifying that `agy acp --help` succeeds in the sanitized Antigravity
+ * environment. Successful results are cached in memory by binary `realpath:dev:ino:mtimeMs:size`
+ * stamp; errors and timeouts never poison the cache.
+ */
+export async function probeAntigravityAcpHelp(
+  executable: string,
+  timeoutMs = 5_000,
+): Promise<AntigravityAcpHelpProbe> {
+  const stamped = executableStamp(executable);
+  if (!stamped.ok) {
+    return { ok: false, reason: 'exec-failed', detail: stamped.detail };
+  }
+  const { stamp } = stamped;
+  const cached = acpHelpCache.get(executable);
+  if (cached?.stamp === stamp) return { ok: true, stdout: cached.stdout };
+
+  const flightKey = `${executable}:${stamp}`;
+  const existing = inFlightAcpHelpProbes.get(flightKey);
+  if (existing) return existing;
+
+  const task = probeAcpHelpOnce(executable, timeoutMs)
+    .then((result) => {
+      if (result.ok) {
+        if (acpHelpCache.size >= 64) {
+          const oldestKey = acpHelpCache.keys().next().value;
+          if (oldestKey !== undefined) acpHelpCache.delete(oldestKey);
+        }
+        acpHelpCache.set(executable, { stamp, stdout: result.stdout });
+      }
+      return result;
+    })
+    .finally(() => {
+      inFlightAcpHelpProbes.delete(flightKey);
+    });
+  inFlightAcpHelpProbes.set(flightKey, task);
+  return task;
+}
+
 /**
  * Read and cache the installed binary version asynchronously by file stamp so `runtime.list`
  * never blocks the daemon event loop. Only successful parses are cached: timeouts and transient
@@ -205,17 +316,11 @@ export async function readAntigravityVersion(
   executable: string,
   timeoutMs = 5_000,
 ): Promise<AntigravityVersionProbe> {
-  let stamp: string;
-  try {
-    const stat = statSync(executable);
-    stamp = `${stat.mtimeMs}:${stat.size}`;
-  } catch (error) {
-    return {
-      ok: false,
-      reason: 'exec-failed',
-      detail: error instanceof Error ? error.message : 'binary cannot be stat-ed',
-    };
+  const stamped = executableStamp(executable);
+  if (!stamped.ok) {
+    return { ok: false, reason: 'exec-failed', detail: stamped.detail };
   }
+  const { stamp } = stamped;
   const cached = versionCache.get(executable);
   if (cached?.stamp === stamp) return { ok: true, version: cached.version };
 

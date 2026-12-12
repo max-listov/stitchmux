@@ -14,12 +14,16 @@ import { forkControlSession } from '../fork.ts';
 import { effectiveMachineConfig } from '../host/profiles.ts';
 import { cancelControlMessage } from '../messageCancel.ts';
 import { readMessageOperation } from '../messageOperation.ts';
+import { readControlPendingMessages } from '../messagePending.ts';
 import type {
   ControlCompactSchema,
   ControlContextOperationReadSchema,
   ControlHistoryReadSchema,
 } from '../schema/context.ts';
-import type { ControlMessageCancelSchema } from '../schema/message.ts';
+import type {
+  ControlMessageCancelSchema,
+  ControlMessagePendingReadSchema,
+} from '../schema/message.ts';
 import type { ControlTranscriptReadSchema } from '../schema/native.ts';
 import type { SelectionReadSchema, SelectionUpdateSchema } from '../schema/selection.ts';
 import { readControlSelection, updateControlSelection } from '../selection.ts';
@@ -60,6 +64,18 @@ export function conversationOperations(context: OperationContext) {
       input: z.output<typeof MessageOperationReadSchema>,
       principal: ChatPrincipal,
     ) => readMessageOperation(m, ChatPrincipalSchema.parse(principal), input),
+    messagePending: (
+      input: z.output<typeof ControlMessagePendingReadSchema>,
+      principal: ChatPrincipal,
+      signal?: AbortSignal,
+    ) =>
+      reads
+        .run(
+          undefined,
+          () => readControlPendingMessages(m, input, ChatPrincipalSchema.parse(principal)),
+          { ...(signal ? { signal } : {}), timeoutMs: 5_000 },
+        )
+        .catch(controlRefusal),
     transcript: (input: z.output<typeof ControlTranscriptReadSchema>, signal?: AbortSignal) =>
       reads
         .run(undefined, ({ signal: admitted }) => readControlTranscript(m, input, admitted), {

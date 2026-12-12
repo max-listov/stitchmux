@@ -1,17 +1,26 @@
-import type { AgentEngineTurn } from 'stitchkit/agent-executor';
+import type { AgentEngineTurn, ExecutorDelta } from 'stitchkit/agent-executor';
 import {
   type AcpConfigOption,
   type AcpDriver,
   type AcpSession,
   type AcpSessionUpdate,
   type AcpUpdateEvent,
+  type AcpWatchPromptOutcome,
   createAcpDriver,
 } from 'stitchkit/agent-executor/acp';
 import { isAntigravityProfileBinding } from '../../config/antigravityProfileSchema.ts';
 import { verifyManagedLaunchRecipe } from '../../config/launchRecipes.ts';
 import { ContentProducer } from '../../content/producer.ts';
-import { antigravityContextApi } from '../../context/antigravity.ts';
-import { applyContextCommands, NativeContextPump } from '../../context/pump.ts';
+import {
+  antigravityContextApi,
+  latestAntigravityCheckpointMarker,
+} from '../../context/antigravity.ts';
+import {
+  applyContextCommands,
+  NativeContextPump,
+  observeContextCompletion,
+  observeContextFailure,
+} from '../../context/pump.ts';
 import { contextMutationPending } from '../../context/store.ts';
 import { delegatedAntigravityOptions } from '../../delegation/antigravity.ts';
 import { delegationStopped } from '../../delegation/cancel.ts';
@@ -26,7 +35,14 @@ import { readEnvOverlayRecord } from '../../runtime/envOverlay.ts';
 import { inputTurnId, readRuntimeInput, writeRuntimeInput } from '../../runtime/input.ts';
 import { registerRuntimeOwnership } from '../../runtime/ownership.ts';
 import { assertHostProcessSandboxAvailable } from '../../runtime/processSandbox.ts';
+import {
+  NATIVE_RUNTIME_TTL_MS,
+  type NativeStartupPhase,
+  NativeStartupPhaseSchema,
+  type NativeUsageLimit,
+} from '../../runtime/projectionSchema.ts';
 import { mergeStricterSandboxPolicy } from '../../runtime/sandboxSchema.ts';
+import type { ManagedRuntimeSnapshot } from '../../runtime/schema.ts';
 import { seedNativeSelection } from '../../runtime/selection.ts';
 import {
   ManagedRuntimeStatusWriter,
@@ -38,6 +54,8 @@ import type { MachineConfig, Session } from '../../types.ts';
 import { linkAbortSignal } from '../../util/abort.ts';
 import { HOME } from '../../util/home.ts';
 import { log } from '../../util/log.ts';
+import { sanitizeRuntimeErrorMessage } from '../../util/redactText.ts';
+import { VERSION } from '../../util/version.ts';
 import { verifySessionProfile } from '../claude/namedProfiles.ts';
 import type { ControlCommand } from '../claude/native/commandSchema.ts';
 import {
@@ -48,7 +66,11 @@ import {
 import { grantIdentity } from '../launch/identityEnv.ts';
 import { buildAntigravityDriverConfig } from './acpMeta.ts';
 import { detectAntigravityQuotaError } from './background.ts';
+import { AntigravityBackgroundTranscriptSync } from './backgroundSync.ts';
+import { AntigravityBackgroundWaitTracker } from './backgroundWait.ts';
 import { retiredModelRefusal, writeAntigravityCatalog } from './catalog.ts';
+import { readAcpElicitation } from './elicitation.ts';
+import { AntigravityInputReceipts } from './inputReceipts.ts';
 import { LiveTurnUsageTracker } from './liveUsage.ts';
 import {
   type AntigravityMailboxes,
@@ -68,14 +90,22 @@ import {
   readAntigravityVersion,
 } from './preflight.ts';
 import { AntigravityProjection } from './projection.ts';
-import { syncAntigravitySubagents } from './subagentDiscovery.ts';
+import { AntigravityPromptWatchdog } from './promptWatchdog.ts';
+import { type SubagentDiscoveryStamps, syncAntigravitySubagents } from './subagentDiscovery.ts';
 import {
   antigravitySessionDataDir,
   extractSubagentInvocationsFromTranscript,
   subagentTranscriptStamp,
 } from './subagents.ts';
 import { SubagentTelemetryCache } from './subagentTelemetry.ts';
+import { AntigravityToolOutputBackfill } from './toolOutputBackfill.ts';
 import { antigravityTranscriptPath } from './transcript.ts';
+import {
+  type AntigravityTurnOutcomeResult,
+  createAntigravityWatchPromptOutcome,
+  hasAntigravityPlannerResponseDoneAfter,
+  readAntigravityLastStepIndex,
+} from './turnOutcome.ts';
 
 /**
  * The single-writer owner of one Antigravity ACP session, built on `stitchkit/agent-executor/acp`.
@@ -86,7 +116,58 @@ import { antigravityTranscriptPath } from './transcript.ts';
  * onto that driver without duplicating any ACP transport code.
  */
 const DEFAULT_AUTONOMOUS_SETTLE_MS = 1_500;
+const DEFAULT_STOP_UNRESPONSIVE_MS = 15_000;
 const BG_PROCESS_RECONCILE_MS = 2_000;
+const ANTIGRAVITY_RESUME_MAX_ATTEMPTS = 2;
+const DEFAULT_RESUME_RETRY_DELAY_MS = 500;
+const ACP_OPEN_TIMEOUT_RE =
+  /\b(?:initialize|session\/(?:resume|load))\s+had\s+no\s+answer\s+within\s+\d+\s*ms\b/i;
+const SUBAGENT_REFRESH_TOOLS = new Set([
+  'invoke_subagent',
+  'manage_subagents',
+  'send_message',
+  'swarm',
+  'swarm_wait',
+  'post_message',
+]);
+
+/**
+ * Whether an `open()` failure during Antigravity `session/resume` is a local ACP RPC timeout
+ * (for example stalled OAuth/CodeAssist bootstrap immediately after host sleep) that is safe to
+ * retry once with a fresh ACP worker process.
+ */
+export function isRetryableAntigravityResumeTimeout(error: unknown): boolean {
+  if (error instanceof Error && error.name === 'AbortError') return false;
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current !== undefined && current !== null; depth++) {
+    const message = current instanceof Error ? current.message : String(current);
+    if (ACP_OPEN_TIMEOUT_RE.test(message)) return true;
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return false;
+}
+
+async function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    signal.throwIfAborted();
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 /** Extract normalized slash commands from an ACP `available_commands_update` notification. */
 export function extractAcpAvailableCommands(update: AcpSessionUpdate): ControlCommand[] | null {
@@ -123,9 +204,14 @@ export function extractAcpAvailableCommands(update: AcpSessionUpdate): ControlCo
 export class AntigravityOwner {
   private admitted: { content: ContentProducer; projection: AntigravityProjection } | null = null;
   private writer: ManagedRuntimeStatusWriter;
+  private readonly inputReceipts: AntigravityInputReceipts;
   private driver: AcpDriver | null = null;
   private acpSession: AcpSession | null = null;
   private activeTurn: AgentEngineTurn | null = null;
+  private activeTurnId: string | null = null;
+  private turnText = '';
+  private hadToolCalls = false;
+  private activeCompactTurnId: string | null = null;
   private availableCommands: ControlCommand[] | null = null;
   private failure: unknown = null;
   private dispatched: string | null = null;
@@ -133,14 +219,19 @@ export class AntigravityOwner {
   private lastSequence = -1;
   private lastBgReconcile = 0;
   private autonomousTimer: ReturnType<typeof setTimeout> | null = null;
-  private subagentStamps: {
-    db: string;
-    transcript: string;
-    children?: string;
-    parentContext?: string;
-  } = { db: '', transcript: '' };
+  private backgroundWaitTimer: ReturnType<typeof setTimeout> | null = null;
+  private stopUnresponsiveTimer: ReturnType<typeof setTimeout> | null = null;
+  private backgroundWait = new AntigravityBackgroundWaitTracker();
+  private backgroundSync = new AntigravityBackgroundTranscriptSync();
+  private promptWatchdog: AntigravityPromptWatchdog;
+  private priorSnapshotBeforeOpen: ManagedRuntimeSnapshot | null = null;
+  private dataDir: string | null = null;
+  private turnBaselineStep = -1;
+  private retriedTransient404 = false;
+  private subagentStamps: SubagentDiscoveryStamps = { db: '', transcript: '', swarm: '' };
   private subagentTelemetry = new SubagentTelemetryCache();
   private liveUsage = new LiveTurnUsageTracker();
+  private toolOutputBackfill = new AntigravityToolOutputBackfill();
   private resolvedFiles = new Map<string, Uint8Array>();
   private abort = new AbortController();
   private detachExternalAbort: (() => void) | null = null;
@@ -153,9 +244,16 @@ export class AntigravityOwner {
     private report: (error: unknown) => Promise<void>,
     private driverFactory: typeof createAcpDriver = createAcpDriver,
     private autonomousSettleMs = DEFAULT_AUTONOMOUS_SETTLE_MS,
+    private resumeRetryDelayMs = DEFAULT_RESUME_RETRY_DELAY_MS,
+    private timers?: {
+      readonly promptWatchdog?: AntigravityPromptWatchdog;
+      readonly stopUnresponsiveMs?: number;
+    },
   ) {
     this.generation = session.registrationGeneration ?? crypto.randomUUID();
     this.writer = new ManagedRuntimeStatusWriter(m, session);
+    this.inputReceipts = new AntigravityInputReceipts(m, session);
+    this.promptWatchdog = timers?.promptWatchdog ?? new AntigravityPromptWatchdog();
     this.contextPump = new NativeContextPump((error) => {
       void this.report(error);
     });
@@ -173,11 +271,13 @@ export class AntigravityOwner {
       generation: this.generation,
       acpSession: this.acpSession,
       activeTurn: () => this.activeTurn,
+      isTurnBusy: () => this.activeTurn !== null && this.activeTurnId !== null,
       projection: this.observation.projection,
       resolvedFiles: this.resolvedFiles,
       syncConfigState: (options, source, turnId) => this.syncConfigState(options, source, turnId),
       publishNow: () => this.publishNow(),
       report: this.report,
+      onInterruptAccepted: (turnId) => this.armStopUnresponsiveTimer(turnId),
     };
   }
 
@@ -215,6 +315,11 @@ export class AntigravityOwner {
         ? this.session.profile
         : undefined;
       const launch = antigravityLaunchOptions(this.m, binding);
+      this.dataDir = launch.dataDir;
+      this.priorSnapshotBeforeOpen =
+        this.session.nativeSession?.runtime === 'antigravity'
+          ? readPriorManagedRuntimeSnapshot(this.m, this.session)
+          : null;
       const executable = await preflightAntigravity(this.m, this.session.flags, {
         minVersion: launch.forceFileStorage
           ? ANTIGRAVITY_MULTIPROFILE_MIN_VERSION
@@ -240,6 +345,8 @@ export class AntigravityOwner {
       }
       grantIdentity(sessionEnv, this.m, this.session);
 
+      const watchPromptOutcome = this.buildWatchPromptOutcome(launch.dataDir);
+
       this.driver = this.driverFactory(
         buildAntigravityDriverConfig({
           m: this.m,
@@ -257,6 +364,12 @@ export class AntigravityOwner {
             return bytes;
           },
           onUpdate: (event) => this.handleAcpUpdate(event),
+          watchPromptOutcome,
+          onDelegatedUnrejectableRequest: async () => {
+            if (this.activeTurn !== null) {
+              await this.activeTurn.interrupt().catch(() => undefined);
+            }
+          },
         }),
       );
 
@@ -264,21 +377,56 @@ export class AntigravityOwner {
         this.session.nativeSession?.runtime === 'antigravity'
           ? this.session.nativeSession.id
           : undefined;
-      const acpSession = await this.driver
-        .open({
-          profile: {
-            engine: 'acp',
-            profileId: launch.profileId,
-            home: HOME,
-            env: sessionEnv,
-          },
-          cwd: this.session.dir,
-          ...(resumedId === undefined ? {} : { nativeThreadId: resumedId }),
-          signal: this.abort.signal,
-        })
-        .catch((error: unknown) => {
-          throw retiredModelRefusal(error) ?? error;
-        });
+      const openInput = {
+        profile: {
+          engine: 'acp' as const,
+          profileId: launch.profileId,
+          home: HOME,
+          env: sessionEnv,
+        },
+        cwd: this.session.dir,
+        ...(resumedId === undefined ? {} : { nativeThreadId: resumedId }),
+        onStartupPhase: (rawPhase: string) => {
+          const parsed = NativeStartupPhaseSchema.safeParse(rawPhase);
+          if (parsed.success) {
+            this.publishStartupPhase(parsed.data, version);
+          }
+        },
+        signal: this.abort.signal,
+      };
+      if (resumedId !== undefined) {
+        this.publishStartupPhase('resuming', version);
+      }
+      const maxAttempts = resumedId === undefined ? 1 : ANTIGRAVITY_RESUME_MAX_ATTEMPTS;
+      let acpSession: AcpSession | undefined;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          acpSession = await this.driver.open(openInput);
+          break;
+        } catch (error: unknown) {
+          const refused = retiredModelRefusal(error);
+          if (refused !== null) throw refused;
+          if (
+            attempt < maxAttempts &&
+            !this.abort.signal.aborted &&
+            isRetryableAntigravityResumeTimeout(error)
+          ) {
+            log.warn({
+              msg: 'antigravity ACP resume timed out; retrying once with fresh worker',
+              name: this.session.name,
+              attempt,
+              err: sanitizeRuntimeErrorMessage(error),
+            });
+            await this.report(error).catch(() => undefined);
+            await sleepAbortable(this.resumeRetryDelayMs, this.abort.signal);
+            continue;
+          }
+          throw error;
+        }
+      }
+      if (acpSession === undefined) {
+        throw new Error('Antigravity ACP session failed to open');
+      }
       this.acpSession = acpSession;
       this.abort.signal.throwIfAborted();
       if (resumedId !== undefined && acpSession.nativeThreadId !== resumedId)
@@ -341,7 +489,8 @@ export class AntigravityOwner {
         await writeRuntimeInput(this.m, this.session, { ...priorInput, phase: 'uncertain' });
       } else if (priorInput?.phase === 'accepted' && priorInput.terminal === undefined) {
         const priorTurnId = inputTurnId(priorInput);
-        const priorSnapshot = readPriorManagedRuntimeSnapshot(this.m, admitted);
+        const priorSnapshot =
+          this.priorSnapshotBeforeOpen ?? readPriorManagedRuntimeSnapshot(this.m, admitted);
         if (priorSnapshot?.turn?.id === priorTurnId && priorSnapshot.turn.status !== 'inProgress') {
           await writeRuntimeInput(this.m, this.session, {
             ...priorInput,
@@ -367,6 +516,8 @@ export class AntigravityOwner {
       const restoredPlan = restoreAntigravityPlanFromTranscript(transcriptPath);
       if (restoredPlan !== null) this.observation.projection.setPlan(restoredPlan);
       this.subagentStamps.transcript = subagentTranscriptStamp(transcriptPath);
+      this.toolOutputBackfill.seedBaseline(transcriptPath);
+      this.backgroundSync.seedBaseline(transcriptPath, admitted.nativeSession.id);
       this.observation.projection.seedSubagentMeta(
         extractSubagentInvocationsFromTranscript(transcriptPath),
       );
@@ -389,15 +540,20 @@ export class AntigravityOwner {
     await applyAntigravityMode(this.mailboxes);
     await applyAntigravityResponse(this.mailboxes);
     await applyAntigravityInterrupt(this.mailboxes);
+    this.applyBackgroundStopHint();
+    this.syncBackgroundFromTranscript(antigravityTranscriptPath(this.session, this.m));
+    await this.reconcileBackgroundTasks();
+    this.pollLiveTurnUsage();
+    this.flushPendingToolOutputs(false);
+    this.refreshSubagents(false);
+    await this.maybeEnterBackgroundWait();
+    await this.checkPromptWatchdog();
+    if (this.failure !== null) throw this.failure;
     if (this.hasPendingInput()) {
       await tryNativeAdmission(this.m, this.session, async () => {
         await this.applyInput();
       });
     }
-    this.applyBackgroundStopHint();
-    await this.reconcileBackgroundTasks();
-    this.pollLiveTurnUsage();
-    this.refreshSubagents(false);
     const snap = this.observation.projection.snapshot();
     if (Date.now() - this.lastPublished >= 1_000 || snap.sequence !== this.lastSequence) {
       this.observation.projection.touch();
@@ -407,7 +563,8 @@ export class AntigravityOwner {
   }
 
   private hasPendingInput(): boolean {
-    if (!this.acpSession || this.activeTurn !== null) return false;
+    if (!this.acpSession || this.activeCompactTurnId !== null) return false;
+    if (this.activeTurn !== null && this.activeTurnId !== null) return false;
     if (this.observation.projection.snapshot().state !== 'idle') return false;
     const input = readRuntimeInput(this.m, this.session);
     return input?.phase === 'queued' && input.nativeId !== this.dispatched;
@@ -416,6 +573,9 @@ export class AntigravityOwner {
   async close(): Promise<void> {
     this.detachExternalAbort?.();
     this.clearAutonomousTimer();
+    this.clearBackgroundWaitTimer();
+    this.clearStopUnresponsiveTimer();
+    this.promptWatchdog.disarm();
     this.abort.abort();
     try {
       try {
@@ -426,6 +586,12 @@ export class AntigravityOwner {
     } finally {
       this.acpSession = null;
       this.activeTurn = null;
+      this.activeTurnId = null;
+      this.turnText = '';
+      this.hadToolCalls = false;
+      this.backgroundWait.reset();
+      this.activeCompactTurnId = null;
+      this.priorSnapshotBeforeOpen = null;
       this.resolvedFiles.clear();
       if (this.admitted) {
         const { projection, content } = this.admitted;
@@ -440,10 +606,13 @@ export class AntigravityOwner {
   private async publishNow(): Promise<void> {
     const snap = this.observation.projection.snapshot();
     this.observation.content.publish();
-    // Never publish a terminal turn status to status.json before content.json is durably flushed,
-    // so any caller waking on turn completion always observes the turn's final content records.
+    // A concurrent tick can publish while the ACP pump is still settling this turn.
+    // Readers waking on completion must see both the input receipt and the final content.
     if (snap.turn !== null && snap.turn.status !== 'inProgress') {
-      await this.observation.content.writer.flushPending();
+      await Promise.all([
+        this.inputReceipts.flush(),
+        this.observation.content.writer.flushPending(),
+      ]);
     }
     this.lastPublished = Date.now();
     this.lastSequence = snap.sequence;
@@ -483,8 +652,10 @@ export class AntigravityOwner {
     }
     const nativeId = `compact-${Date.now()}`;
     const startedAt = new Date().toISOString();
-    this.liveUsage.beginTurn(nativeId, antigravityTranscriptPath(this.session, this.m));
-    this.observation.projection.startTurn(nativeId, startedAt);
+    const transcriptPath = antigravityTranscriptPath(this.session, this.m);
+    this.activeCompactTurnId = nativeId;
+    this.beginLogicalTurn(nativeId, transcriptPath);
+    this.observation.projection.startTurn(nativeId, startedAt, { compacting: true });
     await this.publishNow();
     let turn: AgentEngineTurn;
     try {
@@ -494,6 +665,11 @@ export class AntigravityOwner {
         input: [{ type: 'text', text: '/compact' }],
       });
     } catch (error) {
+      this.activeCompactTurnId = null;
+      this.activeTurnId = null;
+      this.clearStopUnresponsiveTimer();
+      this.promptWatchdog.disarm();
+      this.backgroundWait.reset();
       this.liveUsage.clear();
       this.observation.projection.failTurn(
         nativeId,
@@ -507,8 +683,29 @@ export class AntigravityOwner {
       throw error;
     }
     this.activeTurn = turn;
-    await this.drainTurn(turn, nativeId);
+    // Drain asynchronously so `applyContextCommands` releases `withNativeAdmission` immediately
+    // after `startTurn` instead of blocking deferred `message.send` for the full compaction turn.
+    void this.drainTurn(turn);
     signal.throwIfAborted();
+  }
+
+  private async settleCompactTurn(
+    turnId: string,
+    outcome: 'completed' | 'interrupted' | 'failed',
+  ): Promise<void> {
+    if (this.activeCompactTurnId !== turnId) return;
+    this.activeCompactTurnId = null;
+    const marker = latestAntigravityCheckpointMarker(
+      antigravityTranscriptPath(this.session, this.m),
+    );
+    if (marker !== null) {
+      await observeContextCompletion(this.m, this.session, this.generation, marker, () =>
+        this.publishContextBoundary(),
+      ).catch(() => undefined);
+    }
+    if (outcome !== 'completed') {
+      await observeContextFailure(this.m, this.session, this.generation).catch(() => undefined);
+    }
   }
 
   private async publishContextBoundary(): Promise<void> {
@@ -621,23 +818,79 @@ export class AntigravityOwner {
     if (event.duringActiveTurn || !this.admitted) return;
     if (event.deltas.length === 0) return;
     const projection = this.admitted.projection;
+    const transcriptPath = antigravityTranscriptPath(this.session, this.m);
     let touchedAutonomous = false;
-    for (const delta of event.deltas) {
+    for (const rawDelta of event.deltas) {
+      const normalized =
+        rawDelta.type === 'tool-result'
+          ? { ...rawDelta, turnId: projection.snapshot().turn?.id ?? 'post-settle' }
+          : rawDelta;
+      const delta = this.enrichToolDelta(normalized, transcriptPath);
       const result = projection.applyPostSettleDelta(delta);
       if (result.openedAutonomousTurn || projection.hasOpenAutonomousTurn()) {
         touchedAutonomous = true;
       }
-      if (
-        delta.type === 'tool-result' &&
-        (delta.toolName === 'invoke_subagent' ||
-          delta.toolName === 'manage_subagents' ||
-          delta.toolName === 'send_message')
-      ) {
+      if (delta.type === 'tool-result' && SUBAGENT_REFRESH_TOOLS.has(delta.toolName)) {
         this.refreshSubagents(true);
       }
     }
+    this.flushPendingToolOutputs(false);
     if (touchedAutonomous) this.scheduleAutonomousFinalize();
     void this.publishNow().catch(() => undefined);
+  }
+
+  /**
+   * Decline an `elicitation/create` this session cannot put in front of an operator (URL mode, a
+   * form StitchKit could not project, more questions than a pending request holds). The agent is
+   * blocked until it gets an answer; a declined question lets it go on, a stranded one does not.
+   */
+  private async declineUnshownElicitation(
+    delta: Extract<ExecutorDelta, { type: 'request' }>,
+  ): Promise<void> {
+    log.warn({
+      msg: 'antigravity elicitation cannot be shown; declining it',
+      name: this.session.name,
+      requestId: delta.interactionId,
+    });
+    try {
+      await this.acpSession?.respond(delta.interactionId, {
+        kind: 'deny',
+        message: 'This question cannot be shown to the operator',
+      });
+    } catch (error) {
+      log.warn({
+        msg: 'antigravity elicitation decline failed',
+        name: this.session.name,
+        requestId: delta.interactionId,
+        err: String(error),
+      });
+    }
+  }
+
+  private enrichToolDelta(delta: ExecutorDelta, transcriptPath: string | null): ExecutorDelta {
+    if (delta.type === 'tool-call') {
+      this.toolOutputBackfill.recordCall(delta);
+      return delta;
+    }
+    if (delta.type === 'tool-result') {
+      const recovered = this.toolOutputBackfill.resolveOnResult(delta, transcriptPath);
+      if (recovered !== undefined) return { ...delta, output: recovered };
+    }
+    return delta;
+  }
+
+  private flushPendingToolOutputs(force: boolean): boolean {
+    if (!this.admitted || !this.toolOutputBackfill.hasPending()) return false;
+    const transcriptPath = antigravityTranscriptPath(this.session, this.m);
+    const matches = this.toolOutputBackfill.pollPending(transcriptPath, Date.now(), force);
+    if (matches.length === 0) return false;
+    let sawSubagent = false;
+    for (const match of matches) {
+      this.admitted.projection.backfillToolOutput(match);
+      if (SUBAGENT_REFRESH_TOOLS.has(match.toolName)) sawSubagent = true;
+    }
+    if (sawSubagent) this.refreshSubagents(true);
+    return true;
   }
 
   private applyBackgroundStopHint(): void {
@@ -648,6 +901,54 @@ export class AntigravityOwner {
       { callId: hint.callId, taskId: hint.taskId },
       hint.stoppedAt,
     );
+  }
+
+  private syncBackgroundFromTranscript(transcriptPath: string | null, force = false): boolean {
+    if (!this.admitted) return false;
+    const projection = this.admitted.projection;
+    const pendingCommands = projection.pendingInFlightCommands();
+    const hasRunningTasks = projection.hasRunningBackgroundTasks();
+    if (pendingCommands.length === 0 && !hasRunningTasks) return false;
+    const events = this.backgroundSync.poll({
+      transcriptPath,
+      ownSessionId: this.session.nativeSession?.id ?? null,
+      pendingCommands,
+      hasRunningTasks,
+      force,
+    });
+    if (events.promoted.length === 0 && events.exited.length === 0) return false;
+    const nowIso = new Date().toISOString();
+    let changed = false;
+    for (const item of events.promoted) {
+      if (
+        projection.promoteBackgroundCommand({
+          callId: item.callId,
+          taskId: item.taskId,
+          outputPath: item.outputPath,
+          nowIso,
+        })
+      ) {
+        changed = true;
+      }
+      if (this.backgroundWait.markToolBackgrounded(item.callId)) {
+        changed = true;
+      }
+    }
+    for (const item of events.exited) {
+      if (projection.markBackgroundTaskExited(item.taskId, nowIso, item.exitCode)) {
+        changed = true;
+      }
+    }
+    if (
+      changed &&
+      this.activeTurn !== null &&
+      this.activeTurnId !== null &&
+      this.backgroundWait.awaitingSettle &&
+      this.activeCompactTurnId === null
+    ) {
+      this.scheduleBackgroundWaitCheck();
+    }
+    return changed;
   }
 
   private async reconcileBackgroundTasks(): Promise<void> {
@@ -662,9 +963,285 @@ export class AntigravityOwner {
     this.admitted.projection.reconcileBackgroundProcesses(procs, now);
   }
 
+  private clearBackgroundWaitTimer(): void {
+    if (this.backgroundWaitTimer !== null) {
+      clearTimeout(this.backgroundWaitTimer);
+      this.backgroundWaitTimer = null;
+    }
+  }
+
+  private scheduleBackgroundWaitCheck(): void {
+    this.clearBackgroundWaitTimer();
+    const delay = Math.max(
+      20,
+      this.backgroundWait.msUntilEligible(Date.now(), this.autonomousSettleMs),
+    );
+    this.backgroundWaitTimer = setTimeout(() => {
+      this.backgroundWaitTimer = null;
+      void this.maybeEnterBackgroundWait().catch(() => undefined);
+    }, delay);
+  }
+
+  private publishStartupPhase(phase: NativeStartupPhase, version: string): void {
+    if (this.abort.signal.aborted) return;
+    if (this.admitted !== null) {
+      if (this.admitted.projection.setStartupPhase(phase)) {
+        void this.publishNow().catch(() => undefined);
+      }
+      return;
+    }
+    if (this.session.registrationGeneration === undefined) return;
+    const now = Date.now();
+    const observedAt = new Date(now).toISOString();
+    const snapshot: ManagedRuntimeSnapshot = {
+      protocol: 1,
+      provider: 'antigravity',
+      machine: this.m.rcPrefix,
+      session: this.session.name,
+      threadId: this.session.uuid,
+      generation: this.generation,
+      registrationGeneration: this.session.registrationGeneration,
+      ...(this.session.nativeSession === undefined
+        ? {}
+        : { nativeSession: this.session.nativeSession }),
+      ...(this.priorSnapshotBeforeOpen?.account === undefined
+        ? {}
+        : { account: this.priorSnapshotBeforeOpen.account }),
+      nativeSelection: null,
+      sequence: 0,
+      pid: process.pid,
+      providerPid: process.pid,
+      version: version.slice(0, 64) || VERSION,
+      connected: false,
+      state: 'unknown',
+      reason: 'starting',
+      startupPhase: phase,
+      observedAt,
+      expiresAt: new Date(now + NATIVE_RUNTIME_TTL_MS).toISOString(),
+      turn: this.priorSnapshotBeforeOpen?.turn ?? null,
+      events: [],
+      nativeSequence: 0,
+      nativeItems: [],
+      pendingRequests: [],
+    };
+    void this.writer.write(snapshot).catch(() => undefined);
+  }
+
+  private buildWatchPromptOutcome(dataDir: string): AcpWatchPromptOutcome {
+    const observedByTurn = new Map<string, AntigravityTurnOutcomeResult>();
+    const outcomeKey = (turnId: string, generation: number) => `${turnId}:${generation}`;
+    const baseHook = createAntigravityWatchPromptOutcome({
+      dataDir,
+      onOutcome: (meta, ctx) => {
+        observedByTurn.set(outcomeKey(ctx.turnId, ctx.generation), meta);
+      },
+    });
+    return async (ctx) => {
+      const key = outcomeKey(ctx.turnId, ctx.generation);
+      const baseCheck = await baseHook(ctx);
+      return async (result) => {
+        observedByTurn.delete(key);
+        let override: Awaited<ReturnType<typeof baseCheck>>;
+        let meta: AntigravityTurnOutcomeResult | undefined;
+        try {
+          override = await baseCheck(result);
+        } finally {
+          meta = observedByTurn.get(key);
+          observedByTurn.delete(key);
+        }
+        if (override === undefined) return undefined;
+        if (
+          meta?.transientResume === true &&
+          !this.retriedTransient404 &&
+          this.activeTurnId !== null &&
+          this.acpSession !== null &&
+          !this.abort.signal.aborted
+        ) {
+          this.retriedTransient404 = true;
+          try {
+            log.warn({
+              msg: 'antigravity hit transient 404 after model output; auto-steering continue once',
+              name: this.session.name,
+              turnId: ctx.turnId,
+            });
+            await this.acpSession.steerTurn({ input: [{ type: 'text', text: 'continue' }] });
+            return undefined;
+          } catch (error) {
+            log.warn({
+              msg: 'antigravity transient 404 auto-steer failed; surfacing turn error',
+              name: this.session.name,
+              turnId: ctx.turnId,
+              err: sanitizeRuntimeErrorMessage(error),
+            });
+          }
+        }
+        if (meta !== undefined) {
+          this.applyTurnOutcomeMeta(meta);
+        }
+        return override;
+      };
+    };
+  }
+
+  private applyTurnOutcomeMeta(meta: AntigravityTurnOutcomeResult): void {
+    if (!this.admitted) return;
+    if (
+      meta.code === 'quota-exhausted' ||
+      meta.code === 'rate-limit' ||
+      meta.code === 'validation-required'
+    ) {
+      const limit: NativeUsageLimit = {
+        reason: meta.override.message.slice(0, 512),
+        ...(meta.resetsAt === undefined ? {} : { resetsAt: meta.resetsAt }),
+        ...(meta.validationUrl === undefined ? {} : { validationUrl: meta.validationUrl }),
+      };
+      this.admitted.projection.setUsageLimit(limit);
+    }
+    if (
+      meta.code === 'invalid-thinking-signature' ||
+      meta.override.threadDisposition === 'broken'
+    ) {
+      this.admitted.projection.setThreadDisposition('broken');
+    }
+  }
+
+  private clearStopUnresponsiveTimer(): void {
+    if (this.stopUnresponsiveTimer !== null) {
+      clearTimeout(this.stopUnresponsiveTimer);
+      this.stopUnresponsiveTimer = null;
+    }
+  }
+
+  private armStopUnresponsiveTimer(turnId: string): void {
+    if (!this.admitted || this.activeTurnId !== turnId) return;
+    this.clearStopUnresponsiveTimer();
+    this.admitted.projection.setStopState('stopping');
+    const delayMs = this.timers?.stopUnresponsiveMs ?? DEFAULT_STOP_UNRESPONSIVE_MS;
+    const timer = setTimeout(() => {
+      this.stopUnresponsiveTimer = null;
+      if (this.abort.signal.aborted || !this.admitted) return;
+      if (this.activeTurnId !== turnId) return;
+      if (this.admitted.projection.setStopState('unresponsive')) {
+        void this.publishNow().catch(() => undefined);
+      }
+    }, delayMs);
+    timer.unref();
+    this.stopUnresponsiveTimer = timer;
+  }
+
+  private async checkPromptWatchdog(): Promise<void> {
+    if (!this.admitted || !this.promptWatchdog.armed || this.activeTurnId === null) return;
+    const snap = this.admitted.projection.snapshot();
+    const dataDir = this.dataDir ?? antigravitySessionDataDir(this.session, this.m);
+    const sessionId = this.session.nativeSession?.id;
+    const transcriptDone =
+      sessionId !== undefined &&
+      hasAntigravityPlannerResponseDoneAfter(dataDir, sessionId, this.turnBaselineStep);
+    const paused =
+      snap.pendingRequests.length > 0 ||
+      (this.backgroundWait.hasOpenForegroundTools && !transcriptDone) ||
+      this.admitted.projection.hasActiveBackgroundWork() ||
+      this.activeCompactTurnId !== null;
+    const verdict = this.promptWatchdog.evaluate({ paused });
+    if (verdict.status !== 'timed-out') return;
+    const turnId = verdict.turnId;
+    this.promptWatchdog.disarm();
+    if (transcriptDone) {
+      log.warn({
+        msg: 'antigravity prompt watchdog detected completed PLANNER_RESPONSE after quiet ACP prompt; closing turn as completed',
+        name: this.session.name,
+        turnId,
+        idleMs: verdict.idleMs,
+      });
+      this.clearBackgroundWaitTimer();
+      this.clearStopUnresponsiveTimer();
+      this.flushPendingToolOutputs(true);
+      this.liveUsage.clear();
+      this.activeTurnId = null;
+      this.turnText = '';
+      this.hadToolCalls = false;
+      this.backgroundWait.reset();
+      this.admitted.projection.completeTurnForBackgroundWait(turnId);
+      await this.inputReceipts.record(turnId, 'completed');
+      this.admitted.content.publish();
+      await this.admitted.content.writer.flushPending();
+      await this.publishNow();
+      return;
+    }
+    const timeoutError = new Error(
+      `Antigravity prompt produced no progress for ${Math.round(verdict.idleMs / 1000)}s`,
+    );
+    log.warn({
+      msg: 'antigravity prompt watchdog timed out; closing ACP session for supervisor restart',
+      name: this.session.name,
+      turnId,
+      idleMs: verdict.idleMs,
+    });
+    this.failure = timeoutError;
+    await this.report(timeoutError).catch(() => undefined);
+    await this.acpSession?.close().catch(() => undefined);
+  }
+
+  private beginLogicalTurn(turnId: string, transcriptPath: string | null): void {
+    this.clearBackgroundWaitTimer();
+    this.clearStopUnresponsiveTimer();
+    this.activeTurnId = turnId;
+    this.turnText = '';
+    this.hadToolCalls = false;
+    this.retriedTransient404 = false;
+    const dataDir = this.dataDir ?? antigravitySessionDataDir(this.session, this.m);
+    const sessionId = this.session.nativeSession?.id;
+    this.turnBaselineStep =
+      sessionId !== undefined ? (readAntigravityLastStepIndex(dataDir, sessionId) ?? -1) : -1;
+    this.promptWatchdog.arm(turnId);
+    this.backgroundWait.beginLogicalTurn(transcriptPath);
+    this.liveUsage.beginTurn(turnId, transcriptPath);
+    this.toolOutputBackfill.beginTurn(transcriptPath);
+  }
+
+  private async maybeEnterBackgroundWait(): Promise<boolean> {
+    if (this.abort.signal.aborted || !this.admitted) return false;
+    if (this.activeTurn === null || this.activeTurnId === null) return false;
+    if (this.activeCompactTurnId !== null) return false;
+    const transcriptPath = antigravityTranscriptPath(this.session, this.m);
+    this.syncBackgroundFromTranscript(transcriptPath);
+    if (!this.backgroundWait.awaitingSettle) return false;
+    const snap = this.admitted.projection.snapshot();
+    if (snap.state !== 'working' || snap.pendingRequests.length > 0) return false;
+    this.flushPendingToolOutputs(false);
+    this.refreshSubagents(true);
+    const dataDir = this.dataDir ?? antigravitySessionDataDir(this.session, this.m);
+    const ready = this.backgroundWait.canEnterBackgroundWait({
+      now: Date.now(),
+      settleMs: this.autonomousSettleMs,
+      hasActiveBackgroundWork: this.admitted.projection.hasActiveBackgroundWork(),
+      transcriptPath,
+      dataDir,
+      conversationId: this.session.nativeSession?.id ?? null,
+    });
+    if (!ready) return false;
+    const waitingTurnId = this.activeTurnId;
+    this.clearBackgroundWaitTimer();
+    this.clearStopUnresponsiveTimer();
+    this.promptWatchdog.disarm();
+    this.flushPendingToolOutputs(true);
+    this.liveUsage.clear();
+    this.activeTurnId = null;
+    this.turnText = '';
+    this.hadToolCalls = false;
+    this.backgroundWait.reset();
+    this.admitted.projection.completeTurnForBackgroundWait(waitingTurnId);
+    await this.inputReceipts.record(waitingTurnId, 'completed');
+    this.admitted.content.publish();
+    await this.admitted.content.writer.flushPending();
+    await this.publishNow();
+    return true;
+  }
+
   private async applyInput(): Promise<void> {
     const session = this.acpSession;
-    if (!session || this.activeTurn !== null) return;
+    if (!session || this.activeCompactTurnId !== null) return;
+    if (this.activeTurn !== null && this.activeTurnId !== null) return;
     if (sleepBlocksStart(this.m, this.session) || delegationStopped(this.m, this.session)) return;
     const input = readRuntimeInput(this.m, this.session);
     if (input?.phase !== 'queued' || input.nativeId === this.dispatched) return;
@@ -684,57 +1261,203 @@ export class AntigravityOwner {
       phase: 'dispatching',
       dispatchedAt: startedAt,
     });
-    this.liveUsage.beginTurn(input.nativeId, antigravityTranscriptPath(this.session, this.m));
+    const transcriptPath = antigravityTranscriptPath(this.session, this.m);
+    this.beginLogicalTurn(input.nativeId, transcriptPath);
     this.observation.projection.startTurn(input.nativeId, startedAt);
     await this.publishNow();
 
-    const turn = await session.startTurn({
-      turnId: input.nativeId,
-      clientId: input.messageId,
-      input: parts,
-    });
-    this.activeTurn = turn;
-    await writeRuntimeInput(this.m, this.session, {
-      ...input,
-      phase: 'accepted',
-      turnId: input.nativeId,
-    });
-    void this.drainTurn(turn, input.nativeId);
+    const failDispatchedTurn = async (error: unknown): Promise<never> => {
+      this.activeTurnId = null;
+      this.turnText = '';
+      this.hadToolCalls = false;
+      this.clearBackgroundWaitTimer();
+      this.clearStopUnresponsiveTimer();
+      this.promptWatchdog.disarm();
+      this.backgroundWait.reset();
+      this.liveUsage.clear();
+      this.observation.projection.failTurn(
+        input.nativeId,
+        'failed',
+        error instanceof Error ? error.message : String(error),
+        'runtime_error',
+      );
+      await this.inputReceipts.record(input.nativeId, 'uncertain').catch(() => undefined);
+      this.observation.content.publish();
+      await this.observation.content.writer.flushPending().catch(() => undefined);
+      await this.publishNow().catch(() => undefined);
+      throw error;
+    };
+
+    const startFreshTurn = async (): Promise<void> => {
+      try {
+        const turn = await session.startTurn({
+          turnId: input.nativeId,
+          clientId: input.messageId,
+          input: parts,
+        });
+        this.activeTurn = turn;
+        void this.drainTurn(turn);
+      } catch (error) {
+        await failDispatchedTurn(error);
+      }
+    };
+
+    if (this.activeTurn !== null) {
+      try {
+        await session.steerTurn({ input: parts });
+      } catch (error) {
+        if (this.activeTurn !== null) {
+          await failDispatchedTurn(error);
+        }
+        await startFreshTurn();
+      }
+    } else {
+      await startFreshTurn();
+    }
+    await this.inputReceipts.record(input.nativeId);
   }
 
-  private async drainTurn(turn: AgentEngineTurn, turnId: string): Promise<void> {
+  private async drainTurn(turn: AgentEngineTurn): Promise<void> {
     let sawTerminal = false;
-    let turnText = '';
-    let hadToolCalls = false;
+    let lastCompletedTurnId: string | null = this.activeTurnId;
     try {
-      for await (const delta of turn.deltas) {
+      const transcriptPath = antigravityTranscriptPath(this.session, this.m);
+      for await (const rawDelta of turn.deltas) {
         if (this.abort.signal.aborted) return;
-        if (delta.type === 'text') turnText += delta.text;
-        if (delta.type === 'tool-call' || delta.type === 'tool-result') hadToolCalls = true;
-        const isTerminal = delta.type === 'turn-end';
+        const isTerminal = rawDelta.type === 'turn-end';
         if (isTerminal) {
           sawTerminal = true;
+          this.clearBackgroundWaitTimer();
+          this.clearStopUnresponsiveTimer();
+          this.promptWatchdog.disarm();
           if (this.activeTurn === turn) {
             this.activeTurn = null;
           }
-          const quotaError =
-            delta.outcome === 'completed'
-              ? detectAntigravityQuotaError(turnText, hadToolCalls)
-              : null;
-          if (quotaError !== null) {
-            this.observation.projection.failTurn(turnId, 'failed', quotaError, 'rate_limit');
-            await this.markInputTerminal(turnId, 'failed');
+          const turnId = this.activeTurnId;
+          this.activeTurnId = null;
+          this.backgroundWait.reset();
+          if (turnId === null) {
+            if (rawDelta.threadDisposition === 'broken') {
+              this.observation.projection.setThreadDisposition('broken');
+            }
+            this.flushPendingToolOutputs(true);
+            this.liveUsage.clear();
+            this.observation.projection.finishParkedBackgroundTurn();
+            this.refreshSubagents(true);
             this.observation.content.publish();
             await this.observation.content.writer.flushPending();
             await this.publishNow();
             continue;
           }
+          lastCompletedTurnId = turnId;
+          const delta = { ...rawDelta, turnId };
+          const quotaError =
+            delta.outcome === 'completed'
+              ? detectAntigravityQuotaError(this.turnText, this.hadToolCalls)
+              : null;
+          this.turnText = '';
+          this.hadToolCalls = false;
+          if (quotaError !== null) {
+            if (this.observation.projection.snapshot().usageLimit === undefined) {
+              this.observation.projection.setUsageLimit({ reason: quotaError.slice(0, 512) });
+            }
+            this.observation.projection.failTurn(turnId, 'failed', quotaError, 'rate_limit');
+            await this.inputReceipts.record(turnId, 'failed');
+            await this.settleCompactTurn(turnId, 'failed');
+            this.liveUsage.clear();
+            this.observation.content.publish();
+            await this.observation.content.writer.flushPending();
+            await this.publishNow();
+            continue;
+          }
+          this.flushPendingToolOutputs(true);
+          this.observation.projection.applyDelta(delta);
+          await this.inputReceipts.record(turnId, delta.outcome);
+          await this.settleCompactTurn(turnId, delta.outcome);
+          this.liveUsage.clear();
+          this.refreshSubagents(true);
+          this.observation.content.publish();
+          await this.observation.content.writer.flushPending();
+          await this.publishNow();
+          continue;
         }
+
+        if (rawDelta.type === 'error' && rawDelta.itemId.startsWith('steer-refused:')) {
+          this.clearBackgroundWaitTimer();
+          this.clearStopUnresponsiveTimer();
+          this.promptWatchdog.disarm();
+          const refusedTurnId = this.activeTurnId;
+          if (refusedTurnId !== null) {
+            lastCompletedTurnId = refusedTurnId;
+            this.activeTurnId = null;
+            this.turnText = '';
+            this.hadToolCalls = false;
+            this.backgroundWait.reset();
+            this.liveUsage.clear();
+            this.observation.projection.failTurn(
+              refusedTurnId,
+              'failed',
+              rawDelta.message,
+              'runtime_error',
+            );
+            await this.inputReceipts.record(refusedTurnId, 'failed');
+            this.observation.content.publish();
+            await this.observation.content.writer.flushPending();
+            await this.publishNow();
+          }
+          continue;
+        }
+
+        if (this.activeTurnId === null) {
+          if (rawDelta.type === 'tool-result') {
+            const fallbackTurnId = this.observation.projection.snapshot().turn?.id ?? 'post-settle';
+            const delta = this.enrichToolDelta(
+              { ...rawDelta, turnId: fallbackTurnId },
+              transcriptPath,
+            );
+            this.observation.projection.applyPostSettleDelta(delta);
+            if (delta.type === 'tool-result' && SUBAGENT_REFRESH_TOOLS.has(delta.toolName)) {
+              this.refreshSubagents(true);
+            }
+            this.flushPendingToolOutputs(false);
+            await this.publishNow();
+            continue;
+          }
+          if (
+            rawDelta.type === 'context-usage' ||
+            rawDelta.type === 'usage' ||
+            rawDelta.type === 'window' ||
+            rawDelta.type === 'status'
+          ) {
+            const fallbackTurnId = this.observation.projection.snapshot().turn?.id ?? 'post-settle';
+            this.observation.projection.applyDelta({ ...rawDelta, turnId: fallbackTurnId });
+            await this.publishNow();
+            continue;
+          }
+          const autoTurnId = this.observation.projection.openAutonomousTurnForWakeup();
+          this.beginLogicalTurn(autoTurnId, transcriptPath);
+        }
+
+        const turnId = this.activeTurnId;
+        if (turnId === null) continue;
+        lastCompletedTurnId = turnId;
+        const delta = this.enrichToolDelta({ ...rawDelta, turnId }, transcriptPath);
+        this.promptWatchdog.resetProgress();
+        if (delta.type === 'request' && readAcpElicitation(delta)?.fields === null) {
+          await this.declineUnshownElicitation(delta);
+          continue;
+        }
+        if (delta.type === 'text') this.turnText += delta.text;
+        if (delta.type === 'tool-call' || delta.type === 'tool-result') {
+          this.hadToolCalls = true;
+        }
+        this.backgroundWait.observeDelta(delta);
         this.observation.projection.applyDelta(delta);
-        if (isTerminal) {
-          await this.markInputTerminal(turnId, delta.outcome);
+        this.syncBackgroundFromTranscript(transcriptPath);
+        if (this.toolOutputBackfill.hasPending()) {
+          this.flushPendingToolOutputs(false);
         }
-        if (delta.type === 'usage' || isTerminal) {
+        if (delta.type === 'usage') {
           this.liveUsage.clear();
         } else if (
           delta.type === 'context-usage' ||
@@ -743,18 +1466,13 @@ export class AntigravityOwner {
         ) {
           this.pollLiveTurnUsage();
         }
-        if (
-          isTerminal ||
-          (delta.type === 'tool-result' &&
-            (delta.toolName === 'invoke_subagent' ||
-              delta.toolName === 'manage_subagents' ||
-              delta.toolName === 'send_message'))
-        ) {
+        if (delta.type === 'tool-result' && SUBAGENT_REFRESH_TOOLS.has(delta.toolName)) {
           this.refreshSubagents(true);
         }
-        if (isTerminal) {
-          this.observation.content.publish();
-          await this.observation.content.writer.flushPending();
+        if (this.backgroundWait.awaitingSettle && this.activeCompactTurnId === null) {
+          this.scheduleBackgroundWaitCheck();
+        } else {
+          this.clearBackgroundWaitTimer();
         }
         await this.publishNow();
       }
@@ -762,13 +1480,20 @@ export class AntigravityOwner {
         if (this.activeTurn === turn) {
           this.activeTurn = null;
         }
-        this.observation.projection.failTurn(
-          turnId,
-          'failed',
-          'Native Antigravity turn ended without a terminal result',
-          'runtime_error',
-        );
-        await this.markInputTerminal(turnId, 'failed');
+        const turnId = this.activeTurnId;
+        this.activeTurnId = null;
+        if (turnId !== null) {
+          this.observation.projection.failTurn(
+            turnId,
+            'failed',
+            'Native Antigravity turn ended without a terminal result',
+            'runtime_error',
+          );
+          await this.inputReceipts.record(turnId, 'failed');
+          await this.settleCompactTurn(turnId, 'failed');
+        } else {
+          this.observation.projection.finishParkedBackgroundTurn();
+        }
         this.observation.content.publish();
         await this.observation.content.writer.flushPending();
         await this.publishNow();
@@ -778,45 +1503,49 @@ export class AntigravityOwner {
       if (this.activeTurn === turn) {
         this.activeTurn = null;
       }
-      if (!sawTerminal) {
-        this.observation.projection.failTurn(
+      const turnId = this.activeTurnId;
+      this.activeTurnId = null;
+      const hadFailure = this.failure !== null;
+      const effectiveError = this.failure ?? error;
+      this.failure ??= error;
+      if (!sawTerminal && turnId !== null && this.admitted !== null) {
+        this.admitted.projection.failTurn(
           turnId,
           'failed',
-          error instanceof Error ? error.message : String(error),
+          effectiveError instanceof Error ? effectiveError.message : String(effectiveError),
           'runtime_error',
         );
-        await this.markInputTerminal(turnId, 'failed').catch(() => undefined);
-        this.observation.content.publish();
-        await this.observation.content.writer.flushPending().catch(() => undefined);
-        await this.publishNow().catch(() => undefined);
+        await this.inputReceipts.record(turnId, 'failed').catch(() => undefined);
+        await this.settleCompactTurn(turnId, 'failed');
+        if (this.admitted !== null) {
+          this.admitted.content.publish();
+          await this.admitted.content.writer.flushPending().catch(() => undefined);
+          await this.publishNow().catch(() => undefined);
+        }
       }
-      this.failure = error;
-      await this.report(error);
+      if (!hadFailure) {
+        await this.report(error);
+      }
     } finally {
+      this.clearBackgroundWaitTimer();
+      this.clearStopUnresponsiveTimer();
+      this.promptWatchdog.disarm();
+      this.backgroundWait.reset();
       this.liveUsage.clear();
+      this.turnText = '';
+      this.hadToolCalls = false;
       if (this.activeTurn === turn) {
         this.activeTurn = null;
+        this.activeTurnId = null;
       }
       this.resolvedFiles.clear();
       if (this.acpSession && !this.abort.signal.aborted) {
-        await this.syncConfigState(this.acpSession.configOptions, 'settings', turnId).catch(
-          () => undefined,
-        );
+        await this.syncConfigState(
+          this.acpSession.configOptions,
+          'settings',
+          lastCompletedTurnId,
+        ).catch(() => undefined);
       }
-    }
-  }
-
-  private async markInputTerminal(
-    turnId: string,
-    terminal: 'completed' | 'interrupted' | 'failed',
-  ): Promise<void> {
-    const current = readRuntimeInput(this.m, this.session);
-    if (
-      current?.phase === 'accepted' &&
-      inputTurnId(current) === turnId &&
-      current.terminal === undefined
-    ) {
-      await writeRuntimeInput(this.m, this.session, { ...current, terminal });
     }
   }
 }

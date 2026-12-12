@@ -178,7 +178,7 @@ export async function acceptControlMessage(
         if (input.images.length > 0 && !runtimeCapabilities(session).imageInput)
           throw refusals.errors.UNSUPPORTED({ message: 'This runtime cannot accept image input' });
         if (delegationStopped(m, session)) delegationRefused('Delegated work has ended');
-        if (hasNativeRuntime(session)) assertNoContextMutation(m, session);
+        if (hasNativeRuntime(session) && !input.defer) assertNoContextMutation(m, session);
         const selection = hasNativeRuntime(session)
           ? await currentSelection(m, session, signal)
           : undefined;

@@ -26,7 +26,8 @@ import {
   removeOpenCodeSandboxHome,
   systemOpenCodeReadOnlyPaths,
 } from './sandboxHome.ts';
-import { probeOpenCodeVersionSync } from './version.ts';
+import { createOpenCodeV2Client } from './v2/client.ts';
+import { openCodeProtocol, probeOpenCodeVersionSync } from './version.ts';
 
 export interface OpenCodeServerOptions {
   /** Ephemeral validated env vars passed only for catalog preflight (`identity === undefined`). */
@@ -40,10 +41,41 @@ export interface OpenCodeServerOptions {
 
 const HealthSchema = z.object({ healthy: z.literal(true), version: z.string().min(1).max(64) });
 
-/** The native schema is pinned to OpenCode 1.18.20–1.x; older servers and 2.x are refused explicitly. */
+/** OpenCode 1.18.20–2.x is supported; older servers and later majors are refused explicitly. */
 export function preflightOpenCode(m: MachineConfig): void {
   if (m.opencodeBin === undefined) throw new Error('OpenCode executable is not configured');
   probeOpenCodeVersionSync(m.opencodeBin);
+}
+
+type SdkClient = ReturnType<typeof createOpencodeClient>;
+
+/**
+ * The native client for the API this OpenCode serves. OpenCode 2.x answers through the `v2/`
+ * adapter, which implements the SDK operations the driver calls (and only those — see
+ * `OpenCodeV2Client`) with the same records; the driver is typed against the SDK, so the adapter
+ * is presented as it. An operation the adapter lacks is a missing method, never a silent no-op.
+ */
+function nativeClient(
+  protocol: ReturnType<typeof openCodeProtocol>,
+  baseUrl: string,
+  directory: string,
+  password: string,
+  version: string,
+): SdkClient {
+  if (protocol === 'v2')
+    return createOpenCodeV2Client({
+      baseUrl,
+      directory,
+      password,
+      version,
+    }) as unknown as SdkClient;
+  return createOpencodeClient({
+    baseUrl,
+    directory,
+    headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
+    fetch: boundedOpenCodeFetch,
+    throwOnError: true,
+  });
 }
 
 async function ephemeralPort(): Promise<number> {
@@ -72,8 +104,8 @@ export async function startOpenCodeServer(
   /** Optional preflight overrides (`extraEnv`, ephemeral `sandbox`, or `systemConfigDir`). */
   options?: OpenCodeServerOptions,
 ) {
-  preflightOpenCode(m);
   if (m.opencodeBin === undefined) throw new Error('OpenCode executable is not configured');
+  const binaryVersion = probeOpenCodeVersionSync(m.opencodeBin);
   const port = await ephemeralPort();
   signal.throwIfAborted();
   const password = randomBytes(32).toString('base64url');
@@ -180,13 +212,13 @@ export async function startOpenCodeServer(
     }
   })();
   const stderr = captureNativeStderr(child.stderr);
-  const client = createOpencodeClient({
-    baseUrl: `http://127.0.0.1:${port}`,
-    directory: session.dir,
-    headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
-    fetch: boundedOpenCodeFetch,
-    throwOnError: true,
-  });
+  const client = nativeClient(
+    openCodeProtocol(binaryVersion),
+    `http://127.0.0.1:${port}`,
+    session.dir,
+    password,
+    binaryVersion,
+  );
   let stopped = false;
   const close = async () => {
     if (!stopped) {

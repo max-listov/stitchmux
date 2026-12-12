@@ -1,5 +1,14 @@
 import { expect, test } from 'bun:test';
-import { computeStamp, launchStaleReasons, staleReasons } from '../src/agent/launch/launchStamp.ts';
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  computeStamp,
+  currentRuntimeBundleInfo,
+  LaunchStampSchema,
+  launchStaleReasons,
+  staleReasons,
+} from '../src/agent/launch/launchStamp.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import { SessionSchema } from '../src/session/schema.ts';
 
@@ -152,4 +161,92 @@ test('values never enter the stamp — only names', () => {
   const now = computeStamp(session(), machine(), 'stitchmux');
   expect(now.envKeys).toEqual([...(now.envKeys ?? [])].sort());
   for (const k of now.envKeys ?? []) expect(k).toMatch(/^[A-Z0-9_]+$/);
+});
+
+test('resident native owners report runtime-bundle when the installed bundle changes, while TUI sessions stay unaffected', () => {
+  const m = machine({ antigravityBin: '/bin/sh' });
+  const agy = session({ agent: 'antigravity', runtime: 'native' });
+  const claudeNative = session({ agent: 'claude', runtime: 'native' });
+  const claudeTui = session({ agent: 'claude', runtime: 'tui' });
+
+  const bundleA = { digest: 'aaaaaaaaaaaaaaaa', mtimeMs: 1_000_000 };
+  const bundleB = { digest: 'bbbbbbbbbbbbbbbb', mtimeMs: 2_000_000 };
+
+  // Positive control: Antigravity & Claude native started on bundleA become stale on bundleB.
+  const agyStampA = { ...computeStamp(agy, m, 'stitchmux', bundleA), ts: 1_000_500 };
+  expect(agyStampA.runtimeBundle).toBe('aaaaaaaaaaaaaaaa');
+  expect(launchStaleReasons(agyStampA, agy, m, 'stitchmux', bundleA)).toEqual({
+    reasons: [],
+    unknown: null,
+  });
+  expect(launchStaleReasons(agyStampA, agy, m, 'stitchmux', bundleB)).toEqual({
+    reasons: ['runtime-bundle'],
+    unknown: null,
+  });
+
+  // After restart on bundleB, runtime-bundle clears cleanly.
+  const agyStampB = { ...computeStamp(agy, m, 'stitchmux', bundleB), ts: 2_000_500 };
+  expect(launchStaleReasons(agyStampB, agy, m, 'stitchmux', bundleB)).toEqual({
+    reasons: [],
+    unknown: null,
+  });
+
+  const claudeNativeStampA = {
+    ...computeStamp(claudeNative, m, 'stitchmux', bundleA),
+    ts: 1_000_500,
+  };
+  expect(launchStaleReasons(claudeNativeStampA, claudeNative, m, 'stitchmux', bundleB)).toEqual({
+    reasons: ['runtime-bundle'],
+    unknown: null,
+  });
+
+  // Positive control (legacy native stamp written before runtimeBundle existed):
+  // parsed with default null and flagged when stamp.ts predates the installed bundle mtime.
+  const legacyRaw = { ...agyStampA };
+  delete (legacyRaw as Record<string, unknown>).runtimeBundle;
+  const legacyParsed = LaunchStampSchema.parse(legacyRaw);
+  expect(legacyParsed.runtimeBundle).toBeUndefined();
+  expect(launchStaleReasons(legacyParsed, agy, m, 'stitchmux', bundleB)).toEqual({
+    reasons: ['runtime-bundle'],
+    unknown: null,
+  });
+  // Negative control for legacy stamp: newer than bundle mtime and same version stays clean.
+  expect(
+    launchStaleReasons(
+      { ...legacyParsed, ts: bundleB.mtimeMs + 1_000 },
+      agy,
+      m,
+      'stitchmux',
+      bundleB,
+    ),
+  ).toEqual({
+    reasons: [],
+    unknown: null,
+  });
+
+  // Negative control: interactive TUI session never records runtimeBundle and never flags on bundle swap.
+  const tuiStampA = { ...computeStamp(claudeTui, m, 'stitchmux', bundleA), ts: 1_000_500 };
+  expect(tuiStampA.runtimeBundle).toBeNull();
+  expect(launchStaleReasons(tuiStampA, claudeTui, m, 'stitchmux', bundleB)).toEqual({
+    reasons: [],
+    unknown: null,
+  });
+
+  // Disk digest helper: hashes bundle file, refreshes on replacement, returns null when absent.
+  const dir = mkdtempSync(join(tmpdir(), 'stitchmux-bundle-stamp-'));
+  try {
+    const bundleFile = join(dir, 'stitchmux.js');
+    writeFileSync(bundleFile, 'console.log("v1");\n');
+    const info1 = currentRuntimeBundleInfo(bundleFile);
+    expect(info1?.digest).toMatch(/^[0-9a-f]{16}$/);
+    writeFileSync(bundleFile, 'console.log("v2-updated");\n');
+    utimesSync(bundleFile, new Date(Date.now() + 2_000), new Date(Date.now() + 2_000));
+    const info2 = currentRuntimeBundleInfo(bundleFile);
+    expect(info2?.digest).toMatch(/^[0-9a-f]{16}$/);
+    expect(info2?.digest).not.toBe(info1?.digest);
+    expect(currentRuntimeBundleInfo(null)).toBeNull();
+    expect(currentRuntimeBundleInfo(join(dir, 'missing.js'))).toBeNull();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

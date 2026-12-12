@@ -1,12 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  realpathSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   listAntigravityAncestorIds,
@@ -33,7 +26,7 @@ import {
   createFakeAgyBinary,
   createSummariesDb,
   insertConversation,
-  waitUntil,
+  spawnDetachedExternalHolder,
 } from './helpers/antigravityAdoptFixture.ts';
 import { makeMachine } from './helpers.ts';
 
@@ -301,12 +294,7 @@ describe('Antigravity fail-closed edge cases and path canonicalization', () => {
     // Live OS FD holder detected through uncanonicalized symlinked dataDir + symlinked subdirs!
     const agyBin = createFakeAgyBinary(root, { logPath: join(root, 'canon.log') });
     const readyFile = join(root, 'canon-ready');
-    const holder = Bun.spawn([agyBin, '--hold-files', readyFile, lockFile], {
-      stdout: 'ignore',
-      stderr: 'ignore',
-    });
-    harness.trackChild(holder);
-    expect(await waitUntil(() => existsSync(readyFile))).toBe(true);
+    const holder = await spawnDetachedExternalHolder(harness, agyBin, readyFile, [lockFile]);
 
     const bulkSync = inspectAntigravityWriters(
       { antigravityBin: agyBin },

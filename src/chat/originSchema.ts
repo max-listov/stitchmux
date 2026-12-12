@@ -51,6 +51,7 @@ export const MessageApplicationsSchema = z
         channels: z.array(OriginTokenSchema).min(1).max(64),
         actors: z.array(AttributedActorSchema).min(1).max(3),
         ownerNotifications: z.boolean().default(false),
+        rawHumanPrompt: z.boolean().optional(),
       })
       .strict(),
   )

@@ -13,8 +13,7 @@ import { relay, runPeer } from './transport.ts';
  * contain a colon" scan: `--task api:build` is legal free text, and `msg`'s recipient isn't argv[0].
  */
 export type Forwarded =
-  | { done: true; code: number }
-  | { done: false; session: string; m: MachineConfig };
+  { done: true; code: number } | { done: false; session: string; m: MachineConfig };
 
 export interface ForwardOpts {
   m?: MachineConfig;

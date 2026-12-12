@@ -7,6 +7,7 @@ import {
   openCodeTerminal,
 } from './protocol.ts';
 import { openCodeToolObservation } from './toolObservation.ts';
+import { openCodeTurnError } from './turnError.ts';
 
 /** Native reasoning parts are not summaries; only ordinary assistant text is public content here. */
 export class OpenCodeContentObserver {
@@ -40,7 +41,12 @@ export class OpenCodeContentObserver {
           'updated',
           JSON.stringify({ scope: 'last-assistant-message', ...message.tokens }),
         );
-      this.buffer.lifecycle('terminal', turn, message.id, outcome);
+      const failure =
+        outcome === 'failed' && message.error !== undefined
+          ? openCodeTurnError(message.error)
+          : null;
+      if (failure === null) this.buffer.lifecycle('terminal', turn, message.id, outcome);
+      else this.buffer.lifecycle('terminal', turn, message.id, outcome, failure.message, failure);
     }
   }
   part(part: OpenCodePart): void {

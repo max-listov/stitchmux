@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path';
+import { basename, isAbsolute } from 'node:path';
 
 /** Let the checkout's configured runner own the outer check, including its children and exit code. */
 export function enterCheckRunner(
@@ -21,10 +21,12 @@ export function enterCheckRunner(
   if (!isAbsolute(runner))
     throw new Error('stitchmux.checkRunner must name an absolute executable');
   if (!process.execve) throw new Error('The configured check runner requires POSIX execve');
+  const prefixArgs = basename(runner) === 'devkit' ? ['run'] : [];
   process.execve(
     runner,
     [
       runner,
+      ...prefixArgs,
       '--project',
       'stitchmux',
       '--label',

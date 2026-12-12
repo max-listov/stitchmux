@@ -9,6 +9,7 @@ import {
   type ProcessSnapshot,
   processSnapshotAsync,
 } from '../external/processes.ts';
+import { holdProcess, pidExists, terminateProcesses } from '../external/terminate.ts';
 import { loadDeclaredMcpSpecs, matchesAnyMcpSpec } from '../session/sleep/mcpSpecs.ts';
 import { isShellExecutable } from '../session/sleep/processTree.ts';
 import type { MachineConfig, Session } from '../types.ts';
@@ -17,10 +18,6 @@ import { readRuntimeOwnership } from './ownership.ts';
 import type { RuntimeBackgroundTask } from './projectionSchema.ts';
 import { managedRuntimeRoot, readManagedRuntimeStatus } from './status.ts';
 import { privateRuntimeDirectory, readPrivateJson } from './store.ts';
-
-const STOP_TERM_WAIT_MS = 1_500;
-const STOP_KILL_WAIT_MS = 500;
-const STOP_POLL_MS = 50;
 
 const BackgroundStopHintSchema = z
   .object({
@@ -93,7 +90,7 @@ export async function listSessionBackgroundProcesses(
 ): Promise<Array<{ pid: number; command: string; processGroup: number }>> {
   const rows =
     options.rows !== undefined ? options.rows : await processSnapshotAsync(options.signal);
-  if (rows === null) return [];
+  if (rows === null) throw new Error('background process inventory unavailable');
 
   const ownership = readRuntimeOwnership(m, s);
   const snapshot = readManagedRuntimeStatus(m, s).snapshot;
@@ -135,7 +132,7 @@ export async function listSessionBackgroundProcesses(
       (row) =>
         (owner !== undefined && isDescendantProcess(rows, row.pid, owner.pid)) ||
         (provider !== undefined && isDescendantProcess(rows, row.pid, provider.pid)) ||
-        row.processGroup === ownership.provider.processGroup,
+        (provider !== undefined && row.processGroup === provider.processGroup),
     );
     for (const row of candidates) {
       if (
@@ -168,56 +165,17 @@ export async function listSessionBackgroundProcesses(
   return [...found.values()];
 }
 
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
+async function terminatePids(pids: readonly number[], signal?: AbortSignal) {
+  const candidates = [...new Set(pids)];
+  const pins = await Promise.all(candidates.map(holdProcess));
+  const result = await terminateProcesses(
+    pins.filter((pin) => pin !== null),
+    signal,
+  );
+  for (const [i, pid] of candidates.entries()) {
+    if (pins[i] === null && pid > 1 && pidExists(pid)) result.remainingPids.push(pid);
   }
-}
-
-function signalPid(pid: number, signal: NodeJS.Signals): boolean {
-  try {
-    process.kill(pid, signal);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function terminatePids(
-  pids: readonly number[],
-  signal?: AbortSignal,
-): Promise<{ killedPids: number[]; remainingPids: number[] }> {
-  const unique = [...new Set(pids.filter((pid) => pid > 1 && pid !== process.pid))];
-  if (unique.length === 0) return { killedPids: [], remainingPids: [] };
-
-  const aliveAtStart = unique.filter(isPidAlive);
-  for (const pid of aliveAtStart) signalPid(pid, 'SIGTERM');
-
-  const termDeadline = Date.now() + STOP_TERM_WAIT_MS;
-  while (Date.now() < termDeadline) {
-    signal?.throwIfAborted();
-    if (aliveAtStart.every((pid) => !isPidAlive(pid))) break;
-    await Bun.sleep(STOP_POLL_MS);
-  }
-
-  const stillAlive = aliveAtStart.filter(isPidAlive);
-  if (stillAlive.length > 0) {
-    for (const pid of stillAlive) signalPid(pid, 'SIGKILL');
-    const killDeadline = Date.now() + STOP_KILL_WAIT_MS;
-    while (Date.now() < killDeadline) {
-      signal?.throwIfAborted();
-      if (stillAlive.every((pid) => !isPidAlive(pid))) break;
-      await Bun.sleep(STOP_POLL_MS);
-    }
-  }
-
-  const remainingPids = aliveAtStart.filter(isPidAlive);
-  const remainingSet = new Set(remainingPids);
-  const killedPids = aliveAtStart.filter((pid) => !remainingSet.has(pid));
-  return { killedPids, remainingPids };
+  return result;
 }
 
 /** Terminate all background processes belonging to a session during stop/archive cleanup. */
@@ -280,7 +238,6 @@ export async function stopControlBackgroundTask(
     ...(signal === undefined ? {} : { signal }),
   });
   const matchingPids: number[] = [];
-  if (task.pid !== null) matchingPids.push(task.pid);
   for (const proc of liveProcs) {
     if (matchesTaskCommand(task.command, proc.command)) {
       matchingPids.push(proc.pid);

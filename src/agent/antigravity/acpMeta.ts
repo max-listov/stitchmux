@@ -15,15 +15,25 @@ import type {
 import type { SandboxPolicy } from '../../runtime/sandboxSchema.ts';
 import { readSelection } from '../../runtime/selection.ts';
 import { readRuntimeMode, shouldRestoreMode } from '../../runtime/sessionMode.ts';
-import type { MachineConfig, Session } from '../../types.ts';
+import type {
+  PermissionMode as LaunchPermissionMode,
+  MachineConfig,
+  Session,
+} from '../../types.ts';
+import { UID } from '../../util/home.ts';
+import { clipUtf8, redactInlineSecrets } from '../../util/redactText.ts';
+import { resolvePermissionMode } from '../claude/launch.ts';
 import { isRecord, str } from '../transcript/normalize.ts';
+import { buildAntigravityProcessEnv } from './envHygiene.ts';
 import { antigravityAcpArgs, toAcpMode } from './preflight.ts';
+import { antigravityStdoutLineFilter } from './stdoutFilter.ts';
 
 export interface AcpProviderToolMeta {
   title?: string | undefined;
   kind?: string | undefined;
   locations?: ToolLocation[] | undefined;
   status?: string | undefined;
+  swarm?: Record<string, unknown> | undefined;
 }
 
 /** Extract structured ACP tool metadata attached to `stitchkit/agent-executor/acp` deltas. */
@@ -35,6 +45,11 @@ export function extractAcpToolMeta(
   const title = str(data.title) ?? undefined;
   const kind = str(data.kind) ?? undefined;
   const status = str(data.status) ?? undefined;
+  const rawMeta = isRecord(data._meta) ? data._meta : undefined;
+  const antigravityMeta =
+    rawMeta && isRecord(rawMeta.antigravity) ? rawMeta.antigravity : undefined;
+  const swarm =
+    antigravityMeta && isRecord(antigravityMeta.swarm) ? antigravityMeta.swarm : undefined;
   let locations: ToolLocation[] | undefined;
   if (Array.isArray(data.locations)) {
     const parsed: ToolLocation[] = [];
@@ -50,30 +65,178 @@ export function extractAcpToolMeta(
     }
     if (parsed.length > 0) locations = parsed;
   }
-  if (title === undefined && kind === undefined && locations === undefined && status === undefined)
+  if (
+    title === undefined &&
+    kind === undefined &&
+    locations === undefined &&
+    status === undefined &&
+    swarm === undefined
+  )
     return undefined;
-  return { title, kind, locations, status };
+  return {
+    title,
+    kind,
+    locations,
+    status,
+    ...(swarm === undefined ? {} : { swarm }),
+  };
+}
+
+interface RawAcpPermissionOption {
+  readonly optionId: string;
+  readonly kind: string;
+  readonly name?: string | undefined;
+  readonly _meta?: Record<string, unknown> | undefined;
+}
+
+const SECURITY_WARNING_MAX_CHARS = 512;
+
+function extractPermissionOptions(input: unknown): RawAcpPermissionOption[] {
+  if (!isRecord(input) || !Array.isArray(input.options)) return [];
+  const out: RawAcpPermissionOption[] = [];
+  for (const entry of input.options) {
+    if (!isRecord(entry)) continue;
+    const optionId = str(entry.optionId)?.trim();
+    const kind = str(entry.kind)?.trim();
+    if (!optionId || !kind) continue;
+    const name = str(entry.name)?.trim() || undefined;
+    const meta = isRecord(entry._meta) ? entry._meta : undefined;
+    out.push({
+      optionId: optionId.slice(0, 256),
+      kind,
+      ...(name === undefined ? {} : { name }),
+      ...(meta === undefined ? {} : { _meta: meta }),
+    });
+  }
+  return out;
+}
+
+function formatSecurityWarning(raw: unknown): string | undefined {
+  let combined: string | undefined;
+  if (typeof raw === 'string') {
+    combined = raw;
+  } else if (isRecord(raw)) {
+    const title = str(raw.title)?.trim();
+    const message = str(raw.message)?.trim();
+    if (title && message) combined = `${title}: ${message}`;
+    else combined = title || message || undefined;
+  }
+  if (!combined) return undefined;
+  const cleaned = redactInlineSecrets(combined)
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim();
+  if (cleaned.length === 0) return undefined;
+  const clipped = clipUtf8(cleaned, SECURITY_WARNING_MAX_CHARS, true).text;
+  return clipped.length <= SECURITY_WARNING_MAX_CHARS
+    ? clipped
+    : `${clipped.slice(0, SECURITY_WARNING_MAX_CHARS - 1)}…`;
+}
+
+function extractSecurityWarning(
+  input: unknown,
+  options: readonly RawAcpPermissionOption[],
+): string | undefined {
+  if (isRecord(input) && isRecord(input._meta)) {
+    const direct = formatSecurityWarning(input._meta['agy.security.warning']);
+    if (direct !== undefined) return direct;
+  }
+  for (const opt of options) {
+    if (opt._meta !== undefined) {
+      const fromOpt = formatSecurityWarning(opt._meta['agy.security.warning']);
+      if (fromOpt !== undefined) return fromOpt;
+    }
+  }
+  return undefined;
+}
+
+function deduplicateOptionLabels(options: readonly RawAcpPermissionOption[]): string[] {
+  const baseLabels = options.map((opt) => (opt.name ?? opt.optionId).slice(0, 256));
+  const idsByLabel = new Map<string, Set<string>>();
+  for (let i = 0; i < options.length; i++) {
+    const base = baseLabels[i];
+    const opt = options[i];
+    if (base === undefined || opt === undefined) continue;
+    const ids = idsByLabel.get(base) ?? new Set<string>();
+    ids.add(opt.optionId);
+    idsByLabel.set(base, ids);
+  }
+  return options.map((opt, idx) => {
+    const base = baseLabels[idx] ?? opt.optionId;
+    if ((idsByLabel.get(base)?.size ?? 0) <= 1) return base;
+    const suffix = ` (${opt.optionId})`;
+    return `${base.slice(0, Math.max(0, 256 - suffix.length))}${suffix}`.slice(0, 256);
+  });
 }
 
 /** Build a bounded `NativePendingRequest` from an ACP `request` executor delta. */
 export function buildAcpPendingRequest(
   delta: Extract<ExecutorDelta, { type: 'request' }>,
 ): NativePendingRequest {
+  const itemId = (delta.callId ?? delta.itemId).slice(0, 256);
+  const options = extractPermissionOptions(delta.input);
+  const warning = extractSecurityWarning(delta.input, options);
+  const isInteractionQuestion = itemId.startsWith('interaction_') && options.length > 0;
+
+  if (isInteractionQuestion) {
+    const boundedOptions = options.slice(0, 32);
+    const labels = deduplicateOptionLabels(boundedOptions);
+    const reason = (delta.prompt ?? (delta.toolName || 'Input required')).slice(0, 2_048);
+    const header = (
+      delta.toolName && delta.toolName !== reason && !delta.toolName.startsWith('interaction_')
+        ? delta.toolName
+        : 'Question'
+    ).slice(0, 256);
+    return {
+      requestId: delta.interactionId,
+      rpcId: delta.interactionId,
+      kind: 'input',
+      approvalKind: null,
+      turnId: delta.turnId,
+      itemId,
+      reason,
+      scope: null,
+      decisions: [],
+      questions: [
+        {
+          id: 'answer',
+          header,
+          question: reason,
+          isOther: false,
+          isSecret: false,
+          multiple: false,
+          options: boundedOptions.map((opt, idx) => ({
+            label: labels[idx] ?? opt.optionId,
+            description: opt.kind.slice(0, 1_024),
+            value: opt.optionId,
+          })),
+        },
+      ],
+      requestedAt: new Date().toISOString(),
+      ...(warning === undefined ? {} : { warning }),
+    };
+  }
+
+  const hasAllowAlways = options.some((opt) => opt.kind === 'allow_always');
+  const decisions: NativePendingRequest['decisions'] = hasAllowAlways
+    ? ['accept', 'acceptForSession', 'decline']
+    : ['accept', 'decline'];
+
   return {
     requestId: delta.interactionId,
     rpcId: delta.interactionId,
     kind: delta.kind,
     approvalKind: delta.kind === 'approval' ? 'tool' : null,
     turnId: delta.turnId,
-    itemId: (delta.callId ?? delta.itemId).slice(0, 256),
+    itemId,
     reason: (
       delta.prompt ??
       (delta.toolName ? `Permission required: ${delta.toolName}` : 'Permission required')
     ).slice(0, 2_048),
     scope: null,
-    decisions: ['accept', 'decline'],
+    decisions,
     questions: [],
     requestedAt: new Date().toISOString(),
+    ...(warning === undefined ? {} : { warning }),
   };
 }
 
@@ -128,6 +291,31 @@ export function buildAcpContextUsage(
   };
 }
 
+/**
+ * Map a configured launch permission mode (`session.permissionMode ?? m.permissionMode`) onto
+ * Antigravity's ACP `mode` config value.
+ *
+ * Only explicit modes with a direct ACP equivalent (`plan`, `acceptEdits`, `bypassPermissions`)
+ * override ACP's `default`. Claude's default `'auto'` classifier mode, `'manual'`, and `'dontAsk'`
+ * remain on ACP `'default'` so an unconfigured host never escalates silently. Under a root daemon
+ * without `allowEscalatedUnderRoot`, escalated modes are downgraded via `resolvePermissionMode`.
+ */
+export function configuredAntigravityAcpMode(
+  configured: LaunchPermissionMode,
+  isRoot = UID === 0,
+  allowEscalatedUnderRoot = false,
+): string | undefined {
+  const effective = resolvePermissionMode(configured, isRoot, allowEscalatedUnderRoot);
+  switch (effective) {
+    case 'plan':
+    case 'acceptEdits':
+    case 'bypassPermissions':
+      return toAcpMode(effective);
+    default:
+      return undefined;
+  }
+}
+
 /** Build the `stitchkit/agent-executor/acp` driver configuration for one managed Antigravity session. */
 export function buildAntigravityDriverConfig(input: {
   m: MachineConfig;
@@ -140,15 +328,30 @@ export function buildAntigravityDriverConfig(input: {
   sandboxProfile: SandboxPolicy | undefined;
   resolveFile: (reference: string) => Promise<Uint8Array>;
   onUpdate?: AcpDriverConfig['onUpdate'];
+  watchPromptOutcome?: AcpDriverConfig['watchPromptOutcome'];
+  onDelegatedUnrejectableRequest?: (
+    event: Parameters<NonNullable<AcpDriverConfig['onPermissionRequest']>>[0],
+  ) => Promise<void> | void;
 }): AcpDriverConfig {
   const { m, session, executable, dirFlags, dataDir, extraEnv, delegated, sandboxProfile } = input;
   const savedMode = delegated === null ? readRuntimeMode(m, session) : null;
-  const desiredMode =
+  const hasSavedModeForGeneration =
     savedMode !== null &&
     session.registrationGeneration !== undefined &&
-    shouldRestoreMode(savedMode, session.registrationGeneration)
-      ? toAcpMode(savedMode.mode)
-      : undefined;
+    savedMode.phase === 'complete' &&
+    savedMode.generation === session.registrationGeneration;
+  const desiredMode =
+    delegated !== null
+      ? undefined
+      : hasSavedModeForGeneration
+        ? shouldRestoreMode(savedMode, session.registrationGeneration)
+          ? toAcpMode(savedMode.mode)
+          : toAcpMode('default')
+        : configuredAntigravityAcpMode(
+            session.permissionMode ?? m.permissionMode,
+            UID === 0,
+            m.allowEscalatedUnderRoot,
+          );
   const savedSelection = readSelection(m, session)?.options;
   const desiredModel =
     savedSelection?.runtime === 'antigravity'
@@ -187,18 +390,41 @@ export function buildAntigravityDriverConfig(input: {
           mcpServers: [],
           permissionRequestDelivery: 'all' as const,
           onPermissionRequest: async (event) => {
-            await event.respond({
-              kind: 'deny',
-              message: 'Delegated read-only session refuses permission escalation',
-            });
+            try {
+              await event.respond({
+                kind: 'deny',
+                message: 'Delegated read-only session refuses permission escalation',
+              });
+            } catch (error) {
+              if (error instanceof Error && /no reject option/i.test(error.message)) {
+                if (event.duringActiveTurn) {
+                  await input.onDelegatedUnrejectableRequest?.(event);
+                  return;
+                }
+                // Outside an active turn, rejecting lets StitchKit cancel the pending external
+                // request with ACP_CANCELLED instead of leaving it unresolved.
+                throw error;
+              }
+              throw error;
+            }
           },
         }
-      : mergedMcp.length === 0
-        ? {}
-        : { mcpServers: toAcpMcpServers(mergedMcp) }),
+      : {
+          // Questions an agent asks with `ask_question` arrive as ACP `elicitation/create` forms
+          // and are answered by the operator; a delegated session has no operator, so it does not
+          // advertise them and the agent is told the method is unsupported.
+          elicitation: { form: true },
+          ...(mergedMcp.length === 0 ? {} : { mcpServers: toAcpMcpServers(mergedMcp) }),
+        }),
+    ambient: buildAntigravityProcessEnv(),
     resolveFile: input.resolveFile,
+    stdoutLineFilter: antigravityStdoutLineFilter,
     ...(input.onUpdate === undefined ? {} : { onUpdate: input.onUpdate }),
+    ...(input.watchPromptOutcome === undefined
+      ? {}
+      : { watchPromptOutcome: input.watchPromptOutcome }),
+    steerMode: 'prompt',
     usageInputIncludesCachedRead: false,
-    requestTimeoutMs: 45_000,
+    requestTimeoutMs: 60_000,
   };
 }

@@ -14,6 +14,15 @@ import {
 } from '../../runtime/selectionSchema.ts';
 import { ControlTargetSchema } from './core.ts';
 
+/** Maximum character length of a control `message.send` body (256 KiB characters). */
+export const CONTROL_MESSAGE_BODY_MAX = 262_144;
+
+/**
+ * Per-endpoint JSON request body ceiling for `message.send` (1 MiB, matching the StitchWire
+ * service request bound). Other control endpoints remain bounded by the server's 64 KiB default.
+ */
+export const CONTROL_MESSAGE_MAX_JSON_BODY_BYTES = 1024 * 1024;
+
 export const ControlMessageSchema = ControlTargetSchema.extend({
   communicationAuthorization: CommunicationAuthorizationInputSchema.nullable().describe(
     'Required basis: user-instruction (rationale, verbatim quote, sourceMessageRef), peer-letter (same fields, reference <peer thread uuid>#<message uuid>), or thread-continuation (sourceMessageRef only, same pair and task). References resolve on the originating host. Null is reserved for server-admitted human input. A claim is not a verified grant or file-transfer authority.',
@@ -22,7 +31,7 @@ export const ControlMessageSchema = ControlTargetSchema.extend({
   origin: MessageAttributionSchema.optional(),
   notification: NotificationAudienceSchema.optional(),
   registrationGeneration: z.uuid().optional(),
-  body: z.string().trim().max(16_384).default(''),
+  body: z.string().trim().max(CONTROL_MESSAGE_BODY_MAX).default(''),
   images: AttachmentReferencesSchema.default([]),
   options: NativeTurnOptionsSchema.optional(),
   /**
@@ -79,6 +88,27 @@ export const ControlMessageCancelReceiptSchema = z.object({
    */
   outcome: z.enum(['cancelled', 'delivered', 'undeliverable', 'unknown', 'not-yours']),
 });
+
+/** Read all undelivered, uncancelled pending messages queued for one managed session. */
+export const ControlMessagePendingReadSchema = ControlTargetSchema;
+export type ControlMessagePendingRead = z.input<typeof ControlMessagePendingReadSchema>;
+
+export const ControlMessagePendingItemSchema = z.object({
+  messageId: z.uuid(),
+  ts: z.string(),
+  from: z.string(),
+  body: z.string(),
+  defer: z.boolean(),
+  task: z.string().nullable(),
+  notBefore: z.string().nullable(),
+  cancellable: z.boolean(),
+});
+export type ControlMessagePendingItem = z.infer<typeof ControlMessagePendingItemSchema>;
+
+export const ControlMessagePendingResultSchema = z.object({
+  items: z.array(ControlMessagePendingItemSchema),
+});
+export type ControlMessagePendingResult = z.infer<typeof ControlMessagePendingResultSchema>;
 
 export const ControlInterruptSchema = ControlTargetSchema.extend({
   generation: z.uuid(),

@@ -4,17 +4,24 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { AttachmentReferencesSchema } from '../attachments/reference.ts';
 import { NativeContinuationsSchema } from '../chat/messageOperationSchema.ts';
+import { CONTROL_MESSAGE_BODY_MAX } from '../control/schema/message.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
 import { AcceptedTurnOptionsSchema } from './selectionSchema.ts';
 import { managedRuntimeRoot } from './status.ts';
 import { readPrivateJson, removePrivateJsonIf } from './store.ts';
 
+/** Max framed text length in `input.json`: 256 KiB message body + 16 KiB framing/route headroom. */
+export const RUNTIME_INPUT_TEXT_MAX = CONTROL_MESSAGE_BODY_MAX + 16_384;
+
+/** Max serialized byte size of `input.json` (accommodates multi-byte UTF-8 and JSON escaping). */
+export const RUNTIME_INPUT_MAX_BYTES = 2 * 1024 * 1024;
+
 export const RuntimeInputSchema = z
   .object({
     messageId: z.uuid(),
     nativeId: z.string().min(1).max(256),
-    text: z.string().min(1).max(32_768),
+    text: z.string().min(1).max(RUNTIME_INPUT_TEXT_MAX),
     phase: z.enum(['queued', 'dispatching', 'accepted', 'uncertain']),
     /**
      * The native turn this input started, when the runtime names its turns itself.
@@ -53,7 +60,7 @@ export const runtimeInputPath = (m: MachineConfig, s: Session) =>
   join(managedRuntimeRoot(m, s), 'input.json');
 const path = runtimeInputPath;
 export function readRuntimeInput(m: MachineConfig, s: Session): RuntimeInput | null {
-  const input = readPrivateJson(path(m, s), RuntimeInputSchema);
+  const input = readPrivateJson(path(m, s), RuntimeInputSchema, RUNTIME_INPUT_MAX_BYTES);
   if (input !== null) return input;
   try {
     lstatSync(path(m, s));
@@ -80,7 +87,7 @@ export function clearRuntimeInput(m: MachineConfig, s: Session, messageId: strin
   return removePrivateJsonIf(
     path(m, s),
     RuntimeInputSchema,
-    128 * 1024,
+    RUNTIME_INPUT_MAX_BYTES,
     (value) =>
       value.messageId === messageId && value.phase === 'queued' && value.kind === 'message',
   ).removed;

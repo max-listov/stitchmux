@@ -44,6 +44,29 @@ function clearHoldForMessage(sessionName: string, messageId: string): void {
 }
 
 /**
+ * Whether `principal` is authorized to withdraw `message` via `message.cancel`.
+ * Shared between `cancelControlMessage` and `readControlPendingMessages` so the `cancellable`
+ * flag reported in `message.pending` can never drift from `message.cancel` enforcement.
+ */
+export function canCancelControlMessage(
+  m: MachineConfig,
+  message: ChatMessage,
+  principal: ChatPrincipal,
+  matchedSession?: Session | null,
+): boolean {
+  if (!samePrincipal(message.from, principal)) return false;
+  if (principal.kind === 'app-grant') {
+    const grant = requireActiveAppGrant(m, principal);
+    const session =
+      matchedSession !== undefined ? matchedSession : resolveExactTargetSession(m, message, true);
+    if (grant !== null && session !== null && !sessionVisibleToGrant(grant, session)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Withdraw one accepted letter that has not reached the recipient.
  *
  * The ack log carries the distinction between a letter that was delivered and one that was
@@ -75,19 +98,8 @@ export async function cancelControlMessage(
   const index = ledger.findIndex((slot) => slot !== null && slot.id === input.messageId);
   const message = index >= 0 ? ledger[index] : null;
   if (!message) return { messageId: input.messageId, outcome: 'unknown' };
-  if (!samePrincipal(message.from, principal))
+  if (!canCancelControlMessage(m, message, principal)) {
     return { messageId: input.messageId, outcome: 'not-yours' };
-
-  if (principal.kind === 'app-grant') {
-    const grant = requireActiveAppGrant(m, principal);
-    const matchedSession = resolveExactTargetSession(m, message, true);
-    if (
-      grant !== null &&
-      matchedSession !== null &&
-      !sessionVisibleToGrant(grant, matchedSession)
-    ) {
-      return { messageId: input.messageId, outcome: 'not-yours' };
-    }
   }
   const targetSession = resolveExactTargetSession(m, message);
 

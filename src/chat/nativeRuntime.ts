@@ -11,6 +11,10 @@ import {
 } from '../runtime/input.ts';
 import type { ManagedRuntimeRead } from '../runtime/schema.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
+import type {
+  PreDeliveryHandoverOptions,
+  RuntimeBundleHandoverCoordinator,
+} from '../session/bundleHandover.ts';
 import { loadSessions } from '../session/registry.ts';
 import { clearChatHold, readChatHold, writeChatHold } from '../session/status.ts';
 import type { ChatCursors, ChatMessage, MachineConfig, Session } from '../types.ts';
@@ -26,6 +30,7 @@ import {
   advanceMessageOperation,
   removeUnadmittedMessageOperationBestEffort,
 } from './messageOperationStore.ts';
+import { allowsRawHumanPrompt } from './origin.ts';
 import { replyRouteToSender } from './replyRoute.ts';
 import {
   type DeliveryFilter,
@@ -78,6 +83,16 @@ function nativeDeliveryFilter(m: MachineConfig, s: Session): DeliveryFilter | un
   return chatEnabledFor(s, m) ? undefined : (msg: ChatMessage) => isHeadlessHumanMessage(s, msg);
 }
 
+export interface NativeDeliveryOptions {
+  readonly bundleHandover?: RuntimeBundleHandoverCoordinator;
+  readonly bundleHandoverOptions?: PreDeliveryHandoverOptions;
+}
+
+interface NativeLockedDeliveryResult {
+  readonly delivered: number;
+  readonly handover?: boolean;
+}
+
 /** Existing chat ledger is the only queue. The runtime mailbox is one durable dispatch receipt. */
 export async function deliverNativeRuntimePending(
   m: MachineConfig,
@@ -87,14 +102,34 @@ export async function deliverNativeRuntimePending(
   acked: ReadonlySet<string>,
   rateHeld: boolean,
   now = Date.now(),
+  options?: NativeDeliveryOptions,
 ): Promise<number> {
   const allow = nativeDeliveryFilter(m, s);
   const recipientKey = managedPeerKey(managedPeer(m.rcPrefix, s));
   if (pendingMessageId(ledger, recipientKey, cursors, acked, now, allow) === undefined) return 0;
   try {
-    return await withNativeAdmission(m, s, () =>
-      deliverLocked(m, s, ledger, cursors, acked, rateHeld, now, allow),
+    const first = await withNativeAdmission(m, s, () =>
+      deliverLocked(m, s, ledger, cursors, acked, rateHeld, now, allow, options),
     );
+    if (!first.handover || options?.bundleHandover === undefined) {
+      return first.delivered;
+    }
+    const handoverNow = options.bundleHandoverOptions?.now ?? now;
+    const outcome = await options.bundleHandover.handoverBeforePendingDelivery(m, s, {
+      ...options.bundleHandoverOptions,
+      now: handoverNow,
+    });
+    if (outcome.status === 'restarted') {
+      // Leave the due letter queued with no hold so the next tick delivers it into the new owner.
+      return 0;
+    }
+    // Handover was skipped (state changed / already attempted) or failed: fall through immediately
+    // so pending mail is never stalled behind a failed restart.
+    return (
+      await withNativeAdmission(m, s, () =>
+        deliverLocked(m, s, ledger, cursors, acked, rateHeld, now, allow, undefined),
+      )
+    ).delivered;
   } catch (error) {
     let freshAcked: ReadonlySet<string> = acked;
     let freshCursors = cursors;
@@ -121,7 +156,8 @@ async function deliverLocked(
   rateHeld: boolean,
   now: number,
   allow: DeliveryFilter | undefined,
-): Promise<number> {
+  options: NativeDeliveryOptions | undefined,
+): Promise<NativeLockedDeliveryResult> {
   const recipient = managedPeer(m.rcPrefix, s);
   const key = managedPeerKey(recipient);
   // Union the pass-level snapshot with fresh disk acks under the session admission lock so a
@@ -168,12 +204,12 @@ async function deliverLocked(
     allow,
   );
   const messageId = pendingMessageId(ledger, key, cursors, effectiveAcked, now, allow);
-  if (messageId === undefined) return 0;
+  if (messageId === undefined) return { delivered: 0 };
   const hold = (reason: string) => writeChatHold(s.name, messageId, reason);
   const read = readManagedRuntimeStatus(m, s);
   if (read.status !== 'live' || read.snapshot === null) {
     await hold('native runtime is unavailable');
-    return 0;
+    return { delivered: 0 };
   }
   if (!identityMatches) throw new Error('Managed identity changed before native dispatch');
   const input = readRuntimeInput(m, s);
@@ -195,7 +231,7 @@ async function deliverLocked(
       ) {
         if (contextMutationPending(m, s)) {
           await hold('native context operation is unresolved');
-          return 0;
+          return { delivered: 0 };
         }
         // Cursor intent is durable before the mailbox. A crash in between is safe to repair only
         // when no unresolved native dispatch exists; corrupt or uncertain receipts never replay.
@@ -208,12 +244,13 @@ async function deliverLocked(
           text: formatChatInjection(slot, {
             cli: promptInvocation(),
             reply: replyRouteToSender(m, slot.from),
+            rawHumanPrompt: allowsRawHumanPrompt(m, slot),
           }),
         });
-        return 1;
+        return { delivered: 1 };
       }
       await hold('native dispatch receipt is unavailable');
-      return 0;
+      return { delivered: 0 };
     }
     if (input.phase !== 'accepted') {
       if (input.phase === 'uncertain')
@@ -230,7 +267,7 @@ async function deliverLocked(
         await hold(
           `the session's owner has not taken this letter; an owner started by an earlier stitchmux takes none — stitchmux restart ${s.name}`,
         );
-      return 0;
+      return { delivered: 0 };
     }
     const turnId = inputTurnId(input);
     pickup.native = { phase: 'accepted', turnId };
@@ -269,8 +306,8 @@ async function deliverLocked(
         read: cursors.read[key],
         pickup: null,
       });
-      if (nextSelection.pick === null) return 0;
-      return await dispatchNativePick(
+      if (nextSelection.pick === null) return { delivered: 0 };
+      return await dispatchOrRequestHandover(
         m,
         s,
         key,
@@ -280,6 +317,7 @@ async function deliverLocked(
         read.snapshot,
         rateHeld,
         now,
+        options,
       );
     }
     await saveRecipientCursor(m, key, {
@@ -287,10 +325,10 @@ async function deliverLocked(
       read: cursors.read[key],
       pickup: cursors.pickups[key] ?? null,
     });
-    return 0;
+    return { delivered: 0 };
   }
-  if (selection.pick === null) return 0;
-  return await dispatchNativePick(
+  if (selection.pick === null) return { delivered: 0 };
+  return await dispatchOrRequestHandover(
     m,
     s,
     key,
@@ -300,10 +338,11 @@ async function deliverLocked(
     read.snapshot,
     rateHeld,
     now,
+    options,
   );
 }
 
-async function dispatchNativePick(
+async function dispatchOrRequestHandover(
   m: MachineConfig,
   s: Session,
   key: string,
@@ -313,24 +352,49 @@ async function dispatchNativePick(
   snapshot: NonNullable<ManagedRuntimeRead['snapshot']>,
   rateHeld: boolean,
   now: number,
-): Promise<number> {
+  options: NativeDeliveryOptions | undefined,
+): Promise<NativeLockedDeliveryResult> {
   const hold = (reason: string, kind: ChatHoldKind = 'other') =>
     writeChatHold(s.name, pick.msg.id, reason, kind);
   if (contextMutationPending(m, s)) {
     await hold('native context operation is unresolved');
-    return 0;
+    return { delivered: 0 };
   }
   if (rateHeld || snapshot.state !== 'idle' || snapshot.turn?.status === 'inProgress') {
     await hold(
       rateHeld ? 'native chat inbound rate limit' : `native runtime is ${snapshot.state}`,
       rateHeld
         ? 'rate-limited'
-        : snapshot.state === 'working' || snapshot.turn?.status === 'inProgress'
+        : snapshot.state === 'working' ||
+            snapshot.state === 'compacting' ||
+            snapshot.turn?.status === 'inProgress'
           ? 'working'
           : 'other',
     );
-    return 0;
+    return { delivered: 0 };
   }
+  if (
+    options?.bundleHandover?.canHandoverBeforePendingDelivery(m, s, {
+      ...options.bundleHandoverOptions,
+      now: options.bundleHandoverOptions?.now ?? now,
+    })
+  ) {
+    // Release admission lock before restarting the stale owner so shutdown never contends with it.
+    return { delivered: 0, handover: true };
+  }
+  const delivered = await dispatchNativePick(m, s, key, pick, safeCursor, cursors, now);
+  return { delivered };
+}
+
+async function dispatchNativePick(
+  m: MachineConfig,
+  s: Session,
+  key: string,
+  pick: NonNullable<ReturnType<typeof pickPendingDelivery>['pick']>,
+  safeCursor: number,
+  cursors: ReturnType<typeof loadCursors>,
+  now: number,
+): Promise<number> {
   advanceMessageOperation(m, s, pick.msg.id, 'uncertain', null, now);
   const injectedAt = new Date(now).toISOString();
   const outOfOrderImmediate = !isConditional(pick.msg) && safeCursor < pick.idx;
@@ -369,6 +433,7 @@ async function dispatchNativePick(
     text: formatChatInjection(pick.msg, {
       cli: promptInvocation(),
       reply: replyRouteToSender(m, pick.msg.from),
+      rawHumanPrompt: allowsRawHumanPrompt(m, pick.msg),
     }),
   });
   clearChatHold(s.name);

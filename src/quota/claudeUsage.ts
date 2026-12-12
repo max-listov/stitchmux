@@ -18,11 +18,10 @@ import type { PlanLimits, PlanWindow } from '../runtime/planLimitsSchema.ts';
  */
 
 export type UsageParse =
-  | { kind: 'windows'; windows: PlanWindow[] }
-  | { kind: 'unrecognised'; line: string };
+  { kind: 'windows'; windows: PlanWindow[] } | { kind: 'unrecognised'; line: string };
 
 const WINDOW_LINE =
-  /^Current (session|week)(?: \(([^)]+)\))?:\s*(\d+(?:\.\d+)?)%\s+used(?:\s*·\s*resets\s+(.+?))?\s*$/i;
+  /^Current (session|week)(?: \(([^)]+)\))?:\s*(\d+(?:\.\d+)?)%\s+used(?:\s*·\s*day\s+\d+\s+of\s+\d+)?(?:\s*·\s*resets\s+(.+?))?\s*$/i;
 const ZONE_SUFFIX = /^(.*?)\s*\(([A-Za-z_]+(?:\/[A-Za-z_+\-0-9]+)+|UTC|GMT)\)\s*$/;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
@@ -75,7 +74,7 @@ export function zonedInstant(
  */
 export function parseReset(text: string, zone: string, now: number): number | null {
   const match =
-    /^(?:([A-Za-z]{3})[a-z]*\s+(\d{1,2})(?:,\s*(\d{4}))?\s+at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i.exec(
+    /^(?:([A-Za-z]{3})[a-z]*\s+(\d{1,2})(?:,\s*(\d{4}))?(?:\s+at\s+|,\s+))?(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i.exec(
       text.trim(),
     );
   if (match === null) return null;

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  type Dirent,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -76,18 +77,35 @@ import { writeLaunchStamp } from '../src/session/status.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
 import { makeMachine, makeSession, shortTempDir } from './helpers.ts';
 
+function isAtomicTempFile(name: string): boolean {
+  return name.startsWith('.stitchkit-') && name.endsWith('.tmp');
+}
+
 /** Collect every regular file recursively under `dir` and return paths whose contents match `needle`. */
 function findFilesContaining(dir: string, needle: string): string[] {
   const hits: string[] = [];
   if (!existsSync(dir)) return hits;
   const walk = (current: string) => {
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+      throw error;
+    }
+    for (const entry of entries) {
+      if (isAtomicTempFile(entry.name)) continue;
       const full = join(current, entry.name);
       if (entry.isDirectory()) {
         walk(full);
       } else if (entry.isFile()) {
-        const text = readFileSync(full, 'utf8');
-        if (text.includes(needle)) hits.push(full);
+        try {
+          const text = readFileSync(full, 'utf8');
+          if (text.includes(needle)) hits.push(full);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') continue;
+          throw error;
+        }
       }
     }
   };

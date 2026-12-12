@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { supportsManagedInput } from '../agent/index.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { routeFor } from '../fleet/address.ts';
-import { appendOutboxAck, RETRY_WINDOW_MS } from '../fleet/flush.ts';
+import { appendOutboxAck, RECEIVE_REFUSED_EXIT, RETRY_WINDOW_MS } from '../fleet/flush.ts';
 import { appendOutbound } from '../fleet/outbox.ts';
 import { queuedForRetryNotice, remoteFailureCause, runPeer } from '../fleet/transport.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
@@ -48,6 +48,14 @@ import {
 import type { LetterRequest } from './letterRequestSchema.ts';
 import { localMessageLookup } from './localMessages.ts';
 import { principalOrigin } from './origin.ts';
+import {
+  acceptedDespiteNote,
+  exhaustedRefusal,
+  localPlans,
+  planStanding,
+  refusesAtPlanLimit,
+  unknownPlanNote,
+} from './planStanding.ts';
 import { isRoleToken, resolveRole } from './roleAddress.ts';
 import { type SendReceipt, type SentLetterState, sentLetter } from './sentLetterSchema.ts';
 import { OWNER, pendingConditional } from './store.ts';
@@ -95,7 +103,8 @@ export async function sendLetter(
     options.deadline === undefined
       ? REMOTE_HOP_MS
       : Math.max(1, Math.min(REMOTE_HOP_MS, options.deadline - Date.now()));
-  const { task, onBehalfOf, toAgent, toThread, communicationAuthorization } = request;
+  const { task, onBehalfOf, toAgent, toThread, communicationAuthorization, despitePlanLimit } =
+    request;
   const body = request.body.trim();
   if (body === '') return refused('the letter is empty');
   // Deferred unless the sender explicitly asks to break in: see `buildEnvelope`.
@@ -237,6 +246,7 @@ export async function sendLetter(
       onBehalfOf,
       communicationAuthorization,
       communicationReceipt,
+      despitePlanLimit,
     });
     const result = await run(m, route.machine, route.alias, ['stitchmux', '_chat-receive-v2'], {
       stdin: JSON.stringify(envelope),
@@ -273,6 +283,14 @@ export async function sendLetter(
     // The far side's own words are for a person: its complaints still reach one, and its refusal
     // is the note of the receipt. Not accepted, and kept: the outbox tries a letter again for as
     // long as its window.
+    if (result.code === RECEIVE_REFUSED_EXIT) {
+      // The far side refused it for a reason that holds until something changes there (its
+      // account's window resets): settled, not retried — a retry delivering it an hour later, after
+      // the sender has sent the work elsewhere, would start it twice.
+      appendOutboxAck(m, envelope.id, 'refused');
+      const reason = result.stderr.trim().replace(/^chat receive: /, '');
+      return sent(envelope, 'refused', [reason], reason, result.code);
+    }
     if (result.stderr !== '') remarks.push(result.stderr.trimEnd());
     const refusal = remoteFailureCause(result.stderr) ?? remoteFailureCause(result.stdout);
     return sent(
@@ -289,6 +307,7 @@ export async function sendLetter(
   token = route.session;
   let target: Exclude<ChatTarget, { kind: 'owner' | 'external' }>;
   let localSession: ReturnType<typeof findSession>;
+  let planNote: string | null = null;
   if (isCodexAppToken(token)) {
     const parsed = z.uuid().safeParse(codexAppThreadId(token));
     if (!parsed.success) return refused('app address needs a thread UUID');
@@ -318,6 +337,19 @@ export async function sendLetter(
     if (mismatch !== null) return refused(mismatch);
     if (!chatEnabledFor(session, m) || !supportsManagedInput(session))
       return refused(`recipient '${token}' cannot receive chat`);
+    const plans = localPlans(m, sessions);
+    const standing = planStanding(
+      plans.accountOf(session.name),
+      notBefore === null ? null : Date.parse(notBefore),
+    );
+    if (standing.kind === 'exhausted' && refusesAtPlanLimit(m, despitePlanLimit))
+      return refused(
+        await exhaustedRefusal(m, sessions, session, standing, plans, { timedHint: true }),
+      );
+    planNote =
+      standing.kind === 'exhausted'
+        ? acceptedDespiteNote(session.name, standing)
+        : unknownPlanNote(session.name, standing);
   }
   if (target.kind === 'codex-app') {
     const mismatch = assertExpected(target, toAgent, toThread);
@@ -341,6 +373,7 @@ export async function sendLetter(
     notBefore,
     communicationAuthorization,
     communicationReceipt,
+    despitePlanLimit,
   });
   appendMessage(m, envelope);
   warned();
@@ -349,6 +382,7 @@ export async function sendLetter(
       ? `recipient '${localSession.name}' is sleeping and will wake automatically when due`
       : null;
   if (sleepNote !== null) aside.push(`msg: note — ${sleepNote}`);
+  if (planNote !== null) aside.push(`msg: note — ${planNote}`);
   log.info({ msg: 'chat message sent', from: principalLabel(from), to: targetLabel(target), task });
   return sent(
     envelope,

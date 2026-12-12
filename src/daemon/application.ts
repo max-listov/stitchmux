@@ -47,6 +47,10 @@ import {
   procOomAccess,
 } from '../runtime/oomPriority.ts';
 import { readProcTable } from '../runtime/procTable.ts';
+import {
+  RUNTIME_BUNDLE_HANDOVER_INTERVAL_MS,
+  RuntimeBundleHandoverCoordinator,
+} from '../session/bundleHandover.ts';
 import { healOnce } from '../session/heal.ts';
 import { loadSessions } from '../session/registry.ts';
 import { runAutoSleepPass } from '../session/sleep/autoSleep.ts';
@@ -301,6 +305,9 @@ export function createDaemonApplication(
       scheduleLog.warn('external observation failed', { err: String(error) });
     },
   });
+  // Shared between `delivery` (pre-delivery handover on clean idle) and `runtime-bundle-handover`
+  // (quiet-window handover when no mail is queued) so both honor one anti-crash-loop attempt budget.
+  const bundleHandoverCoordinator = new RuntimeBundleHandoverCoordinator();
   // Held delivery is a condition, not an event: said when it starts, changes and ends — not every
   // three seconds while it lasts.
   let heldBy: string | null = null;
@@ -318,7 +325,7 @@ export function createDaemonApplication(
         // a letter whose recipient is gone is closed here or it waits in the queue for ever.
         await settleUndeliverable(m);
         signal.throwIfAborted();
-        await deliverPending(m, signal);
+        await deliverPending(m, signal, { bundleHandover: bundleHandoverCoordinator });
         signal.throwIfAborted();
         await mirrorPending(m);
       } catch (error) {
@@ -469,6 +476,18 @@ export function createDaemonApplication(
     },
     onError: (error) => scheduleLog.warn('memory sample pass failed', { err: String(error) }),
   });
+  const runtimeBundleHandover = schedule({
+    id: 'runtime-bundle-handover',
+    dependsOn: [projection.id],
+    everyMs: RUNTIME_BUNDLE_HANDOVER_INTERVAL_MS,
+    startAfterMs: 3_000,
+    overlap: { mode: 'skip' },
+    run: async () => {
+      await bundleHandoverCoordinator.pass(machine());
+    },
+    onError: (error) =>
+      scheduleLog.warn('runtime-bundle handover pass failed', { err: String(error) }),
+  });
   let nextAutoSleepAt = 0;
   const autoSleep = schedule({
     id: 'auto-sleep',
@@ -508,6 +527,7 @@ export function createDaemonApplication(
       freshness,
       delivery,
       healing,
+      runtimeBundleHandover,
       autoSleep,
       oomPriority,
       cachePrune,
@@ -534,6 +554,7 @@ export function createDaemonApplication(
       freshness,
       delivery,
       healing,
+      runtimeBundleHandover,
       autoSleep,
       oomPriority,
       cachePrune,

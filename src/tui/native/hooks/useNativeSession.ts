@@ -429,6 +429,7 @@ export function useNativeSession(
   // Strict invariant: zero intervals when idle/sleeping/waiting -> ~0% idle CPU.
   const isBusy =
     state.sessionState === 'working' ||
+    state.sessionState === 'compacting' ||
     state.connectionStatus === 'connecting' ||
     state.connectionStatus === 'waking' ||
     sending ||

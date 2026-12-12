@@ -206,7 +206,7 @@ function boundDiscoverRows(
       threadId,
       ...(ext.profile === undefined ? {} : { profile: ext.profile }),
       dir,
-      title: null,
+      title: ext.title ?? null,
       updatedAt,
       storage,
       origin,

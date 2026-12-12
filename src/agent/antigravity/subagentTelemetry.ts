@@ -1,14 +1,15 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
-import { extractToolSummary } from '../../content/toolPayload.ts';
+import { extractToolSummary, redactToolText } from '../../content/toolPayload.ts';
 import type {
   RuntimeSubagentActiveStep,
   RuntimeSubagentContext,
   RuntimeSubagentState,
 } from '../../runtime/projectionSchema.ts';
+import { clipUtf8 } from '../../util/redactText.ts';
 import { isRecord, str } from '../transcript/normalize.ts';
 import { decodeAntigravityArgs } from './plan.ts';
 
-const TAIL_MAX_BYTES = 64 * 1024;
+const TAIL_MAX_BYTES = 128 * 1024;
 const CACHE_LIMIT = 64;
 
 export interface ParentContextWindow {
@@ -19,6 +20,7 @@ export interface ParentContextWindow {
 export interface SubagentTranscriptTelemetry {
   readonly usedTokens: number | null;
   readonly model: string | null;
+  readonly stepCount: number | null;
   readonly workingStep: RuntimeSubagentActiveStep | null;
   readonly lastCreatedAt: string | null;
 }
@@ -26,9 +28,17 @@ export interface SubagentTranscriptTelemetry {
 const EMPTY_TELEMETRY: SubagentTranscriptTelemetry = {
   usedTokens: null,
   model: null,
+  stepCount: null,
   workingStep: null,
   lastCreatedAt: null,
 };
+
+function clipStepSummary(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const flat = redactToolText(raw).replace(/\s+/g, ' ').trim();
+  if (flat === '') return null;
+  return flat.length <= 256 ? flat : clipUtf8(flat, 256, true).text.slice(0, 256);
+}
 
 function nonNegInt(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
@@ -121,8 +131,8 @@ interface PendingTool {
 
 /**
  * Inspect only the bounded tail of a child subagent's `transcript.jsonl` to measure its latest
- * context fill (`input_tokens + cache_read_tokens + output_tokens`), active step when working,
- * model id, and last activity timestamp.
+ * context fill (`input_tokens + cache_read_tokens + output_tokens`), live step count
+ * (`max(step_index) + 1`), active step when working, model id, and last activity timestamp.
  */
 export function readSubagentTranscriptTelemetry(
   transcriptPath: string,
@@ -132,10 +142,14 @@ export function readSubagentTranscriptTelemetry(
 
   let usedTokens: number | null = null;
   let model: string | null = null;
+  let maxStepIndex: number | null = null;
   let lastCreatedAt: string | null = null;
   let lastEntryType: string | null = null;
   let lastPlannerHasContent = false;
+  let lastPlannerResponseSummary: string | null = null;
+  let lastPlannerThinking: string | null = null;
   let pendingTools: PendingTool[] = [];
+  let lastCompletedTool: { name: string; summary: string | null } | null = null;
 
   for (const raw of lines) {
     const trimmed = raw.trim();
@@ -147,6 +161,10 @@ export function readSubagentTranscriptTelemetry(
       continue;
     }
     if (!isRecord(entry)) continue;
+    const stepIdx = nonNegInt(entry.step_index);
+    if (stepIdx !== null && (maxStepIndex === null || stepIdx > maxStepIndex)) {
+      maxStepIndex = stepIdx;
+    }
     const type = str(entry.type);
     const createdAt = normalizeIsoTimestamp(str(entry.created_at));
     if (createdAt !== null) lastCreatedAt = newerIsoTimestamp(lastCreatedAt, createdAt);
@@ -162,6 +180,7 @@ export function readSubagentTranscriptTelemetry(
         usedTokens = (inputTokens ?? 0) + (cacheReadTokens ?? 0) + (outputTokens ?? 0);
       }
       pendingTools = [];
+      lastCompletedTool = null;
       const calls = Array.isArray(entry.tool_calls) ? entry.tool_calls : [];
       for (const call of calls) {
         if (!isRecord(call)) continue;
@@ -174,6 +193,8 @@ export function readSubagentTranscriptTelemetry(
       }
       const content = str(entry.content);
       lastPlannerHasContent = content !== null && content.trim() !== '';
+      lastPlannerResponseSummary = lastPlannerHasContent ? clipStepSummary(content) : null;
+      lastPlannerThinking = clipStepSummary(str(entry.thinking));
       continue;
     }
 
@@ -190,15 +211,26 @@ export function readSubagentTranscriptTelemetry(
           const item = pendingTools[idx];
           if (item !== undefined) item.running = true;
         } else {
-          pendingTools.splice(idx, 1);
+          const [completed] = pendingTools.splice(idx, 1);
+          if (completed !== undefined) {
+            const summary = extractToolSummary(completed.name, completed.decodedArgs);
+            lastCompletedTool = {
+              name: completed.name.slice(0, 128),
+              summary:
+                summary !== null && summary.trim() !== '' ? summary.trim().slice(0, 256) : null,
+            };
+          }
         }
       }
       continue;
     }
 
-    if (type === 'USER_INPUT') {
+    if (type === 'USER_INPUT' || type === 'SYSTEM_MESSAGE') {
       pendingTools = [];
+      lastCompletedTool = null;
       lastPlannerHasContent = false;
+      lastPlannerResponseSummary = null;
+      lastPlannerThinking = null;
     }
   }
 
@@ -215,18 +247,24 @@ export function readSubagentTranscriptTelemetry(
       };
     }
   } else if (lastEntryType === 'PLANNER_RESPONSE' && lastPlannerHasContent) {
-    workingStep = { kind: 'responding', toolName: null, summary: null };
-  } else if (
-    lastEntryType === 'GENERIC' ||
-    lastEntryType === 'USER_INPUT' ||
-    lastEntryType === 'SYSTEM_MESSAGE'
-  ) {
-    // The last thing on record is input to the model (a tool result, a user or system message) and
-    // no answer to it yet: the model is generating its next step.
+    workingStep = { kind: 'responding', toolName: null, summary: lastPlannerResponseSummary };
+  } else if (lastEntryType === 'PLANNER_RESPONSE' && lastPlannerThinking !== null) {
+    workingStep = { kind: 'thinking', toolName: null, summary: lastPlannerThinking };
+  } else if (lastEntryType === 'GENERIC') {
+    // Tools from the latest PLANNER_RESPONSE completed and the model is generating the next step:
+    // keep `kind: 'thinking'` honest while surfacing the just-finished tool/target so live cards
+    // reflect real progress instead of freezing on bare `thinking`.
+    workingStep = {
+      kind: 'thinking',
+      toolName: lastCompletedTool?.name ?? null,
+      summary: lastCompletedTool?.summary ?? lastPlannerThinking ?? null,
+    };
+  } else if (lastEntryType === 'USER_INPUT' || lastEntryType === 'SYSTEM_MESSAGE') {
     workingStep = { kind: 'thinking', toolName: null, summary: null };
   }
 
-  return { usedTokens, model, workingStep, lastCreatedAt };
+  const stepCount = maxStepIndex !== null ? maxStepIndex + 1 : null;
+  return { usedTokens, model, stepCount, workingStep, lastCreatedAt };
 }
 
 function fileStamp(path: string): string {

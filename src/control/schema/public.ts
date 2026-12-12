@@ -4,6 +4,19 @@
  * Each client adds only what is its own — its transport and the profile it speaks.
  */
 export {
+  type TranscriptAgent,
+  TranscriptAgentSchema,
+  type TranscriptCompaction,
+  TranscriptCompactionSchema,
+  type TranscriptImage,
+  TranscriptImageSchema,
+  TranscriptKindSchema,
+  TranscriptMessageSchema,
+  TranscriptRoleSchema,
+  type TranscriptUsage,
+  TranscriptUsageSchema,
+} from '../../agent/transcript/messageSchema.ts';
+export {
   ATTACHMENT_LIMITS,
   type AttachmentMediaType,
   AttachmentMediaTypeSchema,
@@ -37,6 +50,15 @@ export {
   type CommunicationReceipt,
   CommunicationReceiptSchema,
 } from '../../chat/communicationReceiptSchema.ts';
+export {
+  parseTranscriptMessageEnvelope,
+  type TranscriptMessageEnvelope,
+  type TranscriptMessageEnvelopeKind,
+  TranscriptMessageEnvelopeKindSchema,
+  type TranscriptMessageEnvelopePeer,
+  TranscriptMessageEnvelopePeerSchema,
+  TranscriptMessageEnvelopeSchema,
+} from '../../chat/envelope.ts';
 export {
   type LogFrame,
   LogFrameSchema,
@@ -247,14 +269,22 @@ export {
 export {
   type NativeContextUsage,
   NativeContextUsageSchema,
+  type NativeStartupPhase,
+  NativeStartupPhaseSchema,
   type NativeState,
   NativeStateSchema,
+  type NativeStopState,
+  NativeStopStateSchema,
+  type NativeThreadDisposition,
+  NativeThreadDispositionSchema,
   type NativeTurn,
   type NativeTurnError,
   type NativeTurnErrorCode,
   NativeTurnErrorCodeSchema,
   NativeTurnErrorSchema,
   NativeTurnSchema,
+  type NativeUsageLimit,
+  NativeUsageLimitSchema,
   type PermissionMode,
   PermissionModeSchema,
   type PlanStep,
@@ -324,6 +354,7 @@ export {
 export type {
   LaunchRecipeMetadata,
   LaunchRecipeReference,
+  TranscriptMessage,
 } from '../../types.ts';
 export {
   UsageListResultSchema,
@@ -451,6 +482,14 @@ export {
   HostUnconfiguredReasonSchema,
   type ProfileAgent,
   ProfileAgentSchema,
+  type ProfileAuthLogoutInput,
+  ProfileAuthLogoutInputSchema,
+  type ProfileAuthLogoutResult,
+  ProfileAuthLogoutResultSchema,
+  type ProfileAuthRespondInput,
+  ProfileAuthRespondInputSchema,
+  type ProfileAuthRespondResult,
+  ProfileAuthRespondResultSchema,
   type ProfileAuthStartInput,
   ProfileAuthStartInputSchema,
   type ProfileAuthStartResult,
@@ -501,6 +540,16 @@ export {
   ControlDirectoryResultSchema,
 } from './directory.ts';
 export * from './externalAdopt.ts';
+export {
+  CONTROL_MESSAGE_BODY_MAX,
+  CONTROL_MESSAGE_MAX_JSON_BODY_BYTES,
+  type ControlMessagePendingItem,
+  ControlMessagePendingItemSchema,
+  type ControlMessagePendingRead,
+  ControlMessagePendingReadSchema,
+  type ControlMessagePendingResult,
+  ControlMessagePendingResultSchema,
+} from './message.ts';
 export {
   type ControlModel,
   type ControlModelCatalog,

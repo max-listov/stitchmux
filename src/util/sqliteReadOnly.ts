@@ -30,13 +30,7 @@ export interface ReadOnlySqliteOptions {
 }
 
 export type ReadOnlySqliteFailureCode =
-  | 'missing'
-  | 'symlink'
-  | 'not-file'
-  | 'permission-denied'
-  | 'corrupt'
-  | 'unreadable'
-  | 'too-large';
+  'missing' | 'symlink' | 'not-file' | 'permission-denied' | 'corrupt' | 'unreadable' | 'too-large';
 
 export class ReadOnlySqliteOpenError extends Error {
   readonly code: ReadOnlySqliteFailureCode;

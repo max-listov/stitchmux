@@ -83,11 +83,14 @@ import {
 } from './externalAdopt.ts';
 import { externalListContract } from './externalList.ts';
 import {
+  CONTROL_MESSAGE_MAX_JSON_BODY_BYTES,
   ControlActionReceiptSchema,
   ControlInterruptSchema,
   ControlKeysSchema,
   ControlMessageCancelReceiptSchema,
   ControlMessageCancelSchema,
+  ControlMessagePendingReadSchema,
+  ControlMessagePendingResultSchema,
   ControlMessageReceiptSchema,
   ControlMessageSchema,
   ControlStopReceiptSchema,
@@ -393,6 +396,15 @@ export const controlContract = defineContract(
       desc: 'Read retained exact message-to-native-turn evidence without resubmission',
       input: MessageOperationReadSchema,
       output: MessageOperationResultSchema,
+      idempotent: true,
+    },
+    'message.pending': {
+      method: 'POST',
+      path: '/message/pending',
+      effect: 'read',
+      desc: 'List undelivered and uncancelled pending messages for one managed session in planned delivery order',
+      input: ControlMessagePendingReadSchema,
+      output: ControlMessagePendingResultSchema,
       idempotent: true,
     },
     'transcript.read': {
@@ -750,6 +762,7 @@ export const controlContract = defineContract(
       desc: 'Accept an identity-pinned message into durable chat; acceptance is not completion',
       expose: ['HTTP', 'CLI', 'MCP'],
       idempotent: true,
+      maxJsonBodyBytes: CONTROL_MESSAGE_MAX_JSON_BODY_BYTES,
       input: ControlMessageSchema,
       output: ControlMessageReceiptSchema,
       tool: { name: 'message' },

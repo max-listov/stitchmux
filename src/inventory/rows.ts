@@ -3,10 +3,11 @@ import type { PaneScan } from '../agent/index.ts';
 import {
   lastActivityMs,
   lastTranscriptMessage,
+  lastTurnMessage,
   providerFor,
   sessionModel,
   sessionUsedTokens,
-  transcriptMtimeMs,
+  transcriptTurnActivityMs,
 } from '../agent/index.ts';
 import { envFilePath } from '../agent/launch/launchInputs.ts';
 import { launchStaleReasons } from '../agent/launch/launchStamp.ts';
@@ -21,10 +22,10 @@ import { loadOutboxAcked } from '../fleet/flush.ts';
 import { loadOutbox } from '../fleet/outbox.ts';
 import { resolveSessionModel } from '../monitoring/project.ts';
 import type { ModelReason } from '../monitoring/schema.ts';
-import { freshestLimits, type ProfileView, profileViews, viewsBySession } from '../quota/view.ts';
+import { type ProfileView, profileViews, sessionAccount, viewsBySession } from '../quota/view.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import type { PlanLimits } from '../runtime/planLimitsSchema.ts';
-import { type NativeAccount, normalizeNativeAccount } from '../runtime/projectionSchema.ts';
+import type { NativeAccount } from '../runtime/projectionSchema.ts';
 import { latestActivityMs, managedRuntimeView } from '../runtime/view.ts';
 import { listDirectSupervisors } from '../session/host.ts';
 import { hasTmuxHost, usesDirectSessionHost } from '../session/hostKind.ts';
@@ -32,6 +33,7 @@ import { readLifecycleBlockForSession } from '../session/lifecycleBlocks.ts';
 import { loadSessions } from '../session/registry.ts';
 import { showsAsSleeping } from '../session/sleep/store.ts';
 import {
+  idleBoundaryMs,
   type LifecycleStatus,
   readLaunchStamp,
   readLifecycle,
@@ -118,9 +120,10 @@ async function buildRow(
   observation?: { pane: string | null },
 ): Promise<ListRow> {
   const lastMessage = lastTranscriptMessage(s, m); // works running or stopped
+  const turnMessage = lastTurnMessage(s, m);
   const native = hasNativeRuntime(s) ? managedRuntimeView(m, s, nowSec * 1000, startedAt) : null;
   const activity = latestActivityMs(lastActivityMs(s, m), native?.activity.atMs ?? null);
-  const fileMtime = transcriptMtimeMs(s, m);
+  const turnActivityMs = transcriptTurnActivityMs(s, m);
   const nativeAlive =
     native?.read.status === 'live' ||
     (native?.read.status === 'stale' && native.read.transient === true);
@@ -201,15 +204,16 @@ async function buildRow(
   const turnStartedMs = lifecycle?.state === 'working' ? lifecycle.ts : null;
   const paneWorking = scan.state === 'working';
   const aliveMs = lastSignOfLife(
-    fileMtime,
+    turnActivityMs,
     paneWorking ? nowSec * 1000 : paneWorkingSince(m, s.name),
     turnStartedMs,
+    idleBoundaryMs(lifecycle),
   );
   const evidence = turnState({
     paneWorking,
     paneReady: provider.inspectChatPane === undefined ? true : scan.ready,
     atMenu: scan.atPrompt !== null,
-    endedOnAssistantText: assistantEndedCurrentTurn(lastMessage, fileMtime, turnStartedMs),
+    endedOnAssistantText: assistantEndedCurrentTurn(turnMessage, turnActivityMs, turnStartedMs),
     msSinceActivity: aliveMs === null ? null : nowSec * 1000 - aliveMs,
   });
   const state: SessionState = native?.state ?? resolveLiveState(scan.state, lifecycle, evidence);
@@ -245,6 +249,7 @@ async function buildRow(
   }
   const uptimeSeconds = startedAt === undefined ? null : Math.floor(nowSec - startedAt);
   const restart = launchStaleReasons(readLaunchStamp(s.name), s, m, promptInvocation());
+  const plan = sessionAccount(native?.read ?? null, profile);
   const resolvedModel = resolveSessionModel({
     agent: s.agent,
     running: true,
@@ -269,15 +274,9 @@ async function buildRow(
     model: resolvedModel.displayModel,
     modelId: resolvedModel.modelId,
     modelReason: resolvedModel.modelReason,
-    // The live answer first, then the one kept from before it stopped: a blocked session still ran
-    // on an account, and dropping the row made a consumer's plan bar read as "no plan".
-    // What the runtime says about itself first, then what the session's PROFILE says: the same
-    // account is signed in under every session of a profile, and its window is one window, so a
-    // session with nothing to report of its own shows the profile's newest measurement.
-    account: normalizeNativeAccount(
-      native?.read.snapshot?.account ?? native?.read.retained?.account ?? profile?.account ?? null,
-    ),
-    planLimits: freshestLimits(native?.read.snapshot?.planLimits, profile?.limits),
+    // Dropping a blocked session's account made a consumer's plan bar read as "no plan".
+    account: plan.account,
+    planLimits: plan.limits,
     costUsd: native?.read.snapshot?.spend?.totalCostUsd ?? null,
     contextLabel,
     context,

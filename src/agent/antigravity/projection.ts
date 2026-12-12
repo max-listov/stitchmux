@@ -1,4 +1,5 @@
 import type { ExecutorDelta } from 'stitchkit/agent-executor';
+import type { AcpElicitationFormField } from 'stitchkit/agent-executor/acp';
 import type { ContentBuffer } from '../../content/buffer.ts';
 import { buildToolPayload } from '../../content/toolPayload.ts';
 import { observedToolName } from '../../content/toolSchema.ts';
@@ -9,9 +10,13 @@ import {
   NATIVE_RUNTIME_TTL_MS,
   type NativePendingRequest,
   type NativeSnapshot,
+  type NativeStartupPhase,
+  type NativeStopState,
+  type NativeThreadDisposition,
   type NativeTurnError,
   type NativeTurnErrorCode,
   type NativeUsage,
+  type NativeUsageLimit,
   nativeEventTurn,
   nativeTurnErrorFromExecutorKind,
   type PermissionMode,
@@ -30,9 +35,15 @@ import {
   buildAcpUsageRecord,
   extractAcpToolMeta,
 } from './acpMeta.ts';
-import { AntigravityBackgroundTracker, type LiveBackgroundProcess } from './background.ts';
+import {
+  AntigravityBackgroundTracker,
+  type LiveBackgroundProcess,
+  type PendingRunCommand,
+} from './background.ts';
+import { buildElicitationPendingRequest, readAcpElicitation } from './elicitation.ts';
 import { extractPlanFromExecutorDelta, extractPlanFromUpdateSteps } from './plan.ts';
 import { type SubagentInvocationMeta, SubagentMetaTracker } from './subagents.ts';
+import { resolveAntigravityToolOutcome } from './toolExitCode.ts';
 
 /**
  * Pure projection of `stitchkit/agent-executor/acp` deltas onto StitchMux's unified native snapshot
@@ -41,13 +52,20 @@ import { type SubagentInvocationMeta, SubagentMetaTracker } from './subagents.ts
 export class AntigravityProjection {
   private value: ManagedRuntimeSnapshot;
   private textItems = new Map<string, number>();
+  private openTools = new Map<
+    string,
+    { readonly turnId: string; readonly callId: string; readonly name: string | null }
+  >();
   private activeTextItem: { turnId: string; itemId: string } | null = null;
   private subagents = new SubagentMetaTracker();
-  private background = new AntigravityBackgroundTracker();
+  /** Forms behind pending elicitation questions; pruned to the requests still pending. */
+  private elicitationForms = new Map<string, readonly AcpElicitationFormField[]>();
+  private background: AntigravityBackgroundTracker;
   private sessionDir: string;
   private autonomousTurnId: string | null = null;
   private autonomousSeq = 0;
   private turnError: NativeTurnError | null = null;
+  private compacting = false;
 
   constructor(
     m: MachineConfig,
@@ -57,6 +75,7 @@ export class AntigravityProjection {
     providerPid = process.pid,
   ) {
     this.sessionDir = session.dir;
+    this.background = new AntigravityBackgroundTracker(session.nativeSession.id);
     const at = new Date().toISOString();
     this.value = {
       protocol: 1,
@@ -113,6 +132,39 @@ export class AntigravityProjection {
     return true;
   }
 
+  setStartupPhase(phase: NativeStartupPhase): boolean {
+    if (this.value.startupPhase === phase) return false;
+    this.value.startupPhase = phase;
+    this.touch();
+    return true;
+  }
+
+  setStopState(state: NativeStopState | undefined): boolean {
+    if (this.value.stopState === state) return false;
+    if (state === undefined) delete this.value.stopState;
+    else this.value.stopState = state;
+    this.touch();
+    return true;
+  }
+
+  setUsageLimit(limit: NativeUsageLimit | undefined): boolean {
+    if (JSON.stringify(this.value.usageLimit ?? null) === JSON.stringify(limit ?? null)) {
+      return false;
+    }
+    if (limit === undefined) delete this.value.usageLimit;
+    else this.value.usageLimit = limit;
+    this.touch();
+    return true;
+  }
+
+  setThreadDisposition(disposition: NativeThreadDisposition | undefined): boolean {
+    if (this.value.threadDisposition === disposition) return false;
+    if (disposition === undefined) delete this.value.threadDisposition;
+    else this.value.threadDisposition = disposition;
+    this.touch();
+    return true;
+  }
+
   /** Publish an intermediate or authoritative usage record onto `${turnId}:usage`. */
   recordTurnUsage(turnId: string, body: Record<string, unknown>, usage: NativeUsage): void {
     this.content.lifecycle('usage', turnId, `${turnId}:usage`, 'updated', JSON.stringify(body));
@@ -134,8 +186,118 @@ export class AntigravityProjection {
     return this.background.hasRunningTasks();
   }
 
+  pendingInFlightCommands(): PendingRunCommand[] {
+    return this.background.getPendingInFlightCommands();
+  }
+
+  promoteBackgroundCommand(input: {
+    readonly callId: string;
+    readonly taskId: string;
+    readonly outputPath: string | null;
+    readonly nowIso: string;
+  }): boolean {
+    if (!this.background.promoteCommandToBackground(input)) return false;
+    this.syncBackgroundFields(true, false);
+    this.touch();
+    return true;
+  }
+
+  markBackgroundTaskExited(
+    taskId: string,
+    nowIso: string,
+    exitCode: number | null = null,
+  ): boolean {
+    if (!this.background.markTaskExited(taskId, nowIso, exitCode)) return false;
+    this.syncBackgroundFields(true, false);
+    this.touch();
+    return true;
+  }
+
+  hasActiveBackgroundWork(): boolean {
+    return (
+      this.background.hasActiveBackgroundWork() ||
+      (this.value.subagents?.some((subagent) => subagent.state === 'working') ?? false)
+    );
+  }
+
   hasOpenAutonomousTurn(): boolean {
     return this.autonomousTurnId !== null;
+  }
+
+  /**
+   * Complete the current logical turn when the lead agent has finished its response and is now
+   * parked waiting for subagents, background tasks, or scheduled waits while `agy acp` keeps
+   * `session/prompt` open. Promotes in-flight background commands and returns `state` to `'idle'`
+   * so incoming messages are delivered via concurrent `session/prompt` without cancelling work.
+   */
+  completeTurnForBackgroundWait(turnId: string): boolean {
+    if (this.value.turn?.id !== turnId || this.value.turn.status !== 'inProgress') return false;
+    this.compacting = false;
+    delete this.value.stopState;
+    if (this.autonomousTurnId === turnId) this.autonomousTurnId = null;
+    this.turnError = null;
+    this.value.reason = null;
+    this.finishActiveText();
+    this.content.completeText(turnId);
+    this.markTurnTextItemsCompleted(turnId);
+    if (this.background.onTurnEnd()) {
+      this.syncBackgroundFields(true, false);
+    }
+    this.closeDanglingTurnTools(turnId);
+    this.value.turn = {
+      id: turnId,
+      status: 'completed',
+      startedAt: this.value.turn.startedAt,
+      ...(this.value.turn.autonomous === undefined
+        ? {}
+        : { autonomous: this.value.turn.autonomous }),
+      ...(this.value.turn.wakeupReason === undefined
+        ? {}
+        : { wakeupReason: this.value.turn.wakeupReason }),
+    };
+    this.value.pendingRequests = [];
+    this.content.lifecycle('terminal', turnId, `${turnId}:end`, 'completed');
+    this.appendItem({
+      kind: 'terminal',
+      stage: 'completed',
+      nativeId: `${turnId}:end`,
+      turnId,
+      requestId: null,
+      status: 'completed',
+      text: null,
+      tool: null,
+      usage: null,
+    });
+    this.syncState();
+    this.touch('turn-end');
+    return true;
+  }
+
+  /**
+   * Open an autonomous wakeup turn when new assistant/tool activity arrives on an already-parked
+   * `session/prompt` (for example after a subagent, background task, or timer wakes the lead).
+   */
+  openAutonomousTurnForWakeup(): string {
+    if (this.autonomousTurnId !== null) return this.autonomousTurnId;
+    let reason = this.background.consumeWakeupReason(Date.now());
+    if (reason === 'unknown') {
+      if ((this.value.subagents?.length ?? 0) > 0) reason = 'subagent';
+      else if (this.background.hasRunningTasks()) reason = 'background-task';
+      else if (this.background.hasWaitingSchedules()) reason = 'timer';
+    }
+    this.startAutonomousTurn(reason);
+    return (
+      this.autonomousTurnId ?? `auto:${this.value.generation.slice(0, 8)}:${this.autonomousSeq}`
+    );
+  }
+
+  /** Reconcile background task tracking when a parked `session/prompt` later closes silently. */
+  finishParkedBackgroundTurn(): void {
+    if (this.background.onTurnEnd()) {
+      this.syncBackgroundFields(true, false);
+    }
+    this.syncState();
+    this.touch();
   }
 
   reconcileBackgroundProcesses(
@@ -191,12 +353,14 @@ export class AntigravityProjection {
     const turnId = this.autonomousTurnId;
     if (turnId === null) return false;
     this.autonomousTurnId = null;
+    delete this.value.stopState;
     this.turnError = null;
     this.value.reason = null;
     this.finishActiveText();
     this.content.completeText(turnId);
     this.markTurnTextItemsCompleted(turnId);
     if (this.background.onTurnEnd()) this.syncBackgroundFields(true, false);
+    this.closeDanglingTurnTools(turnId);
     this.value.turn = {
       id: turnId,
       status: 'completed',
@@ -231,6 +395,8 @@ export class AntigravityProjection {
     this.autonomousTurnId = turnId;
     this.activeTextItem = null;
     this.turnError = null;
+    delete this.value.stopState;
+    delete this.value.usageLimit;
     this.value.reason = null;
     this.value.turn = {
       id: turnId,
@@ -267,12 +433,15 @@ export class AntigravityProjection {
 
   ready(): void {
     this.value.connected = true;
+    this.value.startupPhase = 'ready';
     this.value.reason = null;
     this.syncState();
     this.touch();
   }
 
   unavailable(reason: string): void {
+    this.compacting = false;
+    delete this.value.stopState;
     this.value.connected = false;
     this.value.state = 'unknown';
     this.value.reason = reason;
@@ -280,10 +449,13 @@ export class AntigravityProjection {
     this.touch('unavailable');
   }
 
-  startTurn(turnId: string, startedAt: string): void {
+  startTurn(turnId: string, startedAt: string, opts?: { readonly compacting?: boolean }): void {
     this.finalizeAutonomousTurn();
     this.activeTextItem = null;
     this.turnError = null;
+    this.compacting = opts?.compacting === true;
+    delete this.value.stopState;
+    delete this.value.usageLimit;
     this.value.reason = null;
     this.value.turn = { id: turnId, status: 'inProgress', startedAt };
     this.syncState();
@@ -296,7 +468,12 @@ export class AntigravityProjection {
     reason?: string,
     code: NativeTurnErrorCode = 'runtime_error',
   ): void {
+    this.compacting = false;
+    delete this.value.stopState;
+    if (this.autonomousTurnId === turnId) this.autonomousTurnId = null;
     this.activeTextItem = null;
+    this.clearTurnOpenTools(turnId);
+    const prevTurn = this.value.turn?.id === turnId ? this.value.turn : null;
     const cleanedReason =
       reason === undefined
         ? undefined
@@ -313,6 +490,8 @@ export class AntigravityProjection {
       id: turnId,
       status,
       startedAt: this.value.turn?.startedAt ?? new Date().toISOString(),
+      ...(prevTurn?.autonomous === undefined ? {} : { autonomous: prevTurn.autonomous }),
+      ...(prevTurn?.wakeupReason === undefined ? {} : { wakeupReason: prevTurn.wakeupReason }),
       ...(terminalError === null ? {} : { error: terminalError }),
     };
     if (status === 'failed' && terminalError !== null) {
@@ -384,12 +563,21 @@ export class AntigravityProjection {
         return;
       }
       case 'request': {
-        const request = buildAcpPendingRequest(delta);
+        const elicitation = readAcpElicitation(delta);
+        const fields = elicitation?.fields ?? null;
+        const request =
+          elicitation !== null && fields !== null
+            ? buildElicitationPendingRequest(delta, elicitation.message, fields)
+            : buildAcpPendingRequest(delta);
         if (this.value.pendingRequests.length < 16) {
           this.value.pendingRequests = [
             ...this.value.pendingRequests.filter((item) => item.requestId !== request.requestId),
             request,
           ];
+          for (const requestId of this.elicitationForms.keys()) {
+            if (this.pendingRequest(requestId) === null) this.elicitationForms.delete(requestId);
+          }
+          if (fields !== null) this.elicitationForms.set(request.requestId, fields);
         }
         this.content.lifecycle(
           'request',
@@ -425,6 +613,13 @@ export class AntigravityProjection {
         return;
       }
       case 'turn-end': {
+        this.compacting = false;
+        delete this.value.stopState;
+        if (delta.threadDisposition !== undefined) {
+          this.value.threadDisposition = delta.threadDisposition;
+        }
+        if (this.autonomousTurnId === delta.turnId) this.autonomousTurnId = null;
+        const prevTurn = this.value.turn?.id === delta.turnId ? this.value.turn : null;
         if (delta.outcome === 'completed') {
           this.finishActiveText();
           this.content.completeText(delta.turnId);
@@ -434,6 +629,11 @@ export class AntigravityProjection {
         }
         if (this.background.onTurnEnd()) {
           this.syncBackgroundFields(true, false);
+        }
+        if (delta.outcome === 'completed') {
+          this.closeDanglingTurnTools(delta.turnId);
+        } else {
+          this.clearTurnOpenTools(delta.turnId);
         }
         const terminalError = delta.outcome === 'failed' ? this.turnError : null;
         this.turnError = null;
@@ -445,6 +645,8 @@ export class AntigravityProjection {
           id: delta.turnId,
           status: delta.outcome,
           startedAt: this.value.turn?.startedAt ?? new Date().toISOString(),
+          ...(prevTurn?.autonomous === undefined ? {} : { autonomous: prevTurn.autonomous }),
+          ...(prevTurn?.wakeupReason === undefined ? {} : { wakeupReason: prevTurn.wakeupReason }),
           ...(terminalError === null ? {} : { error: terminalError }),
         };
         this.value.pendingRequests = [];
@@ -496,6 +698,12 @@ export class AntigravityProjection {
     return this.value.pendingRequests.find((item) => item.requestId === requestId) ?? null;
   }
 
+  /** The form behind a pending `elicitation/create` question, while it is still pending. */
+  elicitationFields(requestId: string): readonly AcpElicitationFormField[] | null {
+    if (this.pendingRequest(requestId) === null) return null;
+    return this.elicitationForms.get(requestId) ?? null;
+  }
+
   resolvePending(requestId: string, decision: string): void {
     const existing = this.pendingRequest(requestId);
     this.value.pendingRequests = this.value.pendingRequests.filter(
@@ -542,7 +750,21 @@ export class AntigravityProjection {
     if (tracked.changedTasks || tracked.changedWaits) {
       this.syncBackgroundFields(tracked.changedTasks, tracked.changedWaits);
     }
-    const lifecycle = meta?.status?.toLowerCase() === 'pending' ? 'pending' : 'running';
+    const rawStatus = meta?.status?.toLowerCase();
+    const lifecycle =
+      rawStatus === 'pending'
+        ? 'pending'
+        : rawStatus === 'completed' || rawStatus === 'failed'
+          ? 'completed'
+          : 'running';
+    const outcome =
+      rawStatus === 'completed' ? 'succeeded' : rawStatus === 'failed' ? 'failed' : 'unknown';
+    const stage = lifecycle === 'completed' ? 'completed' : 'started';
+    if (lifecycle !== 'completed') {
+      this.openTools.set(delta.callId, { turnId: delta.turnId, callId: delta.callId, name });
+    } else {
+      this.openTools.delete(delta.callId);
+    }
     const payload = buildToolPayload({
       toolName: name ?? 'tool',
       title: meta?.title,
@@ -550,20 +772,66 @@ export class AntigravityProjection {
       locations: meta?.locations,
       input: rawInput,
     });
-    this.recordTool(delta.turnId, delta.callId, name, lifecycle, 'unknown', 'started', payload);
+    this.recordTool(delta.turnId, delta.callId, name, lifecycle, outcome, null, stage, payload);
+  }
+
+  /** Backfill missing ACP tool output recovered later from `transcript.jsonl` into `content.json`. */
+  backfillToolOutput(input: {
+    readonly turnId: string;
+    readonly callId: string;
+    readonly toolName: string;
+    readonly outcome: 'succeeded' | 'interrupted' | 'failed';
+    readonly output: string;
+    readonly provider?: Extract<ExecutorDelta, { type: 'tool-result' }>['provider'];
+  }): void {
+    this.openTools.delete(input.callId);
+    const name = observedToolName(input.toolName.slice(0, 128));
+    const meta = extractAcpToolMeta(input.provider);
+    if (name === 'invoke_subagent') this.subagents.recordResult(input.callId, input.output);
+    const { outcome, exitCode } = resolveAntigravityToolOutcome(name, input.output, input.outcome);
+    const tracked = this.background.recordToolResult(
+      input.callId,
+      name,
+      input.output,
+      outcome,
+      new Date().toISOString(),
+      this.value.subagents ?? [],
+    );
+    if (tracked.changedTasks || tracked.changedWaits) {
+      this.syncBackgroundFields(tracked.changedTasks, tracked.changedWaits);
+    }
+    const payload = buildToolPayload({
+      toolName: name ?? 'tool',
+      title: meta?.title,
+      kind: meta?.kind,
+      locations: meta?.locations,
+      output: tracked.enrichedOutput,
+    });
+    if (payload.output === undefined) return;
+    this.content.tool(input.turnId, input.callId, {
+      callId: input.callId,
+      name,
+      lifecycle: 'completed',
+      outcome,
+      exitCode,
+      ...payload,
+    });
+    this.touch();
   }
 
   private applyToolResult(delta: Extract<ExecutorDelta, { type: 'tool-result' }>): void {
+    this.openTools.delete(delta.callId);
     const name = observedToolName(delta.toolName.slice(0, 128));
     const meta = extractAcpToolMeta(delta.provider);
     const rawOutput = delta.output;
     if (name === 'invoke_subagent') this.subagents.recordResult(delta.callId, rawOutput);
-    const outcome =
+    const fallbackOutcome =
       delta.outcome === 'success'
         ? 'succeeded'
         : delta.outcome === 'interrupted'
           ? 'interrupted'
           : 'failed';
+    const { outcome, exitCode } = resolveAntigravityToolOutcome(name, rawOutput, fallbackOutcome);
     const tracked = this.background.recordToolResult(
       delta.callId,
       name,
@@ -582,7 +850,55 @@ export class AntigravityProjection {
       locations: meta?.locations,
       output: tracked.enrichedOutput,
     });
-    this.recordTool(delta.turnId, delta.callId, name, 'completed', outcome, 'completed', payload);
+    this.recordTool(
+      delta.turnId,
+      delta.callId,
+      name,
+      'completed',
+      outcome,
+      exitCode,
+      'completed',
+      payload,
+    );
+  }
+
+  private activeBackgroundCallIds(): Set<string> {
+    const active = new Set<string>();
+    for (const task of this.background.backgroundTasks) {
+      if (task.state === 'running' || task.state === 'unknown') active.add(task.callId);
+    }
+    for (const wait of this.background.scheduledWaits) {
+      if (wait.state === 'waiting') active.add(wait.callId);
+    }
+    return active;
+  }
+
+  /**
+   * Close any non-background tools that never received an ACP `tool-result` before this turn
+   * completed (or parked in `backgroundWait`), so `content.json` never strands stale `running`
+   * cards in consumers. Active background `run_command` tasks and `schedule` waits remain open.
+   */
+  private closeDanglingTurnTools(turnId: string): void {
+    if (this.openTools.size === 0) return;
+    const activeBackground = this.activeBackgroundCallIds();
+    for (const [callId, entry] of this.openTools) {
+      if (entry.turnId !== turnId) continue;
+      this.openTools.delete(callId);
+      if (activeBackground.has(callId)) continue;
+      this.content.tool(entry.turnId, entry.callId, {
+        callId: entry.callId,
+        name: entry.name,
+        lifecycle: 'completed',
+        outcome: 'unknown',
+        exitCode: null,
+      });
+    }
+  }
+
+  private clearTurnOpenTools(turnId: string): void {
+    for (const [callId, entry] of this.openTools) {
+      if (entry.turnId === turnId) this.openTools.delete(callId);
+    }
   }
 
   private syncBackgroundFields(changedTasks: boolean, changedWaits: boolean): void {
@@ -600,6 +916,7 @@ export class AntigravityProjection {
     name: string | null,
     lifecycle: 'pending' | 'running' | 'completed',
     outcome: 'unknown' | 'succeeded' | 'interrupted' | 'failed',
+    exitCode: number | null,
     stage: 'started' | 'completed',
     payload: ReturnType<typeof buildToolPayload>,
   ): void {
@@ -608,7 +925,7 @@ export class AntigravityProjection {
       name,
       lifecycle,
       outcome,
-      exitCode: null,
+      exitCode,
       ...payload,
     });
     this.appendItem({
@@ -635,7 +952,12 @@ export class AntigravityProjection {
       this.value.state = waiting.kind === 'input' ? 'waiting-input' : 'waiting-approval';
       return;
     }
-    this.value.state = this.value.turn?.status === 'inProgress' ? 'working' : 'idle';
+    this.value.state =
+      this.value.turn?.status === 'inProgress'
+        ? this.compacting
+          ? 'compacting'
+          : 'working'
+        : 'idle';
   }
 
   private switchTextSegment(turnId: string, itemId: string): void {

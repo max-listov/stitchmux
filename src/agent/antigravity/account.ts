@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { NativeAccount } from '../../runtime/projectionSchema.ts';
 import { PLATFORM } from '../../util/home.ts';
 import { run } from '../../util/spawn.ts';
+import { antigravityManagedPath } from './managedPath.ts';
 import { antigravityAuthPresentAt } from './preflight.ts';
 
 /**
@@ -33,11 +34,13 @@ export function antigravityTokenFilePath(dataDir: string): string {
 }
 
 function readTokenFileMeta(dataDir: string): CachedMeta | null {
-  const file = antigravityTokenFilePath(dataDir);
+  const file = antigravityManagedPath(dataDir, ['antigravity-oauth-token'], 'file');
+  if (file === null) return null;
   let stamp: string;
   try {
-    const stat = statSync(file);
-    stamp = `${stat.mtimeMs}:${stat.size}`;
+    const stat = lstatSync(file);
+    if (stat.isSymbolicLink() || !stat.isFile()) return null;
+    stamp = `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.size}`;
   } catch {
     return null;
   }
@@ -150,12 +153,11 @@ export interface AntigravityProbeGateOptions {
 }
 
 export type AntigravityProbeGateResult =
-  | { ok: true; source: 'keychain' | 'file' }
-  | { ok: false; reason: string };
+  { ok: true; source: 'keychain' | 'file' } | { ok: false; reason: string };
 
 /**
- * Fail-closed gate before invoking `agy -p "/usage"`.
- * Running `agy -p "/usage"` on an unauthenticated profile starts interactive OAuth and opens the
+ * Fail-closed gate before invoking `agy usage --json`.
+ * Running `agy usage --json` on an unauthenticated profile starts interactive OAuth and opens the
  * user's browser; this gate guarantees we refuse before spawning `agy` whenever no login exists.
  *
  * On macOS `default` (`forceFileStorage: false`), OS Keychain is checked before any fallback token

@@ -55,6 +55,9 @@ export const ChatMessageSchema = z
     // hold). `defer || notBefore !== null` makes a message CONDITIONAL — delivered by id, off the
     // in-order cursor, so it never head-of-line-blocks immediate mail.
     notBefore: z.string().nullable(),
+    // The sender asked for the letter to be accepted although the recipient's plan window is full
+    // (`despitePlanLimit`). Present only when asked, so an ordinary letter is unchanged.
+    despitePlanLimit: z.literal(true).optional(),
     turnOptions: AcceptedTurnOptionsSchema.optional(),
     images: AttachmentReferencesSchema.optional(),
     controlFingerprint: z

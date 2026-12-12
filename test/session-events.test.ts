@@ -418,6 +418,13 @@ test('turn evidence is scoped to the lifecycle turn that is being resolved', () 
   expect(lastSignOfLife(null, null, 1_000)).toBe(1_000); // the start is current-turn activity
 });
 
+test('anonymous post-idle evidence ignores activity at or before an idle boundary', () => {
+  expect(lastSignOfLife(900, 950, null, 1_000)).toBeNull();
+  expect(lastSignOfLife(1_000, 1_000, null, 1_000)).toBeNull();
+  expect(lastSignOfLife(1_001, 950, null, 1_000)).toBe(1_001);
+  expect(lastSignOfLife(900, 1_050, null, 1_000)).toBe(1_050);
+});
+
 test('the first look at a session closes nothing — it has no baseline to be a diff against', () => {
   const over = observed({ turnStartedMs: 1_000, turnOverMs: 2_000 });
   expect(shouldCloseTurn(UNSEEN, over)).toBe(false);

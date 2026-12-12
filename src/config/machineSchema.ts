@@ -239,6 +239,14 @@ export const MachineConfigSchema = z.object({
   // performed ONCE per machine instead of once per session. A session may still override either way.
   chatEnabled: z.boolean().default(false),
   /**
+   * Whether a letter to a session whose account has a plan window at 100% is refused (the default)
+   * or accepted anyway. The refusal is this machine's default, not a law: a deployment that wants
+   * letters queued for a spent account turns it off here, and one letter can override it either way
+   * with `despitePlanLimit` (`stitchmux msg --despite-plan-limit`). It is the RECIPIENT'S machine
+   * that decides, because that is where the account is measured.
+   */
+  refuseLettersAtPlanLimit: z.boolean().default(true),
+  /**
    * Whether the fleet view scans for agent threads running OUTSIDE stitchmux. Off by default: the
    * inventory is evidence gathered for a decision (adopt, fork, take over), and a machine that
    * is not making that decision should not pay for it on every launch. The scan walks every

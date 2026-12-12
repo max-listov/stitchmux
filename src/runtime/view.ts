@@ -98,7 +98,7 @@ export function managedRuntimeView(
 ): {
   read: ManagedRuntimeRead;
   starting: boolean;
-  state: 'working' | 'idle' | 'blocked' | 'unknown';
+  state: 'working' | 'compacting' | 'idle' | 'blocked' | 'unknown';
   lifecycleError: string | null;
   atPrompt: string | null;
   turnStartedAt: string | null;
@@ -113,14 +113,17 @@ export function managedRuntimeView(
   const context = nativeContextInfo(read.snapshot);
   const starting = isNativeRuntimeStarting(read, startedAtSec, now);
   const transientExpired = read.status === 'stale' && read.transient === true;
+  const activeTurn = native === 'working' || native === 'compacting';
   const state =
     native === 'working'
       ? 'working'
-      : native === 'idle' || atPrompt !== null
-        ? 'idle'
-        : starting || transientExpired
-          ? 'unknown'
-          : 'blocked';
+      : native === 'compacting'
+        ? 'compacting'
+        : native === 'idle' || atPrompt !== null
+          ? 'idle'
+          : starting || transientExpired
+            ? 'unknown'
+            : 'blocked';
   return {
     read,
     starting,
@@ -130,12 +133,12 @@ export function managedRuntimeView(
         ? `native status unavailable: ${read.reason ?? read.snapshot?.reason ?? 'unknown'}`
         : null,
     atPrompt,
-    turnStartedAt: native === 'working' ? (read.snapshot?.turn?.startedAt ?? null) : null,
+    turnStartedAt: activeTurn ? (read.snapshot?.turn?.startedAt ?? null) : null,
     activity:
       read.status === 'live' ? nativeLastActivity(read.snapshot) : { atMs: null, step: null },
     scan: {
       ready: read.status === 'live',
-      state: native === 'unknown' ? 'indeterminate' : native === 'working' ? 'working' : 'idle',
+      state: native === 'unknown' ? 'indeterminate' : activeTurn ? 'working' : 'idle',
       atPrompt,
       contextLabel: context.text ?? '-',
       context,

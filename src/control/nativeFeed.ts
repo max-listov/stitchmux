@@ -87,6 +87,12 @@ function nativeFrame(
       : { backgroundTasks: snapshot.backgroundTasks }),
     ...(snapshot.scheduledWaits === undefined ? {} : { scheduledWaits: snapshot.scheduledWaits }),
     ...(deliveryHold === null ? {} : { deliveryHold }),
+    ...(snapshot.startupPhase === undefined ? {} : { startupPhase: snapshot.startupPhase }),
+    ...(snapshot.stopState === undefined ? {} : { stopState: snapshot.stopState }),
+    ...(snapshot.usageLimit === undefined ? {} : { usageLimit: snapshot.usageLimit }),
+    ...(snapshot.threadDisposition === undefined
+      ? {}
+      : { threadDisposition: snapshot.threadDisposition }),
   };
 }
 
@@ -126,6 +132,10 @@ export async function* subscribeControlNative(
         frame.backgroundTasks,
         frame.scheduledWaits,
         frame.deliveryHold ?? null,
+        frame.startupPhase ?? null,
+        frame.stopState ?? null,
+        frame.usageLimit ?? null,
+        frame.threadDisposition ?? null,
       ]);
       if (stamp === last) continue;
       last = stamp;

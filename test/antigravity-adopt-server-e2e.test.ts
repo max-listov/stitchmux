@@ -174,8 +174,10 @@ describe('external.discover and external.adopt real ControlServer E2E', () => {
         version: '1.22.0',
       });
       expect(row.capabilities.message).toBe(true);
-      // session.get read the already-upserted snapshot row directly without needing a second upsert.
-      expect(upsertResults).toEqual([true]);
+      // session.get re-projects a native row from its status file at read time (so it never lags a
+      // turn the file already ended); it replaces the adopted row rather than adding a second one.
+      expect(upsertResults).toEqual([true, true]);
+      expect(publisher.read().sessions.map((r) => r.identity.session)).toEqual(['agy-e2e']);
     } finally {
       adoptSpy.mockRestore();
       await owner.close();

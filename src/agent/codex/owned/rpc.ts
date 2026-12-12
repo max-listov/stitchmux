@@ -25,10 +25,7 @@ export interface CodexRpcRequest extends CodexRpcEvent {
 }
 
 export type CodexAppFailureKind =
-  | 'endpoint-absent'
-  | 'endpoint-not-listening'
-  | 'upgrade-refused'
-  | 'connection-lost';
+  'endpoint-absent' | 'endpoint-not-listening' | 'upgrade-refused' | 'connection-lost';
 
 /** Map StitchKit's Unix socket error kinds to stitchmux's public diagnostic classification. */
 export function codexFailureKind(kind: CodexUnixSocketErrorKind): CodexAppFailureKind {

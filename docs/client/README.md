@@ -84,7 +84,29 @@ same message. Completed and interrupted turns omit `error` and keep `terminal.te
 Consumers should read failed-turn causes from `turn.error` and `terminal` content records rather
 than `ControlRow.reason`, which stays availability-only (`null` for live rows). The browser-safe
 root exports `NativeTurnErrorSchema` and `NativeTurnErrorCodeSchema` (`rate_limit`, `auth_required`,
-`restart_recommended`, `stale_turn`, `runtime_error`).
+`restart_recommended`, `stale_turn`, `runtime_error`), as well as the additive UI runtime signal
+schemas `NativeStartupPhaseSchema`, `NativeStopStateSchema`, `NativeUsageLimitSchema`, and
+`NativeThreadDispositionSchema`.
+
+When `transcript.read` (or `stitchmux transcript --json`) returns a StitchMux-framed user message
+(`[chat from …]`, `[input via …]`, or `[application input via …]`, with optional `Stop hook
+feedback:` delivery prefix), each `TranscriptMessage` keeps its backward-compatible `text` and
+populates an optional typed `envelope` (`TranscriptMessageEnvelopeSchema`):
+
+- `kind`: `'session-letter' | 'routed-input' | 'application-input'`
+- `body`: clean message body with the StitchMux `[...]` envelope (and delivery wrapper) removed
+- `from`: raw sender/ingress label from the header (`string | null`)
+- `peer`: structured peer coordinates (`TranscriptMessageEnvelopePeerSchema`: `{ agent, machine,
+  session, address, threadId }`) when `from` names a managed session or `codex-app` peer, else `null`
+- `application`, `channel`, `attributedAuthor` (`'human' | 'agent' | 'application' | null`):
+  populated for `application-input`, else `null`
+- `onBehalfOf`, `task`, `messageId`, `reply`, `delivery`: nullable strings from the envelope header
+
+`envelope` is omitted on plain unframed user messages and non-user items. Trust verification stays
+on `message.sender.verdict` (`session-letter` / `routed-input` when backed by the host ledger,
+`unverifiable` otherwise). The browser-safe package root exports `TranscriptMessageSchema`,
+`TranscriptMessageEnvelopeSchema`, `TranscriptMessageEnvelopeKindSchema`,
+`TranscriptMessageEnvelopePeerSchema`, and `parseTranscriptMessageEnvelope`.
 
 ## App Grants and scopes
 
@@ -141,7 +163,8 @@ The root `@stitchmux/client` entry exports pure browser-safe helpers shared by r
   transport failures so consumers stop reconnecting on deterministic refusals (`SESSION_SLEEPING`,
   `ARCHIVED`, `SESSION_BLOCKED`, `DELEGATION_REFUSED`, `UNAUTHORIZED`, `FORBIDDEN`,
   `IDENTITY_MISMATCH`, `NOT_FOUND`, `INVALID_CURSOR`, `CURSOR_MISMATCH`, `INVALID_INPUT`,
-  `VALIDATION_ERROR`, `FRAME_UNREPRESENTABLE`, `STREAM_ITEM_INVALID`, `STREAM_PROTOCOL_ERROR`,
+  `VALIDATION_ERROR`, `FRAME_UNREPRESENTABLE`, `RESPONSE_CONTRACT_MISMATCH`, `STREAM_ITEM_INVALID`,
+  `STREAM_PROTOCOL_ERROR`,
   oversized frames) while retrying transient failures (`UNAVAILABLE`, `BUSY`, `TIMEOUT`,
   `{"error":"STREAM_UNAVAILABLE","retryable":true}`, 502/503/504, `ECONNRESET`, EOF).
 - `sampleExternalClock(...)`, `externalClockNow(...)`, `projectValidUntil(...)`, and
@@ -163,10 +186,15 @@ The root `@stitchmux/client` entry exports pure browser-safe helpers shared by r
   `USAGE_SUMMARY_MAX_BYTES`). For App Grants, `usage.summary` is default-deny and requires
   `scope: 'all'`; returned roots are filtered by the grant's `profiles` allowlist (empty `profiles`
   permits only `default`; pass `profiles: ['*']` to include all named profiles and sibling roots).
-- **`account.list` and `account.probe`** (`controlHostContract`, local socket client via
-  `@stitchmux/client/socket`) report configured provider accounts and live plan quota windows.
-  `createControlClient({ socket, timeoutMs })` accepts `timeoutMs` up to `120_000` (default
-  `65_000`) so local callers invoking `account.probe` can accommodate long provider probes.
+- **`account.list`, `account.probe`, and profile auth operations** (`controlHostContract`, local
+  socket client via `@stitchmux/client/socket`) report configured provider accounts, live plan quota
+  windows, and programmatic profile onboarding/sign-out (`profile.authStart`, `profile.authRespond`,
+  `profile.authLogout`). The browser-safe root exports `ProfileAuthRespondInputSchema`,
+  `ProfileAuthRespondResultSchema`, `ProfileAuthLogoutInputSchema`, `ProfileAuthLogoutResultSchema`,
+  and their corresponding TypeScript types (`ProfileAuthRespondInput`, `ProfileAuthRespondResult`,
+  `ProfileAuthLogoutInput`, `ProfileAuthLogoutResult`). `createControlClient({ socket, timeoutMs })`
+  accepts `timeoutMs` up to `120_000` (default `65_000`) so local callers invoking `account.probe`
+  can accommodate long provider probes.
 
 ## Monitoring snapshots
 

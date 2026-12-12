@@ -363,6 +363,40 @@ is why the ledger had to learn to step over a record it cannot read — with its
 delivery cursors are positions — **before** this kind could be written anywhere. That ordering is not
 optional, and it is the same one the event feed already follows: the consumer's machine goes first.
 
+### A recipient whose plan is spent is refused, not queued
+
+A letter to a session whose account has used up a plan window used to be answered `accepted`. The
+session then could not take a turn until the window reset, days later, while the sender believed the
+work had started. The fleet's `accounts` block showed `100%` beside the session the whole time. So the
+machine that owns the recipient now refuses such a letter when it is sent. The local send path and
+`_chat-receive-v2` both use the same check (`src/chat/planStanding.ts`):
+
+- **Which account.** The account is found with the same grouping the `accounts` block uses. A window
+  is measured by whichever session or profile of that account reported last, not by the recipient
+  alone. Each session's account and windows come from one function, `sessionAccount`
+  (`src/quota/view.ts`), which `list` uses too.
+- **What counts as full.** A window counts when it is at 100%, its reset is still ahead, and it covers
+  the whole plan. A window scoped to one model does not count: it stops only that model, and matching
+  the scope to the recipient's model would be a guess. An old reading of 100% still counts, because
+  a window does not empty before its reset.
+- **What the refusal says.** It names the account, the window, the reset time and the account's
+  whole limits line. It also lists the sessions in the same directory that run on another account
+  and are not full, with their state and the commands that make them reachable (`stitchmux start`,
+  `stitchmux chat on`). Locally it also offers a timed resend. A letter whose `--after` falls after
+  the reset is accepted, because it comes due in a fresh window.
+- **Refusal from another machine.** The receiver exits with `RECEIVE_REFUSED_EXIT` (3). The sender
+  records the letter as `refused`, and the outbox does not retry it. Otherwise the outbox would retry
+  for its hour and could deliver the letter after the sender had already sent the work elsewhere.
+- **Unknown limits.** An account nothing has measured, a runtime that publishes no limits, or a window
+  that has ended without a new reading is neither 0% nor 100%. The letter is accepted, and the
+  sender is told the limit was not known and why.
+- **A default, not a rule.** `refuseLettersAtPlanLimit` in `machine.json` (default `true`) is the
+  recipient machine's default. A deployment that wants such letters queued turns it off. One letter
+  overrides it with `despitePlanLimit: true` in `letter.send`, or `stitchmux msg --despite-plan-limit`.
+  The override travels in the envelope (`despitePlanLimit`), so the recipient's machine honours it
+  too. The sender is still told that the window is full. An override only widens: a letter cannot
+  ask to be refused where the machine accepts.
+
 ## Two transports, one address
 
 `machine.json` selects how to reach each `<machine>:<session>` in each direction.

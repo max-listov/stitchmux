@@ -1,12 +1,9 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import {
-  observeProcessInstance,
-  type ProcessInstance,
-  ProcessInstanceSchema,
-} from 'stitchkit/process';
+import { observeProcessInstance, ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
+import { matchesInstance, pidExists } from '../external/terminate.ts';
 import { privateRuntimeDirectory } from '../runtime/store.ts';
 import type { MachineConfig } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
@@ -14,6 +11,7 @@ import { selfExecEnv } from '../util/env.ts';
 import { LOCK_TIMEOUT_MS, withLock } from '../util/lock.ts';
 import { log } from '../util/log.ts';
 import { prepareSessionWorkCommand, type WorkScopeLimits } from './boundary.ts';
+import { captureSessionTree, reapSessionTree } from './descendants.ts';
 import { clearStatus } from './status.ts';
 
 const DIRECT_RECORD_MAX_BYTES = 16 * 1024;
@@ -85,16 +83,6 @@ async function writeDirectRecord(
   await atomicWrite(path, `${JSON.stringify(record, null, 2)}\n`, 0o600);
 }
 
-function matchesInstance(observed: ProcessInstance, recorded: ProcessInstance | null): boolean {
-  if (recorded === null) return false;
-  return (
-    observed.platform === recorded.platform &&
-    observed.bootId === recorded.bootId &&
-    observed.namespace === recorded.namespace &&
-    observed.startId === recorded.startId
-  );
-}
-
 async function isRecordAlive(record: DirectSupervisorRecord): Promise<boolean> {
   const reading = await observeProcessInstance(record.pid);
   if (reading.state !== 'observed') return false;
@@ -125,17 +113,6 @@ async function waitForRecordExit(
     await Bun.sleep(DIRECT_STOP_POLL_MS);
   }
   return !(await isRecordAlive(record));
-}
-
-/** Check whether a PID currently exists (returns true on EPERM, false on ESRCH). */
-export function pidExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM means the PID exists under another uid; ESRCH means it is gone.
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }
 
 async function terminateUnobservedChild(pid: number): Promise<void> {
@@ -369,6 +346,12 @@ async function stopDirectSupervisorUnlocked(
     clearStatus(name);
     return { killed: false, lingering: null };
   }
+  const tree = await captureSessionTree(record.pid);
+  if (!(await isRecordAlive(record))) {
+    rmSync(path, { force: true });
+    clearStatus(name);
+    return { killed: false, lingering: null };
+  }
   signalProcessOrGroup(record.pid, 'SIGTERM');
   let exited = await waitForRecordExit(record, DIRECT_STOP_TERM_MS);
   if (!exited) {
@@ -377,7 +360,8 @@ async function stopDirectSupervisorUnlocked(
   }
   rmSync(path, { force: true });
   clearStatus(name);
-  return { killed: true, lingering: exited ? null : record.pid };
+  const lingering = await reapSessionTree(tree);
+  return { killed: true, lingering: exited ? lingering : record.pid };
 }
 
 /** Stop a direct supervisor by verified `ProcessInstance`, serialized against concurrent starts. */

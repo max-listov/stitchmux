@@ -428,7 +428,8 @@ describe('createInjectedControlClient & createUnaryControlClient', () => {
       caughtInvalid = error;
     }
     expect(ApiError.is(caughtInvalid)).toBe(true);
-    expect((caughtInvalid as ApiError).code).toBe('STREAM_ITEM_INVALID');
+    expect((caughtInvalid as ApiError).code).toBe('RESPONSE_CONTRACT_MISMATCH');
+    expect((caughtInvalid as ApiError).retryable).toBe(false);
     expect(isNonRetryableControlFailure(caughtInvalid)).toBe(true);
 
     const errorFrameClient = createInjectedControlClient(async () =>
@@ -490,16 +491,29 @@ describe('classifyControlFailure & isNonRetryableControlFailure', () => {
       'INVALID_INPUT',
       'INVALID_WORKSPACE',
       'PERMISSION_DENIED',
+      'RESPONSE_CONTRACT_MISMATCH',
       'STREAM_ITEM_INVALID',
       'STREAM_PROTOCOL_ERROR',
     ] as const) {
       expect(NON_RETRYABLE_CONTROL_CODES.has(code)).toBe(true);
-      const err = new ApiError(code, { status: code.startsWith('STREAM_') ? 0 : 400 });
+      const err = new ApiError(code, {
+        status: code.startsWith('STREAM_') || code === 'RESPONSE_CONTRACT_MISMATCH' ? 0 : 400,
+      });
       const result: ControlFailureClassification = classifyControlFailure(err);
       expect(result.retryable).toBe(false);
       expect(result.code).toBe(code);
       expect(isNonRetryableControlFailure(err)).toBe(true);
     }
+
+    // Proxied 502 RESPONSE_CONTRACT_MISMATCH stays non-retryable even without explicit retryable: false.
+    const proxiedMismatch = new ApiError('RESPONSE_CONTRACT_MISMATCH', { status: 502 });
+    expect(classifyControlFailure(proxiedMismatch)).toMatchObject({
+      retryable: false,
+      code: 'RESPONSE_CONTRACT_MISMATCH',
+      status: 502,
+      channel: 'http',
+    });
+    expect(isNonRetryableControlFailure(proxiedMismatch)).toBe(true);
 
     for (const status of [401, 403, 404, 422]) {
       const err = new ApiError('HTTP_ERROR', { status, message: `HTTP ${status}` });

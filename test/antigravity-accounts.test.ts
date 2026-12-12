@@ -408,14 +408,74 @@ test('stitchmux accounts --local --refresh discovers and probes Antigravity end-
     }),
   );
   const agy = join(root, 'agy');
+  const invocationsFile = join(root, 'invocations.jsonl');
+  const namedUnderGemini = join(home, '.gemini', 'antigravity-cli-two');
+  const namedExternal = join(root, 'custom', 'profile-ext');
+  mkdirSync(namedUnderGemini, { recursive: true });
+  mkdirSync(namedExternal, { recursive: true });
+  writeFileSync(
+    join(namedUnderGemini, 'antigravity-oauth-token'),
+    JSON.stringify({
+      token: { access_token: 'stub-two' },
+      auth_method: 'consumer',
+      id_token_email: 'ag-two@example.test',
+    }),
+  );
+  writeFileSync(
+    join(namedExternal, 'antigravity-oauth-token'),
+    JSON.stringify({
+      token: { access_token: 'stub-ext' },
+      auth_method: 'consumer',
+      id_token_email: 'ag-ext@example.test',
+    }),
+  );
   writeFileSync(
     agy,
     `#!/usr/bin/env bun
+import { appendFileSync } from 'node:fs';
 const args = process.argv.slice(2);
-const logIdx = args.indexOf('--log-file');
-if (logIdx >= 0 && args[logIdx + 1]) {
-  await Bun.write(args[logIdx + 1], 'applyAuthResult: email=ag-user@example.test, authMethod=consumer\\n');
+if (args.includes('-p') || args.includes('/usage') || args.includes('--print')) {
+  console.error('forbidden print-mode invocation');
+  process.exit(2);
 }
+const usageIdx = args.indexOf('usage');
+if (usageIdx < 0) {
+  console.error('missing usage subcommand');
+  process.exit(2);
+}
+const globalArgs = args.slice(0, usageIdx);
+const subArgs = args.slice(usageIdx + 1);
+for (const flag of ['--log-file', '--app_data_dir', '--gemini_dir']) {
+  if (subArgs.includes(flag)) {
+    console.error('Error: flags provided but not defined: ' + flag.slice(1));
+    process.exit(2);
+  }
+}
+if (!subArgs.includes('--json')) {
+  console.error('missing --json flag');
+  process.exit(2);
+}
+const logIdx = globalArgs.indexOf('--log-file');
+if (logIdx < 0 || !globalArgs[logIdx + 1]) {
+  console.error('missing global --log-file before usage');
+  process.exit(2);
+}
+appendFileSync(
+  ${JSON.stringify(invocationsFile)},
+  JSON.stringify({
+    args,
+    forceFile: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE ?? null,
+  }) + '\\n',
+);
+const appDirIdx = globalArgs.indexOf('--app_data_dir');
+const appDir = appDirIdx >= 0 ? globalArgs[appDirIdx + 1] : null;
+const email =
+  appDir === 'antigravity-cli-two'
+    ? 'ag-two@example.test'
+    : appDir === 'profile-ext'
+      ? 'ag-ext@example.test'
+      : 'ag-user@example.test';
+await Bun.write(globalArgs[logIdx + 1], \`applyAuthResult: email=\${email}, authMethod=consumer\\n\`);
 console.log(JSON.stringify({
   status: 'SUCCESS',
   num_turns: 0,
@@ -447,6 +507,10 @@ console.log(JSON.stringify({
     claudeBin: claude,
     antigravityBin: agy,
     antigravityDataDir: agDir,
+    antigravityProfiles: {
+      two: { dataDir: namedUnderGemini },
+      ext: { dataDir: namedExternal },
+    },
     tmuxBin: tmux,
     projectsDir: join(root, 'claude-projects'),
     codexSessionsDir: join(root, 'codex-sessions'),
@@ -482,11 +546,51 @@ console.log(JSON.stringify({
       problems: unknown[];
     };
     const ag = answer.accounts.find((a) => a.id === 'antigravity:ag-user@example.test');
+    const agTwo = answer.accounts.find((a) => a.id === 'antigravity:ag-two@example.test');
+    const agExt = answer.accounts.find((a) => a.id === 'antigravity:ag-ext@example.test');
     expect(ag).toBeDefined();
+    expect(agTwo).toBeDefined();
+    expect(agExt).toBeDefined();
     expect(ag?.provider).toBe('antigravity');
     expect(ag?.limits?.source).toBe('probe');
     expect(ag?.limits?.windows).toMatchObject([{ key: 'gemini-weekly', percent: 75 }]);
+    expect(agTwo?.limits?.windows).toMatchObject([{ key: 'gemini-weekly', percent: 75 }]);
+    expect(agExt?.limits?.windows).toMatchObject([{ key: 'gemini-weekly', percent: 75 }]);
     expect(answer.problems).toEqual([]);
+
+    const invocations = readFileSync(invocationsFile, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { args: string[]; forceFile: string | null });
+    expect(invocations).toHaveLength(3);
+    const defaultCall = invocations.find((c) => !c.args.includes('--app_data_dir'));
+    const twoCall = invocations.find((c) => c.args.includes('antigravity-cli-two'));
+    const extCall = invocations.find((c) => c.args.includes('profile-ext'));
+    expect(defaultCall).toBeDefined();
+    expect(defaultCall?.forceFile).toBeNull();
+    expect(defaultCall?.args).toEqual(['--log-file', expect.any(String), 'usage', '--json']);
+    expect(twoCall).toBeDefined();
+    expect(twoCall?.forceFile).toBe('1');
+    expect(twoCall?.args).toEqual([
+      '--app_data_dir',
+      'antigravity-cli-two',
+      '--log-file',
+      expect.any(String),
+      'usage',
+      '--json',
+    ]);
+    expect(extCall).toBeDefined();
+    expect(extCall?.forceFile).toBe('1');
+    expect(extCall?.args).toEqual([
+      '--gemini_dir',
+      join(root, 'custom'),
+      '--app_data_dir',
+      'profile-ext',
+      '--log-file',
+      expect.any(String),
+      'usage',
+      '--json',
+    ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -521,9 +625,20 @@ test('probeAntigravity prioritizes --log-file over stale fallback token file on 
       bin,
       `#!/usr/bin/env bun
 const args = process.argv.slice(2);
-const logIdx = args.indexOf('--log-file');
-if (${JSON.stringify(logLine !== null)} && logIdx >= 0 && args[logIdx + 1]) {
-  await Bun.write(args[logIdx + 1], ${JSON.stringify(logLine ? `${logLine}\n` : '')});
+const usageIdx = args.indexOf('usage');
+if (args.includes('-p') || args.includes('/usage') || usageIdx < 0) {
+  console.error('expected usage subcommand');
+  process.exit(2);
+}
+const globalArgs = args.slice(0, usageIdx);
+const subArgs = args.slice(usageIdx + 1);
+const logIdx = globalArgs.indexOf('--log-file');
+if (logIdx < 0 || !globalArgs[logIdx + 1] || !subArgs.includes('--json')) {
+  console.error('invalid flag order for usage');
+  process.exit(2);
+}
+if (${JSON.stringify(logLine !== null)}) {
+  await Bun.write(globalArgs[logIdx + 1], ${JSON.stringify(logLine ? `${logLine}\n` : '')});
 }
 console.log(JSON.stringify({
   status: 'SUCCESS',

@@ -101,6 +101,60 @@ test('the year of a reset is the one that puts it nearest to now, across New Yea
   expect(at('Dec 31 at 11pm', '2027-01-02T00:00:00Z')).toBe(Date.parse('2026-12-31T16:00:00Z'));
   // A reset at a clock time with no date is today's, in the account's zone.
   expect(at('11:59pm', '2026-10-17T12:40:00Z')).toBe(Date.parse('2026-10-17T16:59:00Z'));
+  // Comma-separated date/time resets (e.g. UTC output) parse identically to `at`.
+  expect(parseReset('Dec 15, 12pm', 'UTC', Date.parse('2026-12-09T07:00:00Z'))).toBe(
+    Date.parse('2026-12-15T12:00:00Z'),
+  );
+  expect(parseReset('Dec 15, 2026, 12pm', 'UTC', Date.parse('2026-12-09T07:00:00Z'))).toBe(
+    Date.parse('2026-12-15T12:00:00Z'),
+  );
+  expect(parseReset('Dec 15 12pm', 'UTC', Date.parse('2026-12-09T07:00:00Z'))).toBeNull();
+});
+
+test('weekly lines with an optional day-of-window segment and comma-separated resets parse strictly', () => {
+  const decNow = Date.parse('2026-12-09T07:00:00Z');
+  const atVariant = [
+    'You are currently using your subscription to power your Claude Code usage',
+    'Current week (all models): 100% used · day 1 of 7 · resets Dec 15 at 4pm (Asia/Dubai)',
+    'Current week (Fable): 4% used · resets Dec 15 at 4pm (Asia/Dubai)',
+  ].join('\n');
+  const parsedAt = parseClaudeUsage(atVariant, decNow);
+  expect(parsedAt).toEqual({
+    kind: 'windows',
+    windows: [
+      {
+        key: 'seven_day',
+        label: null,
+        percent: 100,
+        windowMinutes: null,
+        resetsAt: '2026-12-15T12:00:00.000Z',
+        scope: null,
+      },
+      {
+        key: 'model_scoped:Fable',
+        label: 'Fable',
+        percent: 4,
+        windowMinutes: null,
+        resetsAt: '2026-12-15T12:00:00.000Z',
+        scope: 'Fable',
+      },
+    ],
+  });
+
+  const commaVariant = [
+    'Current week (all models): 100% used · day 1 of 7 · resets Dec 15, 12pm (UTC)',
+    'Current week (Fable): 4% used · resets Dec 15, 12pm (UTC)',
+  ].join('\n');
+  const parsedComma = parseClaudeUsage(commaVariant, decNow);
+  expect(parsedComma).toEqual(parsedAt);
+
+  // Negative control: unknown middle segments still fail closed instead of being silently skipped.
+  expect(
+    parseClaudeUsage(
+      'Current week (all models): 100% used · unknown note · resets Dec 15, 12pm (UTC)',
+      decNow,
+    ),
+  ).toMatchObject({ kind: 'unrecognised' });
 });
 
 const limits = (observedAt: string, over: Partial<PlanLimits> = {}): PlanLimits => ({

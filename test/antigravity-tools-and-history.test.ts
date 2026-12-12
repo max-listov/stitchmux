@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +14,7 @@ import { managedPeer } from '../src/chat/identity.ts';
 import { ContentBuffer } from '../src/content/buffer.ts';
 import { buildToolPayload } from '../src/content/toolPayload.ts';
 import { TOOL_PAYLOAD_LIMITS, ToolObservationSchema } from '../src/content/toolSchema.ts';
-import { antigravityContextApi } from '../src/context/antigravity.ts';
+import { antigravityContextApi, antigravityHistoryEntry } from '../src/context/antigravity.ts';
 import { readNativeHistory } from '../src/context/service.ts';
 import { readControlNative } from '../src/control/nativeFeed.ts';
 import {
@@ -81,6 +82,65 @@ test('bounded ToolObservation redacts secrets, caps oversized >32 KiB payloads, 
   expect(json).not.toContain('anothersecrettoken999');
   expect(json).toContain('[REDACTED]');
   expect(Buffer.byteLength(json)).toBeLessThan(6 * 1024);
+
+  // Positive control: invoke_subagent preserves full multi-KB Prompt without truncating at 2048 B.
+  const subagentPrompt =
+    'Проверь реализацию модулей и границы отказов:\n' +
+    Array.from(
+      { length: 40 },
+      (_, i) => `${i + 1}. Проверить сценарий #${i + 1} на edge-cases и регрессию.`,
+    ).join('\n');
+  expect(Buffer.byteLength(subagentPrompt)).toBeGreaterThan(TOOL_PAYLOAD_LIMITS.inputMaxBytes);
+  expect(Buffer.byteLength(subagentPrompt)).toBeLessThan(TOOL_PAYLOAD_LIMITS.promptInputMaxBytes);
+  const subagentPayload = buildToolPayload({
+    toolName: 'invoke_subagent',
+    input: {
+      TypeName: 'research',
+      Role: 'Impl Validator #2',
+      Prompt: subagentPrompt,
+    },
+  });
+  const subagentObs = ToolObservationSchema.parse({
+    callId: 'call-subagent-full',
+    name: 'invoke_subagent',
+    lifecycle: 'completed',
+    outcome: 'succeeded',
+    exitCode: null,
+    ...subagentPayload,
+  });
+  expect(subagentObs.inputTruncated).toBeUndefined();
+  expect(JSON.parse(subagentObs.input ?? '{}')).toEqual({
+    TypeName: 'research',
+    Role: 'Impl Validator #2',
+    Prompt: subagentPrompt,
+  });
+
+  // Oversized >12 KiB invoke_subagent Prompt shrinks smoothly inside promptInputMaxBytes (not crushed to 256 B) and redacts secrets.
+  const hugeSubagentPrompt = `Bearer secret_token_should_redact_999\n${'Детальный разбор требований и проверок. '.repeat(350)}`;
+  const hugeSubagentPayload = buildToolPayload({
+    toolName: 'invoke_subagent',
+    input: {
+      TypeName: 'research',
+      Role: 'Large Prompt Auditor',
+      Prompt: hugeSubagentPrompt,
+    },
+  });
+  const hugeSubagentObs = ToolObservationSchema.parse({
+    callId: 'call-subagent-huge',
+    name: 'invoke_subagent',
+    lifecycle: 'completed',
+    outcome: 'succeeded',
+    exitCode: null,
+    ...hugeSubagentPayload,
+  });
+  expect(hugeSubagentObs.inputTruncated).toBe(true);
+  expect(Buffer.byteLength(hugeSubagentObs.input ?? '')).toBeLessThanOrEqual(
+    TOOL_PAYLOAD_LIMITS.promptInputMaxBytes,
+  );
+  expect(Buffer.byteLength(hugeSubagentObs.input ?? '')).toBeGreaterThan(6 * 1024);
+  expect(hugeSubagentObs.input).not.toContain('secret_token_should_redact_999');
+  expect(hugeSubagentObs.input).toContain('[REDACTED]');
+  expect(JSON.parse(hugeSubagentObs.input ?? '{}').Role).toBe('Large Prompt Auditor');
 
   // Frame-level verification: a snapshot carrying 16 max-sized tool records fits strictly inside
   // the 32 KiB chunk / 64 KiB line ceilings via shedding without throwing unrepresentable.
@@ -734,5 +794,307 @@ test('AntigravityOwner continuous nativeContextWake serves repeated history.read
   } finally {
     await owner.close().catch(() => undefined);
     rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('antigravityHistoryEntry and antigravityContextApi.history resolve execute tool exitCode and failed outcome from transcript output', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'stitchmux-agy-hist-exit-'));
+  try {
+    const dataDir = join(root, 'agy-data');
+    const transcriptDir = join(dataDir, 'brain', PARENT_ID, '.system_generated', 'logs');
+    mkdirSync(transcriptDir, { recursive: true });
+
+    const lines = [
+      JSON.stringify({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-10T01:00:00Z',
+        tool_calls: [
+          {
+            id: 'cmd-fail',
+            name: 'run_command',
+            args: { CommandLine: '"bun test failing.test.ts"' },
+          },
+          {
+            id: 'cmd-ok',
+            name: 'run_command',
+            args: { CommandLine: '"bun test ok.test.ts"' },
+          },
+          {
+            id: 'cmd-spoof',
+            name: 'run_command',
+            args: { CommandLine: '"echo spoof"' },
+          },
+          {
+            id: 'read-non-exec',
+            name: 'read_file',
+            args: { Path: '"/Users/u/project/log.txt"' },
+          },
+        ],
+      }),
+      // Antigravity emits status: DONE even when run_command exits non-zero.
+      JSON.stringify({
+        step_index: 2,
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-12-10T01:00:01Z',
+        content:
+          'Created At: 2026-12-10T01:00:00Z\nCompleted At: 2026-12-10T01:00:01Z\nCommand exited with code 2.\n1 test failed',
+      }),
+      JSON.stringify({
+        step_index: 3,
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-12-10T01:00:02Z',
+        content:
+          'Created At: 2026-12-10T01:00:01Z\nCompleted At: 2026-12-10T01:00:02Z\nCommand exited with code 0.\nall passed',
+      }),
+      // Negative control 1: non-leading stdout line mentioning exit code does not spoof failure.
+      JSON.stringify({
+        step_index: 4,
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-12-10T01:00:03Z',
+        content:
+          'Created At: 2026-12-10T01:00:02Z\nCompleted At: 2026-12-10T01:00:03Z\nOutput:\nCommand exited with code 2.',
+      }),
+      // Negative control 2: non-execute tool never extracts command exit code.
+      JSON.stringify({
+        step_index: 5,
+        type: 'GENERIC',
+        status: 'DONE',
+        created_at: '2026-12-10T01:00:04Z',
+        content: 'Command exited with code 2.',
+      }),
+    ];
+    writeFileSync(join(transcriptDir, 'transcript.jsonl'), `${lines.join('\n')}\n`);
+
+    const m = makeMachine({ stateDir: join(root, 'state'), antigravityDataDir: dataDir });
+    const s = makeSession({
+      name: 'agy-exit-history',
+      agent: 'antigravity',
+      runtime: 'native',
+      registrationGeneration: crypto.randomUUID(),
+      nativeSession: { runtime: 'antigravity', id: PARENT_ID, version: '1.5.27' },
+    });
+
+    const page = await antigravityContextApi(m, s).history(
+      { limit: 32 },
+      AbortSignal.timeout(2_000),
+    );
+    const byId = new Map(page.entries.map((entry) => [entry.itemId, entry]));
+
+    expect(byId.get('cmd-fail')).toMatchObject({
+      status: 'failed',
+      tool: {
+        callId: 'cmd-fail',
+        name: 'run_command',
+        lifecycle: 'completed',
+        outcome: 'failed',
+        exitCode: 2,
+      },
+    });
+    expect(byId.get('cmd-ok')).toMatchObject({
+      status: 'completed',
+      tool: {
+        callId: 'cmd-ok',
+        name: 'run_command',
+        lifecycle: 'completed',
+        outcome: 'succeeded',
+        exitCode: 0,
+      },
+    });
+    expect(byId.get('cmd-spoof')).toMatchObject({
+      status: 'completed',
+      tool: {
+        callId: 'cmd-spoof',
+        name: 'run_command',
+        lifecycle: 'completed',
+        outcome: 'succeeded',
+        exitCode: null,
+      },
+    });
+    expect(byId.get('read-non-exec')).toMatchObject({
+      status: 'completed',
+      tool: {
+        callId: 'read-non-exec',
+        name: 'read_file',
+        lifecycle: 'completed',
+        outcome: 'succeeded',
+        exitCode: null,
+      },
+    });
+
+    // Direct unit check on antigravityHistoryEntry for in-progress vs completed run_command.
+    const parsed = parseAntigravityTranscript(lines, 1);
+    const failedMsg = parsed.find((msg) => msg.toolCallId === 'cmd-fail');
+    expect(failedMsg).toBeDefined();
+    if (!failedMsg) throw new Error('expected cmd-fail');
+    expect(antigravityHistoryEntry(failedMsg).tool).toMatchObject({
+      outcome: 'failed',
+      exitCode: 2,
+    });
+    expect(antigravityHistoryEntry({ ...failedMsg, done: false }).tool).toMatchObject({
+      lifecycle: 'running',
+      outcome: 'unknown',
+      exitCode: null,
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('parseAntigravityTranscript keeps freshly spawned step_count=0 idle subagent running until work finishes or SYSTEM_MESSAGE arrives', () => {
+  const root = mkdtempSync(join(tmpdir(), 'stitchmux-agy-subagent-spawn-'));
+  try {
+    const freshId = '33333333-3333-4333-8333-333333333333';
+    const doneId = '44444444-4444-4444-8444-444444444444';
+    const killedId = '55555555-5555-4555-8555-555555555555';
+    const repliedId = '66666666-6666-4666-8666-666666666666';
+    const parentTranscript = join(
+      root,
+      'brain',
+      PARENT_ID,
+      '.system_generated',
+      'logs',
+      'transcript.jsonl',
+    );
+    mkdirSync(join(root, 'brain', PARENT_ID, '.system_generated', 'logs'), { recursive: true });
+    writeFileSync(parentTranscript, '');
+
+    const db = new Database(join(root, 'conversation_summaries.db'));
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id text PRIMARY KEY,
+        parent_conversation_id text NOT NULL DEFAULT "",
+        nesting_depth integer NOT NULL DEFAULT 1,
+        agent_name text NOT NULL DEFAULT "",
+        status text NOT NULL DEFAULT "",
+        not_fully_idle numeric NOT NULL DEFAULT 0,
+        killed numeric NOT NULL DEFAULT 0,
+        step_count integer NOT NULL DEFAULT 0,
+        last_modified_time datetime NOT NULL DEFAULT ""
+      );
+    `);
+    const insert = db.query(
+      'INSERT INTO conversation_summaries VALUES (?1, ?2, 1, ?3, ?4, 0, ?5, ?6, ?7)',
+    );
+    insert.run(
+      freshId,
+      PARENT_ID,
+      'research',
+      'CASCADE_RUN_STATUS_IDLE',
+      0,
+      0,
+      '2026-12-10T08:48:12Z',
+    );
+    insert.run(
+      doneId,
+      PARENT_ID,
+      'research',
+      'CASCADE_RUN_STATUS_IDLE',
+      0,
+      12,
+      '2026-12-10T08:54:37Z',
+    );
+    insert.run(
+      killedId,
+      PARENT_ID,
+      'self',
+      'CASCADE_RUN_STATUS_IDLE',
+      1,
+      0,
+      '2026-12-10T08:49:00Z',
+    );
+    insert.run(
+      repliedId,
+      PARENT_ID,
+      'research',
+      'CASCADE_RUN_STATUS_IDLE',
+      0,
+      0,
+      '2026-12-10T08:50:00Z',
+    );
+    db.close();
+
+    const lines = [
+      JSON.stringify({
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-10T08:48:00Z',
+        tool_calls: [
+          { id: 'c1', name: 'invoke_subagent', args: { Role: '"Fresh"', TypeName: '"research"' } },
+          { id: 'c2', name: 'invoke_subagent', args: { Role: '"Done"', TypeName: '"research"' } },
+          { id: 'c3', name: 'invoke_subagent', args: { Role: '"Killed"', TypeName: '"self"' } },
+          {
+            id: 'c4',
+            name: 'invoke_subagent',
+            args: { Role: '"Replied"', TypeName: '"research"' },
+          },
+        ],
+      }),
+      JSON.stringify({
+        step_index: 2,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        tool_call_id: 'c1',
+        created_at: '2026-12-10T08:48:01Z',
+        content: `Created the following subagent:\n{"conversationId": "${freshId}"}`,
+      }),
+      JSON.stringify({
+        step_index: 3,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        tool_call_id: 'c2',
+        created_at: '2026-12-10T08:48:02Z',
+        content: `Created the following subagent:\n{"conversationId": "${doneId}"}`,
+      }),
+      JSON.stringify({
+        step_index: 4,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        tool_call_id: 'c3',
+        created_at: '2026-12-10T08:48:03Z',
+        content: `Created the following subagent:\n{"conversationId": "${killedId}"}`,
+      }),
+      JSON.stringify({
+        step_index: 5,
+        source: 'MODEL',
+        type: 'GENERIC',
+        status: 'DONE',
+        tool_call_id: 'c4',
+        created_at: '2026-12-10T08:48:04Z',
+        content: `Created the following subagent:\n{"conversationId": "${repliedId}"}`,
+      }),
+      JSON.stringify({
+        step_index: 6,
+        source: 'SYSTEM',
+        type: 'SYSTEM_MESSAGE',
+        status: 'DONE',
+        created_at: '2026-12-10T08:50:00Z',
+        content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-10T08:50:00Z sender=${repliedId} priority=MESSAGE_PRIORITY_HIGH content=Done\n</SYSTEM_MESSAGE>`,
+      }),
+    ];
+
+    const parsed = parseAntigravityTranscript(lines, 1, undefined, undefined, 1, {
+      path: parentTranscript,
+    });
+    const byCallId = new Map(
+      parsed.filter((m) => m.toolCallId).map((m) => [m.toolCallId, m.agent]),
+    );
+    expect(byCallId.get('c1')?.state).toBe('running');
+    expect(byCallId.get('c1')?.finishedAt).toBeNull();
+    expect(byCallId.get('c2')?.state).toBe('finished');
+    expect(byCallId.get('c3')?.state).toBe('finished');
+    expect(byCallId.get('c4')?.state).toBe('finished');
+    expect(byCallId.get('c4')?.finishedAt).toBe('2026-12-10T08:50:00Z');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

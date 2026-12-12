@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { discoverAntigravityOneAsync } from '../src/external/antigravity.ts';
 import {
@@ -15,7 +15,7 @@ import {
   createSummariesDb,
   insertConversation,
   makeTakeoverExternal,
-  waitUntil,
+  spawnDetachedExternalHolder,
   writeMachineConfigFile,
   writeTranscript,
 } from './helpers/antigravityAdoptFixture.ts';
@@ -139,12 +139,10 @@ describe('Antigravity takeover preflight, isolation, errors, timeout, and drain 
     writeFileSync(convDb, 'db');
     writeFileSync(lockFile, 'lock');
     const readyFile = join(root, 'holder-ready');
-    const holder = Bun.spawn([agyBin, '--hold-files', readyFile, convDb, lockFile], {
-      stdout: 'ignore',
-      stderr: 'ignore',
-    });
-    harness.trackChild(holder);
-    expect(await waitUntil(() => existsSync(readyFile))).toBe(true);
+    const holder = await spawnDetachedExternalHolder(harness, agyBin, readyFile, [
+      convDb,
+      lockFile,
+    ]);
 
     const configPath = writeMachineConfigFile(root, m);
     const prevConfig = process.env.STITCHMUX_CONFIG;

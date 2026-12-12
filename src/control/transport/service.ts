@@ -207,6 +207,10 @@ export function controlServices(
       const caller = scopeTarget(principal, input.target);
       return operations.messageOperation(input, caller);
     },
+    'message.pending': ({ input, principal, signal }) => {
+      const caller = scopeTarget(principal, input.target);
+      return operations.messagePending(input, caller, signal);
+    },
     'transcript.read': ({ input, signal, principal }) => {
       scopeTarget(principal, input.target);
       return operations.transcript(input, signal);

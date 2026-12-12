@@ -7,6 +7,10 @@ import {
   antigravityCanProbeUsage,
 } from '../agent/antigravity/account.ts';
 import { cachedAntigravityTier } from '../agent/antigravity/catalog.ts';
+import {
+  antigravityManagedExtraEnv,
+  isAntigravityStrippedEnvKey,
+} from '../agent/antigravity/envHygiene.ts';
 import { antigravityProfileId } from '../agent/antigravity/namedProfiles.ts';
 import {
   antigravityBin,
@@ -79,8 +83,20 @@ const STRIPPED = [
 
 function childEnv(target: ProbeTarget): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env))
-    if (value !== undefined && !STRIPPED.includes(key) && !isReservedEnvKey(key)) env[key] = value;
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined || STRIPPED.includes(key) || isReservedEnvKey(key)) continue;
+    if (target.provider === 'antigravity' && isAntigravityStrippedEnvKey(key)) continue;
+    env[key] = value;
+  }
+  if (target.provider === 'antigravity') {
+    Object.assign(
+      env,
+      antigravityManagedExtraEnv({
+        forceFileStorage: target.home !== null,
+        ambient: env,
+      }),
+    );
+  }
   if (target.envFile !== null) {
     for (const [key, value] of Object.entries(readEnvFile(target.envFile, env)))
       if (!isReservedEnvKey(key)) env[key] = value;
@@ -119,8 +135,7 @@ function probeDirectory(): string {
 const PROBE_TIMEOUT_MS = 90_000;
 
 type AuthResult =
-  | { ok: true; status: z.infer<typeof AuthStatusSchema> }
-  | { ok: false; error: string };
+  { ok: true; status: z.infer<typeof AuthStatusSchema> } | { ok: false; error: string };
 
 async function claudeAuthStatus(
   bin: string,
@@ -378,15 +393,18 @@ export async function probeAntigravity(
   const logDir = mkdtempSync(join(tmpdir(), 'stitchmux-agy-usage-'));
   const logFile = join(logDir, 'usage.log');
   try {
+    // Use the `usage --json` subcommand rather than `-p /usage`: print mode persists an empty
+    // conversation (`conversations/<uuid>.db` + `brain/<uuid>/`) on every probe, whereas
+    // `usage --json` returns the same JSON payload without creating conversation state.
+    // Global flags (`--gemini_dir`, `--app_data_dir`, `--log-file`) must precede `usage` —
+    // `agy usage` rejects them after the subcommand.
     const argv = [
       executable,
       ...antigravityDirFlags(dataDir),
-      '-p',
-      '/usage',
-      '--output-format',
-      'json',
       '--log-file',
       logFile,
+      'usage',
+      '--json',
     ];
     const usage = await run(argv, {
       cwd: probeDirectory(),
@@ -394,8 +412,8 @@ export async function probeAntigravity(
       timeoutMs: 30_000,
       signal,
     });
-    if (usage.timedOut) return { ok: false, error: 'agy /usage timed out' };
-    if (usage.code !== 0) return { ok: false, error: `agy /usage exited ${usage.code}` };
+    if (usage.timedOut) return { ok: false, error: 'agy usage timed out' };
+    if (usage.code !== 0) return { ok: false, error: `agy usage exited ${usage.code}` };
     const parsed = parseAntigravityUsage(usage.stdout, Date.now());
     if (!parsed.ok) return { ok: false, error: parsed.error };
 

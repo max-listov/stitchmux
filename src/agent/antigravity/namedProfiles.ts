@@ -8,6 +8,7 @@ import {
   antigravityFileAccountDigest,
   antigravityUsesAuthoritativeFileStorage,
 } from './account.ts';
+import { antigravityManagedExtraEnv } from './envHygiene.ts';
 import { antigravityDataDir, antigravityDirFlags } from './preflight.ts';
 
 type AntigravityProfileHost = Pick<MachineConfig, 'antigravityDataDir' | 'antigravityProfiles'>;
@@ -180,7 +181,7 @@ export function antigravityLaunchOptions(
     dataDir,
     forceFileStorage,
     dirFlags: antigravityDirFlags(dataDir, home),
-    extraEnv: forceFileStorage ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' } : {},
+    extraEnv: antigravityManagedExtraEnv({ forceFileStorage }),
     profileId: antigravityProfileId(binding),
   };
 }

@@ -10,8 +10,17 @@ import { appendMessageOnce } from '../chat/ledger.ts';
 import { assertExpected } from '../chat/letterParties.ts';
 import { ChatMessageSchema } from '../chat/messageSchema.ts';
 import { principalOrigin } from '../chat/origin.ts';
+import {
+  acceptedDespiteNote,
+  exhaustedRefusal,
+  localPlans,
+  planStanding,
+  refusesAtPlanLimit,
+  unknownPlanNote,
+} from '../chat/planStanding.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { loadMachineConfig } from '../config/machine.ts';
+import { RECEIVE_REFUSED_EXIT } from '../fleet/flush.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import type { ChatMessage } from '../types.ts';
 
@@ -65,8 +74,10 @@ export async function cmdReceiveChat(
     );
     return 1;
   }
+  let planNote: string | null = null;
   if (message.to.kind === 'managed') {
-    const session = findSession(loadSessions(machine), message.to.session);
+    const sessions = loadSessions(machine);
+    const session = findSession(sessions, message.to.session);
     if (!session) {
       console.error(`chat receive: target session '${message.to.session}' no longer exists`);
       return 1;
@@ -81,6 +92,26 @@ export async function cmdReceiveChat(
       console.error(`chat receive: target '${session.name}' cannot receive chat`);
       return 1;
     }
+    const plans = localPlans(machine, sessions);
+    const standing = planStanding(
+      plans.accountOf(session.name),
+      message.notBefore === null ? null : Date.parse(message.notBefore),
+    );
+    if (
+      standing.kind === 'exhausted' &&
+      refusesAtPlanLimit(machine, message.despitePlanLimit === true)
+    ) {
+      // `--after` is local-only, so a timed resend is not offered to a sender on another machine.
+      const refusal = await exhaustedRefusal(machine, sessions, session, standing, plans, {
+        timedHint: false,
+      });
+      console.error(`chat receive: ${refusal}`);
+      return RECEIVE_REFUSED_EXIT;
+    }
+    planNote =
+      standing.kind === 'exhausted'
+        ? acceptedDespiteNote(session.name, standing)
+        : unknownPlanNote(session.name, standing);
   } else {
     try {
       const current = await resolveCodexAppPeer(machine, message.to.threadId);
@@ -101,5 +132,6 @@ export async function cmdReceiveChat(
     return 0;
   }
   console.log(`accepted ${principalLabel(message.from)} → ${targetLabel(message.to)}`);
+  if (planNote !== null) console.log(`note — ${planNote}`);
   return 0;
 }

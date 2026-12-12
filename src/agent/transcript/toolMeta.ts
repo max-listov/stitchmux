@@ -3,15 +3,7 @@
 // a tool's icon/color/verb now reads it from here (status, transcript card, card preview).
 
 export type ToolCategory =
-  | 'read'
-  | 'edit'
-  | 'write'
-  | 'run'
-  | 'search'
-  | 'agent'
-  | 'ask'
-  | 'mcp'
-  | 'tool';
+  'read' | 'edit' | 'write' | 'run' | 'search' | 'agent' | 'ask' | 'mcp' | 'tool';
 
 const EDIT = /^(Edit|MultiEdit|NotebookEdit|apply_patch|patch|str_replace)/i;
 const WRITE = /^(Write|create_file)/i;

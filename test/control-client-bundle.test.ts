@@ -51,6 +51,7 @@ test('packed @stitchmux/client discovers IPC without provider binaries and strea
     const config = join(root, 'machine.json');
     writeFileSync(config, JSON.stringify({ stateDir: root, rcPrefix: m.rcPrefix }));
     const packed = await packageClient(root);
+    expect(packed.browser).toEqual({ entries: ['.'], target: 'browser', execution: 'node:vm' });
     const hash = new Bun.CryptoHasher('sha256').update(readFileSync(packed.artifact)).digest('hex');
     expect(readFileSync(join(root, 'client.sha256'), 'utf8')).toBe(
       `${hash}  stitchmux-client-${VERSION}.tgz\n`,

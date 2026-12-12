@@ -12,9 +12,73 @@ import type { MachineConfig, Session } from '../../types.ts';
 import { promptInvocation } from '../../util/env.ts';
 import { withLock } from '../../util/lock.ts';
 import { log } from '../../util/log.ts';
+import { clipUtf8, sanitizeRuntimeErrorMessage } from '../../util/redactText.ts';
 import { verifySessionProfile } from '../claude/namedProfiles.ts';
 import { computeStamp } from '../launch/launchStamp.ts';
 import { AntigravityOwner } from './owner.ts';
+
+const ANTIGRAVITY_FATAL_CAUSES: readonly [RegExp, string][] = [
+  [
+    /\bAF_INET6\b|enforce_kernel_ipv6_support/i,
+    'host kernel IPv6 support is unavailable (AF_INET6)',
+  ],
+  [/page-size\.cc/i, 'unsupported host page size (arm64 >4KiB pages are unsupported by agy)'],
+  [
+    /python-socks is required/i,
+    'SOCKS proxy configured but python-socks is missing (check proxy environment)',
+  ],
+  [/\bSUBSCRIPTION_REQUIRED\b/i, 'Antigravity subscription is required for this account'],
+  [
+    /No browser is available here/i,
+    'no browser available for interactive OAuth; sign in before launching',
+  ],
+];
+
+function collectErrorText(error: unknown): string {
+  const parts: string[] = [];
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current !== undefined && current !== null; depth++) {
+    if (current instanceof Error) {
+      if (current.message) parts.push(current.message);
+      current = current.cause;
+    } else if (typeof current === 'string') {
+      parts.push(current);
+      break;
+    } else {
+      break;
+    }
+  }
+  return parts.join('\n');
+}
+
+/**
+ * Recognize well-known fatal `agy` startup/runtime failures and return a concise, secret-free
+ * operator diagnostic, or `null` when the error does not match a known failure signature.
+ */
+export function classifyAntigravityRuntimeCause(error: unknown): string | null {
+  const text = collectErrorText(error);
+  if (text.length === 0) return null;
+  for (const [pattern, cause] of ANTIGRAVITY_FATAL_CAUSES) {
+    if (pattern.test(text)) return cause;
+  }
+  return null;
+}
+
+/**
+ * Build a concise, secret-scrubbed operator-facing lifecycle error message for an Antigravity
+ * runtime crash while preserving the `stitchmux logs <name>` pointer for full diagnostics.
+ */
+export function formatAntigravityRuntimeFailure(sessionName: string, error: unknown): string {
+  if (AppError.is(error) && error.code in refusals.definitions) {
+    return `Antigravity runtime refused: ${error.message}`;
+  }
+  const classified = classifyAntigravityRuntimeCause(error);
+  const brief = clipUtf8(classified ?? sanitizeRuntimeErrorMessage(error, ''), 160, true).text;
+  if (brief.length > 0) {
+    return `Antigravity runtime failed: ${brief} (run \`stitchmux logs ${sessionName}\` for details)`;
+  }
+  return `Antigravity runtime failed; run \`stitchmux logs ${sessionName}\` for the cause`;
+}
 
 /**
  * The pane process that owns one Antigravity ACP conversation.
@@ -75,14 +139,9 @@ export async function runAntigravityProcess(
         if (abort.signal.aborted) return;
         await recordRuntimeDiagnostic(m, initial.name, 'antigravity-runtime', error);
         log.error({ msg: 'managed Antigravity runtime failed', name: initial.name });
-        // A StitchMux refusal is written for the operator and carries the action; only a native
-        // cause stays private behind the log pointer.
-        if (AppError.is(error) && error.code in refusals.definitions) {
-          throw new Error(`Antigravity runtime refused: ${error.message}`);
-        }
-        throw new Error(
-          `Antigravity runtime failed; run \`stitchmux logs ${initial.name}\` for the cause`,
-        );
+        // A StitchMux refusal is written for the operator and carries the action; native errors
+        // surface a concise, secret-scrubbed summary alongside the full log pointer.
+        throw new Error(formatAntigravityRuntimeFailure(initial.name, error));
       } finally {
         wake.close();
         try {

@@ -44,6 +44,24 @@ export function doctorText(r: DoctorReport): string[] {
   say(
     `tmux:   ${r.bins.tmux ?? '—'} (${r.bins.tmux ? (r.deps.tmux ? 'ok' : 'missing') : 'not set'})`,
   );
+  if (r.claudeTemporary) {
+    const { conversations, folders, problems } = r.claudeTemporary;
+    for (const problem of problems) say(`claude: unknown — ${problem}`);
+    for (const { name, conversationId, registeredId } of conversations ?? []) {
+      const registry = conversationId === registeredId ? '' : ` (registered ${registeredId})`;
+      say(`claude: ${name} conversation ${conversationId ?? 'unknown'}${registry}`);
+    }
+    if (folders?.length) {
+      say('Claude temporary folders (open files in managed sessions only):');
+      for (const folder of folders) {
+        const size = folder.sizeKiB === null ? 'unknown' : `${folder.sizeKiB} KiB`;
+        const holders = folder.openBySessions;
+        const label =
+          holders === null ? 'unknown' : holders.length ? holders.join(', ') : 'none observed';
+        say(`  ${size}  ${folder.path}  open by: ${label}`);
+      }
+    }
+  }
   if (r.fleet.length > 0) {
     say('fleet:');
     for (const c of r.fleet) {

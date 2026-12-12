@@ -34,6 +34,12 @@ export const LetterRequestSchema = z
     /** The recipient must be this exact conversation. */
     toThread: z.uuid().nullable().default(null),
     communicationAuthorization: CommunicationAuthorizationInputSchema.optional(),
+    /**
+     * Accept the letter even when the recipient's account has a plan window at 100%, overriding the
+     * recipient machine's `refuseLettersAtPlanLimit` for this one letter. The letter then waits in
+     * the recipient's queue like any other; the session takes it when it can take a turn.
+     */
+    despitePlanLimit: z.boolean().default(false),
   })
   .strict();
 export type LetterRequest = z.output<typeof LetterRequestSchema>;

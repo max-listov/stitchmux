@@ -16,9 +16,7 @@ export interface MenuSettleState {
 export const initialMenuSettle: MenuSettleState = { armed: true, answered: null, pending: null };
 
 export type MenuSettleAction =
-  | { act: 'wait' }
-  | { act: 'press'; key: string }
-  | { act: 'stop'; reason: string };
+  { act: 'wait' } | { act: 'press'; key: string } | { act: 'stop'; reason: string };
 
 export interface MenuSettleStep {
   state: MenuSettleState;

@@ -19,7 +19,7 @@ import { codexProvider } from './codex/index.ts';
 import type { HistorySearch } from './historySearch.ts';
 import type { LaunchInput } from './launch/launchInputs.ts';
 import type { MenuSettleState, MenuSettleStep } from './menuSettle.ts';
-import { readTailActivity, type TailActivity } from './transcript/activity.ts';
+import { messageActivityMs, readTailActivity, type TailActivity } from './transcript/activity.ts';
 import {
   readTranscriptFile,
   type TranscriptRead,
@@ -224,13 +224,19 @@ function lastTail(session: Session, m: MachineConfig): TailActivity | null {
   );
 }
 
-/** The single most-recent parsed message — for `list --json` lastMessage, step, and turn state.
+/** The single most-recent parsed message — for `list --json` lastMessage and monitoring `step`.
  *  Tail-read: seq is window-relative here (display value, not a cursor). */
 export function lastTranscriptMessage(
   session: Session,
   m: MachineConfig,
 ): TranscriptMessage | null {
   return lastTail(session, m)?.lastMessage ?? null;
+}
+
+/** The most-recent real conversation message (excluding runtime task-notifications and local
+ *  slash-command harness wrappers such as `/clear`) — used for turn-boundary evidence. */
+export function lastTurnMessage(session: Session, m: MachineConfig): TranscriptMessage | null {
+  return lastTail(session, m)?.lastConversationMessage ?? null;
 }
 
 /** Tail window for live rendering (TUI transcript pane) — no absolute line numbers,
@@ -253,9 +259,26 @@ export function lastActivityMs(session: Session, m: MachineConfig): number | nul
   return lastTail(session, m)?.lastActivityMs ?? null;
 }
 
-/** When the transcript file itself was last modified on disk (epoch ms) — internal filesystem
- *  freshness signal for active-turn liveness (`lastSignOfLife` / `turnState`), kept strictly
- *  separate from user-facing conversation activity (`lastActivityMs`). */
+/**
+ * Active-turn transcript activity timestamp (epoch ms) for `lastSignOfLife` / `turnState`.
+ *
+ * Uses the latest real conversation record's own timestamp (`tail.lastActivityMs`), falling back
+ * to raw file mtime ONLY when the newest real conversation record carries no timestamp of its own.
+ * Background non-turn bookkeeping appends (`data-flow-records`, `file-history-snapshot`,
+ * `bridge-session`, `cost-state`, `custom-title`, system records of subtype `local_command`) and local slash-command
+ * wrappers (`/clear`) never produce or advance this signal.
+ */
+export function transcriptTurnActivityMs(session: Session, m: MachineConfig): number | null {
+  const tail = lastTail(session, m);
+  if (!tail?.lastConversationMessage) return null;
+  if (messageActivityMs(tail.lastConversationMessage) === null)
+    return transcriptMtimeMs(session, m);
+  return tail.lastActivityMs;
+}
+
+/** When the transcript file itself was last modified on disk (epoch ms). Kept separate from
+ *  user-facing `lastActivityMs` and turn-liveness `transcriptTurnActivityMs` so raw filesystem
+ *  bookkeeping writes cannot impersonate conversation turns. */
 export function transcriptMtimeMs(session: Session, m: MachineConfig): number | null {
   const provider = providerFor(session);
   const path = provider.historyFile(session, m);

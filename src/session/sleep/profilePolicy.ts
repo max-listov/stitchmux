@@ -117,13 +117,7 @@ export type SleepPolicyVerdict =
     };
 
 export type SessionHealthState =
-  | 'idle'
-  | 'working'
-  | 'prompt'
-  | 'starting'
-  | 'stopped'
-  | 'blocked'
-  | 'unknown';
+  'idle' | 'working' | 'prompt' | 'starting' | 'stopped' | 'blocked' | 'unknown';
 
 export function isHealthyAwakeState(state: SessionHealthState | undefined): boolean {
   return state === 'idle' || state === 'working';

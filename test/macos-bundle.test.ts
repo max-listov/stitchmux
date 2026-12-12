@@ -263,6 +263,7 @@ describe('AssociatedBundleIdentifiers plist inspection and macOS doctor checks',
       macos,
       chat: { stalled: [], unreadableRecords: 0, problems: [] },
       atPrompt: [],
+      claudeTemporary: null,
     });
 
     // Negative case: missing AssociatedBundleIdentifiers on daemon, mismatched on tmux, Background ProcessType on both, old displayName on bundle.

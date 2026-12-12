@@ -11,7 +11,13 @@ import { DelegationEvidenceSchema } from '../../delegation/schema.ts';
 import { ApplicationPolicyEvidenceSchema } from '../../policy/reference.ts';
 import { RuntimeAppliedProfileSchema } from '../../policy/runtimeProfile.ts';
 import { RuntimeCapabilitiesSchema } from '../../runtime/capabilities.ts';
-import { NativeTurnSchema } from '../../runtime/projectionSchema.ts';
+import {
+  NativeStartupPhaseSchema,
+  NativeStopStateSchema,
+  NativeThreadDispositionSchema,
+  NativeTurnSchema,
+  NativeUsageLimitSchema,
+} from '../../runtime/projectionSchema.ts';
 import {
   AcceptedTurnOptionsOutputSchema,
   NativeSelectionEvidenceSchema,
@@ -40,6 +46,7 @@ export const ControlRowSchema = z.object({
     .optional(),
   state: z.enum([
     'working',
+    'compacting',
     'idle',
     'waiting-approval',
     'waiting-input',
@@ -63,6 +70,10 @@ export const ControlRowSchema = z.object({
   appNamespace: AppNamespaceSchema.optional(),
   appBindings: z.array(AppIdSchema).max(32).optional(),
   deliveryHold: DeliveryHoldSchema.optional(),
+  startupPhase: NativeStartupPhaseSchema.optional(),
+  stopState: NativeStopStateSchema.optional(),
+  usageLimit: NativeUsageLimitSchema.nullable().optional(),
+  threadDisposition: NativeThreadDispositionSchema.optional(),
   capabilities: z.object({
     message: z.boolean(),
     start: z.boolean(),

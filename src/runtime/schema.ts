@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { NativeSessionSchema } from '../config/launchSchema.ts';
-import { NativeAccountSchema, NativeSnapshotSchema } from './projectionSchema.ts';
+import {
+  NativeAccountSchema,
+  NativeSnapshotSchema,
+  NativeStartupPhaseSchema,
+} from './projectionSchema.ts';
 
 /** The native projection vocabulary is shared; protocol-specific records remain driver-owned. */
 export const ManagedRuntimeSnapshotSchema = NativeSnapshotSchema.extend({
@@ -27,7 +31,10 @@ export const ManagedRuntimeReadSchema = z
      * than "not running".
      */
     retained: z
-      .object({ account: NativeAccountSchema.nullable() })
+      .object({
+        account: NativeAccountSchema.nullable(),
+        startupPhase: NativeStartupPhaseSchema.nullable().optional(),
+      })
       .strict()
       .nullable()
       // Optional rather than defaulted: every existing construction of this read is about live

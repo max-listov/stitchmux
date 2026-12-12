@@ -15,11 +15,7 @@ import type { MachineConfig } from '../../types.ts';
  * `.claude/settings.local.json` its permissions unread.
  */
 export type PromptKind =
-  | 'resume-picker'
-  | 'folder-trust'
-  | 'declared-permissions'
-  | 'external-imports'
-  | 'unrecognised';
+  'resume-picker' | 'folder-trust' | 'declared-permissions' | 'external-imports' | 'unrecognised';
 
 export type PanePrompt = {
   kind: PromptKind;

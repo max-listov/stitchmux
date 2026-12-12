@@ -7,7 +7,12 @@ import { probeLocalAccounts } from '../host/accountProbe.ts';
 import type { AccountPublisher } from '../host/accountPublisher.ts';
 import { listLocalAccounts } from '../host/accounts.ts';
 import { runHostDoctor } from '../host/doctor.ts';
-import { getHostProfileAuthStatus, startHostProfileAuth } from '../host/profileAuth.ts';
+import {
+  getHostProfileAuthStatus,
+  logoutHostProfileAuth,
+  respondHostProfileAuth,
+  startHostProfileAuth,
+} from '../host/profileAuth.ts';
 import {
   createHostProfile,
   doctorHostProfile,
@@ -171,6 +176,30 @@ export function createControlHostService(
       getHostProfileAuthStatus(getMachine(), resolveHostCaller(principal), input, signal),
     'profile.authStart': ({ input, signal, principal }) =>
       startHostProfileAuth(getMachine(), resolveHostCaller(principal), input, signal),
+    'profile.authRespond': async ({ input, signal, principal }) => {
+      const result = await respondHostProfileAuth(
+        getMachine(),
+        resolveHostCaller(principal),
+        input,
+        signal,
+      );
+      if (result.outcome === 'authenticated') {
+        options.accounts?.refresh(getMachine());
+      }
+      return result;
+    },
+    'profile.authLogout': async ({ input, signal, principal }) => {
+      const result = await logoutHostProfileAuth(
+        getMachine(),
+        resolveHostCaller(principal),
+        input,
+        signal,
+      );
+      if (result.outcome === 'logged-out') {
+        options.accounts?.refresh(getMachine());
+      }
+      return result;
+    },
     'profile.setProviderBin': async ({ input, signal, principal }) => {
       const grant = resolveHostCaller(principal);
       const current = getMachine();

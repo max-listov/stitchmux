@@ -56,14 +56,7 @@ export const DEFAULT_TERMINAL_CLIENT_CONFIG: TerminalClientConfig =
   MachineConfigSchema.shape.terminalClient.parse(undefined);
 
 export type NativeConnectionStatus =
-  | 'connecting'
-  | 'live'
-  | 'reconnecting'
-  | 'sleeping'
-  | 'waking'
-  | 'archived'
-  | 'blocked'
-  | 'error';
+  'connecting' | 'live' | 'reconnecting' | 'sleeping' | 'waking' | 'archived' | 'blocked' | 'error';
 
 export interface NativeFailureInfo {
   readonly code: string | null;

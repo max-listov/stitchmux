@@ -232,7 +232,11 @@ export function NativeClientApp({
 
     // Ctrl+C semantics: interrupt active turn -> clear draft -> double-press detach.
     if (key.ctrl && input.toLowerCase() === 'c') {
-      if (state.sessionState === 'working' && state.turn !== null && state.generation !== null) {
+      if (
+        (state.sessionState === 'working' || state.sessionState === 'compacting') &&
+        state.turn !== null &&
+        state.generation !== null
+      ) {
         clearCtrlCConfirm();
         void session.interruptTurn();
         return;
@@ -353,7 +357,7 @@ export function NativeClientApp({
         disabled={composerDisabled}
         disabledHint={composerDisabledHint}
         maxLines={maxComposerLines}
-        isWorking={state.sessionState === 'working'}
+        isWorking={state.sessionState === 'working' || state.sessionState === 'compacting'}
         isSleeping={state.connectionStatus === 'sleeping'}
         ctrlCConfirm={ctrlCConfirm}
         canScrollUp={timelineWindow.canScrollUp}

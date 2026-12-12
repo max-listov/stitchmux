@@ -60,6 +60,11 @@ export const ExternalDiscoverRowSchema = z.object({
   threadId: z.uuid(),
   profile: ProfileNameSchema.optional(),
   dir: z.string().startsWith('/').max(4_096).nullable(),
+  /**
+   * The provider's own name for the conversation — what its app lists it as. `null` when the
+   * provider has not named it: an Antigravity conversation before its title is generated, and every
+   * Codex and Claude conversation (their stores' names are not read).
+   */
   title: z.string().max(256).nullable(),
   updatedAt: z.iso.datetime().nullable(),
   storage: ExternalStorageSchema,

@@ -87,6 +87,7 @@ export function makeExternal(overrides: Partial<ExternalSession> = {}): External
     lastModel: overrides.lastModel ?? null,
     usedTokens: overrides.usedTokens ?? null,
     lastMessage: overrides.lastMessage ?? null,
+    ...(overrides.title === undefined ? {} : { title: overrides.title }),
   };
 }
 

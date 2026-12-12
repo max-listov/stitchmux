@@ -583,6 +583,20 @@ keep it until you clear the override.
 Chat framing and the Stop hook are launch-time, so all three commands apply on the next restart —
 and flipping the machine default marks the affected sessions in the `RESTART` column.
 
+A letter to a session whose account has a plan window at 100% is refused by default, with the reset
+time and the project's sessions that still have plan left. That is a default, not a rule:
+
+```bash
+stitchmux msg agent-A --despite-plan-limit "<task>"   # this one letter is accepted anyway
+```
+
+```jsonc
+{ "refuseLettersAtPlanLimit": false }   // machine.json: this machine accepts such letters
+```
+
+`letter.send` takes the same override as `despitePlanLimit: true`. The recipient's machine decides,
+because that is where the account is measured, and the override travels with the letter.
+
 ### Address by what a session DOES, not by what it is called
 
 A session name is chosen once, and it is usually the project's. A project has several sessions and

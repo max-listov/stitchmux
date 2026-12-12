@@ -2,6 +2,7 @@ import {
   ANTIGRAVITY_UUID_RE,
   type AntigravityConversationSummaryRow,
   antigravitySummariesDbPath,
+  conversationSummaryColumns,
   normalizeConversationSummaryRow,
   type RawConversationRow,
   summariesDbPresence,
@@ -34,16 +35,7 @@ export function getAntigravityConversation(
   const raw = withReadOnlySummariesDb(dbPath, (db) =>
     db
       .query<RawConversationRow, [string]>(`
-        SELECT
-          conversation_id,
-          parent_conversation_id,
-          nesting_depth,
-          workspace_uris,
-          status,
-          source,
-          last_modified_time,
-          not_fully_idle,
-          killed
+        SELECT ${conversationSummaryColumns(db)}
         FROM conversation_summaries
         WHERE lower(conversation_id) = lower(?1)
         LIMIT 1

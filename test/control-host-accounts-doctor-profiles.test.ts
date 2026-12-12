@@ -133,6 +133,8 @@ test('new controlHostContract operations never leak into wireControlDescriptor a
     'profile.create',
     'profile.authStatus',
     'profile.authStart',
+    'profile.authRespond',
+    'profile.authLogout',
     'profile.setProviderBin',
   ] as const;
 
@@ -158,7 +160,13 @@ test('new controlHostContract operations never leak into wireControlDescriptor a
   ]) {
     expect(defaults.has(op)).toBe(true);
   }
-  for (const mutating of ['profile.create', 'profile.authStart', 'profile.setProviderBin']) {
+  for (const mutating of [
+    'profile.create',
+    'profile.authStart',
+    'profile.authRespond',
+    'profile.authLogout',
+    'profile.setProviderBin',
+  ]) {
     expect(defaults.has(mutating)).toBe(false);
     expect(HOST_ADMIN_ONLY_OPERATIONS.has(mutating)).toBe(false);
   }
@@ -628,7 +636,25 @@ test('profile.* operations manage profiles, authStatus, non-hanging authStart an
   const prevConfigEnv = process.env.STITCHMUX_CONFIG;
   process.env.STITCHMUX_CONFIG = configFile;
 
-  const fakeAgy18 = makeExecutable(join(binDir, 'agy-18'), '#!/bin/sh\necho "1.5.18"\n');
+  const fakeAgy18 = makeExecutable(
+    join(binDir, 'agy-18'),
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "1.5.18"
+  exit 0
+fi
+if [ "$1" = "acp" ]; then
+  for arg in "$@"; do
+    if [ "$arg" = "--login" ]; then
+      echo "https://accounts.google.com/o/oauth2/auth?client_id=test&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=staging-state-1"
+      read _code || true
+      exit 0
+    fi
+  done
+fi
+echo "1.5.18"
+`,
+  );
   const fakeAgy10 = makeExecutable(join(binDir, 'agy-10'), '#!/bin/sh\necho "1.4.0"\n');
   const fakeClaude = makeExecutable(
     join(binDir, 'claude'),
@@ -710,6 +736,14 @@ exit 1
             directory: join(root, 'ag-staging'),
           }),
         () => readonlyClient['profile.authStart']({ agent: 'antigravity', profile: 'staging' }),
+        () =>
+          readonlyClient['profile.authRespond']({
+            agent: 'antigravity',
+            profile: 'staging',
+            flowId: 'flow-denied',
+            codeOrUrl: '4/test-code',
+          }),
+        () => readonlyClient['profile.authLogout']({ agent: 'antigravity', profile: 'staging' }),
         () =>
           readonlyClient['profile.setProviderBin']({ provider: 'antigravity', path: fakeAgy18 }),
       ]) {
@@ -813,7 +847,7 @@ exit 1
       const listed = await app['profile.list']({ agent: 'antigravity' });
       expect(listed.profiles.map((p) => p.name)).toContain('staging');
 
-      // Unsigned Antigravity profile: doctor/authStatus report loggedIn=false; authStart returns external-command-required without hanging!
+      // Unsigned Antigravity profile: doctor/authStatus report loggedIn=false; authStart returns code-entry with a validated OAuth URL!
       const doctorBefore = await app['profile.doctor']({
         agent: 'antigravity',
         profile: 'staging',
@@ -825,10 +859,13 @@ exit 1
         agent: 'antigravity',
         profile: 'staging',
       });
-      expect(agAuthStart.outcome).toBe('external-command-required');
-      if (agAuthStart.outcome === 'external-command-required') {
-        expect(agAuthStart.command).toContain('--login');
-        expect(agAuthStart.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe('1');
+      expect(agAuthStart.outcome).toBe('code-entry');
+      if (agAuthStart.outcome === 'code-entry') {
+        expect(agAuthStart.flowId.length).toBeGreaterThan(0);
+        expect(agAuthStart.authorizationUrl).toStartWith(
+          'https://accounts.google.com/o/oauth2/auth?',
+        );
+        expect(Date.parse(agAuthStart.expiresAt)).toBeGreaterThan(Date.now());
       }
 
       // Signing in the file-backed Antigravity profile flips authStatus/doctor to ok and authStart to already-authenticated.

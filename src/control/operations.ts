@@ -14,6 +14,7 @@ import { readingOperations } from './operations/reading.ts';
 import { controlRefusal } from './operations/refusal.ts';
 import { sessionOperations } from './operations/session.ts';
 import { usageOperations } from './operations/usage.ts';
+import { withWaitingQueue } from './operations/waitingAdmission.ts';
 import type { ControlPublisher } from './publisher.ts';
 import type { PerformanceConfigureSchema } from './schema/performance.ts';
 import { refusals } from './schema/refusals.ts';
@@ -24,6 +25,8 @@ import { TerminalPrompts } from './terminalPrompt.ts';
  * Admission is created once here, so adding a transport cannot add capacity or a writer.
  */
 const UNMEASURED = new Set(['performance', 'performanceConfigure']);
+/** Reads that may wait for a slot at once; past it a read is refused `BUSY` at once. */
+export const READS_WAITING = 64;
 
 export function createControlOperations(
   m: MachineConfig,
@@ -40,10 +43,15 @@ export function createControlOperations(
     ...(upstream ? { upstream } : {}),
     policy: { global: { maxConcurrent: 16 } },
   });
-  const reads = createBoundedAdmission({
-    ...(upstream ? { upstream } : {}),
-    policy: { global: { maxConcurrent: 4 } },
-  });
+  // Four reads run at once; the next ones wait their turn instead of being refused (see
+  // `waitingAdmission.ts`), up to READS_WAITING and within each caller's own budget.
+  const reads = withWaitingQueue(
+    createBoundedAdmission({
+      ...(upstream ? { upstream } : {}),
+      policy: { global: { maxConcurrent: 4 } },
+    }),
+    { maxWaiting: READS_WAITING },
+  );
   // The host catalog outlives the call that asked for it; see `modelCatalogCache.ts`.
   const catalog = new HostCatalogCache((input, signal) =>
     readControlModels(effectiveMachineConfig(m, dependencies.currentMachine), input, signal),

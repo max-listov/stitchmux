@@ -4,7 +4,7 @@ description: Preserve authenticated ingress, attributed authorship and explicit 
 type: architecture
 status: active
 created: 2026-08-31
-updated: 2026-12-08 02:13 +04:00
+updated: 2026-12-09 18:10 +04:00
 ---
 
 # Authority and attribution
@@ -31,7 +31,8 @@ Optional `message.send.origin` is `{applicationId, channelId, actor}`. Actor is 
       "callers": ["host-a"],
       "channels": ["chat"],
       "actors": ["human", "agent"],
-      "ownerNotifications": false
+      "ownerNotifications": false,
+      "rawHumanPrompt": false
     }
   }
 }
@@ -44,6 +45,16 @@ channel, actor or ungranted owner notice refuses before ledger/pin/provider muta
 caller-supplied `from`, human credential, execution grant, product membership or new identity registry.
 Host config changes require the normal daemon restart. Origin pins binding revision and digest;
 changing a binding cannot silently reattribute accepted work.
+
+Optional `rawHumanPrompt: true` on a host `messageApplications.<app>` entry (default `false`; never
+available on App Grant `messageOrigin` bindings or the built-in `stitchmux-terminal` binding) opts
+direct human UI messages from that host-authorized `service` caller into clean prompt delivery
+(`msg.body` without the `[application input via ...]` framing wrapper) when `origin.assurance ===
+'application-attested'`, `origin.actor === 'human'`, `task === null`, and `onBehalfOf === null`.
+Structured `origin` metadata in the ledger, receipts, and control feeds is unchanged; peer mail
+(`[chat from ...]`), unknown ingress (`[input via ...]`), `agent`/`application` actors, App Grants,
+task-tagged messages, multi-message coalesced batches, and providers with transcript-ID pickup
+(`chatPickup: 'transcript'`) keep their framing prefixes.
 
 ## Built-in local terminal client binding and headless human input
 

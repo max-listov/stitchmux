@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   getAntigravityConversation,
@@ -25,7 +25,7 @@ import {
   createFakeAgyBinary,
   createSummariesDb,
   insertConversation,
-  waitUntil,
+  spawnDetachedExternalHolder,
   writeTranscript,
 } from './helpers/antigravityAdoptFixture.ts';
 import { makeMachine } from './helpers.ts';
@@ -290,12 +290,10 @@ describe('Antigravity FD probing, SQLite point lookup, and live writer detection
     writeFileSync(rootDb, 'db');
     const readyFile = join(root, 'ready');
 
-    const holder = Bun.spawn([agyBin, '--hold-files', readyFile, childLock, rootDb], {
-      stdout: 'ignore',
-      stderr: 'ignore',
-    });
-    harness.trackChild(holder);
-    expect(await waitUntil(() => existsSync(readyFile))).toBe(true);
+    const holder = await spawnDetachedExternalHolder(harness, agyBin, readyFile, [
+      childLock,
+      rootDb,
+    ]);
 
     const m = makeMachine({
       stateDir: join(root, 'state'),
@@ -333,12 +331,7 @@ describe('Antigravity FD probing, SQLite point lookup, and live writer detection
     const otherDb = join(dataDir, 'conversations', `${OTHER_ID}.db`);
     writeFileSync(otherDb, 'db');
     const roReady = join(root, 'ro-ready');
-    const roHolder = Bun.spawn([agyBin, '--hold-readonly', roReady, otherDb], {
-      stdout: 'ignore',
-      stderr: 'ignore',
-    });
-    harness.trackChild(roHolder);
-    expect(await waitUntil(() => existsSync(roReady))).toBe(true);
+    await spawnDetachedExternalHolder(harness, agyBin, roReady, [otherDb], { readonly: true });
     const otherWithRo = await discoverAntigravityOneAsync(m, OTHER_ID);
     expect(otherWithRo?.writerEvidence).toBe('none-observed');
     expect(otherWithRo?.capabilities.attemptAdopt).toBe(true);
@@ -367,12 +360,7 @@ describe('Antigravity FD probing, SQLite point lookup, and live writer detection
     writeFileSync(dbA, 'db');
     writeFileSync(dbB, 'db');
     const sharedReady = join(root, 'shared-ready');
-    const sharedHolder = Bun.spawn([agyBin, '--hold-files', sharedReady, dbA, dbB], {
-      stdout: 'ignore',
-      stderr: 'ignore',
-    });
-    harness.trackChild(sharedHolder);
-    expect(await waitUntil(() => existsSync(sharedReady))).toBe(true);
+    await spawnDetachedExternalHolder(harness, agyBin, sharedReady, [dbA, dbB]);
 
     const bulkWithShared = await discoverAntigravityAsync(m);
     const sharedBulkRow = bulkWithShared.find((r) => r.threadId === SHARED_ROOT_A);

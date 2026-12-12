@@ -1,9 +1,10 @@
 import {
   lastActivityMs,
   lastTranscriptMessage,
+  lastTurnMessage,
   providerFor,
   sessionModel,
-  transcriptMtimeMs,
+  transcriptTurnActivityMs,
 } from '../agent/index.ts';
 import { assistantEndedCurrentTurn, turnState } from '../chat/turnState.ts';
 import { rcName } from '../config/machine.ts';
@@ -16,6 +17,7 @@ import type { SessionBoundary } from '../session/boundary.ts';
 import { readLifecycleBlockForSession } from '../session/lifecycleBlocks.ts';
 import { showsAsSleeping } from '../session/sleep/store.ts';
 import {
+  idleBoundaryMs,
   type MetricsStatus,
   readLifecycle,
   readMetrics,
@@ -176,10 +178,24 @@ function projectMonitoringRowImpl(
       : running
         ? lastTranscriptMessage(s, m)
         : null;
-  const fileMtime = precomputed !== undefined ? precomputed.fileMtime : transcriptMtimeMs(s, m);
+  const turnMessage =
+    precomputed !== undefined
+      ? running
+        ? precomputed.lastTurnMessage
+        : null
+      : running
+        ? lastTurnMessage(s, m)
+        : null;
+  const turnActivityMs =
+    precomputed !== undefined ? precomputed.turnActivityMs : transcriptTurnActivityMs(s, m);
   const activity = latestActivityMs(lastActivityMs(s, m), native?.activity.atMs ?? null);
   const claimed = lifecycle?.state === 'working' ? lifecycle.ts : null;
-  const alive = lastSignOfLife(fileMtime, seen.paneWorkingMs, claimed);
+  const alive = lastSignOfLife(
+    turnActivityMs,
+    seen.paneWorkingMs,
+    claimed,
+    idleBoundaryMs(lifecycle),
+  );
   const evidence =
     scan === null
       ? null
@@ -187,7 +203,7 @@ function projectMonitoringRowImpl(
           paneWorking: scan.state === 'working',
           paneReady: provider.inspectChatPane === undefined || scan.ready,
           atMenu: scan.atPrompt !== null,
-          endedOnAssistantText: assistantEndedCurrentTurn(lastMessage, fileMtime, claimed),
+          endedOnAssistantText: assistantEndedCurrentTurn(turnMessage, turnActivityMs, claimed),
           msSinceActivity: alive === null ? null : now - alive,
         });
   const blocked =

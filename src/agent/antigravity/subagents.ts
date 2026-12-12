@@ -13,6 +13,7 @@ import {
   inspectAntigravityConversationIdle,
   isDescendantInDb,
 } from './subagentDb.ts';
+import { readAntigravitySwarmMembers } from './swarm.ts';
 
 export {
   ANTIGRAVITY_UUID_RE,
@@ -351,23 +352,38 @@ export function checkAntigravitySleepChildren(
       state: liveWorking > 0 ? `live:${liveWorking}` : 'no-native-id',
     };
   }
-  const dbPath = antigravitySummariesDbPath(antigravitySessionDataDir(session, m));
+  const dataDir = antigravitySessionDataDir(session, m);
+  const dbPath = antigravitySummariesDbPath(dataDir);
   const check = inspectAntigravityConversationIdle(dbPath, nativeId);
   if (check.status === 'unreadable') {
     return { blocked: true, count: null, state: 'db-unreadable' };
   }
-  // `liveSubagents` comes from the cached status snapshot, which can lag live WAL SQLite writes by
-  // up to one owner tick. Only count a `working` snapshot entry when SQLite does not already hold
-  // an authoritative row for that descendant (before first DB flush or when the DB is absent).
-  const unconfirmedLiveWorking = (liveSubagents ?? []).filter(
-    (sub) =>
-      sub.state === 'working' && !check.observedDescendantIds.has(sub.conversationId.toLowerCase()),
-  ).length;
+  const swarmMembers = readAntigravitySwarmMembers(dataDir, nativeId);
+  const swarmById = new Set<string>();
+  const workingSwarmIds = new Set<string>();
+  for (const member of swarmMembers) {
+    const id = member.conversationId.toLowerCase();
+    swarmById.add(id);
+    if (member.state === 'working') workingSwarmIds.add(id);
+  }
+  // `liveSubagents` comes from the cached status snapshot, which can lag live WAL SQLite writes
+  // or `swarm/members.json` updates by up to one owner tick. Only count a `working` snapshot entry
+  // when neither SQLite nor `swarm/members.json` already holds an authoritative record for that id.
+  const unconfirmedLiveWorking = (liveSubagents ?? []).filter((sub) => {
+    const id = sub.conversationId.toLowerCase();
+    return sub.state === 'working' && !check.observedDescendantIds.has(id) && !swarmById.has(id);
+  }).length;
+  let uncountedWorkingSwarm = 0;
+  for (const id of workingSwarmIds) {
+    if (!check.observedDescendantIds.has(id)) uncountedWorkingSwarm += 1;
+  }
   const activeCount = Math.max(
-    check.activeChildren + unconfirmedLiveWorking,
+    check.activeChildren + unconfirmedLiveWorking + uncountedWorkingSwarm,
+    workingSwarmIds.size,
     check.notFullyIdle ? 1 : 0,
   );
-  const blocked = check.status === 'active' || unconfirmedLiveWorking > 0;
+  const blocked =
+    check.status === 'active' || unconfirmedLiveWorking > 0 || workingSwarmIds.size > 0;
   return {
     blocked,
     count: activeCount,

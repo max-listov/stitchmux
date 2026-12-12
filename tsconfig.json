@@ -14,6 +14,15 @@
     "verbatimModuleSyntax": true,
     "noEmit": true,
 
+    // Editor resolution for the installed-package probe. StitchKit copies the probe to a clean consumer.
+    "paths": {
+      "@stitchmux/client": ["./src/client.ts"],
+      "@stitchmux/client/socket": ["./src/client-socket.ts"],
+      "@stitchmux/client/monitoring": ["./src/monitoring-reader.ts"],
+      "@stitchmux/client/native-stream.json": ["./scripts/client-native-stream.ts"],
+      "@stitchmux/client/package.json": ["./package.json"]
+    },
+
     // Best practices
     "strict": true,
     "skipLibCheck": true,

@@ -1,8 +1,9 @@
 import {
   lastTranscriptMessage,
+  lastTurnMessage,
   type PaneScan,
   providerFor,
-  transcriptMtimeMs,
+  transcriptTurnActivityMs,
 } from '../agent/index.ts';
 import { assistantEndedCurrentTurn, turnState } from '../chat/turnState.ts';
 import { eventsEnabledFor } from '../config/events.ts';
@@ -17,7 +18,12 @@ import { hasNativeRuntime } from '../runtime/modes.ts';
 import { managedRuntimeView } from '../runtime/view.ts';
 import { readLifecycleBlockForSession } from '../session/lifecycleBlocks.ts';
 import { loadSessions } from '../session/registry.ts';
-import { closeLifecycleTurn, type LifecycleStatus, readLifecycle } from '../session/status.ts';
+import {
+  closeLifecycleTurn,
+  idleBoundaryMs,
+  type LifecycleStatus,
+  readLifecycle,
+} from '../session/status.ts';
 import type { MachineConfig, Session, TranscriptMessage } from '../types.ts';
 import { appendEvent, type EmitInput } from './feed.ts';
 import { readPaneActivity, writePaneActivity } from './paneActivity.ts';
@@ -27,8 +33,9 @@ export interface ObservedSessionInputs {
   readonly scan: PaneScan | null;
   readonly lifecycle: LifecycleStatus | null;
   readonly blocked: boolean;
-  readonly fileMtime: number | null;
+  readonly turnActivityMs: number | null;
   readonly lastMessage: TranscriptMessage | null;
+  readonly lastTurnMessage: TranscriptMessage | null;
 }
 
 /** Sessions processed between cooperative event-loop yields in `observeOnce`. */
@@ -177,11 +184,22 @@ export function lastSignOfLife(
   transcriptMs: number | null,
   paneWorkingMs: number | null,
   turnStartedMs: number | null = null,
+  idleSinceMs: number | null = null,
 ): number | null {
   if (turnStartedMs === null) {
-    if (transcriptMs === null) return paneWorkingMs;
-    if (paneWorkingMs === null) return transcriptMs;
-    return Math.max(transcriptMs, paneWorkingMs);
+    // Activity at or before an idle boundary (`SessionStart` / `/clear` / supervisor close)
+    // predates that boundary and cannot prove a new anonymous turn after it.
+    const t =
+      transcriptMs !== null && (idleSinceMs === null || transcriptMs > idleSinceMs)
+        ? transcriptMs
+        : null;
+    const p =
+      paneWorkingMs !== null && (idleSinceMs === null || paneWorkingMs > idleSinceMs)
+        ? paneWorkingMs
+        : null;
+    if (t === null) return p;
+    if (p === null) return t;
+    return Math.max(t, p);
   }
   // Evidence from an older turn cannot keep this one alive or claim that it ended in assistant
   // text. The lifecycle start itself is the first current-turn sign of life.
@@ -239,11 +257,12 @@ function observeWithInputs(
   const lifecycle = readLifecycle(s.name);
   const scan = pane === null ? null : provider.scanPane(pane);
   const lm = lastTranscriptMessage(s, m);
-  const fileMtime = transcriptMtimeMs(s, m);
+  const turnMessage = lastTurnMessage(s, m);
+  const turnActivityMs = transcriptTurnActivityMs(s, m);
   const paneWorking = scan?.state === 'working';
   const paneWorkingMs = paneWorking ? nowMs : lastPaneWorkingMs;
   const claimed = lifecycle?.state === 'working' ? lifecycle.ts : null;
-  const aliveMs = lastSignOfLife(fileMtime, paneWorkingMs, claimed);
+  const aliveMs = lastSignOfLife(turnActivityMs, paneWorkingMs, claimed, idleBoundaryMs(lifecycle));
   const state =
     pane === null
       ? null
@@ -251,7 +270,7 @@ function observeWithInputs(
           paneWorking,
           paneReady: provider.inspectChatPane === undefined ? true : scan?.ready === true,
           atMenu: scan?.atPrompt !== null,
-          endedOnAssistantText: assistantEndedCurrentTurn(lm, fileMtime, claimed),
+          endedOnAssistantText: assistantEndedCurrentTurn(turnMessage, turnActivityMs, claimed),
           msSinceActivity: aliveMs === null ? null : nowMs - aliveMs,
         });
   // The lifecycle file claims a turn is running, and the turn state proves it is not. Only a SETTLED
@@ -268,19 +287,22 @@ function observeWithInputs(
       waitingAt: scan?.atPrompt ?? null,
       blocked: block?.error ?? null,
       turnStartedMs: claimed,
-      // When the work actually stopped: the transcript's last write. Clamped into [start, now] so a
-      // frozen or forked transcript can never produce a negative duration or one that runs into the
-      // future; a session that never spoke has no transcript instant to use, so the pass's own clock
-      // stands in.
-      turnOverMs: over ? Math.round(Math.min(nowMs, Math.max(claimed, fileMtime ?? nowMs))) : null,
+      // When the work actually stopped: the latest real conversation record's instant. Clamped into
+      // [start, now] so a frozen or forked transcript can never produce a negative duration or one
+      // that runs into the future; a session that never spoke has no transcript instant to use, so
+      // the pass's own clock stands in.
+      turnOverMs: over
+        ? Math.round(Math.min(nowMs, Math.max(claimed, turnActivityMs ?? nowMs)))
+        : null,
       turnInterrupted: over && state?.why === 'idle-after-interrupt',
     },
     inputs: {
       scan,
       lifecycle,
       blocked: block !== null,
-      fileMtime,
+      turnActivityMs,
       lastMessage: lm,
+      lastTurnMessage: turnMessage,
     },
   };
 }

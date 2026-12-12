@@ -114,6 +114,14 @@ process.stdin.on('data', (chunk) => {
 async function handle(msg) {
   const { id, method, params } = msg;
   if (method === 'initialize') {
+    // What the client advertised, so a test can see which questions it said it can answer. A
+    // sandboxed (delegated) agent may not write beside its binary; it has nothing to report then.
+    try {
+      appendFileSync(
+        join(import.meta.dir, '..', 'acp-client-capabilities.log'),
+        JSON.stringify(params.clientCapabilities ?? {}) + '\\n',
+      );
+    } catch {}
     send({
       jsonrpc: '2.0',
       id,
@@ -226,6 +234,64 @@ async function handle(msg) {
           },
         },
       });
+    }
+    // An ask_question survey, the way the agent sends it: numbered questions, a free-text
+    // companion folded into the choice, and a field the operator cannot be shown.
+    const asks = [];
+    if (text.includes('NEED_QUESTION')) {
+      asks.push({
+        type: 'object',
+        properties: {
+          q1: { type: 'string', title: 'Target', oneOf: [
+            { const: 'staging', title: 'Staging' },
+            { const: 'prod', title: 'Production' },
+          ] },
+          q1_other: { type: 'string' },
+          q2: { type: 'integer', title: 'Replicas' },
+          q3: { type: 'boolean', title: 'Notify' },
+        },
+        required: ['q2', 'q3'],
+      });
+    }
+    if (text.includes('NEED_ODD_QUESTION')) {
+      asks.push({
+        type: 'object',
+        properties: { q1: { type: 'object', properties: { a: { type: 'string' } } } },
+      });
+    }
+    const answers = [];
+    for (const requestedSchema of asks) {
+      const reqId = ++state.pendingReqId;
+      answers.push(
+        await new Promise((resolve) => {
+          pendingHost.set(reqId, resolve);
+          send({
+            jsonrpc: '2.0',
+            id: reqId,
+            method: 'elicitation/create',
+            params: {
+              sessionId: state.sessionId,
+              toolCallId: 'call-ask',
+              mode: 'form',
+              message: 'Deployment questions',
+              requestedSchema,
+            },
+          });
+        }),
+      );
+    }
+    if (answers.length > 0) {
+      const reply = 'answers=' + JSON.stringify(answers);
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: state.sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } },
+        },
+      });
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+      return;
     }
     if (text.includes('HOLD_FOR_CANCEL')) {
       for (let i = 0; i < 60 && !state.cancelled; i++) {

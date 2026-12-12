@@ -139,7 +139,7 @@ async function gatherProfilePolicyState(
         const state: SessionHealthState =
           read.snapshot.state === 'idle'
             ? 'idle'
-            : read.snapshot.state === 'working'
+            : read.snapshot.state === 'working' || read.snapshot.state === 'compacting'
               ? 'working'
               : read.snapshot.state === 'waiting-approval' ||
                   read.snapshot.state === 'waiting-input'

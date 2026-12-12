@@ -1,7 +1,7 @@
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   type AcpConfigOption,
   acpOptionChoices,
@@ -30,6 +30,7 @@ import { loadSessions } from '../../session/registry.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { atomicWrite } from '../../util/atomic.ts';
 import { HOME } from '../../util/home.ts';
+import { buildAntigravityProcessEnv } from './envHygiene.ts';
 import {
   antigravityLaunchOptions,
   antigravityProfileId,
@@ -41,6 +42,11 @@ import {
   antigravityAcpArgs,
   preflightAntigravity,
 } from './preflight.ts';
+import {
+  cleanupAntigravityProbeSessions,
+  snapshotAntigravityConversationDbs,
+} from './sessionFiles.ts';
+import { antigravityStdoutLineFilter } from './stdoutFilter.ts';
 
 const ModelSchema = z
   .object({
@@ -176,6 +182,27 @@ export function cachedAntigravityTier(m: MachineConfig, profileId = 'default'): 
  * `thought_level` gets no reasoning efforts. Without it — a live session's options — only the active
  * model's choices are known, and only that row carries them.
  */
+function deduplicatedDisplayNames(
+  choices: readonly { value: string; name?: string | undefined }[],
+): string[] {
+  const baseNames = choices.map(({ value: id, name }) => (name?.trim() || id).slice(0, 256));
+  const idsByName = new Map<string, Set<string>>();
+  for (let i = 0; i < choices.length; i++) {
+    const id = choices[i]?.value;
+    const base = baseNames[i];
+    if (id === undefined || base === undefined) continue;
+    const ids = idsByName.get(base) ?? new Set<string>();
+    ids.add(id);
+    idsByName.set(base, ids);
+  }
+  return choices.map(({ value: id }, i) => {
+    const base = baseNames[i] ?? id.slice(0, 256);
+    if ((idsByName.get(base)?.size ?? 0) <= 1) return base;
+    const suffix = ` (${id})`;
+    return `${base.slice(0, Math.max(0, 256 - suffix.length))}${suffix}`.slice(0, 256);
+  });
+}
+
 export function antigravityModelsFromConfigOptions(
   configOptions: readonly AcpConfigOption[],
   images: boolean,
@@ -190,33 +217,34 @@ export function antigravityModelsFromConfigOptions(
         ? configOptions
         : undefined
     )?.find((option) => option.category === 'thought_level');
-  return acpOptionChoices(model)
-    .slice(0, 128)
-    .map(({ value: id, name }) => {
-      const effort = effortOf(id);
-      return {
-        provider: 'antigravity',
-        id,
-        model: id,
-        displayName: (name ?? id).slice(0, 256),
-        description: '',
-        hidden: false,
-        isDefault: id === model.currentValue,
-        inputModalities: images ? ['text', 'image'] : ['text'],
-        serviceTiers: [],
-        ...(effort
-          ? {
-              supportedReasoningEfforts: acpOptionChoices(effort)
-                .slice(0, 32)
-                .map(({ value, name }) => ({
-                  reasoningEffort: value,
-                  description: (name ?? value).slice(0, 1_024),
-                })),
-              ...(effort.currentValue ? { defaultReasoningEffort: effort.currentValue } : {}),
-            }
-          : {}),
-      };
-    });
+  const choices = acpOptionChoices(model).slice(0, 128);
+  const displayNames = deduplicatedDisplayNames(choices);
+  return choices.map(({ value: id }, index) => {
+    const displayName = displayNames[index] ?? id.slice(0, 256);
+    const effort = effortOf(id);
+    return {
+      provider: 'antigravity',
+      id,
+      model: id,
+      displayName,
+      description: '',
+      hidden: false,
+      isDefault: id === model.currentValue,
+      inputModalities: images ? ['text', 'image'] : ['text'],
+      serviceTiers: [],
+      ...(effort
+        ? {
+            supportedReasoningEfforts: acpOptionChoices(effort)
+              .slice(0, 32)
+              .map(({ value, name }) => ({
+                reasoningEffort: value,
+                description: (name ?? value).slice(0, 1_024),
+              })),
+            ...(effort.currentValue ? { defaultReasoningEffort: effort.currentValue } : {}),
+          }
+        : {}),
+    };
+  });
 }
 
 export async function writeAntigravityCatalog(
@@ -226,7 +254,21 @@ export async function writeAntigravityCatalog(
   images: boolean,
   sessionMeta?: unknown,
 ): Promise<ControlModel[]> {
-  const models = antigravityModelsFromConfigOptions(configOptions, images);
+  const sessionProfile = isAntigravityProfileBinding(s.profile) ? s.profile : undefined;
+  const host = freshHostCatalog(m, Date.now(), antigravityProfileId(sessionProfile));
+  const hostById =
+    host === null ? null : new Map(host.models.map((row) => [row.model ?? row.id, row] as const));
+  const models = antigravityModelsFromConfigOptions(configOptions, images).map((row) => {
+    const hostDefaultEffort = hostById?.get(row.model ?? row.id)?.defaultReasoningEffort;
+    if (hostDefaultEffort === undefined) return row;
+    if (
+      row.supportedReasoningEfforts !== undefined &&
+      !row.supportedReasoningEfforts.some((item) => item.reasoningEffort === hostDefaultEffort)
+    ) {
+      return row;
+    }
+    return { ...row, defaultReasoningEffort: hostDefaultEffort };
+  });
   const tierName = antigravityTierName(sessionMeta);
   const bytes = JSON.stringify(
     PreparedSchema.parse({
@@ -309,10 +351,19 @@ export async function probeAntigravityHostModels(
   const driver = createAcpDriver({
     executable,
     args: antigravityAcpArgs(launch.dirFlags, { sandbox: true }),
+    ambient: buildAntigravityProcessEnv(),
+    stdoutLineFilter: antigravityStdoutLineFilter,
     requestTimeoutMs: 25_000,
   });
   // The metadata worker gets an empty workspace, never the whole shared temp directory.
   const cwd = await mkdtemp(join(tmpdir(), 'stitchmux-acp-'));
+  let canonicalCwd: string;
+  try {
+    canonicalCwd = realpathSync(cwd);
+  } catch {
+    canonicalCwd = resolve(cwd);
+  }
+  const preExistingDbs = snapshotAntigravityConversationDbs(launch.dataDir);
   try {
     const probe = await driver.probeCapabilities({
       profile: {
@@ -338,6 +389,15 @@ export async function probeAntigravityHostModels(
     await writeHostCatalog(machine, probed, launch.profileId);
     return probed;
   } finally {
+    try {
+      cleanupAntigravityProbeSessions({
+        dataDir: launch.dataDir,
+        canonicalCwd,
+        preExistingDbs,
+      });
+    } catch {
+      // Probe session cleanup is best-effort and must never fail a host catalog read.
+    }
     await rm(cwd, { recursive: true, force: true });
   }
 }

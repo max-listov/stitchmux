@@ -193,7 +193,7 @@ export function applyTranscriptResult(
   const seenIds = new Set<string>();
   const seenTools = new Set<string>();
   for (const m of result.messages) {
-    const id = extractMessageId(m.text);
+    const id = extractMessageId(m.text, m.envelope);
     if (id) seenIds.add(id);
     if (m.toolCallId) seenTools.add(m.toolCallId);
   }
@@ -279,7 +279,9 @@ export function applyOptimisticSend(
   },
 ): NativeClientState {
   if (state.optimisticMessages.some((m) => m.messageId === input.messageId)) return state;
-  if (state.transcriptMessages.some((m) => extractMessageId(m.text) === input.messageId))
+  if (
+    state.transcriptMessages.some((m) => extractMessageId(m.text, m.envelope) === input.messageId)
+  )
     return state;
   return {
     ...state,
@@ -312,7 +314,7 @@ export function applyChatLogRow(state: NativeClientState, row: LogRow): NativeCl
   const messageId = row.messageId ?? `${row.ts}:${row.from}:${row.body.slice(0, 32)}`;
   if (
     row.messageId &&
-    state.transcriptMessages.some((m) => extractMessageId(m.text) === row.messageId)
+    state.transcriptMessages.some((m) => extractMessageId(m.text, m.envelope) === row.messageId)
   )
     return state;
   const entry = {
@@ -339,7 +341,13 @@ export function applySessionRow(state: NativeClientState, row: ControlRow): Nati
         : row.state === 'blocked'
           ? 'blocked'
           : state.connectionStatus;
-  const liveStates = new Set<string>(['working', 'idle', 'waiting-approval', 'waiting-input']);
+  const liveStates = new Set<string>([
+    'working',
+    'compacting',
+    'idle',
+    'waiting-approval',
+    'waiting-input',
+  ]);
   return {
     ...state,
     registrationGeneration: row.registrationGeneration ?? state.registrationGeneration,

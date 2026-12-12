@@ -71,6 +71,8 @@ export const ExternalSessionSchema = z
     lastModel: z.string().nullable(),
     usedTokens: z.number().nonnegative().nullable(),
     lastMessage: TranscriptMessageSchema.nullable(),
+    /** The provider's own name for the conversation, when it has given one (Antigravity). */
+    title: z.string().min(1).max(256).optional(),
   })
   .strict()
   .superRefine((value, ctx) => {

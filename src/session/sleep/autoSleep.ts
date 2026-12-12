@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { AppError } from 'stitchkit';
 import { antigravityTranscriptPath } from '../../agent/antigravity/transcript.ts';
-import { lastActivityMs, transcriptMtimeMs } from '../../agent/index.ts';
+import { lastActivityMs, transcriptTurnActivityMs } from '../../agent/index.ts';
 import { managedPeer } from '../../chat/identity.ts';
 import { processSnapshotAsync } from '../../external/processes.ts';
 import { runtimeCapabilities } from '../../runtime/capabilities.ts';
@@ -160,7 +160,7 @@ export async function sleepIdleSessions(
     const hasTerminal = !usesDirectSessionHost(m, s);
     const clientActivityMs = hasTerminal ? await lastClientActivityMs(m, s.name) : null;
     const nativeActivityMs = native ? managedRuntimeView(m, s, now).activity.atMs : null;
-    const fileMtimeMs = transcriptMtimeMs(s, m) ?? antigravityTranscriptMtimeMs(s, m);
+    const fileMtimeMs = transcriptTurnActivityMs(s, m) ?? antigravityTranscriptMtimeMs(s, m);
     const anchor = computeIdleAnchorMs({
       lastActivityMs: lastActivityMs(s, m),
       transcriptMtimeMs: fileMtimeMs,

@@ -401,3 +401,34 @@ test('AntigravityProjection and ClaudeNativeProjection finalize assistant items 
     false,
   );
 });
+
+test('a failed OpenCode turn carries its cause on the terminal content record', () => {
+  const { buffer } = fixture();
+  const observer = new OpenCodeContentObserver(buffer, 'ses_a');
+  observer.message({
+    id: 'msg_end',
+    sessionID: 'ses_a',
+    role: 'assistant',
+    parentID: 'msg_user',
+    time: { created: 1, completed: 2 },
+    error: { name: 'provider.transport', data: { message: 'ECONNREFUSED: Unable to connect.' } },
+  });
+  const message = 'provider.transport: ECONNREFUSED: Unable to connect.';
+  const terminal = buffer.snapshot().baseline.find((record) => record.kind === 'terminal');
+  expect(terminal).toMatchObject({
+    status: 'failed',
+    text: message,
+    error: { code: 'runtime_error', message },
+  });
+  observer.message({
+    id: 'msg_ok',
+    sessionID: 'ses_a',
+    role: 'assistant',
+    parentID: 'msg_user2',
+    finish: 'stop',
+    time: { created: 3, completed: 4 },
+  });
+  const done = buffer.snapshot().baseline.find((record) => record.itemId === 'msg_ok');
+  expect(done).toMatchObject({ status: 'completed', text: null });
+  expect(done?.error).toBeUndefined();
+});

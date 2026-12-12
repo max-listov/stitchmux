@@ -110,6 +110,7 @@ export async function cmdMsg(args: string[], transport?: RemoteTransport | null)
     afterSeconds: flags.int('after') ?? null,
     toAgent: toAgent ?? null,
     toThread: toThread ?? null,
+    despitePlanLimit: flags.bool('despite-plan-limit'),
     ...(communicationAuthorization === undefined ? {} : { communicationAuthorization }),
   });
   const senderTransport =

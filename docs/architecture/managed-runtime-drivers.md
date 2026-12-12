@@ -4,7 +4,7 @@ description: Capability-aware native session supervision with exact continuation
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-08 22:45 +04:00
+updated: 2026-12-12 19:32 +04:00
 ---
 
 # Managed runtime drivers
@@ -30,6 +30,25 @@ native store remains authoritative; StitchMux does not import that store into a 
 and turns. Disconnection changes availability, not the last terminal outcome. Only native terminal
 evidence correlated with an admitted input completes it. Restart reuses the same native identity;
 archived registrations are excluded from healing and retain their history.
+
+## Session shutdown and Claude diagnostics
+
+Before closing a tmux pane or a direct supervisor, StitchMux records its descendants and confirms
+their ancestry while the owner is still alive. A monitor can start a separate process group and
+become a child of the system's init process when the terminal closes. The shutdown path checks
+each recorded process instance again before sending TERM and before escalating to KILL. It
+excludes the restart caller and its control path. A matching log path alone never establishes
+ownership. If the original pane leader takes time to close, its group has the usual grace period.
+
+`stitchmux doctor --json` reports Claude diagnostics under `claudeTemporary`. Each live session
+has a `registeredId` and a `conversationId`. The latter comes from a unique matching Claude profile
+record for a live PID and its process start time. It is `null` when the evidence is missing or
+ambiguous. Background tasks can keep writing under an earlier ID.
+
+The folder inventory lists task and scratchpad paths by disk usage in KiB. `openBySessions`
+lists managed Claude sessions with observed open files. An empty list means no such open files
+were observed. An incomplete read leaves unverified values `null` and reports the cause in
+`problems`. Other applications may still need those files. Doctor only reports the folders.
 
 ## Capability boundary
 
@@ -73,10 +92,45 @@ on `POST /session` and in `selection.json`, and refuses explicitly if neither th
 OpenCode config defines a model. `models({ runtime: "opencode" })` discovers configured native
 providers before a chat. Session-scoped model reads use that exact writer's prepared catalog.
 
-OpenCode requires `1.18.20` through `1.x` (pinned `@opencode-ai/sdk` v1 protocol); OpenCode `2.x`
-exposes an incompatible `/api/*` HTTP surface and is refused explicitly rather than misreported as
-older than `1.18.20`. `src/agent/opencode/version.ts` parses `1.19.6`, `v1.19.6`, and
-`opencode v2.4.5` forms with a file-stamp cache of successful probes only: `preflightOpenCode`,
+OpenCode requires `1.18.20` through `2.x`. The two majors serve different HTTP APIs, and the driver is
+written once: 1.x answers through the pinned `@opencode-ai/sdk` client, 2.x (`opencode serve`, the
+`/api/*` surface) through the protocol adapter in `src/agent/opencode/v2/`, which implements the SDK
+operations the driver calls and returns the same message/part/event records (`protocol.ts`).
+`startOpenCodeServer` picks the client from the probed binary version (`openCodeProtocol`). What the
+adapter maps, because 2.x leaves it implicit:
+
+- A 2.x turn is stored as entries — `user`, one `assistant` per model step, `idle` with the execution
+  outcome — and its assistant entries do not name their user message. The adapter derives `parentID`
+  from the turn order (reading older entries past the requested window when the oldest one is not a
+  user message) and keeps it, with the current turn per session, in `OpenCodeV2State` for the life of
+  the server, so a reconnected stream continues a turn opened earlier.
+- A turn ends on a step with a final `finish` (`stop`, `length`, `content-filter`), exactly as in 1.x;
+  a step's own error does not end it (2.x may retry within the execution). When the execution ends
+  without such a step (`failed`, `interrupted`, or a non-final last step), its `idle` entry
+  (`session.execution.*` event `evt_X` ↔ entry `msg_X`) becomes the turn's single terminal record.
+- The session holds the model and agent: `promptAsync` switches them (`POST …/model`, `…/agent`)
+  only when they differ, then posts the prompt with the turn's message id, which OpenCode
+  deduplicates — a lost response is reconciled, never a second turn.
+- Permissions (`permission.asked`, `Permission.Request`) map to the 1.x request shape; forms
+  (`form.created`) map to questions — the first three visible fields, an option label answered as
+  that option's value — and both are answered on their session's route.
+- Readiness waits for the plugin set: 2.x answers `/api/info` before loading its plugins, and until
+  then its model catalog and default model are a provisional subset (on 2.4.5: 431 of 455 models and a
+  built-in default instead of the configured model, for about half a second). The plugin list is never
+  empty once loaded, so an empty `GET /api/plugin` is "not ready yet".
+- A failed OpenCode turn (either version) carries its cause on `turn.error` and the `terminal`
+  record (`src/agent/opencode/turnError.ts`): `<native error name>: <first line of its message>`,
+  redacted, with the code read from the error — an authentication error or HTTP 401/403 is
+  `auth_required`, HTTP 429 or a retry delay is `rate_limit`, anything else (for example 2.x
+  `provider.transport` when the model's provider is unreachable) is `runtime_error`.
+- The 2.x shell tool is `shell` (1.x `bash`); `openCodeToolObservation` reads the exit status of
+  either.
+- Policy sessions need the agent's prompt from the native agent inventory; 2.x `GET /api/agent` does
+  not return it, so an application policy on 2.x refuses as `native-agent-source-mismatch`.
+
+`src/agent/opencode/version.ts` parses `1.19.6`, `v1.19.6`, and `opencode v2.4.5` forms with a
+file-stamp cache of successful probes only. For an unsupported version (older than `1.18.20`, or
+`3.x` and later), `preflightOpenCode`,
 `profile.setProviderBin` (`PRECONDITION_FAILED`), `model.list` (`UNSUPPORTED`), and
 `session.create` (`UNSUPPORTED` before mutating `create-requests.json`) return the exact path-free
 version refusal (with transient execution/timeout failures mapped to retryable `UNAVAILABLE`),
@@ -247,9 +301,14 @@ ACP v1 JSON-RPC framing or delta classification.
   writes the change through this one path, then restarts; a new model drops the old effort unless
   `--effort` names one.
 - **Owner, tool payloads, plan and mailboxes (`owner.ts`, `mailboxes.ts`, `projection.ts`,
-  `acpMeta.ts`, `plan.ts`, `process.ts`):** `AntigravityOwner` maps `ExecutorDelta` streams
+  `acpMeta.ts`, `plan.ts`, `process.ts`, `toolOutputBackfill.ts`):** `AntigravityOwner` maps `ExecutorDelta` streams
   (`text`, `reasoning`, `tool-call`, `tool-result`, `request`, `request-resolved`, `usage`,
   `context-usage`, `turn-end`, `error`) onto `ManagedRuntimeSnapshot` and `ContentBuffer`,
+  recovers missing live `tool.output` payloads from the local `transcript.jsonl` tail
+  (`AntigravityToolOutputBackfill`) when `agy acp` completes tools such as `search_web`,
+  `manage_task`, `send_message`, `schedule`, or `invoke_subagent` without `rawOutput`/`content`
+  (preserving non-empty ACP outputs, scoping matches past the pre-turn `step_index` watermark, and
+  refusing mismatched arguments fail-closed),
   finalizes open streaming `assistant` and `reasoning-summary` content items via
   `ContentBuffer.completeText()` when segments switch and on completed `turn-end` (leaving
   interrupted, failed or byte-truncated baselines honestly `complete: false`), clears
@@ -257,15 +316,38 @@ ACP v1 JSON-RPC framing or delta classification.
   boundaries, reads image support directly from
   `acpSession.initialized.agentCapabilities?.promptCapabilities?.image`, supports
   `selection.update` (`model` + `effort` → `thought_level`), `permissionModes` (`default` ↔
-  `default`, `acceptEdits` ↔ `accept-edits`, `bypassPermissions` ↔ `auto`, `plan` ↔ `plan`),
+  `default`, `acceptEdits` ↔ `accept-edits`, `bypassPermissions` ↔ `auto`, `plan` ↔ `plan`;
+  non-delegated sessions seed initial ACP `mode` from any completed per-generation `savedMode`
+  first, including an explicit downgrade to `default`, else `session.permissionMode ??
+  m.permissionMode` for `plan`/`acceptEdits`/`bypassPermissions` with root-escalation guarding,
+  while delegated read-only sessions stay fail-closed with `mode: undefined`),
   `commandCatalog` (`available_commands_update` persisted to `commands.json` and served via
-  `command.list` / `command.run`), `compaction` (`/compact` turn verified by `CHECKPOINT` records
-  in `transcript.jsonl`, rejecting empty conversations with `PRECONDITION_FAILED`),
+  `command.list` / `command.run`), `compaction` (`/compact` turn dispatched non-blockingly so
+  `withNativeAdmission` releases right after `startTurn`, publishing live `state: 'compacting'`
+  while draining, allowing `message.send` with `defer: true` to queue behind the unresolved context
+  mutation instead of failing with `429 BUSY` while `defer: false` still refuses with
+  `409 CONTEXT_BUSY`, settling to `idle` with an updated `contextBoundary` on a new `CHECKPOINT`
+  record in `transcript.jsonl` or `rejected` on turn failure, rejecting empty conversations with
+  `PRECONDITION_FAILED`, and parsing `type: "CHECKPOINT"` entries in `transcript.ts` /
+  `antigravityHistoryEntry`),
   pinned `imageInput`, `approval` (`approvalEnforcement: 'agent-initiated'`), `interrupt`
   (`session/cancel`), host `antigravityMcpServers` forwarding, and process restart resume via
-  `session/resume` / `session/load` preserving `threadId` and `nativeSession.id`. Because ACP
-  declares `reconcile: 'none'`, an interrupted `dispatching` receipt settles as `uncertain` on
-  startup rather than re-sending automatically.
+  `session/resume` / `session/load` preserving `threadId` and `nativeSession.id` (`requestTimeoutMs:
+  60_000` with one fresh-worker retry on local `session/resume` / `session/load` / `initialize`
+  timeouts and concise secret-scrubbed `lifecycleError` summaries on fatal failure). Every resident
+  native owner records the installed `stitchmux.js` digest (`runtimeBundle`) in its launch stamp
+  (`src/agent/launch/launchStamp.ts`); when an in-place bundle replacement or update replaces the
+  installed bundle, `launchStaleReasons` appends `'runtime-bundle'` to `session.stale` in `list --json` and
+  `fleet.list` (including legacy native stamps predating the new bundle mtime) while leaving
+  interactive TUI sessions unaffected. The daemon's `runtime-bundle-handover` schedule
+  (`src/session/bundleHandover.ts`) automatically performs a staggered graceful restart onto the
+  new bundle (preserving `threadId` and `nativeSession.id`) once a stale native owner remains in
+  strict clean `idle` for the quiet window (no active turn, working subagents, running background
+  tasks, waiting schedules, pending approvals/prompts, pending context mutations, or queued chat
+  messages), bounded to at most one automatic attempt per `(session, generation, targetBundle)`
+  via `bundle-handover.json` so failures never crash-loop. Because ACP declares `reconcile: 'none'`, an
+  interrupted `dispatching` receipt settles as `uncertain` on startup rather than re-sending
+  automatically.
 - **Session identity (`owner.ts`):** like every other native owner, `AntigravityOwner.open()` calls
   `grantIdentity` and passes `STITCHMUX_SESSION`, `STITCHMUX_ADDRESS`, a freshly rotated
   `STITCHMUX_CHAT_CREDENTIAL` and the stitchmux root variables into the ACP process environment
@@ -287,7 +369,9 @@ ACP v1 JSON-RPC framing or delta classification.
   All five native drivers (`antigravity`, `claude`, `codex`, `opencode`, `custom`) populate bounded,
   secret-redacted `ToolObservation` fields (`title`, `summary`, `kind`, `locations`,
   `input`/`inputTruncated`, `output`/`outputTruncated`) through the single sanitizer in
-  `src/content/toolPayload.ts`, while `ContentBuffer.tool()` merges `running` metadata into
+  `src/content/toolPayload.ts` (`inputMaxBytes: 2048` for regular tools, `promptInputMaxBytes: 12288`
+  for subagent delegation tools like `invoke_subagent` with gradual leaf shrinking so prompts are
+  not crushed to 256 bytes), while `ContentBuffer.tool()` merges `running` metadata into
   `completed` transitions and keeps its 256-slot eviction index (`positions`) free of tool payloads.
   `acpMeta.ts` extracts structured ACP tool metadata (`title`, `kind`, `locations`, `status`) and
   normalizes `request`, `usage` and `context-usage` deltas from `stitchkit/agent-executor/acp`.
@@ -309,21 +393,71 @@ ACP v1 JSON-RPC framing or delta classification.
   opening a second ACP writer against a child UUID is unsafe; `driverCapabilities.subagents` and
   every `RuntimeSubagent` entry explicitly report `directInput: false`, and operator coordination
   goes through the parent session's `send_message` / `manage_subagents` tools.
-- **Background tasks, scheduled waits, between-turns wakeups and quota failures (`background.ts`,
-  `src/runtime/backgroundProcesses.ts`):** `AntigravityProjection` tracks `run_command` calls with
-  `IsDaemon: true`, async `run_command` outputs carrying a background task id, and non-daemon
-  `run_command` calls that remain open across `turn-end` as bounded `backgroundTasks[]` (max 32),
-  never closing running tasks on `turn-end`, and tracks `schedule` calls as bounded
-  `scheduledWaits[]` (max 32) with computed `expectedAt`. `AntigravityOwner` subscribes to
-  `stitchkit/agent-executor/acp`'s `onUpdate` hook to process post-settle `session/update` frames
-  outside an active `startTurn()` — closing late `run_command` completions and fired `schedule`
-  waits, opening separate autonomous turns (`turn.autonomous: true`, `turn.wakeupReason`) for
-  post-wakeup assistant output, enriching empty `manage_task` (`Action: list`) and `invoke_subagent`
-  results from projection state, classifying quota-exhaustion notices masked behind
-  `stopReason: "end_turn"` as failed turns (`quota-exceeded`), and reconciling live OS background
-  processes on ticks. External callers can stop a background task with an idempotent receipt via
-  `background.stop`, and `stopSession`/`archiveControlSession` clean up tracked background
-  processes and report any survivors in `remainingBackgroundPids`.
+- **Background tasks, scheduled waits, concurrent prompt steering while waiting, and quota failures
+  (`background.ts`, `backgroundWait.ts`, `src/runtime/backgroundProcesses.ts`):**
+  `AntigravityProjection` tracks `run_command` calls with `IsDaemon: true`, async `run_command`
+  outputs carrying a background task id, and non-daemon `run_command` calls that remain open across
+  `turn-end` as bounded `backgroundTasks[]` (max 32), never closing running tasks on `turn-end`, and
+  tracks `schedule` calls as bounded `scheduledWaits[]` (max 32) with computed `expectedAt`.
+  `AntigravityOwner` configures `stitchkit/agent-executor/acp` with `steerMode: 'prompt'` and tracks
+  waiting boundaries through `AntigravityBackgroundWaitTracker`: when `agy acp` keeps an RPC
+  `session/prompt` open while subagents, background tasks, or scheduled waits are active, the owner
+  completes the current logical turn into `state: 'idle'` (preserving live `subagents[]`,
+  `backgroundTasks[]`, and `scheduledWaits[]`) once the lead finishes its assistant response without
+  open foreground tools, stays quiet for the settle window, and — when `transcript.jsonl` is present
+  — flushes a terminal `PLANNER_RESPONSE` (`status: 'DONE'`, no `tool_calls`) strictly newer than the
+  turn's baseline step. Subsequent messages arriving during that wait are delivered immediately via
+  `session.steerTurn()` (concurrent `session/prompt` without `session/cancel`), while later
+  background wakeups inside the same ACP prompt open autonomous turns (`turn.autonomous: true`,
+  `turn.wakeupReason`). The ACP stream can refuse a concurrent prompt before its acknowledgement
+  reaches disk. `AntigravityInputReceipts` serializes those writes and rechecks the input ID and
+  phase before each update. A terminal result survives a late acknowledgement. Publication of
+  terminal status waits for the receipt and final content to reach disk.
+  `AntigravityOwner` also subscribes to `onUpdate` for post-settle
+  `session/update` frames outside an active `startTurn()`, enriches empty `manage_task`
+  (`Action: list`) and `invoke_subagent` results from projection state, classifies quota-exhaustion
+  notices masked behind `stopReason: "end_turn"` as failed turns (`quota-exceeded`), and reconciles
+  live OS background processes on ticks. External callers can stop a background task with an
+  idempotent receipt via `background.stop`, and `stopSession`/`archiveControlSession` clean up
+  tracked background processes and report any survivors in `remainingBackgroundPids`.
+- **Interactive questions, security warnings, exit codes, watchdog, and UI runtime signals (`acpMeta.ts`,
+  `mailboxes.ts`, `projection.ts`, `owner.ts`, `catalog.ts`, `subagentDb.ts`, `projectionSchema.ts`,
+  `nativeFeed.ts`, `publisher.ts`):** `buildAcpPendingRequest` classifies `interaction_*` permission
+  prompts carrying selectable `options` as `kind` `'input'` questions with deduplicated option labels
+  and `options[].value` carrying each `optionId`, while `nativeResponseRefusal` accepts either
+  `option.value` or `option.label` and `applyAntigravityResponse` routes replies through
+  `acpSession.respond` (supporting both active turns and post-settle external requests) as
+  `input` with `optionId` or `approve` with `session` scope when `allow_always` is offered.
+  Surveys the agent asks with `ask_question` arrive as ACP `elicitation/create` forms: an
+  operator-answered session advertises form-mode elicitation (a delegated session does not, so the
+  agent is told the method is unsupported). StitchKit projects the form into fields
+  (`projectAcpElicitationFormFields`), and `elicitation.ts` turns up to four of them into the
+  pending request's questions: a choice keeps its options and takes a free answer only when the
+  form has a folded `qN_other` companion, `boolean` is Yes/No, `text`/`number`/`integer` take any
+  answer. The reply is ACP `accept` with typed `content` (a free choice answer goes to the
+  companion field, a number is checked before anything is sent). A form the operator cannot be
+  shown — URL mode, a schema StitchKit cannot project, more than four fields — is declined at once
+  (`declineUnshownElicitation` in `owner.ts`): the agent stays blocked until it gets an answer, so
+  a declined question lets the turn go on where a stranded one would hold it.
+  Security warnings from `_meta['agy.security.warning']` are secret-scrubbed, capped at 512
+  characters, and exposed on `NativePendingRequest.warning`. `AntigravityProjection` resolves numeric
+  command exit codes through `resolveAntigravityToolOutcome` on both live `tool-result` deltas and
+  transcript backfills (promoting non-zero execute results to `'failed'`). `AntigravityOwner`
+  connects `antigravityStdoutLineFilter` (also wired into `probeAntigravityHostModels`),
+  `createAntigravityWatchPromptOutcome` (publishing `usageLimit` on quota/rate-limit/verification
+  barriers, `threadDisposition` `'broken'` on invalid thinking signatures, and auto-steering
+  `'continue'` once per turn on transient post-model 404s), `AntigravityPromptWatchdog` (pausing on
+  pending requests, open foreground tools, active background work, or compaction, completing quietly
+  when SQLite already recorded a done `PLANNER_RESPONSE`, or failing and closing wedged sessions),
+  two-stage stop state (`'stopping'` escalating to `'unresponsive'` after 15 s if the turn does not
+  settle), pre-admission `startupPhase` delivery through `status.json` (`retained.startupPhase`
+  during `starting` before `connected` becomes `true`, transitioning to `'ready'`),
+  `hasPendingAntigravityReply` inbox gating in background wait, swarm tool refresh triggers and
+  summaries (`post_message`, `read_board`, `swarm_wait`), and symlink-safe `antigravityManagedPath`
+  checks in `subagentDb.ts` and `transcript.ts`. All four additive UI runtime signals
+  (`startupPhase`, `stopState`, `usageLimit`, `threadDisposition`) project non-strictly onto
+  `ControlNativeSnapshot`, `subscribeControlNative`, and `ControlRow` and are exported from
+  `@stitchmux/client`.
 - **Transcript and history (`transcript.ts`, `src/context/antigravity.ts`):** Reads
   `<profileDataDir>/brain/<nativeSession.id>/.system_generated/logs/transcript.jsonl`, decoding
   Antigravity's JSON-encoded `tool_calls[].args`, populating concise tool target summaries on

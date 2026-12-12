@@ -14,8 +14,7 @@ import { type Peer, remoteFailureCause, runPeer } from './transport.ts';
 export type PeerRunner = typeof runPeer;
 
 export type Asked<T> =
-  | { machine: string; ok: true; answer: T }
-  | { machine: string; ok: false; error: string };
+  { machine: string; ok: true; answer: T } | { machine: string; ok: false; error: string };
 
 export const NOT_IN_FLEET = 'not a machine of this fleet (see stitchmux fleet)';
 

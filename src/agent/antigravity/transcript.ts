@@ -1,10 +1,15 @@
-import { existsSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
-import { extractToolSummary } from '../../content/toolPayload.ts';
+import {
+  boundToolPayloadValue,
+  extractToolSummary,
+  toolInputMaxBytes,
+} from '../../content/toolPayload.ts';
 import type { MachineConfig, Session, TranscriptMessage } from '../../types.ts';
 import type { TranscriptAgent } from '../transcript/messageSchema.ts';
-import { clip, DEFAULT_TEXT_LIMIT, isRecord, num, str } from '../transcript/normalize.ts';
+import { clip, DEFAULT_TEXT_LIMIT, isRecord, str } from '../transcript/normalize.ts';
 import { resultSummary } from '../transcript/toolSummary.ts';
+import { AntigravityCompactionTracker, optionalNumber } from './compactionMetrics.ts';
+import { antigravityManagedPath } from './managedPath.ts';
 import { decodeAntigravityArgs } from './plan.ts';
 import {
   ANTIGRAVITY_UUID_RE,
@@ -14,6 +19,14 @@ import {
   querySubagentStatesById,
   type SubagentDbRow,
 } from './subagents.ts';
+import {
+  createFullTranscriptLookup,
+  isAntigravityContentTruncated,
+  isAntigravityToolCallsTruncated,
+  unwrapAntigravityUserInput,
+} from './userInput.ts';
+
+export { unwrapAntigravityUserInput };
 
 const SYSTEM_SENDER_RE =
   /\bsender=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i;
@@ -37,9 +50,9 @@ function dataDirFromTranscriptPath(path: string | undefined): string | null {
 }
 
 function parseUsage(raw: Record<string, unknown>): TranscriptMessage['usage'] {
-  const input = num(raw.input_tokens);
-  const output = num(raw.output_tokens);
-  const cacheRead = num(raw.cache_read_tokens);
+  const input = optionalNumber(raw.input_tokens);
+  const output = optionalNumber(raw.output_tokens);
+  const cacheRead = optionalNumber(raw.cache_read_tokens);
   if (input === null && output === null && cacheRead === null) return null;
   return {
     inputTokens: input ?? 0,
@@ -73,7 +86,7 @@ function extractErrorText(entry: Record<string, unknown>): string | null {
 }
 
 /** Strip Antigravity's leading `Created At:` / `Completed At:` lines when summarizing a GENERIC result. */
-function stripTimestampHeaders(text: string): string {
+export function stripTimestampHeaders(text: string): string {
   const lines = text.split('\n');
   let start = 0;
   while (start < lines.length) {
@@ -82,6 +95,37 @@ function stripTimestampHeaders(text: string): string {
     else break;
   }
   return lines.slice(start).join('\n');
+}
+
+function baseRecord(
+  id: string,
+  seq: number,
+  createdAt: string | null,
+  rawType: string,
+  overrides: Partial<TranscriptMessage>,
+): TranscriptMessage {
+  return {
+    id,
+    seq,
+    createdAt,
+    role: 'system',
+    kind: 'event',
+    text: null,
+    title: null,
+    toolName: null,
+    toolCallId: null,
+    status: null,
+    rawType,
+    done: true,
+    result: null,
+    input: null,
+    resultText: null,
+    image: null,
+    usage: null,
+    doneAt: null,
+    agent: null,
+    ...overrides,
+  };
 }
 
 interface PendingToolEntry {
@@ -97,7 +141,7 @@ interface PendingToolEntry {
  * Keeps line-based `seq` monotonic, decodes Antigravity's JSON-encoded `tool_calls[].args`,
  * populates concise tool target summaries on `text`, folds `type: "GENERIC"` tool outputs into
  * their corresponding `tool_call` entries (and enriches `invoke_subagent` `agent` metadata), and
- * parses `type: "SYSTEM_MESSAGE"` entries instead of silently dropping them.
+ * parses `type: "SYSTEM_MESSAGE"` and `type: "CHECKPOINT"` entries instead of silently dropping them.
  */
 export function parseAntigravityTranscript(
   lines: string[],
@@ -113,6 +157,8 @@ export function parseAntigravityTranscript(
   const mentionedAgentIds = new Set<string>();
   const lastLine = endLine ?? baseLine + lines.length - 1;
   const dataDir = dataDirFromTranscriptPath(source?.path);
+  const fullLookup = createFullTranscriptLookup(source?.path);
+  const compactionTracker = new AntigravityCompactionTracker(startLine, baseLine, source?.path);
 
   const buildAgentRecord = (
     id: string,
@@ -125,7 +171,13 @@ export function parseAntigravityTranscript(
     },
   ): TranscriptAgent => {
     mentionedAgentIds.add(id);
-    const available = dataDir !== null && existsSync(antigravityChildTranscriptPath(dataDir, id));
+    const available =
+      dataDir !== null &&
+      antigravityManagedPath(
+        dataDir,
+        ['brain', id, '.system_generated', 'logs', 'transcript.jsonl'],
+        'file',
+      ) !== null;
     return {
       id,
       type: opts.type,
@@ -154,108 +206,116 @@ export function parseAntigravityTranscript(
     if (!isRecord(entry)) continue;
     const type = str(entry.type);
     const createdAt = str(entry.created_at);
-    const stepIndex = num(entry.step_index) ?? lineNo;
+    const rawStepIndex = optionalNumber(entry.step_index);
+    const stepIndex = rawStepIndex ?? lineNo;
     const baseId = `agy-${stepIndex}`;
     const status = str(entry.status) === 'ERROR' ? 'error' : null;
 
     if (type === 'USER_INPUT') {
       pendingTools.length = 0;
-      const content = str(entry.content);
-      if (content === null || content === '') continue;
-      messages.push({
-        id: baseId,
-        seq: lineNo,
-        createdAt,
-        role: 'user',
-        kind: 'message',
-        text: clip(content, textLimit),
-        title: null,
-        toolName: null,
-        toolCallId: null,
-        status,
-        rawType: type,
-        done: true,
-        result: null,
-        input: null,
-        resultText: null,
-        image: null,
-        usage: null,
-        doneAt: null,
-        agent: null,
-      });
+      compactionTracker.onInterveningStep();
+      const compactContent = str(entry.content);
+      const rawContent = isAntigravityContentTruncated(entry)
+        ? (fullLookup.content(lineNo, stepIndex, 'USER_INPUT') ?? compactContent)
+        : compactContent;
+      if (rawContent === null || rawContent === '') continue;
+      const content = unwrapAntigravityUserInput(rawContent);
+      if (content === '') continue;
+      messages.push(
+        baseRecord(baseId, lineNo, createdAt, type, {
+          role: 'user',
+          kind: 'message',
+          text: clip(content, textLimit),
+          status,
+        }),
+      );
+      continue;
+    }
+
+    if (type === 'CHECKPOINT') {
+      pendingTools.length = 0;
+      const compactContent = str(entry.content);
+      const content = isAntigravityContentTruncated(entry)
+        ? (fullLookup.content(lineNo, stepIndex, 'CHECKPOINT') ?? compactContent)
+        : compactContent;
+      const done = str(entry.status) !== 'RUNNING';
+      const compaction = compactionTracker.onCheckpoint(entry, rawStepIndex, createdAt, done);
+      messages.push(
+        baseRecord(baseId, lineNo, createdAt, type, {
+          text: content === null || content === '' ? null : clip(content, textLimit),
+          title: 'compaction-checkpoint',
+          status,
+          done,
+          usage: parseUsage(entry),
+          doneAt: done ? createdAt : null,
+          compaction,
+        }),
+      );
       continue;
     }
 
     if (type === 'SYSTEM_MESSAGE') {
-      const content = str(entry.content);
+      compactionTracker.onInterveningStep();
+      const compactContent = str(entry.content);
+      const content = isAntigravityContentTruncated(entry)
+        ? (fullLookup.content(lineNo, stepIndex, 'SYSTEM_MESSAGE') ?? compactContent)
+        : compactContent;
       if (content === null || content === '') continue;
       const senderMatch = SYSTEM_SENDER_RE.exec(content);
       const senderId = senderMatch?.[1]?.toLowerCase() ?? null;
       let agent: TranscriptAgent | null = null;
       if (senderId !== null && ANTIGRAVITY_UUID_RE.test(senderId)) {
         const known = spawnedById.get(senderId);
-        agent =
-          known !== undefined
-            ? { ...known, finishedAt: known.finishedAt ?? createdAt }
-            : buildAgentRecord(senderId, {
-                type: null,
-                description: null,
-                model: null,
-                startedAt: null,
-                finishedAt: createdAt,
-              });
+        if (known !== undefined) {
+          known.finishedAt = known.finishedAt ?? createdAt;
+          agent = { ...known };
+        } else {
+          agent = buildAgentRecord(senderId, {
+            type: null,
+            description: null,
+            model: null,
+            startedAt: null,
+            finishedAt: createdAt,
+          });
+        }
       }
-      messages.push({
-        id: baseId,
-        seq: lineNo,
-        createdAt,
-        role: 'system',
-        kind: 'event',
-        text: clip(content, textLimit),
-        title: 'system-message',
-        toolName: null,
-        toolCallId: null,
-        status,
-        rawType: type,
-        done: true,
-        result: null,
-        input: null,
-        resultText: null,
-        image: null,
-        usage: null,
-        doneAt: null,
-        agent,
-      });
+      messages.push(
+        baseRecord(baseId, lineNo, createdAt, type, {
+          text: clip(content, textLimit),
+          title: 'system-message',
+          status,
+          agent,
+        }),
+      );
       continue;
     }
 
     if (type === 'PLANNER_RESPONSE') {
       pendingTools.length = 0;
+      compactionTracker.onPlannerResponse(entry, createdAt);
+      const stepUsage = parseUsage(entry);
+      const compactContent = str(entry.content);
+      const content = isAntigravityContentTruncated(entry)
+        ? (fullLookup.content(lineNo, stepIndex, 'PLANNER_RESPONSE') ?? compactContent)
+        : compactContent;
+      const hasTextContent = content !== null && content.trim() !== '';
+
+      const compactToolCalls = Array.isArray(entry.tool_calls) ? entry.tool_calls : [];
+      const toolCalls = isAntigravityToolCallsTruncated(entry)
+        ? (fullLookup.toolCalls(lineNo, stepIndex) ?? compactToolCalls)
+        : compactToolCalls;
+
+      let usageAttached = false;
       const thinking = str(entry.thinking);
+      let thinkingMsg: TranscriptMessage | null = null;
       if (thinking && thinking.trim() !== '') {
-        messages.push({
-          id: `${baseId}:thinking`,
-          seq: lineNo,
-          createdAt,
+        thinkingMsg = baseRecord(`${baseId}:thinking`, lineNo, createdAt, type, {
           role: 'assistant',
           kind: 'thinking',
           text: clip(thinking, textLimit),
-          title: null,
-          toolName: null,
-          toolCallId: null,
-          status: null,
-          rawType: type,
-          done: true,
-          result: null,
-          input: null,
-          resultText: null,
-          image: null,
-          usage: null,
-          doneAt: null,
-          agent: null,
         });
+        messages.push(thinkingMsg);
       }
-      const toolCalls = Array.isArray(entry.tool_calls) ? entry.tool_calls : [];
       for (let t = 0; t < toolCalls.length; t++) {
         const call = toolCalls[t];
         if (!isRecord(call)) continue;
@@ -265,10 +325,16 @@ export function parseAntigravityTranscript(
         const decodedArgs = rawArgs === undefined ? undefined : decodeAntigravityArgs(rawArgs);
         const argsRec = isRecord(decodedArgs) ? decodedArgs : null;
         const summary = extractToolSummary(name, decodedArgs);
-        const msg: TranscriptMessage = {
-          id: callId,
-          seq: lineNo,
-          createdAt,
+        const boundedInput =
+          decodedArgs === undefined
+            ? null
+            : boundToolPayloadValue(decodedArgs, toolInputMaxBytes(name)).text;
+        // When a PLANNER_RESPONSE carries no text message (e.g. tool-only step right after
+        // CHECKPOINT), attach its usage once to the first emitted tool_call so context telemetry
+        // is preserved without double-counting parallel tool calls.
+        const toolUsage = !hasTextContent && !usageAttached ? stepUsage : null;
+        if (toolUsage !== null) usageAttached = true;
+        const msg = baseRecord(callId, lineNo, createdAt, type, {
           role: 'tool',
           kind: 'tool_call',
           text: summary === null ? null : clip(summary, textLimit),
@@ -276,50 +342,31 @@ export function parseAntigravityTranscript(
           toolName: name,
           toolCallId: callId,
           status,
-          rawType: type,
           done: false,
-          result: null,
-          input:
-            decodedArgs === undefined
-              ? null
-              : clip(JSON.stringify(decodedArgs, null, 2), textLimit),
-          resultText: null,
-          image: null,
-          usage: null,
-          doneAt: null,
-          agent: null,
-        };
+          input: boundedInput,
+          usage: toolUsage,
+        });
         messages.push(msg);
         pendingTools.push({ msg, name, callId, decodedArgs: argsRec });
       }
-      const content = str(entry.content);
-      if (content && content.trim() !== '') {
-        messages.push({
-          id: `${baseId}:text`,
-          seq: lineNo,
-          createdAt,
-          role: 'assistant',
-          kind: 'message',
-          text: clip(content, textLimit),
-          title: null,
-          toolName: null,
-          toolCallId: null,
-          status,
-          rawType: type,
-          done: true,
-          result: null,
-          input: null,
-          resultText: null,
-          image: null,
-          usage: parseUsage(entry),
-          doneAt: null,
-          agent: null,
-        });
+      if (hasTextContent) {
+        messages.push(
+          baseRecord(`${baseId}:text`, lineNo, createdAt, type, {
+            role: 'assistant',
+            kind: 'message',
+            text: clip(content, textLimit),
+            status,
+            usage: stepUsage,
+          }),
+        );
+      } else if (!usageAttached && thinkingMsg !== null && stepUsage !== null) {
+        thinkingMsg.usage = stepUsage;
       }
       continue;
     }
 
     if (type === 'GENERIC') {
+      compactionTracker.onInterveningStep();
       const rawOutput = extractErrorText(entry) ?? '';
       const isError =
         str(entry.status) === 'ERROR' ||
@@ -381,6 +428,7 @@ export function parseAntigravityTranscript(
     }
 
     if (type === 'ERROR_MESSAGE') {
+      compactionTracker.onInterveningStep();
       const content = extractErrorText(entry);
       if (!content) continue;
       messages.push({
@@ -416,9 +464,12 @@ export function parseAntigravityTranscript(
       if (msg.agent === null) continue;
       const row = states.get(msg.agent.id);
       if (row === undefined) continue;
+      const finishedInDb =
+        row.state === 'killed' ||
+        (row.state === 'idle' && ((row.stepCount ?? 0) > 0 || msg.agent.finishedAt !== null));
       msg.agent = {
         ...msg.agent,
-        state: row.state === 'idle' || row.state === 'killed' ? 'finished' : 'running',
+        state: finishedInDb ? 'finished' : 'running',
         ...(row.agentName && msg.agent.type === null ? { type: row.agentName } : {}),
       };
     }

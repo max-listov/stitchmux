@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import vm from 'node:vm';
 import manifest from '../package.json' with { type: 'json' };
 import { VERSION } from '../src/util/version.ts';
 import { serveClientCandidate } from './client-consumer-registry.ts';
 import { CLIENT_NAME, inspectClientArchive, NPM_REGISTRY } from './control-client-archive.ts';
+import { proveInstalledClientRoot } from './installed-client-browser.ts';
 import { packageClient } from './package-client.ts';
 import { settleNamedTasks } from './settle-tasks.ts';
 
@@ -30,10 +30,11 @@ try {
   const args = Bun.argv.slice(2);
   if (args.length && (args.length !== 1 || args[0] !== '--from-npm'))
     throw new Error('Usage: verify-client.ts [--from-npm]');
+  let built: Awaited<ReturnType<typeof packageClient>> | undefined;
   if (!args.length) {
     let artifactPath = process.env.STITCHMUX_PACKED_CLIENT_ARTIFACT;
     if (artifactPath === undefined) {
-      const built = await packageClient(packageDir);
+      built = await packageClient(packageDir);
       artifactPath = built.artifact;
       const recorded = readFileSync(join(packageDir, 'client.sha256'), 'utf8');
       const expected = `${built.sha256}  ${basename(built.artifact)}\n`;
@@ -43,7 +44,10 @@ try {
         );
       }
     }
-    candidate = serveClientCandidate(await inspectClientArchive(resolve(artifactPath), VERSION));
+    const archive = await inspectClientArchive(resolve(artifactPath), VERSION);
+    if (built && built.sha256 !== archive.sha256)
+      throw new Error('Client changed after browser proof');
+    candidate = serveClientCandidate(archive);
   }
   mkdirSync(consumer, { recursive: true });
   await Bun.write(
@@ -385,7 +389,8 @@ assert.throws(
   if (candidate && candidate.downloads() === 0)
     throw new Error('Client archive was not downloaded');
 
-  const verifyBrowserAndLayout = async (): Promise<void> => {
+  const browser = built?.browser ?? (await proveInstalledClientRoot(consumer));
+  const verifyLayout = async (): Promise<void> => {
     // The published code carries only the version, not the source's package manifest or self re-exec.
     const distScripts = [
       ...new Bun.Glob('node_modules/@stitchmux/client/dist/**/*.js').scanSync(consumer),
@@ -399,44 +404,6 @@ assert.throws(
       if (body.includes('resolveSelfArgv'))
         throw new Error(`${file} embeds the command line's self re-exec`);
     }
-
-    // The installed root loads in a browser: built for it with its peers and run with a browser's
-    // globals only — no process, require or SharedArrayBuffer (a page without cross-origin isolation).
-    // StitchKit's buildClientPackage proves Node and Bun runtimes, not a browser VM.
-    const installedManifest = JSON.parse(
-      readFileSync(join(consumer, 'node_modules/@stitchmux/client/package.json'), 'utf8'),
-    ) as { exports?: Record<string, { import?: string }> };
-    const rootImport = installedManifest.exports?.['.']?.import;
-    if (!rootImport) throw new Error('installed package exports no root import');
-    const browser = await Bun.build({
-      entrypoints: [join(consumer, 'node_modules/@stitchmux/client', rootImport)],
-      target: 'browser',
-      format: 'esm',
-    });
-    if (!browser.success)
-      throw new Error(`the package root does not build for a browser: ${browser.logs.join('\n')}`);
-    const page = vm.createContext({
-      console,
-      URL,
-      URLSearchParams,
-      TextEncoder,
-      TextDecoder,
-      AbortController,
-      AbortSignal,
-      Headers,
-      Request,
-      Response,
-      setTimeout,
-      clearTimeout,
-      queueMicrotask,
-      structuredClone,
-      crypto: globalThis.crypto,
-    });
-    const bundled = (await (browser.outputs[0] as Bun.BuildArtifact).text()).replace(
-      /export\s*\{[^}]*\};?\s*$/,
-      '',
-    );
-    vm.runInContext(bundled, page);
 
     // One build of all entries: a shared module (`src/util/version.ts`) is emitted once in a chunk.
     const versionCopies = distScripts
@@ -454,13 +421,13 @@ assert.throws(
       );
   };
 
-  // All read-only runtime and browser checks run concurrently; settle every child before cleanup.
+  // All read-only runtime and layout checks run concurrently; settle every child before cleanup.
   await settleNamedTasks('Installed consumer verification failed', [
     ['bun check.mjs', run(process.execPath, ['check.mjs'])],
     ['bun wire.mjs', run(process.execPath, ['wire.mjs'])],
     ['node check.mjs', run('node', ['check.mjs'])],
     ['node wire.mjs', run('node', ['wire.mjs'])],
-    ['browser-vm & layout', verifyBrowserAndLayout()],
+    ['layout', verifyLayout()],
   ] as const);
 
   console.log(
@@ -469,6 +436,7 @@ assert.throws(
       version: VERSION,
       registry: candidate ? 'candidate' : NPM_REGISTRY,
       runtimes: ['bun', 'node', 'browser-vm'],
+      browser,
       status: 'ok',
     }),
   );

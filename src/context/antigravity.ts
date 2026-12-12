@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { resolveAntigravityToolOutcome } from '../agent/antigravity/toolExitCode.ts';
 import {
   antigravityTranscriptPath,
   parseAntigravityTranscript,
@@ -32,6 +33,10 @@ export function antigravityHistoryEntry(message: TranscriptMessage): NativeHisto
           : 'other';
   const name = observedToolName(message.toolName ?? undefined);
   const completed = message.done;
+  const fallbackOutcome = message.status === 'error' ? ('failed' as const) : ('succeeded' as const);
+  const resolvedTool = completed
+    ? resolveAntigravityToolOutcome(name, message.resultText, fallbackOutcome)
+    : { outcome: 'unknown' as const, exitCode: null };
   const tool =
     kind !== 'tool' || (name === null && message.toolCallId === null)
       ? null
@@ -39,12 +44,8 @@ export function antigravityHistoryEntry(message: TranscriptMessage): NativeHisto
           callId: message.toolCallId,
           name,
           lifecycle: completed ? ('completed' as const) : ('running' as const),
-          outcome: completed
-            ? message.status === 'error'
-              ? ('failed' as const)
-              : ('succeeded' as const)
-            : ('unknown' as const),
-          exitCode: null,
+          outcome: resolvedTool.outcome,
+          exitCode: resolvedTool.exitCode,
           ...buildToolPayload({
             toolName: name,
             title: message.title,
@@ -53,6 +54,11 @@ export function antigravityHistoryEntry(message: TranscriptMessage): NativeHisto
             output: message.resultText ?? undefined,
           }),
         };
+  const status = !completed
+    ? 'inProgress'
+    : message.status === 'error' || (tool !== null && tool.outcome === 'failed')
+      ? 'failed'
+      : 'completed';
   return {
     turnId: message.id,
     itemId: message.id,
@@ -61,7 +67,7 @@ export function antigravityHistoryEntry(message: TranscriptMessage): NativeHisto
     omittedBytes: 0,
     images: [],
     omittedImages: 0,
-    status: !completed ? 'inProgress' : message.status === 'error' ? 'failed' : 'completed',
+    status,
     tool,
   };
 }
@@ -91,6 +97,16 @@ export function antigravityCheckpointMarker(raw: string | undefined): string | n
   } catch {
     return null;
   }
+}
+
+/** Return the latest completed Antigravity `CHECKPOINT` marker in `transcriptPath`, if any. */
+export function latestAntigravityCheckpointMarker(transcriptPath: string | null): string | null {
+  if (transcriptPath === null || !existsSync(transcriptPath)) return null;
+  let marker: string | null = null;
+  for (const raw of readFileSync(transcriptPath, 'utf8').split('\n')) {
+    marker = antigravityCheckpointMarker(raw) ?? marker;
+  }
+  return marker;
 }
 
 /** Whether the Antigravity transcript already has at least one completed model turn to compact. */
@@ -141,12 +157,7 @@ export function antigravityContextApi(
       );
     },
     async compactionMarker() {
-      if (path === null || !existsSync(path)) return null;
-      let marker: string | null = null;
-      for (const raw of readFileSync(path, 'utf8').split('\n')) {
-        marker = antigravityCheckpointMarker(raw) ?? marker;
-      }
-      return marker;
+      return latestAntigravityCheckpointMarker(path);
     },
     async compact(signal) {
       if (!compactTurn) {

@@ -1,3 +1,4 @@
+import { parseTranscriptMessageEnvelope } from '../chat/envelope.ts';
 import { loadLedger } from '../chat/ledger.ts';
 import { keysDigest, sentKeysOf } from '../session/sentKeys.ts';
 import type { MachineConfig, TranscriptMessage } from '../types.ts';
@@ -18,10 +19,9 @@ import type { MessageSender } from './messageSenderSchema.ts';
  */
 /** A hook's return, wrapped by the harness around whatever the hook printed — a letter included. */
 const HOOK_FEEDBACK = /^\s*Stop hook feedback:\s*/;
-const LETTER = /^\[chat from [^\]]*?· id: ([0-9a-f-]{36})\b/;
+const PLAN_MODE_PREFIX = /^\/plan\s+(?=\[(?:chat from |(?:application )?input via ))/;
 const LETTER_TAG = /^\[chat from /;
-const ROUTED = /^\[(?:application )?input via /;
-const ROUTED_ID = /^\[[^\]]*?· id: ([0-9a-f-]{36})\b/;
+const ROUTED_TAG = /^\[(?:application )?input via /;
 
 /** How long before a message its keys may have been sent: typing, then the turn that takes it. */
 const KEYS_BEFORE_MS = 10 * 60 * 1000;
@@ -58,9 +58,10 @@ export function senderJudge(m: MachineConfig, session: string, textLimit?: numbe
     if (message.role !== 'user' || message.kind !== 'message') return null;
     const text = message.text ?? '';
     const hooked = HOOK_FEEDBACK.test(text);
-    const inner = text.replace(HOOK_FEEDBACK, '');
-    if (LETTER_TAG.test(inner)) {
-      const id = LETTER.exec(inner)?.[1];
+    const inner = text.replace(HOOK_FEEDBACK, '').replace(PLAN_MODE_PREFIX, '');
+    const envelope = parseTranscriptMessageEnvelope(text);
+    if (envelope?.kind === 'session-letter' || LETTER_TAG.test(inner)) {
+      const id = envelope?.messageId ?? undefined;
       if (id === undefined && cut(text)) return notJudged;
       return inLedger(id)
         ? { verdict: 'session-letter', reason: `delivered by stitchmux: ledger message ${id}` }
@@ -69,8 +70,12 @@ export function senderJudge(m: MachineConfig, session: string, textLimit?: numbe
             reason: "reads as a delivered letter, but this machine's ledger holds no such message",
           };
     }
-    if (ROUTED.test(inner)) {
-      const id = ROUTED_ID.exec(inner)?.[1];
+    if (
+      envelope?.kind === 'routed-input' ||
+      envelope?.kind === 'application-input' ||
+      ROUTED_TAG.test(inner)
+    ) {
+      const id = envelope?.messageId ?? undefined;
       if (id === undefined && cut(text)) return notJudged;
       return inLedger(id)
         ? {

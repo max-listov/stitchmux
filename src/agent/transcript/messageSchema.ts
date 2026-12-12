@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TranscriptMessageEnvelopeSchema } from '../../chat/envelope.ts';
 import { MessageSenderSchema } from '../../context/messageSenderSchema.ts';
 
 /*
@@ -49,6 +50,19 @@ export const TranscriptUsageSchema = z.object({
   cacheCreationTokens: z.number().int().nonnegative().nullable(),
 });
 export type TranscriptUsage = z.infer<typeof TranscriptUsageSchema>;
+
+/**
+ * Measured metrics for a context-compaction boundary record (such as an Antigravity `CHECKPOINT`).
+ * Each field is `null` when that boundary was not observed — absent is never guessed.
+ */
+export const TranscriptCompactionSchema = z.object({
+  stepsSummarized: z.number().int().nonnegative().nullable(),
+  beforeTokens: z.number().int().nonnegative().nullable(),
+  afterTokens: z.number().int().nonnegative().nullable(),
+  summaryTokens: z.number().int().nonnegative().nullable(),
+  durationMs: z.number().int().nonnegative().nullable(),
+});
+export type TranscriptCompaction = z.infer<typeof TranscriptCompactionSchema>;
 
 /**
  * The agent a Claude `Agent` call spawned, read from the agent's own transcript beside the
@@ -113,4 +127,14 @@ export const TranscriptMessageSchema = z.object({
   agent: TranscriptAgentSchema.nullable().default(null),
   /** Who put this message into the user's side of the conversation; omitted when not a user message. */
   sender: MessageSenderSchema.nullable().optional(),
+  /**
+   * Typed StitchMux chat/input envelope parsed from a framed user message (`body` + structured
+   * sender/peer/application/channel/task/messageId/reply fields). Omitted on unframed messages.
+   */
+  envelope: TranscriptMessageEnvelopeSchema.nullable().optional(),
+  /**
+   * Measured compaction summary metrics on a compaction boundary record (`stepsSummarized`,
+   * `beforeTokens`, `afterTokens`, `summaryTokens`, `durationMs`). Omitted on other records.
+   */
+  compaction: TranscriptCompactionSchema.nullable().optional(),
 });

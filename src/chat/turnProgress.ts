@@ -1,12 +1,12 @@
 import {
   type AgentProvider,
-  lastTranscriptMessage,
+  lastTurnMessage,
   readTranscript,
-  transcriptMtimeMs,
+  transcriptTurnActivityMs,
 } from '../agent/index.ts';
 import { lastSignOfLife } from '../events/observe.ts';
 import { paneWorkingSince } from '../events/paneActivity.ts';
-import { readLifecycle } from '../session/status.ts';
+import { idleBoundaryMs, readLifecycle } from '../session/status.ts';
 import type {
   ChatMessage,
   ChatTarget,
@@ -43,15 +43,16 @@ export function readTurnState(
   const plain = stripAnsi(pane);
   const scan = provider.scanPane(plain);
   const inspection = provider.inspectChatPane?.(pane);
-  const lm = lastTranscriptMessage(s, m);
-  const fileMtime = transcriptMtimeMs(s, m);
+  const turnMessage = lastTurnMessage(s, m);
+  const turnActivityMs = transcriptTurnActivityMs(s, m);
   const lifecycle = readLifecycle(s.name);
   const turnStartedMs =
     injected?.turnStartedMs ?? (lifecycle?.state === 'working' ? lifecycle.ts : null);
   const mt = lastSignOfLife(
-    fileMtime,
+    turnActivityMs,
     scan.state === 'working' ? nowMs : paneWorkingSince(m, s.name),
     turnStartedMs,
+    injected?.turnStartedMs !== undefined ? null : idleBoundaryMs(lifecycle),
   );
   return turnState({
     paneWorking: scan.state === 'working',
@@ -68,7 +69,8 @@ export function readTurnState(
           ? 'unknown-pane'
           : null,
     endedOnAssistantText:
-      injected?.assistantAnswered ?? assistantEndedCurrentTurn(lm, fileMtime, turnStartedMs),
+      injected?.assistantAnswered ??
+      assistantEndedCurrentTurn(turnMessage, turnActivityMs, turnStartedMs),
     msSinceActivity: mt === null ? null : nowMs - mt,
   });
 }

@@ -82,14 +82,22 @@ export function readManagedRuntimeStatus(
       retained: null,
     };
   const snapshot = read.value;
+  const preAdmissionStarting =
+    snapshot.connected === false &&
+    snapshot.reason === 'starting' &&
+    s.nativeSession === undefined &&
+    snapshot.nativeSession === undefined;
+  const nativeSessionMatches =
+    preAdmissionStarting ||
+    (snapshot.nativeSession?.id === s.nativeSession?.id &&
+      snapshot.nativeSession?.runtime === s.agent);
   if (
     snapshot.provider !== s.agent ||
     snapshot.machine !== m.rcPrefix ||
     snapshot.session !== s.name ||
     snapshot.threadId !== s.uuid ||
     snapshot.registrationGeneration !== s.registrationGeneration ||
-    snapshot.nativeSession?.id !== s.nativeSession?.id ||
-    snapshot.nativeSession?.runtime !== s.agent
+    !nativeSessionMatches
   )
     return {
       protocol: 1,

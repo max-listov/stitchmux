@@ -3,6 +3,7 @@ import { coalesce } from '../chat/coalesce.ts';
 import { formatChatInjection } from '../chat/format.ts';
 import { managedPeer, managedPeerKey } from '../chat/identity.ts';
 import { loadLedger } from '../chat/ledger.ts';
+import { allowsRawHumanPrompt } from '../chat/origin.ts';
 import { replyRouteToSender } from '../chat/replyRoute.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { loadMachineConfig } from '../config/machine.ts';
@@ -72,6 +73,7 @@ export async function cmdStopHook(): Promise<number> {
         formatChatInjection(msg, {
           cli: promptInvocation(),
           reply: replyRouteToSender(m, msg.from),
+          rawHumanPrompt: pending.length === 1 && allowsRawHumanPrompt(m, msg),
         }),
       )
       .join('\n\n');
