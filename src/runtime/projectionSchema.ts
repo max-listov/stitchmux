@@ -115,6 +115,8 @@ export const NativeTurnSchema = z.object({
   id: z.string().min(1).max(256),
   status: z.enum(['inProgress', 'completed', 'interrupted', 'failed']),
   startedAt: z.iso.datetime().nullable(),
+  /** Owner-confirmed ledger `messageId` that started this turn (or its parent turn); absent for bootstrap and autonomous turns. */
+  messageId: z.uuid().optional(),
   autonomous: z.boolean().optional(),
   wakeupReason: TurnWakeupReasonSchema.optional(),
   error: NativeTurnErrorSchema.optional(),

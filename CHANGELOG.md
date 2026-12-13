@@ -6,6 +6,15 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+Expose session-scoped turn correlation for inbound peer letters across managed runtimes through message.operation and native turn snapshots.
+
+### Added
+
+- Expose session-visible turn correlation (`messageId` to `turnId` and `continuations`) for inbound peer letters (`managed` and `codex-app` senders) in `message.operation`, with zero-latency read-only projection from accepted runtime inputs ([control-plane.md](docs/architecture/control-plane.md)).
+  - Records peer-letter receipts with `visibility: 'session'` during native delivery across Codex, Claude, OpenCode, Antigravity, and Custom runtimes so authorized session observers (`service`, local host `cli`, and active in-scope `app-grant`) read exact bindings while non-peer caller isolation and out-of-scope refusals remain fail-closed.
+- Add optional `messageId` to `NativeTurnSchema` (`ControlNativeSnapshot.turn.messageId`) in `@stitchmux/client` and native control snapshots ([control-plane.md](docs/architecture/control-plane.md)).
+  - Populated in `native.read`, `watchNative`, and remote stream frames only when an active or latest non-autonomous turn matches an accepted message input or retained receipt; omitted for bootstrap `READY` turns, autonomous wakeups, and slash commands (`kind: 'command'`).
+
 ## [0.108.1] — 2026-12-12
 
 Build the daemon and verify the installed client with StitchKit 0.143.1 and StitchWire client 0.37.1.

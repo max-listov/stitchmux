@@ -12,7 +12,11 @@ import { isHeadlessHumanMessage } from '../chat/headlessHuman.ts';
 import { samePrincipal, sameTarget } from '../chat/identity.ts';
 import { appendMessageOnce, loadLedger } from '../chat/ledger.ts';
 import { localMessageLookup } from '../chat/localMessages.ts';
-import { advanceMessageOperation, prepareMessageOperation } from '../chat/messageOperationStore.ts';
+import {
+  advanceMessageOperation,
+  isPeerLetterPrincipal,
+  prepareMessageOperation,
+} from '../chat/messageOperationStore.ts';
 import { admitMessageOrigin } from '../chat/origin.ts';
 import { unknownMessageOrigin } from '../chat/originSchema.ts';
 import { chatEnabledFor } from '../config/chat.ts';
@@ -222,7 +226,15 @@ export async function acceptControlMessage(
         signal.throwIfAborted();
         const append = async () => {
           if (hasNativeRuntime(session))
-            prepareMessageOperation(m, session, from, input.messageId, fingerprint);
+            prepareMessageOperation(
+              m,
+              session,
+              from,
+              input.messageId,
+              fingerprint,
+              Date.now(),
+              isPeerLetterPrincipal(from) ? { visibility: 'session' } : undefined,
+            );
           const appended = await appendMessageOnce(m, envelope, signal);
           if (appended && hasNativeRuntime(session))
             advanceMessageOperation(m, session, input.messageId, 'queued');

@@ -4,7 +4,7 @@ description: Typed same-user IPC, bounded live snapshots and managed daemon life
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-12-12 17:41 +04:00
+updated: 2026-12-13 11:06 +04:00
 ---
 
 # Terminal-меню
@@ -858,10 +858,19 @@ acceptance is publicly uncertain. Native bootstrap/other-caller turns need not h
 binding. An unauthorized caller, wrong generation, missing/corrupt/evicted record gets unavailable.
 
 These are durable last-observed receipts, not provider-liveness claims. Reads are bounded metadata
-only and never call a provider, scan history or repair/replay. Retention is 256 records per managed
+only and never call a provider, scan history or repair/replay. When a non-terminal receipt exists
+and the session's active `input.json` is already in `accepted` phase for the same `messageId`
+(`kind: 'message'`), `message.operation` projects the owner-confirmed `turnId` and `continuations`
+read-only without waiting for the next delivery pass. Retention is 256 records per managed
 registration, at most 512 KiB, and up to seven days after terminal completion (capacity may evict
-terminal rows sooner). Pending rows are not evicted. Pre-retention messages and CLI/peer submissions
-return unavailable; no retrospective heuristic or duplicate execution is introduced. See the
+terminal rows sooner). Pending rows are not evicted. Inbound peer letters (`managed` and
+`codex-app` senders) are recorded with `visibility: 'session'` during native delivery so callers
+already authorized to observe the recipient session (`service`, local host `cli`, or an active
+in-scope `app-grant`) can correlate `messageId -> turnId` (and `continuations`), while non-peer
+control/CLI receipts remain strictly caller-isolated and native bootstrap (`READY`), autonomous
+wakeups, and slash commands (`kind: 'command'`) never receive a `messageId` binding.
+`ControlNativeSnapshot.turn` also carries an additive optional `messageId` whenever the active or
+latest non-autonomous turn matches an accepted `message` input or retained receipt. See the
 [decision](../decisions/2026-08-30-public-message-native-turn-correlation.md) for crash ordering.
 
 Automatic updates return a verified-installation outcome to the healing schedule. A subsequent

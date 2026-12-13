@@ -28,7 +28,9 @@ import { managedPeer, managedPeerKey } from './identity.ts';
 import type { LedgerSlot } from './ledger.ts';
 import {
   advanceMessageOperation,
+  ensurePeerMessageOperation,
   removeUnadmittedMessageOperationBestEffort,
+  syncInputContinuationsBestEffort,
 } from './messageOperationStore.ts';
 import { allowsRawHumanPrompt } from './origin.ts';
 import { replyRouteToSender } from './replyRoute.ts';
@@ -235,6 +237,8 @@ async function deliverLocked(
         }
         // Cursor intent is durable before the mailbox. A crash in between is safe to repair only
         // when no unresolved native dispatch exists; corrupt or uncertain receipts never replay.
+        ensurePeerMessageOperation(m, s, slot, now);
+        advanceMessageOperation(m, s, slot.id, 'uncertain', null, now);
         await writeRuntimeInput(m, s, {
           messageId: slot.id,
           nativeId: runtimeInputId(s, slot.id, Date.parse(pickup.injectedAt)),
@@ -271,7 +275,15 @@ async function deliverLocked(
     }
     const turnId = inputTurnId(input);
     pickup.native = { phase: 'accepted', turnId };
+    const slot =
+      (pickup.ledgerIndex !== null && ledger[pickup.ledgerIndex]?.id === pickup.messageId
+        ? ledger[pickup.ledgerIndex]
+        : undefined) ?? ledger.find((entry) => entry?.id === pickup.messageId);
+    if (slot !== undefined && slot !== null) ensurePeerMessageOperation(m, s, slot, now);
     advanceMessageOperation(m, s, pickup.messageId, 'admitted', turnId, now);
+    if (input.continuations.length > 0) {
+      syncInputContinuationsBestEffort(m, s, pickup.messageId, input.continuations);
+    }
     const settled = nativePickupSettled(s, pickup, input, read);
     if (settled) {
       const turn = read.snapshot.turn;
@@ -356,6 +368,7 @@ async function dispatchOrRequestHandover(
 ): Promise<NativeLockedDeliveryResult> {
   const hold = (reason: string, kind: ChatHoldKind = 'other') =>
     writeChatHold(s.name, pick.msg.id, reason, kind);
+  ensurePeerMessageOperation(m, s, pick.msg, now);
   if (contextMutationPending(m, s)) {
     await hold('native context operation is unresolved');
     return { delivered: 0 };

@@ -11,7 +11,9 @@ import {
   requireLiveNativeRuntime,
   throwIfInactiveNativeSession,
 } from '../runtime/inactiveRefusal.ts';
+import { inputTurnId, readRuntimeInput } from '../runtime/input.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
+import type { NativeTurn } from '../runtime/projectionSchema.ts';
 import {
   nativeResponseFingerprint,
   readNativeCommand,
@@ -20,7 +22,7 @@ import {
 } from '../runtime/response.ts';
 import { readSelection } from '../runtime/selection.ts';
 import { readDeliveryHold } from '../session/status.ts';
-import type { MachineConfig } from '../types.ts';
+import type { MachineConfig, Session } from '../types.ts';
 import type { ControlNativeSnapshot } from './schema/native.ts';
 import { refusals } from './schema/refusals.ts';
 import { controlTarget } from './target.ts';
@@ -44,6 +46,42 @@ export function readControlNative(
     }),
   );
   return nativeFrame(m, target, readContent(m, session, cursor));
+}
+
+function resolveTurnMessageId(
+  m: MachineConfig,
+  session: Session,
+  turn: NativeTurn | null,
+): NativeTurn | null {
+  if (turn === null || turn.autonomous || turn.messageId !== undefined) return turn;
+  try {
+    const input = readRuntimeInput(m, session);
+    if (
+      input !== null &&
+      input.kind === 'message' &&
+      input.phase === 'accepted' &&
+      (inputTurnId(input) === turn.id ||
+        input.continuations.some((continuation) => continuation.turnId === turn.id))
+    ) {
+      return { ...turn, messageId: input.messageId };
+    }
+  } catch {
+    // Unreadable input slot must not block native frame reads; fall through to durable receipts.
+  }
+  try {
+    const journal = readMessageJournal(m, session);
+    const match = journal?.records.find(
+      (record) =>
+        record.turnId === turn.id ||
+        record.continuations.some((continuation) => continuation.turnId === turn.id),
+    );
+    if (match !== undefined) {
+      return { ...turn, messageId: match.messageId };
+    }
+  } catch {
+    // Unreadable receipt journal degrades cleanly to no messageId binding.
+  }
+  return turn;
 }
 
 function nativeFrame(
@@ -74,7 +112,7 @@ function nativeFrame(
     ...(snapshot.nativeProfile === undefined ? {} : { nativeProfile: snapshot.nativeProfile }),
     driverCapabilities: runtimeCapabilities(session),
     state: snapshot.state,
-    turn: snapshot.turn,
+    turn: resolveTurnMessageId(m, session, snapshot.turn),
     chatEnabled: chatEnabledFor(session, m),
     ...(snapshot.permissionMode === undefined ? {} : { permissionMode: snapshot.permissionMode }),
     ...(snapshot.contextUsage === undefined ? {} : { contextUsage: snapshot.contextUsage }),

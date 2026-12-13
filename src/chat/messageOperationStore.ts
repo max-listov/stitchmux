@@ -10,14 +10,16 @@ import {
   readPrivateJsonGeneration,
   removePrivateJsonIf,
 } from '../runtime/store.ts';
-import type { ChatPrincipal, MachineConfig, Session } from '../types.ts';
+import type { ChatMessage, ChatPrincipal, MachineConfig, Session } from '../types.ts';
 import { log } from '../util/log.ts';
-import { chatPrincipalKey } from './identity.ts';
+import { chatPrincipalKey, chatTargetKey } from './identity.ts';
 import {
   MESSAGE_OPERATION_LIMITS,
   type MessageOperationJournal,
   MessageOperationJournalSchema,
   type MessageOperationRecord,
+  type MessageOperationVisibility,
+  type NativeContinuation,
 } from './messageOperationSchema.ts';
 
 export function messageOperationFailure(): never {
@@ -27,6 +29,31 @@ export function messageOperationFailure(): never {
 }
 export function messagePrincipal(principal: ChatPrincipal): string {
   return createHash('sha256').update(chatPrincipalKey(principal)).digest('hex');
+}
+
+/** Whether a sender principal is an agent peer whose inbound letters expose session-scoped correlation. */
+export function isPeerLetterPrincipal(principal: ChatPrincipal): boolean {
+  return principal.kind === 'managed' || principal.kind === 'codex-app';
+}
+
+/** Deterministic receipt fingerprint for a peer letter written through the chat ledger. */
+export function peerMessageFingerprint(
+  msg: Pick<ChatMessage, 'id' | 'from' | 'to' | 'ts' | 'body' | 'controlFingerprint'>,
+): string {
+  if (msg.controlFingerprint !== undefined && /^[0-9a-f]{64}$/.test(msg.controlFingerprint)) {
+    return msg.controlFingerprint;
+  }
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        id: msg.id,
+        from: chatPrincipalKey(msg.from),
+        to: chatTargetKey(msg.to),
+        ts: msg.ts,
+        body: msg.body,
+      }),
+    )
+    .digest('hex');
 }
 export function readMessageJournal(m: MachineConfig, s: Session): MessageOperationJournal | null {
   const path = join(managedRuntimeRoot(m, s), 'message-receipts.json');
@@ -92,6 +119,7 @@ export function prepareMessageOperation(
   messageId: string,
   fingerprint: string,
   now = Date.now(),
+  options?: { visibility?: MessageOperationVisibility },
 ): void {
   const journal =
     readMessageJournal(m, s) ??
@@ -100,10 +128,15 @@ export function prepareMessageOperation(
       nativeSession: { runtime: s.agent, id: nativeId(s) },
       records: [],
     });
+  const visibility = options?.visibility;
   const prior = journal.records.find((record) => record.messageId === messageId);
   if (prior) {
     if (prior.principal !== messagePrincipal(from) || prior.fingerprint !== fingerprint)
       messageOperationFailure();
+    if (visibility === 'session' && prior.visibility !== 'session') {
+      prior.visibility = 'session';
+      write(m, s, journal);
+    }
     return;
   }
   journal.records = journal.records.filter(
@@ -118,6 +151,7 @@ export function prepareMessageOperation(
     messageId,
     principal: messagePrincipal(from),
     fingerprint,
+    ...(visibility === 'session' ? { visibility } : {}),
     phase: 'preparing',
     turnId: null,
     continuations: [],
@@ -126,6 +160,80 @@ export function prepareMessageOperation(
     expiresAt: null,
   });
   write(m, s, journal);
+}
+
+/**
+ * Best-effort receipt preparation for inbound peer letters (`managed` / `codex-app`) under
+ * `withNativeAdmission`. Never throws into mail delivery when the receipt journal is full or
+ * unreadable, while still providing session-visible correlation whenever the journal is healthy.
+ */
+export function ensurePeerMessageOperation(
+  m: MachineConfig,
+  s: Session,
+  msg: Pick<ChatMessage, 'id' | 'from' | 'to' | 'ts' | 'body' | 'controlFingerprint'>,
+  now = Date.now(),
+): void {
+  if (!isPeerLetterPrincipal(msg.from) || s.registrationGeneration === undefined) return;
+  try {
+    const existing = readMessageJournal(m, s);
+    const prior = existing?.records.find((record) => record.messageId === msg.id);
+    if (prior !== undefined) {
+      if (prior.principal !== messagePrincipal(msg.from)) return;
+      if (prior.visibility !== 'session' && existing !== null) {
+        prior.visibility = 'session';
+        write(m, s, existing);
+      }
+      return;
+    }
+    prepareMessageOperation(m, s, msg.from, msg.id, peerMessageFingerprint(msg), now, {
+      visibility: 'session',
+    });
+    advanceMessageOperation(m, s, msg.id, 'queued', null, now);
+  } catch (error) {
+    log.warn({
+      msg: 'failed to prepare peer letter message operation receipt',
+      name: s.name,
+      messageId: msg.id,
+      error: String(error),
+    });
+  }
+}
+
+/**
+ * Best-effort sync of accepted runtime-input continuations into an active message receipt.
+ * Preserves existing `pendingApprovals` and only writes when `continuations` grew.
+ */
+export function syncInputContinuationsBestEffort(
+  m: MachineConfig,
+  s: Session,
+  messageId: string,
+  continuations: readonly NativeContinuation[],
+): void {
+  if (continuations.length === 0) return;
+  try {
+    const journal = readMessageJournal(m, s);
+    const record = journal?.records.find((item) => item.messageId === messageId);
+    if (
+      !journal ||
+      !record ||
+      record.turnId === null ||
+      record.expiresAt !== null ||
+      continuations.length <= record.continuations.length
+    ) {
+      return;
+    }
+    projectMessageContinuation(m, s, messageId, {
+      continuations: [...continuations],
+      pendingApprovals: record.pendingApprovals,
+    });
+  } catch (error) {
+    log.warn({
+      msg: 'failed to sync runtime input continuations into message receipt',
+      name: s.name,
+      messageId,
+      error: String(error),
+    });
+  }
 }
 
 /** Correlation evidence derived from canonical native admissions, never an execution queue. */

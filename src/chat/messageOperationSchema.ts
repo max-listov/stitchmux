@@ -111,11 +111,22 @@ export const MessageOperationResultSchema = z
     (value) => (value.outcome === 'available') === (value.evidence !== null),
     'Unavailable evidence must not carry a binding',
   );
+export const MessageOperationVisibilitySchema = z.enum(['caller', 'session']);
+export type MessageOperationVisibility = z.infer<typeof MessageOperationVisibilitySchema>;
 export const MessageOperationRecordSchema = z
   .object({
     messageId: z.uuid(),
     principal: z.string().regex(/^[0-9a-f]{64}$/),
     fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+    /**
+     * Who may read this correlation receipt beyond the original sender.
+     *
+     * Absent / `'caller'` restricts reads strictly to the originating principal. `'session'` is
+     * stamped only for peer letters (`managed` / `codex-app` senders) so observers already
+     * authorized to inspect the recipient session can correlate `messageId -> turnId` without
+     * relaxing isolation for non-peer control messages.
+     */
+    visibility: MessageOperationVisibilitySchema.optional(),
     phase: z.enum(['preparing', ...MessageOperationStateSchema.options]),
     ...bindingCommon,
     continuations: NativeContinuationsRecordSchema.default([]),
