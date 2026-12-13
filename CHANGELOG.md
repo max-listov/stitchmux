@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.109.0] — 2026-12-13
+
 Expose session-scoped turn correlation for inbound peer letters across managed runtimes through message.operation and native turn snapshots.
 
 ### Added
