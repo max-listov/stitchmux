@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.110.0] — 2026-12-21
+
 Add cross-runtime context handoff, steer recording proof, zero-turn Codex sessions, sandboxed image delivery, and Claude login alerts.
 
 ### Added
