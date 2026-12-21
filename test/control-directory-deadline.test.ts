@@ -15,16 +15,30 @@ const listing = (path: string) => ({ path, cursor: null, limit: 16, includeHidde
 /** A listing blocked in the kernel, as `opendir` is while macOS waits on its permission dialog. */
 function blockedListing() {
   const started: string[] = [];
+  const pending: Promise<unknown>[] = [];
   let release: () => void = () => {};
   const released = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const read: typeof readControlDirectory = async (input, signal, options) => {
+  const read: typeof readControlDirectory = (input, signal, options) => {
     started.push(input.path ?? '');
-    await released;
-    return readControlDirectory(input, signal, options);
+    const task = (async () => {
+      await released;
+      return readControlDirectory(input, signal, options);
+    })();
+    pending.push(task);
+    return task;
   };
-  return { read, started, release };
+  return {
+    read,
+    started,
+    release,
+    settled: async () => {
+      await Promise.allSettled(pending);
+      // Let directoryDeadline's own finally block clear inFlight on the next microtask.
+      await Promise.resolve();
+    },
+  };
 }
 
 test('a listing blocked in the kernel ends its call and frees its read slot', async () => {
@@ -60,12 +74,13 @@ test('a listing blocked in the kernel ends its call and frees its read slot', as
     expect(blocked.started).toHaveLength(4);
     // Once the kernel answers, the same folder lists again.
     blocked.release();
-    await Bun.sleep(10);
+    await blocked.settled();
     await expect(control.operations.directories(listing(root))).resolves.toMatchObject({
       path: root,
     });
   } finally {
     blocked.release();
+    await blocked.settled();
     rmSync(root, { recursive: true, force: true });
   }
 }, 20_000);
@@ -96,7 +111,7 @@ test('the refusal says which folder is waiting on macOS permission and which is 
     );
   } finally {
     blocked.release();
-    await Bun.sleep(10);
+    await blocked.settled();
   }
 });
 
