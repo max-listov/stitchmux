@@ -107,6 +107,7 @@ export async function packageClient(
         [join(ROOT, 'package.json')]: JSON.stringify({ version: targetVersion }),
       },
       proof: {
+        allowPrerelease: ['stitchkit'],
         browserEntries: ['.'],
         typecheck: [join(ROOT, 'scripts/client-consumer-probe.ts')],
         exports: {

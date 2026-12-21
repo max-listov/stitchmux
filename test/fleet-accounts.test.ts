@@ -285,6 +285,8 @@ test('FleetAccountSchema rejects raw firstParty and fleetAccounts merges legacy 
           attemptedAt: '2026-09-01T10:00:00.000Z',
           home: null,
           sessions: ['agent-old'],
+          loginExpiresAt: null,
+          signedOutAt: null,
         },
       ],
     },
@@ -321,6 +323,8 @@ test('FleetAccountSchema rejects raw firstParty and fleetAccounts merges legacy 
             attemptedAt: '2026-09-01T10:00:00.000Z',
             home: null,
             sessions: [],
+            loginExpiresAt: null,
+            signedOutAt: null,
           },
         ],
       },
@@ -328,4 +332,71 @@ test('FleetAccountSchema rejects raw firstParty and fleetAccounts merges legacy 
     [],
   );
   expect(combined[0]?.view.account?.provider).toBe('claude');
+});
+
+test('fleetAccounts never lets a newer frozen statusline downgrade an authoritative probe across machines', () => {
+  const resets = '2026-09-07T12:00:00.000Z';
+  const probeHostA: PlanLimits = {
+    answer: 'known',
+    plan: 'max',
+    source: 'probe',
+    observedAt: '2026-09-01T09:20:00.000Z',
+    error: null,
+    windows: [
+      {
+        key: 'seven_day',
+        label: null,
+        percent: 100,
+        windowMinutes: 10080,
+        resetsAt: resets,
+        scope: null,
+      },
+      {
+        key: 'model_scoped:Fable',
+        label: 'Fable',
+        percent: 44,
+        windowMinutes: 10080,
+        resetsAt: resets,
+        scope: 'Fable',
+      },
+    ],
+  };
+  const staleStatuslineHostB: PlanLimits = {
+    answer: 'known',
+    plan: null,
+    source: 'statusline',
+    observedAt: '2026-09-01T09:50:00.000Z',
+    error: null,
+    windows: [
+      {
+        key: 'seven_day',
+        label: null,
+        percent: 34,
+        windowMinutes: null,
+        resetsAt: '2026-09-07T12:01:00.000Z', // within 5m bucket tolerance
+        scope: null,
+      },
+    ],
+  };
+  const [ab] = fleetAccounts(
+    [
+      machine('host-a', [row('agent-a', 'one@example.test', null, probeHostA, 'claude')]),
+      machine('host-b', [row('agent-b', 'one@example.test', null, staleStatuslineHostB, 'claude')]),
+    ],
+    NOW,
+  );
+  const [ba] = fleetAccounts(
+    [
+      machine('host-b', [row('agent-b', 'one@example.test', null, staleStatuslineHostB, 'claude')]),
+      machine('host-a', [row('agent-a', 'one@example.test', null, probeHostA, 'claude')]),
+    ],
+    NOW,
+  );
+  for (const account of [ab, ba]) {
+    expect(account?.limits?.source).toBe('probe');
+    expect(account?.limits?.observedAt).toBe(probeHostA.observedAt);
+    expect(account?.limits?.plan).toBe('max');
+    expect(account?.limits?.windows.find((w) => w.key === 'seven_day')?.percent).toBe(100);
+    expect(account?.limits?.windows.find((w) => w.key === 'model_scoped:Fable')?.percent).toBe(44);
+  }
 });

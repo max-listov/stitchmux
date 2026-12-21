@@ -6,6 +6,7 @@ import type { DaemonPerformance } from '../../monitoring/performance.ts';
 import type { createManagedSession } from '../../session/create.ts';
 import type { MachineConfig } from '../../types.ts';
 import type { MachineUsageService } from '../../usage/summary/service.ts';
+import type { readControlDirectory } from '../directories.ts';
 import type { HostCatalogCache } from '../modelCatalogCache.ts';
 import type { ControlPublisher } from '../publisher.ts';
 
@@ -21,6 +22,8 @@ export type ControlOperationDependencies = {
   wakeObservation?: () => void;
   /** Nudge the daemon's chat delivery pass immediately when a due message is accepted. */
   wakeDelivery?: () => void;
+  /** How a directory is listed; a test answers it with a listing that never returns. */
+  readDirectory?: typeof readControlDirectory;
   /** Resolve the live host machine config (reflecting newly created profiles without daemon restart). */
   currentMachine?: () => MachineConfig;
 };

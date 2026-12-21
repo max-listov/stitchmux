@@ -14,6 +14,16 @@ export function managedPeerKey(peer: ManagedPeer): string {
   return `${peer.source}:${peer.machine}:${peer.agent}:${peer.session}:${peer.threadId}`;
 }
 
+/** Session identity without the ephemeral conversation uuid. Shared by `senderKey` and
+ *  `peer-letter` recipient matching so both agree on what identifies one managed session. */
+export function managedSessionKey(peer: ManagedPeer): string {
+  return `${peer.source}:${peer.machine}:${peer.agent}:${peer.session}`;
+}
+
+export function sameManagedSession(left: ManagedPeer, right: ManagedPeer): boolean {
+  return managedSessionKey(left) === managedSessionKey(right);
+}
+
 export function managedPeer(machine: string, session: Session): ManagedPeer {
   return {
     kind: 'managed',
@@ -115,9 +125,7 @@ export function samePrincipal(left: ChatPrincipal, right: ChatPrincipal): boolea
  * Nothing else about a session's identity varies across its lives.
  */
 export function senderKey(principal: ChatPrincipal): string {
-  return principal.kind === 'managed'
-    ? `${principal.source}:${principal.machine}:${principal.agent}:${principal.session}`
-    : chatPrincipalKey(principal);
+  return principal.kind === 'managed' ? managedSessionKey(principal) : chatPrincipalKey(principal);
 }
 
 export function sameSender(left: ChatPrincipal, right: ChatPrincipal): boolean {

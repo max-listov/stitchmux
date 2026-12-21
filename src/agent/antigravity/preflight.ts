@@ -118,12 +118,19 @@ function executableStamp(
  */
 export function antigravityAcpArgs(
   dirFlags: readonly string[],
-  options: { includeDefaultCustomizations?: boolean; sandbox?: boolean } = {},
+  options: {
+    includeDefaultCustomizations?: boolean;
+    sandbox?: boolean;
+    dangerouslySkipPermissions?: boolean;
+  } = {},
 ): string[] {
   return [
     'acp',
     '--stdio',
     ...(options.sandbox ? ['--sandbox'] : []),
+    ...(options.dangerouslySkipPermissions === true && !options.sandbox
+      ? ['--dangerously-skip-permissions']
+      : []),
     ...(options.includeDefaultCustomizations === false
       ? ['--include-default-customizations=false']
       : []),

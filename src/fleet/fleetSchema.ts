@@ -105,6 +105,10 @@ export const AccountProfileSchema = z.object({
   /** Why the newest probe failed; null when it did not. */
   error: z.string().nullable(),
   attemptedAt: z.string().nullable(),
+  /** When the vendor says this profile's login ends; null when it does not say. */
+  loginExpiresAt: z.string().nullable().optional(),
+  /** Since when the vendor has answered that nobody is signed in here; null while signed in. */
+  signedOutAt: z.string().nullable().optional(),
 });
 export type AccountProfile = z.infer<typeof AccountProfileSchema>;
 
@@ -138,11 +142,11 @@ export const FleetAccountSchema = z.object({
   /** Every profile the account is signed in under, with the state of its newest probe. */
   profiles: z.array(AccountProfileSchema),
   /**
-   * The freshest measurement any source carries for the account.
+   * The merged plan limits across all sources for this account (`native`, `probe`, `statusline`).
    *
-   * Freshest rather than merged: two sources on one account describe the SAME windows, so a merge
-   * would combine two readings of one fact and could show a window that has since reset beside one
-   * that has not. Null means nothing has measured this account yet.
+   * Authoritative readings anchor the snapshot while enforcing monotonic usage within active window
+   * buckets, and `statusline` readings only accelerate upward or onto a newer reset cycle. Null
+   * means nothing has measured this account yet.
    */
   limits: ProjectedPlanLimitsSchema.nullable(),
 });

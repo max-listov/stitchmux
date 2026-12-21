@@ -38,7 +38,8 @@ import {
   setControlPermissionMode,
 } from '../command.ts';
 import { settledCreateRequest } from '../createReceipts.ts';
-import { readControlDirectory } from '../directories.ts';
+import { readControlDirectoryWithin } from '../directoryDeadline.ts';
+import { resolveDirectoryWorkspacesForGrant } from '../grants/policy.ts';
 import { effectiveMachineConfig } from '../host/profiles.ts';
 import { archiveControlSession, createControlSession } from '../lifecycle.ts';
 import { acceptControlMessage } from '../message.ts';
@@ -508,12 +509,31 @@ export function sessionOperations(context: OperationContext) {
         )
         .catch(controlRefusal),
     native: (input: NativeReadInput) => readControlNative(m, input.target, input.cursor),
-    directories: (input: z.output<typeof ControlDirectoryReadSchema>, signal?: AbortSignal) =>
+    directories: (
+      input: z.output<typeof ControlDirectoryReadSchema>,
+      signal?: AbortSignal,
+      principal?: ChatPrincipal,
+    ) =>
       reads
-        .run(undefined, ({ signal: admitted }) => readControlDirectory(input, admitted), {
-          ...(signal ? { signal } : {}),
-          timeoutMs: 5_000,
-        })
+        .run(
+          undefined,
+          ({ signal: admitted }) => {
+            const allowedWorkspaces = resolveDirectoryWorkspacesForGrant(
+              currentMachine(),
+              principal,
+            );
+            return readControlDirectoryWithin(
+              input,
+              admitted,
+              { allowedWorkspaces },
+              dependencies.readDirectory,
+            );
+          },
+          {
+            ...(signal ? { signal } : {}),
+            timeoutMs: 5_000,
+          },
+        )
         .catch(controlRefusal),
     models: (input: ModelsReadInput, signal?: AbortSignal) =>
       reads

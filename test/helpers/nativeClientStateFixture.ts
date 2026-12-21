@@ -214,6 +214,7 @@ export function fullCapabilities(
     interrupt: true,
     resume: true,
     imageInput: true,
+    imageMaxBytes: 8 * 1024 * 1024,
     selectionDefaults: true,
     turnOptions: true,
     turnSteering: true,

@@ -83,20 +83,25 @@ export async function withPinnedAttachments<T>(
   );
 }
 
+/**
+ * One retained image of one message, read and digest-verified under the store lock.
+ *
+ * The bytes are what a provider is given. The store's own path never is: a sandboxed provider is
+ * denied the whole state directory, and a path into it would hand one session the store every
+ * session shares.
+ */
 export type NativeAttachment = {
   reference: AttachmentReference;
-  path: string;
-  dataUrl: string | null;
+  bytes: Buffer;
 };
 
-/** Owner-only provider input; private paths and data URLs must never enter receipts or status. */
+/** Owner-only provider input; image bytes must never enter receipts or status. */
 export async function resolveMessageAttachments(
   m: MachineConfig,
   session: Session,
   messageId: string,
   references: AttachmentReference[],
   signal: AbortSignal,
-  format: 'path' | 'data-url' = 'path',
 ): Promise<NativeAttachment[]> {
   const parsed = AttachmentReferencesSchema.parse(references);
   if (parsed.length === 0) return [];
@@ -119,15 +124,7 @@ export async function resolveMessageAttachments(
       return parsed.map((reference) => {
         const row = readableAttachment(tx, current, target, pin.principal, reference);
         assertAttachment(row.phase === 'retained', 'attachment-not-retained');
-        const bytes = exactBytes(tx, row, reference);
-        return {
-          reference,
-          path: attachmentPath(tx.root, row),
-          dataUrl:
-            format === 'data-url'
-              ? `data:${reference.mediaType};base64,${bytes.toString('base64')}`
-              : null,
-        };
+        return { reference, bytes: exactBytes(tx, row, reference) };
       });
     },
     signal,

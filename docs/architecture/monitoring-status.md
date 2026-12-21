@@ -4,7 +4,7 @@ description: A bounded local snapshot from the daemon observation loop, with no 
 type: architecture
 status: active
 created: 2026-08-27
-updated: 2026-12-09 16:33 +04:00
+updated: 2026-12-14 10:55 +04:00
 ---
 
 # Monitoring status
@@ -270,36 +270,54 @@ found too. The per-row view uses only what sessions name; the full scan runs for
 modification time. A measured profile without an email label renders as its own machine-scoped row
 rather than being dropped or merged across machines.
 
-**Three sources, newest wins.** On a tie in time the runtime's own answer is preferred, then the status line, then the probe. The same account is measured by (1) a native runtime's own session
-(`source: native`), (2) the status line of any terminal session under the profile (`statusline`), and
-(3) a probe of the vendor's program (`probe`). The newest measurement that actually reads the windows
-is the account's answer; a newer answer that is only an absence (a runtime that does not publish, a
-failed attempt) never hides an older real one. Every `planLimits` says its `source`; the line `list`
-prints ends `(via <source>)`. A status line speaks only while its session works (and only after its
-first model response), so it is stale after thirty minutes rather than five; a native runtime is asked
-every few minutes and is stale after five.
+**Three sources, monotonic two-phase merge.** The same account is measured by (1) a native
+runtime's own session (`source: native`), (2) a probe of the vendor's SDK/program (`probe`), and
+(3) the status line of any terminal session under the profile (`statusline`). On a tie in time,
+`native` beats `probe`, which beats `statusline`. Merging runs in two order-independent phases:
+- Phase 1 merges authoritative readings (`native` + `probe`) newest-first while preserving
+  monotonic `max(percent)` inside any active window bucket (matching `key` and `resetsAt` within a
+  5-minute tolerance across timestamp-precision differences), advancing cleanly to a strictly later
+  `resetsAt` cycle on reset, and backfilling missing keys (such as per-model windows) while still
+  within their staleness age and unexpired.
+- Phase 2 applies passive `statusline` readings strictly as an upward or next-cycle live
+  accelerator: a stale or frozen status line with a lower percent in the same active bucket never
+  rolls back an authoritative reading or steals `source`/`observedAt`, and `statusline` is ignored
+  when the profile's latest probe recorded an error (such as signed out).
+- `stitchmux status-line` itself never forges a fresh `rateLimits.at` on idle/cleared renders
+  (`pct === null && (costUsd === null || costUsd === 0)`), renders carrying an already-expired
+  window, or repeated identical snapshots without strict `costUsd` growth.
+
+Every `planLimits` says its `source`; the line `list` prints ends `(via <source>)`. A status line
+speaks only while its session works, and probes run on a multi-minute cadence, so both are stale
+after thirty minutes rather than five; a native runtime is asked every few minutes and is stale
+after five.
 
 **The probe asks the vendor's own program and reads no token.**
 - Claude: `claude auth status --json` names who is signed in (`email`, `subscriptionType`,
   `apiProvider`, `authMethod`) — about 0.15 s of CPU. A profile that is not a claude.ai login or not
   served first-party (an API key, a cloud provider, a gateway) is `no-plan-limit`, decided from that
-  answer and never from how `/usage` is worded, and `/usage` is not asked. Otherwise
-  `claude -p "/usage" --no-session-persistence --model haiku --strict-mcp-config --mcp-config '{"mcpServers":{}}'
-  --settings '{"disableAllHooks":true}'` runs in a scratch directory under the state root: without the
-  profile's tool chain it costs a quarter less, and if a build ever stopped handling `/usage` itself the
-  text would go to a small model, not a large one. No conversation file is left behind. The environment
-  is the profile's, not the caller's: tokens, keys, cloud switches, gateways and `STITCHMUX_*` are removed
-  from what the daemon or a shell carries, then the profile's declared env file is applied — and only a
-  session that is signed in on the profile's own login lends its env file. Its text
-  is read strictly into `five_hour`, `seven_day` and `model_scoped:<model>` windows: the reset time has
-  no year and is named in a zone the line carries, so both come from the line and the clock; a line it
-  does not know spoils the whole report (an error naming the line) instead of being skipped. Measured
-  cost: 4 to 12 s of CPU per call, which is why it runs rarely.
+  answer and never from how usage is worded, and no usage probe runs. Otherwise, when the host has
+  the native Claude Agent SDK enabled (`claudeNativeRuntime` + `claudeNativeSdk`), StitchMux asks
+  `stitchkit/agent-executor/claude-sdk`'s non-inference `probeCapabilities({ includeUsage: true })`
+  with `settingSources: []` and explicit default-profile Keychain handling (`claudeConfigDir:
+  'default'` when `home === null`, `CLAUDE_CONFIG_DIR` omitted). Only when the SDK is unavailable
+  or does not expose the `get_usage` control RPC (never on timeout or abort) does StitchMux fall
+  back to `claude -p "/usage" --no-session-persistence --model haiku --strict-mcp-config
+  --mcp-config '{"mcpServers":{}}' --settings '{"disableAllHooks":true}'` in a scratch directory
+  under the state root. No conversation file is left behind. The environment is the profile's, not
+  the caller's: tokens, keys, cloud switches, gateways and `STITCHMUX_*` are removed from what the
+  daemon or a shell carries, then the profile's declared env file is applied (and only a session
+  signed in on the profile's own login lends its env file, while default-profile probes strip any
+  redirected `CLAUDE_CONFIG_DIR`). Both paths normalize windows into `five_hour`, `seven_day` and
+  `model_scoped:<model>` (excluding `extra_usage` from quota windows); a confirmed `claude.ai`
+  account returning `unpublished` or `no-plan-limit` from the SDK fails closed instead of erasing
+  its last known windows.
 - A stopped daemon stops the program a probe is waiting on, and a killed program's pipes are released
   after a second even if a grandchild still holds them. A pass and a `stitchmux accounts --refresh` that
   ask the same profile together make one call (a lock per profile; the second reads the first's answer).
-- Codex: a short `codex app-server` with `CODEX_HOME` answers `account/read` (`email`, `planType`, `type`)
-  and `account/rateLimits/read`, mapped by the same reader the native Codex runtime uses.
+- Codex: a short `codex app-server` running in the scratch probe directory answers `account/read`
+  (`email`, `planType`, `type`) first — returning early on signed-out or `apiKey` accounts — and
+  then `account/rateLimits/read`, mapped by the same reader the native Codex runtime uses.
 - Antigravity: before running `agy [--gemini_dir … --app_data_dir …] --log-file <file> usage --json`
   (global directory and log flags precede the `usage` subcommand, which answers without creating a
   saved conversation or `brain/` directory), a fail-closed preflight verifies cached login state (a
@@ -320,17 +338,50 @@ every few minutes and is stale after five.
 is derived from the other, from a price list, or from the organisation tier in a profile file — that
 field is not a plan and is not read.
 
-**Schedule.** The daemon's `quota-refresh` pass (once a minute) probes a profile only when its newest
-measurement, from any source, is older than `quota.refreshMinutes` (machine config, default 15) or
-describes a window that has since reset (an answer with no windows — billed by the token — goes by age
-only); a failed profile backs off 5 minutes, doubling to an hour, and keeps its last good answer with the
-reason shown (`probe failed: …`). A profile that is now signed in as a different account than its record
-was taken for is asked at once, and the old record is not used meanwhile. `refreshMinutes` is capped at 25,
-below the thirty minutes after which a status-line or probe reading is called stale. Profiles are asked one at a
-time. `quota.probe: "off"` stops the pass; `stitchmux accounts --refresh` asks now regardless.
+**Schedule.** Both the daemon's `quota-refresh` pass (once a minute) and non-forced control
+`account.probe` calls share one skip predicate (`quotaProbeSkipReason`) and check freshness
+strictly against the profile's stored probe record (`record.limits`), never against merged
+`statusline` readings — so passive status lines cannot starve scheduled probes or leave App Grant
+consumers with stale probe records and unrefreshed per-model windows. A profile is probed when its
+probe record is older than `quota.refreshMinutes` (machine config, default 15) or describes a
+window that has since reset (an answer with no windows — billed by the token — goes by age only);
+a failed profile backs off 5 minutes, doubling to an hour, and keeps its last good answer with the
+reason shown. A profile that is now signed in as a different account than its
+record was taken for is asked at once, and the old record is not used meanwhile. A failed profile
+whose login files were written after its last attempt is also asked at once, whatever its back-off:
+that write is someone signing in (`src/quota/loginFiles.ts` — `.credentials.json` and `.claude.json`
+of a Claude profile, `auth.json` of a Codex home; only the modification time is read). `refreshMinutes`
+is capped at 25, below the thirty minutes after which a status-line or probe reading is called
+stale. Profiles are asked one at a time. `quota.probe: "off"` stops the pass; `stitchmux accounts
+--refresh` asks now regardless, on every machine: each peer runs `accounts --refresh --local`
+for its own profiles at once, and a peer that could not be asked is named (`not re-read`) rather
+than its old answer being printed as new.
+
+**What a failure says, and where.** A Claude probe distinguishes "nobody is signed in" (`claude
+auth status` answers `loggedIn: false`, or a `loginExpiresAt` already past) from a failure to ask;
+the record keeps `signedOutAt`, the first attempt of the current signed-out run, across timeouts in
+between, and `loginExpiresAt` from the last good answer. The account line shows a failure of a
+profile that sessions use (`signed out: <machine> <profile> since …`, or `probe failed on …` with
+its age). A failing profile on a machine where no session uses it is listed as `not in use: …`, so
+it no longer reads as a failure of the account. A `login ends` line gives when each profile's
+login ends, soonest first, with a warning mark within three days. `fleet`, `list` and `accounts`
+print the same lines.
+
+**Login watch.** After each quota pass the daemon reads the records of the profiles its own sessions
+use (`src/quota/loginWatch.ts`) and writes the owner one letter per event: a profile signed out
+(machine, profile, account, its sessions and the command that signs it in), a login that ends
+within three days (once per end date), and a profile signed in again. On the last one it restarts
+the profile's sessions that are running and between turns: a running Claude does not read a new
+login. A session in a turn is named in the letter instead, and a sleeping one starts on the new
+login when woken. What has been told is kept in `<state>/login-notices.json`, so a daemon restart
+neither repeats a letter nor loses an open signed-out episode. The probe is the only source: the
+`Please run /login` text in a pane is the same condition, which `claude auth status` reports.
+`stitchmux profiles login --profile NAME` signs a Claude profile in with the vendor's own `claude
+auth login`, run with that profile's directory and no credential of the caller's environment.
 
 **Store.** One file per profile in `<state>/quota/` (atomic writes): who was signed in, the plan, the
-last good windows, the newest error and the failure count. Keyed by the profile, not the account in it,
+last good windows, the newest error and the failure count, when the login ends and since when it
+has been signed out. Keyed by the profile, not the account in it,
 so a changed login does not inherit the previous account's windows.
 
 **What is not covered.** Peers that run an older build report accounts only through their session

@@ -220,6 +220,10 @@ export const MachineProfileSchema = z
     attemptedAt: z.string().nullable().default(null),
     home: z.string().nullable().default(null),
     sessions: z.array(z.string()).default([]),
+    /** When the vendor says the profile's login ends; null when unsaid or from an older peer. */
+    loginExpiresAt: z.string().nullable().optional(),
+    /** Since when the vendor has answered that nobody is signed in to the profile. */
+    signedOutAt: z.string().nullable().optional(),
   })
   .loose();
 export type MachineProfile = z.infer<typeof MachineProfileSchema>;

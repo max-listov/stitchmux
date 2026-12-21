@@ -75,6 +75,7 @@ export async function cmdReceiveChat(
     return 1;
   }
   let planNote: string | null = null;
+  let targetGeneration: string | undefined;
   if (message.to.kind === 'managed') {
     const sessions = loadSessions(machine);
     const session = findSession(sessions, message.to.session);
@@ -88,6 +89,14 @@ export async function cmdReceiveChat(
       console.error(`chat receive: ${mismatch}`);
       return 1;
     }
+    if (
+      message.registrationGeneration !== undefined &&
+      message.registrationGeneration !== session.registrationGeneration
+    ) {
+      console.error('chat receive: target registration generation mismatch');
+      return 1;
+    }
+    targetGeneration = session.registrationGeneration;
     if (!chatEnabledFor(session, machine) || !supportsManagedInput(session)) {
       console.error(`chat receive: target '${session.name}' cannot receive chat`);
       return 1;
@@ -127,7 +136,11 @@ export async function cmdReceiveChat(
       return 1;
     }
   }
-  if (!(await appendMessageOnce(machine, message))) {
+  const admitted: ChatMessage =
+    message.registrationGeneration === undefined && targetGeneration !== undefined
+      ? { ...message, registrationGeneration: targetGeneration }
+      : message;
+  if (!(await appendMessageOnce(machine, admitted))) {
     console.log(`already delivered (${message.id}) — retry ignored`);
     return 0;
   }

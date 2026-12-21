@@ -5,11 +5,7 @@ import {
 import { antigravityDataDir } from '../agent/antigravity/preflight.ts';
 import { profileAccount } from '../agent/claude/account.ts';
 import { claudeProfile } from '../agent/claude/profileRoot.ts';
-import {
-  planLimitsStaleAfterMs,
-  planWindowExpired,
-  statusLinePlanLimits,
-} from '../runtime/planLimits.ts';
+import { statusLinePlanLimits } from '../runtime/planLimits.ts';
 import type { PlanLimits } from '../runtime/planLimitsSchema.ts';
 import { type NativeAccount, normalizeNativeAccount } from '../runtime/projectionSchema.ts';
 import type { ManagedRuntimeRead } from '../runtime/schema.ts';
@@ -17,16 +13,19 @@ import { readMetricsFile } from '../session/metricsFile.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { HOME } from '../util/home.ts';
 import { discoverTargets, type QuotaTarget } from './discover.ts';
+import { freshestLimits } from './merge.ts';
 import { type QuotaProvider, type QuotaRecord, readQuotaRecord } from './store.ts';
+
+export { freshestLimits } from './merge.ts';
 
 /**
  * What this machine knows about each profile's account and quota, from every source at once.
  *
- * The same account is measured by up to three different things — the status line of any of its
- * terminal sessions, a probe of the vendor's program, and a native session's own runtime — and they
- * age differently, so none of them is "the" answer. The newest known measurement wins and says what
- * it was (`source`), and a measurement that is only an absence — a runtime that does not publish, a
- * failed attempt — never hides an older one that is real.
+ * The same account is measured by up to three different things — a native session's own runtime,
+ * a probe of the vendor's program, and the status line of any terminal session — and they age
+ * differently, so none of them is "the" answer. Authoritative measurements (`native` and `probe`)
+ * anchor the profile view while `statusline` acts only as an upward/next-cycle live accelerator;
+ * an absence or failed attempt never hides an older real reading.
  */
 
 export interface ProfileView {
@@ -44,63 +43,28 @@ export interface ProfileView {
   sessions: string[];
   /** The profile now holds a different login than its stored probe record was taken for. */
   identityChanged: boolean;
+  /** When the vendor says the current login ends; null when it does not say. */
+  loginExpiresAt: string | null;
+  /** Since when the vendor has answered that nobody is signed in; null while signed in or unknown. */
+  signedOutAt: string | null;
 }
 
-const age = (limits: PlanLimits): number => Date.parse(limits.observedAt);
-
-/** On a tie in time the runtime's own answer, then the status line, then a probe: the more direct
- *  the source, the more it is trusted — a rule, so the same inputs never answer two ways. */
-const SOURCE_RANK: Record<PlanLimits['source'], number> = { native: 0, statusline: 1, probe: 2 };
-
-/**
- * The newest answer that actually carries a measurement; failing that, the newest of any.
- *
- * The windows the newest source does not report are filled from the next-newest source that does,
- * while that reading is still within its own staleness age of the newest one and its window has not
- * ended. The sources do not report the same set — a status line has only the five-hour and weekly
- * windows, `/usage` adds the per-model ones, a native runtime adds buckets neither prints — and the
- * account's answer should not lose a window because a source that never carried it was newer. The
- * answer keeps the newest source's `source` and time: those describe the measurement that decided
- * the numbers they sit beside, and the carried windows are older readings of other windows.
- */
-export function freshestLimits(
-  ...candidates: (PlanLimits | null | undefined)[]
-): PlanLimits | null {
-  const present = candidates.filter((c): c is PlanLimits => c !== null && c !== undefined);
-  const known = present.filter((c) => c.answer === 'known');
-  const pool = (known.length > 0 ? known : present).sort(
-    (a, b) => age(b) - age(a) || SOURCE_RANK[a.source] - SOURCE_RANK[b.source],
-  );
-  const best = pool[0];
-  if (best === undefined || best.answer !== 'known') return best ?? null;
-  const at = age(best);
-  const windows = [...best.windows];
-  for (const other of pool.slice(1)) {
-    if (at - age(other) > planLimitsStaleAfterMs(other.source)) continue;
-    for (const window of other.windows) {
-      if (windows.some((w) => w.key === window.key) || planWindowExpired(window, at)) continue;
-      windows.push(window);
-    }
-  }
-  return windows.length === best.windows.length ? best : { ...best, windows: windows.slice(0, 32) };
-}
-
-/** The status-line windows of any session under the profile that is signed in on the profile's own
+/** All status-line measurements from sessions under this profile signed in on the profile's own
  *  login — a session on an API key or a cloud provider says nothing about this account. */
 function statuslineLimits(
   target: QuotaTarget,
   byName: ReadonlyMap<string, Session>,
   m: MachineConfig,
-): PlanLimits | null {
-  if (target.provider !== 'claude') return null;
-  let best: PlanLimits | null = null;
+): PlanLimits[] {
+  if (target.provider !== 'claude') return [];
+  const out: PlanLimits[] = [];
   for (const name of target.sessions) {
     const session = byName.get(name);
     if (session === undefined || claudeProfile(session, m).ownCredentials) continue;
     const limits = statusLinePlanLimits(readMetricsFile(name)?.rateLimits ?? null);
-    if (limits !== null && (best === null || age(limits) > age(best))) best = limits;
+    if (limits !== null) out.push(limits);
   }
-  return best;
+  return out;
 }
 
 function viewOf(
@@ -135,8 +99,10 @@ function viewOf(
     current.label !== null &&
     current.label !== stored.label;
   const record = identityChanged ? null : stored;
-  const live = statuslineLimits(target, byName, m);
-  const measured = freshestLimits(record?.limits, live);
+  // When the latest probe recorded an error (for example, the profile is signed out), do not let a
+  // frozen session status line mask the failure or overwrite the last authoritative reading.
+  const live = record?.error ? [] : statuslineLimits(target, byName, m);
+  const measured = freshestLimits(record?.limits, ...live);
   // A status line does not name the plan; the probe did, so carry its word onto the newer numbers.
   const limits =
     measured !== null && measured.plan === null && record?.plan
@@ -161,6 +127,8 @@ function viewOf(
     home: target.home,
     sessions: target.sessions,
     identityChanged,
+    loginExpiresAt: record?.loginExpiresAt ?? null,
+    signedOutAt: record?.signedOutAt ?? null,
   };
 }
 

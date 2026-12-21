@@ -2,11 +2,13 @@ import { createHash } from 'node:crypto';
 import { AppError } from 'stitchkit';
 import { supportsManagedInput } from '../agent/index.ts';
 import { stableJson } from '../agent/launch/launchInputs.ts';
+import { runtimeImageRefusal } from '../attachments/errors.ts';
 import { withPinnedAttachments } from '../attachments/pins.ts';
 import {
   requireCommunicationAuthorization,
   requireOriginatingBasis,
 } from '../chat/communicationAuthorization.ts';
+import { managedSenderRegistration } from '../chat/communicationBasis.ts';
 import { buildEnvelope } from '../chat/compose.ts';
 import { isHeadlessHumanMessage } from '../chat/headlessHuman.ts';
 import { samePrincipal, sameTarget } from '../chat/identity.ts';
@@ -27,6 +29,7 @@ import { delegationRefused } from '../delegation/resolve.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
+import { loadSessions } from '../session/registry.ts';
 import { withSessionRegistryLock } from '../session/registryLock.ts';
 import { wakeSleepingSession } from '../session/sleep/operations.ts';
 import { clearStaleRegistrationStateIfActive } from '../session/sleep/reconcile.ts';
@@ -54,13 +57,21 @@ export async function acceptControlMessage(
     input.notification ?? 'conversation',
   );
   requireCommunicationAuthorization(from, admittedOrigin, input.communicationAuthorization);
+  const localSender = from.machine === m.rcPrefix;
+  const senderRegistration =
+    localSender &&
+    from.kind === 'managed' &&
+    input.communicationAuthorization?.basis === 'peer-letter'
+      ? managedSenderRegistration(m.rcPrefix, from, loadSessions(m))
+      : undefined;
   const communicationReceipt = requireOriginatingBasis(
     from,
     input.target,
     input.communicationAuthorization,
     // Only a caller whose records live here can have a reference resolved against them.
-    from.machine === m.rcPrefix ? localMessageLookup(m) : null,
+    localSender ? localMessageLookup(m) : null,
     input.task,
+    senderRegistration,
   );
   const target = controlTarget(m, input.target);
   const accept = () =>
@@ -181,6 +192,10 @@ export async function acceptControlMessage(
         // never reads them. The caller saw success and the model never saw the image.
         if (input.images.length > 0 && !runtimeCapabilities(session).imageInput)
           throw refusals.errors.UNSUPPORTED({ message: 'This runtime cannot accept image input' });
+        for (const image of input.images) {
+          const tooLarge = runtimeImageRefusal(session, image.bytes);
+          if (tooLarge !== null) throw tooLarge;
+        }
         if (delegationStopped(m, session)) delegationRefused('Delegated work has ended');
         if (hasNativeRuntime(session) && !input.defer) assertNoContextMutation(m, session);
         const selection = hasNativeRuntime(session)

@@ -79,10 +79,54 @@ export function extractMetrics(raw: string, now: number): MetricsStatus | null {
   };
 }
 
-/** A render that reports no plan windows keeps the ones an earlier render reported, with their own
- *  time: absent is not "no limit", and a refreshed time would pass old windows off as fresh. */
+/** Grace window for clock skew before treating a reported window's reset as already past. */
+const EXPIRED_WINDOW_GRACE_MS = 60_000;
+
+const resetsAtMs = (resetsAt: number): number => (resetsAt < 1e12 ? resetsAt * 1000 : resetsAt);
+
+const windowAlreadyEnded = (window: RateLimitWindow | null, now: number): boolean =>
+  window !== null &&
+  window.resetsAt !== null &&
+  window.resetsAt > 0 &&
+  resetsAtMs(window.resetsAt) <= now - EXPIRED_WINDOW_GRACE_MS;
+
+const hasExpiredWindow = (limits: RateLimitsReport, now: number): boolean =>
+  windowAlreadyEnded(limits.fiveHour, now) || windowAlreadyEnded(limits.sevenDay, now);
+
+const sameWindow = (a: RateLimitWindow | null, b: RateLimitWindow | null): boolean =>
+  a === null && b === null
+    ? true
+    : a !== null && b !== null && a.pct === b.pct && a.resetsAt === b.resetsAt;
+
+const sameRateLimits = (a: RateLimitsReport, b: RateLimitsReport): boolean =>
+  sameWindow(a.fiveHour, b.fiveHour) && sameWindow(a.sevenDay, b.sevenDay);
+
+/**
+ * Carry plan windows forward without forging a fresh timestamp on repeated or idle renders.
+ *
+ * Claude Code replays its last `rate_limits` snapshot on every TUI redraw — even in idle, cleared,
+ * or resumed sessions that have not made an API turn in days. A render with no context usage and
+ * no spend (`pct === null && (costUsd === null || costUsd === 0)`) or with an already-expired
+ * window is ignored as a new measurement; an identical snapshot refreshes `at` only when `costUsd`
+ * strictly increased (confirming a real billable API turn).
+ */
 function carryLimits(previous: MetricsStatus | null, next: MetricsStatus): MetricsStatus {
-  return { ...next, rateLimits: next.rateLimits ?? previous?.rateLimits ?? null };
+  const idle = next.pct === null && (next.costUsd === null || next.costUsd === 0);
+  const incoming =
+    next.rateLimits === null || idle || hasExpiredWindow(next.rateLimits, next.ts)
+      ? null
+      : next.rateLimits;
+  if (incoming === null) return { ...next, rateLimits: previous?.rateLimits ?? null };
+  const prevLimits = previous?.rateLimits ?? null;
+  if (prevLimits !== null && sameRateLimits(prevLimits, incoming)) {
+    const spent =
+      previous !== null &&
+      previous.costUsd !== null &&
+      next.costUsd !== null &&
+      next.costUsd > previous.costUsd;
+    return { ...next, rateLimits: spent ? { ...incoming, at: next.ts } : prevLimits };
+  }
+  return { ...next, rateLimits: incoming };
 }
 
 /** How long a render count describes. Rolled forward at this age so the rate answers "how often is

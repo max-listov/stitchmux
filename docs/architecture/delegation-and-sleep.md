@@ -4,7 +4,7 @@ description: Create-time authority, native policy evidence, idle CAS и прод
 type: architecture
 status: active
 created: 2026-10-15 08:00 +07:00
-updated: 2026-12-02 19:35 +08:00
+updated: 2026-12-20 22:35 +04:00
 ---
 
 ## Authority до первого prompt
@@ -249,8 +249,10 @@ persists native history, subsequent wakes resume that history. Input remains sep
 and can perform inference on the selected model. This guarantee concerns model requests, not all
 provider metadata or account traffic.
 
-Codex app-server reports `inference: "required"`, reason `native-rollout-requires-bootstrap`:
-its current durable admission waits for rollout metadata produced by a readiness turn.
+Codex app-server advertises deferred inference with reason `native-rollout-requires-bootstrap`. The bootstrap only materializes metadata. A fresh thread
+is read with its empty history and admitted only after the exact durable rollout metadata is
+readable. A provider unable to persist an empty thread fails admission. The first authorized
+message starts the first turn, with the selection in force at delivery.
 
 Antigravity native supports read-only managed-child delegation (`policy.access === 'read-only'`)
 and `noInference: true` (`inference: "deferred"`, reason `delegated-input-only`) **only when the

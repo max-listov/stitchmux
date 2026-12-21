@@ -25,6 +25,7 @@ import {
   requireOriginatingBasis,
 } from './communicationAuthorization.ts';
 import { continuationRef } from './communicationAuthorizationSchema.ts';
+import { managedSenderRegistration } from './communicationBasis.ts';
 import { buildEnvelope } from './compose.ts';
 import { isExternalToken, lookupExternal } from './external.ts';
 import {
@@ -210,6 +211,7 @@ export async function sendLetter(
   // Resolved lazily and once: reading the ledger and outbox costs nothing on the ordinary path where
   // the basis is the user's own instruction, and the same index answers all three target shapes.
   const lookup = localMessageLookup(m);
+  const senderRegistration = managedSenderRegistration(m.rcPrefix, from, sessions);
   let communicationReceipt: ReturnType<typeof requireOriginatingBasis>;
   const unverifiedBasis = (to: ChatTarget): string | null => {
     try {
@@ -219,6 +221,7 @@ export async function sendLetter(
         communicationAuthorization,
         lookup,
         task,
+        senderRegistration,
       );
       return null;
     } catch (error) {
@@ -366,15 +369,20 @@ export async function sendLetter(
     const prior = pendingConditional(loadLedger(m), loadAcks(m), { from, to: target, task });
     for (const message of prior) appendAck(m, message.id, 'cancel', message.to);
   }
-  const envelope = buildEnvelope(from, target, body, {
-    task,
-    defer,
-    onBehalfOf,
-    notBefore,
-    communicationAuthorization,
-    communicationReceipt,
-    despitePlanLimit,
-  });
+  const envelope: ChatMessage = {
+    ...buildEnvelope(from, target, body, {
+      task,
+      defer,
+      onBehalfOf,
+      notBefore,
+      communicationAuthorization,
+      communicationReceipt,
+      despitePlanLimit,
+    }),
+    ...(localSession?.registrationGeneration === undefined
+      ? {}
+      : { registrationGeneration: localSession.registrationGeneration }),
+  };
   appendMessage(m, envelope);
   warned();
   const sleepNote =

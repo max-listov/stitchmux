@@ -36,7 +36,7 @@ import { restoreOwnedTurn } from './observer.ts';
 import { OwnedCodexProjection } from './projection.ts';
 import { type CodexRpcEvent, connectOwnedCodex } from './rpc.ts';
 import { OwnedCodexStatusWriter } from './status.ts';
-import { bootstrapOwnedThread, openOwnedThread } from './thread.ts';
+import { openOwnedThread, persistOwnedThread } from './thread.ts';
 
 /**
  * The account's plan windows, pushed by the server without being asked.
@@ -262,24 +262,17 @@ export class OwnedCodexConnection {
       this.content.publish();
       projection.reconcile(response.thread.status, 0);
       if (fresh && fork === null) {
-        await bootstrapOwnedThread({
+        await persistOwnedThread({
           executor,
           m: this.m,
           session,
-          clientId: this.initial.uuid,
           response,
           defaultEffort: resolvedEffort,
           signal,
           alive: () => this.liveExecutor(),
-          started: () => {
-            if (application !== null)
-              projection.policyEvidence(applicationPolicyEvidence(application, 'applied'));
-          },
         });
       }
-      // A newly created thread has no historical turn to restore. Its bootstrap is already observed
-      // on this connection. Asking the experimental history reader here can race native thread-store
-      // materialization (some installed stores refuse list_turns before it is available).
+      // Only a resumed or forked thread has an earlier turn to restore.
       if (!fresh || fork !== null) await restoreOwnedTurn(executor, projection, session.uuid);
       await this.refresh(session);
       const desiredEffort =

@@ -90,6 +90,9 @@ export async function cmdDaemon(args: readonly string[] = []): Promise<number> {
   const pluginActive = opts.pluginMode === true || envPluginModeEnabled();
   if (pluginActive) {
     assertPluginIsolation();
+    // Intentional process boundary: `--plugin-mode` must propagate to `loadMachineConfig()`,
+    // `ownsInstallation()`, and `tmux.ts` `instanceEnvArgs()` when spawning panes so the
+    // embedded daemon never claims the default installation or emits non-plugin panes.
     process.env.STITCHMUX_PLUGIN_MODE = '1';
   }
   const bundleTarget = pluginActive ? (runningBundlePath() ?? APP_BUNDLE) : APP_BUNDLE;

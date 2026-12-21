@@ -1,3 +1,4 @@
+import { removeCodexImageDir } from '../agent/codex/owned/images.ts';
 import { removeOpenCodeSandboxHome } from '../agent/opencode/sandboxHome.ts';
 import {
   clearMessageJournalState,
@@ -37,29 +38,36 @@ import {
 } from './sleep/store.ts';
 
 /**
- * Remove provisional overlay files and per-session OpenCode sandbox home created before a failed
- * session registration completed.
+ * Remove provisional overlay files, the per-session OpenCode sandbox home and the Codex image
+ * staging directory created before a failed session registration completed.
  */
 export function clearProvisionalSessionOverlays(
   m: MachineConfig,
-  s: Pick<Session, 'name' | 'uuid' | 'agent' | 'sandbox'>,
+  s: Pick<Session, 'name' | 'uuid' | 'agent' | 'sandbox' | 'registrationGeneration'>,
+  successor?: Session,
 ): void {
   removeMcpOverlay(m, s);
   removeEnvOverlay(m, s);
   if (s.agent === 'opencode' && s.sandbox !== undefined) removeOpenCodeSandboxHome(s);
+  if (s.agent === 'codex') removeCodexImageDir(s, successor);
 }
 
 /**
  * Forget all registration-scoped runtime journals for a removed session or an abandoned `(name, uuid)`
- * key. Provider conversation history stays on disk untouched.
+ * key. Provider conversation history stays on disk untouched. `successor` is the same registration
+ * re-pinned to another conversation: what is named by the registration rather than the uuid stays.
  */
-export function clearRemovedRegistrationState(m: MachineConfig, s: Session): void {
+export function clearRemovedRegistrationState(
+  m: MachineConfig,
+  s: Session,
+  successor?: Session,
+): void {
   clearSleepState(m, s);
   clearSelectionState(m, s);
   clearContextState(m, s);
   clearMessageJournalState(m, s);
   clearSteeringState(m, s);
-  clearProvisionalSessionOverlays(m, s);
+  clearProvisionalSessionOverlays(m, s, successor);
 }
 
 export function hasStaleNativeJournals(m: MachineConfig, s: Session): boolean {

@@ -1,5 +1,6 @@
 import { delegationStopped } from '../../../delegation/cancel.ts';
 import { recordRuntimeDiagnostic } from '../../../runtime/diagnostics.ts';
+import { registrationVerdict } from '../../../runtime/registrationGuard.ts';
 import { managedRuntimeRoot, nativeOwnerLockPath } from '../../../runtime/status.ts';
 import { privateRuntimeDirectory } from '../../../runtime/store.ts';
 import { nativeRuntimeWake } from '../../../runtime/wake.ts';
@@ -76,14 +77,9 @@ export async function runClaudeNativeProcess(
             // Compared against what the owner RESOLVED, not against what this process assumed: after a
             // fork those differ, and comparing the assumption would declare the registration changed
             // on the very first pass of a conversation this process had just correctly adopted.
-            const held = owner.identity;
-            if (
-              !current ||
-              current.archived ||
-              current.uuid !== held.uuid ||
-              current.registrationGeneration !== held.registrationGeneration ||
-              current.nativeSession?.id !== held.nativeSession?.id
-            )
+            const verdict = registrationVerdict(current, owner.identity);
+            if (verdict === 'ended') break;
+            if (verdict === 'changed')
               throw new Error('Native Claude registration changed while its writer was alive');
           }
           // A runtime that ended is a failure of this process, not a state to keep publishing.

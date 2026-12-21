@@ -133,7 +133,9 @@ const AssistantContentSchema = z.discriminatedUnion('type', [
   }),
 ]);
 
-const FileAttachmentSchema = z.object({ uri: z.string(), name: z.string().optional() });
+/** A user message's file. OpenCode 2.4 answers an inline image with its bytes in `data` and no
+ * `uri`; only `name` identifies the attachment here, and the bytes are elided before parsing. */
+const FileAttachmentSchema = z.object({ uri: z.string().optional(), name: z.string().optional() });
 
 export const V2UserMessageSchema = z.object({
   type: z.literal('user'),

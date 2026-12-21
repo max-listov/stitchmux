@@ -359,7 +359,7 @@ export async function cmdControlGrant(args: string[]): Promise<number> {
         grant.allowedWorkspaces.length === 0
       ) {
         await printLine(
-          `  warning: grant allows ${workspaceOps.join(', ')} but allowedWorkspaces is empty — creating/forking/adopting sessions will be refused in every workspace`,
+          `  warning: grant allows ${workspaceOps.join(', ')} but allowedWorkspaces is empty — creating/forking/adopting sessions or listing directories will be refused in every workspace`,
         );
       }
       await printLine(`Token (shown once): ${receipt.token}`);

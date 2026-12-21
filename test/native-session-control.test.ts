@@ -37,6 +37,7 @@ test('Claude publishes the effective mode and retains the SDK acknowledgement fo
       sdkSession: null,
       activeTurn: () => null,
       pending: new Map(),
+      resolvedFiles: new Map(),
       discovery: { m, session, projection, sdkSession: null, report },
       publish: async () => {},
       report,

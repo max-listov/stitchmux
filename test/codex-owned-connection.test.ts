@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ServerWebSocket } from 'bun';
@@ -127,34 +127,24 @@ function fixture(
           turnMessageIds.push(
             z.object({ clientUserMessageId: z.string() }).parse(message.params).clientUserMessageId,
           );
-          const rollout = join(
+          respond({ turn: { id: 'real-turn' } });
+        }
+        if (
+          message.method === 'thread/read' &&
+          publication === 'delayed' &&
+          z.object({ includeTurns: z.literal(true) }).safeParse(message.params).success
+        ) {
+          const path = join(
             codexSessionsDir,
             '2026',
             '08',
             '29',
             `rollout-2026-08-29T00-00-00-${s.uuid}.jsonl`,
           );
-          const committed = readFileSync(rollout, 'utf8').includes('"type":"session_meta"');
-          if (!committed) {
-            ws.send(
-              JSON.stringify({
-                id: message.id,
-                error: { code: -32000, message: 'thread-store internal error: rollout is empty' },
-              }),
-            );
-            // Published in ANSWER to the attempt that found it empty, not on a timer beside it.
-            // A timer decides how many attempts happen by how fast the machine is: under load the
-            // first `turn/start` arrived after the write and there was no retry to observe, so a
-            // case about retrying failed for a reason it does not test.
-            if (publication === 'delayed')
-              writeFileSync(
-                rollout,
-                `${JSON.stringify({
-                  type: 'session_meta',
-                  payload: { id: s.uuid, originator: 'test' },
-                })}\n`,
-              );
-          } else respond({ turn: { id: 'bootstrap-turn' } });
+          writeFileSync(
+            path,
+            `${JSON.stringify({ type: 'session_meta', payload: { id: s.uuid, originator: 'test' } })}\n`,
+          );
         }
         if (message.method === 'thread/resume' || message.method === 'thread/read') {
           if (message.method === 'thread/resume' && admissionRace) {
@@ -278,15 +268,15 @@ test('initial content publication failure cannot advertise Codex readiness', asy
   }
 });
 
-test('fresh admission retries the named empty-rollout failure only after committed session_meta', async () => {
+test('fresh admission materializes history with a read, without sending a turn', async () => {
   const f = fixture('delayed'),
     connection = new OwnedCodexConnection(f.m, f.s, process.pid);
   try {
     await connection.open(new AbortController().signal);
     await connection.admit(true, new AbortController().signal);
-    expect(f.requests.indexOf('thread/start')).toBeLessThan(f.requests.indexOf('turn/start'));
-    expect(f.requests.filter((method) => method === 'turn/start')).toHaveLength(2);
-    expect(f.turnMessageIds).toEqual([f.s.uuid, f.s.uuid]);
+    expect(f.requests.indexOf('thread/start')).toBeLessThan(f.requests.indexOf('thread/read'));
+    expect(f.requests).not.toContain('turn/start');
+    expect(f.turnMessageIds).toEqual([]);
     expect(f.requests).not.toContain('thread/turns/list');
   } finally {
     await connection.close('stopped');
@@ -294,25 +284,14 @@ test('fresh admission retries the named empty-rollout failure only after committ
   }
 });
 
-test('fresh managed admission applies the owner collaboration policy to every bootstrap retry', async () => {
+test('fresh managed admission validates the owner collaboration policy without model input', async () => {
   const f = fixture('delayed', true),
     connection = new OwnedCodexConnection(f.m, f.s, process.pid);
   try {
     await connection.open(new AbortController().signal);
     await connection.admit(true, new AbortController().signal);
     expect(f.requests.filter((method) => method === 'collaborationMode/list')).toHaveLength(1);
-    expect(f.turnParams).toHaveLength(2);
-    for (const params of f.turnParams)
-      expect(params).toMatchObject({
-        collaborationMode: {
-          mode: 'plan',
-          settings: {
-            model: 'model-current',
-            reasoning_effort: 'medium',
-            developer_instructions: null,
-          },
-        },
-      });
+    expect(f.turnParams).toHaveLength(0);
   } finally {
     await connection.close('stopped');
     f.close();
@@ -346,7 +325,7 @@ for (const publication of ['empty', 'malformed'] satisfies Array<'empty' | 'malf
       await expect(connection.admit(true, new AbortController().signal)).rejects.toThrow(
         'rollout metadata did not become readable',
       );
-      expect(f.requests.filter((method) => method === 'turn/start')).toHaveLength(1);
+      expect(f.requests).not.toContain('turn/start');
     } finally {
       await connection.close('stopped');
       f.close();

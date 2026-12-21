@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AttachmentReferencesOutputSchema } from '../attachments/reference.ts';
 import { ManagedPeerSchema } from '../chat/identitySchema.ts';
 import { ToolObservationSchema } from '../content/toolSchema.ts';
+import { SessionMcpServersSchema } from '../runtime/mcpOverlaySchema.ts';
 
 export const HISTORY_LIMITS = {
   entries: 64,
@@ -52,6 +53,8 @@ export const NativeForkRequestSchema = z
       .min(1)
       .max(128)
       .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/),
+    workspace: z.string().startsWith('/').max(4_096).optional(),
+    mcpServers: SessionMcpServersSchema.optional(),
   })
   .strict();
 export const ContextOperationSchema = z

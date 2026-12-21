@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { ManagedPeerOutputSchema } from '../../chat/identitySchema.ts';
 import {
+  ControlHandoffReadSchema,
+  ControlHandoffResultSchema,
+} from '../../context/handoffSchema.ts';
+import {
   CompactRequestSchema,
   ContextOperationSchema,
   NativeHistoryPageSchema,
@@ -8,6 +12,7 @@ import {
 } from '../../context/schema.ts';
 import { SelectionReadSchema } from './selection.ts';
 
+export { ControlHandoffReadSchema, ControlHandoffResultSchema };
 export const ControlHistoryReadSchema = SelectionReadSchema.extend(
   NativeHistoryQuerySchema.shape,
 ).strict();

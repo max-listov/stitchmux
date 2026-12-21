@@ -20,6 +20,7 @@ import {
 import type { MachineConfig, Session } from '../../../types.ts';
 import { VERSION } from '../../../util/version.ts';
 import { codexSelectionEvent } from '../selectionEvidence.ts';
+import { CodexTurnErrorSchema, failedCodexTurnError } from '../turnError.ts';
 import { projectNativeEvent, projectNativeRequest, resolvedRequestId } from './native.ts';
 import type { CodexRpcEvent, CodexRpcRequest } from './rpc.ts';
 import type { OwnedCodexSnapshot } from './schema.ts';
@@ -30,6 +31,7 @@ const TurnEvent = z.object({
   turn: z.object({
     id: z.string().min(1).max(256),
     status: z.enum(['inProgress', 'completed', 'interrupted', 'failed']),
+    error: CodexTurnErrorSchema.nullish(),
   }),
 });
 
@@ -141,6 +143,7 @@ export class OwnedCodexProjection {
       {
         this.revision++;
         const previous = this.value.turn;
+        const error = failedCodexTurnError(turn);
         this.value.turn = {
           id: turn.id,
           status: turn.status,
@@ -148,6 +151,7 @@ export class OwnedCodexProjection {
             event.method === 'turn/started'
               ? new Date(now).toISOString()
               : (previous?.startedAt ?? null),
+          ...(error === undefined ? {} : { error }),
         };
         this.value.connected = true;
         this.value.state =

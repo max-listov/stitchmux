@@ -480,12 +480,18 @@ test('delegated Antigravity session creates without inference, blocks workspace 
       },
       AbortSignal.timeout(15_000),
       async (machine, input) => {
+        const nativeSessionId = crypto.randomUUID();
         const s = {
           ...f.session,
           name: input.name,
           dir: input.dir,
           uuid: input.registrationGeneration ?? crypto.randomUUID(),
           registrationGeneration: input.registrationGeneration ?? crypto.randomUUID(),
+          nativeSession: {
+            runtime: 'antigravity' as const,
+            id: nativeSessionId,
+            version: '1.5.14',
+          },
           launchRecipe: input.launchRecipe,
           sandbox: input.sandbox,
         };

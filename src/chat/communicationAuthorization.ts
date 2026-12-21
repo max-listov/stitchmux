@@ -7,7 +7,11 @@ import {
   CommunicationAuthorizationInputSchema,
   CommunicationAuthorizationSchema,
 } from './communicationAuthorizationSchema.ts';
-import { type LocalMessageLookup, resolveCommunicationBasis } from './communicationBasis.ts';
+import {
+  type LocalMessageLookup,
+  resolveCommunicationBasis,
+  type SenderRegistration,
+} from './communicationBasis.ts';
 import type { ChatPrincipal, ChatTarget } from './identitySchema.ts';
 import type { MessageOrigin } from './originSchema.ts';
 
@@ -75,6 +79,7 @@ export function requireOriginatingBasis(
   evidence: CommunicationAuthorization | null | undefined,
   lookup: LocalMessageLookup | null,
   task: string | null = null,
+  senderRegistration?: SenderRegistration | null | undefined,
 ) {
   if (evidence == null) return undefined;
   if (evidence.basis === undefined)
@@ -89,7 +94,7 @@ export function requireOriginatingBasis(
       });
     return { authorization: evidence, sourceLetter: null };
   }
-  return resolveCommunicationBasis(from, to, task, evidence, lookup);
+  return resolveCommunicationBasis(from, to, task, evidence, lookup, senderRegistration);
 }
 
 /** File input keeps private quotes out of process arguments; reads have a fixed byte budget. */

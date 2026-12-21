@@ -8,6 +8,7 @@ import type { ChatPrincipal } from '../../types.ts';
 import {
   compactControlContext,
   readControlContextOperation,
+  readControlHandoff,
   readControlHistory,
 } from '../context.ts';
 import { forkControlSession } from '../fork.ts';
@@ -18,6 +19,7 @@ import { readControlPendingMessages } from '../messagePending.ts';
 import type {
   ControlCompactSchema,
   ControlContextOperationReadSchema,
+  ControlHandoffReadSchema,
   ControlHistoryReadSchema,
 } from '../schema/context.ts';
 import type {
@@ -90,6 +92,13 @@ export function conversationOperations(context: OperationContext) {
           timeoutMs: 6_000,
         })
         .catch(controlRefusal),
+    handoff: (input: z.output<typeof ControlHandoffReadSchema>, signal?: AbortSignal) =>
+      reads
+        .run(undefined, ({ signal: admitted }) => readControlHandoff(m, input, admitted), {
+          ...(signal ? { signal } : {}),
+          timeoutMs: 14_000,
+        })
+        .catch(controlRefusal),
     compact: (input: z.output<typeof ControlCompactSchema>, signal?: AbortSignal) =>
       mutations
         .run(
@@ -134,7 +143,7 @@ export function conversationOperations(context: OperationContext) {
         .run(
           undefined,
           ({ signal: admitted }) => readNativeSteering(m, principal, input, admitted),
-          { ...(signal ? { signal } : {}), timeoutMs: 5_000 },
+          { ...(signal ? { signal } : {}), timeoutMs: 15_000 },
         )
         .catch(controlRefusal),
     selection: (input: z.output<typeof SelectionReadSchema>, signal?: AbortSignal) =>

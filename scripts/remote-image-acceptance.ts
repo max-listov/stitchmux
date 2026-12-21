@@ -1,5 +1,6 @@
 import { PNG } from 'pngjs';
 import { z } from 'zod';
+import { SessionEnvironmentSchema } from '../src/runtime/envOverlaySchema.ts';
 import {
   check,
   geometryImage,
@@ -24,9 +25,34 @@ export const RemoteImageOptionsSchema = z.strictObject({
     .array(z.enum(['codex', 'opencode']))
     .min(1)
     .max(2),
+  /** A model id per runtime; without one, the first preferred image model the catalog lists. */
+  models: z
+    .strictObject({ codex: z.string().min(1).optional(), opencode: z.string().min(1).optional() })
+    .optional(),
+  /**
+   * Passed to every `session.create`. A sandboxed OpenCode session does not see the host's
+   * provider login, so its key arrives here — and only when the grant's `sessionEnvironment`
+   * names it.
+   */
+  environment: SessionEnvironmentSchema.optional(),
 });
 
-/** The caller supplies the supported authenticated cross-machine service transport. */
+/** Image models tried in order when no model is named; catalogs differ from machine to machine. */
+const OPENCODE_IMAGE_MODELS = [
+  'google/gemini-2.5-flash',
+  'google/gemini-3-flash-preview',
+  'google/gemini-3.1-flash-lite',
+  'google/gemini-2.5-flash-lite',
+];
+
+/**
+ * The caller supplies the supported authenticated cross-machine service transport.
+ *
+ * The sandbox a session runs in is the authenticating App Grant's, not a `session.create` field:
+ * to accept images in sandboxed sessions, authenticate with a grant whose policy sets
+ * `sandbox: 'workspace-strict'` (and, for OpenCode, `sessionEnvironment` naming the provider key
+ * passed as `environment`).
+ */
 export async function remoteImageAcceptance(service: ImageService, input: unknown) {
   const options = RemoteImageOptionsSchema.parse(input);
   const created: ImageSession[] = [];
@@ -35,13 +61,16 @@ export async function remoteImageAcceptance(service: ImageService, input: unknow
     for (const runtime of options.runtimes) {
       const models = await modelCatalog({ service }, runtime);
       const eligible = models.filter((model) => model.inputModalities.includes('image'));
+      const named = options.models?.[runtime];
       const model =
-        runtime === 'codex'
-          ? (eligible.find((row) => row.id === 'gpt-5.6-luna') ?? eligible[0])
-          : eligible.find(
-              (row) => row.provider === 'openrouter' && row.id === 'google/gemini-2.5-flash',
-            );
-      check(model, `No configured ${runtime} image model`);
+        named !== undefined
+          ? eligible.find((row) => row.id === named)
+          : runtime === 'codex'
+            ? (eligible.find((row) => row.id === 'gpt-5.6-luna') ?? eligible[0])
+            : OPENCODE_IMAGE_MODELS.map((id) =>
+                eligible.find((row) => row.provider === 'openrouter' && row.id === id),
+              ).find((row) => row !== undefined);
+      check(model, `No configured ${runtime} image model${named ? ` named ${named}` : ''}`);
       const provider = runtime === 'codex' ? 'openai' : model.provider;
       check(provider, 'Native image model has no provider identity');
       const request = {
@@ -50,6 +79,7 @@ export async function remoteImageAcceptance(service: ImageService, input: unknow
         workspace: options.workspace,
         runtime,
         modelSelection: { provider, model: model.model ?? model.id },
+        ...(options.environment === undefined ? {} : { environment: options.environment }),
       };
       const session = await service['session.create'](request);
       created.push(session);

@@ -73,6 +73,15 @@ Close task checkboxes only against actual evidence. Implementation documentation
 meaningful code commit, not an unsolicited separate bookkeeping commit. Documentation-only work
 does not require a runtime version bump or rollout.
 
+### A consumer's request is exercised from the working tree before any release
+When the work answers another project's request, its result reaches that consumer as a build of
+this working tree on the owned machines (the private working repository's live-apply tooling),
+and the consumer exercises it there. Its remarks are further iterations on the same tree, not
+new versions. Commit and release follow the maintainer's word, usually once the consumer has
+exercised the change: a release spends a version and a release window on a change that may
+still move. A session does not offer them or end its turn waiting for them; it ends by naming
+what was delivered where, how it was checked, and what the consumer should exercise.
+
 ### Required order: finish → document → done/ → commit → release
 1. Finish the implementation and its authorized checks.
 2. Update the affected architecture documentation and record `## Что сделано` in the task with

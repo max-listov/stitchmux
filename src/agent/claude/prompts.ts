@@ -45,7 +45,9 @@ const MENU_CURSOR_RE = /❯\s*\d+\.\s/;
  * is the one thing that sentence cannot be. The footer is rendered by the menu itself and appears
  * nowhere else, so it identifies the state without guessing at option shapes.
  */
-const MENU_FOOTER_RE = /Enter to confirm\s*·\s*Esc to cancel/;
+// Claude Code 2.1.348 draws it in lower case (`enter to confirm · esc to cancel`): read either, or
+// the unnumbered trust menu is missed — reported idle and never answered.
+const MENU_FOOTER_RE = /enter to confirm\s*·\s*esc to cancel/i;
 
 /**
  * The menu the pane is showing NOW, as its own text, or null when the footer on screen belongs to a

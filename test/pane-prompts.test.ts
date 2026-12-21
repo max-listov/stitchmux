@@ -110,6 +110,24 @@ test('the menu without numbers is answered too — the form the current client d
   });
 });
 
+test('the menu footer the client draws in lower case is a menu too', () => {
+  // Measured on Claude Code 2.1.348: `enter to confirm · esc to cancel`. Read case-sensitively, the
+  // trust question went unseen — the session was listed idle and waited at it for good.
+  const lower = `
+ Accessing workspace:
+ /tmp/proj
+ Security guide
+ ❯ No, exit
+   Yes, I trust this folder
+ enter to confirm · esc to cancel
+`;
+  expect(scanPane(lower).atPrompt).toBe('trust this folder');
+  expect(settleMenu(initialMenuSettle, lower, makeMachine()).action).toEqual({
+    act: 'press',
+    key: 'Down',
+  });
+});
+
 test('a declined prompt yields no key — the session waits rather than being answered for', () => {
   expect(settleMenu(initialMenuSettle, DECLARED, makeMachine()).action).toEqual({ act: 'wait' });
   expect(

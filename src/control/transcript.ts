@@ -1,5 +1,10 @@
 import type { z } from 'zod';
+import { readAntigravitySavedHistory } from '../agent/antigravity/savedHistory.ts';
 import { resolveAntigravitySubagentTranscript } from '../agent/antigravity/subagents.ts';
+import { readClaudeSavedHistory } from '../agent/claude/savedHistory.ts';
+import { readSavedHistory } from '../agent/codex/savedHistory.ts';
+import { readToolImage } from '../agent/codex/toolImage.ts';
+import { readOpenCodeSavedHistory } from '../agent/opencode/savedHistory.ts';
 import { transcriptJson } from '../context/transcriptJson.ts';
 import type { TranscriptWindowOptions } from '../context/transcriptWindow.ts';
 import type { MachineConfig } from '../types.ts';
@@ -42,5 +47,30 @@ export async function readControlTranscript(
   // says which runtime it is. Refusing here instead would send a caller looking for a fault.
   if (!answer.source.available && answer.source.error === null)
     throw refusals.errors.UNSUPPORTED({ message: 'This runtime keeps no transcript file' });
+  if (input.nativeHistory) {
+    if (input.agent !== null || input.toolImage)
+      throw refusals.errors.UNSUPPORTED({ message: 'Unsupported native history source' });
+    const nativeHistory =
+      session.agent === 'codex'
+        ? await readSavedHistory(m, session, signal)
+        : session.agent === 'antigravity'
+          ? await readAntigravitySavedHistory(m, session, signal)
+          : session.agent === 'claude'
+            ? await readClaudeSavedHistory(m, session, signal)
+            : session.agent === 'opencode'
+              ? await readOpenCodeSavedHistory(m, session, signal)
+              : null;
+    if (nativeHistory === null)
+      throw refusals.errors.UNSUPPORTED({ message: 'Unsupported native history source' });
+    return { ...answer, target: input.target, nativeHistory };
+  }
+  if (input.toolImage) {
+    if (session.agent !== 'codex' || input.agent !== null)
+      throw refusals.errors.UNSUPPORTED({ message: 'Unsupported tool image source' });
+    const toolImage = await readToolImage(m, session, input.toolImage, signal);
+    if (!toolImage)
+      throw refusals.errors.NOT_FOUND({ message: 'No matching saved image for this tool call' });
+    return { ...answer, target: input.target, toolImage };
+  }
   return { ...answer, target: input.target };
 }

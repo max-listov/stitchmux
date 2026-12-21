@@ -31,6 +31,7 @@ import {
 } from '../appServer.ts';
 import { inspectNativeCodexInput } from '../pane.ts';
 import { codexTextInput } from '../turnInput.ts';
+import { stageCodexImages } from './images.ts';
 import { startOwnedCodexTurn } from './thread.ts';
 
 export type OwnedCodexInputClient = Pick<
@@ -195,8 +196,8 @@ async function applyLocked(
       dispatchedAt: new Date().toISOString(),
     });
     const turnInput = codexTextInput(input.text);
-    for (const attachment of attachments)
-      turnInput.push({ type: 'localImage', path: attachment.path });
+    for (const path of await stageCodexImages(session, attachments))
+      turnInput.push({ type: 'localImage', path });
     // The message id is the provider's client id for this turn: it is what finds the turn again
     // when this response is lost.
     const turnId = await startOwnedCodexTurn(executor, input.messageId, turnInput, policy);

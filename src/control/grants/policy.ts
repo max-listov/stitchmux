@@ -104,6 +104,29 @@ export function assertSessionInPrincipalScope(
   }
 }
 
+/** True when canonical `target` equals canonical `root` or lies strictly inside it. */
+export function isWithinWorkspaceRoot(target: string, root: string): boolean {
+  const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
+  return target === root || target.startsWith(prefix);
+}
+
+/** Resolve the `allowedWorkspaces` confinement list for `directory.list` (`undefined` = unrestricted). */
+export function resolveDirectoryWorkspacesForGrant(
+  m: Pick<MachineConfig, 'stateDir'>,
+  principal: ChatPrincipal | undefined,
+): readonly string[] | undefined {
+  if (principal === undefined || principal.kind !== 'app-grant') return undefined;
+  const grant = requireActiveAppGrant(m, principal);
+  if (grant === null) return undefined;
+  if (grant.allowedWorkspaces === null) {
+    if (grant.scope === 'all') return undefined;
+    throw refusals.errors.FORBIDDEN({
+      message: 'App grant has no allowed workspaces configured',
+    });
+  }
+  return grant.allowedWorkspaces;
+}
+
 /** Enforce canonical `realpath`-resolved workspace confinement for an App Grant. */
 export function assertWorkspaceAllowedForGrant(grant: AppGrantRecord, workspacePath: string): void {
   if (grant.allowedWorkspaces === null) {
@@ -114,7 +137,7 @@ export function assertWorkspaceAllowedForGrant(grant: AppGrantRecord, workspaceP
   }
   if (grant.allowedWorkspaces.length === 0)
     throw refusals.errors.FORBIDDEN({
-      message: 'App grant does not permit creating sessions in any workspace',
+      message: 'App grant does not permit access to any workspace',
     });
   let resolvedTarget: string;
   try {
@@ -130,8 +153,7 @@ export function assertWorkspaceAllowedForGrant(grant: AppGrantRecord, workspaceP
     } catch {
       continue;
     }
-    const prefix = resolvedRoot.endsWith(sep) ? resolvedRoot : `${resolvedRoot}${sep}`;
-    if (resolvedTarget === resolvedRoot || resolvedTarget.startsWith(prefix)) return;
+    if (isWithinWorkspaceRoot(resolvedTarget, resolvedRoot)) return;
   }
   throw refusals.errors.FORBIDDEN({
     message: 'Workspace is outside the App Grant allowedWorkspaces',

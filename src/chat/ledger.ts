@@ -185,14 +185,26 @@ export async function appendMessageOnce(
 export function admitOnce(m: MachineConfig, msg: ChatMessage): boolean {
   const prior = loadLedger(m).find((item) => item?.id === msg.id);
   if (prior) {
-    // Native selection can be resolved by the recipient on first append. All caller-supplied
-    // immutable fields, including provenance/audience, must match on a transport retry.
-    const { turnOptions: acceptedOptions, ...accepted } = prior;
-    const { turnOptions: requestedOptions, ...requested } = msg;
+    // Native selection and recipient registrationGeneration can be resolved by the recipient on
+    // first append. All caller-supplied immutable fields, including provenance/audience, must
+    // match on a transport retry.
+    const {
+      turnOptions: acceptedOptions,
+      registrationGeneration: acceptedGeneration,
+      ...accepted
+    } = prior;
+    const {
+      turnOptions: requestedOptions,
+      registrationGeneration: requestedGeneration,
+      ...requested
+    } = msg;
     if (
       stableJson(accepted) !== stableJson(requested) ||
       (requestedOptions !== undefined &&
-        stableJson(acceptedOptions) !== stableJson(requestedOptions))
+        stableJson(acceptedOptions) !== stableJson(requestedOptions)) ||
+      (requestedGeneration !== undefined &&
+        acceptedGeneration !== undefined &&
+        acceptedGeneration !== requestedGeneration)
     )
       throw refusals.errors.IDEMPOTENCY_CONFLICT({
         message: 'Message ID already belongs to a different request',

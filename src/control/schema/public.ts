@@ -21,6 +21,7 @@ export {
   type AttachmentMediaType,
   AttachmentMediaTypeSchema,
   type AttachmentReference,
+  AttachmentReferenceOutputSchema,
   AttachmentReferenceSchema,
   AttachmentReferencesSchema,
 } from '../../attachments/reference.ts';
@@ -84,6 +85,10 @@ export {
   type ChatTarget,
   ChatTargetSchema,
 } from '../../chat/identitySchema.ts';
+export {
+  type LetterRequest,
+  LetterRequestSchema,
+} from '../../chat/letterRequestSchema.ts';
 export {
   MESSAGE_OPERATION_LIMITS,
   type MessageOperationEvidence,
@@ -168,6 +173,17 @@ export {
   type ExactMessageResult,
   ExactMessageResultSchema,
 } from '../../context/exactMessageSchema.ts';
+export {
+  type ControlHandoffRead,
+  ControlHandoffReadSchema,
+  type ControlHandoffResult,
+  ControlHandoffResultSchema,
+  HANDOFF_LIMITS,
+  type HandoffMessage,
+  HandoffMessageSchema,
+  type HandoffNotTransferredKind,
+  HandoffNotTransferredKindSchema,
+} from '../../context/handoffSchema.ts';
 export { type MessageSender, MessageSenderSchema } from '../../context/messageSenderSchema.ts';
 export {
   type NativeForkRequest,
@@ -204,6 +220,8 @@ export {
 } from '../../delegation/applicationSchema.ts';
 export {
   DelegatedPolicySchema,
+  DelegationCancelReceiptSchema,
+  DelegationCancelSchema,
   DelegationEvidenceSchema,
   DelegationRequestSchema,
   DelegationSchema,
@@ -223,6 +241,10 @@ export {
   ProjectedPlanLimitsSchema,
   RemoteSessionSchema,
 } from '../../fleet/fleetSchema.ts';
+export {
+  DaemonPerformanceSchema,
+  type PerformanceScope,
+} from '../../monitoring/performanceSchema.ts';
 export {
   ApplicationPolicyEvidenceSchema,
   ApplicationPolicyMetadataSchema,
@@ -337,6 +359,8 @@ export {
   IdleProofSchema,
   PinReceiptSchema,
   PinRequestSchema,
+  SleepIdleRequestSchema,
+  SleepIdleResultSchema,
   SleepReceiptSchema,
   SleepRequestSchema,
   SleepTargetSchema,
@@ -534,6 +558,8 @@ export {
   ControlRowSchema,
 } from './core.ts';
 export {
+  type ControlDirectoryEntryKind,
+  ControlDirectoryEntryKindSchema,
   type ControlDirectoryRead,
   ControlDirectoryReadSchema,
   type ControlDirectoryResult,
@@ -543,6 +569,8 @@ export * from './externalAdopt.ts';
 export {
   CONTROL_MESSAGE_BODY_MAX,
   CONTROL_MESSAGE_MAX_JSON_BODY_BYTES,
+  ControlMessageCancelReceiptSchema,
+  ControlMessageCancelSchema,
   type ControlMessagePendingItem,
   ControlMessagePendingItemSchema,
   type ControlMessagePendingRead,
@@ -567,7 +595,12 @@ export {
   ControlNativeResponseSchema,
   type ControlNativeSnapshot,
   ControlNativeSnapshotSchema,
+  ControlTranscriptReadSchema,
+  ControlTranscriptResultSchema,
+  RecordedNativeHistorySchema,
+  RecordedTurnModelSchema,
 } from './native.ts';
+export { PerformanceConfigureSchema } from './performance.ts';
 export {
   ChatLogReadSchema,
   ExactMessageReadSchema,
@@ -577,6 +610,28 @@ export {
 } from './reading.ts';
 // The refusal table: every code a call can be refused with, its status, `retryable` and default text.
 export { type RefusalCode, refusals } from './refusals.ts';
+export {
+  ControlBackgroundStopReceiptSchema,
+  ControlBackgroundStopSchema,
+  ControlCommandCatalogSchema,
+  ControlCommandsReadSchema,
+  ControlMcpControlReceiptSchema,
+  ControlMcpControlSchema,
+  ControlMcpListSchema,
+  ControlMcpReadSchema,
+  ControlPermissionModeReceiptSchema,
+  ControlPermissionModeSchema,
+  ControlPermissionReadSchema,
+  ControlPermissionResultSchema,
+  ControlPermissionUpdateSchema,
+  ControlRewindReceiptSchema,
+  ControlRewindSchema,
+  ControlRunCommandReceiptSchema,
+  ControlRunCommandSchema,
+  ControlWaitResultSchema,
+  ControlWaitSchema,
+  currentControlSnapshot,
+} from './runtimeOps.ts';
 export {
   SelectionReadSchema,
   SelectionResultSchema,
@@ -588,6 +643,10 @@ export {
   type ControlCreateReceipt,
   ControlCreateReceiptSchema,
   ControlCreateSchema,
+  type ControlRename,
+  type ControlRenameReceipt,
+  ControlRenameReceiptSchema,
+  ControlRenameSchema,
 } from './session.ts';
 export {
   type SessionChatRequest,

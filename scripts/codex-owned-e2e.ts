@@ -31,6 +31,8 @@ if (
 )
   throw new Error('Probe must be isolated, with no Telegram or fleet routes');
 const cli = process.argv[3] ?? join(process.cwd(), 'src/cli.ts');
+const phaseIndex = process.argv.indexOf('--phase');
+const phase = phaseIndex === -1 ? undefined : process.argv[phaseIndex + 1];
 const env: Record<string, string> = {
   STITCHMUX_CONFIG: config,
   STITCHMUX_STATE_DIR: m.stateDir,
@@ -85,6 +87,31 @@ function snapshot(s: Session) {
 }
 function progress(phase: string, evidence: unknown) {
   console.log(JSON.stringify({ phase, evidence }));
+}
+
+if (phase === 'resident-reads') {
+  check(
+    process.env.STITCHMUX_CONFIG === config && process.env.STITCHMUX_STATE_DIR === m.stateDir,
+    'Resident-reads phase must receive isolated STITCHMUX_CONFIG and STITCHMUX_STATE_DIR via env',
+  );
+  const cpu = process.cpuUsage(),
+    started = performance.now(),
+    rss = process.memoryUsage().rss;
+  const reads = await Promise.all(
+    Array.from({ length: 100 }, () =>
+      readCodexRuntime({ session: a.name, threadId: a.uuid, timeoutMs: 1000 }),
+    ),
+  );
+  check(
+    reads.every((read) => read.status === 'live' && read.snapshot?.threadId === a.uuid),
+    'Resident concurrency returned missing/wrong identity',
+  );
+  progress('100-concurrent-native-reads', {
+    elapsedMs: performance.now() - started,
+    cpu: process.cpuUsage(cpu),
+    rssDelta: process.memoryUsage().rss - rss,
+  });
+  process.exit(0);
 }
 
 // Establish a positive known case before any waiting loop; an empty/broken reader cannot pass.
@@ -173,23 +200,17 @@ try {
   await rpc.close();
 }
 
-process.env.STITCHMUX_CONFIG = config;
-process.env.STITCHMUX_STATE_DIR = m.stateDir;
-const cpu = process.cpuUsage(),
-  started = performance.now(),
-  rss = process.memoryUsage().rss;
-const reads = await Promise.all(
-  Array.from({ length: 100 }, () =>
-    readCodexRuntime({ session: a.name, threadId: a.uuid, timeoutMs: 1000 }),
-  ),
+const residentChild = Bun.spawn(
+  [
+    process.execPath,
+    '--no-env-file',
+    import.meta.filename,
+    config,
+    cli,
+    '--phase',
+    'resident-reads',
+  ],
+  { env, cwd: root, stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
 );
-check(
-  reads.every((read) => read.status === 'live' && read.snapshot?.threadId === a.uuid),
-  'Resident concurrency returned missing/wrong identity',
-);
-progress('100-concurrent-native-reads', {
-  elapsedMs: performance.now() - started,
-  cpu: process.cpuUsage(cpu),
-  rssDelta: process.memoryUsage().rss - rss,
-});
+check((await residentChild.exited) === 0, 'Resident-reads child phase failed');
 progress('completed-initial-e2e', { config, identityA: a.uuid, identityB: b.uuid });

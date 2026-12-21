@@ -2,6 +2,7 @@ import type { ExecutorDelta } from 'stitchkit/agent-executor';
 import type { AcpDriverConfig } from 'stitchkit/agent-executor/acp';
 import type { ToolLocation } from '../../content/toolSchema.ts';
 import type { DelegatedAntigravityOptions } from '../../delegation/antigravity.ts';
+import { RUNTIME_IMAGE_BYTES } from '../../runtime/capabilities.ts';
 import { mergeMcpServers, readMcpOverlay, toAcpMcpServers } from '../../runtime/mcpOverlay.ts';
 import {
   createSessionProcessSandbox,
@@ -316,6 +317,25 @@ export function configuredAntigravityAcpMode(
   }
 }
 
+const UNSUPPORTED_AUTO_MODE_RE = /The ACP agent's mode option has no value auto\b/i;
+
+/** True when `agy acp` rejected ACP mode `auto` because this host/platform omits it from `mode`. */
+export function isUnsupportedAntigravityAutoMode(error: unknown): boolean {
+  return error instanceof Error && UNSUPPORTED_AUTO_MODE_RE.test(error.message);
+}
+
+/**
+ * Pick the safest non-`auto` ACP mode value when `agy acp` omits `auto` and we reopen with
+ * `--dangerously-skip-permissions`: prefer `accept-edits` when offered, otherwise omit `mode`.
+ */
+export function antigravityAutoFallbackMode(error: unknown): string | null {
+  if (!(error instanceof Error)) return null;
+  const match = /\(offered:\s*([^)]+)\)/i.exec(error.message);
+  if (match === null) return null;
+  const offered = (match[1] ?? '').split(',').map((s) => s.trim());
+  return offered.includes('accept-edits') ? 'accept-edits' : null;
+}
+
 /** Build the `stitchkit/agent-executor/acp` driver configuration for one managed Antigravity session. */
 export function buildAntigravityDriverConfig(input: {
   m: MachineConfig;
@@ -326,6 +346,10 @@ export function buildAntigravityDriverConfig(input: {
   extraEnv: Readonly<Record<string, string>>;
   delegated: DelegatedAntigravityOptions | null;
   sandboxProfile: SandboxPolicy | undefined;
+  /** Override ACP `mode` after `auto` was rejected (`null` omits `mode`). Ignored for delegated/sandboxed sessions. */
+  modeOverride?: string | null | undefined;
+  /** Pass `--dangerously-skip-permissions` when ACP lacks `auto` on an authorized bypass session. Ignored for delegated/sandboxed sessions. */
+  dangerouslySkipPermissions?: boolean | undefined;
   resolveFile: (reference: string) => Promise<Uint8Array>;
   onUpdate?: AcpDriverConfig['onUpdate'];
   watchPromptOutcome?: AcpDriverConfig['watchPromptOutcome'];
@@ -340,18 +364,22 @@ export function buildAntigravityDriverConfig(input: {
     session.registrationGeneration !== undefined &&
     savedMode.phase === 'complete' &&
     savedMode.generation === session.registrationGeneration;
+  const allowBypassFlag =
+    delegated === null && sandboxProfile === undefined && input.dangerouslySkipPermissions === true;
   const desiredMode =
     delegated !== null
       ? undefined
-      : hasSavedModeForGeneration
-        ? shouldRestoreMode(savedMode, session.registrationGeneration)
-          ? toAcpMode(savedMode.mode)
-          : toAcpMode('default')
-        : configuredAntigravityAcpMode(
-            session.permissionMode ?? m.permissionMode,
-            UID === 0,
-            m.allowEscalatedUnderRoot,
-          );
+      : sandboxProfile === undefined && input.modeOverride !== undefined
+        ? (input.modeOverride ?? undefined)
+        : hasSavedModeForGeneration
+          ? shouldRestoreMode(savedMode, session.registrationGeneration)
+            ? toAcpMode(savedMode.mode)
+            : toAcpMode('default')
+          : configuredAntigravityAcpMode(
+              session.permissionMode ?? m.permissionMode,
+              UID === 0,
+              m.allowEscalatedUnderRoot,
+            );
   const savedSelection = readSelection(m, session)?.options;
   const desiredModel =
     savedSelection?.runtime === 'antigravity'
@@ -377,6 +405,7 @@ export function buildAntigravityDriverConfig(input: {
     executable,
     args: antigravityAcpArgs(dirFlags, {
       sandbox: sandboxProfile !== undefined || delegated !== null,
+      ...(allowBypassFlag ? { dangerouslySkipPermissions: true } : {}),
       ...(delegated === null
         ? {}
         : { includeDefaultCustomizations: delegated.includeDefaultCustomizations }),
@@ -418,6 +447,8 @@ export function buildAntigravityDriverConfig(input: {
         }),
     ambient: buildAntigravityProcessEnv(),
     resolveFile: input.resolveFile,
+    // The bound admission enforced, stated rather than left to the driver's own default.
+    maxImageBytes: RUNTIME_IMAGE_BYTES.antigravity,
     stdoutLineFilter: antigravityStdoutLineFilter,
     ...(input.onUpdate === undefined ? {} : { onUpdate: input.onUpdate }),
     ...(input.watchPromptOutcome === undefined

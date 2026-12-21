@@ -312,6 +312,8 @@ test('fleetAccounts keeps unlabelled measured profiles separate per machine and 
         home: null,
         sessions: [],
         identityChanged: false,
+        loginExpiresAt: null,
+        signedOutAt: null,
       },
     },
     {
@@ -326,6 +328,8 @@ test('fleetAccounts keeps unlabelled measured profiles separate per machine and 
         home: null,
         sessions: [],
         identityChanged: false,
+        loginExpiresAt: null,
+        signedOutAt: null,
       },
     },
   ]);
@@ -366,6 +370,8 @@ test('fleetAccounts keeps unlabelled measured profiles separate per machine and 
           attemptedAt: new Date(NOW).toISOString(),
           home: null,
           sessions: [],
+          loginExpiresAt: null,
+          signedOutAt: null,
         },
       ],
     },
@@ -390,6 +396,8 @@ test('fleetAccounts keeps unlabelled measured profiles separate per machine and 
       sessions: 0,
       error: null,
       attemptedAt: new Date(NOW).toISOString(),
+      loginExpiresAt: null,
+      signedOutAt: null,
     },
   ]);
 });

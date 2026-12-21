@@ -153,6 +153,8 @@ function configuredProfileView(
     home: dir,
     sessions: [],
     identityChanged,
+    loginExpiresAt: record?.loginExpiresAt ?? null,
+    signedOutAt: record?.signedOutAt ?? null,
   };
 }
 

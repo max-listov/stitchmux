@@ -100,6 +100,7 @@ export async function withAttachmentStore<T>(
       }
     }
     if (signal?.aborted) throw signal.reason;
+    if (error instanceof AttachmentFault && error.refusal !== undefined) throw error.refusal;
     throw attachmentRefusal();
   }
 }

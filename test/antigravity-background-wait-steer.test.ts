@@ -34,7 +34,7 @@ import { readContent } from '../src/content/read.ts';
 import * as runtimeInput from '../src/runtime/input.ts';
 import { readRuntimeInput } from '../src/runtime/input.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
-import { isSafeForRuntimeBundleHandover } from '../src/session/bundleHandover.ts';
+import { isSafeForRuntimeBundleHandover } from '../src/session/handoverEligibility.ts';
 import { appendSession } from '../src/session/registry.ts';
 import { writeLaunchStamp } from '../src/session/status.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';

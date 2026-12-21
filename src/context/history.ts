@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { stagedCodexImagePointer } from '../agent/codex/owned/images.ts';
 import { attachmentPath } from '../attachments/files.ts';
 import type { AttachmentReference } from '../attachments/reference.ts';
 import { withAttachmentStore } from '../attachments/store.ts';
@@ -101,7 +102,7 @@ export async function historyImageReferences(
       // repeated image) is authoritative even if these assets were first pinned in another turn.
       const references = pointers
         .flatMap((pointer) => {
-          const reference = byPointer.get(pointer);
+          const reference = byPointer.get(stagedCodexImagePointer(pointer) ?? pointer);
           return reference ? [reference] : [];
         })
         .slice(0, 4);
@@ -111,7 +112,7 @@ export async function historyImageReferences(
     signal,
   );
 }
-function boundedText(text: string, max: number): { text: string; omitted: number } {
+export function boundedText(text: string, max: number): { text: string; omitted: number } {
   const bytes = Buffer.from(text);
   if (bytes.length <= max) return { text, omitted: 0 };
   let end = max;

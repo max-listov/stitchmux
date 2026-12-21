@@ -159,6 +159,7 @@ export function nativeRuntimeWake(m: MachineConfig, s: Session, signal: AbortSig
       ...[
         'input',
         'interrupt',
+        'steer',
         'permission-mode',
         'rewind',
         'mcp-control',

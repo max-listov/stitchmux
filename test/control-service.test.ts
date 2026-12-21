@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
 import { OperationEffectSchema } from 'stitchkit/contract';
+import { z } from 'zod';
+import * as packageRoot from '../src/client.ts';
 import { controlContract } from '../src/control/schema/contract.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
 
@@ -79,4 +81,23 @@ test('createInjectedControlClient performs no retry on failing idempotent operat
 
   await expect(client['directory.list']({})).rejects.toThrow('simulated transport uncertainty');
   expect(calls).toBe(1);
+});
+
+test('the input and output schema of every operation is exported by name from the package root', () => {
+  // A consumer validating a call it makes, or an answer it stores, imports the schema by name. Reaching
+  // it through `controlContract.endpoints[id]` works, but a schema missing from the root is one the
+  // package never promised. An operation with no input, or one with no fields, has nothing to validate.
+  const exported = new Set<unknown>(Object.values(packageRoot));
+  const empty = (schema: unknown) =>
+    schema === undefined ||
+    (schema instanceof z.ZodObject && Object.keys(schema.shape).length === 0);
+  const unexported = endpoints.flatMap(([id, endpoint]) =>
+    Object.entries({
+      input: 'input' in endpoint ? endpoint.input : undefined,
+      output: endpoint.output,
+    })
+      .filter(([, schema]) => !exported.has(schema) && !empty(schema))
+      .map(([side]) => `${id}.${side}`),
+  );
+  expect(unexported).toEqual([]);
 });

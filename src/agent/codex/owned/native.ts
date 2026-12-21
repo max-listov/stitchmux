@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { NativeItem, NativePendingRequest } from '../../../runtime/projectionSchema.ts';
+import { CodexTurnErrorSchema, failedCodexTurnError } from '../turnError.ts';
 import type { CodexRpcEvent, CodexRpcRequest } from './rpc.ts';
 
 const ItemEvent = z.object({
@@ -29,7 +30,7 @@ const UsageEvent = z.object({
 });
 const TurnEvent = z.object({
   threadId: z.string(),
-  turn: z.object({ id: z.string(), status: z.string() }),
+  turn: z.object({ id: z.string(), status: z.string(), error: CodexTurnErrorSchema.nullish() }),
 });
 const ApprovalRequest = z.object({
   threadId: z.string(),
@@ -153,6 +154,7 @@ export function projectNativeEvent(
   if (event.method === 'turn/completed') {
     const parsed = TurnEvent.safeParse(event.params);
     if (!parsed.success || parsed.data.threadId !== threadId) return null;
+    const error = failedCodexTurnError(parsed.data.turn);
     return {
       ...base,
       kind: 'terminal',
@@ -160,8 +162,9 @@ export function projectNativeEvent(
       nativeId: parsed.data.turn.id,
       turnId: parsed.data.turn.id,
       status: parsed.data.turn.status.slice(0, 64),
-      text: null,
+      text: error?.message ?? null,
       tool: null,
+      ...(error === undefined ? {} : { error }),
     };
   }
   return null;

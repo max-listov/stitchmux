@@ -424,8 +424,8 @@ export const COMMANDS: HelpEntry[] = [
       { name: 'json', kind: 'boolean' },
     ],
     args: 'list|doctor|login [--agent claude|antigravity] [--profile NAME] [--json]',
-    desc: 'list local Claude Code or Antigravity profiles, check a profile with doctor, or sign in to an isolated Antigravity profile',
-    example: 'stitchmux profiles doctor --agent antigravity --profile 2',
+    desc: "list local Claude Code or Antigravity profiles, check a profile with doctor (signed in, and when the login ends), or sign in to one with login — for Claude that runs the vendor's own `claude auth login` in that profile's directory; once the login is back the daemon restarts the profile's sessions that were running on the ended one",
+    example: 'stitchmux profiles login --profile 2',
   },
   {
     verb: 'accounts',
@@ -435,7 +435,7 @@ export const COMMANDS: HelpEntry[] = [
       { name: 'local', kind: 'boolean' },
     ],
     args: '[--json] [--refresh] [--local]',
-    desc: 'every signed-in Claude, Codex and Antigravity account — across all fleet machines, including profiles that nobody runs a session under — with plan windows, where each number came from (native, statusline, probe) and how old it is; --refresh asks the vendors now instead of trusting the last measurement; --local skips the peers',
+    desc: 'every signed-in Claude, Codex and Antigravity account — across all fleet machines, including profiles that nobody runs a session under — with plan windows, where each number came from (native, statusline, probe) and how old it is; a "login ends" line gives when the login of each profile runs out (⚠ within three days), a sign-in that fails on a machine where no session uses it is shown as "not in use" instead of as a failure of the account; --refresh asks the vendors now on every machine instead of trusting the last measurement; --local skips the peers',
     example: 'stitchmux accounts --json',
   },
   {

@@ -22,10 +22,28 @@ export const ATTACHMENT_LIMITS = {
    * for a one-pixel PNG, against the previous five-second bound — a margin of about one and a half,
    * and a machine can be busier than that. Past it a perfectly good image is refused as
    * unavailable, and the caller is told nothing that would let them tell "too busy" from "not an
-   * image". Thirty seconds is nowhere near a legitimate decode and still ends a hang.
+   * image". Twenty seconds is six times the slowest start measured and still ends a hang.
+   *
+   * It cannot be longer: `attachment.finalize` waits for the decoder inside one control call, and
+   * the fleet's service transport ends every call at thirty seconds (`SERVICE_MAX_TIMEOUT_MS`).
    */
-  decodeDeadlineMs: 30_000,
+  decodeDeadlineMs: 20_000,
 };
+
+/**
+ * Finalize runs the decoder, which has a deadline of its own; the call around it gets that deadline
+ * and the store read and commit on either side. Any shorter bound ends a decode its own deadline
+ * still allows, and the caller is told the upload timed out when the image was fine.
+ */
+export const ATTACHMENT_FINALIZE_TIMEOUT_MS = ATTACHMENT_LIMITS.decodeDeadlineMs + 5_000;
+
+/**
+ * How long a client waits for `attachment.finalize`: the daemon's own bound and a few seconds for
+ * its answer to arrive, which is the whole thirty seconds the service transport allows a call.
+ * Declared on the endpoint, so every client of the contract waits this long whatever its default —
+ * a client that gives up first reports a timeout for an image the daemon then accepts.
+ */
+export const ATTACHMENT_FINALIZE_CLIENT_TIMEOUT_MS = ATTACHMENT_FINALIZE_TIMEOUT_MS + 5_000;
 
 export const AttachmentMediaTypeSchema = z.enum(['image/png', 'image/jpeg']);
 export const AttachmentDigestSchema = z.string().regex(/^[0-9a-f]{64}$/);

@@ -1,8 +1,21 @@
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { writeRuntimeInput } from '../src/runtime/input.ts';
+import { writeRuntimeInterrupt } from '../src/runtime/interrupt.ts';
+import { managedRuntimeRoot } from '../src/runtime/status.ts';
 import { readPrivateJson } from '../src/runtime/store.ts';
+import { makeMachine, makeSession } from './helpers.ts';
 
 test('private snapshots keep callers separate and observe replacement, permissions and links', () => {
   const root = mkdtempSync('/tmp/stitchmux-private-snapshot-');
@@ -30,6 +43,55 @@ test('private snapshots keep callers separate and observe replacement, permissio
     expect(readPrivateJson(path, schema)).toBeNull();
     rmSync(path);
     expect(readPrivateJson(path, schema)).toBeNull();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('writeRuntimeInput creates a 0700 runtime directory and rejects an accessible one', async () => {
+  const root = mkdtempSync('/tmp/stitchmux-runtime-input-');
+  const machine = makeMachine({ stateDir: root, rcPrefix: 'host-a' });
+  const fresh = makeSession({ name: 'fresh', dir: root });
+  const exposed = makeSession({ name: 'exposed', dir: root });
+  const sample = {
+    messageId: crypto.randomUUID(),
+    nativeId: 'msg_1',
+    text: 'ping',
+    phase: 'queued' as const,
+  };
+  try {
+    await writeRuntimeInput(machine, fresh, sample);
+    expect(lstatSync(managedRuntimeRoot(machine, fresh)).mode & 0o777).toBe(0o700);
+    const exposedDir = managedRuntimeRoot(machine, exposed);
+    mkdirSync(exposedDir, { recursive: true });
+    chmodSync(exposedDir, 0o755);
+    await expect(writeRuntimeInput(machine, exposed, sample)).rejects.toThrow(
+      'Runtime directory must be a private directory owned by the current user',
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('defineMailbox.write creates a 0700 runtime directory and rejects an accessible one', async () => {
+  const root = mkdtempSync('/tmp/stitchmux-runtime-mailbox-');
+  const machine = makeMachine({ stateDir: root, rcPrefix: 'host-a' });
+  const fresh = makeSession({ name: 'fresh', dir: root });
+  const exposed = makeSession({ name: 'exposed', dir: root });
+  const sample = {
+    generation: crypto.randomUUID(),
+    turnId: 'turn-1',
+    phase: 'queued' as const,
+  };
+  try {
+    await writeRuntimeInterrupt(machine, fresh, sample);
+    expect(lstatSync(managedRuntimeRoot(machine, fresh)).mode & 0o777).toBe(0o700);
+    const exposedDir = managedRuntimeRoot(machine, exposed);
+    mkdirSync(exposedDir, { recursive: true });
+    chmodSync(exposedDir, 0o755);
+    await expect(writeRuntimeInterrupt(machine, exposed, sample)).rejects.toThrow(
+      'Runtime directory must be a private directory owned by the current user',
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

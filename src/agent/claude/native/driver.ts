@@ -11,6 +11,7 @@ import type {
 } from 'stitchkit/agent-executor/claude-sdk';
 import { isClaudeProfileBinding } from '../../../config/antigravityProfileSchema.ts';
 import { delegatedClaudeOptions } from '../../../delegation/claude.ts';
+import { RUNTIME_IMAGE_BYTES } from '../../../runtime/capabilities.ts';
 import { readMcpOverlay, toClaudeSdkMcpServers } from '../../../runtime/mcpOverlay.ts';
 import {
   assertHostProcessSandboxAvailable,
@@ -148,6 +149,8 @@ export function claudeSdkDriverConfig(input: {
     ...(input.onTurnUsage === undefined ? {} : { onTurnUsage: input.onTurnUsage }),
     ...(input.onEvent === undefined ? {} : { onEvent: input.onEvent }),
     ...(input.resolveFile === undefined ? {} : { resolveFile: input.resolveFile }),
+    // The bound admission enforced, stated rather than left to the driver's own default.
+    maxImageBytes: RUNTIME_IMAGE_BYTES.claude,
     ...(input.wrapCommand === undefined ? {} : { wrapCommand: input.wrapCommand }),
   };
 }

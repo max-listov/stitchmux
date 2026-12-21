@@ -2,6 +2,7 @@ import type { AgentEngineTurn, ExecutorDelta } from 'stitchkit/agent-executor';
 import {
   type AcpConfigOption,
   type AcpDriver,
+  type AcpDriverConfig,
   type AcpSession,
   type AcpSessionUpdate,
   type AcpUpdateEvent,
@@ -48,6 +49,7 @@ import {
   ManagedRuntimeStatusWriter,
   readPriorManagedRuntimeSnapshot,
 } from '../../runtime/status.ts';
+import { readRuntimeSteer, writeRuntimeSteer } from '../../runtime/steer.ts';
 import { nativeContextWake } from '../../runtime/wake.ts';
 import { sleepBlocksStart } from '../../session/sleep/store.ts';
 import type { MachineConfig, Session } from '../../types.ts';
@@ -64,7 +66,11 @@ import {
   writeClaudeCommands,
 } from '../claude/native/commands.ts';
 import { grantIdentity } from '../launch/identityEnv.ts';
-import { buildAntigravityDriverConfig } from './acpMeta.ts';
+import {
+  antigravityAutoFallbackMode,
+  buildAntigravityDriverConfig,
+  isUnsupportedAntigravityAutoMode,
+} from './acpMeta.ts';
 import { detectAntigravityQuotaError } from './background.ts';
 import { AntigravityBackgroundTranscriptSync } from './backgroundSync.ts';
 import { AntigravityBackgroundWaitTracker } from './backgroundWait.ts';
@@ -78,6 +84,7 @@ import {
   applyAntigravityMode,
   applyAntigravityResponse,
   applyAntigravitySelectionForTurn,
+  applyAntigravitySteer,
   buildAntigravityTurnParts,
 } from './mailboxes.ts';
 import { antigravityLaunchOptions } from './namedProfiles.ts';
@@ -209,6 +216,7 @@ export class AntigravityOwner {
   private acpSession: AcpSession | null = null;
   private activeTurn: AgentEngineTurn | null = null;
   private activeTurnId: string | null = null;
+  private midTurnSteerOp: { operationId: string; generation: string; turnId: string } | null = null;
   private turnText = '';
   private hadToolCalls = false;
   private activeCompactTurnId: string | null = null;
@@ -278,6 +286,9 @@ export class AntigravityOwner {
       publishNow: () => this.publishNow(),
       report: this.report,
       onInterruptAccepted: (turnId) => this.armStopUnresponsiveTimer(turnId),
+      onSteerSubmitted: (op) => {
+        this.midTurnSteerOp = op;
+      },
     };
   }
 
@@ -347,7 +358,7 @@ export class AntigravityOwner {
 
       const watchPromptOutcome = this.buildWatchPromptOutcome(launch.dataDir);
 
-      this.driver = this.driverFactory(
+      const buildDriverConfig = (autoFallback?: { mode: string | null }): AcpDriverConfig =>
         buildAntigravityDriverConfig({
           m: this.m,
           session: this.session,
@@ -357,6 +368,9 @@ export class AntigravityOwner {
           extraEnv: sessionEnv,
           delegated,
           sandboxProfile,
+          ...(autoFallback === undefined
+            ? {}
+            : { modeOverride: autoFallback.mode, dangerouslySkipPermissions: true }),
           resolveFile: async (reference) => {
             const bytes = this.resolvedFiles.get(reference);
             if (bytes === undefined)
@@ -370,8 +384,9 @@ export class AntigravityOwner {
               await this.activeTurn.interrupt().catch(() => undefined);
             }
           },
-        }),
-      );
+        });
+      let driverConfig = buildDriverConfig();
+      this.driver = this.driverFactory(driverConfig);
 
       const resumedId =
         this.session.nativeSession?.runtime === 'antigravity'
@@ -399,6 +414,7 @@ export class AntigravityOwner {
       }
       const maxAttempts = resumedId === undefined ? 1 : ANTIGRAVITY_RESUME_MAX_ATTEMPTS;
       let acpSession: AcpSession | undefined;
+      let retriedAutoFallback = false;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
           acpSession = await this.driver.open(openInput);
@@ -406,6 +422,26 @@ export class AntigravityOwner {
         } catch (error: unknown) {
           const refused = retiredModelRefusal(error);
           if (refused !== null) throw refused;
+          if (
+            !retriedAutoFallback &&
+            delegated === null &&
+            sandboxProfile === undefined &&
+            driverConfig.mode === 'auto' &&
+            !this.abort.signal.aborted &&
+            isUnsupportedAntigravityAutoMode(error)
+          ) {
+            retriedAutoFallback = true;
+            const fallbackMode = antigravityAutoFallbackMode(error);
+            log.warn({
+              msg: 'antigravity ACP omits auto mode; reopening with --dangerously-skip-permissions',
+              name: this.session.name,
+              fallbackMode: fallbackMode ?? 'default',
+            });
+            driverConfig = buildDriverConfig({ mode: fallbackMode });
+            this.driver = this.driverFactory(driverConfig);
+            attempt -= 1;
+            continue;
+          }
           if (
             attempt < maxAttempts &&
             !this.abort.signal.aborted &&
@@ -540,6 +576,7 @@ export class AntigravityOwner {
     await applyAntigravityMode(this.mailboxes);
     await applyAntigravityResponse(this.mailboxes);
     await applyAntigravityInterrupt(this.mailboxes);
+    await applyAntigravitySteer(this.mailboxes);
     this.applyBackgroundStopHint();
     this.syncBackgroundFromTranscript(antigravityTranscriptPath(this.session, this.m));
     await this.reconcileBackgroundTasks();
@@ -587,6 +624,7 @@ export class AntigravityOwner {
       this.acpSession = null;
       this.activeTurn = null;
       this.activeTurnId = null;
+      this.midTurnSteerOp = null;
       this.turnText = '';
       this.hadToolCalls = false;
       this.backgroundWait.reset();
@@ -1333,6 +1371,7 @@ export class AntigravityOwner {
           if (this.activeTurn === turn) {
             this.activeTurn = null;
           }
+          this.midTurnSteerOp = null;
           const turnId = this.activeTurnId;
           this.activeTurnId = null;
           this.backgroundWait.reset();
@@ -1383,6 +1422,19 @@ export class AntigravityOwner {
         }
 
         if (rawDelta.type === 'error' && rawDelta.itemId.startsWith('steer-refused:')) {
+          if (this.midTurnSteerOp !== null && this.midTurnSteerOp.turnId === this.activeTurnId) {
+            const op = this.midTurnSteerOp;
+            this.midTurnSteerOp = null;
+            const current = readRuntimeSteer(this.m, this.session);
+            if (current !== null && current.operationId === op.operationId) {
+              await writeRuntimeSteer(this.m, this.session, {
+                ...current,
+                phase: 'rejected',
+                reason: rawDelta.message.slice(0, 256),
+              }).catch(() => undefined);
+            }
+            continue;
+          }
           this.clearBackgroundWaitTimer();
           this.clearStopUnresponsiveTimer();
           this.promptWatchdog.disarm();

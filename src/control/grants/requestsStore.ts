@@ -74,7 +74,7 @@ export async function createGrantPairingRequest(
   const workspaceOps = workspaceRequiredOperations(operations);
   if (workspaceOps.length > 0 && allowedWorkspaces !== null && allowedWorkspaces.length === 0) {
     throw refusals.errors.INVALID_INPUT({
-      message: `A grant requesting ${workspaceOps.join(', ')} requires allowedWorkspaces (or scope "all" with allowedWorkspaces: null); omit those operations for a non-creating grant`,
+      message: `A grant requesting ${workspaceOps.join(', ')} requires allowedWorkspaces (or scope "all" with allowedWorkspaces: null); omit those operations for a grant without workspace access`,
     });
   }
   privateRuntimeDirectory(dirname(grantRequestsPath(m)));

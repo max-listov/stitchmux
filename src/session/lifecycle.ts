@@ -1,4 +1,5 @@
 import { verifyManagedLaunchRecipe } from '../config/launchRecipes.ts';
+import { clearCreateReceiptsForSession } from '../control/createReceipts.ts';
 import { cleanupSessionBackgroundProcesses } from '../runtime/backgroundProcesses.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { SELF_ARGV } from '../util/env.ts';
@@ -98,6 +99,15 @@ export async function removeRegisteredSession(
   clearRemovedRegistrationState(m, removed);
   clearConversationSeen(name);
   await clearUnownedChatCredential(m, name);
+  try {
+    await clearCreateReceiptsForSession(m, removed, signal);
+  } catch (error) {
+    log.warn({
+      msg: 'failed to clear create receipts for removed session',
+      name,
+      error: String(error),
+    });
+  }
   log.info({ msg: 'session removed', name });
   return { lingering };
 }

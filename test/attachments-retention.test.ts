@@ -1,10 +1,13 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { inheritAttachmentPins, resolveMessageAttachments } from '../src/attachments/pins.ts';
 import { cancelAttachmentUpload, readAttachmentChunk } from '../src/attachments/service.ts';
 import { withAttachmentStore } from '../src/attachments/store.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
 import { attachmentFixture, pin, upload } from './attachments-fixture.test.ts';
+
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 test('acceptance atomically pins ordered references and uncertainty never makes assets collectible', async () => {
   const f = await attachmentFixture(),
@@ -32,24 +35,17 @@ test('acceptance atomically pins ordered references and uncertainty never makes 
       f.signal,
     ),
   ).rejects.toMatchObject({ code: 'ATTACHMENT_UNAVAILABLE' });
-  const paths = await resolveMessageAttachments(
+  const resolved = await resolveMessageAttachments(
     f.machine,
     f.session,
     messageId,
     [first, second],
     f.signal,
   );
-  expect(paths.map((item) => item.reference.id)).toEqual([first.id, second.id]);
-  expect(paths.every((item) => item.path.startsWith(f.root) && item.dataUrl === null)).toBe(true);
-  const urls = await resolveMessageAttachments(
-    f.machine,
-    f.session,
-    messageId,
-    [first, second],
-    f.signal,
-    'data-url',
-  );
-  expect(urls[0]?.dataUrl).toStartWith('data:image/png;base64,');
+  expect(resolved.map((item) => item.reference.id)).toEqual([first.id, second.id]);
+  // Verified bytes, never a store path: a sandboxed provider cannot open the state directory.
+  expect(resolved.map((item) => sha256(item.bytes))).toEqual([first.digest, second.digest]);
+  expect(resolved.every((item) => !('path' in item))).toBe(true);
 });
 
 test('restart and archive preserve retained inputs while registration replacement cannot reuse them', async () => {

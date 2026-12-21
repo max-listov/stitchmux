@@ -1,5 +1,13 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AcpDriver } from 'stitchkit/agent-executor/acp';
@@ -10,6 +18,7 @@ import {
 } from '../src/agent/antigravity/acpMeta.ts';
 import {
   readAntigravityModels,
+  retiredModelRefusal,
   validateAntigravitySelection,
   writeAntigravityCatalog,
 } from '../src/agent/antigravity/catalog.ts';
@@ -22,7 +31,11 @@ import {
   readAntigravityVersion,
   resetAntigravityVersionMemoryCache,
 } from '../src/agent/antigravity/preflight.ts';
-import { formatAntigravityRuntimeFailure } from '../src/agent/antigravity/process.ts';
+import {
+  formatAntigravityRuntimeFailure,
+  isTransientAntigravityOpenFailure,
+  runAntigravityProcess,
+} from '../src/agent/antigravity/process.ts';
 import { validateClaudeSelection, writeClaudeCatalog } from '../src/agent/claude/native/catalog.ts';
 import { loadAckedIds } from '../src/chat/ackLog.ts';
 import { loadCursors } from '../src/chat/cursors.ts';
@@ -43,6 +56,7 @@ import {
   STATUS_MAX_BYTES,
   STATUS_MAX_ITEMS,
 } from '../src/monitoring/schema.ts';
+import { ManagedRuntimeExit } from '../src/runtime/exit.ts';
 import { readRuntimeInput } from '../src/runtime/input.ts';
 import { nativeProvider } from '../src/runtime/provider.ts';
 import { initialTurnOptions, readSelection } from '../src/runtime/selection.ts';
@@ -971,6 +985,225 @@ test('AntigravityOwner retries once on session/resume timeout, stays fail-closed
     expect(formattedSecret).not.toContain(['/Users/', 'u/file.json'].join(''));
     expect(formattedSecret).toContain('[REDACTED]');
     expect(formattedSecret).toContain('stitchmux logs agent-a');
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('AntigravityOwner falls back once to --dangerously-skip-permissions + accept-edits when ACP omits auto mode, and stays fail-closed for delegated/sandboxed configs', async () => {
+  const f = antigravityFixture();
+  try {
+    const generation = crypto.randomUUID();
+    const threadId = crypto.randomUUID();
+    const seenConfigs: Array<{ mode: string | undefined; args: readonly string[] }> = [];
+    const fallbackDriver = ((cfg: { mode?: string; args: readonly string[] }) => {
+      seenConfigs.push({ mode: cfg.mode, args: [...cfg.args] });
+      return {
+        open: async () => {
+          if (cfg.mode === 'auto') {
+            throw new Error(
+              "The ACP agent's mode option has no value auto (offered: default, accept-edits, plan)",
+            );
+          }
+          return createStubAcpSession({
+            nativeThreadId: threadId,
+            configOptions: [
+              {
+                id: 'model',
+                category: 'model',
+                currentValue: 'gemini-4-neon',
+                options: [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
+              },
+              {
+                id: 'mode',
+                category: 'mode',
+                currentValue: cfg.mode ?? 'default',
+                options: [
+                  { value: 'default', name: 'Default' },
+                  { value: 'accept-edits', name: 'Accept edits' },
+                  { value: 'plan', name: 'Plan' },
+                ],
+              },
+            ],
+          });
+        },
+        close: async () => undefined,
+      } as unknown as AcpDriver;
+    }) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
+
+    const bypassMachine = {
+      ...f.m,
+      permissionMode: 'bypassPermissions' as const,
+      allowEscalatedUnderRoot: true,
+    };
+    const freshSession: Session = {
+      ...f.session,
+      registrationGeneration: generation,
+      nativeSession: undefined,
+    };
+    const owner = new AntigravityOwner(
+      bypassMachine,
+      freshSession,
+      async () => undefined,
+      fallbackDriver,
+      100,
+      0,
+    );
+    await owner.open();
+    await owner.close();
+    expect(seenConfigs).toHaveLength(2);
+    expect(seenConfigs[0]?.mode).toBe('auto');
+    expect(seenConfigs[0]?.args).not.toContain('--dangerously-skip-permissions');
+    expect(seenConfigs[1]?.mode).toBe('accept-edits');
+    expect(seenConfigs[1]?.args).toContain('--dangerously-skip-permissions');
+
+    // Negative control: delegated or sandboxed configs NEVER accept dangerouslySkipPermissions or modeOverride.
+    const delegatedCfg = buildAntigravityDriverConfig({
+      m: bypassMachine,
+      session: freshSession,
+      executable: f.m.antigravityBin ?? '/usr/bin/agy',
+      dirFlags: [],
+      dataDir: f.m.antigravityDataDir ?? f.dir,
+      extraEnv: {},
+      delegated: { includeDefaultCustomizations: false, sandboxProfile: 'workspace-readonly' },
+      sandboxProfile: undefined,
+      modeOverride: 'accept-edits',
+      dangerouslySkipPermissions: true,
+      resolveFile: async () => new Uint8Array(),
+    });
+    expect(delegatedCfg.mode).toBeUndefined();
+    expect(delegatedCfg.args).not.toContain('--dangerously-skip-permissions');
+    expect(delegatedCfg.args).toContain('--sandbox');
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('runAntigravityProcess turns offline missing-model ACP resume into retryable ManagedRuntimeExit, while keeping fresh bootstrap and refusals fatal', async () => {
+  // Pure classifier: positive controls (offline catalog loss, resume timeout, transient DNS).
+  expect(isTransientAntigravityOpenFailure(new Error('The ACP agent offers no model option'))).toBe(
+    true,
+  );
+  expect(
+    isTransientAntigravityOpenFailure(new Error('session/resume had no answer within 60000 ms')),
+  ).toBe(true);
+  expect(
+    isTransientAntigravityOpenFailure(
+      new Error('dial tcp: lookup daily-cloudcode-pa.googleapis.com: no such host'),
+    ),
+  ).toBe(true);
+  expect(isTransientAntigravityOpenFailure(new Error('getaddrinfo ENOTFOUND example.com'))).toBe(
+    true,
+  );
+
+  // Pure classifier: negative controls (retired model refusal, unsupported mode, auth, fatal causes).
+  const retired = retiredModelRefusal(
+    new Error("The ACP agent's model option has no value old-model (offered: gemini-4-neon)"),
+  );
+  expect(retired).not.toBeNull();
+  expect(isTransientAntigravityOpenFailure(retired)).toBe(false);
+  expect(
+    isTransientAntigravityOpenFailure(
+      new Error("The ACP agent's model option has no value old-model (offered: gemini-4-neon)"),
+    ),
+  ).toBe(false);
+  expect(
+    isTransientAntigravityOpenFailure(
+      new Error("The ACP agent's mode option has no value auto (offered: default, plan)"),
+    ),
+  ).toBe(false);
+  expect(isTransientAntigravityOpenFailure(new Error('You are not logged into Antigravity'))).toBe(
+    false,
+  );
+  expect(isTransientAntigravityOpenFailure(new Error('SUBSCRIPTION_REQUIRED'))).toBe(false);
+
+  // Real ACP subprocess fixture: simulates `agy acp` offline omitting `configOptions` model option.
+  const f = antigravityFixture();
+  try {
+    const offlineAgy = join(f.dir, 'offline-agy');
+    writeFileSync(
+      offlineAgy,
+      `#!/usr/bin/env bun
+if (process.argv.includes('--version')) {
+  console.log('1.5.30');
+  process.exit(0);
+}
+let buf = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  buf += chunk;
+  for (;;) {
+    const nl = buf.indexOf('\\n');
+    if (nl < 0) break;
+    const raw = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!raw) continue;
+    const msg = JSON.parse(raw);
+    if (msg.method === 'initialize') {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, load: {}, close: {} } },
+          agentInfo: { name: 'Offline ACP', version: '1.5.30' },
+        },
+      }) + '\\n');
+    } else if (msg.method === 'session/resume' || msg.method === 'session/load') {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: { configOptions: [] },
+      }) + '\\n');
+    } else if (msg.method === 'session/new') {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: { sessionId: '22222222-2222-4222-8222-222222222222', configOptions: [] },
+      }) + '\\n');
+    } else if (msg.method === 'session/close') {
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\\n');
+    }
+  }
+});
+`,
+    );
+    chmodSync(offlineAgy, 0o755);
+    const offlineMachine = { ...f.m, antigravityBin: offlineAgy };
+    const modelSelection = { provider: 'antigravity', model: 'gemini-4-neon' } as const;
+
+    // Positive control: already-admitted session resuming offline yields ManagedRuntimeExit for supervisor backoff.
+    const resumedErr = await runAntigravityProcess(offlineMachine, {
+      ...f.session,
+      nativeSession: {
+        runtime: 'antigravity',
+        id: '11111111-1111-4111-8111-111111111111',
+        version: '1.5.30',
+      },
+      modelSelection,
+    }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(resumedErr).toBeInstanceOf(ManagedRuntimeExit);
+    expect((resumedErr as Error).message).toContain('The ACP agent offers no model option');
+
+    // Negative control: fresh session bootstrap (`promote` supplied) stays fatal Error so create fails fast.
+    const bootstrapErr = await runAntigravityProcess(
+      offlineMachine,
+      {
+        ...f.session,
+        nativeSession: undefined,
+        modelSelection,
+      },
+      async (session) => session,
+    ).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(bootstrapErr).toBeInstanceOf(Error);
+    expect(bootstrapErr).not.toBeInstanceOf(ManagedRuntimeExit);
+    expect((bootstrapErr as Error).message).toContain('The ACP agent offers no model option');
   } finally {
     rmSync(f.dir, { recursive: true, force: true });
   }

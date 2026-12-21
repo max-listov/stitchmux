@@ -2,7 +2,12 @@ import { z } from 'zod';
 import { DeliveryHoldSchema } from '../../chat/holdKind.ts';
 import { ManagedPeerOutputSchema } from '../../chat/identitySchema.ts';
 import { LaunchRecipeMetadataSchema, NativeSessionSchema } from '../../config/launchSchema.ts';
-import { ContentCursorSchema, ContentReadSchema } from '../../content/schema.ts';
+import {
+  CONTENT_MAX_RECORDS,
+  ContentCursorSchema,
+  ContentReadSchema,
+  ContentRecordSchema,
+} from '../../content/schema.ts';
 import { TranscriptJsonSchema } from '../../context/transcriptJsonSchema.ts';
 import { ApplicationPolicyEvidenceSchema } from '../../policy/reference.ts';
 import { RuntimeAppliedProfileSchema } from '../../policy/runtimeProfile.ts';
@@ -40,6 +45,19 @@ import { ControlTargetSchema } from './core.ts';
  * says nothing about what to ask for instead.
  */
 export const ControlTranscriptReadSchema = ControlTargetSchema.extend({
+  nativeHistory: z.literal(true).optional(),
+  /** A single bounded slice of a persisted tool result, never an arbitrary filesystem path. */
+  toolImage: z
+    .object({
+      turnId: z.string().min(1).max(256),
+      itemId: z.string().min(1).max(256),
+      offset: z
+        .int()
+        .min(0)
+        .max(16 * 1024 * 1024),
+    })
+    .strict()
+    .optional(),
   tail: z.number().int().min(1).max(200).default(120),
   cursor: z.number().int().nonnegative().nullable().default(null),
   before: z.number().int().positive().nullable().default(null),
@@ -54,8 +72,33 @@ export const ControlTranscriptReadSchema = ControlTargetSchema.extend({
     .nullable()
     .default(null),
 }).strict();
+export const RecordedTurnModelSchema = z.object({
+  turnId: z.string().min(1).max(256),
+  model: z.string().min(1).max(256),
+  provider: z.string().min(1).max(128).optional(),
+});
+export const RecordedNativeHistorySchema = z.object({
+  records: z.array(ContentRecordSchema).max(CONTENT_MAX_RECORDS),
+  bindings: z
+    .array(z.object({ messageId: z.string().min(1).max(128), turnId: z.string().min(1).max(128) }))
+    .max(CONTENT_MAX_RECORDS),
+  omitted: z.int().nonnegative(),
+  turnModels: z.array(RecordedTurnModelSchema).max(CONTENT_MAX_RECORDS).optional(),
+});
 export const ControlTranscriptResultSchema = z.object({
   ...TranscriptJsonSchema.shape,
+  nativeHistory: RecordedNativeHistorySchema.optional(),
+  toolImage: z
+    .object({
+      base64: z.string().max(128 * 1024),
+      offset: z.int().nonnegative(),
+      total: z
+        .int()
+        .positive()
+        .max(16 * 1024 * 1024),
+      mediaType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+    })
+    .optional(),
   target: ManagedPeerOutputSchema,
 });
 

@@ -1,4 +1,3 @@
-import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { resolveMessageAttachments } from '../../attachments/pins.ts';
 import { contextMutationPending } from '../../context/store.ts';
@@ -133,7 +132,9 @@ async function applyLocked(
             type: 'file' as const,
             mime: image.reference.mediaType,
             filename: `${image.reference.id}.${image.reference.mediaType === 'image/png' ? 'png' : 'jpg'}`,
-            url: pathToFileURL(image.path).href,
+            // Inline, never a path: a sandboxed OpenCode is denied the state directory the store
+            // lives in, and it inlines a `file:` image into the same data URL anyway.
+            url: `data:${image.reference.mediaType};base64,${image.bytes.toString('base64')}`,
           })),
         ],
       },

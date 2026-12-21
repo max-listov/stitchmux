@@ -44,9 +44,11 @@ import {
   type CreateInput,
   type CreateRow,
   CreateRowSchema,
+  evictFailedReceiptForCapacity,
   type ForkAdmission,
   fingerprint,
   loadCreateReceipts,
+  MAX_CREATE_RECEIPTS,
   matchingSession,
   normalizeWorkspace,
   preflightCreateInference,
@@ -333,7 +335,8 @@ export async function createControlSession(
       await withLock(
         storeLockPath(m),
         async () => {
-          const rows = loadCreateReceipts(m);
+          const nowMs = Date.now();
+          const rows = loadCreateReceipts(m, nowMs);
           const found = rows.find((item) => item.requestId === input.requestId);
           if (found) {
             if (found.fingerprint !== digest)
@@ -344,7 +347,12 @@ export async function createControlSession(
             duplicate = true;
             return;
           }
-          const now = new Date().toISOString();
+          const available = evictFailedReceiptForCapacity(rows);
+          if (available.length >= MAX_CREATE_RECEIPTS)
+            throw refusals.errors.CREATE_CAPACITY({
+              message: 'Managed create receipt capacity reached',
+            });
+          const now = new Date(nowMs).toISOString();
           row = CreateRowSchema.parse({
             requestId: input.requestId,
             fingerprint: digest,
@@ -356,11 +364,7 @@ export async function createControlSession(
             createdAt: now,
             updatedAt: now,
           });
-          if (rows.length >= 256)
-            throw refusals.errors.CREATE_CAPACITY({
-              message: 'Managed create receipt capacity reached',
-            });
-          await saveCreateReceipts(m, [...rows, row]);
+          await saveCreateReceipts(m, [...available, row]);
         },
         'control create receipt',
         LOCK_TIMEOUT_MS,

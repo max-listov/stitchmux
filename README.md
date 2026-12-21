@@ -524,13 +524,21 @@ The last one must never be drawn as current.
 ```bash
 stitchmux profiles list
 stitchmux profiles doctor --profile work
+stitchmux profiles login --profile work
 stitchmux new review ~/src/project --agent claude --profile work
 ```
 
 `profiles list` shows the implicit `default`, entries from the host's optional
 `machine.json` setting `"claudeProfiles": {"work": "/absolute/path/to/claude-work"}`, and
 Claude Code profiles from an existing `claude-multiprofile` registry. The manager is optional.
-Sign in to each profile with Claude. The doctor command asks Claude for its login status.
+`profiles login` runs Claude's own `claude auth login` as that profile, in this terminal. The doctor
+command asks Claude for its login status and when the login ends.
+
+A login that ends stops every session under the profile. The daemon tells the owner by letter: when
+a profile with sessions is signed out, and three days before its login ends. The letter names the
+machine, the profile, its sessions and the command that signs it in. Once the profile is signed in
+again, the daemon restarts its sessions that are running on the ended login. A running Claude does
+not read a new login, and a session in the middle of a turn is left and named in the letter.
 
 The session keeps its selected directory across restart and wake. If its registration disappears,
 its name points at a different directory, or a previously identified account changes, its next launch

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ATTACHMENT_LIMITS } from '../attachments/reference.ts';
 import { AgentKindSchema } from '../chat/identitySchema.ts';
 import type { Session } from '../types.ts';
 import { hasNativeRuntime } from './modes.ts';
@@ -29,11 +30,22 @@ export const RuntimeCapabilitiesSchema = z.object({
   interrupt: z.boolean(),
   resume: z.boolean(),
   imageInput: z.boolean(),
+  /**
+   * The largest single image, in bytes, this runtime's provider path takes. Admission refuses a
+   * larger one — `attachment.begin` for this target and `message.send` — so nothing is accepted
+   * that the turn would then drop. Optional on the wire schema so N-1 daemons that predate this
+   * field remain readable by newer clients.
+   */
+  imageMaxBytes: z.number().int().positive().optional(),
   selectionDefaults: z.boolean(),
   turnOptions: z.boolean(),
   turnSteering: z.boolean(),
   history: z.boolean(),
+  /** Whether the session can export a bounded portable handoff summary for another runtime. */
+  handoffExport: z.boolean().optional(),
   fork: z.boolean(),
+  /** Whether `session.fork` can target a different workspace directory than the source session. */
+  forkWorkspace: z.boolean().optional(),
   compaction: z.boolean(),
   rollback: z.boolean(),
   applicationPolicy: z.boolean(),
@@ -58,6 +70,9 @@ export const RuntimeCapabilitiesSchema = z.object({
     .optional(),
 });
 export type RuntimeCapabilities = z.infer<typeof RuntimeCapabilitiesSchema>;
+export type DeclaredRuntimeCapabilities = RuntimeCapabilities & {
+  readonly imageMaxBytes: number;
+};
 export const RuntimeCatalogInputSchema = z.object({}).strict();
 export const RuntimeCatalogSchema = z.object({
   runtimes: z
@@ -76,6 +91,24 @@ export const RuntimeCatalogSchema = z.object({
     .max(8),
 });
 
+/**
+ * The largest single image each runtime's provider path takes: one number, read by admission and
+ * handed to the driver, so the two cannot disagree.
+ *
+ * The attachment store holds up to `ATTACHMENT_LIMITS.imageBytes`. Claude and Antigravity send an
+ * image inline through a StitchKit driver whose bound is 5 MiB; for Antigravity it is also what fits
+ * the ACP line a replayed image travels in (8 MiB), and for Claude it is under the API's 10 MB of
+ * base64 per image. Codex and OpenCode read the file themselves and were accepted live just under
+ * the store's limit; a custom runtime has no narrower path.
+ */
+export const RUNTIME_IMAGE_BYTES = {
+  claude: 5 * 1024 * 1024,
+  antigravity: 5 * 1024 * 1024,
+  codex: ATTACHMENT_LIMITS.imageBytes,
+  opencode: ATTACHMENT_LIMITS.imageBytes,
+  custom: ATTACHMENT_LIMITS.imageBytes,
+} as const satisfies Record<Session['agent'], number>;
+
 const uncertifiedCreation = {
   noInference: false,
   inference: 'not-guaranteed',
@@ -92,7 +125,9 @@ const unsupportedNativeOperations = {
   turnOptions: false,
   turnSteering: false,
   history: false,
+  handoffExport: false,
   fork: false,
+  forkWorkspace: false,
   compaction: false,
   rollback: false,
   applicationPolicy: false,
@@ -103,6 +138,7 @@ const nativeOperations = {
   selectionDefaults: true,
   turnOptions: true,
   history: true,
+  handoffExport: true,
   fork: true,
   compaction: true,
   applicationPolicy: true,
@@ -119,6 +155,7 @@ const capabilities = {
    */
   claude: {
     runtime: 'claude',
+    imageMaxBytes: RUNTIME_IMAGE_BYTES.claude,
     structured: true,
     modelCatalog: true,
     modelSelection: true,
@@ -136,17 +173,20 @@ const capabilities = {
     },
     selectionDefaults: true,
     turnOptions: true,
+    turnSteering: true,
     imageInput: true,
     commandCatalog: true,
     permissionModes: true,
     fileCheckpoints: true,
     mcpControl: true,
     history: true,
+    handoffExport: true,
     fork: true,
     compaction: true,
   },
   codex: {
     runtime: 'codex',
+    imageMaxBytes: RUNTIME_IMAGE_BYTES.codex,
     structured: true,
     modelCatalog: true,
     modelSelection: true,
@@ -156,15 +196,17 @@ const capabilities = {
     interrupt: true,
     resume: true,
     ...nativeOperations,
+    forkWorkspace: true,
     turnSteering: true,
     creation: {
-      noInference: false,
-      inference: 'required',
+      noInference: true,
+      inference: 'deferred',
       reason: 'native-rollout-requires-bootstrap',
     },
   },
   opencode: {
     runtime: 'opencode',
+    imageMaxBytes: RUNTIME_IMAGE_BYTES.opencode,
     structured: true,
     modelCatalog: true,
     modelSelection: true,
@@ -177,6 +219,7 @@ const capabilities = {
   },
   custom: {
     runtime: 'custom',
+    imageMaxBytes: RUNTIME_IMAGE_BYTES.custom,
     structured: true,
     modelCatalog: true,
     modelSelection: true,
@@ -189,10 +232,12 @@ const capabilities = {
     selectionDefaults: true,
     turnOptions: true,
     history: true,
+    handoffExport: true,
     imageInput: true,
   },
   antigravity: {
     runtime: 'antigravity',
+    imageMaxBytes: RUNTIME_IMAGE_BYTES.antigravity,
     structured: true,
     modelCatalog: true,
     modelSelection: true,
@@ -204,10 +249,12 @@ const capabilities = {
     ...unsupportedNativeOperations,
     selectionDefaults: true,
     turnOptions: true,
+    turnSteering: true,
     imageInput: true,
     commandCatalog: true,
     permissionModes: true,
     history: true,
+    handoffExport: true,
     compaction: true,
     subagents: {
       observe: true,
@@ -215,7 +262,7 @@ const capabilities = {
       directInput: false,
     },
   },
-} satisfies Record<Session['agent'], RuntimeCapabilities>;
+} satisfies Record<Session['agent'], DeclaredRuntimeCapabilities>;
 
 const antigravityDelegatedCreation: RuntimeCapabilities['creation'] = {
   noInference: true,
@@ -232,8 +279,8 @@ export interface RuntimeCapabilityOptions {
 export function runtimeCapabilities(
   session: Pick<Session, 'agent' | 'runtime'> & Partial<Pick<Session, 'delegation' | 'sandbox'>>,
   options: RuntimeCapabilityOptions = {},
-): RuntimeCapabilities {
-  const declared: RuntimeCapabilities = capabilities[session.agent];
+): DeclaredRuntimeCapabilities {
+  const declared: DeclaredRuntimeCapabilities = capabilities[session.agent];
   if (!hasNativeRuntime(session)) {
     const { subagents: _subagents, ...base } = declared;
     return {
@@ -260,7 +307,7 @@ export function runtimeCapabilities(
     ...declared,
     ...(antigravityDelegationReady ? { creation: antigravityDelegatedCreation } : {}),
     delegation: delegationSupported,
-    ...(sandboxedOpenCode ? { fork: false } : {}),
+    ...(sandboxedOpenCode ? { fork: false, forkWorkspace: false } : {}),
     ...(session.delegation?.applicationAuthority === undefined
       ? {}
       : { turnSteering: false, approval: false, input: false }),

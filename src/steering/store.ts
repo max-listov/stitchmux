@@ -5,6 +5,7 @@ import { lstatExists, readPrivate, writePrivateJson } from '../attachments/files
 import { chatPrincipalKey } from '../chat/identity.ts';
 import { type RefusalCode, refusals } from '../control/schema/refusals.ts';
 import { managedRuntimeRoot } from '../runtime/status.ts';
+import { clearRuntimeSteerState, clearStaleRuntimeSteerState } from '../runtime/steer.ts';
 import {
   privateRuntimeDirectory,
   readPrivateJsonGeneration,
@@ -63,6 +64,10 @@ export function steeringFingerprint(principal: ChatPrincipal, input: SteeringInp
     .digest('hex');
 }
 
+export function steeringBodyDigest(body: string): string {
+  return createHash('sha256').update(body.trim()).digest('hex');
+}
+
 export function hasStaleSteeringState(m: MachineConfig, s: Session): boolean {
   if (s.registrationGeneration === undefined) return false;
   const path = join(managedRuntimeRoot(m, s), 'steering.json');
@@ -81,16 +86,20 @@ export function hasStaleSteeringState(m: MachineConfig, s: Session): boolean {
 
 export function clearSteeringState(m: MachineConfig, s: Session): void {
   rmSync(join(managedRuntimeRoot(m, s), 'steering.json'), { force: true });
+  clearRuntimeSteerState(m, s);
 }
 
 /** Remove `steering.json` only when it parses as valid state belonging to another registration. */
 export function clearStaleSteeringState(m: MachineConfig, s: Session): boolean {
+  const clearedRequest = clearStaleRuntimeSteerState(m, s);
   const currentGeneration = s.registrationGeneration;
-  if (currentGeneration === undefined || !hasStaleSteeringState(m, s)) return false;
-  return removePrivateJsonIf(
-    join(managedRuntimeRoot(m, s), 'steering.json'),
-    SteeringJournalSchema,
-    STEERING_LIMITS.journalBytes,
-    (row) => row.registration !== currentGeneration,
-  ).removed;
+  if (currentGeneration === undefined || !hasStaleSteeringState(m, s)) return clearedRequest;
+  return (
+    removePrivateJsonIf(
+      join(managedRuntimeRoot(m, s), 'steering.json'),
+      SteeringJournalSchema,
+      STEERING_LIMITS.journalBytes,
+      (row) => row.registration !== currentGeneration,
+    ).removed || clearedRequest
+  );
 }

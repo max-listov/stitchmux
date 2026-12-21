@@ -19,6 +19,7 @@ export function assertInferenceFreeCreate(
     throw refusals.errors.NO_INFERENCE_CREATE_UNSUPPORTED({
       message: `No-inference create is unsupported: ${creation.reason}`,
     });
+  if (!creation.requirements?.length) return;
   if (
     input.delegation === undefined ||
     input.modelSelection?.provider !== input.agent ||

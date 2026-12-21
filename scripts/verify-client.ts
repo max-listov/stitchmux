@@ -54,6 +54,10 @@ try {
     join(consumer, '.npmrc'),
     `registry=${NPM_REGISTRY}/\n@stitchmux:registry=${candidate?.url.origin ?? NPM_REGISTRY}/\n`,
   );
+  const repoRoot = resolve(import.meta.dir, '..');
+  const stitchkitDependency = manifest.devDependencies.stitchkit.startsWith('file:')
+    ? `file:${resolve(repoRoot, manifest.devDependencies.stitchkit.slice('file:'.length))}`
+    : manifest.devDependencies.stitchkit;
   await Bun.write(
     join(consumer, 'package.json'),
     `${JSON.stringify({
@@ -62,7 +66,7 @@ try {
       type: 'module',
       dependencies: {
         [CLIENT_NAME]: VERSION,
-        stitchkit: manifest.devDependencies.stitchkit,
+        stitchkit: stitchkitDependency,
         zod: manifest.dependencies.zod,
         '@stitchwire/client': manifest.dependencies['@stitchwire/client'],
       },

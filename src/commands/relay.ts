@@ -104,13 +104,10 @@ export async function cmdRelay(args: string[]): Promise<number> {
   // Back to whoever wrote. A shell has no pane to deliver into, so that answer goes to the owner,
   // who is the one person guaranteed to see it — the letter still closes either way.
   const origin = letter.msg.from;
+  const targetSession =
+    origin.kind === 'managed' ? findSession(loadSessions(m), origin.session) : undefined;
   const target: ChatTarget =
-    origin.kind === 'managed'
-      ? (() => {
-          const session = findSession(loadSessions(m), origin.session);
-          return session === undefined ? ownerTarget() : managedPeer(m.rcPrefix, session);
-        })()
-      : ownerTarget();
+    targetSession === undefined ? ownerTarget() : managedPeer(m.rcPrefix, targetSession);
 
   const from = cliPrincipal(m.rcPrefix);
   let communicationReceipt: ReturnType<typeof requireOriginatingBasis>;
@@ -134,9 +131,8 @@ export async function cmdRelay(args: string[]): Promise<number> {
       return 1;
     }
   }
-  appendMessage(
-    m,
-    buildEnvelope(from, target, body, {
+  appendMessage(m, {
+    ...buildEnvelope(from, target, body, {
       task: letter.msg.task,
       communicationAuthorization,
       communicationReceipt,
@@ -144,7 +140,10 @@ export async function cmdRelay(args: string[]): Promise<number> {
       onBehalfOf: externalAddress(external.name),
       notBefore: null,
     }),
-  );
+    ...(targetSession?.registrationGeneration === undefined
+      ? {}
+      : { registrationGeneration: targetSession.registrationGeneration }),
+  });
   log.info({
     msg: 'external answer relayed',
     external: external.name,

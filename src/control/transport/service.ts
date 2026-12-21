@@ -219,6 +219,10 @@ export function controlServices(
       scopeTarget(principal, input.target);
       return operations.history(input, signal);
     },
+    'context.handoff': ({ input, signal, principal }) => {
+      scopeTarget(principal, input.target);
+      return operations.handoff(input, signal);
+    },
     'context.compact': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.compact(input, signal)),
     'context.operation': ({ input, principal }) => {
@@ -264,7 +268,8 @@ export function controlServices(
       return operations.attachmentRead(input, caller, signal);
     },
     'runtime.list': operations.runtimes,
-    'directory.list': ({ input, signal }) => operations.directories(input, signal),
+    'directory.list': ({ input, signal, principal }) =>
+      operations.directories(input, signal, parsePrincipal(principal)),
     'session.list': ({ principal }) => {
       const caller = parsePrincipal(principal);
       const snapshot = operations.list();

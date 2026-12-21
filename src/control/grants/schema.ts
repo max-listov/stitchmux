@@ -131,7 +131,8 @@ export const GrantIssueInputSchema = z
     /** Profile allowlist (`<agent>:<name>`, `<agent>:*`, `*`). Empty/omitted permits only `default`. */
     profiles: z.array(GrantProfilePatternSchema).max(64).optional(),
     /**
-     * Allowed workspace root directories for `session.create`, `session.fork`, and `external.adopt`.
+     * Allowed workspace root directories for `session.create`, `session.fork`, `external.adopt`,
+     * and `directory.list`.
      * Empty/omitted forbids those operations (and `grant.request` rejects requests that include them);
      * `null` permits any workspace and requires `scope: 'all'`.
      */
@@ -199,7 +200,8 @@ export const GrantRequestInputSchema = z
     /** Profile allowlist (`<agent>:<name>`, `<agent>:*`, `*`). Empty/omitted permits only `default`. */
     profiles: z.array(GrantProfilePatternSchema).max(64).optional(),
     /**
-     * Allowed workspace root directories for `session.create`, `session.fork`, and `external.adopt`.
+     * Allowed workspace root directories for `session.create`, `session.fork`, `external.adopt`,
+     * and `directory.list`.
      * Empty/omitted forbids those operations (and `grant.request` rejects requests that include them);
      * `null` permits any workspace and requires `scope: 'all'`.
      */

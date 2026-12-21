@@ -107,7 +107,7 @@ async function buildTurnParts(
   const files = new Map<string, Uint8Array>();
   const parts: AgentMessagePart[] = [];
   for (const item of resolved) {
-    files.set(item.reference.id, new Uint8Array(readFileSync(item.path)));
+    files.set(item.reference.id, new Uint8Array(item.bytes));
     parts.push({
       type: 'file',
       reference: item.reference.id,

@@ -32,6 +32,7 @@ import {
   ExternalStatusRenewalSchema,
 } from '../src/external/residentFrames.ts';
 import { MaterializedPolicySchema } from '../src/policy/schema.ts';
+import { RuntimeCapabilitiesSchema, runtimeCapabilities } from '../src/runtime/capabilities.ts';
 import { AcceptedTurnOptionsSchema } from '../src/runtime/selectionSchema.ts';
 import { SleepRecordSchema } from '../src/session/sleep/schema.ts';
 import { SteeringJournalSchema } from '../src/steering/schema.ts';
@@ -494,5 +495,101 @@ describe('N-1 client reads daemon N responses with additive fields', () => {
     if (frame.frame === 'snapshot') {
       expect('futureSnapshotField' in frame.snapshot).toBe(false);
     }
+  });
+
+  test('newer client reads N-1 daemon session.list and runtime.list missing optional imageMaxBytes', async () => {
+    const threadId = crypto.randomUUID();
+    const generation = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const target = {
+      kind: 'managed' as const,
+      source: 'stitchmux' as const,
+      machine: 'host-a',
+      agent: 'antigravity' as const,
+      session: 'agent-a',
+      threadId,
+    };
+    const { imageMaxBytes: _omitted, ...legacyCapabilities } = runtimeCapabilities({
+      agent: 'antigravity',
+      runtime: 'native',
+    });
+
+    const client = createInjectedControlClient(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/control/sessions') {
+        return Response.json({
+          protocol: 1,
+          version: '0.109.0',
+          machine: 'host-a',
+          generation,
+          sequence: 1,
+          status: 'live',
+          reason: null,
+          observedAt: now,
+          expiresAt: now,
+          omitted: 0,
+          sessions: [
+            {
+              identity: target,
+              registrationGeneration: generation,
+              runtime: 'native',
+              pinned: false,
+              state: 'idle',
+              availability: 'live',
+              reason: null,
+              observedAt: now,
+              expiresAt: now,
+              turn: null,
+              model: null,
+              selection: null,
+              nativeSelection: null,
+              capabilities: {
+                message: true,
+                start: true,
+                interrupt: true,
+                wait: true,
+              },
+              driverCapabilities: legacyCapabilities,
+            },
+          ],
+        });
+      }
+      if (url.pathname === '/control/runtimes') {
+        return Response.json({
+          runtimes: [
+            {
+              runtime: 'antigravity',
+              mode: 'native',
+              availability: 'configured',
+              reason: null,
+              capabilities: legacyCapabilities,
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected path: ${url.pathname}`);
+    });
+
+    const listed = await client['session.list']();
+    expect(listed.sessions).toHaveLength(1);
+    expect(listed.sessions[0]?.driverCapabilities?.imageMaxBytes).toBeUndefined();
+
+    const catalog = await client['runtime.list']({});
+    expect(catalog.runtimes).toHaveLength(1);
+    expect(catalog.runtimes[0]?.capabilities.imageMaxBytes).toBeUndefined();
+
+    // Negative controls: invalid imageMaxBytes values must still be rejected.
+    expect(
+      RuntimeCapabilitiesSchema.safeParse({ ...legacyCapabilities, imageMaxBytes: 0 }).success,
+    ).toBe(false);
+    expect(
+      RuntimeCapabilitiesSchema.safeParse({ ...legacyCapabilities, imageMaxBytes: -1 }).success,
+    ).toBe(false);
+    expect(
+      RuntimeCapabilitiesSchema.safeParse({ ...legacyCapabilities, imageMaxBytes: 1.5 }).success,
+    ).toBe(false);
+    expect(
+      RuntimeCapabilitiesSchema.safeParse({ ...legacyCapabilities, imageMaxBytes: '5mb' }).success,
+    ).toBe(false);
   });
 });

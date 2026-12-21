@@ -130,6 +130,10 @@ trapping the StitchMux supervisor itself:
    StitchMux's entire `stateDir` (including outbound Unix-socket connects to StitchMux control
    sockets). Only explicitly declared session env keys and allowlisted runtime env keys pass
    through; explicit `sandboxUnixSockets` entries outside `stateDir` are bound individually.
+   Codex keeps its listener lock and socket in `/tmp/codex-daemon-<uid>` whatever `TMPDIR` says:
+   under Bubblewrap that is the sandbox's own `/tmp`, while on macOS the directory is made writable
+   for it, or `codex app-server` exits with `Operation not permitted` before it listens
+   (`ownedCodexSandboxOptions` in `src/agent/codex/owned/process.ts`).
 
 Admission probes host sandbox availability before reserving a registration. If an effective policy
 requires `workspace-strict` or `workspace-readonly` and the host cannot create an OS sandbox,

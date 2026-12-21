@@ -6,6 +6,46 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+Add cross-runtime context handoff, steer recording proof, zero-turn Codex sessions, sandboxed image delivery, and Claude login alerts.
+
+### Added
+
+- Start managed Codex sessions without an initial model turn, read completed tool-call images in session scope, and accept application-authored turn steering ([control-plane.md](docs/architecture/control-plane.md)).
+- Expose `recorded`, `recordedAt`, and `turnSettled` on `SteeringReceipt` so callers distinguish RPC acceptance of `turn.steer` from confirmed recording in the turn history.
+- Add bounded `context.handoff` export across runtimes, allow an optional target `workspace` on `session.fork`, and report `handoffExport` in `RuntimeCapabilities` ([control-plane.md](docs/architecture/control-plane.md)).
+- Write the owner a letter when a Claude profile with sessions is signed out, three days before its login ends, and when it is signed in again ([monitoring-status.md](docs/architecture/monitoring-status.md)).
+  - The letter names the machine, profile, account, affected sessions and the sign-in command.
+  - Once the profile is signed in again, the daemon restarts its running sessions that are between turns and names the ones still in a turn.
+- Sign in to a Claude profile with `stitchmux profiles login --profile NAME`, which runs `claude auth login` as that profile.
+- Show when each profile's login ends in `accounts`, `fleet` and `list`, and in `profiles doctor`.
+- State `imageMaxBytes`, the largest single image each runtime takes, in runtime capabilities ([managed-image-attachments](docs/decisions/2026-08-30-managed-image-attachments.md)).
+- Export the input and output schema of every control operation by name from `@stitchmux/client`, among them `ControlTranscriptReadSchema` and `ControlTranscriptResultSchema` of `transcript.read`.
+
+### Changed
+
+- Build the daemon and `@stitchmux/client` with StitchKit 0.148.2.
+  - Claude capability and plan-limit probes wait for their Claude process to exit and no longer trigger the Agent SDK's settings deprecation warning.
+
+### Fixed
+
+- Re-read a failed profile as soon as its login files are written instead of reporting the old failure for up to an hour of back-off.
+- Make `accounts --refresh` re-read every machine of the fleet, not only the machine it runs on.
+- Show a failing sign-in on a machine where no session uses the profile as not in use, not as a failure of the account.
+- Recognise Claude menus whose footer is drawn in lower case, so an unnumbered folder-trust question is answered and listed as a question instead of `idle`.
+- Deliver attached images to sandboxed Codex and OpenCode sessions, which were denied the attachment store's path ([managed-image-attachments](docs/decisions/2026-08-30-managed-image-attachments.md)).
+  - Codex opens a copy staged in its own cache directory, which its sandbox mounts read-only; OpenCode receives the image inline.
+- Start sandboxed Codex sessions on macOS, where Codex could not create its listener lock in `/tmp/codex-daemon-<uid>` and exited before admission ([launch-recipe.md](docs/architecture/launch-recipe.md)).
+- Read OpenCode 2.4 messages that carry an image as bare base64 in `data` with no `uri`, which failed the observer and left the session `unknown`.
+- Report why a managed Codex turn failed: `turn.error` and its `terminal` record carry the cause Codex gave, for example `rate_limit` with Codex's usage-limit message ([managed-runtime-drivers.md](docs/architecture/managed-runtime-drivers.md)).
+- Stop a native session's runtime cleanly when the session is archived or removed, instead of recording a registration failure.
+- Refuse an image larger than the target runtime takes with `TOO_LARGE` at `attachment.begin` and `message.send`, instead of accepting it and failing when the turn starts.
+  - Claude and Antigravity take images of up to 5 MiB; Codex, OpenCode and custom runtimes up to 8 MiB.
+- Give `attachment.finalize` the decoder's whole deadline instead of ending the call after 10 seconds, and make every `@stitchmux/client` wait 30 seconds for it.
+  - The decoder deadline is 20 seconds, so the call fits the 30 seconds the service transport allows.
+- Refuse an `attachment.begin` larger than 8 MiB with `TOO_LARGE` naming both sizes, not `VALIDATION_ERROR`.
+- End a `directory.list` blocked by a macOS permission dialog or an unresponsive volume after four seconds with `DIRECTORY_UNRESPONSIVE`, freeing its read slot ([control-plane.md](docs/architecture/control-plane.md)).
+  - A folder still blocked is refused at once without another system call, and a folder macOS refuses names Privacy & Security.
+
 ## [0.109.0] — 2026-12-13
 
 Expose session-scoped turn correlation for inbound peer letters across managed runtimes through message.operation and native turn snapshots.

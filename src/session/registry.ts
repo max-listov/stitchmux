@@ -57,7 +57,7 @@ export async function updateSessionUuid(
       m,
       current.map((s) => (s.name === name ? updated : s)),
     );
-    if (target.uuid !== uuid) clearRemovedRegistrationState(m, target);
+    if (target.uuid !== uuid) clearRemovedRegistrationState(m, target, updated);
     else clearStaleRegistrationState(m, updated);
     return true;
   });

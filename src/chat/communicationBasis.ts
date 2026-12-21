@@ -1,9 +1,15 @@
 import { refusals } from '../control/schema/refusals.ts';
-import type { ChatMessage } from '../types.ts';
+import type { ChatMessage, Session } from '../types.ts';
 import type { CommunicationAuthorization } from './communicationAuthorizationSchema.ts';
 import { parseLedgerMessageRef } from './communicationAuthorizationSchema.ts';
 import type { CommunicationReceipt } from './communicationReceiptSchema.ts';
-import { chatPrincipalKey, chatTargetKey } from './identity.ts';
+import {
+  chatPrincipalKey,
+  chatTargetKey,
+  principalLabel,
+  sameManagedSession,
+  targetLabel,
+} from './identity.ts';
 import type { ChatPrincipal, ChatTarget } from './identitySchema.ts';
 
 /**
@@ -17,6 +23,73 @@ import type { ChatPrincipal, ChatTarget } from './identitySchema.ts';
  */
 export type LocalMessageRecord = { message: ChatMessage; reachedRecipient: boolean };
 export type LocalMessageLookup = (id: string) => LocalMessageRecord | null;
+
+/**
+ * Registration boundary of the local managed session resolving a `peer-letter` reference.
+ *
+ * Compaction, a fork, `/clear`, or `renew` moves the same managed session to a new conversation
+ * uuid while keeping its `registrationGeneration` and `registeredAt`. Removing a session and
+ * registering a new one under the same name assigns a new `registrationGeneration` and
+ * `registeredAt`, so a reused name stays a different recipient.
+ */
+export interface SenderRegistration {
+  readonly registrationGeneration?: string | undefined;
+  readonly registeredAt?: string | undefined;
+}
+
+export function managedSenderRegistration(
+  machine: string,
+  from: ChatPrincipal,
+  sessions: readonly Pick<
+    Session,
+    'name' | 'agent' | 'uuid' | 'registrationGeneration' | 'registeredAt'
+  >[],
+): SenderRegistration | null {
+  if (from.kind !== 'managed' || from.machine !== machine) return null;
+  const session = sessions.find(
+    (row) => row.name === from.session && row.agent === from.agent && row.uuid === from.threadId,
+  );
+  if (session === undefined) return null;
+  return {
+    registrationGeneration: session.registrationGeneration,
+    registeredAt: session.registeredAt,
+  };
+}
+
+function peerLetterRecipientMismatch(
+  record: ChatMessage,
+  from: ChatPrincipal,
+  senderRegistration: SenderRegistration | null | undefined,
+): string | null {
+  if (chatTargetKey(record.to) === chatPrincipalKey(from)) return null;
+  const parties = `recorded ${targetLabel(record.to)}, sender ${principalLabel(from)}`;
+  if (
+    record.to.kind !== 'managed' ||
+    from.kind !== 'managed' ||
+    !sameManagedSession(record.to, from)
+  ) {
+    return `Referenced message was addressed to a different recipient (${parties})`;
+  }
+  if (senderRegistration == null) {
+    return `Referenced message was addressed to a different recipient (unverified sender registration; ${parties})`;
+  }
+  if (record.registrationGeneration !== undefined) {
+    return senderRegistration.registrationGeneration === record.registrationGeneration
+      ? null
+      : `Referenced message was addressed to a different recipient (prior registration; ${parties})`;
+  }
+  if (senderRegistration.registeredAt !== undefined) {
+    const recordedAt = Date.parse(record.ts);
+    const registeredAt = Date.parse(senderRegistration.registeredAt);
+    if (
+      Number.isFinite(registeredAt) &&
+      (!Number.isFinite(recordedAt) || recordedAt < registeredAt)
+    ) {
+      return `Referenced message was addressed to a different recipient (prior registration; ${parties})`;
+    }
+  }
+  return null;
+}
 
 function refuse(message: string): never {
   throw refusals.errors.COMMUNICATION_AUTHORIZATION_UNVERIFIED({ message });
@@ -33,6 +106,7 @@ export function resolveCommunicationBasis(
   task: string | null,
   evidence: CommunicationAuthorization | null | undefined,
   lookup: LocalMessageLookup,
+  senderRegistration?: SenderRegistration | null | undefined,
 ): (Omit<CommunicationReceipt, 'rootMessageId'> & { rootMessageId?: string }) | undefined {
   if (evidence == null) return undefined;
   if (evidence.basis === undefined) refuse('communicationAuthorization must name its basis');
@@ -52,8 +126,8 @@ export function resolveCommunicationBasis(
       'Referenced message belongs to a different task; retain its --task or establish a new basis',
     );
   if (evidence.basis === 'peer-letter') {
-    if (chatTargetKey(record.to) !== chatPrincipalKey(from))
-      refuse('Referenced message was addressed to a different recipient');
+    const recipientMismatch = peerLetterRecipientMismatch(record, from, senderRegistration);
+    if (recipientMismatch !== null) refuse(recipientMismatch);
     if (threadOf(record.from) !== ref.threadId)
       refuse('Referenced message was written in a different thread');
     if (chatPrincipalKey(record.from) !== chatTargetKey(to))

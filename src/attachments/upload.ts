@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, ftruncateSync, readSync } from 'node:fs';
 import { sameTarget } from '../chat/identity.ts';
 import type { ChatPrincipal, ManagedPeer, Session } from '../types.ts';
-import { assertAttachment } from './errors.ts';
+import { AttachmentFault, assertAttachment, runtimeImageRefusal } from './errors.ts';
 import { attachmentPath, lstatExists, openPrivate, syncDirectory, writePrivate } from './files.ts';
 import { ownedAttachment, registration } from './identity.ts';
 import { ATTACHMENT_LIMITS } from './reference.ts';
@@ -74,6 +74,8 @@ export function beginUpload(
     ensureUploadFile(tx, row);
     return uploadReceipt(row);
   }
+  const tooLarge = runtimeImageRefusal(session, input.totalBytes);
+  if (tooLarge !== null) throw new AttachmentFault('runtime-image-bytes', { refusal: tooLarge });
   checkQuota(tx, input.target, input.totalBytes);
   const now = Date.now();
   const row: AttachmentRecord = {

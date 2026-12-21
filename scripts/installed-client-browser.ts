@@ -29,7 +29,7 @@ export async function proveInstalledClientRoot(consumer: string) {
     executables: { tsc: resolve(import.meta.dir, '../node_modules/.bin/tsc') },
     peerDependencies: {
       [CLIENT_NAME]: VERSION,
-      stitchkit: manifest.devDependencies.stitchkit,
+      stitchkit: manifest.peerDependencies.stitchkit,
       zod: manifest.dependencies.zod,
     },
     forbiddenModules: CLIENT_FORBIDDEN_MODULES,

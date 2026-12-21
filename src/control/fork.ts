@@ -15,7 +15,7 @@ import { readSelection } from '../runtime/selection.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { type createManagedSession, createNativeBootstrap } from '../session/create.ts';
 import type { ChatPrincipal, MachineConfig } from '../types.ts';
-import { loadCreateReceipts } from './createReceipts.ts';
+import { loadCreateReceipts, normalizeWorkspace } from './createReceipts.ts';
 import { createControlSession } from './lifecycle.ts';
 import { refusals } from './schema/refusals.ts';
 import { controlTarget } from './target.ts';
@@ -38,6 +38,8 @@ export async function forkControlSession(
     });
   return withNativeAdmission(m, source, async () => {
     const current = controlTarget(m, sourceTarget);
+    const targetWorkspace =
+      input.workspace === undefined ? current.dir : normalizeWorkspace(input.workspace);
     const accepted = loadCreateReceipts(m).find((row) => row.requestId === input.requestId);
     if (
       accepted !== undefined &&
@@ -46,6 +48,7 @@ export async function forkControlSession(
         accepted.forkSource.registration !== input.registrationGeneration ||
         accepted.forkSource.generation !== input.generation ||
         accepted.name !== input.name ||
+        accepted.workspace !== targetWorkspace ||
         stableJson(accepted.forkSource.target) !== stableJson(sourceTarget))
     )
       throw refusals.errors.IDEMPOTENCY_CONFLICT({ message: 'Native fork source changed' });
@@ -82,12 +85,17 @@ export async function forkControlSession(
     // Asked of the declared capability, not of a list of runtime names: the capability is what the
     // control plane answers `runtime.list` with, and a name list beside it is a second answer that
     // goes stale the moment a runtime gains the operation.
-    if (!runtimeCapabilities(current).fork)
+    const caps = runtimeCapabilities(current);
+    if (!caps.fork)
       throw refusals.errors.UNSUPPORTED({
         message:
           current.agent === 'opencode' && current.sandbox !== undefined
             ? 'Native fork is unavailable for sandboxed OpenCode sessions'
             : 'Native fork is unavailable for this runtime',
+      });
+    if (targetWorkspace !== current.dir && !caps.forkWorkspace)
+      throw refusals.errors.UNSUPPORTED({
+        message: 'Native fork into a different workspace is unavailable for this runtime',
       });
     const sourceIdentity =
       accepted?.forkSource ??
@@ -132,6 +140,7 @@ export async function forkControlSession(
     const policySession = {
       ...current,
       ...launch,
+      dir: targetWorkspace,
       flags: sourceLaunch.flags,
       ...(sourceLaunch.modelSelection === undefined
         ? {}
@@ -151,7 +160,7 @@ export async function forkControlSession(
       {
         requestId: input.requestId,
         name: input.name,
-        workspace: accepted?.workspace ?? current.dir,
+        workspace: accepted?.workspace ?? targetWorkspace,
         runtime: current.agent,
         // The destination must run the SAME execution mode as its source: a fork of a native
         // conversation created as an interactive session would point a pane at a conversation
@@ -162,6 +171,7 @@ export async function forkControlSession(
           : {}),
         flags: [],
         modelSelection: forkModelSelection,
+        ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
         ...(principal?.kind === 'app-grant'
           ? { appNamespace: principal.appNamespace }
           : current.appNamespace === undefined

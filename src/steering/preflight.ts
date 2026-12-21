@@ -8,6 +8,7 @@ import { loadLedger } from '../chat/ledger.ts';
 import { assertNoContextMutation } from '../context/store.ts';
 import { validateTurnOptions } from '../control/selection.ts';
 import { controlTarget } from '../control/target.ts';
+import { runtimeCapabilities } from '../runtime/capabilities.ts';
 import { inactiveNativeRefusal } from '../runtime/inactiveRefusal.ts';
 import type { ManagedRuntimeRead } from '../runtime/schema.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
@@ -19,7 +20,14 @@ export function steeringTarget(m: MachineConfig, input: SteeringSelector, mutate
   const session = controlTarget(m, input.target);
   if (session.registrationGeneration !== input.registrationGeneration)
     return steeringFailure('IDENTITY_MISMATCH');
-  if (!isOwnedCodex(session)) return steeringFailure('UNSUPPORTED');
+  const caps = runtimeCapabilities({
+    agent: session.agent,
+    runtime: session.runtime,
+    ...(session.delegation && session.delegation.applicationAuthority === undefined
+      ? { delegation: session.delegation }
+      : {}),
+  });
+  if (!caps.turnSteering) return steeringFailure('UNSUPPORTED');
   if (mutate && session.archived) return steeringFailure('ARCHIVED');
   return session;
 }
@@ -78,6 +86,10 @@ export async function validateSteeringImages(
   signal: AbortSignal,
 ): Promise<void> {
   if (input.images.length === 0) return;
+  if (!isOwnedCodex(s)) {
+    if (!runtimeCapabilities(s).imageInput) return steeringFailure('UNSUPPORTED');
+    return;
+  }
   const pickup = loadCursors(m).pickups[managedPeerKey(managedPeer(m.rcPrefix, s))];
   if (pickup?.native?.phase !== 'accepted' || pickup.native.turnId !== input.expectedTurnId)
     return steeringFailure('UNSUPPORTED');

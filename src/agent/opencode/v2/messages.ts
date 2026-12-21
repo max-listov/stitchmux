@@ -227,7 +227,7 @@ export function userRecord(
   id: string,
   created: number,
   text: string,
-  files: readonly { uri: string; name?: string | undefined }[] = [],
+  files: readonly { uri?: string | undefined; name?: string | undefined }[] = [],
 ): ClassicRecord {
   return {
     info: { id, sessionID, role: 'user', time: { created } },

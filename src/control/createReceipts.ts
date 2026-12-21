@@ -32,10 +32,11 @@ import {
   SessionResourceLimitsSchema,
 } from '../runtime/sandboxSchema.ts';
 import { privateRuntimeDirectory } from '../runtime/store.ts';
+import { loadPendingSessions } from '../session/pending.ts';
 import { loadSessions } from '../session/registry.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
-import { withLock } from '../util/lock.ts';
+import { LOCK_TIMEOUT_MS, withLock } from '../util/lock.ts';
 import { refusals } from './schema/refusals.ts';
 import type { ControlCreateSchema } from './schema/session.ts';
 
@@ -83,7 +84,11 @@ export type ForkAdmission = {
   };
 };
 
-export const StoreSchema = z.array(CreateRowSchema).max(256);
+export const MAX_CREATE_RECEIPTS = 256;
+/** Idempotency retention window for settled create receipts (and orphaned pending rows). */
+export const CREATE_RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
+
+export const StoreSchema = z.array(CreateRowSchema).max(MAX_CREATE_RECEIPTS);
 
 export const storePath = (m: Pick<MachineConfig, 'stateDir'>) =>
   join(m.stateDir, 'control', 'create-requests.json');
@@ -98,7 +103,9 @@ export const requestLockPath = (m: Pick<MachineConfig, 'stateDir'>, requestId: s
     `create-${createHash('sha256').update(requestId).digest('hex').slice(0, 24)}.lock`,
   );
 
-export function loadCreateReceipts(m: MachineConfig): CreateRow[] {
+const createSessionKey = (name: string, generation: string) => `${name}\0${generation}`;
+
+function loadRawCreateReceipts(m: MachineConfig): CreateRow[] {
   const path = storePath(m);
   if (!existsSync(path)) return [];
   try {
@@ -118,9 +125,131 @@ export function loadCreateReceipts(m: MachineConfig): CreateRow[] {
   }
 }
 
+/**
+ * Retain only receipts that still guard an active idempotency window:
+ * - `complete`: only while the matching registered session still exists and `updatedAt` is within TTL;
+ * - `failed`: only while `updatedAt` is within TTL;
+ * - `pending`: while within TTL, or while its generation still has a pending/registered session.
+ */
+export function pruneCreateReceipts(
+  m: MachineConfig,
+  rows: readonly CreateRow[],
+  now = Date.now(),
+): CreateRow[] {
+  if (rows.length === 0) return [];
+  let liveSessionKeys: Set<string> | null = null;
+  const hasLiveSession = (row: CreateRow): boolean => {
+    if (liveSessionKeys === null) {
+      liveSessionKeys = new Set<string>();
+      for (const session of loadSessions(m)) {
+        if (session.registrationGeneration !== undefined) {
+          liveSessionKeys.add(createSessionKey(session.name, session.registrationGeneration));
+        }
+      }
+    }
+    return liveSessionKeys.has(createSessionKey(row.name, row.generation));
+  };
+  let pendingGenerations: Set<string> | null = null;
+  const hasPendingGeneration = (generation: string): boolean => {
+    if (pendingGenerations === null) {
+      pendingGenerations = new Set(loadPendingSessions(m).map((item) => item.generation));
+    }
+    return pendingGenerations.has(generation);
+  };
+  return rows.filter((row) => {
+    const updatedAtMs = Date.parse(row.updatedAt);
+    const withinTtl = Number.isFinite(updatedAtMs) && now - updatedAtMs < CREATE_RECEIPT_TTL_MS;
+    if (row.status === 'complete') {
+      return withinTtl && hasLiveSession(row);
+    }
+    if (row.status === 'pending') {
+      return withinTtl || hasLiveSession(row) || hasPendingGeneration(row.generation);
+    }
+    return withinTtl;
+  });
+}
+
+/**
+ * When the store is still at capacity after pruning expired/removed receipts, evict the oldest
+ * `failed` receipt so failed attempts cannot starve live session creation. Live `pending` and
+ * non-expired `complete` receipts for existing sessions are never evicted.
+ */
+export function evictFailedReceiptForCapacity(rows: readonly CreateRow[]): CreateRow[] {
+  if (rows.length < MAX_CREATE_RECEIPTS) return [...rows];
+  let oldestFailedIndex = -1;
+  let oldestFailedAt = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (row === undefined || row.status !== 'failed') continue;
+    const at = Date.parse(row.updatedAt);
+    const comparable = Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;
+    if (comparable < oldestFailedAt) {
+      oldestFailedAt = comparable;
+      oldestFailedIndex = i;
+    }
+  }
+  if (oldestFailedIndex < 0) return [...rows];
+  return rows.filter((_, index) => index !== oldestFailedIndex);
+}
+
+export function loadCreateReceipts(m: MachineConfig, now = Date.now()): CreateRow[] {
+  return pruneCreateReceipts(m, loadRawCreateReceipts(m), now);
+}
+
 export async function saveCreateReceipts(m: MachineConfig, rows: CreateRow[]): Promise<void> {
   privateRuntimeDirectory(dirname(storePath(m)));
   await atomicWrite(storePath(m), JSON.stringify(StoreSchema.parse(rows)), 0o600);
+}
+
+/** Prune expired and orphaned receipts on disk; returns the number of removed rows. */
+export async function pruneStoredCreateReceipts(
+  m: MachineConfig,
+  now = Date.now(),
+  signal?: AbortSignal,
+): Promise<number> {
+  if (!existsSync(storePath(m))) return 0;
+  return withLock(
+    storeLockPath(m),
+    async () => {
+      const raw = loadRawCreateReceipts(m);
+      const kept = pruneCreateReceipts(m, raw, now);
+      const removed = raw.length - kept.length;
+      if (removed > 0) await saveCreateReceipts(m, kept);
+      return removed;
+    },
+    'control create receipt',
+    LOCK_TIMEOUT_MS,
+    signal,
+  );
+}
+
+/** Remove receipts belonging to a deleted session registration (plus any other expired/orphaned rows). */
+export async function clearCreateReceiptsForSession(
+  m: MachineConfig,
+  session: Pick<Session, 'name' | 'registrationGeneration'>,
+  signal?: AbortSignal,
+): Promise<number> {
+  if (!existsSync(storePath(m))) return 0;
+  return withLock(
+    storeLockPath(m),
+    async () => {
+      const raw = loadRawCreateReceipts(m);
+      const kept = pruneCreateReceipts(m, raw).filter(
+        (row) =>
+          !(
+            session.registrationGeneration !== undefined &&
+            row.name === session.name &&
+            row.generation === session.registrationGeneration
+          ),
+      );
+      const removed = raw.length - kept.length;
+      if (removed > 0) await saveCreateReceipts(m, kept);
+      return removed;
+    },
+    'control create receipt',
+    LOCK_TIMEOUT_MS,
+    signal,
+  );
 }
 
 export async function updateCreateReceipt(
@@ -130,15 +259,14 @@ export async function updateCreateReceipt(
 ): Promise<void> {
   await withLock(
     storeLockPath(m),
-    async () =>
-      saveCreateReceipts(
-        m,
-        loadCreateReceipts(m).map((item) =>
-          item.requestId === requestId
-            ? { ...item, ...patch, updatedAt: new Date().toISOString() }
-            : item,
-        ),
-      ),
+    async () => {
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const updated = loadCreateReceipts(m, nowMs).map((item) =>
+        item.requestId === requestId ? { ...item, ...patch, updatedAt: nowIso } : item,
+      );
+      await saveCreateReceipts(m, updated);
+    },
     'control create receipt',
   );
 }
@@ -182,8 +310,12 @@ export function matchingSession(m: MachineConfig, row: CreateRow): Session | nul
  * that cannot tell "still running" from "already done", which is the one thing an idempotent retry
  * exists to tell it. `pending` deliberately does not qualify: two runs of one create are a race.
  */
-export function settledCreateRequest(m: MachineConfig, requestId: string): boolean {
-  return loadCreateReceipts(m).some(
+export function settledCreateRequest(
+  m: MachineConfig,
+  requestId: string,
+  now = Date.now(),
+): boolean {
+  return loadCreateReceipts(m, now).some(
     (row) => row.requestId === requestId && row.status === 'complete',
   );
 }

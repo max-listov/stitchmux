@@ -2,6 +2,7 @@ import { policyUnavailableReason } from '../../policy/errors.ts';
 import { verifyApplicationPolicy } from '../../policy/resolve.ts';
 import { recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
 import { ManagedRuntimeExit } from '../../runtime/exit.ts';
+import { registrationVerdict } from '../../runtime/registrationGuard.ts';
 import { managedRuntimeRoot, nativeOwnerLockPath } from '../../runtime/status.ts';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
 import { loadSessions } from '../../session/registry.ts';
@@ -70,14 +71,12 @@ export async function runOpenCodeProcess(
         let reconnectDelay = 250;
         while (!abort.signal.aborted) {
           const current = loadSessions(m).find((row) => row.name === session.name);
-          if (
-            !current ||
-            current.uuid !== session.uuid ||
-            current.archived ||
-            current.agent !== 'opencode' ||
-            current.registrationGeneration !== session.registrationGeneration ||
-            current.nativeSession?.id !== session.nativeSession?.id
-          )
+          const verdict = registrationVerdict(current, session);
+          if (verdict === 'ended') {
+            stopping = true;
+            break;
+          }
+          if (verdict === 'changed')
             throw new Error('Native registration changed while its writer was alive');
           try {
             const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(5_000)]);

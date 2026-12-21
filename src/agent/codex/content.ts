@@ -3,6 +3,7 @@ import type { ContentBuffer } from '../../content/buffer.ts';
 import { projectNativeRequest, publicRequestId } from './owned/native.ts';
 import type { CodexRpcEvent, CodexRpcRequest } from './owned/rpc.ts';
 import { CodexToolFieldsSchema, codexToolObservation } from './toolObservation.ts';
+import { CodexTurnErrorSchema, failedCodexTurnError } from './turnError.ts';
 
 const Id = z.string().min(1).max(256);
 const Delta = z.object({
@@ -29,7 +30,11 @@ const Item = z.object({
 });
 const Turn = z.object({
   threadId: Id,
-  turn: z.object({ id: Id, status: z.enum(['inProgress', 'completed', 'interrupted', 'failed']) }),
+  turn: z.object({
+    id: Id,
+    status: z.enum(['inProgress', 'completed', 'interrupted', 'failed']),
+    error: CodexTurnErrorSchema.nullish(),
+  }),
 });
 const Resolved = z.object({ threadId: Id, requestId: z.union([z.string(), z.number()]) });
 const Usage = z.object({
@@ -100,8 +105,17 @@ export function observeCodexContent(
     }
   } else if (event.method === 'turn/completed') {
     const data = Turn.parse(event.params);
-    if (data.threadId === threadId)
-      buffer.lifecycle('terminal', data.turn.id, data.turn.id, data.turn.status);
+    if (data.threadId === threadId) {
+      const error = failedCodexTurnError(data.turn);
+      buffer.lifecycle(
+        'terminal',
+        data.turn.id,
+        data.turn.id,
+        data.turn.status,
+        error?.message ?? null,
+        error,
+      );
+    }
   } else if (event.method === 'serverRequest/resolved') {
     const data = Resolved.parse(event.params);
     if (data.threadId === threadId)

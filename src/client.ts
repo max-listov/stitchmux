@@ -64,7 +64,6 @@ export {
   StitchMuxNativeStreamProfileSchema,
 } from './control/schema/nativeStreamContract.ts';
 export * from './control/schema/public.ts';
-export { ControlWaitResultSchema, currentControlSnapshot } from './control/schema/runtimeOps.ts';
 export type { ControlArchiveReceipt } from './control/schema/session.ts';
 export {
   type ControlUnaryClient,

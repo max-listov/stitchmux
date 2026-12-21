@@ -11,7 +11,7 @@ import {
 } from './inactiveRefusal.ts';
 import type { ManagedRuntimeSnapshot } from './schema.ts';
 import { managedRuntimeRoot, readManagedRuntimeStatus } from './status.ts';
-import { readPrivateJson } from './store.ts';
+import { privateRuntimeDirectory, readPrivateJson } from './store.ts';
 
 /**
  * A durable request between a caller and the process that holds a session's runtime.
@@ -90,8 +90,11 @@ export function defineMailbox<Receipt extends MailboxReceipt, Result>(
     join(managedRuntimeRoot(m, s), `${definition.file}.json`);
   const read = (m: MachineConfig, s: Session) =>
     readPrivateJson(path(m, s), definition.schema) as Receipt | null;
-  const write = (m: MachineConfig, s: Session, value: Receipt) =>
-    atomicWrite(path(m, s), JSON.stringify(definition.schema.parse(value)), 0o600);
+  const write = async (m: MachineConfig, s: Session, value: Receipt) => {
+    const payload = JSON.stringify(definition.schema.parse(value));
+    privateRuntimeDirectory(managedRuntimeRoot(m, s));
+    await atomicWrite(path(m, s), payload, 0o600);
+  };
 
   return {
     read,

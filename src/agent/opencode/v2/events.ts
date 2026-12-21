@@ -76,7 +76,7 @@ export class OpenCodeV2State {
   readonly tools = new Bounded<{ name: string; input?: Record<string, unknown> }>();
   readonly inbox = new Bounded<{
     text: string;
-    files: { uri: string; name?: string | undefined }[];
+    files: { uri?: string | undefined; name?: string | undefined }[];
   }>(64);
   readonly permissionSessions = new Bounded<string>(128);
   readonly forms = new Bounded<V2Form>(128);
@@ -100,7 +100,7 @@ export class OpenCodeV2State {
                 .object({
                   text: z.string().optional(),
                   files: z
-                    .array(z.object({ uri: z.string(), name: z.string().optional() }))
+                    .array(z.object({ uri: z.string().optional(), name: z.string().optional() }))
                     .max(64)
                     .optional(),
                 })

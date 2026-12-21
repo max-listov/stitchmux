@@ -53,6 +53,7 @@ export const DEFAULT_APP_GRANT_OPERATIONS = [
   'command.list',
   'command.run',
   'context.compact',
+  'context.handoff',
   'context.operation',
   'grant.inspect',
   'history.read',
@@ -103,16 +104,17 @@ export const DEFAULT_APP_GRANT_OPERATIONS = [
   'watchNative',
 ] as const;
 
-/** Operations that enforce `allowedWorkspaces` via `assertWorkspaceAllowedForGrant` / `workspaceAllowedForGrant`. */
+/** Operations that enforce `allowedWorkspaces` via `assertWorkspaceAllowedForGrant` / `workspaceAllowedForGrant` / `resolveDirectoryWorkspacesForGrant`. */
 export const WORKSPACE_REQUIRED_OPERATIONS = [
   'session.create',
   'session.fork',
   'external.adopt',
+  'directory.list',
 ] as const;
 
 const WORKSPACE_REQUIRED_OPERATION_SET = new Set<string>(WORKSPACE_REQUIRED_OPERATIONS);
 
-/** Return the workspace-gated write operations present in `operations` (empty if none). */
+/** Return the workspace-gated operations present in `operations` (empty if none). */
 export function workspaceRequiredOperations(operations: readonly string[]): string[] {
   return operations.filter((op) => WORKSPACE_REQUIRED_OPERATION_SET.has(op));
 }

@@ -138,6 +138,7 @@ test('local profiles work without a manager; discovery ignores Desktop-only entr
     source: 'machine',
     loggedIn: true,
     authMethod: 'claude.ai',
+    loginExpiresAt: null,
     error: null,
   });
   w.register();

@@ -1,5 +1,6 @@
 import { devDependencies } from '../../../package.json';
 import { recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
+import { registrationVerdict } from '../../runtime/registrationGuard.ts';
 import { seedNativeSelection } from '../../runtime/selection.ts';
 import { managedRuntimeRoot, nativeOwnerLockPath } from '../../runtime/status.ts';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
@@ -56,13 +57,9 @@ export async function runCustomProcess(
         writeLaunchStamp(session.name, computeStamp(session, m, promptInvocation()));
         while (!abort.signal.aborted) {
           const current = loadSessions(m).find((row) => row.name === session.name);
-          if (
-            !current ||
-            current.archived ||
-            current.uuid !== session.uuid ||
-            current.registrationGeneration !== session.registrationGeneration ||
-            current.nativeSession?.id !== session.nativeSession?.id
-          )
+          const verdict = registrationVerdict(current, session);
+          if (verdict === 'ended') break;
+          if (verdict === 'changed')
             throw new Error('Custom registration changed while its writer was alive');
           await owner.tick();
           await wake.wait();

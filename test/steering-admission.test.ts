@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { managedPeer } from '../src/chat/identity.ts';
+import { managedPeer, servicePrincipal } from '../src/chat/identity.ts';
 import { withContextJournal } from '../src/context/store.ts';
 import type { ManagedRuntimeSnapshot } from '../src/runtime/schema.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
@@ -14,6 +14,9 @@ test('explicit steering persists intent then supplies exact active turn and clie
   const receipt = await f.run();
   expect(receipt).toMatchObject({
     state: 'submitted',
+    recorded: false,
+    recordedAt: null,
+    turnSettled: false,
     generation: f.input.generation,
     turnId: f.input.expectedTurnId,
     clientUserMessageId: `steer:${f.input.operationId}`,
@@ -158,4 +161,30 @@ test('steering shape has one bounded text/image input and rejects policy, paths,
   expect(SteeringInputSchema.safeParse({ ...f.input, body: '🙂'.repeat(10_000) }).success).toBe(
     false,
   );
+});
+
+test('a verified application can steer as a person, a forged origin cannot enter the turn', async () => {
+  const f = await steeringFixture();
+  const caller = servicePrincipal(f.machine.rcPrefix, 'local');
+  const steer = (channelId: string) =>
+    steerNativeTurn(
+      f.machine,
+      caller,
+      {
+        ...f.input,
+        attribution: {
+          origin: { applicationId: 'stitchmux-terminal', channelId, actor: 'human' },
+          communicationAuthorization: null,
+        },
+      },
+      f.signal,
+      f.deps,
+    );
+  await expect(steer('wrong')).rejects.toMatchObject({ code: 'ORIGIN_REFUSED' });
+  expect(f.submissions).toHaveLength(0);
+  const receipt = await steer('attach');
+  expect(receipt.turnId).toBe(f.input.expectedTurnId);
+  expect(JSON.stringify(f.submissions)).toContain('application-attested');
+  expect(await steer('attach')).toEqual(receipt);
+  expect(f.submissions).toHaveLength(1);
 });

@@ -43,6 +43,9 @@ export async function steeringFixture() {
     pane = frames.working;
   let recentlyTyped = false,
     receipts: unknown[] = [];
+  let onListTurns:
+    | ((params: unknown) => Promise<{ data: unknown[]; nextCursor?: string | null }>)
+    | null = null;
   let onSteer: (params: unknown) => Promise<{ readonly turnId: string }> = async () => ({
     turnId: input.expectedTurnId,
   });
@@ -54,8 +57,9 @@ export async function steeringFixture() {
       calls.push('thread/read');
       return { thread: { id: f.session.uuid, status: nativeStatus } } as never;
     },
-    async listTurns() {
+    async listTurns(params) {
       calls.push('thread/turns/list');
+      if (onListTurns) return (await onListTurns(params)) as never;
       return { data: receipts } as never;
     },
     async steerTurn(params) {
@@ -109,6 +113,11 @@ export async function steeringFixture() {
     },
     receipts(value: unknown[]) {
       receipts = value;
+    },
+    setListTurns(
+      value: ((params: unknown) => Promise<{ data: unknown[]; nextCursor?: string | null }>) | null,
+    ) {
+      onListTurns = value;
     },
     run: () => steerNativeTurn(f.machine, f.principal, input, f.signal, deps),
     read: () => readNativeSteering(f.machine, f.principal, selector, f.signal, deps),

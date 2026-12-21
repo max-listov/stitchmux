@@ -4,7 +4,7 @@ description: Transfer validated image bytes independently of native turn input w
 type: decision
 status: active
 created: 2026-08-30
-updated: 2026-08-30
+updated: 2026-12-17
 ---
 
 # Decision
@@ -42,9 +42,31 @@ attachment-store lock, verifies all ordered references and persists their pins b
 message ledger. A failed or uncertain acceptance callback does not release those pins. This avoids
 garbage collection racing a durable message whose acknowledgement was lost.
 
-Native delivery resolves only a matching message pin. Codex receives an owner-local image path;
-OpenCode receives an owner-local file URL and persists its own native inline representation. Those values are constructed only for provider input,
-never public receipts, status, process argv or outward diagnostics. The normal message fingerprint
+Native delivery resolves only a matching message pin, and reads and digest-verifies the bytes under
+the store lock. No provider is given a path into the store: a sandboxed provider is denied the whole
+state directory, and the store holds every session's images.
+
+- Codex receives a `localImage` path to a copy staged in its own `codex-images/<registration>` cache
+  directory, named by attachment id, which its sandbox mounts read-only. An inline data URL would be
+  echoed in Codex item notifications and history reads, whose frames are far smaller than an image.
+  Copies are removed ten minutes after they were last staged. Linux `bwrap` mounts only the
+  session's own directory; macOS Seatbelt denies by listing, so there other sessions' copies stay
+  readable for those minutes, as other workspaces are. The directory is removed with the
+  session, and with a registration that failed.
+- That directory is named by the session's registration generation, not its conversation id. A
+  created session starts under a provisional id and is promoted to the thread id Codex assigns,
+  after its sandbox has already mounted the directory; a mount does not follow a rename, so a
+  directory named by the conversation id would stage the first run's images where Codex cannot see
+  them. Re-pinning a registration to a forked conversation keeps the directory.
+- OpenCode receives an inline `data:` URL, the representation it persists natively anyway. It
+  echoes the image back in message reads — before 2.4 as that URL in `url`, since 2.4 as the bare
+  base64 of the file in `data`, with no `uri`. Both are replaced by a marker before the 2 MiB
+  response bound applies (`src/agent/opencode/imageElision.ts`; a bare `data` value only when it
+  starts with the PNG or JPEG signature), and only the file's `name` identifies the attachment.
+- Claude, Antigravity and custom runtimes receive the bytes through their driver's file resolver.
+
+Those values are constructed only for provider input, never public receipts, status, process argv
+or outward diagnostics. The normal message fingerprint
 includes ordered references and digests. Deferred delivery and recovery reuse the same pin and do
 not upload or submit the image again.
 
@@ -58,7 +80,7 @@ uncertain, deferred or historical input.
 
 | Resource | Limit |
 | --- | --- |
-| Encoded image | 8 MiB |
+| Encoded image | 8 MiB in the store; at most the target runtime's `imageMaxBytes` |
 | Images per input | 4 |
 | Aggregate encoded input images | 16 MiB |
 | Raw upload/preview chunk | 24 KiB; 32 KiB Base64 |
@@ -71,8 +93,18 @@ uncertain, deferred or historical input.
 | Store records / message pins | 1024 / 4096 |
 | Cancellation receipts | 1024; 30-minute retry retention |
 | Serialized private index | 4 MiB |
-| Full decoder concurrency / deadline | 1 per host / 5 seconds per subprocess |
+| Full decoder concurrency / deadline | 1 per host / 20 seconds per subprocess |
+| Finalize call | the decoder deadline plus 5 seconds; clients wait 5 seconds more (`timeout` on the endpoint), the 30 seconds the service transport allows a call |
 | Preview digest cache | 64 files |
+
+Each runtime capability row states `imageMaxBytes`, the largest single image its provider path
+takes (`RUNTIME_IMAGE_BYTES`): 5 MiB for Claude and Antigravity, whose StitchKit drivers send images
+inline and are handed that same number, and the store's 8 MiB for Codex, OpenCode and custom
+runtimes. `attachment.begin` refuses a larger declaration for that target, and `message.send`
+refuses a larger reference, with `TOO_LARGE` naming both sizes — an image is never accepted only to
+be dropped when the turn starts. `attachment.begin` puts no upper bound of its own on `totalBytes`,
+so a size past every runtime's limit gets the same `TOO_LARGE`; a reference larger than the store
+takes was never issued, and `message.send` answers it `VALIDATION_ERROR`.
 
 The normal control envelope remains bounded independently; images do not enlarge `message.send`.
 Every store operation performs a bounded expiry sweep. Per-host reserved-byte quota includes the
@@ -98,6 +130,7 @@ authorize unbounded decompression. [jpeg-js](https://github.com/jpeg-js/jpeg-js)
 tolerant decoding disabled and explicit pixel/memory limits. Header signatures, complete framing,
 decoded dimensions and byte digest are independently checked. Other formats are not advertised.
 
-Public refusal is `ATTACHMENT_UNAVAILABLE` with a generic message. The last internal failure is
+Public refusal is `ATTACHMENT_UNAVAILABLE` with a generic message, except `TOO_LARGE` for an image
+over the target runtime's bound, which is a fact about the request rather than the store. The last internal failure is
 recorded in a bounded owner-only evidence file using a reason code, not image bytes, private paths,
 decoder exception text or credentials.

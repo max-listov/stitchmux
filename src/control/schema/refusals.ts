@@ -85,6 +85,11 @@ export const refusals = defineErrors({
     retryable: false,
     message: 'The directory has too many entries to list',
   },
+  DIRECTORY_UNRESPONSIVE: {
+    status: 504,
+    retryable: true,
+    message: 'The folder did not answer in time',
+  },
   FORBIDDEN: { status: 403, retryable: false, message: 'This caller may not do that' },
   FORK_BUSY: { status: 409, retryable: true, message: 'A fork of this session is in progress' },
   FORK_PENDING: { status: 503, retryable: true, message: 'The fork has not settled yet' },

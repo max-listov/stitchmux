@@ -443,6 +443,8 @@ test('an account nobody has a session for is still in the answer, with where it 
     home: null,
     sessions: [],
     identityChanged: false,
+    loginExpiresAt: null,
+    signedOutAt: null,
   };
   const now = Date.parse('2026-10-17T12:05:00Z');
   const machines = [{ machine: 'host-A', sessions: [] }];
@@ -552,6 +554,7 @@ test('a signed-out profile and an unreadable report are failures with their own 
   expect(await probeClaude(m(out), TARGET)).toEqual({
     ok: false,
     error: 'the profile is not signed in',
+    signedOut: true,
   });
   const odd = script(
     join(bin, 'odd'),

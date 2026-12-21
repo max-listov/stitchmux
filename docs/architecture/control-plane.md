@@ -4,7 +4,7 @@ description: Typed same-user IPC, bounded live snapshots and managed daemon life
 type: architecture
 status: active
 created: 2026-08-28
-updated: 2026-12-13 11:06 +04:00
+updated: 2026-12-20 22:35 +04:00
 ---
 
 # Terminal-меню
@@ -95,7 +95,7 @@ Object-valued flags such as `--target` accept JSON; `--json` selects compact out
 | `interrupt` | POST `/control/interrupt` | Interrupt the exact active or suspended native turn |
 | `native` / `native-items` | POST `/control/native` | Bounded content baseline/replay after an optional cursor |
 | `models` | POST `/control/models` | Bounded provider-owned model catalog after an optional cursor |
-| `directories` | POST `/control/directories` | Bounded names-only workspace directory page |
+| `directories` | POST `/control/directories` | Bounded names-only workspace directory page (optional `kind` filter, exact `total`, `allowedWorkspaces`-confined for App Grants) |
 | `respond` / `respond-native` | POST `/control/native/respond` | Exact current approval/input response receipt |
 | `wait` | POST `/control/wait` | Between-turn outcome, timeout or unavailable |
 | `watch` | GET `/control-events/` | Absolute snapshots over typed NDJSON |
@@ -128,7 +128,11 @@ attachment, content-replay, steering and context contracts.
 caller-generated immutable request UUID. The workspace is normalized before the request fingerprint
 is persisted. It reuses the same pending/promotion transaction as `stitchmux new`; a lost reply or retry
 reconciles the stable registration generation and cannot mint a second writer. Reusing the request
-UUID for another name, workspace or flag set is `IDEMPOTENCY_CONFLICT`. `archive` marks the exact
+UUID for another name, workspace or flag set is `IDEMPOTENCY_CONFLICT`. Create receipts in
+`control/create-requests.json` are retained for a 24-hour idempotency window while the registered
+session exists, pruned automatically on session removal, receipt reads/writes, daemon startup and
+periodic cache prune; the 256-receipt capacity counts live non-expired receipts and evicts the oldest
+`failed` receipt if needed so failed attempts cannot starve live session creation. `archive` marks the exact
 identity before stopping its process group, so healing and routing stop while registry and provider
 history remain available for deliberate resume.
 
@@ -209,7 +213,7 @@ the native default and existing known-model recipe behavior. Custom-provider con
 host-owned; this interface does not aggregate or proxy external inference services.
 
 An optional recipe `collaborationMode` selects only an installed App Server preset. Before each
-managed `turn/start`—bootstrap, immediate or deferred delivery, and delivery after restart—StitchMux
+managed `turn/start`, including deferred delivery and delivery after restart, StitchMux
 reads `collaborationMode/list`, verifies the requested mode and combines the preset with the loaded
 thread model. It sends `developer_instructions: null`, which delegates instructions to the
 provider's built-in preset. Missing support returns generic `COLLABORATION_MODE_UNAVAILABLE` before
@@ -345,7 +349,17 @@ a directory version and last name. The version digests the directory's stat iden
 every scanned name and kind: a directory's mtime comes from the kernel's coarse clock, so an entry
 added within the same tick leaves the stat unchanged and only the names reveal it. Changed
 directories yield `STALE_CURSOR`, requiring a fresh listing instead of silently skipping entries. Errors include `NOT_FOUND`, `NOT_A_DIRECTORY`,
-`PERMISSION_DENIED`, `DIRECTORY_TOO_LARGE` and `INVALID_CURSOR`; messages do not leak another path.
+`PERMISSION_DENIED`, `DIRECTORY_TOO_LARGE`, `DIRECTORY_UNRESPONSIVE` and `INVALID_CURSOR`; messages
+do not leak another path.
+
+A listing has its own four-second deadline (`src/control/directoryDeadline.ts`), under the read
+budget. A system call cannot be cancelled, and on a Mac without access to a protected folder
+(Desktop, Documents, Downloads, iCloud Drive, `/Volumes`) `opendir` blocks until a person answers
+the system dialog. At the deadline the call ends with `DIRECTORY_UNRESPONSIVE` (504, retryable) and
+frees its read slot while the call stays blocked underneath; the message names the macOS permission
+dialog for those folders. A path still blocked is refused at once without a new system call, and at
+most four listings may be blocked at a time. A folder macOS has refused outright reaches the listing
+as `EPERM` and is answered `PERMISSION_DENIED`, naming Privacy & Security.
 Listing is advisory: create still accepts any accessible absolute workspace, not a listing whitelist.
 
 `respond` addresses the exact target, projection generation and current request ID. Approval
@@ -658,6 +672,17 @@ question; the read itself costs its window rather than the file (see the transcr
 removes what was left. The window is bounded in the request schema, so an over-large ask is refused
 by name instead of by a transport size error after the work is done.
 
+For managed Codex, `nativeHistory: true` additionally projects saved assistant items, tool observations,
+terminal records and client-message bindings from the registered thread. The bounded result carries
+an omission count. The live sequence is independent of replay. A consumer merges by item identity
+and gives the live stream precedence. The reader omits private reasoning and the original service
+initialization turn. A normal reply containing `READY` remains a normal reply.
+
+A `toolImage` request names a turn, an image-view item and an offset in the base64 representation.
+The daemon checks the thread metadata in the owning profile and resolves that exact item from its
+recorded result. It returns at most 128 KiB per slice with the encoding length and raster media type.
+A missing or ambiguous result is unavailable. A filesystem location can never select an image.
+
 The public `controlContract` declares the current operations and their individual deadlines. A remote
 wait is capped at 25 seconds inside a 30-second service deadline (`session.wake`, `session.start`,
 and native `message.send` stay within their remaining call deadline and refuse `WAKE_PENDING` naming
@@ -895,7 +920,11 @@ without changing conversation UUIDs, chat storage or ordinary CLI behavior.
 `scripts/remote-image-acceptance.ts` exports `remoteImageAcceptance(service, options)` for a typed
 service client backed by an authenticated cross-machine transport. Supply a dedicated existing
 test workspace and unique fixture prefix; no host names, credentials or transport configuration
-are embedded in the script. It creates and archives exact managed Codex/OpenCode fixtures, uses
+are embedded in the script. `models` names a model per runtime (otherwise the first preferred
+image model the catalog lists), and `environment` is passed to every create. The sandbox is the
+authenticating App Grant's: a sandboxed run authenticates with a grant whose policy sets
+`sandbox: 'workspace-strict'`, and for OpenCode its `sessionEnvironment` names the provider key
+passed in `environment`, because a sandboxed OpenCode does not see the host's login. It creates and archives exact managed Codex/OpenCode fixtures, uses
 explicit conversation-only notification audience, and transfers locally generated PNG/JPEG bytes
 only through attachment operations. Acceptance includes image-only input, both multiple-image
 orders, same-ID retry/conflict, an input larger than the message envelope and a near-limit image
@@ -955,13 +984,19 @@ dedicated `x-stitchmux-grant` header (mutually exclusive with `x-stitchmux-sessi
   `explicit-bindings` exposes **only** sessions bound via `session.bind` (sessions created by the
   grant receive `appNamespace`, not `appBindings`, so they remain invisible until bound); `all`
   exposes every managed session on the host and is required for `allowedWorkspaces: null`.
-- **Workspace and profile boundaries:** `session.create`, `session.fork` and `external.adopt` pin
-  `appNamespace` from the grant, check `allowedWorkspaces` after `realpath` resolution (blocking
-  symlink escapes), and validate named profiles against the grant's `profiles` allowlist (empty =
-  `default` profile only). `grant.request` rejects requests that include any workspace-gated write
-  operation with an empty `allowedWorkspaces` list (`INVALID_INPUT`), and `stitchmux control grant
-  requests`/`approve` display `scope`, `allowedWorkspaces`, `profiles` and operation count before/at
-  approval (warning if a pre-existing request allows workspace-gated writes with no workspaces).
+- **Workspace and profile boundaries:** `session.create`, `session.fork`, `external.adopt` and
+  `directory.list` check `allowedWorkspaces` after `realpath` resolution (blocking prefix collisions
+  and symlink escapes); `session.create`, `session.fork` and `external.adopt` also pin
+  `appNamespace` from the grant and validate named profiles against the grant's `profiles` allowlist
+  (empty = `default` profile only). For a scoped App Grant, `directory.list` returns `FORBIDDEN`
+  for paths outside `allowedWorkspaces` (including omitted `path` when `HOME` is outside them and
+  non-existent outside paths, avoiding an existence oracle), sets `parent: null` at allowed root
+  boundaries, and still refuses symlinks strictly below the matched root (`SYMLINK_REFUSED`) while
+  tolerating OS-level ancestor symlinks above it (such as `/tmp` → `/private/tmp`).
+  `grant.request` rejects requests that include any workspace-gated operation with an empty
+  `allowedWorkspaces` list (`INVALID_INPUT`), and `stitchmux control grant requests`/`approve`
+  display `scope`, `allowedWorkspaces`, `profiles` and operation count before/at approval (warning
+  if a pre-existing request allows workspace-gated operations with no workspaces).
 - **Scoped streaming and immediate revocation:** `ControlPublisher.subscribeForGrant()` filters rows
   per subscriber, recomputes `omitted` inside scope, suppresses idle ticks from foreign sessions,
   and registers active `watch`/`watchNative`/`watchAccounts` streams in `GrantStreamRegistry` so

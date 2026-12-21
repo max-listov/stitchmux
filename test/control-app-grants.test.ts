@@ -501,6 +501,12 @@ test('App Grants isolate two apps, prevent existence oracle, block forwarding & 
           operations: ['external.adopt'],
           allowedWorkspaces: [],
         },
+        {
+          appId: 'app-gamma',
+          scope: 'owned-only' as const,
+          operations: ['directory.list'],
+          allowedWorkspaces: [],
+        },
         { appId: 'app-gamma', scope: 'all' as const },
       ]) {
         const err = await catchApiError(() => owner['grant.request'](badReq));

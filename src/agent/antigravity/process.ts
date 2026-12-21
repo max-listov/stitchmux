@@ -2,6 +2,8 @@ import { AppError } from 'stitchkit/contract';
 import { refusals } from '../../control/schema/refusals.ts';
 import { delegationStopped } from '../../delegation/cancel.ts';
 import { recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
+import { ManagedRuntimeExit } from '../../runtime/exit.ts';
+import { registrationVerdict } from '../../runtime/registrationGuard.ts';
 import { managedRuntimeRoot, nativeOwnerLockPath } from '../../runtime/status.ts';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
 import { nativeRuntimeWake } from '../../runtime/wake.ts';
@@ -15,7 +17,7 @@ import { log } from '../../util/log.ts';
 import { clipUtf8, sanitizeRuntimeErrorMessage } from '../../util/redactText.ts';
 import { verifySessionProfile } from '../claude/namedProfiles.ts';
 import { computeStamp } from '../launch/launchStamp.ts';
-import { AntigravityOwner } from './owner.ts';
+import { AntigravityOwner, isRetryableAntigravityResumeTimeout } from './owner.ts';
 
 const ANTIGRAVITY_FATAL_CAUSES: readonly [RegExp, string][] = [
   [
@@ -62,6 +64,27 @@ export function classifyAntigravityRuntimeCause(error: unknown): string | null {
     if (pattern.test(text)) return cause;
   }
   return null;
+}
+
+const ANTIGRAVITY_TRANSIENT_OPEN_RE =
+  /The ACP agent offers no model option\b|\b(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH)\b|no such host|i\/o timeout/i;
+
+/**
+ * Whether an `AntigravityOwner.open()` failure while resuming an already-admitted session reflects
+ * a transient offline/bootstrap condition rather than a permanent configuration or auth refusal.
+ *
+ * When the host starts or restarts offline, `agy acp` cannot fetch its cloud model catalog and
+ * omits the ACP `model` config option (`The ACP agent offers no model option`). Treating that as a
+ * retryable `ManagedRuntimeExit` lets the supervisor back off and recover automatically once
+ * connectivity returns instead of writing a permanent terminal lifecycle block.
+ */
+export function isTransientAntigravityOpenFailure(error: unknown): boolean {
+  if (AppError.is(error) && error.code in refusals.definitions) return false;
+  if (classifyAntigravityRuntimeCause(error) !== null) return false;
+  if (isRetryableAntigravityResumeTimeout(error)) return true;
+  const text = collectErrorText(error);
+  if (text.length === 0) return false;
+  return ANTIGRAVITY_TRANSIENT_OPEN_RE.test(text);
 }
 
 /**
@@ -111,23 +134,20 @@ export async function runAntigravityProcess(
       const owner = new AntigravityOwner(m, initial, (error) =>
         recordRuntimeDiagnostic(m, initial.name, 'antigravity-runtime', error),
       );
+      let admitted = false;
       try {
         await owner.open(abort.signal);
         if (abort.signal.aborted) return;
         const session = promote ? await promote(owner.identity) : owner.identity;
+        admitted = true;
         writeLaunchStamp(session.name, computeStamp(session, m, promptInvocation()));
         while (!abort.signal.aborted) {
           if (ownerShouldSleep(m, owner.identity) || delegationStopped(m, owner.identity)) break;
           if (wake.changed()) {
             const current = loadSessions(m).find((row) => row.name === session.name);
-            const held = owner.identity;
-            if (
-              !current ||
-              current.archived ||
-              current.uuid !== held.uuid ||
-              current.registrationGeneration !== held.registrationGeneration ||
-              current.nativeSession?.id !== held.nativeSession?.id
-            )
+            const verdict = registrationVerdict(current, owner.identity);
+            if (verdict === 'ended') break;
+            if (verdict === 'changed')
               throw new Error('Antigravity registration changed while its writer was alive');
           }
           const failure = owner.failed;
@@ -138,10 +158,24 @@ export async function runAntigravityProcess(
       } catch (error) {
         if (abort.signal.aborted) return;
         await recordRuntimeDiagnostic(m, initial.name, 'antigravity-runtime', error);
+        const formatted = formatAntigravityRuntimeFailure(initial.name, error);
+        if (
+          !admitted &&
+          promote === undefined &&
+          initial.nativeSession?.runtime === 'antigravity' &&
+          isTransientAntigravityOpenFailure(error)
+        ) {
+          log.warn({
+            msg: 'managed Antigravity runtime temporarily unavailable on resume; retrying with backoff',
+            name: initial.name,
+            err: formatted,
+          });
+          throw new ManagedRuntimeExit(formatted, { cause: error });
+        }
         log.error({ msg: 'managed Antigravity runtime failed', name: initial.name });
         // A StitchMux refusal is written for the operator and carries the action; native errors
         // surface a concise, secret-scrubbed summary alongside the full log pointer.
-        throw new Error(formatAntigravityRuntimeFailure(initial.name, error));
+        throw new Error(formatted, { cause: error });
       } finally {
         wake.close();
         try {

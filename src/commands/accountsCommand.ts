@@ -5,6 +5,7 @@ import {
   fleetMachineProfiles,
 } from '../fleet/accounts.ts';
 import { collectFleet, fleetView } from '../fleet/fleetList.ts';
+import { refreshPeers } from '../fleet/peerAccounts.ts';
 import { collectRows } from '../inventory/rows.ts';
 import { refreshQuota } from '../quota/refresh.ts';
 import type { QuotaProvider } from '../quota/store.ts';
@@ -22,6 +23,8 @@ interface AccountProblem {
   provider: QuotaProvider;
   /** Why: the newest probe's error, or that nothing has asked yet. */
   reason: string;
+  /** How many of that machine's sessions run under the profile: zero means the problem stops nothing. */
+  sessions: number;
 }
 
 function problemsOf(profiles: readonly AccountProfileInput[]): AccountProblem[] {
@@ -37,6 +40,7 @@ function problemsOf(profiles: readonly AccountProfileInput[]): AccountProblem[] 
         (view.attemptedAt === null
           ? 'no probe has read this profile yet'
           : 'the probe did not name an account'),
+      sessions: view.sessions.length,
     });
   }
   return out;
@@ -54,9 +58,16 @@ export async function cmdAccounts(args: string[] = []): Promise<number> {
   const flags = parseFlags('accounts', args, [0, 0]);
   const m = loadMachineConfig();
   const sessions = loadSessions(m);
-  if (flags.bool('refresh')) await refreshQuota(m, sessions, { force: true });
-  const localProfiles = machineProfiles(m, sessions);
   const localOnly = flags.bool('local');
+  // Every machine is asked at once, this one included: a refresh that re-read only this machine
+  // printed a peer's hour-old failure as the current answer, after that peer had signed in again.
+  const peerRefresh = flags.bool('refresh')
+    ? await Promise.all([
+        refreshQuota(m, sessions, { force: true }),
+        localOnly ? Promise.resolve([]) : refreshPeers(m),
+      ]).then(([, peers]) => peers)
+    : [];
+  const localProfiles = machineProfiles(m, sessions);
   const machines = localOnly
     ? [
         {
@@ -83,6 +94,7 @@ export async function cmdAccounts(args: string[] = []): Promise<number> {
         generatedAt: new Date(now).toISOString(),
         accounts,
         problems,
+        ...(flags.bool('refresh') && !localOnly ? { refreshed: peerRefresh } : {}),
       }),
     );
     return 0;
@@ -91,6 +103,10 @@ export async function cmdAccounts(args: string[] = []): Promise<number> {
   if (lines.length === 0) console.log('no signed-in account found');
   for (const line of lines) console.log(line);
   for (const p of problems)
-    console.log(`  ${p.machine}: ${p.provider} profile ${p.profile} — ${p.reason}`);
+    console.log(
+      `  ${p.machine}: ${p.provider} profile ${p.profile} — ${p.reason}${p.sessions === 0 ? ' (no sessions use it)' : ''}`,
+    );
+  for (const peer of peerRefresh)
+    if (!peer.ok) console.log(`  ${peer.machine}: not re-read — ${peer.error}`);
   return 0;
 }

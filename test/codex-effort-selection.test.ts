@@ -258,11 +258,7 @@ test('Codex session.create with explicit effort preserves requested effort over 
         mcp_servers: { local: { command: 'echo', args: ['ok'] } },
       },
     });
-    expect(f.turnStartParams).toHaveLength(1);
-    expect(f.turnStartParams[0]).toMatchObject({
-      model: 'model-a',
-      effort: 'low',
-    });
+    expect(f.turnStartParams).toHaveLength(0);
     expect(admitted.flags).toEqual([]);
     const seeded = readSelection(f.m, admitted);
     expect(seeded?.options).toEqual({
@@ -355,7 +351,7 @@ test('Codex delegated session forwards model_reasoning_effort alongside delegati
   }
 });
 
-test('Codex session.create with explicit model and omitted effort seeds model defaultReasoningEffort into selection.json, bootstrap turn, and subsequent turns without options', async () => {
+test('Codex session.create with explicit model and omitted effort seeds model defaultReasoningEffort into selection.json and subsequent turns without options', async () => {
   const f = await createFixture({
     hostConfigEffort: 'ultra',
     threadResponseEffort: 'ultra',
@@ -370,11 +366,7 @@ test('Codex session.create with explicit model and omitted effort seeds model de
     expect(f.threadStartParams[0]).toMatchObject({
       config: { model_reasoning_effort: 'medium' },
     });
-    expect(f.turnStartParams).toHaveLength(1);
-    expect(f.turnStartParams[0]).toMatchObject({
-      model: 'model-a',
-      effort: 'medium',
-    });
+    expect(f.turnStartParams).toHaveLength(0);
     const seeded = readSelection(f.m, admitted);
     expect(seeded?.options).toEqual({
       runtime: 'codex',
@@ -467,7 +459,7 @@ test('Codex session.create with explicit model and omitted effort still prefers 
     expect(f.threadStartParams[0]).toMatchObject({
       config: { model_reasoning_effort: 'medium' },
     });
-    expect(f.turnStartParams[0]).toMatchObject({ effort: 'medium' });
+    expect(f.turnStartParams).toHaveLength(0);
     expect(readSelection(f.m, admitted)?.options).toEqual({
       runtime: 'codex',
       model: { provider: 'openai', model: 'model-with-ultra' },

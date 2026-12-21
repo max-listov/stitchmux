@@ -4,7 +4,7 @@ description: Current image, content replay, selection, steering and context cont
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-08 22:45 +04:00
+updated: 2026-12-20 22:35 +04:00
 ---
 
 # One current control surface
@@ -177,6 +177,12 @@ intent before the native call and `steer:<operationId>` as its native message id
 collision with ordinary queued messages. Lost ACK means uncertain; an exact native receipt can
 prove acceptance, but no automatic resubmission is allowed. Pending approval/input and partial
 human input refuse steering. Ordinary messages continue to wait for idle.
+
+An application may supply `attribution` on a steer. The daemon admits only the authenticated human
+origin on the bound channel and checks communication authorization before accepting the operation.
+An application-delegated child also requires the original application authority. A steering request
+without that attestation is refused for such a child. Recovery uses `turn.steering-operation` for
+the same operation, registration and caller.
 
 `history({target,registrationGeneration,limit?,cursor?})` requests a bounded page through the existing
 owner connection, not a new writer. The cursor binds registration, native identity, observation

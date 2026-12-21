@@ -5,15 +5,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CHAT_CREDENTIAL_ENV, rotateChatCredential } from '../src/chat/auth.ts';
 import { CommunicationAuthorizationSchema } from '../src/chat/communicationAuthorizationSchema.ts';
-import { resolveCommunicationBasis } from '../src/chat/communicationBasis.ts';
-import { managedPeer } from '../src/chat/identity.ts';
+import {
+  managedSenderRegistration,
+  resolveCommunicationBasis,
+} from '../src/chat/communicationBasis.ts';
+import { codexAppPeer, managedPeer, principalLabel, targetLabel } from '../src/chat/identity.ts';
 import { appendMessage, loadLedger } from '../src/chat/ledger.ts';
 import { localMessageLookup } from '../src/chat/localMessages.ts';
 import { ChatMessageSchema } from '../src/chat/messageSchema.ts';
+import { cmdReceiveChat } from '../src/commands/receiveChat.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import { chatAuthPath, sessionsPath } from '../src/config/paths.ts';
+import { acceptControlMessage } from '../src/control/message.ts';
 import { appendOutbound } from '../src/fleet/outbox.ts';
-import { loadSessions } from '../src/session/registry.ts';
+import { loadSessions, updateSessionUuid, writeSessionsUnlocked } from '../src/session/registry.ts';
 import type { ChatMessage, MachineConfig, Session } from '../src/types.ts';
 import { makeSession } from './helpers.ts';
 
@@ -367,4 +372,328 @@ test('a continuation cannot be opened out of a letter that never reached its rec
   expect(
     resolveCommunicationBasis(from, away, 'held', claim, localMessageLookup(f.m)),
   ).toMatchObject({ sourceLetter: null });
+});
+
+test('a peer-letter reply is accepted after the recipient managed session changes conversation', async () => {
+  const f = setup();
+  const generation = randomUUID();
+  const registeredAt = '2026-12-01T00:00:00.000Z';
+  const aliceBefore = { ...f.named('alice'), registrationGeneration: generation, registeredAt };
+  const bob = f.named('bob');
+  await writeSessionsUnlocked(f.m, [aliceBefore, bob, f.named('carol')]);
+
+  // 1) Letter arriving via local `msg` gets stamped with the recipient's registrationGeneration.
+  const bobOpening = authorizationFile(f.dir, {
+    basis: 'user-instruction',
+    whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope: RATIONALE,
+    userAuthorizationQuote: 'Owner approved replying with the final summary.',
+    sourceMessageRef: 'host-a:bob · user message 2026-12-16 09:00 +04:00',
+  });
+  const sentToAlice = await runMsg(f.cfgPath, 'bob', [
+    'alice',
+    'Owner approved replying with the final summary.',
+    '--task',
+    'summary',
+    '--communication-authorization',
+    bobOpening,
+  ]);
+  expect(sentToAlice.code).toBe(0);
+  const stampedLetter = loadLedger(f.m).at(-1);
+  expect(stampedLetter?.registrationGeneration).toBe(generation);
+  if (stampedLetter === undefined || stampedLetter === null) throw new Error('expected letter');
+
+  // 2) Pre-upgrade letter without registrationGeneration, recorded after registeredAt.
+  const legacyLetter = ChatMessageSchema.parse({
+    v: 2,
+    id: randomUUID(),
+    ts: '2026-12-10T05:00:00.000Z',
+    from: managedPeer(f.m.rcPrefix, bob),
+    to: managedPeer(f.m.rcPrefix, aliceBefore),
+    body: 'Owner approved replying on the legacy letter.',
+    task: 'legacy-summary',
+    defer: true,
+    onBehalfOf: null,
+    notBefore: null,
+  });
+  appendMessage(f.m, legacyLetter);
+
+  // Move alice to a new conversation uuid (as follow-the-fork does after compaction or /clear).
+  const nextUuid = randomUUID();
+  expect(await updateSessionUuid(f.m, 'alice', nextUuid)).toBe(true);
+  expect(f.named('alice').uuid).toBe(nextUuid);
+  expect(f.named('alice').registrationGeneration).toBe(generation);
+
+  for (const [task, letter, quote] of [
+    ['summary', stampedLetter, 'Owner approved replying with the final summary.'],
+    ['legacy-summary', legacyLetter, 'Owner approved replying on the legacy letter.'],
+  ] as const) {
+    const auth = authorizationFile(f.dir, {
+      basis: 'peer-letter',
+      whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope: RATIONALE,
+      userAuthorizationQuote: quote,
+      sourceMessageRef: `${bob.uuid}#${letter.id}`,
+    });
+    const reply = await runMsg(f.cfgPath, 'alice', [
+      'bob',
+      '--to-agent',
+      'claude',
+      '--to-thread',
+      bob.uuid,
+      '--task',
+      task,
+      '--communication-authorization',
+      auth,
+      `reply for ${task}`,
+    ]);
+    expect(reply.stderr).not.toContain('msg:');
+    expect(reply.code).toBe(0);
+    const recorded = loadLedger(f.m).at(-1);
+    expect(recorded?.from.kind === 'managed' ? recorded.from.threadId : null).toBe(nextUuid);
+    expect(recorded?.communicationReceipt?.sourceLetter?.id).toBe(letter.id);
+  }
+
+  // Control message.send from the same managed session after the conversation move also succeeds.
+  const aliceAfter = f.named('alice');
+  const controlReply = await acceptControlMessage(
+    f.m,
+    managedPeer(f.m.rcPrefix, aliceAfter),
+    {
+      target: managedPeer(f.m.rcPrefix, bob),
+      messageId: randomUUID(),
+      body: 'control reply after move',
+      task: 'summary',
+      communicationAuthorization: {
+        basis: 'peer-letter',
+        whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope: RATIONALE,
+        userAuthorizationQuote: 'Owner approved replying with the final summary.',
+        sourceMessageRef: `${bob.uuid}#${stampedLetter.id}`,
+      },
+    },
+    AbortSignal.timeout(5000),
+  );
+  expect(controlReply.accepted).toBe(true);
+
+  // Stamped registrationGeneration also protects against sender clock skew before registeredAt.
+  const skewedLetter = ChatMessageSchema.parse({
+    ...stampedLetter,
+    id: randomUUID(),
+    ts: '2026-11-30T23:55:00.000Z',
+  });
+  const receipt = resolveCommunicationBasis(
+    managedPeer(f.m.rcPrefix, aliceAfter),
+    managedPeer(f.m.rcPrefix, bob),
+    'summary',
+    {
+      basis: 'peer-letter',
+      whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope: RATIONALE,
+      userAuthorizationQuote: 'Owner approved replying with the final summary.',
+      sourceMessageRef: `${bob.uuid}#${skewedLetter.id}`,
+    },
+    (id) => (id === skewedLetter.id ? { message: skewedLetter, reachedRecipient: true } : null),
+    managedSenderRegistration(f.m.rcPrefix, managedPeer(f.m.rcPrefix, aliceAfter), [aliceAfter]),
+  );
+  expect(receipt?.sourceLetter?.id).toBe(skewedLetter.id);
+});
+
+test('a peer-letter refusal names both recorded recipient and checked sender on every mismatch', async () => {
+  const f = setup();
+  const gen1 = randomUUID();
+  const gen2 = randomUUID();
+  const bob = f.named('bob');
+  const carol = f.named('carol');
+  const aliceOld = {
+    ...f.named('alice'),
+    registrationGeneration: gen1,
+    registeredAt: '2026-12-01T00:00:00.000Z',
+  };
+  await writeSessionsUnlocked(f.m, [aliceOld, bob, carol]);
+
+  const toCarol = arrival(f.m, bob, carol, 'Owner approved both ways');
+  const wrongSession = await runMsg(f.cfgPath, 'alice', [
+    'bob',
+    '--communication-authorization',
+    authorizationFile(f.dir, {
+      basis: 'peer-letter',
+      whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope: RATIONALE,
+      userAuthorizationQuote: 'Owner approved both ways',
+      sourceMessageRef: `${bob.uuid}#${toCarol.id}`,
+    }),
+    'must fail',
+  ]);
+  expect(wrongSession.code).toBe(1);
+  expect(wrongSession.stderr).toContain(
+    'Referenced message was addressed to a different recipient',
+  );
+  expect(wrongSession.stderr).toContain(`recorded ${targetLabel(toCarol.to)}`);
+  expect(wrongSession.stderr).toContain(
+    `sender ${principalLabel(managedPeer(f.m.rcPrefix, aliceOld))}`,
+  );
+
+  // Stamped letter addressed to aliceOld must be refused once alice is replaced with gen2 (even
+  // within the same timestamp) or switched to another runtime.
+  const toAliceStamped = ChatMessageSchema.parse({
+    ...arrival(f.m, bob, aliceOld, 'Owner approved both ways'),
+    registrationGeneration: gen1,
+  });
+  const toAliceLegacy = ChatMessageSchema.parse({
+    v: 2,
+    id: randomUUID(),
+    ts: '2026-12-05T00:00:00.000Z',
+    from: managedPeer(f.m.rcPrefix, bob),
+    to: managedPeer(f.m.rcPrefix, aliceOld),
+    body: 'Owner approved both ways',
+    task: null,
+    defer: true,
+    onBehalfOf: null,
+    notBefore: null,
+  });
+  const claimFor = (letter: ChatMessage) => ({
+    basis: 'peer-letter' as const,
+    whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope: RATIONALE,
+    userAuthorizationQuote: 'Owner approved both ways',
+    sourceMessageRef: `${bob.uuid}#${letter.id}`,
+  });
+
+  const aliceRecreated = {
+    ...aliceOld,
+    uuid: randomUUID(),
+    registrationGeneration: gen2,
+    registeredAt: '2026-12-10T00:00:00.000Z',
+  };
+  const aliceCodex = { ...aliceOld, uuid: randomUUID(), agent: 'codex' as const };
+  const aliceOtherHost = managedPeer('host-b', { ...aliceOld, uuid: randomUUID() });
+  const appOne = codexAppPeer('host-a', randomUUID(), 'one');
+  const appTwo = codexAppPeer('host-a', randomUUID(), 'two');
+  const toAppOne = ChatMessageSchema.parse({
+    v: 2,
+    id: randomUUID(),
+    ts: '2026-12-10T00:00:00.000Z',
+    from: managedPeer(f.m.rcPrefix, bob),
+    to: appOne,
+    body: 'Owner approved both ways',
+    task: null,
+    defer: true,
+    onBehalfOf: null,
+    notBefore: null,
+  });
+
+  // Remote sender cannot match a local session row sharing the same name.
+  expect(managedSenderRegistration('host-a', aliceOtherHost, [aliceOld])).toBeNull();
+
+  const cases: {
+    letter: ChatMessage;
+    sender: Parameters<typeof resolveCommunicationBasis>[0];
+    registration: Parameters<typeof resolveCommunicationBasis>[5];
+    detail: string;
+  }[] = [
+    {
+      letter: toAliceStamped,
+      sender: managedPeer('host-a', aliceRecreated),
+      registration: { registrationGeneration: gen2, registeredAt: aliceOld.registeredAt },
+      detail: 'prior registration',
+    },
+    {
+      letter: toAliceLegacy,
+      sender: managedPeer('host-a', aliceRecreated),
+      registration: { registrationGeneration: gen2, registeredAt: aliceRecreated.registeredAt },
+      detail: 'prior registration',
+    },
+    {
+      letter: toAliceStamped,
+      sender: managedPeer('host-a', { ...aliceOld, uuid: randomUUID() }),
+      registration: undefined,
+      detail: 'unverified sender registration',
+    },
+    {
+      letter: toAliceStamped,
+      sender: managedPeer('host-a', aliceCodex),
+      registration: { registrationGeneration: gen1, registeredAt: aliceOld.registeredAt },
+      detail: 'different recipient',
+    },
+    {
+      letter: toAliceStamped,
+      sender: aliceOtherHost,
+      registration: { registrationGeneration: gen1, registeredAt: aliceOld.registeredAt },
+      detail: 'different recipient',
+    },
+    {
+      letter: toAppOne,
+      sender: appTwo,
+      registration: undefined,
+      detail: 'different recipient',
+    },
+  ];
+  for (const item of cases) {
+    let message = '';
+    try {
+      resolveCommunicationBasis(
+        item.sender,
+        managedPeer('host-a', bob),
+        null,
+        claimFor(item.letter),
+        (id) => (id === item.letter.id ? { message: item.letter, reachedRecipient: true } : null),
+        item.registration,
+      );
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain(item.detail);
+    expect(message).toContain(`recorded ${targetLabel(item.letter.to)}`);
+    expect(message).toContain(`sender ${principalLabel(item.sender)}`);
+  }
+});
+
+test('remote chat receive stamps registrationGeneration and stays idempotent across retries', async () => {
+  const f = setup();
+  const generation = randomUUID();
+  const alice = { ...f.named('alice'), registrationGeneration: generation };
+  const bob = makeSession({ name: 'bob', uuid: randomUUID() });
+  await writeSessionsUnlocked(f.m, [alice, f.named('carol')]);
+
+  const previousConfig = process.env.STITCHMUX_CONFIG;
+  const previousSession = process.env.STITCHMUX_SESSION;
+  process.env.STITCHMUX_CONFIG = f.cfgPath;
+  delete process.env.STITCHMUX_SESSION;
+  try {
+    const incoming = ChatMessageSchema.parse({
+      v: 2,
+      id: randomUUID(),
+      ts: new Date().toISOString(),
+      from: managedPeer('host-b', bob),
+      to: managedPeer('host-a', alice),
+      body: 'Owner approved replying to this remote request.',
+      task: 'remote-task',
+      defer: true,
+      onBehalfOf: null,
+      notBefore: null,
+      communicationAuthorization: {
+        basis: 'user-instruction',
+        whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope: RATIONALE,
+        userAuthorizationQuote: 'Owner approved replying to this remote request.',
+        sourceMessageRef: 'host-b:bob · user message 2026-12-16 09:00 +04:00',
+      },
+    });
+    const raw = JSON.stringify(incoming);
+    expect(await cmdReceiveChat(true, raw)).toBe(0);
+    expect(await cmdReceiveChat(true, raw)).toBe(0);
+    const ledger = loadLedger(f.m);
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0]?.registrationGeneration).toBe(generation);
+
+    // A retry of a pre-upgrade record (stored without registrationGeneration) stays idempotent.
+    const preUpgrade = { ...incoming, id: randomUUID() };
+    appendMessage(f.m, preUpgrade);
+    expect(await cmdReceiveChat(true, JSON.stringify(preUpgrade))).toBe(0);
+    expect(loadLedger(f.m)).toHaveLength(2);
+
+    // An explicit mismatched registrationGeneration is refused.
+    const wrongGen = { ...incoming, id: randomUUID(), registrationGeneration: randomUUID() };
+    expect(await cmdReceiveChat(true, JSON.stringify(wrongGen))).toBe(1);
+    expect(loadLedger(f.m)).toHaveLength(2);
+  } finally {
+    if (previousConfig === undefined) delete process.env.STITCHMUX_CONFIG;
+    else process.env.STITCHMUX_CONFIG = previousConfig;
+    if (previousSession === undefined) delete process.env.STITCHMUX_SESSION;
+    else process.env.STITCHMUX_SESSION = previousSession;
+  }
 });

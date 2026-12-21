@@ -31,6 +31,8 @@ if (config === undefined || !basename(dirname(config)).startsWith('stitchmux-own
   throw new Error('Pass an isolated runtime probe config');
 const root = dirname(config),
   cli = process.argv[3] ?? join(process.cwd(), 'src/cli.ts');
+const phaseIndex = process.argv.indexOf('--phase');
+const phase = phaseIndex === -1 ? undefined : process.argv[phaseIndex + 1];
 const m = MachineConfigSchema.parse(JSON.parse(readFileSync(config, 'utf8')));
 if (
   m.stateDir !== join(root, 'state') ||
@@ -81,9 +83,85 @@ const openProbeSession = (onNotification?: (event: CodexNotificationEvent) => vo
     nativeThreadId: s.uuid,
   });
 
+if (phase === 'resident-load') {
+  check(
+    process.env.STITCHMUX_CONFIG === config && process.env.STITCHMUX_STATE_DIR === m.stateDir,
+    'Resident-load phase must receive isolated STITCHMUX_CONFIG and STITCHMUX_STATE_DIR via env',
+  );
+  const benchPid = snapshot()?.providerPid;
+  let completedAt: number | null = null,
+    deliveredAfterMs: number | null = null,
+    loadTurn: string | null = null;
+  let sawWorking = false,
+    sawCompletion = false;
+  // Native notifications are connection-scoped: opening the session resumes the already-owned thread
+  // with excludeTurns=true before measuring event delivery.
+  const loadRpc = await openProbeSession((event) => {
+    if (event.method !== 'turn/completed') return;
+    const value = event.params as { threadId?: unknown; turn?: { id?: unknown } };
+    if (value.threadId === s.uuid && value.turn?.id === loadTurn) completedAt = Date.now();
+  });
+  const started = performance.now(),
+    cpu = process.cpuUsage(),
+    initialRss = process.memoryUsage().rss;
+  let calls = 0,
+    peakRss = initialRss,
+    maxBytes = 0;
+  try {
+    while (performance.now() - started < 60_000) {
+      if (loadTurn === null && performance.now() - started >= 1000)
+        loadTurn = await startOwnedCodexTurn(
+          loadRpc,
+          crypto.randomUUID(),
+          codexTextInput('Reply READER_LOAD_TEST briefly. No tools, files or messages.'),
+        );
+      const batch = await Promise.all(
+        Array.from({ length: 100 }, () =>
+          readCodexRuntime({ session: s.name, threadId: s.uuid, timeoutMs: 1000 }),
+        ),
+      );
+      check(
+        batch.every((read) => read.status === 'live' && read.snapshot?.providerPid === benchPid),
+        'Resident load lost/replaced the native runtime',
+      );
+      const observed = batch[0]?.snapshot;
+      if (loadTurn !== null && observed?.turn?.id === loadTurn) {
+        if (observed.state === 'working') sawWorking = true;
+        if (observed.turn.status === 'completed') {
+          sawCompletion = true;
+          if (deliveredAfterMs === null && completedAt !== null)
+            deliveredAfterMs = Date.now() - completedAt;
+        }
+      }
+      calls += batch.length;
+      peakRss = Math.max(peakRss, process.memoryUsage().rss);
+      maxBytes = Math.max(maxBytes, statSync(ownedCodexStatusPath(m, s.name)).size);
+      await Bun.sleep(100);
+    }
+  } finally {
+    await loadRpc.close();
+  }
+  check(
+    sawWorking && sawCompletion && deliveredAfterMs !== null,
+    `Native turn boundaries were not delivered under reader load: ${JSON.stringify({ sawWorking, sawCompletion, completedAt, deliveredAfterMs })}`,
+  );
+  progress('resident-load', {
+    elapsedMs: performance.now() - started,
+    calls,
+    cpu: process.cpuUsage(cpu),
+    initialRss,
+    peakRss,
+    finalRss: process.memoryUsage().rss,
+    maxBytes,
+    providerPid: benchPid,
+    deliveredAfterMs,
+  });
+  process.exit(0);
+}
+
 const baseline = snapshot();
 check(baseline?.state === 'idle', 'Known positive live idle required');
-let rpc = await openProbeSession();
+const rpc = await openProbeSession();
 check((await readCodexAppThread(rpc, s.uuid)).status.type === 'idle', 'Native baseline not idle');
 check(
   inspectNativeCodexInput(await capturePaneStyled(m, s.name, 40)).state === 'deliverable',
@@ -192,74 +270,17 @@ progress('provider-crash-resume', {
   expiredMs,
 });
 
-process.env.STITCHMUX_CONFIG = config;
-process.env.STITCHMUX_STATE_DIR = m.stateDir;
-const benchPid = snapshot()?.providerPid;
-let completedAt: number | null = null,
-  deliveredAfterMs: number | null = null,
-  loadTurn: string | null = null;
-let sawWorking = false,
-  sawCompletion = false;
-// Native notifications are connection-scoped: opening the session resumes the already-owned thread
-// with excludeTurns=true before measuring event delivery.
-rpc = await openProbeSession((event) => {
-  if (event.method !== 'turn/completed') return;
-  const value = event.params as { threadId?: unknown; turn?: { id?: unknown } };
-  if (value.threadId === s.uuid && value.turn?.id === loadTurn) completedAt = Date.now();
-});
-const started = performance.now(),
-  cpu = process.cpuUsage(),
-  initialRss = process.memoryUsage().rss;
-let calls = 0,
-  peakRss = initialRss,
-  maxBytes = 0;
-try {
-  while (performance.now() - started < 60_000) {
-    if (loadTurn === null && performance.now() - started >= 1000)
-      loadTurn = await startOwnedCodexTurn(
-        rpc,
-        crypto.randomUUID(),
-        codexTextInput('Reply READER_LOAD_TEST briefly. No tools, files or messages.'),
-      );
-    const batch = await Promise.all(
-      Array.from({ length: 100 }, () =>
-        readCodexRuntime({ session: s.name, threadId: s.uuid, timeoutMs: 1000 }),
-      ),
-    );
-    check(
-      batch.every((read) => read.status === 'live' && read.snapshot?.providerPid === benchPid),
-      'Resident load lost/replaced the native runtime',
-    );
-    const observed = batch[0]?.snapshot;
-    if (loadTurn !== null && observed?.turn?.id === loadTurn) {
-      if (observed.state === 'working') sawWorking = true;
-      if (observed.turn.status === 'completed') {
-        sawCompletion = true;
-        if (deliveredAfterMs === null && completedAt !== null)
-          deliveredAfterMs = Date.now() - completedAt;
-      }
-    }
-    calls += batch.length;
-    peakRss = Math.max(peakRss, process.memoryUsage().rss);
-    maxBytes = Math.max(maxBytes, statSync(ownedCodexStatusPath(m, s.name)).size);
-    await Bun.sleep(100);
-  }
-} finally {
-  await rpc.close();
-}
-check(
-  sawWorking && sawCompletion && deliveredAfterMs !== null,
-  `Native turn boundaries were not delivered under reader load: ${JSON.stringify({ sawWorking, sawCompletion, completedAt, deliveredAfterMs })}`,
+const loadChild = Bun.spawn(
+  [
+    process.execPath,
+    '--no-env-file',
+    import.meta.filename,
+    config,
+    cli,
+    '--phase',
+    'resident-load',
+  ],
+  { env, cwd: root, stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
 );
-progress('resident-load', {
-  elapsedMs: performance.now() - started,
-  calls,
-  cpu: process.cpuUsage(cpu),
-  initialRss,
-  peakRss,
-  finalRss: process.memoryUsage().rss,
-  maxBytes,
-  providerPid: benchPid,
-  deliveredAfterMs,
-});
+check((await loadChild.exited) === 0, 'Resident-load child phase failed');
 progress('completed-recovery-e2e', { threadId: s.uuid });

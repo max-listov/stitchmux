@@ -1,5 +1,7 @@
 import type { AgentEngineTurn } from 'stitchkit/agent-executor';
 import type { ClaudeSdkSession } from 'stitchkit/agent-executor/claude-sdk';
+import type { AgentMessagePart } from 'stitchkit/agent-runtime';
+import { resolveMessageAttachments } from '../../../attachments/pins.ts';
 import {
   isCancellableTurn,
   readRuntimeInterrupt,
@@ -15,6 +17,7 @@ import {
   shouldRestoreMode,
   writeRuntimeMode,
 } from '../../../runtime/sessionMode.ts';
+import { type RuntimeSteer, readRuntimeSteer, writeRuntimeSteer } from '../../../runtime/steer.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { type Discovery, refreshMcpServers } from './discovery.ts';
 import { type PendingApproval, toInteractionReply } from './permission.ts';
@@ -32,6 +35,7 @@ export interface Mailboxes {
   projection: NativeProjection;
   discovery: Discovery;
   pending: Map<string, PendingApproval>;
+  resolvedFiles: Map<string, Uint8Array>;
   publish: () => Promise<void>;
   report: (error: unknown) => Promise<void>;
   signal?: AbortSignal;
@@ -199,6 +203,110 @@ export async function applyRewind(o: Mailboxes): Promise<void> {
       ...request,
       phase: 'failed',
       reason: 'The runtime could not rewind these files',
+    });
+    await o.report(error);
+  }
+}
+
+async function buildClaudeSteerParts(
+  o: Pick<Mailboxes, 'm' | 'session' | 'resolvedFiles'>,
+  command: RuntimeSteer,
+): Promise<{ parts: AgentMessagePart[]; addedFileKeys: string[] }> {
+  const parts: AgentMessagePart[] = [];
+  const addedFileKeys: string[] = [];
+  if (command.body.length > 0) parts.push({ type: 'text', text: command.body });
+  if (command.images.length === 0) return { parts, addedFileKeys };
+  const resolved = await resolveMessageAttachments(
+    o.m,
+    o.session,
+    command.operationId,
+    command.images,
+    AbortSignal.timeout(10_000),
+  );
+  if (resolved.length !== command.images.length) {
+    throw new Error(
+      `Attached images are not retained: ${command.images.length} sent, ${resolved.length} resolved`,
+    );
+  }
+  for (const item of resolved) {
+    if (!o.resolvedFiles.has(item.reference.id)) {
+      addedFileKeys.push(item.reference.id);
+    }
+    o.resolvedFiles.set(item.reference.id, new Uint8Array(item.bytes));
+    parts.push({
+      type: 'file',
+      reference: item.reference.id,
+      mediaType: item.reference.mediaType,
+    });
+  }
+  return { parts, addedFileKeys };
+}
+
+/**
+ * Deliver a mid-turn steer message onto the open Claude SDK prompt stream without interrupting
+ * the active turn. Stamps `command.operationId` as the canonical UUID `clientId` so transcript
+ * reconciliation can prove exact recording via `findTranscriptInput('claude-sdk', ...)`.
+ */
+export async function applySteer(o: Mailboxes): Promise<void> {
+  const command = readRuntimeSteer(o.m, o.session);
+  if (command === null || command.phase !== 'queued') return;
+  if (
+    o.session.registrationGeneration !== command.generation ||
+    o.projection.turnId !== command.turnId
+  ) {
+    await writeRuntimeSteer(o.m, o.session, {
+      ...command,
+      phase: 'rejected',
+      reason: 'IDENTITY_MISMATCH',
+    });
+    return;
+  }
+  const sdkSession = o.sdkSession;
+  if (
+    sdkSession === null ||
+    o.activeTurn() === null ||
+    o.projection.turn.state !== 'working' ||
+    o.projection.turn.status !== 'inProgress' ||
+    o.pending.size > 0
+  ) {
+    await writeRuntimeSteer(o.m, o.session, {
+      ...command,
+      phase: 'rejected',
+      reason: 'NOT_IDLE',
+    });
+    return;
+  }
+  await writeRuntimeSteer(o.m, o.session, { ...command, phase: 'dispatching', reason: null });
+  let addedFileKeys: string[] = [];
+  try {
+    const built = await buildClaudeSteerParts(o, command);
+    addedFileKeys = built.addedFileKeys;
+    const result = await sdkSession.steerTurn({
+      input: built.parts,
+      clientId: command.operationId,
+      expectedTurnId: command.turnId,
+    });
+    if (result.turnId !== command.turnId) {
+      throw new Error('native-turn-mismatch');
+    }
+    await writeRuntimeSteer(o.m, o.session, {
+      ...command,
+      phase: 'submitted',
+      reason: null,
+    });
+  } catch (error) {
+    for (const key of addedFileKeys) o.resolvedFiles.delete(key);
+    const message = error instanceof Error ? error.message : '';
+    const reason =
+      message === 'native-turn-mismatch' || message.startsWith('Expected active Claude turn ')
+        ? 'IDENTITY_MISMATCH'
+        : message.length > 0
+          ? message.slice(0, 256)
+          : 'steer-failed';
+    await writeRuntimeSteer(o.m, o.session, {
+      ...command,
+      phase: 'rejected',
+      reason,
     });
     await o.report(error);
   }

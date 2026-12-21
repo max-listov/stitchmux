@@ -1,6 +1,9 @@
 import { defineContract, type OperationEffect } from 'stitchkit/contract';
 import { z } from 'zod';
-import { AttachmentReferenceOutputSchema } from '../../attachments/reference.ts';
+import {
+  ATTACHMENT_FINALIZE_CLIENT_TIMEOUT_MS,
+  AttachmentReferenceOutputSchema,
+} from '../../attachments/reference.ts';
 import {
   AttachmentBeginSchema,
   AttachmentCancelReceiptSchema,
@@ -70,6 +73,8 @@ import {
   ControlCompactSchema,
   ControlContextOperationReadSchema,
   ControlContextOperationResultSchema,
+  ControlHandoffReadSchema,
+  ControlHandoffResultSchema,
   ControlHistoryReadSchema,
   ControlHistoryResultSchema,
 } from './context.ts';
@@ -427,6 +432,16 @@ export const controlContract = defineContract(
       idempotent: true,
       timeout: 7_000,
     },
+    'context.handoff': {
+      method: 'POST',
+      path: '/context/handoff',
+      effect: 'read',
+      desc: 'Export a bounded chronological prose summary for moving conversation context to another runtime',
+      input: ControlHandoffReadSchema,
+      output: ControlHandoffResultSchema,
+      idempotent: true,
+      timeout: 15_000,
+    },
     'context.compact': {
       method: 'POST',
       path: '/context/compact',
@@ -621,10 +636,11 @@ export const controlContract = defineContract(
       method: 'POST',
       path: '/turn/steering-operation',
       effect: 'read',
-      desc: 'Read exact steering acceptance without resubmission',
+      desc: 'Read exact steering acceptance and recording evidence without resubmission',
       input: SteeringSelectorSchema,
       output: SteeringReadResultSchema,
       idempotent: true,
+      timeout: 15_000,
     },
     'selection.read': {
       method: 'POST',
@@ -669,6 +685,7 @@ export const controlContract = defineContract(
       desc: 'Verify complete image bytes and return an immutable reference',
       input: AttachmentUploadSelectorSchema,
       output: AttachmentReferenceOutputSchema,
+      timeout: ATTACHMENT_FINALIZE_CLIENT_TIMEOUT_MS,
       idempotent: true,
     },
     'attachment.cancel': {

@@ -207,7 +207,19 @@ describe('peer-letter turn correlation across managed runtimes', () => {
       expect(queuedInput?.messageId).toBe(msg.id);
       expect(queuedInput?.phase).toBe('queued');
       expect(readMessageOperation(f.m, localService, opRequest).evidence).toMatchObject({
-        state: 'uncertain',
+        state: 'queued',
+        turnId: null,
+      });
+
+      // While live owner is actively dispatching `input.json`, state remains `queued` (never false `uncertain`).
+      if (!queuedInput) throw new Error('expected queued runtime input');
+      await writeRuntimeInput(f.m, f.s, {
+        ...queuedInput,
+        phase: 'dispatching',
+        dispatchedAt: new Date().toISOString(),
+      });
+      expect(readMessageOperation(f.m, localService, opRequest).evidence).toMatchObject({
+        state: 'queued',
         turnId: null,
       });
 

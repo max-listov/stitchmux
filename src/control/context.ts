@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import { antigravityTranscriptPath } from '../agent/antigravity/transcript.ts';
 import { antigravityHasCompactionHistory } from '../context/antigravity.ts';
+import { buildControlHandoff } from '../context/handoff.ts';
 import {
   compactNativeContext,
   readContextOperation,
@@ -12,6 +13,7 @@ import type { MachineConfig } from '../types.ts';
 import {
   type ControlCompactSchema,
   type ControlContextOperationReadSchema,
+  type ControlHandoffReadSchema,
   type ControlHistoryReadSchema,
   PublicContextOperationSchema,
 } from './schema/context.ts';
@@ -22,6 +24,7 @@ function exactTarget(
   m: MachineConfig,
   input:
     | z.output<typeof ControlHistoryReadSchema>
+    | z.output<typeof ControlHandoffReadSchema>
     | z.output<typeof ControlCompactSchema>
     | z.output<typeof ControlContextOperationReadSchema>,
 ) {
@@ -51,6 +54,16 @@ export async function readControlHistory(
   );
   exactTarget(m, input);
   return { ...page, target: input.target, registrationGeneration: input.registrationGeneration };
+}
+export async function readControlHandoff(
+  m: MachineConfig,
+  input: z.output<typeof ControlHandoffReadSchema>,
+  signal: AbortSignal,
+) {
+  const session = exactTarget(m, input);
+  const result = await buildControlHandoff(m, session, input, signal);
+  exactTarget(m, input);
+  return result;
 }
 export async function compactControlContext(
   m: MachineConfig,

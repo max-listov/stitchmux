@@ -128,10 +128,15 @@ grant issue`) and the manual pairing flow (`grant.request` → `stitchmux contro
 | `all` | All managed sessions on this host. Required when requesting unrestricted workspaces (`allowedWorkspaces: null`). |
 
 - **`allowedWorkspaces`:** Canonical workspace root directories permitted for `session.create`,
-  `session.fork`, and `external.adopt`. Omitting `allowedWorkspaces` (or passing `[]`) denies those
-  operations in every workspace; `grant.request` rejects requests that include any of those
-  operations without non-empty `allowedWorkspaces` (or `scope: 'all'` with `allowedWorkspaces: null`).
-  For a read-only or bound-only grant, omit those operations from `operations`.
+  `session.fork`, `external.adopt`, and `directory.list`. Omitting `allowedWorkspaces` (or passing
+  `[]`) denies those operations in every workspace; `grant.request` rejects requests that include
+  any of those operations without non-empty `allowedWorkspaces` (or `scope: 'all'` with
+  `allowedWorkspaces: null`). For `directory.list`, a scoped grant returns `403 FORBIDDEN` for
+  paths outside `allowedWorkspaces` (including omitted `path` when `HOME` lies outside them, and
+  symlink escapes without leaking whether outside paths exist), sets `parent: null` whenever the
+  parent falls outside `allowedWorkspaces`, and supports optional `kind` filtering
+  (`dir | file | symlink | other`) with exact matching-entry `total` counts. For a read-only or
+  bound-only grant without workspace access, omit those operations from `operations`.
 - **`profiles`:** Allowlist of provider profiles (`<agent>:<name>`, `<agent>:*`, `*`). An empty or
   omitted `profiles` list permits only the implicit `default` profile.
 - **`messageOrigin`:** Optional per-grant message origin binding (`GrantMessageOriginInputSchema`:

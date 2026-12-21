@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { codexImageDir } from '../src/agent/codex/owned/images.ts';
 import { AttachmentStoreSchema } from '../src/attachments/schema.ts';
 import { validateSteeringImages } from '../src/steering/preflight.ts';
 import { readSteeringJournal } from '../src/steering/store.ts';
@@ -29,7 +30,12 @@ test('image-only steer pins exact ordered assets before intent and emits private
       principal: f.principal,
       references: f.input.images,
     });
-    for (const row of native.input) expect(readFileSync(row.path).length).toBeGreaterThan(0);
+    for (const row of native.input) {
+      expect(readFileSync(row.path).length).toBeGreaterThan(0);
+      // A staged copy the sandbox mounts, never a path into the state directory it denies.
+      expect(row.path.startsWith(`${codexImageDir(f.session)}/`)).toBe(true);
+      expect(row.path.startsWith(f.root)).toBe(false);
+    }
     return { turnId: f.input.expectedTurnId };
   });
   const receipt = await f.run();

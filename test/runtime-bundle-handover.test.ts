@@ -12,12 +12,19 @@ import { readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
 import { NATIVE_RUNTIME_TTL_MS, type NativeSnapshot } from '../src/runtime/projectionSchema.ts';
 import { writeSelection } from '../src/runtime/selection.ts';
 import { ManagedRuntimeStatusWriter } from '../src/runtime/status.ts';
+import { RuntimeBundleHandoverCoordinator } from '../src/session/bundleHandover.ts';
+import { startDirectSupervisor, stopDirectSupervisor } from '../src/session/directHost.ts';
 import {
   isSafeForRuntimeBundleHandover,
-  RuntimeBundleHandoverCoordinator,
   readHandoverAttempt,
-} from '../src/session/bundleHandover.ts';
-import { startDirectSupervisor, stopDirectSupervisor } from '../src/session/directHost.ts';
+} from '../src/session/handoverEligibility.ts';
+import {
+  ANTIGRAVITY_MODEL_CATALOG_HOST,
+  ANTIGRAVITY_MODEL_CATALOG_PORT,
+  probeProviderHandoverReadiness,
+  probeTcpEndpoint,
+  resolveAntigravityProbeEndpoint,
+} from '../src/session/handoverReadiness.ts';
 import { appendSession } from '../src/session/registry.ts';
 import { readChatHold, writeLaunchStamp } from '../src/session/status.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
@@ -25,6 +32,10 @@ import { createBackendTestScope } from './helpers/nativeClientBackendFixture.ts'
 import { makeChatMessage, makeMachine, makePeer, makeSession } from './helpers.ts';
 
 const { mkRoot } = createBackendTestScope();
+
+const ALWAYS_READY = async () => true;
+const newReadyCoordinator = () =>
+  new RuntimeBundleHandoverCoordinator({ probeProviderReady: ALWAYS_READY });
 
 const OLD_BUNDLE: RuntimeBundleInfo = { digest: '1111111111111111', mtimeMs: 1_700_000_000_000 };
 const NEW_BUNDLE: RuntimeBundleInfo = { digest: '2222222222222222', mtimeMs: 1_700_000_100_000 };
@@ -138,7 +149,7 @@ describe('runtime-bundle clean-idle automatic handover', () => {
     const t0 = Date.now();
     await writeLiveSnapshot(m, session, t0);
 
-    const coordinator = new RuntimeBundleHandoverCoordinator();
+    const coordinator = newReadyCoordinator();
     const restarted: Array<{ name: string; nativeId: string | undefined }> = [];
     const restart = async (_m: MachineConfig, s: Session) => {
       restarted.push({ name: s.name, nativeId: s.nativeSession?.id });
@@ -409,7 +420,7 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       throw new Error('simulated restart failure');
     };
 
-    const coord1 = new RuntimeBundleHandoverCoordinator();
+    const coord1 = newReadyCoordinator();
     await coord1.pass(m, {
       now: t0,
       cli: CLI,
@@ -444,7 +455,7 @@ describe('runtime-bundle clean-idle automatic handover', () => {
 
     // Even a fresh coordinator (daemon restart) honors the persisted bundle-handover.json guard.
     await writeLiveSnapshot(m, session, t0 + 20_000);
-    const coord2 = new RuntimeBundleHandoverCoordinator();
+    const coord2 = newReadyCoordinator();
     const afterDaemonRestart = await coord2.pass(m, {
       now: t0 + 20_000,
       cli: CLI,
@@ -490,7 +501,7 @@ describe('runtime-bundle clean-idle automatic handover', () => {
 
     const t0 = Date.now();
     await writeLiveSnapshot(m, session, t0, { state: 'idle' });
-    const coord = new RuntimeBundleHandoverCoordinator();
+    const coord = newReadyCoordinator();
     let restarts = 0;
     const restart = async () => {
       restarts++;
@@ -584,7 +595,7 @@ describe('runtime-bundle clean-idle automatic handover', () => {
         }).eligible,
       ).toBe(true);
 
-      const coord = new RuntimeBundleHandoverCoordinator();
+      const coord = newReadyCoordinator();
       const restarted: Array<{ name: string; nativeId: string | undefined }> = [];
       const restart = async (_m: MachineConfig, s: Session) => {
         restarted.push({ name: s.name, nativeId: s.nativeSession?.id });
@@ -677,7 +688,7 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       }),
     ).toEqual({ eligible: false, reason: 'dispatch-pending' });
 
-    const coord = new RuntimeBundleHandoverCoordinator();
+    const coord = newReadyCoordinator();
     let restarts = 0;
     const restart = async (_m: MachineConfig, s: Session) => {
       restarts++;
@@ -760,7 +771,7 @@ describe('runtime-bundle clean-idle automatic handover', () => {
     await appendMessage(m, subLetter);
 
     let subRestarts = 0;
-    const coord = new RuntimeBundleHandoverCoordinator();
+    const coord = newReadyCoordinator();
     const subDelivered = await deliverNativeRuntimePending(
       m,
       subSession,
@@ -970,7 +981,7 @@ describe('runtime-bundle clean-idle automatic handover', () => {
     });
     await appendMessage(m, failLetter2);
 
-    const freshCoord = new RuntimeBundleHandoverCoordinator();
+    const freshCoord = newReadyCoordinator();
     const failDelivered2 = await deliverNativeRuntimePending(
       m,
       failSession,
@@ -992,5 +1003,167 @@ describe('runtime-bundle clean-idle automatic handover', () => {
     expect(failAttempts).toBe(1);
     expect(failDelivered2).toBe(1);
     expect(readRuntimeInput(m, failSession)?.messageId).toBe(failLetter2.id);
+  });
+
+  test('offline provider readiness defers clean-idle and pre-delivery handover without burning bundle-handover.json, then hands over once reachable', async () => {
+    const { dir, m } = await setupEnv('stitchmux-handover-offline-');
+    const convId = 'ffffffff-1111-4222-8333-444444444444';
+    const session = nativeSession(dir, 'agent-offline', convId);
+    await appendSession(m, session);
+    writeLaunchStamp(session.name, computeStamp(session, m, CLI, OLD_BUNDLE));
+
+    const t0 = Date.now();
+    await writeLiveSnapshot(m, session, t0);
+
+    let online = false;
+    let probeCalls = 0;
+    let restarts = 0;
+    const coord = new RuntimeBundleHandoverCoordinator({
+      probeProviderReady: async () => {
+        probeCalls += 1;
+        return online;
+      },
+    });
+    const restart = async (_m: MachineConfig, s: Session) => {
+      restarts += 1;
+      writeLaunchStamp(s.name, computeStamp(s, _m, CLI, NEW_BUNDLE));
+    };
+
+    // Pass 1 starts quiet window (probe not called yet).
+    const pass1 = await coord.pass(m, {
+      now: t0,
+      cli: CLI,
+      bundleInfo: NEW_BUNDLE,
+      quietWindowMs: 4_000,
+      restart,
+    });
+    expect(pass1.skipped).toEqual([{ name: session.name, reason: 'waiting-quiet-window' }]);
+    expect(probeCalls).toBe(0);
+
+    // Pass 2 after quiet window while offline: defers with provider-unreachable, no restart, no marker written.
+    await writeLiveSnapshot(m, session, t0 + 5_000);
+    const pass2 = await coord.pass(m, {
+      now: t0 + 5_000,
+      cli: CLI,
+      bundleInfo: NEW_BUNDLE,
+      quietWindowMs: 4_000,
+      restart,
+    });
+    expect(pass2.restarted).toEqual([]);
+    expect(pass2.skipped).toEqual([{ name: session.name, reason: 'provider-unreachable' }]);
+    expect(probeCalls).toBe(1);
+    expect(restarts).toBe(0);
+    expect(readHandoverAttempt(m, session)).toBeNull();
+
+    // Pre-delivery handover while offline also skips without burning attempt budget.
+    const preOffline = await coord.handoverBeforePendingDelivery(m, session, {
+      now: t0 + 6_000,
+      cli: CLI,
+      bundleInfo: NEW_BUNDLE,
+      restart,
+    });
+    expect(preOffline).toEqual({ status: 'skipped', reason: 'provider-unreachable' });
+    expect(restarts).toBe(0);
+    expect(readHandoverAttempt(m, session)).toBeNull();
+
+    // Once back online, clean-idle handover re-arms its quiet window and succeeds cleanly.
+    online = true;
+    await writeLiveSnapshot(m, session, t0 + 10_000);
+    const pass3 = await coord.pass(m, {
+      now: t0 + 10_000,
+      cli: CLI,
+      bundleInfo: NEW_BUNDLE,
+      quietWindowMs: 4_000,
+      restart,
+    });
+    expect(pass3.skipped).toEqual([{ name: session.name, reason: 'waiting-quiet-window' }]);
+
+    await writeLiveSnapshot(m, session, t0 + 15_000);
+    const pass4 = await coord.pass(m, {
+      now: t0 + 15_000,
+      cli: CLI,
+      bundleInfo: NEW_BUNDLE,
+      quietWindowMs: 4_000,
+      restart,
+    });
+    expect(pass4.restarted).toEqual([session.name]);
+    expect(restarts).toBe(1);
+    expect(readHandoverAttempt(m, session)?.targetBundle).toBe(NEW_BUNDLE.digest);
+  });
+
+  test('probeProviderHandoverReadiness checks real TCP reachability, honors HTTPS_PROXY/NO_PROXY, and passes non-Antigravity sessions immediately', async () => {
+    const { dir, m } = await setupEnv('stitchmux-handover-probe-');
+    const agySession = nativeSession(
+      dir,
+      'agent-probe-agy',
+      '12345678-1111-4222-8333-444444444444',
+    );
+    const claudeSession = makeSession({
+      name: 'agent-probe-claude',
+      uuid: crypto.randomUUID(),
+      dir,
+      agent: 'claude',
+      runtime: 'native',
+      registrationGeneration: crypto.randomUUID(),
+    });
+
+    // Proxy and NO_PROXY endpoint resolution.
+    expect(resolveAntigravityProbeEndpoint({})).toEqual({
+      host: ANTIGRAVITY_MODEL_CATALOG_HOST,
+      port: ANTIGRAVITY_MODEL_CATALOG_PORT,
+    });
+    expect(resolveAntigravityProbeEndpoint({ HTTPS_PROXY: 'http://127.0.0.1:8888' })).toEqual({
+      host: '127.0.0.1',
+      port: 8888,
+    });
+    expect(
+      resolveAntigravityProbeEndpoint({
+        HTTPS_PROXY: 'http://127.0.0.1:8888',
+        NO_PROXY: 'localhost,.googleapis.com',
+      }),
+    ).toEqual({
+      host: ANTIGRAVITY_MODEL_CATALOG_HOST,
+      port: ANTIGRAVITY_MODEL_CATALOG_PORT,
+    });
+
+    // Non-antigravity native sessions never require upstream Antigravity endpoint reachability.
+    let called = false;
+    expect(
+      await probeProviderHandoverReadiness(m, claudeSession, {
+        probe: async () => {
+          called = true;
+          return false;
+        },
+      }),
+    ).toBe(true);
+    expect(called).toBe(false);
+
+    // Real loopback TCP positive and negative controls.
+    const server = Bun.listen({
+      hostname: '127.0.0.1',
+      port: 0,
+      socket: {
+        data() {},
+      },
+    });
+    const livePort = server.port;
+    try {
+      expect(await probeTcpEndpoint({ host: '127.0.0.1', port: livePort }, 1_000)).toBe(true);
+      expect(
+        await probeProviderHandoverReadiness(m, agySession, {
+          env: { HTTPS_PROXY: `http://127.0.0.1:${livePort}` },
+          timeoutMs: 1_000,
+        }),
+      ).toBe(true);
+    } finally {
+      server.stop(true);
+    }
+    expect(await probeTcpEndpoint({ host: '127.0.0.1', port: livePort }, 500)).toBe(false);
+    expect(
+      await probeProviderHandoverReadiness(m, agySession, {
+        env: { HTTPS_PROXY: `http://127.0.0.1:${livePort}` },
+        timeoutMs: 500,
+      }),
+    ).toBe(false);
   });
 });

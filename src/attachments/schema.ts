@@ -14,7 +14,11 @@ export const AttachmentUploadSelectorSchema = z
   .strict();
 export const AttachmentBeginSchema = AttachmentUploadSelectorSchema.extend({
   mediaType: AttachmentMediaTypeSchema,
-  totalBytes: z.number().int().positive().max(ATTACHMENT_LIMITS.imageBytes),
+  // No upper bound here: a size past what the target's runtime takes is refused by
+  // `runtimeImageRefusal` as `TOO_LARGE` naming both sizes, and no runtime takes more than
+  // `ATTACHMENT_LIMITS.imageBytes`. A bound in the schema would answer the same image with a bare
+  // `VALIDATION_ERROR` once it is larger than every runtime's limit.
+  totalBytes: z.number().int().positive(),
   digest: AttachmentDigestSchema,
 }).strict();
 export const AttachmentChunkSchema = AttachmentUploadSelectorSchema.extend({

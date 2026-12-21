@@ -4,9 +4,10 @@ import { antigravityCanProbeUsage } from '../../agent/antigravity/account.ts';
 import { antigravityBin, antigravityDataDir } from '../../agent/antigravity/preflight.ts';
 import { STATE_DIR } from '../../config/paths.ts';
 import { discoverTargets, type QuotaTarget } from '../../quota/discover.ts';
-import { type ProbeOutcome, probe } from '../../quota/probe.ts';
-import { backoffMs, measurementDue } from '../../quota/refresh.ts';
-import { type QuotaRecord, readQuotaRecord, writeQuotaRecord } from '../../quota/store.ts';
+import { loginTouchedAt } from '../../quota/loginFiles.ts';
+import { probe } from '../../quota/probe.ts';
+import { loginTouchedSince, nextQuotaRecord, quotaProbeSkipReason } from '../../quota/refresh.ts';
+import { readQuotaRecord, writeQuotaRecord } from '../../quota/store.ts';
 import { profileViews } from '../../quota/view.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
@@ -73,39 +74,6 @@ function collectProbeTargets(m: MachineConfig, visibleSessions: readonly Session
     }
   }
   return [...byKey.values()];
-}
-
-function nextRecord(
-  target: QuotaTarget,
-  previous: QuotaRecord | null,
-  outcome: ProbeOutcome,
-  now: number,
-): QuotaRecord {
-  const attemptedAt = new Date(now).toISOString();
-  if (outcome.ok) {
-    return {
-      key: target.key,
-      provider: target.provider,
-      label: outcome.label,
-      plan: outcome.plan,
-      accountProvider: outcome.provider,
-      limits: outcome.limits,
-      error: null,
-      attemptedAt,
-      failures: 0,
-    };
-  }
-  return {
-    key: target.key,
-    provider: target.provider,
-    label: previous?.label ?? null,
-    plan: previous?.plan ?? null,
-    accountProvider: previous?.accountProvider ?? null,
-    limits: previous?.limits ?? null,
-    error: outcome.error,
-    attemptedAt,
-    failures: (previous?.failures ?? 0) + 1,
-  };
 }
 
 /**
@@ -216,38 +184,26 @@ export async function probeLocalAccounts(
     }
 
     const now = Date.now();
-    if (!input.force && probeMode === 'off') {
-      outcomes.push({
-        key: target.key,
-        provider: target.provider,
-        profile: profileLabel,
-        action: 'skipped',
-        why: 'off',
-      });
-      continue;
-    }
     const record = readQuotaRecord(target.key);
     const view = views.get(target.key);
     const identityChanged = view?.identityChanged ?? false;
-    if (!input.force && !identityChanged && record !== null && record.failures > 0) {
-      if (now - Date.parse(record.attemptedAt) < backoffMs(record.failures)) {
-        outcomes.push({
-          key: target.key,
-          provider: target.provider,
-          profile: profileLabel,
-          action: 'skipped',
-          why: 'backing-off',
-        });
-        continue;
-      }
-    }
-    if (!input.force && !identityChanged && !measurementDue(view?.limits ?? null, now, refreshMs)) {
+    const touchedAt = loginTouchedAt(m, target);
+    const skip = quotaProbeSkipReason({
+      force: input.force,
+      probeMode,
+      identityChanged,
+      loginTouchedAt: touchedAt,
+      record,
+      now,
+      refreshMs,
+    });
+    if (skip !== null) {
       outcomes.push({
         key: target.key,
         provider: target.provider,
         profile: profileLabel,
         action: 'skipped',
-        why: 'fresh',
+        why: skip,
       });
       continue;
     }
@@ -258,7 +214,8 @@ export async function probeLocalAccounts(
         !input.force &&
         current !== null &&
         current.attemptedAt !== record?.attemptedAt &&
-        !identityChanged
+        !identityChanged &&
+        !loginTouchedSince(current, touchedAt)
       ) {
         return {
           key: target.key,
@@ -269,7 +226,7 @@ export async function probeLocalAccounts(
         };
       }
       const outcome = await ask(m, target, opts.signal);
-      await writeQuotaRecord(nextRecord(target, current, outcome, Date.now()));
+      await writeQuotaRecord(nextQuotaRecord(target, current, outcome, Date.now()));
       if (outcome.ok) {
         return {
           key: target.key,

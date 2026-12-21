@@ -19,6 +19,7 @@ import { mirrorPending } from '../chat/telegram.ts';
 import { settleUndeliverable } from '../chat/undeliverable.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { BOOT_ATTEMPTS } from '../config/paths.ts';
+import { pruneStoredCreateReceipts } from '../control/createReceipts.ts';
 import { AccountPublisher } from '../control/host/accountPublisher.ts';
 import { closeActiveAuthProcesses } from '../control/host/authProcess.ts';
 import { ControlPublisher } from '../control/publisher.ts';
@@ -31,11 +32,13 @@ import { ExternalStatusPublisher } from '../external/residentPublisher.ts';
 import { EXTERNAL_INTERVAL_MS } from '../external/residentSchema.ts';
 import { flushOutbox } from '../fleet/flush.ts';
 import { PeerRows } from '../inventory/peerRows.ts';
+import { collectRows } from '../inventory/rows.ts';
 import { MEMORY_SAMPLE_INTERVAL_MS, MemorySampler } from '../monitoring/memory.ts';
 import { DaemonPerformance } from '../monitoring/performance.ts';
 import { MonitoringPublisher } from '../monitoring/publish.ts';
 import { STATUS_INTERVAL_MS } from '../monitoring/schema.ts';
 import { observedSessionPanePids, processRoots } from '../monitoring/tmux.ts';
+import { watchLogins } from '../quota/loginWatch.ts';
 import { refreshQuota } from '../quota/refresh.ts';
 import { autoUpdateOnce } from '../release/update.ts';
 import { sweepFiniteWorkloadDirectories } from '../runtime/finiteWorkload.ts';
@@ -52,6 +55,7 @@ import {
   RuntimeBundleHandoverCoordinator,
 } from '../session/bundleHandover.ts';
 import { healOnce } from '../session/heal.ts';
+import { restartSession } from '../session/lifecycle.ts';
 import { loadSessions } from '../session/registry.ts';
 import { runAutoSleepPass } from '../session/sleep/autoSleep.ts';
 import type { MachineConfig } from '../types.ts';
@@ -177,7 +181,13 @@ export function createDaemonApplication(
   const controlOwner = defineManagedResource({
     id: 'control-owner',
     dependsOn: [projection, externalOwner, chronology],
-    start: (ctx) => {
+    start: async (ctx) => {
+      try {
+        const removed = await pruneStoredCreateReceipts(initial);
+        if (removed > 0) log.info({ msg: 'stale create receipts pruned on startup', removed });
+      } catch (error) {
+        log.warn({ msg: 'startup create receipt prune failed', err: String(error) });
+      }
       const owned = createControlServer(
         initial,
         ctx.use(projection),
@@ -431,6 +441,13 @@ export function createDaemonApplication(
     startAfterMs: 60_000,
     overlap: { mode: 'skip' },
     run: async () => {
+      try {
+        const prunedReceipts = await pruneStoredCreateReceipts(machine());
+        if (prunedReceipts > 0)
+          log.info({ msg: 'stale create receipts pruned', removed: prunedReceipts });
+      } catch (error) {
+        scheduleLog.warn('create receipt prune failed', { err: String(error) });
+      }
       // Request directories of finite workloads whose owner died hold the declared environment,
       // chat credential included. Ten minutes is past every workload deadline plus its grace.
       if (machine().finiteWorkloads) {
@@ -461,6 +478,16 @@ export function createDaemonApplication(
       if (m.quota.probe === 'off') return;
       await refreshQuota(m, loadSessions(m), { signal });
       accounts.refresh(m);
+      await watchLogins(m, loadSessions(m), {
+        runs: async () =>
+          new Map(
+            (await collectRows(m)).map((r) => [
+              r.session.name,
+              { running: r.running, state: r.state, sleeping: r.sleeping },
+            ]),
+          ),
+        restart: (session) => restartSession(m, session),
+      });
     },
     onError: (error) => scheduleLog.warn('quota refresh failed', { err: String(error) }),
   });

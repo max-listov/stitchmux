@@ -40,14 +40,9 @@ test('catalog names the inference boundary of every creatable runtime and mode',
       });
       continue;
     }
-    expect(row.capabilities.creation.noInference).toBe(false);
     expect(row.capabilities.creation).toEqual(
-      row.runtime === 'codex'
-        ? {
-            noInference: false,
-            inference: 'required',
-            reason: 'native-rollout-requires-bootstrap',
-          }
+      row.runtime === 'codex' && row.mode === 'app-server'
+        ? { noInference: true, inference: 'deferred', reason: 'native-rollout-requires-bootstrap' }
         : {
             noInference: false,
             inference: 'not-guaranteed',
@@ -91,6 +86,7 @@ test('typed no-inference create refuses unsupported modes and missing requiremen
     await owned.observability.close();
   });
   for (const row of (await readRuntimeCatalog(m)).runtimes) {
+    if (row.runtime === 'codex' && row.mode === 'app-server') continue;
     const input = ControlCreateSchema.parse({
       runtime: row.runtime,
       mode: row.mode === 'tui' ? 'tui' : 'native',
@@ -112,6 +108,7 @@ test('typed no-inference create refuses unsupported modes and missing requiremen
       {
         requestId: crypto.randomUUID(),
         name: 'discovery',
+        runtime: 'opencode',
         workspace: '/missing/workspace',
         initialization: 'no-inference',
         modelSelection: { provider: 'unused', model: 'unused' },
@@ -165,7 +162,7 @@ test('completed ordinary create cannot be relabelled inference-free by retry; al
       AbortSignal.timeout(5_000),
       create,
     ),
-  ).rejects.toMatchObject({ code: 'NO_INFERENCE_CREATE_UNSUPPORTED' });
+  ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
   expect(calls).toBe(1);
   expect(loadSessions(m)).toHaveLength(1);
 });

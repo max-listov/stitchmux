@@ -457,7 +457,13 @@ describe('nativeFeed inactive session refusals', () => {
       expect(first.value?.status).toBe('live');
 
       const nextErr = catchAppError(() => iterator.next());
-      // Kill provider without rewriting status.json, then write sleep.json — watcher wakes immediately.
+      // Follow production sleep order (`sleepSession` writes `requested` before provider exit,
+      // then `sleeping` after release without rewriting `status.json`). While the provider is
+      // still alive, `requested` keeps the stream open; once it exits, even a delayed directory
+      // watch batch arriving before `sleeping` lands still observes `requested` -> `SESSION_SLEEPING`
+      // instead of a crash-like `producer-stopped`.
+      await writeSleep(m, s, sleepRecord(m, s, 'requested'));
+      expect(await Promise.race([nextErr, Bun.sleep(50).then(() => 'pending')])).toBe('pending');
       sleeper.kill('SIGKILL');
       await sleeper.exited;
       await writeSleep(m, s, sleepRecord(m, s, 'sleeping'));
@@ -468,6 +474,49 @@ describe('nativeFeed inactive session refusals', () => {
         status: 409,
         retryable: false,
       });
+    } finally {
+      abort.abort();
+      try {
+        sleeper.kill('SIGKILL');
+      } catch {
+        // already exited
+      }
+      await producer.close();
+    }
+  });
+
+  test('provider exit without sleep.json still closes live stream with UNAVAILABLE producer-stopped', async () => {
+    const root = shortTempDir('stitchmux-feed-crash-watch-');
+    const m = makeMachine({ stateDir: root, rcPrefix: 'host-a' });
+    const s = makeNativeSession(root, { agent: 'antigravity' });
+    await appendSession(m, s);
+    const sleeper = Bun.spawn(['sleep', '30'], { stdout: 'ignore', stderr: 'ignore' });
+    const snap = liveSnapshot(m, s, { providerPid: sleeper.pid });
+    await new ManagedRuntimeStatusWriter(m, s).write(snap);
+    const producer = new ContentProducer(m, s, snap.generation);
+    const abort = new AbortController();
+    try {
+      producer.buffer.text('assistant', 'turn-1', 'item-1', 'alive', 'replace', true);
+      producer.publish();
+      await producer.writer.flushPending();
+
+      const iterator = subscribeControlNative(m, managedPeer(m.rcPrefix, s), null, abort.signal)[
+        Symbol.asyncIterator
+      ]();
+      expect((await iterator.next()).value?.status).toBe('live');
+
+      const nextErr = catchAppError(() => iterator.next());
+      sleeper.kill('SIGKILL');
+      await sleeper.exited;
+      writeFileSync(`${contentPath(m, s)}.notice`, String(Date.now()));
+
+      const err = await nextErr;
+      expect(err).toMatchObject({
+        code: 'UNAVAILABLE',
+        status: 503,
+        retryable: true,
+      });
+      expect(err?.message).toContain('producer-stopped');
     } finally {
       abort.abort();
       try {

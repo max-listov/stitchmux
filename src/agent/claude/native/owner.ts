@@ -52,6 +52,7 @@ import {
   applyMode,
   applyResponse,
   applyRewind,
+  applySteer,
   type Mailboxes,
   restoreMode,
 } from './mailboxes.ts';
@@ -94,6 +95,7 @@ export class ClaudeNativeOwner {
       projection: this.projection,
       discovery: this.discovery,
       pending: this.pending,
+      resolvedFiles: this.resolvedFiles,
       publish: () => this.publish(),
       report: this.report,
       signal: this.sessionAbort.signal,
@@ -449,6 +451,7 @@ export class ClaudeNativeOwner {
       await applyRewind(this.mailboxes);
       await applyMcpRequest(this.mailboxes);
       await applyResponse(this.mailboxes);
+      await applySteer(this.mailboxes);
       this.pendingInput = true;
     }
     const input = this.pendingInput ? readRuntimeInput(this.m, this.session) : null;

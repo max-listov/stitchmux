@@ -15,6 +15,7 @@ import {
 import {
   createSessionProcessSandbox,
   declaredSessionEnvKeys,
+  type SessionProcessSandboxOptions,
 } from '../../../runtime/processSandbox.ts';
 import { privateRuntimeDirectory } from '../../../runtime/store.ts';
 import { nativeRuntimeWake } from '../../../runtime/wake.ts';
@@ -33,6 +34,7 @@ import { launchEnv } from '../launch.ts';
 import { codexHistoryPresent } from '../resume.ts';
 import { ownedChildAlive, stopOwnedChildGroup } from './child.ts';
 import { OwnedCodexConnection } from './connection.ts';
+import { ensureCodexImageDir } from './images.ts';
 import { ownedCodexArgv, ownedCodexClientArgv } from './launch.ts';
 import { ownedCodexSocket } from './paths.ts';
 
@@ -126,6 +128,47 @@ export function buildOwnedCodexProcessEnv(
   return { clientEnv, serverEnv, mcpOverlayEnv };
 }
 
+/**
+ * Where Codex keeps its listener lock and socket: `codex app-server --listen` creates them under
+ * `/tmp/codex-daemon-<uid>` whatever `TMPDIR` says. Under Bubblewrap `/tmp` is the sandbox's own
+ * tmpfs; macOS Seatbelt shares the host's `/tmp`, so there the directory must be writable or
+ * Codex exits with `Operation not permitted` before it listens.
+ */
+export function codexDaemonDir(platform: NodeJS.Platform = process.platform): string | null {
+  if (platform !== 'darwin') return null;
+  return join('/private/tmp', `codex-daemon-${process.getuid?.() ?? 0}`);
+}
+
+/** The sandbox an owned Codex App Server runs in. */
+export function ownedCodexSandboxOptions(
+  m: MachineConfig,
+  session: Session,
+  options: {
+    profile: NonNullable<Session['sandbox']>;
+    executable: string;
+    socket: string;
+    envKeys: readonly string[];
+    platform?: NodeJS.Platform;
+  },
+): SessionProcessSandboxOptions {
+  const daemonDir = codexDaemonDir(options.platform);
+  // Codex creates it 0700 itself; creating it first keeps that true when the sandbox would be
+  // the first to ask for it.
+  if (daemonDir !== null) privateRuntimeDirectory(daemonDir);
+  return {
+    profile: options.profile,
+    executable: options.executable,
+    writableDirs: [
+      m.codexHome ?? join(HOME, '.codex'),
+      dirname(options.socket),
+      ...(daemonDir === null ? [] : [daemonDir]),
+    ],
+    readOnlyPaths: [ensureCodexImageDir(session)],
+    extraEnvKeys: [...options.envKeys],
+    ...(options.platform === undefined ? {} : { platform: options.platform }),
+  };
+}
+
 async function run(
   m: MachineConfig,
   initial: Session,
@@ -156,12 +199,16 @@ async function run(
       const executable = rawArgv[0];
       if (executable === undefined) throw new Error('Owned Codex argv is empty');
       const socket = ownedCodexSocket(m, initial.name);
-      const sandbox = createSessionProcessSandbox(m, initial, {
-        profile: initial.sandbox,
-        executable,
-        writableDirs: [m.codexHome ?? join(HOME, '.codex'), dirname(socket)],
-        extraEnvKeys: [...declaredSessionEnvKeys(m, initial), ...Object.keys(mcpOverlayEnv)],
-      });
+      const sandbox = createSessionProcessSandbox(
+        m,
+        initial,
+        ownedCodexSandboxOptions(m, initial, {
+          profile: initial.sandbox,
+          executable,
+          socket,
+          envKeys: [...declaredSessionEnvKeys(m, initial), ...Object.keys(mcpOverlayEnv)],
+        }),
+      );
       const cleanEnv: Record<string, string> = {};
       for (const [k, v] of Object.entries(serverEnv)) if (v !== undefined) cleanEnv[k] = v;
       const wrapped = await sandbox.wrapCommand({
@@ -317,6 +364,9 @@ async function run(
     if (!stopping) throw new ManagedRuntimeExit('Native App Server exited after admission');
   } catch (error) {
     if (stopping) return;
+    // A server that exited before admission has usually said why on stderr: read it to the end
+    // before reporting, or the line that explains the failure is still in the pipe.
+    if (server !== null && server.exitCode !== null) await Promise.race([drain, Bun.sleep(1_000)]);
     log.error({
       msg: 'owned Codex runtime failure',
       name: initial.name,

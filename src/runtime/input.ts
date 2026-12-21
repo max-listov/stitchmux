@@ -9,7 +9,7 @@ import type { MachineConfig, Session } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
 import { AcceptedTurnOptionsSchema } from './selectionSchema.ts';
 import { managedRuntimeRoot } from './status.ts';
-import { readPrivateJson, removePrivateJsonIf } from './store.ts';
+import { privateRuntimeDirectory, readPrivateJson, removePrivateJsonIf } from './store.ts';
 
 /** Max framed text length in `input.json`: 256 KiB message body + 16 KiB framing/route headroom. */
 export const RUNTIME_INPUT_TEXT_MAX = CONTROL_MESSAGE_BODY_MAX + 16_384;
@@ -70,11 +70,15 @@ export function readRuntimeInput(m: MachineConfig, s: Session): RuntimeInput | n
   }
   throw new Error('Native dispatch journal is invalid');
 }
-export const writeRuntimeInput = (
+export async function writeRuntimeInput(
   m: MachineConfig,
   s: Session,
   input: z.input<typeof RuntimeInputSchema>,
-): Promise<void> => atomicWrite(path(m, s), JSON.stringify(RuntimeInputSchema.parse(input)), 0o600);
+): Promise<void> {
+  const payload = JSON.stringify(RuntimeInputSchema.parse(input));
+  privateRuntimeDirectory(managedRuntimeRoot(m, s));
+  await atomicWrite(path(m, s), payload, 0o600);
+}
 
 /**
  * Withdraw a queued native message input slot only if it still carries `messageId` in `queued`

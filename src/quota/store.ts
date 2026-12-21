@@ -34,8 +34,15 @@ export const QuotaRecordSchema = z.object({
   attemptedAt: z.iso.datetime(),
   /** Consecutive failed attempts, which sets how long to leave the profile alone. */
   failures: z.number().int().min(0),
+  /** When the vendor says the current login ends, from the last good answer; null when unsaid. */
+  loginExpiresAt: z.iso.datetime().nullable().default(null),
+  /** The first attempt of the current run of "nobody is signed in" answers; null while signed in
+   *  or not known. Kept across other failures, so a timeout does not end a signed-out episode. */
+  signedOutAt: z.iso.datetime().nullable().default(null),
 });
 export type QuotaRecord = z.infer<typeof QuotaRecordSchema>;
+/** A record as written: the login fields may be left out and are then unknown (null). */
+export type QuotaRecordInput = z.input<typeof QuotaRecordSchema>;
 
 const QuotaRecordWriteSchema = QuotaRecordSchema.extend({
   accountProvider: AccountProviderValueSchema.nullable(),
@@ -61,7 +68,7 @@ export function readQuotaRecord(key: string): QuotaRecord | null {
   }
 }
 
-export async function writeQuotaRecord(record: QuotaRecord): Promise<void> {
+export async function writeQuotaRecord(record: QuotaRecordInput): Promise<void> {
   mkdirSync(DIR, { recursive: true });
   await atomicWrite(pathOf(record.key), JSON.stringify(QuotaRecordWriteSchema.parse(record)));
 }

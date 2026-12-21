@@ -4,7 +4,7 @@ description: Capability-aware native session supervision with exact continuation
 type: architecture
 status: active
 created: 2026-08-30
-updated: 2026-12-12 19:32 +04:00
+updated: 2026-12-17 12:27 +04:00
 ---
 
 # Managed runtime drivers
@@ -156,6 +156,15 @@ effort rather than host `thread/start` defaults (so subsequent `message.send` ca
 `prepareManagedCodexTurn` preserves preset efforts without falling back to host `context.reasoningEffort`
 when explicit selection omits `effort`, and `session.fork` preserves source `effort` in the forked
 session's `modelSelection`.
+A failed owned Codex turn carries its cause on `turn.error`, the `terminal` native item and the
+`terminal` content record (`src/agent/codex/turnError.ts`). The cause is the `error` App Server puts
+on the `turn/completed` turn: its message, first line only and redacted, with the code read from
+`codexErrorInfo`:
+- `usageLimitExceeded`, `rateLimitExceeded`, a budget or spend limit, or HTTP 429 is `rate_limit`;
+- `unauthorized` or HTTP 401/403 is `auth_required`;
+- anything else, a sandbox error among them, is `runtime_error`.
+A failed turn without an error says `Turn failed`. Completed and interrupted turns carry none,
+even when Codex attaches one to an interruption.
 When `opencodeBin` or `codexBin` is not set in `machine.json`, it is resolved from PATH and then
 from the usual install locations (`~/.bun/bin`, `~/.local/bin`, `~/.opencode/bin`,
 `/opt/homebrew/bin`, `/usr/local/bin`), so a caller started with a minimal PATH — a launchd job, a
@@ -334,20 +343,27 @@ ACP v1 JSON-RPC framing or delta classification.
   (`session/cancel`), host `antigravityMcpServers` forwarding, and process restart resume via
   `session/resume` / `session/load` preserving `threadId` and `nativeSession.id` (`requestTimeoutMs:
   60_000` with one fresh-worker retry on local `session/resume` / `session/load` / `initialize`
-  timeouts and concise secret-scrubbed `lifecycleError` summaries on fatal failure). Every resident
+  timeouts, retryable supervisor backoff via `ManagedRuntimeExit` in `src/agent/antigravity/process.ts`
+  when resuming an existing session hits transient offline or provider-unreachable errors such as an
+  empty ACP model catalog or DNS/TCP failures, and concise secret-scrubbed `lifecycleError`
+  summaries on fatal failure or fresh-bootstrap refusal). Every resident
   native owner records the installed `stitchmux.js` digest (`runtimeBundle`) in its launch stamp
   (`src/agent/launch/launchStamp.ts`); when an in-place bundle replacement or update replaces the
   installed bundle, `launchStaleReasons` appends `'runtime-bundle'` to `session.stale` in `list --json` and
   `fleet.list` (including legacy native stamps predating the new bundle mtime) while leaving
   interactive TUI sessions unaffected. The daemon's `runtime-bundle-handover` schedule
-  (`src/session/bundleHandover.ts`) automatically performs a staggered graceful restart onto the
+  (`src/session/bundleHandover.ts`, eligibility helpers in `src/session/handoverEligibility.ts`)
+  automatically performs a staggered graceful restart onto the
   new bundle (preserving `threadId` and `nativeSession.id`) once a stale native owner remains in
   strict clean `idle` for the quiet window (no active turn, working subagents, running background
   tasks, waiting schedules, pending approvals/prompts, pending context mutations, or queued chat
   messages), bounded to at most one automatic attempt per `(session, generation, targetBundle)`
-  via `bundle-handover.json` so failures never crash-loop. Because ACP declares `reconcile: 'none'`, an
-  interrupted `dispatching` receipt settles as `uncertain` on startup rather than re-sending
-  automatically.
+  via `bundle-handover.json` so failures never crash-loop. Before stopping an Antigravity owner for
+  bundle handover, `src/session/handoverReadiness.ts` probes TCP reachability to the configured
+  provider or proxy endpoint; when unreachable, handover defers with `'provider-unreachable'`
+  without consuming the attempt budget or terminating the healthy running owner. Because ACP declares
+  `reconcile: 'none'`, an interrupted `dispatching` receipt settles as `uncertain` on startup rather
+  than re-sending automatically.
 - **Session identity (`owner.ts`):** like every other native owner, `AntigravityOwner.open()` calls
   `grantIdentity` and passes `STITCHMUX_SESSION`, `STITCHMUX_ADDRESS`, a freshly rotated
   `STITCHMUX_CHAT_CREDENTIAL` and the stitchmux root variables into the ACP process environment

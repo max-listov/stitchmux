@@ -14,17 +14,16 @@ import { verifyApplicationPolicy } from '../../../policy/resolve.ts';
 import { buildCodexMcpOverlay, readMcpOverlay } from '../../../runtime/mcpOverlay.ts';
 import { readSelection } from '../../../runtime/selection.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
-import { codexAppMessagePersisted } from '../appPickup.ts';
 import {
   buildCodexExecutorTurnInput,
   type CodexAppThreadContext,
   CodexAppThreadContextSchema,
   type CodexAppTurnPolicy,
   prepareManagedCodexTurn,
+  readCodexAppThread,
 } from '../appServer.ts';
-import { codexProfile } from '../profileRoot.ts';
 import { rolloutReadiness } from '../resume.ts';
-import { type CodexTurnInput, codexTextInput } from '../turnInput.ts';
+import type { CodexTurnInput } from '../turnInput.ts';
 import { ownedCodexDeveloperInstructions } from './launch.ts';
 import { ownedCodexSocket } from './paths.ts';
 import {
@@ -32,9 +31,6 @@ import {
   createCodexSocketDriver,
   OWNED_CODEX_MAX_FRAME_BYTES,
 } from './rpc.ts';
-
-const BOOTSTRAP_PROMPT =
-  'Initialize this managed session. Reply READY briefly, without using tools or contacting other sessions.';
 
 const NativeConfigReadSchema = z.object({
   config: z.looseObject({
@@ -368,28 +364,21 @@ export async function startOwnedCodexTurn(
 }
 
 /**
- * Give a new thread its first turn and wait until the provider has written it down.
- *
- * Admission is only honest once the rollout's metadata is readable: before that, a reader that
- * resolves the session by its rollout finds nothing, and a restart would not find the thread.
+ * A thread/start result alone may be volatile. Reading its (still empty) history makes the
+ * provider publish session_meta, so a cold resume works without submitting any model input.
+ * Never substitute a synthetic turn if the provider has not made that identity durable.
  */
-export async function bootstrapOwnedThread(input: {
-  executor: Pick<CodexSession, 'startTurn' | 'listSkills' | 'listCollaborationModes'>;
+export async function persistOwnedThread(input: {
+  executor: Pick<CodexSession, 'readThread' | 'listSkills' | 'listCollaborationModes'>;
   m: MachineConfig;
   session: Session;
-  /** The client message id of the bootstrap turn — immutable, so a retry is the same turn. */
-  clientId: string;
   response: CodexAppThreadContext;
-  /** Resolved default effort when explicit `modelSelection` omitted `effort` on initial admission. */
   defaultEffort?: string | undefined;
   signal: AbortSignal;
-  /** Throws once the connection has failed or closed. */
   alive: () => void;
-  /** The turn was accepted. */
-  started: () => void;
 }): Promise<void> {
   const { executor, m, session } = input;
-  const policy = await prepareManagedCodexTurn(
+  await prepareManagedCodexTurn(
     executor,
     m,
     session,
@@ -397,17 +386,9 @@ export async function bootstrapOwnedThread(input: {
     undefined,
     input.defaultEffort,
   );
-  const start = async () => {
-    await startOwnedCodexTurn(executor, input.clientId, codexTextInput(BOOTSTRAP_PROMPT), policy);
-    input.started();
-  };
+  input.signal.throwIfAborted();
+  await readCodexAppThread(executor, session.uuid, true);
   const deadline = Date.now() + m.codexCorrelationTimeoutMs;
-  let turnError: unknown = null;
-  try {
-    await start();
-  } catch (error) {
-    turnError = error;
-  }
   let rollout = rolloutReadiness(session, m);
   while (rollout.status !== 'ready' && Date.now() < deadline) {
     input.signal.throwIfAborted();
@@ -417,22 +398,6 @@ export async function bootstrapOwnedThread(input: {
   }
   if (rollout.status !== 'ready')
     throw new Error(
-      `Native session rollout metadata did not become readable before admission (${rollout.detail}; turn=${String(turnError)})`,
+      `Native session rollout metadata did not become readable before admission (${rollout.detail})`,
     );
-  if (turnError === null) return;
-  // A provider can expose the rollout inode before committing session_meta, then reject the first
-  // turn while its own thread store is between those two states. Retry only that named pre-dispatch
-  // failure, with the same immutable client id, and first rule out a persisted acceptance after a
-  // lost response.
-  if (!/thread-store.*(?:rollout is empty|session metadata)/i.test(String(turnError)))
-    throw turnError;
-  if (
-    !(await codexAppMessagePersisted(
-      m,
-      session.uuid,
-      input.clientId,
-      codexProfile(session, m).sessionsDir,
-    ))
-  )
-    await start();
 }

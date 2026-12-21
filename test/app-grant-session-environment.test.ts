@@ -1111,26 +1111,16 @@ test('Claude native, Codex App Server (+ TUI isolation, UUID migration, mid-admi
                 },
               }),
             );
-          } else if (msg.method === 'turn/start') {
+          } else if (msg.method === 'thread/read') {
             if (failAfterThreadStart) {
               ws.send(
                 JSON.stringify({
                   id: msg.id,
-                  error: { code: -32000, message: 'bootstrap failed' },
+                  error: { code: -32000, message: 'history read failed' },
                 }),
               );
-            } else {
-              ws.send(
-                JSON.stringify({ id: msg.id, result: { turn: { id: 't1', status: 'completed' } } }),
-              );
-              ws.send(
-                JSON.stringify({
-                  method: 'turn/completed',
-                  params: { threadId: promotedUuid, turn: { id: 't1', status: 'completed' } },
-                }),
-              );
+              return;
             }
-          } else if (msg.method === 'thread/read') {
             ws.send(
               JSON.stringify({
                 id: msg.id,

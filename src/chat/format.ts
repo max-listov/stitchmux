@@ -13,7 +13,7 @@ import type { ReplyRoute } from './replyRoute.ts';
  * attributed author's identity or additional authority. Pure: message → framed line.
  */
 export function formatChatInjection(
-  msg: ChatMessage,
+  msg: ChatMessage | Pick<ChatMessage, 'task' | 'id' | 'onBehalfOf' | 'from' | 'origin' | 'body'>,
   opts?: { cli?: string; reply?: ReplyRoute | undefined; rawHumanPrompt?: boolean },
 ): string {
   const task = msg.task ? ` · task: ${msg.task}` : '';

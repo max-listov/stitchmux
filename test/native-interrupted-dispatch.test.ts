@@ -42,7 +42,10 @@ function conversation(entries: unknown[]): { session: Session; dir: string; m: M
     envFile,
     nativeSession: { id, kind: 'claude' },
   } as unknown as Session;
-  const m = makeMachine({ projectsDir: join(home, 'machine-default', 'projects') });
+  const m = makeMachine({
+    stateDir: join(home, 'state'),
+    projectsDir: join(home, 'machine-default', 'projects'),
+  });
   const path = nativeTranscriptPath(session, m);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n`);

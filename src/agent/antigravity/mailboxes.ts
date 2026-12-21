@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import type { AgentEngineTurn } from 'stitchkit/agent-executor';
 import type { AcpConfigOption, AcpSession } from 'stitchkit/agent-executor/acp';
 import type { AgentMessagePart } from 'stitchkit/agent-runtime';
@@ -12,6 +11,7 @@ import {
 import { answerNativeCommand } from '../../runtime/response.ts';
 import { readSelection } from '../../runtime/selection.ts';
 import { readRuntimeMode, writeRuntimeMode } from '../../runtime/sessionMode.ts';
+import { type RuntimeSteer, readRuntimeSteer, writeRuntimeSteer } from '../../runtime/steer.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { elicitationAnswer } from './elicitation.ts';
 import { toAcpMode } from './preflight.ts';
@@ -34,6 +34,7 @@ export interface AntigravityMailboxes {
   publishNow: () => Promise<void>;
   report: (error: unknown) => Promise<void>;
   onInterruptAccepted?: (turnId: string) => void;
+  onSteerSubmitted?: (op: { operationId: string; generation: string; turnId: string }) => void;
 }
 
 export async function applyAntigravityMode(ctx: AntigravityMailboxes): Promise<void> {
@@ -152,6 +153,89 @@ export async function applyAntigravityInterrupt(ctx: AntigravityMailboxes): Prom
   await ctx.publishNow();
 }
 
+export async function applyAntigravitySteer(ctx: AntigravityMailboxes): Promise<void> {
+  const command = readRuntimeSteer(ctx.m, ctx.session);
+  if (command === null || command.phase !== 'queued') return;
+  const session = ctx.acpSession;
+  const snap = ctx.projection.snapshot();
+  if (
+    !session ||
+    ctx.activeTurn() === null ||
+    snap.generation !== command.generation ||
+    snap.turn?.id !== command.turnId
+  ) {
+    await writeRuntimeSteer(ctx.m, ctx.session, {
+      ...command,
+      phase: 'rejected',
+      reason: 'IDENTITY_MISMATCH',
+    });
+    return;
+  }
+  if (
+    snap.state !== 'working' ||
+    snap.turn.status !== 'inProgress' ||
+    snap.pendingRequests.length > 0
+  ) {
+    await writeRuntimeSteer(ctx.m, ctx.session, {
+      ...command,
+      phase: 'rejected',
+      reason: 'NOT_IDLE',
+    });
+    return;
+  }
+  await writeRuntimeSteer(ctx.m, ctx.session, { ...command, phase: 'dispatching', reason: null });
+  try {
+    const parts = await buildAntigravitySteerParts(ctx, command);
+    await session.steerTurn({ input: parts });
+    ctx.onSteerSubmitted?.({
+      operationId: command.operationId,
+      generation: command.generation,
+      turnId: command.turnId,
+    });
+    await writeRuntimeSteer(ctx.m, ctx.session, {
+      ...command,
+      phase: 'submitted',
+      reason: null,
+    });
+  } catch (error) {
+    await writeRuntimeSteer(ctx.m, ctx.session, {
+      ...command,
+      phase: 'rejected',
+      reason: error instanceof Error ? error.message.slice(0, 256) : 'steer-failed',
+    });
+    await ctx.report(error);
+  }
+}
+
+async function buildAntigravitySteerParts(
+  ctx: Pick<AntigravityMailboxes, 'm' | 'session' | 'resolvedFiles'>,
+  command: RuntimeSteer,
+): Promise<AgentMessagePart[]> {
+  const parts: AgentMessagePart[] = [];
+  if (command.body.length > 0) parts.push({ type: 'text', text: command.body });
+  if (command.images.length === 0) return parts;
+  const resolved = await resolveMessageAttachments(
+    ctx.m,
+    ctx.session,
+    command.operationId,
+    command.images,
+    AbortSignal.timeout(10_000),
+  );
+  if (resolved.length !== command.images.length)
+    throw new Error(
+      `Attached images are not retained: ${command.images.length} sent, ${resolved.length} resolved`,
+    );
+  for (const item of resolved) {
+    ctx.resolvedFiles.set(item.reference.id, new Uint8Array(item.bytes));
+    parts.push({
+      type: 'file',
+      reference: item.reference.id,
+      mediaType: item.reference.mediaType,
+    });
+  }
+  return parts;
+}
+
 export async function applyAntigravitySelectionForTurn(
   ctx: AntigravityMailboxes,
   input: RuntimeInput,
@@ -192,7 +276,7 @@ export async function buildAntigravityTurnParts(
       `Attached images are not retained: ${references.length} sent, ${resolved.length} resolved`,
     );
   for (const item of resolved) {
-    ctx.resolvedFiles.set(item.reference.id, new Uint8Array(readFileSync(item.path)));
+    ctx.resolvedFiles.set(item.reference.id, new Uint8Array(item.bytes));
     parts.push({
       type: 'file',
       reference: item.reference.id,

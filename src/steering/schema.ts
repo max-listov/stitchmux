@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { AttachmentReferencesSchema } from '../attachments/reference.ts';
+import { CommunicationAuthorizationInputSchema } from '../chat/communicationAuthorizationSchema.ts';
 import { ManagedPeerOutputSchema, ManagedPeerSchema } from '../chat/identitySchema.ts';
+import { MessageAttributionSchema } from '../chat/originSchema.ts';
 
 export const STEERING_LIMITS = {
   operations: 256,
@@ -15,6 +17,13 @@ export const SteeringSelectorSchema = z
 export const SteeringInputSchema = SteeringSelectorSchema.extend({
   generation: z.uuid(),
   expectedTurnId: z.string().min(1).max(256),
+  attribution: z
+    .object({
+      origin: MessageAttributionSchema,
+      communicationAuthorization: CommunicationAuthorizationInputSchema.nullable(),
+    })
+    .strict()
+    .optional(),
   body: z.string().max(STEERING_LIMITS.bodyBytes).default(''),
   images: AttachmentReferencesSchema.default([]),
 })
@@ -35,6 +44,9 @@ const steeringReceiptCommonFields = {
   turnId: z.string().min(1).max(256),
   clientUserMessageId: z.string().max(64),
   state: z.enum(['submitted', 'uncertain']),
+  recorded: z.boolean().optional(),
+  recordedAt: z.iso.datetime().nullable().optional(),
+  turnSettled: z.boolean().optional(),
   observedAt: z.iso.datetime(),
 };
 const steeringIdentityMatches = (value: { clientUserMessageId: string; operationId: string }) =>
@@ -67,6 +79,11 @@ export const SteeringOperationSchema = z
     phase: z.enum(['intent', 'submitted', 'uncertain']),
     receipt: SteeringReceiptRecordSchema,
     reason: z.string().max(128).nullable(),
+    bodyDigest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    afterStepIndex: z.number().int().min(-1).optional(),
   })
   .strict();
 export const SteeringJournalSchema = z

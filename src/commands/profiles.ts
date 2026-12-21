@@ -15,6 +15,7 @@ import {
 import { namedClaudeProfiles, selectClaudeProfile } from '../agent/claude/namedProfiles.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { profileAuthStatus } from '../quota/probe.ts';
+import { childEnv } from '../quota/probeEnv.ts';
 import { antigravityProfileEmail } from '../quota/view.ts';
 import type { MachineConfig } from '../types.ts';
 import { printLine } from '../util/stdout.ts';
@@ -175,18 +176,60 @@ export async function cmdProfiles(args: string[]): Promise<number> {
         console.log(line);
     return 0;
   }
+  if (action === 'login' && name !== undefined) return await claudeLogin(m, name);
   if (action !== 'doctor' || name === undefined)
-    throw new Error('Use profiles list or profiles doctor --profile NAME');
+    throw new Error(
+      'Use profiles list, profiles doctor --profile NAME, or profiles login --profile NAME',
+    );
   const profile = selectClaudeProfile(m, 'claude', name);
   const result = await profileAuthStatus(m, profile.configDir);
   const loggedIn = result.ok ? result.status.loggedIn : null;
   const authMethod = result.ok ? (result.status.authMethod ?? null) : null;
+  const loginExpiresAt = result.ok ? (result.status.loginExpiresAt ?? null) : null;
   const error = result.ok ? null : result.error;
   if (json)
-    await printLine(JSON.stringify({ name, source: profile.source, loggedIn, authMethod, error }));
+    await printLine(
+      JSON.stringify({ name, source: profile.source, loggedIn, authMethod, loginExpiresAt, error }),
+    );
   else
     console.log(
-      `${name}: ${error ?? (loggedIn ? `signed in (${authMethod ?? 'unknown method'})` : 'signed out')}`,
+      `${name}: ${error ?? (loggedIn ? `signed in (${authMethod ?? 'unknown method'})${loginExpiresAt === null ? '' : `, login ends ${loginExpiresAt}`}` : 'signed out')}`,
     );
   return loggedIn === true ? 0 : 1;
+}
+
+/**
+ * Sign a Claude profile in with the vendor's own `claude auth login`, run as that profile: the
+ * program asks in this terminal and stores the login where the profile's sessions read it. The
+ * environment is the probe's — no token, key or other profile of the caller's leaks into the
+ * sign-in. The daemon notices the new login on its next pass and restarts the sessions that were
+ * still running on the one that ended.
+ */
+async function claudeLogin(m: MachineConfig, name: string): Promise<number> {
+  if (!m.claudeBin) throw new Error('claude binary is not configured on this machine');
+  const profile = selectClaudeProfile(m, 'claude', name);
+  const env = childEnv({
+    provider: 'claude',
+    key: profile.configDir ?? 'default',
+    home: profile.configDir,
+    envFile: null,
+  });
+  const proc = Bun.spawn([m.claudeBin, 'auth', 'login'], {
+    env,
+    stdin: 'inherit',
+    stdout: 'inherit',
+    stderr: 'inherit',
+  });
+  const code = await proc.exited;
+  if (code !== 0) return code;
+  const after = await profileAuthStatus(m, profile.configDir);
+  if (!after.ok || !after.status.loggedIn) {
+    console.error(`${name}: still not signed in${after.ok ? '' : ` (${after.error})`}`);
+    return 1;
+  }
+  const ends = after.status.loginExpiresAt;
+  console.log(
+    `${name}: signed in as ${after.status.email ?? 'an unnamed account'}${ends ? `, login ends ${ends}` : ''} — the daemon restarts this profile's stopped sessions within a minute`,
+  );
+  return 0;
 }

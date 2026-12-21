@@ -1,10 +1,15 @@
 import { expect, test } from 'bun:test';
-import { readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { managedRuntimeRoot } from '../src/runtime/status.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
 import { steerNativeTurn } from '../src/steering/service.ts';
-import { readSteeringJournal, writeSteeringJournal } from '../src/steering/store.ts';
+import {
+  clearStaleSteeringState,
+  hasStaleSteeringState,
+  readSteeringJournal,
+  writeSteeringJournal,
+} from '../src/steering/store.ts';
 import { steeringFixture } from './steering-fixture.test.ts';
 
 test('concurrent same-ID requests submit once; changed payload and caller cannot acquire the operation', async () => {
@@ -184,4 +189,168 @@ test('aborted calls cannot write intent, and native generation recheck catches c
   await expect(stale.run()).rejects.toMatchObject({ code: 'IDENTITY_MISMATCH' });
   expect(readSteeringJournal(stale.machine, stale.session).operations).toEqual([]);
   expect(stale.submissions).toEqual([]);
+});
+
+test('submitted steering advances to recorded when provider history contains clientUserMessageId and short-circuits thereafter', async () => {
+  const f = await steeringFixture();
+  const submitted = await f.run();
+  expect(submitted).toMatchObject({
+    state: 'submitted',
+    recorded: false,
+    recordedAt: null,
+    turnSettled: false,
+  });
+
+  // Active turn without matching clientId yet stays submitted and unrecorded without moving observedAt.
+  f.receipts([{ id: f.input.expectedTurnId, status: 'inProgress', itemsView: 'full', items: [] }]);
+  expect((await f.read()).operation).toEqual(submitted);
+
+  // Provider records the steering userMessage on the same turn.
+  f.receipts([
+    {
+      id: f.input.expectedTurnId,
+      status: 'inProgress',
+      itemsView: 'full',
+      items: [{ type: 'userMessage', clientId: submitted.clientUserMessageId }],
+    },
+  ]);
+  const recorded = (await f.read()).operation;
+  expect(recorded).toMatchObject({
+    state: 'submitted',
+    recorded: true,
+    turnSettled: false,
+  });
+  expect(recorded?.recordedAt).toBeString();
+
+  // Terminal receipt requires zero further RPC calls.
+  const callsBefore = f.calls.length;
+  expect((await f.read()).operation).toEqual(recorded);
+  expect(f.calls.length).toBe(callsBefore);
+  expect(f.submissions).toHaveLength(1);
+});
+
+test('turn settled without clientUserMessageId proves unrecorded steer without reinjection and fails closed on partial itemsView', async () => {
+  const f = await steeringFixture();
+  const submitted = await f.run();
+
+  // Summary/notLoaded itemsView cannot prove absence even on an interrupted turn.
+  f.receipts([
+    { id: f.input.expectedTurnId, status: 'interrupted', itemsView: 'summary', items: [] },
+  ]);
+  expect((await f.read()).operation).toEqual(submitted);
+
+  // Provider RPC outage must never regress submitted back to uncertain.
+  f.setListTurns(async () => {
+    throw new Error('socket closed');
+  });
+  expect((await f.read()).operation).toEqual(submitted);
+  f.setListTurns(null);
+
+  // Full itemsView on an interrupted turn without clientUserMessageId proves turnSettled + !recorded.
+  f.receipts([{ id: f.input.expectedTurnId, status: 'interrupted', itemsView: 'full', items: [] }]);
+  const settled = (await f.read()).operation;
+  if (!settled) throw new Error('expected settled operation');
+  expect(settled).toMatchObject({
+    state: 'submitted',
+    recorded: false,
+    recordedAt: null,
+    turnSettled: true,
+  });
+
+  // Terminal unrecorded state short-circuits without RPC or reinjection.
+  const callsBefore = f.calls.length;
+  expect((await f.read()).operation).toEqual(settled);
+  expect(await f.run()).toEqual(settled);
+  expect(f.calls.length).toBe(callsBefore);
+  expect(f.submissions).toHaveLength(1);
+});
+
+test('readNativeSteering probes provider turns without holding registry or native admission locks', async () => {
+  const f = await steeringFixture();
+  const submitted = await f.run();
+  let registryLockedDuringProbe = true;
+  let admissionLockedDuringProbe = true;
+  let observedSortDirection: unknown;
+  let observedItemsView: unknown;
+  f.setListTurns(async (params) => {
+    const typed = params as { sortDirection?: unknown; itemsView?: unknown };
+    observedSortDirection = typed.sortDirection;
+    observedItemsView = typed.itemsView;
+    registryLockedDuringProbe = existsSync(join(f.machine.stateDir, 'sessions.json.lock'));
+    admissionLockedDuringProbe = existsSync(
+      join(managedRuntimeRoot(f.machine, f.session), 'admission.lock'),
+    );
+    return {
+      data: [
+        {
+          id: f.input.expectedTurnId,
+          status: 'completed',
+          itemsView: 'full',
+          items: [{ type: 'userMessage', clientId: submitted.clientUserMessageId }],
+        },
+      ],
+    };
+  });
+  const read = (await f.read()).operation;
+  expect(observedSortDirection).toBe('desc');
+  expect(observedItemsView).toBe('full');
+  expect(registryLockedDuringProbe).toBe(false);
+  expect(admissionLockedDuringProbe).toBe(false);
+  expect(read).toMatchObject({
+    state: 'submitted',
+    recorded: true,
+    turnSettled: true,
+  });
+});
+
+test('legacy steering.json without recorded/turnSettled fields parses, reconciles monotonically, and cleans up as stale', async () => {
+  const f = await steeringFixture();
+  const submitted = await f.run();
+  const journalPath = join(managedRuntimeRoot(f.machine, f.session), 'steering.json');
+  const raw = JSON.parse(readFileSync(journalPath, 'utf8')) as {
+    registration: string;
+    threadId: string;
+    operations: Array<{ receipt: Record<string, unknown> }>;
+  };
+  const firstOp = raw.operations[0];
+  if (!firstOp) throw new Error('missing operation');
+  delete firstOp.receipt.recorded;
+  delete firstOp.receipt.recordedAt;
+  delete firstOp.receipt.turnSettled;
+  writeFileSync(journalPath, JSON.stringify(raw), { mode: 0o600 });
+
+  // Readable by journal reader and stale cleanup helpers.
+  const loaded = readSteeringJournal(f.machine, f.session);
+  expect(loaded.operations[0]?.receipt.recorded).toBeUndefined();
+  expect(hasStaleSteeringState(f.machine, f.session)).toBe(false);
+
+  // Unreachable provider preserves legacy submitted receipt without downgrading.
+  f.setListTurns(async () => {
+    throw new Error('offline');
+  });
+  expect((await f.read()).operation).toMatchObject({
+    state: 'submitted',
+    operationId: submitted.operationId,
+  });
+  f.setListTurns(null);
+
+  // Provider confirmation advances legacy record to recorded: true.
+  f.receipts([
+    {
+      id: f.input.expectedTurnId,
+      status: 'completed',
+      itemsView: 'full',
+      items: [{ type: 'userMessage', clientId: submitted.clientUserMessageId }],
+    },
+  ]);
+  expect((await f.read()).operation).toMatchObject({
+    state: 'submitted',
+    recorded: true,
+    turnSettled: true,
+  });
+
+  // Stale detection & cleanup still recognize legacy/updated records on registration replacement.
+  const rotated = { ...f.session, registrationGeneration: crypto.randomUUID() };
+  expect(hasStaleSteeringState(f.machine, rotated)).toBe(true);
+  expect(clearStaleSteeringState(f.machine, rotated)).toBe(true);
 });

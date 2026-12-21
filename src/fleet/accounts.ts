@@ -64,6 +64,8 @@ export function fleetMachineProfiles(
           home: profile.home,
           sessions: profile.sessions,
           identityChanged: false,
+          loginExpiresAt: profile.loginExpiresAt ?? null,
+          signedOutAt: profile.signedOutAt ?? null,
         },
       });
     }
@@ -147,6 +149,8 @@ export function fleetAccounts(
       sessions: view.sessions.length,
       error: view.error,
       attemptedAt: view.attemptedAt,
+      loginExpiresAt: view.loginExpiresAt,
+      signedOutAt: view.signedOutAt,
     });
   }
   return [...groups.values()]
