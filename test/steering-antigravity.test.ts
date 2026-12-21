@@ -205,14 +205,19 @@ test('Antigravity mid-turn steer delivers via ACP steerTurn, reconciles recorded
       images: [],
     };
 
-    const tickLoop = setInterval(() => {
-      void owner.tick();
-    }, 10);
+    let ticking = true;
+    const tickLoop = (async () => {
+      while (ticking) {
+        await owner.tick();
+        await Bun.sleep(10);
+      }
+    })();
     let receipt: Awaited<ReturnType<typeof steerNativeTurn>>;
     try {
       receipt = await steerNativeTurn(f.m, principal, input, AbortSignal.timeout(5_000));
     } finally {
-      clearInterval(tickLoop);
+      ticking = false;
+      await tickLoop;
     }
 
     expect(receipt).toMatchObject({
@@ -281,9 +286,13 @@ test('Antigravity ACP steer-refused keeps the active turn alive and marks steeri
     const target = managedPeer(f.m.rcPrefix, session);
     const regGen = session.registrationGeneration;
     if (!regGen) throw new Error('expected registrationGeneration');
-    const tickLoop = setInterval(() => {
-      void owner.tick();
-    }, 10);
+    let ticking = true;
+    const tickLoop = (async () => {
+      while (ticking) {
+        await owner.tick();
+        await Bun.sleep(10);
+      }
+    })();
     try {
       await steerNativeTurn(
         f.m,
@@ -300,7 +309,8 @@ test('Antigravity ACP steer-refused keeps the active turn alive and marks steeri
         AbortSignal.timeout(5_000),
       );
     } finally {
-      clearInterval(tickLoop);
+      ticking = false;
+      await tickLoop;
     }
 
     // Emit non-terminal ACP steer-refused delta: the active turn must remain inProgress!

@@ -11,6 +11,7 @@ import { readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
 import { managedRuntimeRoot } from '../src/runtime/status.ts';
 import { privateRuntimeDirectory } from '../src/runtime/store.ts';
 import { attachmentFixture, digest, pin, upload } from './attachments-fixture.test.ts';
+import frames from './fixtures/codex-pane/v0.147.0.json';
 
 test('an owned Codex turn names a staged copy of each image, never the shared store', async () => {
   const f = await attachmentFixture();
@@ -57,7 +58,7 @@ test('an owned Codex turn names a staged copy of each image, never the shared st
     sessions: () => [s],
     typing: async () => false,
     gate: async () => true,
-    capture: async () => '',
+    capture: async () => frames.idle,
     hold: async (_name, _id, reason) => {
       throw new Error(`held: ${reason}`);
     },
