@@ -35,9 +35,19 @@ extension Checks {
     window.close()
   }
 
+  /// Counts the models asked for on their way: the invented daemon answers the same choice twice with the same words.
+  private actor Choices: StitchTransport {
+    private(set) var count = 0
+    func send(_ request: StitchRequest) async throws -> StitchResponse {
+      if request.operation.hasSuffix(".terminal.model") { count += 1 }
+      return try await Control.standard.client.transport.send(request)
+    }
+  }
+
   /// The model of a session in a terminal is chosen by a press on its line, and is what the session then says of itself.
   @MainActor static func choosesModel() async throws {
-    let fleet = FleetStore()
+    let choices = Choices()
+    let fleet = FleetStore(control: Control(client: StitchClient(transport: choices)))
     fleet.start()
     await wait("the fleet arrives for a choice") { fleet.loaded && !fleet.sessions.isEmpty }
     guard let session = fleet.sessions.first(where: { $0.name == "atlas-tiles" }), let peer = session.peer else { return expect(false, "it is there") }
@@ -67,7 +77,8 @@ extension Checks {
     try? await Task.sleep(for: .milliseconds(500))
     click(NSPoint(x: 140, y: 69), in: list)
     try? await Task.sleep(for: .milliseconds(1500))
-    expect(chosen?.effort != nil && conversation.terminalModel == chosen, "and a press on the one it has changes nothing")
+    let asked = await choices.count
+    expect(chosen?.effort != nil && conversation.terminalModel == chosen && asked == 1, "and a press on the one it has asks for nothing: \(asked) choices were sent")
     list.close()
     window.close()
   }

@@ -75,15 +75,44 @@ extension Checks {
     say("\(words): closed \(closed), after an event \(pressed), after the mouse \(really), once more \(host.frame.height)")
     window.close()
   }
+  /// How soon after it is shown does the strip take a press?
+  @MainActor private static func early(_ name: String, _ work: API.OngoingWork, ready: (NSWindow, NSView) async -> Void) async {
+    let host = NSHostingView(rootView: OngoingStrip(work: work, room: 1000).frame(width: 340))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let root = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 700))
+    window.contentView = root
+    host.translatesAutoresizingMaskIntoConstraints = false
+    root.addSubview(host)
+    NSLayoutConstraint.activate([host.leadingAnchor.constraint(equalTo: root.leadingAnchor), host.bottomAnchor.constraint(equalTo: root.bottomAnchor)])
+    let start = ContinuousClock.now
+    HiddenScreen.show(window)
+    let shown = ContinuousClock.now - start
+    await wait("laid out") { host.frame.height > 60 }
+    let laid = ContinuousClock.now - start
+    await ready(window, host)
+    let closed = host.frame.height
+    let took = ContinuousClock.now - start
+    let state = "visible=\(window.occlusionState.contains(.visible)) subviews=\(host.descendants.count)"
+    click(NSPoint(x: 90, y: root.convert(host.bounds, from: host).maxY - 17), in: window)
+    let sent = ContinuousClock.now - start
+    try? await Task.sleep(for: .milliseconds(1500))
+    say("\(name): shown \(shown.components.attoseconds / 1_000_000_000_000_000 + shown.components.seconds * 1000) ms, laid out \(laid.components.attoseconds / 1_000_000_000_000_000 + laid.components.seconds * 1000), pressed \(took.components.attoseconds / 1_000_000_000_000_000 + took.components.seconds * 1000) to \(sent.components.attoseconds / 1_000_000_000_000_000 + sent.components.seconds * 1000), \(state): \(closed) → \(host.frame.height) \(host.frame.height > closed ? "TAKEN" : "LOST")")
+    window.close()
+  }
   @MainActor static func probe() async throws {
     let fleet = FleetStore()
     fleet.start()
     await wait("the fleet arrives for what goes on") { fleet.loaded && !fleet.sessions.isEmpty }
     guard let work = fleet.sessions.first(where: { $0.name == "checkout-tests" })?.ongoing else { return expect(false, "it goes on") }
-    say("screen \(NSScreen.main?.frame ?? .zero)")
-    for key in [false, true] {
-      for label in ["none", "glass", "tinted", "behind", "container", "interactive", "clock", "clock and glass"] { await attempt(label, Plain(label: label), key: key) }
-      await attempt("strip\(key ? "-key" : "")", OngoingStrip(work: work, room: 1000), key: key, showsTree: true)
+    for round in 1...3 {
+      await early("\(round) at once", work) { _, _ in }
+      await early("\(round) one turn", work) { _, _ in await Task.yield() }
+      await early("\(round) next loop", work) { _, _ in await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } } }
+      await early("\(round) displayed", work) { window, _ in window.displayIfNeeded() }
+      await early("\(round) flushed", work) { window, _ in window.displayIfNeeded(); CATransaction.flush() }
+      await early("\(round) visible", work) { window, _ in for _ in 0..<200 where !window.occlusionState.contains(.visible) { try? await Task.sleep(for: .milliseconds(5)) } }
+      for ms in [10, 30, 60, 120, 250, 500] { await early("\(round) after \(ms)", work) { _, _ in try? await Task.sleep(for: .milliseconds(ms)) } }
     }
   }
 }

@@ -39,9 +39,10 @@ import AppKit
     }
   }
 
-  /// A machine of the CI starts with a small screen, and macOS makes a window narrower that is wider than it.
+  /// A machine of the CI starts with a screen of 1024 points, and macOS makes a window narrower that is wider than it.
   /// The mode goes back by itself when the program ends.
   private static func widen() {
+    guard screen.frame.width < 1_280 else { return }
     let modes = CGDisplayCopyAllDisplayModes(CGMainDisplayID(), nil) as? [CGDisplayMode] ?? []
     let largest = modes.filter { $0.isUsableForDesktopGUI() }.max { $0.width * $0.height < $1.width * $1.height }
     if let largest { CGDisplaySetDisplayMode(CGMainDisplayID(), largest, nil) }
