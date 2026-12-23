@@ -1,0 +1,78 @@
+15.8.3
+== probe 23:04:53
+screen (0.0, 0.0, 1920.0, 1080.0)
+none: key=false active=false hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+glass: key=false active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+tinted: key=false active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+behind: key=false active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+container: key=false active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+interactive: key=false active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+clock: key=false active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+clock and glass: key=false active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+NSView (0.0, 0.0, 340.0, 700.0) first=false hidden=false
+  NSHostingView<ModifiedContent<OngoingStrip, _FrameLayout>> (0.0, 0.0, 340.0, 110.0) first=false hidden=false
+    _NSShapeHitTestingView (0.0, 0.0, 340.0, 110.0) first=false hidden=false
+    _NSInheritedView (0.0, 4.0, 12.0, 12.0) first=false hidden=false
+      PlatformViewHost<PlatformViewRepresentableAdaptor<ActivityDots>> (12.0, 7.0, 12.0, 12.0) first=false hidden=false
+        ActivityMark (0.0, 0.0, 12.0, 12.0) first=false hidden=false
+    CGDrawingView (32.0, 10.0, 145.0, 15.0) first=false hidden=false
+    CGDrawingView (185.0, 10.0, 21.0, 14.0) first=false hidden=false
+    CGDrawingView (231.0, 10.0, 25.0, 14.0) first=false hidden=false
+    CGDrawingView (264.0, 10.0, 47.0, 14.0) first=false hidden=false
+    _NSShapeHitTestingView (322.0, 13.0, 5.0, 8.0) first=false hidden=false
+    _NSInheritedView (0.0, 4.0, 340.0, 26.0) first=false hidden=false
+      _FocusRingView (0.0, 0.0, 340.0, 26.0) first=false hidden=false
+    _NSGraphicsView (15.0, 38.0, 7.0, 10.0) first=false hidden=false
+    CGDrawingView (32.0, 36.0, 136.0, 15.0) first=false hidden=false
+    CGDrawingView (217.0, 36.0, 63.0, 14.0) first=false hidden=false
+    CGDrawingView (288.0, 36.0, 40.0, 14.0) first=false hidden=false
+    _NSGraphicsView (13.0, 64.0, 11.0, 11.0) first=false hidden=false
+    CGDrawingView (32.0, 62.0, 83.0, 15.0) first=false hidden=false
+    CGDrawingView (216.0, 62.0, 64.0, 14.0) first=false hidden=false
+    CGDrawingView (288.0, 62.0, 40.0, 14.0) first=false hidden=false
+    CGDrawingView (32.0, 87.0, 41.0, 15.0) first=false hidden=false
+    _NSInheritedView (0.0, 82.0, 41.0, 15.0) first=false hidden=false
+      _FocusRingView (32.0, 5.0, 41.0, 15.0) first=false hidden=false
+    _NSShapeHitTestingView (0.0, 0.0, 340.0, 110.0) first=false hidden=false
+    KeyViewProxy (0.0, 4.0, 340.0, 26.0) first=false hidden=false
+    KeyViewProxy (32.0, 87.0, 41.0, 15.0) first=false hidden=false
+strip: key=false active=true hit=NSHostingView<ModifiedContent<OngoingStrip, _FrameLayout>> first=false: closed 110.0, after an event 340.0, after the mouse 110.0, once more 340.0
+none: key=true active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+glass: key=true active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+tinted: key=true active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+behind: key=true active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+container: key=true active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+interactive: key=true active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+clock: key=true active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+clock and glass: key=true active=true hit=NSHostingView<ModifiedContent<Plain, _FrameLayout>> first=false: closed 34.0, after an event 134.0, after the mouse 34.0, once more 134.0
+NSView (0.0, 0.0, 340.0, 700.0) first=false hidden=false
+  NSHostingView<ModifiedContent<OngoingStrip, _FrameLayout>> (0.0, 0.0, 340.0, 110.0) first=false hidden=false
+    _NSShapeHitTestingView (0.0, 0.0, 340.0, 110.0) first=false hidden=false
+    _NSInheritedView (0.0, 4.0, 12.0, 12.0) first=false hidden=false
+      PlatformViewHost<PlatformViewRepresentableAdaptor<ActivityDots>> (12.0, 7.0, 12.0, 12.0) first=false hidden=false
+        ActivityMark (0.0, 0.0, 12.0, 12.0) first=false hidden=false
+    CGDrawingView (32.0, 10.0, 145.0, 15.0) first=false hidden=false
+    CGDrawingView (185.0, 10.0, 21.0, 14.0) first=false hidden=false
+    CGDrawingView (231.0, 10.0, 25.0, 14.0) first=false hidden=false
+    CGDrawingView (264.0, 10.0, 47.0, 14.0) first=false hidden=false
+    _NSShapeHitTestingView (322.0, 13.0, 5.0, 8.0) first=false hidden=false
+    _NSInheritedView (0.0, 4.0, 340.0, 26.0) first=false hidden=false
+      _FocusRingView (0.0, 0.0, 340.0, 26.0) first=false hidden=false
+    _NSGraphicsView (15.0, 38.0, 7.0, 10.0) first=false hidden=false
+    CGDrawingView (32.0, 36.0, 136.0, 15.0) first=false hidden=false
+    CGDrawingView (217.0, 36.0, 63.0, 14.0) first=false hidden=false
+    CGDrawingView (288.0, 36.0, 40.0, 14.0) first=false hidden=false
+    _NSGraphicsView (13.0, 64.0, 11.0, 11.0) first=false hidden=false
+    CGDrawingView (32.0, 62.0, 83.0, 15.0) first=false hidden=false
+    CGDrawingView (216.0, 62.0, 64.0, 14.0) first=false hidden=false
+    CGDrawingView (288.0, 62.0, 40.0, 14.0) first=false hidden=false
+    CGDrawingView (32.0, 87.0, 41.0, 15.0) first=false hidden=false
+    _NSInheritedView (0.0, 82.0, 41.0, 15.0) first=false hidden=false
+      _FocusRingView (32.0, 5.0, 41.0, 15.0) first=false hidden=false
+    _NSShapeHitTestingView (0.0, 0.0, 340.0, 110.0) first=false hidden=false
+    KeyViewProxy (0.0, 4.0, 340.0, 26.0) first=false hidden=false
+    KeyViewProxy (32.0, 87.0, 41.0, 15.0) first=false hidden=false
+strip-key: key=true active=true hit=NSHostingView<ModifiedContent<OngoingStrip, _FrameLayout>> first=false: closed 110.0, after an event 340.0, after the mouse 110.0, once more 340.0
+All app checks passed
+== end 23:09:08
+exit 0
