@@ -1,0 +1,13 @@
+26.7.3
+swift-driver version: 1.148.6 Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)
+== check 23:15:23
+All app checks passed, the longest is panes with 8 s
+== control 23:18:33
+ macos/StitchMuxDesktop/Sources/Conversation/ModelMenu.swift | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+FAIL Ongoing.swift:82: and a press on the one it has asks for nothing: 2 choices were sent
+1 app checks failed, the longest is pages with 8 s
+== pictures 23:21:06
+== end 23:26:21
+      77
+exit 0
