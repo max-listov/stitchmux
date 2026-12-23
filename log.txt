@@ -1,0 +1,72 @@
+ProductName:		macOS
+ProductVersion:		15.8.3
+BuildVersion:		24H241
+/Applications/Xcode_26.3.0.app/Contents/Developer
+swift-driver version: 1.127.15 Apple Swift version 6.2.4 (swiftlang-6.2.4.1.4 clang-1700.6.4.2)
+Target: arm64-apple-macosx15.0
+/Applications/Xcode_16.0.0.app
+/Applications/Xcode_16.0.app
+/Applications/Xcode_16.1.0.app
+/Applications/Xcode_16.1.app
+/Applications/Xcode_16.2.0.app
+/Applications/Xcode_16.2.app
+/Applications/Xcode_16.3.0.app
+/Applications/Xcode_16.3.app
+/Applications/Xcode_16.4.0.app
+/Applications/Xcode_16.4.app
+/Applications/Xcode_16.app
+/Applications/Xcode_26.0.1.app
+/Applications/Xcode_26.0.app
+/Applications/Xcode_26.1.1.app
+/Applications/Xcode_26.1.app
+/Applications/Xcode_26.2.0.app
+/Applications/Xcode_26.2.app
+/Applications/Xcode_26.3.0.app
+/Applications/Xcode_26.3.app
+/Applications/Xcode.app
+2026-12-23 22:39:09 +0000 
+Assertion status system-wide:
+   BackgroundTask                 0
+   PreventDiskIdle                1
+   ApplePushServiceTask           0
+   UserIsActive                   1
+   PreventUserIdleDisplaySleep    1
+   PreventSystemSleep             0
+   ExternalMedia                  0
+   PreventUserIdleSystemSleep     1
+   NetworkClientActive            1
+Listed by owning process:
+== check 22:39:09
+FAIL Checks.swift:424: the edge of the column moves: it is at 631.0 of 503.0, [210.0, 420.0, 392.0, 270.0] wide
+1 app checks failed, the longest is panes with 31 s
+149 |         for await (const chunk of child.stdout) {
+150 |           process.stdout.write(chunk);
+151 |           said += words.decode(chunk, { stream: true });
+152 |         }
+153 |         if ((await child.exited) !== 0)
+154 |           throw new Error(
+                          ^
+error: Checks failed: exit 1
+      at <anonymous> (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:154:21)
+      at async withFixture (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:114:11)
+
+::error file=scripts/desktop/app.ts,line=154,col=21,title=error: Checks failed%3A exit 1::%0A      at <anonymous> (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:154:21)%0A      at async withFixture (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:114:11)
+
+Bun v1.4.5 (macOS arm64)
+== snapshot 22:43:22
+85 |   try {
+86 |     const display = await displayOf(answers);
+87 |     if (!Number.isInteger(display) || display <= 0) {
+88 |       const reason = (await new Response(host.stderr).text()).trim();
+89 |       if ((await host.exited) === ASLEEP) throw new ScreensAsleep(reason);
+90 |       throw new Error(
+                     ^
+error: There is no hidden screen: The hidden screen moved another one
+      at withHiddenScreen (/Users/runner/work/stitchmux/stitchmux/scripts/hidden-screen/index.ts:90:17)
+      at async <anonymous> (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:163:16)
+
+::error file=scripts/hidden-screen/index.ts,line=90,col=17,title=error: There is no hidden screen%3A The hidden screen moved another one::%0A      at withHiddenScreen (/Users/runner/work/stitchmux/stitchmux/scripts/hidden-screen/index.ts:90:17)%0A      at async <anonymous> (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:163:16)
+
+Bun v1.4.5 (macOS arm64)
+== end 22:46:31
+exit 0
