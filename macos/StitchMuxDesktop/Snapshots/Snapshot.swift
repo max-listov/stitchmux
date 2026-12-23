@@ -34,6 +34,34 @@ enum Snapshot {
 
     let launcher = Launcher(fleet: fleet)
     await launcher.load()
+    for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+      NSApp.appearance = NSAppearance(named: appearance)
+      for variant in 0...3 {
+        LabVariant.current = variant
+        let memory = UserDefaults(suiteName: "StitchMux.Snapshots") ?? .standard
+        memory.removePersistentDomain(forName: "StitchMux.Snapshots")
+        let main = MainWindow(fleet: fleet, notifier: notifier, navigation: Navigation(defaults: memory))
+        fleet.onChange = { main.follow() }
+        let window = main.prepare()
+        window.setContentSize(NSSize(width: 1280, height: 800))
+        HiddenScreen.show(window)
+        main.navigation.showsInspector = false
+        main.go(.session("desk:checkout-flow"))
+        main.open("desk:catalog-search", .right)
+        main.open("desk:storefront-docs", .below)
+        try await pause(1_800)
+        try await save(window, output.appending(path: "\(look)-\(variant)-panes.png"))
+        window.setContentSize(NSSize(width: 1000, height: 800))
+        try await pause(700)
+        try await save(window, output.appending(path: "\(look)-\(variant)-narrow.png"))
+        window.setContentSize(NSSize(width: 1280, height: 800))
+        main.go(.session("desk:catalog-search"))
+        try await pause(1_500)
+        try await save(window, output.appending(path: "\(look)-\(variant)-whole.png"))
+        window.close()
+      }
+    }
+    if getpid() != 0 { return }
     if CommandLine.arguments.last == "story" {
       NSApp.appearance = NSAppearance(named: .darkAqua)
       let memory = UserDefaults(suiteName: "StitchMux.Story") ?? .standard

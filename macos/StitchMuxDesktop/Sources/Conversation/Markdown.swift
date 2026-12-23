@@ -301,9 +301,29 @@ extension View {
   @ViewBuilder func floating(radius: CGFloat, tint: Color? = nil) -> some View {
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
     if #available(macOS 26, *) { glassEffect(.regular.tint(tint), in: shape) } else {
-      background { shape.fill(.regularMaterial).overlay { if let tint { shape.fill(tint) } } }
-        .overlay { shape.strokeBorder(Color(nsColor: Palette.fieldEdge)) }
-        .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
+      let edge = Color(nsColor: Palette.fieldEdge)
+      switch LabVariant.current {
+      case 1:
+        background { shape.fill(.regularMaterial).overlay { if let tint { shape.fill(tint) } }.shadow(color: .black.opacity(0.12), radius: 5, y: 2) }.overlay { shape.strokeBorder(edge) }
+      case 2:
+        background { shape.fill(.regularMaterial).overlay { if let tint { shape.fill(tint) } } }.overlay { shape.strokeBorder(edge) }
+      case 3:
+        background {
+          ZStack {
+            shape.fill(.black.opacity(0.12)).blur(radius: 5).offset(y: 2)
+              .mask { Rectangle().padding(-20).overlay { shape.blendMode(.destinationOut) }.compositingGroup() }
+            shape.fill(.regularMaterial)
+            if let tint { shape.fill(tint) }
+            shape.strokeBorder(edge)
+          }
+        }
+      default:
+        background { shape.fill(.regularMaterial).overlay { if let tint { shape.fill(tint) } } }
+          .overlay { shape.strokeBorder(edge) }
+          .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
+      }
     }
   }
 }
+
+enum LabVariant { nonisolated(unsafe) static var current = 0 }

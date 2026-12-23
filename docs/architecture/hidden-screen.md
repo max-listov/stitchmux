@@ -71,7 +71,8 @@ picture. Count the files after a run.
 
 A window the app makes itself goes on the stage as well: `stage.place(window, at:size:)`. The appearance is
 chosen with `NSApp.appearance`, for the backdrop too. For a view the program does not photograph,
-`HiddenScreen.show(window)` is enough.
+`HiddenScreen.show(window)` is enough. A program that presses something in it waits for
+`window.occlusionState.contains(.visible)` first: on macOS 26 a press in the same moment the window is shown is lost.
 
 An app that is started on its own, a build of Tauri for one, has no `Stage`. Hold the screen with
 `withHiddenScreen(folder, use)` and hand the app `HIDDEN_SCREEN` and `HIDDEN_SCREEN_HELPER`; the rest is up to its
@@ -90,7 +91,9 @@ file of yours called like one of `Hidden/` ends the build with `Undefined symbol
 
 A program that ships is never started this way: `CGVirtualDisplay`, the functions in `focus.m` and the event in
 `Stage` are private to macOS. A hardened app ignores `DYLD_INSERT_LIBRARIES`, so the program is a build for
-developers. On a CI nobody sits at the machine: `HIDDEN_SCREEN=none` uses its own screen.
+developers. On a CI nobody sits at the machine: `HIDDEN_SCREEN=none` uses its own screen. A Mac of GitHub starts with one
+of 1024 points, and macOS makes a window narrower that is wider than its screen, so `guardWindows` gives such a
+screen its largest mode for as long as the program runs.
 
 ## What keeps the person's Mac theirs
 
