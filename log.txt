@@ -1,0 +1,3 @@
+26.7.3
+only for macOS 15
+exit 0
