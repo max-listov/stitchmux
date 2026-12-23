@@ -6,6 +6,8 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+## [0.111.0] — 2026-12-23
+
 Meet the first StitchMux app for macOS: every agent session in the menu bar and in a window. The terminal gets a new dashboard too.
 
 ### ⚠️ Breaking changes
