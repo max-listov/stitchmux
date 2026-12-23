@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// The day of what is read, and the surface under code.
 extension Checks {
