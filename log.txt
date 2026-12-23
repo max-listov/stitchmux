@@ -1,0 +1,10 @@
+15.8.3
+== check 22:48:41
+All app checks passed, the longest is pages with 9 s
+== end 22:51:54
+     151
+lab/run.sh: line 10: 12633 Terminated: 15          ( n=100; while :; do
+    sleep 1; pgrep -qf 'Checks/Checks' || continue; n=$((n+1)); screencapture -x -t jpg "$OUT/shots/$n.jpg";
+done )
+ 19M	/Users/runner/work/_temp/out
+exit 0
