@@ -13,6 +13,10 @@
 // the main one. A browser without a face keeps its window there. So this display comes and goes only
 // while no other program has such a window.
 //
+// Nothing is drawn on it while every screen of the Mac sleeps: animations stand and no window counts as seen.
+// So it does not begin then, ends with a reason of its own when they fall asleep, and keeps them from doing
+// that by themselves. It never wakes one.
+//
 // CGVirtualDisplay is not a public class. Its shape is written down here as the system has it. The two
 // functions below are private as well.
 #import <AppKit/AppKit.h>
@@ -43,7 +47,7 @@ extern int CGSMainConnectionID(void);
 extern CGError CGSWindowIsOrderedIn(int connection, CGWindowID window, Boolean *shown);
 
 // macOS may be in the middle of a change of its own, so one refusal is not the end.
-enum { OURS = 0x5358, MOST = 16, PATIENCE = 10, SETUP_SECONDS = 20, HIDING_SECONDS = 600 };
+enum { OURS = 0x5358, MOST = 16, PATIENCE = 10, SETUP_SECONDS = 20, HIDING_SECONDS = 600, ASLEEP = 3 };
 
 static void fail(NSString *reason) {
   fprintf(stderr, "%s\n", reason.UTF8String);
@@ -58,15 +62,27 @@ static void turn(double seconds) {
   while ((event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:end inMode:NSDefaultRunLoopMode dequeue:YES])) [NSApp sendEvent:event];
 }
 
-/// The displays in use beside `own`, which is 0 before there is one.
+/// The displays beside `own`, which is 0 before there is one. A display that sleeps keeps its place and its windows.
 static int others(CGDirectDisplayID own, CGDirectDisplayID *list) {
   CGDirectDisplayID all[MOST];
   uint32_t count = 0;
   int kept = 0;
-  CGGetActiveDisplayList(MOST, all, &count);
+  CGGetOnlineDisplayList(MOST, all, &count);
   for (uint32_t index = 0; index < count; index++)
     if (all[index] != own) list[kept++] = all[index];
   return kept;
+}
+
+/// Ends the run when every screen sleeps.
+static void stayAwake(void) {
+  CGDirectDisplayID all[MOST];
+  uint32_t count = 0;
+  CGGetOnlineDisplayList(MOST, all, &count);
+  bool sleeping = count > 0;
+  for (uint32_t index = 0; index < count; index++) sleeping = sleeping && CGDisplayIsAsleep(all[index]);
+  if (!sleeping) return;
+  fprintf(stderr, "The screens of this Mac are asleep, and macOS draws nothing then\n");
+  exit(ASLEEP);
 }
 
 /// Sharing a corner is allowed, sharing an edge is not.
@@ -202,7 +218,10 @@ int main(int count, char **arguments) {
       closed = true;
     });
     takeTurn();
+    stayAwake();
     if (!nobodyHides()) fail(@"Another program keeps a window beyond the edge of the screens");
+    stayAwake();
+    [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityIdleDisplaySleepDisabled reason:@"A program draws on the hidden screen"];
     // From here on nothing takes long. `alarm` ends the process if it does.
     alarm(SETUP_SECONDS);
 
@@ -247,7 +266,10 @@ int main(int count, char **arguments) {
     alarm(0);
     printf("%u\n", own);
     fflush(stdout);
-    for (lost = 0; lost <= PATIENCE && !closed; turn(0.1)) lost = stand(own, size) ? 0 : lost + 1;
+    for (lost = 0; lost <= PATIENCE && !closed; turn(0.1)) {
+      stayAwake();
+      lost = stand(own, size) ? 0 : lost + 1;
+    }
     if (closed) {
       nobodyHides();
       exit(0);

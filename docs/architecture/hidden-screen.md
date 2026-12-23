@@ -137,6 +137,17 @@ Tried with a person at the Mac: more than twenty changes, among them to programs
 held open. No window came to their display. The glass may come out a shade different after such a change, by up to
 5 of 255, too little to see; everything around it is the same to the pixel.
 
+## When the screens sleep
+
+macOS draws nothing while every screen of the Mac sleeps, the hidden one included: an animation stands, and no
+window counts as seen. A run then says nothing of the program, ten checks of this app failed that way. So the
+helper leaves with exit code 3 when all of them sleep, before the run or in the middle of it, and
+`withHiddenScreen` throws `ScreensAsleep`. It does not wake a screen: that lights a room where somebody may be
+asleep. While a run is on it asks macOS not to put them to sleep for want of a person.
+
+The gate then says that the app was compiled and not run. The CI runs the checks on a Mac of its own, and a
+release does not go without them.
+
 ## One run at a time
 
 A Mac has one hidden screen, and a second run waits for the first: it says so and begins by itself. For a second

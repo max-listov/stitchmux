@@ -2,7 +2,8 @@
  * The macOS app from this checkout.
  *
  *   app.ts check              compile and run its checks against the invented daemon;
- *                             --if-possible: where nothing can compile it, say why and pass
+ *                             --if-possible: where it cannot be compiled, or no window can be
+ *                             drawn because every screen sleeps, say so and pass
  *   app.ts snapshot <folder>  photograph its live windows into PNG files, light and dark;
  *                             --story: only the pictures of the README;
  *                             --live: the sessions of this Mac, which it can only read
@@ -24,7 +25,11 @@ import { installDesktop } from '../../src/boot/desktop/install.ts';
 import { appIcon } from '../../src/boot/macos/appIcon.ts';
 import { processEnv } from '../../src/env.ts';
 import { SHIM_PATH } from '../../src/util/env.ts';
-import { HIDDEN_SCREEN, withHiddenScreen } from '../hidden-screen/index.ts';
+import {
+  HIDDEN_SCREEN,
+  ScreensAsleep,
+  withHiddenScreen,
+} from '../hidden-screen/index.ts';
 import { READING_COMMANDS, serveReadings } from './reading.ts';
 import { desktopSources, swiftFiles } from './sources.ts';
 
@@ -161,12 +166,18 @@ async function runProgram(
 
 switch (command) {
   case 'check': {
-    const problem = value === '--if-possible' ? await compilerProblem() : null;
+    const isGate = value === '--if-possible';
+    const problem = isGate ? await compilerProblem() : null;
     if (problem !== null) {
       console.log(`Skipped, the app was not checked: ${problem}`);
       break;
     }
-    await runProgram('Checks', []);
+    try {
+      await runProgram('Checks', []);
+    } catch (error) {
+      if (!isGate || !(error instanceof ScreensAsleep)) throw error;
+      console.log(`Skipped, the app was compiled and not run: ${error.message}`);
+    }
     break;
   }
   case 'snapshot': {

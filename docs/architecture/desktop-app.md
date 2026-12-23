@@ -258,7 +258,8 @@ Apple event.
 real contract (`scripts/desktop/fixture.ts`). `bun run app:snapshot <folder>` photographs every screen in
 both appearances; with `--story` only the pictures of the README, `docs/assets/app-*.webp`.
 `bun run app:dev` opens a separate copy with invented sessions. The gate runs the check on a Mac with
-Swift 6.2 and says why it is skipped elsewhere.
+Swift 6.2 and an awake screen, and says why it is skipped elsewhere. The checks run in parts; one that has not
+ended in three minutes names itself and what the main thread stands at.
 
 Both open real windows, on [a screen that nobody sees](hidden-screen.md).
 

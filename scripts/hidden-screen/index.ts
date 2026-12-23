@@ -9,6 +9,12 @@ export const HIDDEN_SCREEN = 'HIDDEN_SCREEN';
 /** In points. Tall enough for a whole page in one window. */
 const SIZE = { width: 1800, height: 2000 };
 
+/** What the helper leaves with when every screen of this Mac sleeps. */
+const ASLEEP = 3;
+
+/** Nothing could be drawn: that says nothing of the program. */
+export class ScreensAsleep extends Error {}
+
 async function compile(source: string, output: string, kind: string[]): Promise<string> {
   const command = [
     '/usr/bin/xcrun',
@@ -80,6 +86,7 @@ export async function withHiddenScreen<T>(
     const display = await displayOf(answers);
     if (!Number.isInteger(display) || display <= 0) {
       const reason = (await new Response(host.stderr).text()).trim();
+      if ((await host.exited) === ASLEEP) throw new ScreensAsleep(reason);
       throw new Error(
         `There is no hidden screen: ${reason || 'it did not answer in time'}`,
       );
@@ -96,6 +103,7 @@ export async function withHiddenScreen<T>(
     await Promise.race([host.exited, Bun.sleep(100)]);
     if (host.exitCode !== null || host.signalCode !== null) {
       const reason = (await new Response(host.stderr).text()).trim();
+      if (host.exitCode === ASLEEP) throw new ScreensAsleep(reason);
       throw new Error(
         `The hidden screen left before the program: ${reason || (host.signalCode ?? `exit ${host.exitCode}`)}`,
       );
