@@ -5,10 +5,13 @@ import AppKit
 @main
 enum Checks {
   nonisolated(unsafe) static var failures = 0
+  /// The last check that was made, for a run that goes no further.
+  nonisolated(unsafe) private static var reached = "the start"
   static func expect(_ condition: Bool, _ message: String, file: String = #fileID, line: Int = #line) {
+    reached = "\(file.split(separator: "/").last ?? ""):\(line)"
     guard !condition else { return }
     failures += 1
-    say("FAIL \(file.split(separator: "/").last ?? ""):\(line): \(message)")
+    say("FAIL \(reached): \(message)")
   }
   /// `print` keeps its words until there are many, and a run that is ended from outside takes them along.
   static func say(_ words: String) { FileHandle.standardOutput.write(Data("\(words)\n".utf8)) }
@@ -65,7 +68,7 @@ enum Checks {
   @MainActor private static func part(_ name: String, _ check: @MainActor () async throws -> Void) async throws {
     let late = Task.detached {
       try await Task.sleep(for: patience)
-      say("FAIL \(name) has not ended in \(patience.components.seconds) seconds. It stands at:\n\(standing())")
+      say("FAIL \(name) has not ended in \(patience.components.seconds) seconds. The last check made is \(reached), and the main thread stands at:\n\(standing())")
       exit(1)
     }
     let start = ContinuousClock.now
