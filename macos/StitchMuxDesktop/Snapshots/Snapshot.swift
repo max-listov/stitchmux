@@ -34,6 +34,14 @@ enum Snapshot {
 
     let launcher = Launcher(fleet: fleet)
     await launcher.load()
+    let long = (1...300).map { "10:\($0 % 60) line \($0) " + ($0 % 40 == 0 ? String(repeating: "wide ", count: 60) : "of the log") }.joined(separator: "\n")
+    for variant in 0...4 {
+      TextSheet.variant = variant
+      for (name, text) in [("short", "10:21 started\n10:22 ready"), ("long", long)] {
+        try await save(alone(TextSheet(title: "\(name) \(variant)", text: text, close: {})), output.appending(path: "text-\(name)-\(variant).png"))
+      }
+    }
+    if !CommandLine.arguments.isEmpty { return }
     if CommandLine.arguments.last == "story" {
       NSApp.appearance = NSAppearance(named: .darkAqua)
       let memory = UserDefaults(suiteName: "StitchMux.Story") ?? .standard

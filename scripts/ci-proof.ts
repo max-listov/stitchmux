@@ -10,8 +10,8 @@ import { processEnv } from '../src/env.ts';
  * - `push` (to `main` or `refs/tags/v*`) reuses a prior completed `success` run of the same
  *   workflow for the exact 40-hex commit SHA ONLY when that run is a different run id, came from
  *   `workflow_dispatch` or `push` (never `pull_request`), and executed every required verification
- *   job (`ci` on `ubuntu-*`, `darwin-native` and `darwin-oldest` on `macos-*`, `smoke`) to `conclusion: "success"`
- *   (never `skipped`).
+ *   job (`ci` on `ubuntu-*`, `darwin-native` and `darwin-oldest` on `macos-*`, `smoke`) to
+ *   `conclusion: "success"` (never `skipped`).
  * - Any GitHub API error on `push` falls back fail-safe to `runChecks: true`.
  */
 import { isRecord } from '../src/util/record.ts';
@@ -160,7 +160,8 @@ export function runProvesExactSha(jobs: readonly WorkflowJobRecord[]): {
   }
   return {
     ok: true,
-    reason: 'ci (ubuntu), darwin-native and darwin-oldest (macos), and smoke all succeeded',
+    reason:
+      'ci (ubuntu), darwin-native and darwin-oldest (macos), and smoke all succeeded',
   };
 }
 
