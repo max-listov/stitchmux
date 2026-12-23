@@ -1,0 +1,35 @@
+26.7.3
+== logs, new 23:50:23
+FAIL Reading.swift:100: and it is open at its end: 17.0 below
+1 app checks failed, the longest is logs with 7 s
+149 |         for await (const chunk of child.stdout) {
+150 |           process.stdout.write(chunk);
+151 |           said += words.decode(chunk, { stream: true });
+152 |         }
+153 |         if ((await child.exited) !== 0)
+154 |           throw new Error(
+                          ^
+error: Checks failed: exit 1
+      at <anonymous> (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:154:21)
+      at async withFixture (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:114:11)
+
+
+Bun v1.4.5 (macOS arm64)
+== logs, old 23:53:05
+FAIL Reading.swift:96: a log of 2 lines is in sight: 442.0...464.0 of 0.0
+1 app checks failed, the longest is logs with 27 s
+149 |         for await (const chunk of child.stdout) {
+150 |           process.stdout.write(chunk);
+151 |           said += words.decode(chunk, { stream: true });
+152 |         }
+153 |         if ((await child.exited) !== 0)
+154 |           throw new Error(
+                          ^
+error: Checks failed: exit 1
+      at <anonymous> (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:154:21)
+      at async withFixture (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:114:11)
+
+
+Bun v1.4.5 (macOS arm64)
+== end 23:55:59
+exit 0
