@@ -1,0 +1,49 @@
+15.8.3
+== logs, new 23:46:28
+25 |   });
+26 |   const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes).trim();
+27 |   if (result.exitCode !== 0) {
+28 |     const reason =
+29 |       text(result.stderr) || text(result.stdout) || `exit ${result.exitCode}`;
+30 |     throw new Error(`${executable} failed: ${reason}`);
+                   ^
+error: /usr/bin/xcrun failed: /var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/smux-app-ml5Y5E/Checks/Reading.swift:79:18: error: cannot find 'NSHostingView' in scope
+ 77 |   @MainActor static func logs() async {
+ 78 |     for count in [2, 300] {
+ 79 |       let host = NSHostingView(rootView: TextSheet(title: "Logs", text: (1...count).map { "10:21 line \($0)" }.joined(separator: "\n"), close: {}))
+    |                  `- error: cannot find 'NSHostingView' in scope
+ 80 |       let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+ 81 |       window.isReleasedWhenClosed = false
+      at runTool (/Users/runner/work/stitchmux/stitchmux/src/boot/desktop/build.ts:30:15)
+      at async compileDesktop (/Users/runner/work/stitchmux/stitchmux/src/boot/desktop/build.ts:90:9)
+      at async <anonymous> (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:133:24)
+      at async inWorkFolder (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:46:11)
+      at async runProgram (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:130:9)
+
+
+Bun v1.4.5 (macOS arm64)
+== logs, old 23:48:20
+25 |   });
+26 |   const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes).trim();
+27 |   if (result.exitCode !== 0) {
+28 |     const reason =
+29 |       text(result.stderr) || text(result.stdout) || `exit ${result.exitCode}`;
+30 |     throw new Error(`${executable} failed: ${reason}`);
+                   ^
+error: /usr/bin/xcrun failed: /var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/smux-app-Xuspg4/Checks/Reading.swift:79:18: error: cannot find 'NSHostingView' in scope
+ 77 |   @MainActor static func logs() async {
+ 78 |     for count in [2, 300] {
+ 79 |       let host = NSHostingView(rootView: TextSheet(title: "Logs", text: (1...count).map { "10:21 line \($0)" }.joined(separator: "\n"), close: {}))
+    |                  `- error: cannot find 'NSHostingView' in scope
+ 80 |       let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+ 81 |       window.isReleasedWhenClosed = false
+      at runTool (/Users/runner/work/stitchmux/stitchmux/src/boot/desktop/build.ts:30:15)
+      at async compileDesktop (/Users/runner/work/stitchmux/stitchmux/src/boot/desktop/build.ts:90:9)
+      at async <anonymous> (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:133:24)
+      at async inWorkFolder (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:46:11)
+      at async runProgram (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:130:9)
+
+
+Bun v1.4.5 (macOS arm64)
+== end 23:50:09
+exit 0
