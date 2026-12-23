@@ -10,14 +10,19 @@ import { processEnv } from '../src/env.ts';
  * - `push` (to `main` or `refs/tags/v*`) reuses a prior completed `success` run of the same
  *   workflow for the exact 40-hex commit SHA ONLY when that run is a different run id, came from
  *   `workflow_dispatch` or `push` (never `pull_request`), and executed every required verification
- *   job (`ci` on `ubuntu-*`, `darwin-native` on `macos-*`, `smoke`) to `conclusion: "success"`
+ *   job (`ci` on `ubuntu-*`, `darwin-native` and `darwin-oldest` on `macos-*`, `smoke`) to `conclusion: "success"`
  *   (never `skipped`).
  * - Any GitHub API error on `push` falls back fail-safe to `runChecks: true`.
  */
 import { isRecord } from '../src/util/record.ts';
 import { parseTestTimingsMap } from './testShares.ts';
 
-const REQUIRED_VERIFICATION_JOBS = ['ci', 'darwin-native', 'smoke'] as const;
+const REQUIRED_VERIFICATION_JOBS = [
+  'ci',
+  'darwin-native',
+  'darwin-oldest',
+  'smoke',
+] as const;
 const ALLOWED_PROOF_EVENTS = new Set(['workflow_dispatch', 'push']);
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -118,7 +123,7 @@ export function parseWorkflowJobs(raw: unknown): WorkflowJobRecord[] {
 
 /**
  * Verify that a completed workflow run's jobs genuinely executed every required verification lane
- * (not skipped) on its expected platform class (`ci` on Ubuntu, `darwin-native` on macOS, `smoke`).
+ * (not skipped) on its expected platform class (`ci` on Ubuntu, `darwin-*` on macOS, `smoke`).
  */
 export function runProvesExactSha(jobs: readonly WorkflowJobRecord[]): {
   readonly ok: boolean;
@@ -143,19 +148,19 @@ export function runProvesExactSha(jobs: readonly WorkflowJobRecord[]): {
         };
       }
       if (
-        required === 'darwin-native' &&
+        required.startsWith('darwin-') &&
         !job.labels.some((label) => /^macos-/i.test(label))
       ) {
         return {
           ok: false,
-          reason: `job 'darwin-native' ran on [${job.labels.join(', ')}] instead of a macOS runner`,
+          reason: `job '${required}' ran on [${job.labels.join(', ')}] instead of a macOS runner`,
         };
       }
     }
   }
   return {
     ok: true,
-    reason: 'ci (ubuntu), darwin-native (macos), and smoke all succeeded',
+    reason: 'ci (ubuntu), darwin-native and darwin-oldest (macos), and smoke all succeeded',
   };
 }
 

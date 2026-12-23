@@ -3,12 +3,13 @@
 # Jobs:
 #   plan          — exact-SHA proof check (`scripts/ci-proof.ts`): skips duplicate verification
 #                   on push (`main` / `v*`) only when an earlier non-PR run of `ci.yml` already
-#                   proved this exact commit SHA with `ci` (Ubuntu), `darwin-native` (macOS),
-#                   and `smoke` all succeeding (never skipped). Also promotes candidate test
-#                   timings into `main`'s cache scope.
+#                   proved this exact commit SHA with `ci` (Ubuntu), `darwin-native` and
+#                   `darwin-oldest` (macOS) and `smoke` all succeeding (never skipped). Also promotes
+#                   candidate test timings into `main`'s cache scope.
 #   ci            — DevKit quality + typecheck + full test suite (every push / PR / candidate dispatch)
 #   smoke         — build the prod bundle and RUN it (`version`, `list --json`) in parallel with `ci`
 #   darwin-native — the Darwin-only native companion test and the macOS app, on a macOS runner
+#   darwin-oldest — the macOS app on the oldest macOS and with the oldest tools it supports
 #   release → publish-sdk → activate — verify the draft, publish the SDK to npm, then expose the fleet release
 #
 # Release invariants (docs/architecture/tui-and-dev-flow.md → "Distribution to the fleet"):
@@ -20,7 +21,7 @@
 #     mutable Actions caches.
 #
 # Release flow (ceremony is local, publish is CI):
-#   candidate branch dispatch runs `ci` + `darwin-native` + `smoke` in parallel with local `gate`;
+#   candidate branch dispatch runs `ci`, both `darwin-*` and `smoke` in parallel with local `gate`;
 #   tag + `main` push reuses that exact-SHA proof and jumps straight to `release → publish-sdk → activate`.
 
 name: CI
@@ -197,7 +198,32 @@ jobs:
       - name: macOS app checks
         run: bun scripts/desktop/app.ts check --if-possible
 
-      # The app is compiled on the Mac of the person who installs it, so tools older than ours must do.
+  # The app is compiled on the Mac of the person who installs it. macOS before 26 also draws it with other code.
+  darwin-oldest:
+    needs: plan
+    if: needs.plan.outputs.run_checks == 'true'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Cache Bun install cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install
+        run: bun install --frozen-lockfile --ignore-scripts
+
       - name: macOS app checks with the oldest tools it supports
         run: |
           oldest="$(ls -d /Applications/Xcode_26*.app | sort -V | head -1)"
@@ -265,14 +291,14 @@ jobs:
         run: bun run installer:prove
 
   release:
-    needs: [ plan, ci, smoke, darwin-native ]
+    needs: [ plan, ci, smoke, darwin-native, darwin-oldest ]
     if: >-
       !cancelled() &&
       startsWith(github.ref, 'refs/tags/v') &&
       needs.plan.result == 'success' &&
       (
         (needs.plan.outputs.run_checks == 'false' && needs.plan.outputs.reused_run_id != '') ||
-        (needs.ci.result == 'success' && needs.smoke.result == 'success' && needs.darwin-native.result == 'success')
+        (needs.ci.result == 'success' && needs.smoke.result == 'success' && needs.darwin-native.result == 'success' && needs.darwin-oldest.result == 'success')
       )
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     permissions:

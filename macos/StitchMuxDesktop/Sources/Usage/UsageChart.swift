@@ -125,8 +125,7 @@ private struct UsageReading: View {
       if rows.isEmpty { Text("Nothing was used").foregroundStyle(.secondary) }
     }
     .font(.callout).monospacedDigit().padding(10)
-    .background(.regularMaterial, in: .rect(cornerRadius: 10, style: .continuous))
+    .background { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.regularMaterial).shadow(color: .black.opacity(0.18), radius: 10, y: 3) }
     .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator) }
-    .shadow(color: .black.opacity(0.18), radius: 10, y: 3)
   }
 }
