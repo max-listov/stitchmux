@@ -8,12 +8,14 @@ enum Checks {
   static func expect(_ condition: Bool, _ message: String, file: String = #fileID, line: Int = #line) {
     guard !condition else { return }
     failures += 1
-    print("FAIL \(file.split(separator: "/").last ?? ""):\(line): \(message)")
+    say("FAIL \(file.split(separator: "/").last ?? ""):\(line): \(message)")
   }
+  /// `print` keeps its words until there are many, and a run that is ended from outside takes them along.
+  static func say(_ words: String) { FileHandle.standardOutput.write(Data("\(words)\n".utf8)) }
 
   @MainActor static func main() {
     guard ProcessInfo.processInfo.environment["STITCHMUX_DESKTOP_SOCKET"] != nil else {
-      print("Run it with `bun run app:check`: without the invented daemon it would act on real sessions.")
+      say("Run it with `bun run app:check`: without the invented daemon it would act on real sessions.")
       exit(2)
     }
     // An application runs here, not an async `main`: that one ends, and with success, as soon as a
@@ -23,35 +25,67 @@ enum Checks {
     HiddenScreen.guardWindows()
     Task { @MainActor in
       do { try await run() } catch { expect(false, "the checks stopped: \(error)") }
-      print(failures == 0 ? "All app checks passed" : "\(failures) app checks failed")
+      let longest = took.max { $0.value < $1.value }.map { ", the longest is \($0.key) with \($0.value.components.seconds) s" } ?? ""
+      say((failures == 0 ? "All app checks passed" : "\(failures) app checks failed") + longest)
       exit(failures == 0 ? 0 : 1)
     }
     app.run()
   }
   @MainActor private static func run() async throws {
-    text()
-    looks()
-    try framing()
-    try steps()
-    attention()
-    names()
-    ongoing()
-    gutter()
-    usage()
-    board()
-    voice()
-    quitting()
-    try await conversation()
-    await letters()
-    try await launching()
-    await opensOngoing()
-    try await usagePlans()
-    await keepsPages()
-    motion()
-    await panes()
+    try await part("words") {
+      text()
+      looks()
+      try framing()
+      try steps()
+      attention()
+      names()
+      ongoing()
+      gutter()
+      usage()
+      board()
+      voice()
+      quitting()
+    }
+    try await part("conversation") { try await conversation() }
+    try await part("letters") { await letters() }
+    try await part("launching") { try await launching() }
+    try await part("ongoing") { await opensOngoing() }
+    try await part("plans") { try await usagePlans() }
+    try await part("pages") { await keepsPages() }
+    try await part("motion") { motion() }
+    try await part("panes") { await panes() }
     // A popover takes the first click outside of itself, so nothing is clicked after it.
-    try await choosesModel()
-    try await Contract().run()
+    try await part("model") { try await choosesModel() }
+    try await part("contract") { try await Contract().run() }
+  }
+
+  private static let patience = Duration.seconds(180)
+  /// A press that is never let go holds the main thread for ever, and a run ended from outside does not
+  /// say where it stood. So a part that is over its time says it itself, and ends the run.
+  @MainActor private static func part(_ name: String, _ check: @MainActor () async throws -> Void) async throws {
+    let late = Task.detached {
+      try await Task.sleep(for: patience)
+      say("FAIL \(name) has not ended in \(patience.components.seconds) seconds. It stands at:\n\(standing())")
+      exit(1)
+    }
+    let start = ContinuousClock.now
+    defer {
+      late.cancel()
+      took[name] = .now - start
+    }
+    try await check()
+  }
+  @MainActor private static var took: [String: Duration] = [:]
+  /// What the main thread is at.
+  private static func standing() -> String {
+    let (sample, answer) = (Process(), Pipe())
+    sample.executableURL = URL(filePath: "/usr/bin/sample")
+    sample.arguments = ["\(ProcessInfo.processInfo.processIdentifier)", "1", "-file", "/dev/stdout"]
+    sample.standardOutput = answer
+    sample.standardError = FileHandle.nullDevice
+    do { try sample.run() } catch { return error.localizedDescription }
+    let lines = String(decoding: answer.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n")
+    return lines.drop { !$0.contains("Call graph") }.dropFirst().prefix(60).joined(separator: "\n")
   }
 
   static func text() {

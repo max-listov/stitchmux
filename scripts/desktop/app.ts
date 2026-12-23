@@ -138,8 +138,13 @@ async function runProgram(
           stderr: 'inherit',
           timeout: 1_200_000,
         });
-        const said = await new Response(child.stdout).text();
-        process.stdout.write(said);
+        // Said as it comes: of a run that is ended from outside this is all there is.
+        const words = new TextDecoder();
+        let said = '';
+        for await (const chunk of child.stdout) {
+          process.stdout.write(chunk);
+          said += words.decode(chunk, { stream: true });
+        }
         if ((await child.exited) !== 0)
           throw new Error(
             `${program} failed: ${child.signalCode ?? `exit ${child.exitCode}`}`,
