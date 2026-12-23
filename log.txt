@@ -1,0 +1,27 @@
+26.7.3
+swift-driver version: 1.127.14.1 Apple Swift version 6.2 (swiftlang-6.2.0.19.9 clang-1700.3.19.1)
+26.0
+== check with the oldest tools 22:53:46
+FAIL Ongoing.swift:32: a press shows every stage of the release: 110.0 → 110.0 of 310.0
+1 app checks failed, the longest is ongoing with 21 s
+149 |         for await (const chunk of child.stdout) {
+150 |           process.stdout.write(chunk);
+151 |           said += words.decode(chunk, { stream: true });
+152 |         }
+153 |         if ((await child.exited) !== 0)
+154 |           throw new Error(
+                          ^
+error: Checks failed: exit 1
+      at <anonymous> (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:154:21)
+      at async withFixture (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:114:11)
+
+::error file=scripts/desktop/app.ts,line=154,col=21,title=error: Checks failed%3A exit 1::%0A      at <anonymous> (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:154:21)%0A      at async withFixture (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:114:11)
+
+Bun v1.4.5 (macOS arm64)
+== control 22:58:36
+ macos/StitchMuxDesktop/Sources/Conversation/ModelMenu.swift | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+FAIL Ongoing.swift:32: a press shows every stage of the release: 110.0 → 110.0 of 310.0
+1 app checks failed, the longest is ongoing with 21 s
+== end 23:03:00
+exit 0
