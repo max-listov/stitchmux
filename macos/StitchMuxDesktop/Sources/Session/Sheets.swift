@@ -23,27 +23,18 @@ struct SheetFrame<Content: View, Buttons: View>: View {
 
 /// Text to read and copy: a terminal screen, a stored conversation.
 struct TextSheet: View {
-  nonisolated(unsafe) static var variant = 0
   let title: String
   let text: String
   let close: () -> Void
   var body: some View {
     SheetFrame(title: title, width: 820) {
-      Group {
-        let words = Text(text.isEmpty ? "Nothing" : text).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled).padding(12)
-        switch Self.variant {
-        case 1: ScrollView([.vertical, .horizontal]) { words }.defaultScrollAnchor(.bottomLeading)
-        case 2:
-          if #available(macOS 15, *) {
-            ScrollView([.vertical, .horizontal]) { words }.defaultScrollAnchor(.topLeading, for: .alignment).defaultScrollAnchor(.bottomLeading, for: .initialOffset)
-          }
-        case 3:
-          GeometryReader { room in
-            ScrollView([.vertical, .horizontal]) { words.frame(minWidth: room.size.width, minHeight: room.size.height, alignment: .topLeading) }.defaultScrollAnchor(.bottomLeading)
-          }
-        case 4: ScrollView([.vertical, .horizontal]) { words.frame(maxWidth: .infinity, alignment: .topLeading) }
-        default: ScrollView([.vertical, .horizontal]) { words.frame(maxWidth: .infinity, alignment: .topLeading) }.defaultScrollAnchor(.bottomLeading)
+      GeometryReader { room in
+        ScrollView([.vertical, .horizontal]) {
+          // As large as its room at least: macOS 15 moves a shorter text out of sight.
+          Text(text.isEmpty ? "Nothing" : text).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
+            .padding(12).frame(minWidth: room.size.width, minHeight: room.size.height, alignment: .topLeading)
         }
+        .defaultScrollAnchor(.bottomLeading)
       }
       .frame(height: 480)
       .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }

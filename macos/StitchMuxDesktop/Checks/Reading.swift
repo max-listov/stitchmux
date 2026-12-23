@@ -73,6 +73,33 @@ extension Checks {
     }
   }
 
+  /// Two lines of a log stand at the top of its sheet, and a long log is open at its end.
+  @MainActor static func logs() async {
+    for count in [2, 300] {
+      let host = NSHostingView(rootView: TextSheet(title: "Logs", text: (1...count).map { "10:21 line \($0)" }.joined(separator: "\n"), close: {}))
+      let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = host
+      HiddenScreen.show(window)
+      defer { window.close() }
+      func scroll() -> NSScrollView? { host.descendants.lazy.compactMap { $0 as? NSScrollView }.first }
+      /// The rows of the log that something is written in, from the top.
+      func written() -> ClosedRange<CGFloat>? {
+        guard let scroll = scroll(), let image = scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds) else { return nil }
+        scroll.cacheDisplay(in: scroll.bounds, to: image)
+        let scale = CGFloat(image.pixelsWide) / scroll.bounds.width
+        let rows = (0..<image.pixelsHigh).filter { y in (Int(12 * scale)..<Int(90 * scale)).contains { (image.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.5 } }
+        return rows.first.flatMap { first in rows.last.map { CGFloat(first) / scale...CGFloat($0) / scale } }
+      }
+      let height = scroll()?.frame.height ?? 0
+      await wait("a log of \(count) lines is in sight: \(written().map { "\($0)" } ?? "nothing") of \(height)") {
+        written().map { $0.lowerBound < 30 && (count == 2 ? $0.upperBound < 60 : $0.upperBound > height - 40) } ?? false
+      }
+      let end = scroll().map { ($0.documentView?.frame.height ?? 0) - $0.documentVisibleRect.maxY }
+      expect(end.map { abs($0) < 1 } == true, "and it is open at its end: \(end.map { "\($0)" } ?? "nothing") below")
+    }
+  }
+
   /// A wheel over the conversation names the day, and it leaves again.
   @MainActor static func leafs(_ controller: ConversationController?) async {
     guard let root = controller?.view, let pill = root.descendants.lazy.compactMap({ $0 as? DayPill }).first(where: { $0.superview is Sky }),

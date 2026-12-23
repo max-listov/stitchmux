@@ -51,6 +51,7 @@ enum Checks {
     }
     try await part("conversation") { try await conversation() }
     try await part("letters") { await letters() }
+    try await part("logs") { await logs() }
     try await part("launching") { try await launching() }
     try await part("ongoing") { await opensOngoing() }
     try await part("plans") { try await usagePlans() }
