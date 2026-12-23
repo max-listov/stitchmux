@@ -28,16 +28,8 @@ struct TextSheet: View {
   let close: () -> Void
   var body: some View {
     SheetFrame(title: title, width: 820) {
-      GeometryReader { room in
-        ScrollView([.vertical, .horizontal]) {
-          // As large as its room at least: macOS 15 moves a shorter text out of sight.
-          Text(text.isEmpty ? "Nothing" : text).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
-            .padding(12).frame(minWidth: room.size.width, minHeight: room.size.height, alignment: .topLeading)
-        }
-        .defaultScrollAnchor(.bottomLeading)
-      }
-      .frame(height: 480)
-      .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
+      PlainText(text: text.isEmpty ? "Nothing" : text).frame(height: 480)
+        .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
     } buttons: {
       Button("Copy") {
         NSPasteboard.general.clearContents()

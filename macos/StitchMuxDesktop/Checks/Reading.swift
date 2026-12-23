@@ -84,20 +84,20 @@ extension Checks {
       HiddenScreen.show(window)
       defer { window.close() }
       func scroll() -> NSScrollView? { host.descendants.lazy.compactMap { $0 as? NSScrollView }.first }
-      /// The rows of the log that something is written in, from the top.
+      /// The rows of the sheet that a line of the log is written in, from the top.
       func written() -> ClosedRange<CGFloat>? {
         guard let scroll = scroll(), let image = scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds) else { return nil }
         scroll.cacheDisplay(in: scroll.bounds, to: image)
         let scale = CGFloat(image.pixelsWide) / scroll.bounds.width
-        let rows = (0..<image.pixelsHigh).filter { y in (Int(12 * scale)..<Int(90 * scale)).contains { (image.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.5 } }
-        return rows.first.flatMap { first in rows.last.map { CGFloat(first) / scale...CGFloat($0) / scale } }
+        func isWritten(_ y: Int) -> Bool { (Int(12 * scale)..<Int(40 * scale)).contains { (image.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.5 } }
+        guard let first = (0..<image.pixelsHigh).first(where: isWritten), let last = (0..<image.pixelsHigh).last(where: isWritten) else { return nil }
+        return CGFloat(first) / scale...CGFloat(last) / scale
       }
-      let height = scroll()?.frame.height ?? 0
-      await wait("a log of \(count) lines is in sight: \(written().map { "\($0)" } ?? "nothing") of \(height)") {
-        written().map { $0.lowerBound < 30 && (count == 2 ? $0.upperBound < 60 : $0.upperBound > height - 40) } ?? false
+      func below() -> CGFloat { scroll().map { ($0.documentView?.frame.height ?? 0) - $0.documentVisibleRect.maxY } ?? .infinity }
+      await wait("a log of \(count) lines is in sight: \(written().map { "\($0)" } ?? "nothing") of \(scroll()?.frame.height ?? 0), \(below()) below") {
+        guard let written = written(), let height = scroll()?.contentSize.height else { return false }
+        return written.lowerBound < 30 && (count == 2 ? written.upperBound < 60 : written.upperBound > height - 40 && abs(below()) < 1)
       }
-      let end = scroll().map { ($0.documentView?.frame.height ?? 0) - $0.documentVisibleRect.maxY }
-      expect(end.map { abs($0) < 1 } == true, "and it is open at its end: \(end.map { "\($0)" } ?? "nothing") below")
     }
   }
 
