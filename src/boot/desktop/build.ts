@@ -44,10 +44,19 @@ export async function compilerProblem(): Promise<string | null> {
   } catch {
     return 'The app is compiled on this Mac and needs the Command Line Tools. Install them with: xcode-select --install';
   }
-  const major = Number(/Swift version (\d+)/.exec(version)?.[1] ?? 0);
-  if (major < 6)
-    return `The app needs Swift 6 and this Mac has ${major || 'an unknown version'}. Update the Command Line Tools in System Settings → General → Software Update.`;
-  return null;
+  return swiftProblem(version);
+}
+
+/**
+ * Swift 6.2 is the compiler of the macOS 26 SDK, the oldest one that knows the glass the app is drawn
+ * with. Apple offers it from macOS 15.6.
+ */
+export function swiftProblem(printed: string): string | null {
+  const [, major, minor] = /Swift version (\d+)\.(\d+)/.exec(printed) ?? [];
+  if (major === undefined || minor === undefined)
+    return `The app needs Swift 6.2 and the compiler of this Mac did not name its version: ${printed.split('\n')[0]}`;
+  if (Number(major) > 6 || (Number(major) === 6 && Number(minor) >= 2)) return null;
+  return `The app needs Swift 6.2 and this Mac has ${major}.${minor}. Update the Command Line Tools in System Settings → General → Software Update; Apple offers them from macOS 15.6.`;
 }
 
 export interface CompileOptions {

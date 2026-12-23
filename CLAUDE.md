@@ -245,7 +245,7 @@ a pipe buffer) goes through `printLine`/`writeOut` (`src/util/stdout.ts`), and a
 ## Testing
 
 Use `bun run check` for the complete local gate: the publication guard, DevKit's quality check, TypeScript,
-tests, packed clients and, on a Mac with Swift 6, the macOS app's own checks (elsewhere that step says why
+tests, packed clients and, on a Mac with Swift 6.2, the macOS app's own checks (elsewhere that step says why
 it was skipped). Its
 steps run at once and the tests run in several processes (`scripts/gate.ts`,
 `scripts/test-shards.ts`): about a minute and a half instead of five and a half. The number of

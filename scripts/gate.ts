@@ -7,7 +7,7 @@ import { bootstrapPackageProcess } from 'stitchkit/process/bootstrap';
 import { enterCheckRunner } from './checkRunner.ts';
 /**
  * The complete local gate: DevKit's quality check, the publication check, types, the test suite, the
- * packed client and, on a Mac with Swift 6, the macOS app.
+ * packed client and, on a Mac with Swift 6.2, the macOS app.
  *
  * Two things make it the length of its slowest part rather than the sum of them. The steps do not
  * depend on each other, so they run at once; the tests run in several processes

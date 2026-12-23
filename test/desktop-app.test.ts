@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compilerProblem } from '../src/boot/desktop/build.ts';
+import { compilerProblem, swiftProblem } from '../src/boot/desktop/build.ts';
 import { DESKTOP_APP } from '../src/boot/desktop/identity.ts';
 import {
   desktopStatus,
@@ -114,6 +114,19 @@ describe.skipIf(!mac)('the optional app', () => {
     },
     120_000,
   );
+
+  test('Swift 6.2 is the oldest compiler that will do, and an older one is named', () => {
+    const named = (version: string) =>
+      swiftProblem(
+        `swift-driver version: 1.1 Apple Swift version ${version} (swiftlang)`,
+      );
+    expect(named('6.2')).toBeNull();
+    expect(named('6.4.4')).toBeNull();
+    expect(named('7.0')).toBeNull();
+    expect(named('6.1.2')).toContain('this Mac has 6.1');
+    expect(named('5.10')).toContain('this Mac has 5.10');
+    expect(swiftProblem('no such thing')).toContain('did not name its version');
+  });
 
   test('a checkout has no packaged sources and names the command that has them', async () => {
     expect(() => packagedSources()).toThrow('bun run app:install');

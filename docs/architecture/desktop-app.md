@@ -24,7 +24,9 @@ stitchmux app uninstall
 The release bundle carries the app's Swift sources, and `app install` compiles them there
 (`src/boot/desktop/`). The app therefore always matches the installed StitchMux, needs no second
 download and works offline and without anybody's certificate. It needs the Command Line Tools with
-Swift 6; without them the command says so and changes nothing. A Developer ID in the keychain signs it,
+Swift 6.2, which Apple offers from macOS 15.6; without them the command says so and changes nothing. What came with
+the SDK of macOS 27 stands behind `#if canImport(AppKit, _version:)`, because `#available` alone asks for
+the newer SDK to compile; CI builds and checks the app with the oldest Xcode 26 too. A Developer ID in the keychain signs it,
 otherwise the signature is valid on that Mac only. When StitchMux is newer than the running app, the
 app offers to rebuild itself. An app that is running is replaced in the background: its window comes back
 where it was, and the program in front stays in front.
@@ -256,7 +258,7 @@ Apple event.
 real contract (`scripts/desktop/fixture.ts`). `bun run app:snapshot <folder>` photographs every screen in
 both appearances; with `--story` only the pictures of the README, `docs/assets/app-*.webp`.
 `bun run app:dev` opens a separate copy with invented sessions. The gate runs the check on a Mac with
-Swift 6 and says why it is skipped elsewhere.
+Swift 6.2 and says why it is skipped elsewhere.
 
 Both open real windows, on [a screen that nobody sees](hidden-screen.md).
 

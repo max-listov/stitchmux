@@ -197,6 +197,14 @@ jobs:
       - name: macOS app checks
         run: bun scripts/desktop/app.ts check --if-possible
 
+      # The app is compiled on the Mac of the person who installs it, so tools older than ours must do.
+      - name: macOS app checks with the oldest tools it supports
+        run: |
+          oldest="$(ls -d /Applications/Xcode_26*.app | sort -V | head -1)"
+          export DEVELOPER_DIR="$oldest/Contents/Developer"
+          xcrun swiftc --version
+          bun scripts/desktop/app.ts check
+
   smoke:
     needs: plan
     if: needs.plan.outputs.run_checks == 'true'

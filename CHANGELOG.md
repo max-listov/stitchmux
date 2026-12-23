@@ -34,7 +34,7 @@ Meet the first StitchMux app for macOS: every agent session in the menu bar and 
 ![The menu bar panel and the list of all sessions](docs/assets/app-opened.webp?raw=true)
 
 - Install the first native macOS app of StitchMux with `stitchmux app install`: every session in the menu bar and in a window, with conversations up to their first message, approvals, letters, accounts and all session actions ([desktop-app.md](docs/architecture/desktop-app.md)).
-  - It is compiled on your Mac from sources the release carries and needs macOS 14.4 and the Command Line Tools with Swift 6.
+  - It is compiled on your Mac from sources the release carries and needs macOS 15.6 and the Command Line Tools with Swift 6.2.
   - Sessions open side by side in columns and stacked panes, each with its own composer.
   - A click in the list of all sessions opens the conversation at its right, under its own name in the title bar, and a double click opens it whole.
   - Steps of an agent are gathered into one line with the lines added and removed, long messages fold, and a finished turn lists the files it changed.

@@ -60,7 +60,7 @@ and do not require SSH fleet config or StitchWire.
 
 `stitchmux app install` adds an optional native client: every session in the menu bar and in a window,
 conversations side by side, approvals, letters, accounts and their limits. It is built on your Mac from
-sources the release carries, and needs the Command Line Tools with Swift 6. Nothing else depends on it.
+sources the release carries, and needs macOS 15.6 and the Command Line Tools with Swift 6.2. Nothing else depends on it.
 See [the macOS app](docs/architecture/desktop-app.md).
 
 **1.** Click StitchMux in the menu bar: the sessions that wait for you come first, then the ones at work, with

@@ -2,6 +2,10 @@ import AppKit
 
 /// A custom panel belongs to the status item's tracking session. Only the fallback
 /// installs a left-click action or draws a pressed state itself.
+///
+/// The session came with the SDK of macOS 27. The app is compiled on the Mac it is installed on, often with
+/// older tools, so its types stand behind the version of AppKit (`user-module-version` of the SDK) and
+/// `hasSession` says whether this build has it: a build made with older tools keeps the fallback on macOS 27.
 @MainActor
 final class MenuPanelSession: NSObject {
   private let item: NSStatusItem
@@ -13,6 +17,13 @@ final class MenuPanelSession: NSObject {
   private let contextView = StatusContextView()
   var toolTip: String? {
     didSet { refreshButton() }
+  }
+
+  private static var hasSession: Bool {
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27.0, *) { return true }
+    #endif
+    return false
   }
 
   init(item: NSStatusItem, panel: MenuPanelController, visibility: @escaping (Bool) -> Void,
@@ -27,9 +38,10 @@ final class MenuPanelSession: NSObject {
     contextView.autoresizingMask = [.width, .height]
     contextView.open = { [weak self] in self?.showContextMenu() }
     button.addSubview(contextView)
-    if #available(macOS 27.0, *) {
-      item.expandedInterfaceDelegate = self
-    } else {
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27.0, *) { item.expandedInterfaceDelegate = self }
+    #endif
+    if !Self.hasSession {
       button.target = self
       button.action = #selector(toggleLegacy)
       button.sendAction(on: .leftMouseDown)
@@ -40,9 +52,10 @@ final class MenuPanelSession: NSObject {
     dismiss()
     hidePanel()
     contextView.removeFromSuperview()
-    if #available(macOS 27.0, *) {
-      item.expandedInterfaceDelegate = nil
-    } else {
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27.0, *) { item.expandedInterfaceDelegate = nil }
+    #endif
+    if !Self.hasSession {
       item.button?.target = nil
       item.button?.action = nil
     }
@@ -50,11 +63,13 @@ final class MenuPanelSession: NSObject {
 
   /// App actions, Escape and clicks in a different window end the same session as a second click.
   func dismiss() {
-    if #available(macOS 27.0, *), let session = item.expandedInterfaceSession {
-      session.cancel()
-    } else {
-      hidePanel()
-    }
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27.0, *), let session = item.expandedInterfaceSession {
+        session.cancel()
+        return
+      }
+    #endif
+    hidePanel()
   }
 
   private func begin() {
@@ -89,7 +104,7 @@ final class MenuPanelSession: NSObject {
     // A hovered status item would otherwise cover the panel header after a refresh.
     let tip = panel.isShown ? nil : toolTip
     if item.button?.toolTip != tip { item.button?.toolTip = tip }
-    if #available(macOS 27.0, *) { return }
+    if Self.hasSession { return }
     item.button?.highlight(panel.isShown)
   }
 
@@ -106,7 +121,7 @@ final class MenuPanelSession: NSObject {
     globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] event in
       guard event.timestamp > openedAt else { return }
       MainActor.assumeIsolated {
-        if #available(macOS 27.0, *), !StatusContextView.handles(event.type, modifiers: event.modifierFlags) {
+        if Self.hasSession, !StatusContextView.handles(event.type, modifiers: event.modifierFlags) {
           self?.dismiss()
         } else {
           self?.dismissUnlessOverButton()
@@ -152,6 +167,7 @@ final class MenuPanelSession: NSObject {
   }
 }
 
+#if canImport(AppKit, _version: 2700)
 @available(macOS 27.0, *)
 extension MenuPanelSession: @MainActor NSStatusItemExpandedInterfaceDelegate {
   func statusItem(_ statusItem: NSStatusItem, didBegin session: NSStatusItemExpandedInterfaceSession) {
@@ -162,6 +178,7 @@ extension MenuPanelSession: @MainActor NSStatusItemExpandedInterfaceDelegate {
     hidePanel()
   }
 }
+#endif
 
 /// The standard button keeps normal clicks, keyboard navigation and Command-drag.
 final class StatusContextView: NSView {
