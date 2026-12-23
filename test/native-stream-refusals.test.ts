@@ -1561,6 +1561,8 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
     const writer = new ManagedRuntimeStatusWriter(m, s);
     await writer.write(snap);
 
+    // Longer than the writes of a case take on a busy machine: they must land before it.
+    const deadlineMs = 1_000;
     const ProbeSchema = z
       .object({
         operationId: z.uuid(),
@@ -1573,8 +1575,7 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
       schema: ProbeSchema,
       identity: (receipt) => receipt.operationId,
       pollMs: 15,
-      // Longer than the writes below take on a busy machine: they must land before it.
-      deadlineMs: 1_000,
+      deadlineMs,
       settle: (receipt) => (receipt.done ? true : undefined),
       mismatch: () => refusals.errors.IDENTITY_MISMATCH(),
     });
@@ -1626,7 +1627,7 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
     const writerHist = new ManagedRuntimeStatusWriter(m, sHist);
     await writerHist.write(snapHist);
     const histSleep = catchAppError(() =>
-      readNativeHistory(m, sHist, { limit: 16 }, AbortSignal.timeout(5_000), 80),
+      readNativeHistory(m, sHist, { limit: 16 }, AbortSignal.timeout(5_000), deadlineMs),
     );
     await Bun.sleep(20);
     await writeSleep(m, sHist, sleepRecord(m, sHist, 'sleeping'));
@@ -1642,7 +1643,13 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
     const writerHistArch = new ManagedRuntimeStatusWriter(m, sHistArch);
     await writerHistArch.write(snapHistArch);
     const histArch = catchAppError(() =>
-      readNativeHistory(m, sHistArch, { limit: 16 }, AbortSignal.timeout(5_000), 80),
+      readNativeHistory(
+        m,
+        sHistArch,
+        { limit: 16 },
+        AbortSignal.timeout(5_000),
+        deadlineMs,
+      ),
     );
     await Bun.sleep(20);
     await writeSessionsUnlocked(m, [
@@ -1662,7 +1669,13 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
     const writerHistGone = new ManagedRuntimeStatusWriter(m, sHistGone);
     await writerHistGone.write(snapHistGone);
     const histGone = catchAppError(() =>
-      readNativeHistory(m, sHistGone, { limit: 16 }, AbortSignal.timeout(5_000), 80),
+      readNativeHistory(
+        m,
+        sHistGone,
+        { limit: 16 },
+        AbortSignal.timeout(5_000),
+        deadlineMs,
+      ),
     );
     await Bun.sleep(20);
     await writeSessionsUnlocked(m, [
