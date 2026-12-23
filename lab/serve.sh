@@ -17,7 +17,7 @@ serve() {
     rm -f "$index"
     tree=$(export GIT_INDEX_FILE="$index"; git --work-tree="$out" add -A -f . && git write-tree)
     commit=$(git commit-tree "$tree" -m "lab $sha")
-    git push -q origin "$commit:refs/heads/release-candidate/lab-out-${sha:0:12}"
+    git push -q origin "$commit:refs/heads/release-candidate/lab-out-${sha:0:12}$LAB"
   done
 }
 serve
