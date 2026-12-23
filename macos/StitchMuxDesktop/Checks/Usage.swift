@@ -58,13 +58,18 @@ extension Checks {
       let before = UsageLedger([answer]).slices
       answer.recent = try await fleet.control.usage(since: last, hourly: false, upToNow: true)
       let after = UsageLedger([answer]).slices
-      expect(before.count == after.count && abs(before.reduce(0) { $0 + ($1.cost ?? 0) } - after.reduce(0) { $0 + ($1.cost ?? 0) }) < 0.01, "nothing is counted twice or lost: \(before.count), \(after.count)")
+      let (was, now): (Double, Double) = (UsageLedger.Sum(before).cost, UsageLedger.Sum(after).cost)
+      expect(before.count == after.count && abs(was - now) < 0.01, "nothing is counted twice or lost: \(before.count), \(after.count)")
     } else { expect(false, "this Mac has days") }
     expect(store.failures["laptop"]?.contains("17 seconds") == true, "the one that did not answer says why: \(store.failures)")
 
     let ledger = UsageLedger(store.answers(.month).values)
     expect(Set(ledger.slices.map(\.machine)) == ["desk", "server"], "both machines are in the sums")
-    func plans() -> [String: UsagePlan] { Dictionary(uniqueKeysWithValues: UsagePlan.all(fleet.accounts, slices: ledger.slices, period: .month).map { ($0.id, $0) }) }
+    func plans() -> [String: UsagePlan] {
+      var named: [String: UsagePlan] = [:]
+      for plan in UsagePlan.all(fleet.accounts, slices: ledger.slices, period: .month) { named[plan.id] = plan }
+      return named
+    }
     func work(_ agent: String, _ login: String, since: Date = .distantPast) -> Double {
       ledger.slices.filter { $0.harness == agent && $0.profile == login && !$0.isPaid && $0.date >= since }.reduce(0) { $0 + ($1.cost ?? 0) }
     }

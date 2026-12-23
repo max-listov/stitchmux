@@ -15,7 +15,7 @@ struct AgentIcon: View {
     }
   }
 
-  static func title(_ agent: String) -> String {
+  nonisolated static func title(_ agent: String) -> String {
     switch agent {
     case "claude", "anthropic": "Claude Code"
     case "codex": "Codex"

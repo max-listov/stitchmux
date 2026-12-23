@@ -75,9 +75,11 @@ struct Session: Equatable, Identifiable, Sendable {
 
   /// The words a search is matched against. `@name` is a profile, so `@2` cannot mean a version.
   var haystack: String {
-    [name, machine, project ?? "", row.dir ?? "", agent, "@\(profile)", "\(agent)-\(profile)", "@\(profileTitle)",
-     row.account?.label ?? "", row.model ?? "", row.modelId ?? "", row.role ?? "", presence.title, brief?.name ?? ""]
-      .joined(separator: "\n").lowercased()
+    let words: [String?] = [
+      name, machine, project, row.dir, agent, "@\(profile)", "\(agent)-\(profile)", "@\(profileTitle)",
+      row.account?.label, row.model, row.modelId, row.role, presence.title, brief?.name,
+    ]
+    return words.compactMap(\.self).joined(separator: "\n").lowercased()
   }
   func matches(_ query: String) -> Bool {
     let words = query.lowercased().split(whereSeparator: \.isWhitespace)

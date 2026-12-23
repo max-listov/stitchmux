@@ -14,10 +14,10 @@ struct Odometer: View {
       .accessibilityElement().accessibilityLabel(Amount.dollars(value))
   }
 
-  static let quick: TimeInterval = 0.5
+  nonisolated static let quick: TimeInterval = 0.5
   /// What the agents spent since the last answer is counted up until the next one. Fifty dollars at once
   /// is another machine that answered: a sum that is known must not be shown as a smaller one for long.
-  static func length(from: Double, to: Double) -> TimeInterval {
+  nonisolated static func length(from: Double, to: Double) -> TimeInterval {
     to > from && to - from < 5_000 ? UsageStore.pulse / .seconds(1) : quick
   }
 
@@ -33,7 +33,7 @@ struct Odometer: View {
     }
   }
   /// How far the drum of a place has turned: `3.25` is a quarter of the way from three to four.
-  static func drum(_ cents: Double, place: Int) -> Double {
+  nonisolated static func drum(_ cents: Double, place: Int) -> Double {
     guard place > 0 else { return cents.truncatingRemainder(dividingBy: 10) }
     let digit = (cents / pow(10, Double(place))).rounded(.down).truncatingRemainder(dividingBy: 10)
     return digit + max(0, drum(cents, place: place - 1) - 9)
@@ -87,7 +87,7 @@ final class DrumsView: NSView {
 
   // MARK: Layers
 
-  private struct Piece {
+  @MainActor private struct Piece {
     let character: Character
     /// Counted from the last cent; nil for what is not a digit.
     let place: Int?

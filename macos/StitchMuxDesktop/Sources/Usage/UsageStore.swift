@@ -20,7 +20,7 @@ final class UsageStore {
   @ObservationIgnored var isSeen: () -> Bool = { true }
   @ObservationIgnored private(set) var asked = 0
 
-  static let pulse = Duration.seconds(5)
+  nonisolated static let pulse = Duration.seconds(5)
   private static let distantPulse = Duration.seconds(30)
   private static let whole: TimeInterval = 600
 

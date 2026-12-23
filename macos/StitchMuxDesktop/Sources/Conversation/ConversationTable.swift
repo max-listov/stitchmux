@@ -134,7 +134,7 @@ final class ConversationTable: NSViewController, NSTableViewDelegate, NSTableVie
     entries = next
     days = next.indices.compactMap { row in if case .day(let date) = next[row].kind { .init(row: row, date: date) } else { nil } }
     var changed = IndexSet((0..<head).filter { old[$0] != next[$0] })
-    changed.formUnion(IndexSet((0..<tail).filter { old[old.count - 1 - $0] != next[next.count - 1 - $0] }.map { next.count - 1 - $0 }))
+    for back in 1..<(tail + 1) where old[old.count - back] != next[next.count - back] { changed.insert(next.count - back) }
     moving = true
     NSAnimationContext.runAnimationGroup { context in
       context.duration = 0

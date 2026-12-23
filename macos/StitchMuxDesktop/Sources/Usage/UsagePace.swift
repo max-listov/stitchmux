@@ -19,11 +19,17 @@ struct UsageHour: Equatable {
   let spenders: [Spender]
   var total: Double { minutes.reduce(0, +) }
   /// What an hour would come to at the speed of the last minutes.
-  var speed: Double { minutes.suffix(Self.window).reduce(0, +) * Double(60 / Self.window) }
+  var speed: Double { Self.perHour(minutes.suffix(Self.window)) }
   /// The end of the dial: a round number that the fastest minutes of this hour fit under.
   var limit: Double {
-    let fastest = minutes.indices.dropFirst(Self.window - 1).map { minutes[($0 - Self.window + 1)...$0].reduce(0, +) * Double(60 / Self.window) }.max() ?? 0
-    return Self.round(max(fastest, speed))
+    var fastest = speed
+    for last in minutes.indices.dropFirst(Self.window - 1) {
+      fastest = max(fastest, Self.perHour(minutes[(last - Self.window + 1)...last]))
+    }
+    return Self.round(fastest)
+  }
+  private static func perHour(_ window: ArraySlice<Double>) -> Double {
+    window.reduce(0, +) * Double(60 / Self.window)
   }
   /// One request may cost dollars: fewer minutes jump, more are late.
   private static let window = 5
