@@ -1,0 +1,41 @@
+15.8.3
+== probe 23:11:02
+1 at once: shown 95 ms, laid out 95, pressed 95 to 98, visible=false subviews=25: 110.0 → 340.0 TAKEN
+1 one turn: shown 17 ms, laid out 17, pressed 26 to 27, visible=false subviews=25: 110.0 → 340.0 TAKEN
+1 next loop: shown 18 ms, laid out 18, pressed 25 to 26, visible=false subviews=25: 110.0 → 340.0 TAKEN
+1 displayed: shown 22 ms, laid out 22, pressed 23 to 24, visible=false subviews=25: 110.0 → 340.0 TAKEN
+1 flushed: shown 19 ms, laid out 19, pressed 22 to 23, visible=false subviews=25: 110.0 → 340.0 TAKEN
+1 visible: shown 21 ms, laid out 21, pressed 50 to 52, visible=true subviews=25: 110.0 → 340.0 TAKEN
+1 after 10: shown 16 ms, laid out 16, pressed 27 to 29, visible=false subviews=25: 110.0 → 340.0 TAKEN
+1 after 30: shown 17 ms, laid out 17, pressed 68 to 70, visible=true subviews=25: 110.0 → 340.0 TAKEN
+1 after 60: shown 19 ms, laid out 19, pressed 131 to 133, visible=true subviews=25: 110.0 → 340.0 TAKEN
+1 after 120: shown 18 ms, laid out 18, pressed 211 to 214, visible=true subviews=25: 110.0 → 340.0 TAKEN
+1 after 250: shown 23 ms, laid out 23, pressed 332 to 335, visible=true subviews=25: 110.0 → 340.0 TAKEN
+1 after 500: shown 19 ms, laid out 19, pressed 536 to 540, visible=true subviews=25: 110.0 → 340.0 TAKEN
+2 at once: shown 19 ms, laid out 19, pressed 19 to 20, visible=false subviews=25: 110.0 → 340.0 TAKEN
+2 one turn: shown 21 ms, laid out 21, pressed 29 to 30, visible=false subviews=25: 110.0 → 340.0 TAKEN
+2 next loop: shown 21 ms, laid out 21, pressed 32 to 33, visible=false subviews=25: 110.0 → 340.0 TAKEN
+2 displayed: shown 21 ms, laid out 21, pressed 22 to 23, visible=false subviews=25: 110.0 → 340.0 TAKEN
+2 flushed: shown 20 ms, laid out 20, pressed 22 to 24, visible=false subviews=25: 110.0 → 340.0 TAKEN
+2 visible: shown 20 ms, laid out 21, pressed 53 to 54, visible=true subviews=25: 110.0 → 340.0 TAKEN
+2 after 10: shown 19 ms, laid out 19, pressed 35 to 36, visible=false subviews=25: 110.0 → 340.0 TAKEN
+2 after 30: shown 17 ms, laid out 17, pressed 53 to 58, visible=true subviews=25: 110.0 → 340.0 TAKEN
+2 after 60: shown 20 ms, laid out 20, pressed 133 to 134, visible=true subviews=25: 110.0 → 340.0 TAKEN
+2 after 120: shown 18 ms, laid out 18, pressed 216 to 220, visible=true subviews=25: 110.0 → 340.0 TAKEN
+2 after 250: shown 22 ms, laid out 22, pressed 284 to 288, visible=true subviews=25: 110.0 → 340.0 TAKEN
+2 after 500: shown 22 ms, laid out 22, pressed 540 to 543, visible=true subviews=25: 110.0 → 340.0 TAKEN
+3 at once: shown 18 ms, laid out 18, pressed 18 to 19, visible=false subviews=25: 110.0 → 340.0 TAKEN
+3 one turn: shown 14 ms, laid out 14, pressed 22 to 23, visible=false subviews=25: 110.0 → 340.0 TAKEN
+3 next loop: shown 21 ms, laid out 21, pressed 31 to 32, visible=false subviews=25: 110.0 → 340.0 TAKEN
+3 displayed: shown 18 ms, laid out 18, pressed 18 to 19, visible=false subviews=25: 110.0 → 340.0 TAKEN
+3 flushed: shown 22 ms, laid out 22, pressed 25 to 26, visible=false subviews=25: 110.0 → 340.0 TAKEN
+3 visible: shown 12 ms, laid out 12, pressed 67 to 68, visible=true subviews=25: 110.0 → 340.0 TAKEN
+3 after 10: shown 21 ms, laid out 21, pressed 31 to 35, visible=false subviews=25: 110.0 → 340.0 TAKEN
+3 after 30: shown 21 ms, laid out 21, pressed 98 to 100, visible=true subviews=25: 110.0 → 340.0 TAKEN
+3 after 60: shown 22 ms, laid out 22, pressed 95 to 96, visible=true subviews=25: 110.0 → 340.0 TAKEN
+3 after 120: shown 20 ms, laid out 20, pressed 202 to 206, visible=true subviews=25: 110.0 → 340.0 TAKEN
+3 after 250: shown 30 ms, laid out 30, pressed 292 to 294, visible=true subviews=25: 110.0 → 340.0 TAKEN
+3 after 500: shown 23 ms, laid out 23, pressed 608 to 612, visible=true subviews=25: 110.0 → 340.0 TAKEN
+All app checks passed
+== end 23:14:29
+exit 0
