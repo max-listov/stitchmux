@@ -2,7 +2,8 @@ import type { createInjectedControlClient } from '../src/control/transport/bound
 import type { ManagedPeer } from '../src/types.ts';
 import { readAcceptanceCommunicationAuthorization } from './acceptance-communication.ts';
 
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
 
 type Client = ReturnType<typeof createInjectedControlClient>;
 function check(value: unknown, message: string): asserts value {
@@ -33,7 +34,11 @@ async function approve(client: Client, target: ManagedPeer): Promise<void> {
     );
   }
 }
-async function settle(client: Client, target: ManagedPeer, outcome: string): Promise<void> {
+async function settle(
+  client: Client,
+  target: ManagedPeer,
+  outcome: string,
+): Promise<void> {
   await until(`native ${outcome}`, async () => {
     await approve(client, target);
     const result = await client['session.wait']({ target, timeoutMs: 1_000 });
@@ -42,7 +47,10 @@ async function settle(client: Client, target: ManagedPeer, outcome: string): Pro
   });
 }
 
-export async function verifyOpenCodeActions(client: Client, target: ManagedPeer): Promise<void> {
+export async function verifyOpenCodeActions(
+  client: Client,
+  target: ManagedPeer,
+): Promise<void> {
   await client['message.send']({
     communicationAuthorization: acceptanceCommunicationAuthorization,
     target,
@@ -57,7 +65,10 @@ export async function verifyOpenCodeActions(client: Client, target: ManagedPeer)
   const request = frame.pending.find((item) => item.kind === 'input');
   check(request && request.questions.length > 0, 'No native questions');
   const answers = Object.fromEntries(
-    request.questions.map((question) => [question.id, [question.options?.[0]?.label ?? 'Alpha']]),
+    request.questions.map((question) => [
+      question.id,
+      [question.options?.[0]?.label ?? 'Alpha'],
+    ]),
   );
   const response = {
     target,
@@ -71,7 +82,8 @@ export async function verifyOpenCodeActions(client: Client, target: ManagedPeer)
   try {
     await client['native.respond']({ ...response, generation: crypto.randomUUID() });
   } catch (error) {
-    staleRefused = error instanceof Error && 'code' in error && error.code === 'STALE_REQUEST';
+    staleRefused =
+      error instanceof Error && 'code' in error && error.code === 'STALE_REQUEST';
   }
   check(staleRefused, 'Stale generation was accepted');
   check(
@@ -110,7 +122,9 @@ export async function verifyOpenCodeActions(client: Client, target: ManagedPeer)
       state.state === 'working' &&
       (await client['native.read']({ target })).baseline.some(
         (item) =>
-          item.kind === 'tool' && item.turnId === state.turn?.id && item.status === 'running',
+          item.kind === 'tool' &&
+          item.turnId === state.turn?.id &&
+          item.status === 'running',
       )
     );
   });
@@ -152,7 +166,9 @@ export async function verifyOpenCodeActions(client: Client, target: ManagedPeer)
       state.state === 'working' &&
       (await client['native.read']({ target })).baseline.some(
         (item) =>
-          item.kind === 'tool' && item.turnId === state.turn?.id && item.status === 'running',
+          item.kind === 'tool' &&
+          item.turnId === state.turn?.id &&
+          item.status === 'running',
       )
     );
   });

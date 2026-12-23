@@ -1,11 +1,20 @@
 import { isAbsolute } from 'node:path';
 import { AppError } from 'stitchkit';
-import type { CodexControlClient, CodexControlConnection } from 'stitchkit/agent-executor/codex';
+import type {
+  CodexControlClient,
+  CodexControlConnection,
+} from 'stitchkit/agent-executor/codex';
 import { z } from 'zod';
 import { readAntigravityModels } from '../agent/antigravity/catalog.ts';
 import { readClaudeModels } from '../agent/claude/native/catalog.ts';
-import { nativeModelProvider, withCodexCatalogRuntime } from '../agent/codex/catalogRuntime.ts';
-import { type CodexControlConnectOptions, connectOwnedCodex } from '../agent/codex/owned/rpc.ts';
+import {
+  nativeModelProvider,
+  withCodexCatalogRuntime,
+} from '../agent/codex/catalogRuntime.ts';
+import {
+  type CodexControlConnectOptions,
+  connectOwnedCodex,
+} from '../agent/codex/owned/rpc.ts';
 import { readCustomModels } from '../agent/custom/catalog.ts';
 import { expandHome } from '../agent/launch/launchInputs.ts';
 import { readOpenCodeModels } from '../agent/opencode/catalog.ts';
@@ -124,8 +133,13 @@ export async function readControlModels(
     connectOwnedCodex(machine, session, options),
 ): Promise<ControlModelCatalog> {
   try {
-    const target = input.target === undefined ? undefined : controlTarget(m, input.target);
-    if (input.runtime !== undefined && target !== undefined && input.runtime !== target.agent)
+    const target =
+      input.target === undefined ? undefined : controlTarget(m, input.target);
+    if (
+      input.runtime !== undefined &&
+      target !== undefined &&
+      input.runtime !== target.agent
+    )
       throw refusals.errors.IDENTITY_MISMATCH({
         message: 'Model runtime does not match the managed identity',
       });
@@ -137,7 +151,8 @@ export async function readControlModels(
       throw refusals.errors.UNSUPPORTED({
         message: 'Choose a named profile for a Claude or Antigravity host catalog',
       });
-    if (runtime === 'antigravity') return await readAntigravityModels(m, input, target, signal);
+    if (runtime === 'antigravity')
+      return await readAntigravityModels(m, input, target, signal);
     if (runtime === 'opencode') return await readOpenCodeModels(m, input, target, signal);
     if (runtime === 'custom') return readCustomModels(m, input, target);
     if (runtime === 'claude') return await readClaudeModels(m, input, target, signal);
@@ -152,7 +167,11 @@ export async function readControlModels(
           message: 'Model catalog requires an owned App Server session',
         });
       throwIfInactiveNativeSession(m, session);
-      const controls = await connect(m, { signal, maxFrameBytes: 2 * 1024 * 1024 }, session);
+      const controls = await connect(
+        m,
+        { signal, maxFrameBytes: 2 * 1024 * 1024 },
+        session,
+      );
       try {
         return await readProviderModels(controls, input, {
           kind: 'session',
@@ -162,10 +181,14 @@ export async function readControlModels(
           providerLabel: null,
           observedAt: null,
           freshness: null,
-          ...(session.launchRecipe === undefined ? {} : { launchRecipe: session.launchRecipe }),
+          ...(session.launchRecipe === undefined
+            ? {}
+            : { launchRecipe: session.launchRecipe }),
         });
       } finally {
-        await controls.close().catch(() => {});
+        await controls.close().catch(() => {
+          // the connection is finished with; one that is already closed changes nothing
+        });
       }
     }
     if (m.codexHome === undefined) throw new Error('Codex home is not configured');
@@ -174,21 +197,33 @@ export async function readControlModels(
       throw refusals.errors.PRECONDITION_FAILED({
         message: 'Host catalog requires a host-scoped environment source',
       });
-    return await withCodexCatalogRuntime(m, launch, m.codexHome, signal, async (controls) =>
-      readProviderModels(controls, input, {
-        kind: 'host',
-        runtime: 'codex',
-        machine: m.rcPrefix,
-        provider: await nativeModelProvider(controls),
-        providerLabel: null,
-        observedAt: null,
-        freshness: null,
-        ...(launch.launchRecipe === undefined ? {} : { launchRecipe: launch.launchRecipe }),
-      }),
+    return await withCodexCatalogRuntime(
+      m,
+      launch,
+      m.codexHome,
+      signal,
+      async (controls) =>
+        readProviderModels(controls, input, {
+          kind: 'host',
+          runtime: 'codex',
+          machine: m.rcPrefix,
+          provider: await nativeModelProvider(controls),
+          providerLabel: null,
+          observedAt: null,
+          freshness: null,
+          ...(launch.launchRecipe === undefined
+            ? {}
+            : { launchRecipe: launch.launchRecipe }),
+        }),
     );
   } catch (error) {
     if (error instanceof AppError) throw error;
-    await recordRuntimeDiagnostic(m, input.target?.session ?? null, 'model-catalog', error);
+    await recordRuntimeDiagnostic(
+      m,
+      input.target?.session ?? null,
+      'model-catalog',
+      error,
+    );
     if (error instanceof z.ZodError) unavailable('malformed-provider-page', error);
     unavailable('provider-read-failed', error);
   }

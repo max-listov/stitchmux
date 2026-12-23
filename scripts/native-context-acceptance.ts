@@ -10,10 +10,11 @@ import type { ControlCreateReceipt } from '../src/control/schema/session.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { processEnv } from '../src/env.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { loadPendingSessions } from '../src/session/pending.ts';
 import { loadSessions } from '../src/session/registry.ts';
-import { killSession } from '../src/tmux/tmux.ts';
+import { killTmuxSession } from '../src/tmux/tmux.ts';
 import type { ManagedPeer } from '../src/types.ts';
 import { atomicWrite } from '../src/util/atomic.ts';
 import {
@@ -21,15 +22,16 @@ import {
   acceptancePositionals,
   readAcceptanceCommunicationAuthorization,
 } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import { declaredServiceFetch } from './control-client.ts';
+
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
 
 function check(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
 }
-const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16);
+const hash = (value: string) =>
+  createHash('sha256').update(value).digest('hex').slice(0, 16);
 const report = (phase: string, evidence: unknown) =>
   console.log(JSON.stringify({ phase, evidence }));
 async function until(label: string, probe: () => Promise<boolean>, timeoutMs = 120_000) {
@@ -91,7 +93,7 @@ if (requested === undefined) {
     0o600,
   );
   const env: Record<string, string | undefined> = {
-    ...process.env,
+    ...processEnv,
     STITCHMUX_CONFIG: config,
     STITCHMUX_STATE_DIR: join(root, 'state'),
     STITCHMUX_CACHE_DIR: join(root, 'cache'),
@@ -118,8 +120,8 @@ if (requested === undefined) {
   process.exit(await child.exited);
 }
 
-const root = requested,
-  m = loadMachineConfig();
+const root = realpathSync(requested);
+const m = loadMachineConfig();
 check(
   basename(root).startsWith('stitchmux-context-e2e-') &&
     m.stateDir === join(root, 'state') &&
@@ -131,7 +133,7 @@ check(
 const cli = join(process.cwd(), 'src/cli.ts');
 const spawnDaemon = () =>
   Bun.spawn([process.execPath, '--no-env-file', cli, 'daemon'], {
-    env: process.env,
+    env: processEnv,
     stdin: 'ignore',
     stdout: Bun.file(join(root, 'daemon.log')),
     stderr: Bun.file(join(root, 'daemon-error.log')),
@@ -148,7 +150,10 @@ async function idle(target: ManagedPeer) {
       const row = await service['session.get']({ target });
       return row.availability === 'live' && row.state === 'idle';
     } catch (error) {
-      if (error instanceof ApiError && ['UNAVAILABLE', 'IDENTITY_MISMATCH'].includes(error.code))
+      if (
+        error instanceof ApiError &&
+        ['UNAVAILABLE', 'IDENTITY_MISMATCH'].includes(error.code)
+      )
         return false;
       throw error;
     }
@@ -165,7 +170,10 @@ async function reply(target: ManagedPeer, token: string, body: string) {
   });
   await until('native reply', async () => {
     const result = await service['session.wait']({ target, timeoutMs: 1_000 });
-    check(result.outcome !== 'failed' && result.outcome !== 'interrupted', 'Native turn failed');
+    check(
+      result.outcome !== 'failed' && result.outcome !== 'interrupted',
+      'Native turn failed',
+    );
     const frame = await service['native.read']({
       target,
       cursor: { generation: before.generation, sequence: before.sequence },
@@ -184,8 +192,8 @@ async function image(target: ManagedPeer) {
     png.data[offset] = 255;
     png.data[offset + 3] = 255;
   }
-  const bytes = PNG.sync.write(png),
-    uploadId = crypto.randomUUID();
+  const bytes = PNG.sync.write(png);
+  const uploadId = crypto.randomUUID();
   await service['attachment.begin']({
     target,
     uploadId,
@@ -227,10 +235,11 @@ try {
   );
   check(loadSessions(m).length === 0, 'Isolated registry is not empty');
   for (const runtime of ['codex', 'opencode']) {
-    if (runtime !== 'codex' && runtime !== 'opencode') throw new Error('Invalid fixture runtime');
+    if (runtime !== 'codex' && runtime !== 'opencode')
+      throw new Error('Invalid fixture runtime');
     if (
-      process.env.STITCHMUX_CONTEXT_RUNTIME !== undefined &&
-      process.env.STITCHMUX_CONTEXT_RUNTIME !== runtime
+      processEnv.STITCHMUX_CONTEXT_RUNTIME !== undefined &&
+      processEnv.STITCHMUX_CONTEXT_RUNTIME !== runtime
     )
       continue;
     const modelSelection =
@@ -238,7 +247,8 @@ try {
         ? { provider: 'openai', model: 'gpt-5.6-luna' }
         : {
             provider: 'openrouter',
-            model: process.env.STITCHMUX_CONTEXT_OPENCODE_MODEL ?? 'google/gemini-2.5-flash',
+            model:
+              processEnv.STITCHMUX_CONTEXT_OPENCODE_MODEL ?? 'google/gemini-2.5-flash',
           };
     const create = {
       runtime,
@@ -274,7 +284,11 @@ try {
       check(waited.outcome !== 'failed', 'Native image turn failed');
       return waited.outcome === 'completed';
     });
-    const page = await service['history.read']({ target, registrationGeneration, limit: 64 });
+    const page = await service['history.read']({
+      target,
+      registrationGeneration,
+      limit: 64,
+    });
     check(
       page.entries.some((item) => item.images.some((ref) => ref.id === reference.id)),
       'Native image history reference is absent',
@@ -283,7 +297,11 @@ try {
       page.entries.some((item) => item.text?.includes('CONTEXT_MEMO')),
       'Native text history is absent',
     );
-    const firstPage = await service['history.read']({ target, registrationGeneration, limit: 1 });
+    const firstPage = await service['history.read']({
+      target,
+      registrationGeneration,
+      limit: 1,
+    });
     check(firstPage.nextCursor, 'Native history pagination has no next cursor');
     const secondPage = await service['history.read']({
       target,
@@ -318,7 +336,8 @@ try {
       'Native fork reused the source managed identity',
     );
     check(
-      (await service['session.fork'](forkRequest)).target.threadId === branch.target.threadId,
+      (await service['session.fork'](forkRequest)).target.threadId ===
+        branch.target.threadId,
       'Native fork retry changed identity',
     );
     await idle(branch.target);
@@ -328,7 +347,9 @@ try {
       limit: 64,
     });
     check(
-      branchHistory.entries.some((item) => item.images.some((ref) => ref.id === reference.id)),
+      branchHistory.entries.some((item) =>
+        item.images.some((ref) => ref.id === reference.id),
+      ),
       'Fork lost retained image reference',
     );
     await reply(
@@ -389,7 +410,8 @@ try {
     await until(
       'busy turn completed',
       async () =>
-        (await service['session.wait']({ target, timeoutMs: 1_000 })).outcome === 'completed',
+        (await service['session.wait']({ target, timeoutMs: 1_000 })).outcome ===
+        'completed',
     );
     report('busy-refusal', { runtime, compact: true, fork: true });
 
@@ -458,8 +480,8 @@ try {
       'Return our remembered verification word only. Do not use tools.',
     );
     check(
-      (await service['history.read']({ target, registrationGeneration, limit: 1 })).revision ===
-        compacted.operation.revision,
+      (await service['history.read']({ target, registrationGeneration, limit: 1 }))
+        .revision === compacted.operation.revision,
       'Delayed completion reset the same native context again',
     );
     report('compact', {
@@ -474,20 +496,23 @@ try {
     const session = loadSessions(m).find((row) => row.uuid === target.threadId);
     check(session, 'Native source registration disappeared');
     const oldGeneration = readManagedRuntimeStatus(m, session).snapshot?.generation;
-    await killSession(m, session.name);
+    await killTmuxSession(m, session.name);
     await service['session.start']({ target });
     await until(
       'same identity resume',
       async () => {
         const snapshot = readManagedRuntimeStatus(m, session).snapshot;
         return (
-          snapshot !== null && snapshot.generation !== oldGeneration && snapshot.state === 'idle'
+          snapshot !== null &&
+          snapshot.generation !== oldGeneration &&
+          snapshot.state === 'idle'
         );
       },
       30_000,
     );
     check(
-      (await service['session.fork'](forkRequest)).target.threadId === branch.target.threadId,
+      (await service['session.fork'](forkRequest)).target.threadId ===
+        branch.target.threadId,
       'Late fork retry after restart changed identity',
     );
     await reply(
@@ -495,7 +520,10 @@ try {
       'CONTEXT_MEMO',
       'Return our remembered verification word after restart, without tools.',
     );
-    check(loadPendingSessions(m).length === 0, 'Accepted native fork left a pending registration');
+    check(
+      loadPendingSessions(m).length === 0,
+      'Accepted native fork left a pending registration',
+    );
     report('provider-restart', {
       runtime,
       sameIdentity: true,
@@ -540,8 +568,10 @@ try {
   });
 } finally {
   for (const receipt of accepted)
-    await service['session.archive']({ target: receipt.target }).catch(() => {});
-  for (const session of loadSessions(m)) await killSession(m, session.name);
+    await service['session.archive']({ target: receipt.target }).catch(() => {
+      // the probe may have archived it already
+    });
+  for (const session of loadSessions(m)) await killTmuxSession(m, session.name);
   daemon.kill('SIGTERM');
   await daemon.exited;
   await local.close();

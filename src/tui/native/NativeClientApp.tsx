@@ -1,20 +1,16 @@
-import { Box, useInput, usePaste, useWindowSize } from 'ink';
+import { Box, usePaste, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { storedEntries } from '../../conversation/entries.ts';
+import { ConversationPane } from '../conversation/ConversationPane.tsx';
+import { useConversationView } from '../conversation/useConversationView.ts';
+import { useKeys } from '../hooks/useKeys.ts';
+import { TONE } from '../segments.ts';
 import { executeSlashCommand } from './commands.ts';
 import { ComposerBox, composerRowCount } from './components/ComposerBox.tsx';
 import { Panels, panelsRowCount } from './components/Panels.tsx';
-import {
-  applyPendingKey,
-  createPendingPromptDraft,
-  isPendingAcceptingText,
-  PendingPrompt,
-  type PendingPromptDraft,
-  pasteIntoPendingDraft,
-  pendingPromptRowCount,
-} from './components/PendingPrompt.tsx';
+import { PendingPrompt } from './components/PendingPrompt.tsx';
 import { SleepBanner, sleepBannerRowCount } from './components/SleepBanner.tsx';
 import { STATUS_BAR_ROWS, StatusBar } from './components/StatusBar.tsx';
-import { TimelineItem } from './components/TimelineItem.tsx';
 import {
   applyComposerInput,
   clearComposerDraft,
@@ -23,8 +19,16 @@ import {
   parseSlashInput,
 } from './composer.ts';
 import { useNativeSession } from './hooks/useNativeSession.ts';
-import { MAX_VISIBLE_CHOICES } from './pendingDraft.ts';
-import { buildHistoryTimeline, buildLiveTimelineEntries, windowTimelineLines } from './timeline.ts';
+import {
+  applyPendingKey,
+  createPendingPromptDraft,
+  isPendingAcceptingText,
+  MAX_VISIBLE_CHOICES,
+  type PendingPromptDraft,
+  pasteIntoPendingDraft,
+  pendingPromptRowCount,
+} from './pendingDraft.ts';
+import { storedMessages, unstoredEntries, withoutReasoning } from './timeline.ts';
 import type { NativeClientTransport, TerminalClientConfig } from './types.ts';
 
 const CTRL_C_CONFIRM_MS = 2_500;
@@ -53,7 +57,6 @@ export function NativeClientApp({
   const { state, spin, isBusy } = session;
 
   const [composer, setComposer] = useState(() => createComposerState());
-  const [scrollOffset, setScrollOffset] = useState(0);
   const [ctrlCConfirm, setCtrlCConfirm] = useState(false);
   const ctrlCTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -92,31 +95,14 @@ export function NativeClientApp({
     }
   }, []);
 
-  const historyTimeline = useMemo(
-    () => buildHistoryTimeline(state.transcriptMessages, state.showReasoning),
-    [state.transcriptMessages, state.showReasoning],
-  );
-  const timelineEntries = useMemo(() => {
-    const live = buildLiveTimelineEntries(
-      {
-        optimisticMessages: state.optimisticMessages,
-        liveItemOrder: state.liveItemOrder,
-        liveItems: state.liveItems,
-        notices: state.notices,
-        showReasoning: state.showReasoning,
-      },
-      historyTimeline.seenMsgIds,
-      historyTimeline.seenToolIds,
-    );
-    return live.length === 0 ? historyTimeline.entries : [...historyTimeline.entries, ...live];
-  }, [
-    historyTimeline,
-    state.optimisticMessages,
-    state.liveItemOrder,
-    state.liveItems,
-    state.notices,
-    state.showReasoning,
-  ]);
+  const messages = storedMessages(state);
+  const stored = useMemo(() => storedEntries(messages), [messages]);
+  const { optimisticMessages, live, notices, showReasoning } = state;
+  const entries = useMemo(() => {
+    const now = unstoredEntries({ optimisticMessages, live, notices }, stored);
+    const all = now.length === 0 ? stored.entries : [...stored.entries, ...now];
+    return showReasoning ? all : withoutReasoning(all);
+  }, [stored, optimisticMessages, live, notices, showReasoning]);
 
   const composerDisabled =
     activePending !== undefined ||
@@ -133,7 +119,9 @@ export function NativeClientApp({
 
   // Allocate vertical rows strictly within `height` so small terminals never overflow.
   let remainingRows = Math.max(0, height - STATUS_BAR_ROWS);
-  const maxComposerLines = composerDisabled ? 1 : Math.max(1, Math.min(5, remainingRows - 4));
+  const maxComposerLines = composerDisabled
+    ? 1
+    : Math.max(1, Math.min(5, remainingRows - 4));
   const compRows = Math.min(
     composerRowCount(composer, width, composerDisabled, maxComposerLines),
     remainingRows,
@@ -144,7 +132,11 @@ export function NativeClientApp({
     activePending !== undefined && pendingDraft !== null
       ? Math.max(1, Math.min(MAX_VISIBLE_CHOICES, remainingRows - 6))
       : MAX_VISIBLE_CHOICES;
-  const rawPendingRows = pendingPromptRowCount(activePending, pendingDraft, pendingMaxChoices);
+  const rawPendingRows = pendingPromptRowCount(
+    activePending,
+    pendingDraft,
+    pendingMaxChoices,
+  );
   const pendingRows = Math.min(rawPendingRows, remainingRows);
   remainingRows = Math.max(0, remainingRows - pendingRows);
 
@@ -154,36 +146,39 @@ export function NativeClientApp({
   remainingRows = Math.max(0, remainingRows - bannerRows);
 
   const panelBudget = Math.max(0, remainingRows - Math.min(remainingRows, 2));
-  const panelRows = panelsRowCount(state.plan, state.subagents, state.showPlan, panelBudget);
+  const panelRows = panelsRowCount(
+    state.plan,
+    state.subagents,
+    state.showPlan,
+    panelBudget,
+  );
   const availableTimelineRows = Math.max(0, remainingRows - panelRows);
 
-  const timelineWindow = useMemo(
-    () =>
-      windowTimelineLines(
-        timelineEntries,
-        width,
-        availableTimelineRows,
-        scrollOffset,
-        state.detail,
-      ),
-    [timelineEntries, width, availableTimelineRows, scrollOffset, state.detail],
-  );
+  const conversation = useConversationView({
+    conversation: transport.target.threadId,
+    entries,
+    history: state.history,
+    older: session.older,
+    width,
+    height: availableTimelineRows,
+    detail: state.detail,
+  });
 
   // Refs keep paste/input handlers reading fresh state without re-subscribing listeners.
   const activePendingRef = useRef(activePending);
   activePendingRef.current = activePending;
   const pendingDraftRef = useRef(pendingDraft);
   pendingDraftRef.current = pendingDraft;
-  const availableRowsRef = useRef(availableTimelineRows);
-  availableRowsRef.current = availableTimelineRows;
-  const maxScrollRef = useRef(Math.max(0, timelineWindow.totalLines - availableTimelineRows));
-  maxScrollRef.current = Math.max(0, timelineWindow.totalLines - availableTimelineRows);
 
   // Single top-level paste handler: routes cleanly to active PendingPrompt text field or Composer.
   usePaste((pasted) => {
     const pending = activePendingRef.current;
     const draft = pendingDraftRef.current;
-    if (pending !== undefined && draft !== null && isPendingAcceptingText(pending, draft)) {
+    if (
+      pending !== undefined &&
+      draft !== null &&
+      isPendingAcceptingText(pending, draft)
+    ) {
       setPendingDraft(pasteIntoPendingDraft(pending, draft, pasted));
       return;
     }
@@ -216,13 +211,13 @@ export function NativeClientApp({
         });
         return;
       }
-      setScrollOffset(0);
+      conversation.toEnd();
       void session.sendMessage(submitted);
     },
-    [transport, state, session, onDetach],
+    [transport, state, session, onDetach, conversation],
   );
 
-  useInput((input, key) => {
+  useKeys((input, key) => {
     // Ctrl+D always detaches cleanly without stopping the managed session.
     if (key.ctrl && input.toLowerCase() === 'd') {
       clearCtrlCConfirm();
@@ -262,17 +257,13 @@ export function NativeClientApp({
 
     clearCtrlCConfirm();
 
-    // Timeline scrolling
-    if (key.pageUp) {
-      const step = Math.max(1, Math.floor(availableRowsRef.current / 2));
-      setScrollOffset((prev) => Math.min(maxScrollRef.current, prev + step));
-      return;
+    if (key.pageUp || key.pageDown) {
+      const page = Math.max(1, availableTimelineRows - 1);
+      return conversation.scrollBy(key.pageUp ? -page : page);
     }
-    if (key.pageDown) {
-      const step = Math.max(1, Math.floor(availableRowsRef.current / 2));
-      setScrollOffset((prev) => Math.max(0, prev - step));
-      return;
-    }
+    // Home and End belong to the line being typed while there is one.
+    if (composer.text === '' && key.home) return conversation.toStart();
+    if (composer.text === '' && key.end) return conversation.toEnd();
 
     // Pending approval/input prompt takes priority over composer
     if (activePending !== undefined && pendingDraft !== null) {
@@ -312,7 +303,7 @@ export function NativeClientApp({
   });
 
   return (
-    <Box flexDirection="column" width={width} height={height} overflow="hidden">
+    <Box flexDirection='column' width={width} height={height} overflow='hidden'>
       <StatusBar state={state} width={width} spin={spin} isBusy={isBusy} />
       <Panels
         plan={state.plan}
@@ -322,17 +313,13 @@ export function NativeClientApp({
         spin={spin}
         maxRows={panelBudget}
       />
-      <Box
-        flexDirection="column"
-        flexGrow={1}
-        height={availableTimelineRows}
+      <ConversationPane
+        view={conversation}
         width={width}
-        overflow="hidden"
-      >
-        {timelineWindow.lines.map((line) => (
-          <TimelineItem key={line.key} line={line} width={width} spin={spin} />
-        ))}
-      </Box>
+        spin={spin}
+        color={TONE.accent}
+        empty={isBusy ? '' : 'no messages yet'}
+      />
       {showBanner && (
         <SleepBanner
           status={state.connectionStatus}
@@ -357,11 +344,13 @@ export function NativeClientApp({
         disabled={composerDisabled}
         disabledHint={composerDisabledHint}
         maxLines={maxComposerLines}
-        isWorking={state.sessionState === 'working' || state.sessionState === 'compacting'}
+        isWorking={
+          state.sessionState === 'working' || state.sessionState === 'compacting'
+        }
         isSleeping={state.connectionStatus === 'sleeping'}
         ctrlCConfirm={ctrlCConfirm}
-        canScrollUp={timelineWindow.canScrollUp}
-        canScrollDown={timelineWindow.canScrollDown}
+        canScrollUp={conversation.above}
+        canScrollDown={conversation.below > 0}
       />
     </Box>
   );

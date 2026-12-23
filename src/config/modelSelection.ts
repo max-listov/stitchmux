@@ -1,8 +1,11 @@
 import { AppError } from 'stitchkit';
 import { z } from 'zod';
-import { nativeModelProvider, withCodexCatalogRuntime } from '../agent/codex/catalogRuntime.ts';
+import {
+  nativeModelProvider,
+  withCodexCatalogRuntime,
+} from '../agent/codex/catalogRuntime.ts';
+import { effortAccepted } from '../control/effort.ts';
 import { refusals } from '../control/schema/refusals.ts';
-import { effortAccepted } from '../control/selection.ts';
 import { modelSelectionLabel } from '../runtime/selectionSchema.ts';
 import type { MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
@@ -49,7 +52,9 @@ export async function validateModelSelection(
               ...(cursor === null ? {} : { cursor }),
             }),
           );
-        const matched = result.data.find((model) => (model.model ?? model.id) === selection.model);
+        const matched = result.data.find(
+          (model) => (model.model ?? model.id) === selection.model,
+        );
         if (matched !== undefined) {
           if (!effortAccepted(matched, selection.effort))
             throw refusals.errors.UNSUPPORTED({
@@ -64,7 +69,11 @@ export async function validateModelSelection(
     });
   } catch (error) {
     if (error instanceof AppError) throw error;
-    log.error({ msg: 'managed model selection refused', selection, reason: String(error) });
+    log.error({
+      msg: 'managed model selection refused',
+      selection,
+      reason: String(error),
+    });
     // The key is the caller's own input and the catalog publishes it, so naming it discloses
     // nothing; the reason stays owner-side because it can name host launch configuration.
     throw refusals.errors.MODEL_UNAVAILABLE({

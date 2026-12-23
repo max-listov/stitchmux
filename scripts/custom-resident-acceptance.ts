@@ -7,7 +7,9 @@ import { check, type NativeImageProbe, report } from './native-image-steering-fi
 
 /** Run in a background acceptance process; never block an interactive agent turn on this window. */
 export async function customResident(p: NativeImageProbe, receipt: ControlCreateReceipt) {
-  const session = loadSessions(p.machine).find((row) => row.uuid === receipt.target.threadId);
+  const session = loadSessions(p.machine).find(
+    (row) => row.uuid === receipt.target.threadId,
+  );
   check(session, 'Resident registration missing');
   const snapshot = readManagedRuntimeStatus(p.machine, session).snapshot;
   check(snapshot, 'Positive live baseline missing');
@@ -26,22 +28,28 @@ export async function customResident(p: NativeImageProbe, receipt: ControlCreate
   for (let n = 0; n < 100; n++) await read();
   for (let n = 0; n < 10; n++) await Promise.all(Array.from({ length: 10 }, read));
   const measurement = () => {
-    const result = Bun.spawnSync(['ps', '-p', String(snapshot.pid), '-o', 'time=', '-o', 'rss='], {
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
+    const result = Bun.spawnSync(
+      ['ps', '-p', String(snapshot.pid), '-o', 'time=', '-o', 'rss='],
+      {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    );
     check(result.exitCode === 0, 'Resident process disappeared');
     const fields = result.stdout.toString().trim().split(/\s+/);
     const parts = (fields[0] ?? '').split(':').map(Number);
     const cpu = parts.length === 2 ? (parts[0] ?? 0) * 60 + (parts[1] ?? 0) : NaN;
     const rssKiB = Number(fields[1]);
-    check(Number.isFinite(cpu) && Number.isFinite(rssKiB), 'Process measurement unavailable');
+    check(
+      Number.isFinite(cpu) && Number.isFinite(rssKiB),
+      'Process measurement unavailable',
+    );
     return { cpu, rssKiB };
   };
-  const start = performance.now(),
-    baseline = measurement();
-  let maxRssKiB = baseline.rssKiB,
-    samples = 0;
+  const start = performance.now();
+  const baseline = measurement();
+  let maxRssKiB = baseline.rssKiB;
+  let samples = 0;
   report('resident-started', { pid: snapshot.pid, windowMs: 900_000, baseline });
   while (performance.now() - start < 900_000) {
     await Bun.sleep(5000);
@@ -50,10 +58,10 @@ export async function customResident(p: NativeImageProbe, receipt: ControlCreate
     maxRssKiB = Math.max(maxRssKiB, current.rssKiB);
     samples++;
   }
-  const last = measurement(),
-    elapsedMs = performance.now() - start;
-  const after = await stat(database),
-    afterWal = await stat(`${database}-wal`).catch(() => null);
+  const last = measurement();
+  const elapsedMs = performance.now() - start;
+  const after = await stat(database);
+  const afterWal = await stat(`${database}-wal`).catch(() => null);
   check(
     before.mtimeMs === after.mtimeMs && beforeWal?.mtimeMs === afterWal?.mtimeMs,
     'Prepared reads mutated canonical history',
@@ -63,8 +71,9 @@ export async function customResident(p: NativeImageProbe, receipt: ControlCreate
     final.nativeProfile?.turnId === frame.nativeProfile?.turnId,
     'Resident window started another model run',
   );
-  const statusBytes = (await readFile(join(managedRuntimeRoot(p.machine, session), 'status.json')))
-    .byteLength;
+  const statusBytes = (
+    await readFile(join(managedRuntimeRoot(p.machine, session), 'status.json'))
+  ).byteLength;
   check(statusBytes <= 128 * 1024, 'Prepared status exceeded its bound');
   latencies.sort((a, b) => a - b);
   report('resident-pass', {

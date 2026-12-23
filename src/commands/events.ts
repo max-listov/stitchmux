@@ -1,4 +1,5 @@
 import { loadMachineConfig } from '../config/machine.ts';
+import { processEnv } from '../env.ts';
 import { followEvents, readEvents } from '../events/feed.ts';
 import type { SessionEvent } from '../types.ts';
 import { humanizeDuration } from '../util/duration.ts';
@@ -81,7 +82,7 @@ export function framedLine(event: SessionEvent): string {
  */
 export function resumeCursor(
   name: string | undefined,
-  env: Record<string, string | undefined> = process.env,
+  env: Record<string, string | undefined> = processEnv,
 ): string | undefined {
   return name === undefined ? undefined : env[name];
 }

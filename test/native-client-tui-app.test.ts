@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { render } from 'ink-testing-library';
 import { createElement } from 'react';
 import type { ControlNativeSnapshot } from '../src/control/schema/native.ts';
-import { utf8ByteLength } from '../src/control/schema/nativeStreamWire.ts';
 import { refusals } from '../src/control/schema/refusals.ts';
 import { NativeClientApp } from '../src/tui/native/NativeClientApp.tsx';
 import { DEFAULT_TERMINAL_CLIENT_CONFIG } from '../src/tui/native/types.ts';
+import { utf8ByteLength } from '../src/util/redactText.ts';
 import {
   createMockTransport,
   makeMessageReceipt,
@@ -19,7 +19,9 @@ import {
 
 describe('NativeClientApp UI, controls, and viewport integration', () => {
   test('strictly bounds rendered height <= rows even with 65-line streaming output, and stays idle with zero extra frames', async () => {
-    const longText = Array.from({ length: 65 }, (_, i) => `Stream row ${i + 1}`).join('\n');
+    const longText = Array.from({ length: 65 }, (_, i) => `Stream row ${i + 1}`).join(
+      '\n',
+    );
     const transport = createMockTransport({
       async *watchNative(_cursor, signal) {
         yield makeSnapshot({
@@ -117,7 +119,9 @@ describe('NativeClientApp UI, controls, and viewport integration', () => {
     expect(detaches).toBe(0);
 
     // Transition to idle
-    snapHolder.push?.(makeSnapshot({ sequence: 2, reset: null, state: 'idle', turn: null }));
+    snapHolder.push?.(
+      makeSnapshot({ sequence: 2, reset: null, state: 'idle', turn: null }),
+    );
     await waitFor(() => (screen.lastFrame() ?? '').includes('idle'));
 
     // Type draft, single Ctrl+C clears draft without detaching
@@ -223,7 +227,9 @@ describe('NativeClientApp UI, controls, and viewport integration', () => {
     await waitFor(() => (screen.lastFrame() ?? '').includes('wake up'));
     screen.stdin.write('\r');
 
-    await waitFor(() => wakeCalls === 1 && sentBodies.includes('wake up') && watchCalls === 2);
+    await waitFor(
+      () => wakeCalls === 1 && sentBodies.includes('wake up') && watchCalls === 2,
+    );
     await waitFor(() => (screen.lastFrame() ?? '').includes('idle'));
 
     screen.unmount();

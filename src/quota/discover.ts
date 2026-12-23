@@ -9,16 +9,18 @@ import { claudeProfile } from '../agent/claude/profileRoot.ts';
 import { codexProfile } from '../agent/codex/profileRoot.ts';
 import { envFilePath } from '../agent/launch/launchInputs.ts';
 import { isAntigravityProfileBinding } from '../config/antigravityProfileSchema.ts';
+import { claudeProfileEntries } from '../config/claudeProfileSchema.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { HOME } from '../util/home.ts';
-import type { ProbeTarget } from './probe.ts';
+import { isRecord } from '../util/record.ts';
+import type { ProbeTarget } from './probeEnv.ts';
 
 /**
  * Every place on this machine an agent account is signed in, whether or not anyone is using it.
  *
  * A profile is a directory the vendor's program keeps a login in: a Claude config directory, a Codex
- * home. They are found three ways, because each misses something the others find — the profiles the
- * registered sessions declare (a session is the proof it is used), the default profile every program
+ * home. They are found four ways, because each misses something the others find — the profiles the
+ * machine lists, those its registered sessions run under (a session is the proof it is used), the default profile every program
  * has, and sibling directories in the home folder that hold a login (an account signed in by hand
  * that no session has been created for yet, which is exactly the one nobody would think to ask
  * about). A directory is a profile only if it holds a login, so a backup copy or a cache is not.
@@ -44,9 +46,8 @@ function holdsClaudeLogin(file: string): boolean {
   const cached = loginCache.get(file);
   if (cached?.stamp === stamp) return cached.holds;
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { oauthAccount?: unknown } | null;
-    const holds =
-      parsed !== null && typeof parsed === 'object' && parsed.oauthAccount !== undefined;
+    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    const holds = isRecord(parsed) && parsed.oauthAccount !== undefined;
     loginCache.set(file, { stamp, holds });
     return holds;
   } catch {
@@ -76,13 +77,19 @@ function siblings(home: string, prefix: '.claude' | '.codex'): string[] {
 
 /** By provider, the default profile before the others, then by key — stable across reads. */
 function ordered(found: ReadonlyMap<string, QuotaTarget>): QuotaTarget[] {
-  const rank = (t: QuotaTarget): string => `${t.provider}:${t.home === null ? '0' : '1'}:${t.key}`;
+  const rank = (t: QuotaTarget): string =>
+    `${t.provider}:${t.home === null ? '0' : '1'}:${t.key}`;
   return [...found.values()].sort((a, b) => rank(a).localeCompare(rank(b)));
 }
 
 export function discoverTargets(
   m: Pick<MachineConfig, 'projectsDir'> &
-    Partial<Pick<MachineConfig, 'antigravityBin' | 'antigravityDataDir' | 'antigravityProfiles'>>,
+    Partial<
+      Pick<
+        MachineConfig,
+        'antigravityBin' | 'antigravityDataDir' | 'antigravityProfiles' | 'claudeProfiles'
+      >
+    >,
   sessions: readonly Session[],
   opts: { scan?: boolean; home?: string } = {},
 ): QuotaTarget[] {
@@ -125,7 +132,9 @@ export function discoverTargets(
         session.name,
       );
     } else if (session.agent === 'antigravity') {
-      const binding = isAntigravityProfileBinding(session.profile) ? session.profile : undefined;
+      const binding = isAntigravityProfileBinding(session.profile)
+        ? session.profile
+        : undefined;
       const dir = binding?.dataDir ?? null;
       add(
         {
@@ -145,7 +154,8 @@ export function discoverTargets(
 
   if (holdsClaudeLogin(join(home, '.claude.json')))
     add({ provider: 'claude', key: 'claude:default', home: null, envFile: null }, null);
-  for (const dir of siblings(home, '.claude'))
+  const listed = claudeProfileEntries(m).flatMap(({ directory }) => directory ?? []);
+  for (const dir of new Set([...listed, ...siblings(home, '.claude')]))
     if (holdsClaudeLogin(join(dir, '.claude.json')))
       add({ provider: 'claude', key: `claude:${dir}`, home: dir, envFile: null }, null);
 
@@ -157,7 +167,15 @@ export function discoverTargets(
 
   if (antigravityBin(m) !== undefined) {
     if (antigravityAuthPresentAt(antigravityDataDir(m, home))) {
-      add({ provider: 'antigravity', key: 'antigravity:default', home: null, envFile: null }, null);
+      add(
+        {
+          provider: 'antigravity',
+          key: 'antigravity:default',
+          home: null,
+          envFile: null,
+        },
+        null,
+      );
     }
     for (const entry of Object.values(m.antigravityProfiles ?? {})) {
       if (antigravityAuthPresentAt(entry.dataDir)) {

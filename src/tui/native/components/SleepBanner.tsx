@@ -17,7 +17,7 @@ export function sleepBannerRowCount(status: NativeConnectionStatus): number {
   return 0;
 }
 
-export interface SleepBannerProps {
+interface SleepBannerProps {
   readonly status: NativeConnectionStatus;
   readonly failure: NativeFailureInfo | null;
   readonly width: number;
@@ -31,12 +31,21 @@ function SleepBannerImpl({ status, failure, width, spin }: SleepBannerProps) {
 
   if (status === 'sleeping') {
     return (
-      <Box flexDirection="column" width={safeW} borderStyle="round" borderColor="blue" paddingX={1}>
-        <Txt bold color="blue">
+      <Box
+        flexDirection='column'
+        width={safeW}
+        borderStyle='round'
+        borderColor='blue'
+        paddingX={1}
+      >
+        <Txt bold color='blue'>
           {clipWidth('Session is sleeping (idle, not reconnecting)', innerW)}
         </Txt>
         <Txt dim>
-          {clipWidth('[w] Wake now · Type a message to wake & send · [Ctrl+D] Detach', innerW)}
+          {clipWidth(
+            '[w] Wake now · Type a message to wake & send · [Ctrl+D] Detach',
+            innerW,
+          )}
         </Txt>
       </Box>
     );
@@ -45,17 +54,20 @@ function SleepBannerImpl({ status, failure, width, spin }: SleepBannerProps) {
   if (status === 'waking') {
     return (
       <Box
-        flexDirection="column"
+        flexDirection='column'
         width={safeW}
-        borderStyle="round"
-        borderColor="yellow"
+        borderStyle='round'
+        borderColor='yellow'
         paddingX={1}
       >
-        <Txt bold color="yellow">
+        <Txt bold color='yellow'>
           {clipWidth(`${spin} Waking session…`, innerW)}
         </Txt>
         <Txt dim>
-          {clipWidth('Waiting for native runtime to come online · [Ctrl+D] Detach', innerW)}
+          {clipWidth(
+            'Waiting for native runtime to come online · [Ctrl+D] Detach',
+            innerW,
+          )}
         </Txt>
       </Box>
     );
@@ -71,8 +83,14 @@ function SleepBannerImpl({ status, failure, width, spin }: SleepBannerProps) {
   const actions = status === 'error' ? '[r] Retry · [Ctrl+D] Detach' : '[Ctrl+D] Detach';
 
   return (
-    <Box flexDirection="column" width={safeW} borderStyle="round" borderColor="red" paddingX={1}>
-      <Txt bold color="red">
+    <Box
+      flexDirection='column'
+      width={safeW}
+      borderStyle='round'
+      borderColor='red'
+      paddingX={1}
+    >
+      <Txt bold color='red'>
         {clipWidth(sanitize(title), innerW)}
       </Txt>
       <Txt dim>{clipWidth(`${sanitize(detail)} · ${actions}`, innerW)}</Txt>

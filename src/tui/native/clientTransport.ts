@@ -1,11 +1,9 @@
 import {
   createServiceFetch,
   createWireClient,
-  type StreamItem,
   type WireClient,
 } from '@stitchwire/client';
 import { AppError } from 'stitchkit/contract';
-import type { ClientFetch } from 'stitchkit/http';
 import { sameTarget } from '../../chat/identity.ts';
 import { formatCursor } from '../../chat/logFeed.ts';
 import { CHAT_GENERATION } from '../../chat/messageSchema.ts';
@@ -24,18 +22,19 @@ import {
   NativeStreamFrameUnrepresentable,
   STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
   STITCHMUX_NATIVE_STREAM_PROFILE,
-  utf8ByteLength,
 } from '../../control/schema/nativeStreamWire.ts';
 import { refusals } from '../../control/schema/refusals.ts';
 import {
   type ControlUnaryClient,
   createUnaryControlClient,
 } from '../../control/transport/boundary.ts';
-import { type ControlClientOptions, createControlClient } from '../../control/transport/client.ts';
+import { createControlClient } from '../../control/transport/client.ts';
+import type { ControlClientOptions } from '../../control/transport/connection.ts';
 import { controlSocket } from '../../control/transport/socketPath.ts';
 import { wireControlDescriptor } from '../../control/wire/descriptor.ts';
 import { isRemotePeer, remoteSocketPath } from '../../fleet/remoteTransport.ts';
 import type { MachineConfig } from '../../types.ts';
+import { utf8ByteLength } from '../../util/redactText.ts';
 import {
   abortableSleep,
   BoundedNdjsonSplitter,
@@ -52,16 +51,7 @@ import type {
   TerminalClientRemoteOrigin,
 } from './types.ts';
 
-export {
-  BoundedNdjsonSplitter,
-  classifyRemoteStreamEnd,
-  classifyRemoteStreamErrorFrame,
-  classifyRemoteWireError,
-  parseRemoteNativeStreamFrame,
-  REMOTE_COMPLETED_BACKOFF_MS,
-} from './remoteStream.ts';
-
-export const LOCAL_TERMINAL_ORIGIN: MessageAttribution = {
+const LOCAL_TERMINAL_ORIGIN: MessageAttribution = {
   applicationId: TERMINAL_CLIENT_APPLICATION_ID,
   channelId: TERMINAL_CLIENT_CHANNEL_ID,
   actor: 'human',
@@ -108,17 +98,24 @@ function buildUnaryOps(
   isRemote: boolean,
   remoteOrigin: TerminalClientRemoteOrigin | null,
   wrapError?: (e: unknown) => never,
-): Omit<NativeClientTransport, 'isRemote' | 'target' | 'watchNative' | 'watchChatLog' | 'close'> {
+): Omit<
+  NativeClientTransport,
+  'isRemote' | 'target' | 'watchNative' | 'watchChatLog' | 'close'
+> {
   const inv = async <I, O>(ep: Ep<I, O>, input: I, s?: AbortSignal): Promise<O> => {
     try {
-      return await (s && ep.withOptions ? ep.withOptions(input, { signal: s }) : ep(input));
+      return await (s && ep.withOptions
+        ? ep.withOptions(input, { signal: s })
+        : ep(input));
     } catch (e) {
       if (wrapError) wrapError(e);
       throw e;
     }
   };
   const wt =
-    <I extends Record<string, unknown>, O>(ep: Ep<I & { target: ManagedPeerTarget }, O>) =>
+    <I extends Record<string, unknown>, O>(
+      ep: Ep<I & { target: ManagedPeerTarget }, O>,
+    ) =>
     (i: I, s?: AbortSignal) =>
       inv(ep, { target, ...i }, s);
   const byReg =
@@ -138,9 +135,7 @@ function buildUnaryOps(
         ControlNativeSnapshotSchema.parse(r),
       ),
     readTranscript: (i, s) => {
-      const clean: Record<string, unknown> = { target };
-      for (const [k, v] of Object.entries(i)) if (v !== undefined) clean[k] = v;
-      return inv(u['transcript.read'], clean as Parameters<(typeof u)['transcript.read']>[0], s);
+      return inv(u['transcript.read'], { target, ...i }, s);
     },
     sendMessage: async (i, s) =>
       inv(
@@ -152,7 +147,9 @@ function buildUnaryOps(
           origin: originFor(),
           body: i.body,
           defer: i.defer ?? true,
-          ...(i.registrationGeneration ? { registrationGeneration: i.registrationGeneration } : {}),
+          ...(i.registrationGeneration
+            ? { registrationGeneration: i.registrationGeneration }
+            : {}),
         },
         s,
       ),
@@ -198,18 +195,27 @@ export function createLocalNativeTransport(o: {
     target: o.target,
     ...buildUnaryOps(client, o.target, false, null),
     async *watchNative(cursor, signal) {
-      const stream = await client.watchNative.withOptions({ target: o.target, cursor }, { signal });
+      const stream = await client.watchNative.withOptions(
+        { target: o.target, cursor },
+        { signal },
+      );
       for await (const frame of stream) yield ControlNativeSnapshotSchema.parse(frame);
     },
     async *watchChatLog(signal) {
       const [ledger, outbox] = localState
-        ? await Promise.all([countLines(chatLedgerPath(o.m)), countLines(outboxPath(o.m))])
+        ? await Promise.all([
+            countLines(chatLedgerPath(o.m)),
+            countLines(outboxPath(o.m)),
+          ])
         : [0, 0];
-      const since = localState ? formatCursor({ gen: CHAT_GENERATION, ledger, outbox }) : null;
+      const since = localState
+        ? formatCursor({ gen: CHAT_GENERATION, ledger, outbox })
+        : null;
       const baselineMs = Date.now() - 1_000;
       const stream = await client.watchChatLog.withOptions({ since }, { signal });
       for await (const f of stream) {
-        if (f.kind !== 'row' || !f.row.target || !sameTarget(f.row.target, o.target)) continue;
+        if (f.kind !== 'row' || !f.row.target || !sameTarget(f.row.target, o.target))
+          continue;
         if (since === null && Date.parse(f.row.ts) < baselineMs) continue;
         yield f.row;
       }
@@ -244,7 +250,7 @@ async function* watchRemoteStream(
         },
         { signal },
       );
-      for await (const item of feed as AsyncIterable<StreamItem>) {
+      for await (const item of feed) {
         if (item.kind === 'chunk' && item.frame.channel === 'stderr') {
           if (utf8ByteLength(stderr) < MAX_STDERR_BYTES)
             stderr += stderrDec.decode(item.data, { stream: true });
@@ -254,7 +260,8 @@ async function* watchRemoteStream(
           const v = classifyRemoteStreamErrorFrame(item.frame);
           failApp(v.code, v.status, v.retryable, v.message);
         }
-        const lines = item.kind === 'chunk' ? chunkLines(splitter, item) : splitter.flush();
+        const lines =
+          item.kind === 'chunk' ? chunkLines(splitter, item) : splitter.flush();
         for (const line of lines) {
           const f = parseRemoteNativeStreamFrame(line, item.frame.cursor);
           cur = f.cursor;
@@ -312,7 +319,7 @@ export function createRemoteNativeTransport(o: {
       to: o.target.machine,
       baseUrl: 'http://stitchmux.local',
       descriptor: wireControlDescriptor,
-    }) as unknown as ClientFetch,
+    }),
     { timeoutMs: 30_000 },
   );
   return {
@@ -320,7 +327,8 @@ export function createRemoteNativeTransport(o: {
     target: o.target,
     ...buildUnaryOps(unary, o.target, true, o.remoteOrigin, throwWire),
     watchChatLog: undefined,
-    watchNative: (cursor, signal) => watchRemoteStream(wire, o.target, cursor, signal, o.sleep),
+    watchNative: (cursor, signal) =>
+      watchRemoteStream(wire, o.target, cursor, signal, o.sleep),
     close: async () => wire.close(),
   };
 }
@@ -335,5 +343,9 @@ export function createNativeClientTransport(o: {
   const { m, target, remoteOrigin = null, clientOptions } = o;
   return (o.isRemote ?? target.machine !== m.rcPrefix)
     ? createRemoteNativeTransport({ m, target, remoteOrigin })
-    : createLocalNativeTransport({ m, target, ...(clientOptions ? { clientOptions } : {}) });
+    : createLocalNativeTransport({
+        m,
+        target,
+        ...(clientOptions ? { clientOptions } : {}),
+      });
 }

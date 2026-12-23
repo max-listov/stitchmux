@@ -5,12 +5,16 @@ import { join } from 'node:path';
 import {
   computeStamp,
   currentRuntimeBundleInfo,
-  LaunchStampSchema,
   launchStaleReasons,
   staleReasons,
 } from '../src/agent/launch/launchStamp.ts';
+import { LaunchStampSchema } from '../src/agent/launch/launchStampSchema.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
+import { restartAnswer } from '../src/inventory/restart.ts';
 import { SessionSchema } from '../src/session/schema.ts';
+import { writeLaunchStamp } from '../src/session/status.ts';
+import { promptInvocation } from '../src/util/env.ts';
+import { record } from './helpers/present.ts';
 
 const machine = (over: Record<string, unknown> = {}) =>
   MachineConfigSchema.parse({
@@ -32,10 +36,15 @@ const session = (over: Record<string, unknown> = {}) =>
     ...over,
   });
 
-const stamp = (s = session(), m = machine()) => ({ ...computeStamp(s, m, 'stitchmux'), ts: 0 });
+const stamp = (s = session(), m = machine()) => ({
+  ...computeStamp(s, m, 'stitchmux'),
+  ts: 0,
+});
 
 test('a fresh session is not stale', () => {
-  expect(staleReasons(stamp(), computeStamp(session(), machine(), 'stitchmux'))).toEqual([]);
+  expect(staleReasons(stamp(), computeStamp(session(), machine(), 'stitchmux'))).toEqual(
+    [],
+  );
 });
 
 test('a row whose runtime this reader cannot resolve is UNKNOWN, not a failed listing', () => {
@@ -43,7 +52,9 @@ test('a row whose runtime this reader cannot resolve is UNKNOWN, not a failed li
   const launched = machine({ opencodeBin: '/opt/opencode' });
   const reader = machine();
   // The recipe really cannot be built for this reader — otherwise this test would prove nothing.
-  expect(() => computeStamp(s, reader, 'stitchmux')).toThrow('Native executable is unavailable');
+  expect(() => computeStamp(s, reader, 'stitchmux')).toThrow(
+    'Native executable is unavailable',
+  );
   // Unmeasured, with its cause — neither "nothing to pick up" nor a restart reason.
   expect(launchStaleReasons(stamp(s, launched), s, reader, 'stitchmux')).toEqual({
     reasons: [],
@@ -82,7 +93,10 @@ test('turning chat on is named as such — the case a version check would miss e
 test('permission mode and prompt modules are named separately', () => {
   const base = stamp();
   expect(
-    staleReasons(base, computeStamp(session({ permissionMode: 'plan' }), machine(), 'stitchmux')),
+    staleReasons(
+      base,
+      computeStamp(session({ permissionMode: 'plan' }), machine(), 'stitchmux'),
+    ),
   ).toContain('mode');
   expect(
     staleReasons(
@@ -106,7 +120,9 @@ test('a release that changed nothing about this session asks for nothing', () =>
   // argv, not a path), the mode and the flags are all inside the hash, and hooks resolve the binary
   // when they run. So a differing version alone must ask for nothing.
   const older = { ...stamp(), version: '0.0.1' };
-  expect(staleReasons(older, computeStamp(session(), machine(), 'stitchmux'))).toEqual([]);
+  expect(staleReasons(older, computeStamp(session(), machine(), 'stitchmux'))).toEqual(
+    [],
+  );
 });
 
 test('an older binary does NOT mask a real change', () => {
@@ -114,7 +130,10 @@ test('an older binary does NOT mask a real change', () => {
   // an older stitchmux whose recipe also changed still reports the actual cause.
   const older = { ...stamp(), version: '0.0.1', chatEnabled: false };
   expect(
-    staleReasons(older, computeStamp(session({ chatEnabled: true }), machine(), 'stitchmux')),
+    staleReasons(
+      older,
+      computeStamp(session({ chatEnabled: true }), machine(), 'stitchmux'),
+    ),
   ).toEqual(['chat']);
   const reworded = { ...stamp(), version: '0.0.1' };
   expect(
@@ -129,7 +148,11 @@ test("anything else the launch recipe covers surfaces as 'config'", () => {
   // e.g. a reworded prompt or changed extraFlags — reported only when nothing more specific explains
   // it, so the message stays as precise as the evidence allows.
   const before = stamp();
-  const after = computeStamp(session(), machine({ extraFlags: ['--verbose'] }), 'stitchmux');
+  const after = computeStamp(
+    session(),
+    machine({ extraFlags: ['--verbose'] }),
+    'stitchmux',
+  );
   expect(staleReasons(before, after)).toEqual(['config']);
 });
 
@@ -139,7 +162,9 @@ test('what the launch injects through the ENVIRONMENT is part of the recipe', ()
   // could not see it, and every session started before that capability existed kept RECEIVING while
   // silently unable to SEND. The column said a restart would change nothing.
   const before = { ...stamp(), envKeys: ['STITCHMUX_SESSION'] };
-  expect(staleReasons(before, computeStamp(session(), machine(), 'stitchmux'))).toEqual(['env']);
+  expect(staleReasons(before, computeStamp(session(), machine(), 'stitchmux'))).toEqual([
+    'env',
+  ]);
 });
 
 test('env keys are compared as a SET — order is not a change', () => {
@@ -152,7 +177,9 @@ test('a stamp written before env was recorded is UNKNOWN, never stale', () => {
   // Same doctrine as a missing stamp: a field that did not exist says nothing about that launch.
   // Reporting it as stale would have flagged the whole fleet the moment this field shipped.
   const older = { ...stamp(), envKeys: null };
-  expect(staleReasons(older, computeStamp(session(), machine(), 'stitchmux'))).toEqual([]);
+  expect(staleReasons(older, computeStamp(session(), machine(), 'stitchmux'))).toEqual(
+    [],
+  );
 });
 
 test('values never enter the stamp — only names', () => {
@@ -195,7 +222,9 @@ test('resident native owners report runtime-bundle when the installed bundle cha
     ...computeStamp(claudeNative, m, 'stitchmux', bundleA),
     ts: 1_000_500,
   };
-  expect(launchStaleReasons(claudeNativeStampA, claudeNative, m, 'stitchmux', bundleB)).toEqual({
+  expect(
+    launchStaleReasons(claudeNativeStampA, claudeNative, m, 'stitchmux', bundleB),
+  ).toEqual({
     reasons: ['runtime-bundle'],
     unknown: null,
   });
@@ -203,7 +232,7 @@ test('resident native owners report runtime-bundle when the installed bundle cha
   // Positive control (legacy native stamp written before runtimeBundle existed):
   // parsed with default null and flagged when stamp.ts predates the installed bundle mtime.
   const legacyRaw = { ...agyStampA };
-  delete (legacyRaw as Record<string, unknown>).runtimeBundle;
+  delete record(legacyRaw).runtimeBundle;
   const legacyParsed = LaunchStampSchema.parse(legacyRaw);
   expect(legacyParsed.runtimeBundle).toBeUndefined();
   expect(launchStaleReasons(legacyParsed, agy, m, 'stitchmux', bundleB)).toEqual({
@@ -225,7 +254,10 @@ test('resident native owners report runtime-bundle when the installed bundle cha
   });
 
   // Negative control: interactive TUI session never records runtimeBundle and never flags on bundle swap.
-  const tuiStampA = { ...computeStamp(claudeTui, m, 'stitchmux', bundleA), ts: 1_000_500 };
+  const tuiStampA = {
+    ...computeStamp(claudeTui, m, 'stitchmux', bundleA),
+    ts: 1_000_500,
+  };
   expect(tuiStampA.runtimeBundle).toBeNull();
   expect(launchStaleReasons(tuiStampA, claudeTui, m, 'stitchmux', bundleB)).toEqual({
     reasons: [],
@@ -249,4 +281,19 @@ test('resident native owners report runtime-bundle when the installed bundle cha
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a screen may show an old answer about a restart, but never one about another launch', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'stitchmux-restart-'));
+  const m = machine({ stateDir: dir });
+  const s = session({ name: 'restart-age', dir });
+  writeLaunchStamp(s.name, computeStamp(s, m, promptInvocation()));
+  expect(restartAnswer(m, s, 60_000).reasons).toEqual([]);
+  const edited = { ...s, flags: ['--verbose'] };
+  expect(restartAnswer(m, edited, 60_000).reasons).toEqual([]);
+  // Asked for now, it is measured now.
+  expect(restartAnswer(m, edited, 0).reasons).not.toEqual([]);
+  await Bun.sleep(2);
+  writeLaunchStamp(s.name, computeStamp(edited, m, promptInvocation()));
+  expect(restartAnswer(m, edited, 60_000).reasons).toEqual([]);
 });

@@ -38,9 +38,13 @@ class SnapshotReaders<T> {
   subscribe(signal: AbortSignal, sequence: number): AsyncIterable<T> {
     signal.throwIfAborted();
     if (this.stopped)
-      throw refusals.errors.UNAVAILABLE({ message: `${this.options.label} publisher is stopped` });
+      throw refusals.errors.UNAVAILABLE({
+        message: `${this.options.label} publisher is stopped`,
+      });
     if (this.readers.size >= this.options.limit)
-      throw refusals.errors.BUSY({ message: `${this.options.label} subscriber limit reached` });
+      throw refusals.errors.BUSY({
+        message: `${this.options.label} subscriber limit reached`,
+      });
     const channel = createBoundedChannel<number>({
       policy: 'latest',
       maxItems: 1,

@@ -9,6 +9,7 @@ import { ControlPublisher } from '../src/control/publisher.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { present } from './helpers/present.ts';
 import { makeChatMessage, makeMachine } from './helpers.ts';
 
 /** The next `count` frames of a stream, read without closing it. */
@@ -48,7 +49,7 @@ test('a program follows the chat log through the client, from the frames the com
     // The command's producer gives the same frames for the same log.
     const printed: LogFrame[] = [];
     followLog(m, ZERO_CURSOR, (frame) => printed.push(frame))();
-    expect(printed).toEqual([...opening, written as LogFrame]);
+    expect(printed).toEqual([...opening, present(written, 'written')]);
 
     // A reader resumes from the last cursor it was handed and is given only what came after.
     const later = new AbortController();
@@ -57,17 +58,15 @@ test('a program follows the chat log through the client, from the frames the com
       const resumed = await take(
         (
           await client.watchChatLog.withOptions(
-            { since: (opening[1] as LogFrame).cursor },
+            { since: present(opening[1], 'opening[1]').cursor },
             { signal: later.signal },
           )
         )[Symbol.asyncIterator](),
         3,
       );
-      expect(resumed.map((frame) => (frame.kind === 'row' ? frame.row.body : 'machine'))).toEqual([
-        'machine',
-        'and the kestrel',
-        'third',
-      ]);
+      expect(
+        resumed.map((frame) => (frame.kind === 'row' ? frame.row.body : 'machine')),
+      ).toEqual(['machine', 'and the kestrel', 'third']);
     } finally {
       later.abort();
     }

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { AttachmentReferencesSchema } from '../../attachments/reference.ts';
 import { CommunicationAuthorizationInputSchema } from '../../chat/communicationAuthorizationSchema.ts';
 import { DeliveryHoldSchema } from '../../chat/holdKind.ts';
-import { ManagedPeerOutputSchema } from '../../chat/identitySchema.ts';
+import { ManagedPeerOutputSchema, ManagedPeerSchema } from '../../chat/identitySchema.ts';
 import {
   MessageAttributionSchema,
   MessageOriginSchema,
@@ -49,7 +49,10 @@ export const ControlMessageSchema = ControlTargetSchema.extend({
   // here, where the target is unknown, the requirement became "supply a value that does not exist",
   // and it closed the only route an application has for a human's message. It is asked in the
   // handler instead, which knows the session (see `acceptControlMessage`).
-  .refine((value) => value.body.length > 0 || value.images.length > 0, 'Message input is empty');
+  .refine(
+    (value) => value.body.length > 0 || value.images.length > 0,
+    'Message input is empty',
+  );
 export type ControlMessage = z.input<typeof ControlMessageSchema>;
 export const ControlMessageReceiptSchema = z.object({
   messageId: z.uuid(),
@@ -72,7 +75,13 @@ export const ControlMessageReceiptSchema = z.object({
  * By id, and only the caller's own: cancelling a letter another party sent would be reaching into
  * someone else's conversation.
  */
-export const ControlMessageCancelSchema = z.object({ messageId: z.uuid() }).strict();
+export const ControlMessageCancelSchema = z
+  .object({
+    messageId: z.uuid(),
+    /** The session a letter waits for on another machine: the ledger that holds it is there. */
+    target: ManagedPeerSchema.optional(),
+  })
+  .strict();
 export const ControlMessageCancelReceiptSchema = z.object({
   messageId: z.uuid(),
   /**
@@ -89,9 +98,30 @@ export const ControlMessageCancelReceiptSchema = z.object({
   outcome: z.enum(['cancelled', 'delivered', 'undeliverable', 'unknown', 'not-yours']),
 });
 
+/** Have a waiting letter read now: the same letter, into the turn that is running. */
+export const ControlMessageNowSchema = ControlTargetSchema.extend({
+  messageId: z.uuid(),
+}).strict();
+export const ControlMessageNowReceiptSchema = z.object({
+  messageId: z.uuid(),
+  /**
+   * `now` — it goes into the running turn, or starts one if there is none. `next` — the program of
+   * this session takes nothing while it works, so the letter comes as soon as the turn ends, its
+   * timer no longer counting. The others mean what they mean for `message.cancel`.
+   */
+  outcome: z.enum([
+    'now',
+    'next',
+    'delivered',
+    'cancelled',
+    'undeliverable',
+    'unknown',
+    'not-yours',
+  ]),
+});
+
 /** Read all undelivered, uncancelled pending messages queued for one managed session. */
-export const ControlMessagePendingReadSchema = ControlTargetSchema;
-export type ControlMessagePendingRead = z.input<typeof ControlMessagePendingReadSchema>;
+export type ControlMessagePendingRead = z.input<typeof ControlTargetSchema>;
 
 export const ControlMessagePendingItemSchema = z.object({
   messageId: z.uuid(),
@@ -102,13 +132,18 @@ export const ControlMessagePendingItemSchema = z.object({
   task: z.string().nullable(),
   notBefore: z.string().nullable(),
   cancellable: z.boolean(),
+  /** Whether `message.now` changes anything for it: it waits, and this caller may hurry it. Absent
+   *  from a machine that does not know the operation yet. */
+  hurryable: z.boolean().optional(),
 });
 export type ControlMessagePendingItem = z.infer<typeof ControlMessagePendingItemSchema>;
 
 export const ControlMessagePendingResultSchema = z.object({
   items: z.array(ControlMessagePendingItemSchema),
 });
-export type ControlMessagePendingResult = z.infer<typeof ControlMessagePendingResultSchema>;
+export type ControlMessagePendingResult = z.infer<
+  typeof ControlMessagePendingResultSchema
+>;
 
 export const ControlInterruptSchema = ControlTargetSchema.extend({
   generation: z.uuid(),

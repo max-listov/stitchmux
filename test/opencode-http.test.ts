@@ -18,8 +18,12 @@ test('native HTTP rejects oversized JSON and redirects before SDK decoding', asy
     },
   });
   try {
-    await expect((await boundedOpenCodeFetch(server.url)).text()).rejects.toThrow('bounded frame');
-    await expect(boundedOpenCodeFetch(new URL('/redirect', server.url))).rejects.toThrow();
+    await expect((await boundedOpenCodeFetch(server.url)).text()).rejects.toThrow(
+      'bounded frame',
+    );
+    await expect(
+      boundedOpenCodeFetch(new URL('/redirect', server.url)),
+    ).rejects.toThrow();
   } finally {
     await server.stop(true);
   }
@@ -35,7 +39,9 @@ test('native SSE limits apply per frame, including fragmented CRLF delimiters', 
         new ReadableStream<Uint8Array>({
           start(controller) {
             if (oversized)
-              controller.enqueue(Buffer.from(`data: ${'x'.repeat(OPENCODE_EVENT_MAX_BYTES)}`));
+              controller.enqueue(
+                Buffer.from(`data: ${'x'.repeat(OPENCODE_EVENT_MAX_BYTES)}`),
+              );
             else
               for (let i = 0; i < 12; i++) {
                 controller.enqueue(Buffer.from(`data: ${'x'.repeat(24_000)}\r\n\r`));
@@ -49,9 +55,9 @@ test('native SSE limits apply per frame, including fragmented CRLF delimiters', 
     },
   });
   try {
-    expect((await (await boundedOpenCodeFetch(server.url)).text()).length).toBeGreaterThan(
-      OPENCODE_EVENT_MAX_BYTES,
-    );
+    expect(
+      (await (await boundedOpenCodeFetch(server.url)).text()).length,
+    ).toBeGreaterThan(OPENCODE_EVENT_MAX_BYTES);
     await expect(
       (await boundedOpenCodeFetch(new URL('/large', server.url))).text(),
     ).rejects.toThrow('bounded frame');

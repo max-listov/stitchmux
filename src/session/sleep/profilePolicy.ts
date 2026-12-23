@@ -35,7 +35,8 @@ function canonicalDir(raw: string, baseDir: string, home = HOME): string {
   }
 }
 
-export type SessionProfileResult = { readonly key: string } | { readonly unavailable: string };
+export type SessionProfileResult =
+  { readonly key: string } | { readonly unavailable: string };
 
 /**
  * Resolve the canonical profile key that groups sessions sharing one provider account / Remote
@@ -81,7 +82,9 @@ export function sessionProfileKey(
     return { key: `codex:${canonicalDir(effective, session.dir, home)}` };
   }
   if (session.agent === 'antigravity') {
-    const binding = isAntigravityProfileBinding(session.profile) ? session.profile : undefined;
+    const binding = isAntigravityProfileBinding(session.profile)
+      ? session.profile
+      : undefined;
     const dataDir = binding
       ? antigravityProfileDataDir(m, binding, home)
       : antigravityDataDir(m, home);
@@ -139,7 +142,16 @@ export function evaluateSleepPolicy(input: {
   readonly forcePolicy?: boolean;
   readonly home?: string;
 }): SleepPolicyVerdict {
-  const { m, session, sessions, running, sleeping, blocked, states, forcePolicy = false } = input;
+  const {
+    m,
+    session,
+    sessions,
+    running,
+    sleeping,
+    blocked,
+    states,
+    forcePolicy = false,
+  } = input;
   const home = input.home ?? HOME;
   const profile = sessionProfileKey(session, m, home);
   if (forcePolicy) {
@@ -168,8 +180,10 @@ export function evaluateSleepPolicy(input: {
   if (minAwake <= 0) return { allowed: true, profileKey: profile.key };
   let otherHealthyAwake = 0;
   for (const other of sessions) {
-    if (other.name === session.name || other.archived || other.delegation !== undefined) continue;
-    if (!running.has(other.name) || sleeping.has(other.name) || blocked.has(other.name)) continue;
+    if (other.name === session.name || other.archived || other.delegation !== undefined)
+      continue;
+    if (!running.has(other.name) || sleeping.has(other.name) || blocked.has(other.name))
+      continue;
     if (states !== undefined && !isHealthyAwakeState(states.get(other.name))) continue;
     const otherProfile = sessionProfileKey(other, m, home);
     if ('key' in otherProfile && otherProfile.key === profile.key) {

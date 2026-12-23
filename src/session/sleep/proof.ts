@@ -5,15 +5,15 @@ import { providerFor } from '../../agent/index.ts';
 import { stableJson } from '../../agent/launch/launchInputs.ts';
 import { loadAcks } from '../../chat/ackLog.ts';
 import { loadCursors } from '../../chat/cursors.ts';
+import { loadLetters } from '../../chat/hurry.ts';
 import { managedPeer, managedPeerKey, sameTarget } from '../../chat/identity.ts';
-import { loadLedger } from '../../chat/ledger.ts';
 import { recentPaneSubmission } from '../../chat/paneSubmission.ts';
 import { isDue, letterState } from '../../chat/settlement.ts';
 import { readTurnState } from '../../chat/turnProgress.ts';
 import { SETTLE_MS } from '../../chat/turnState.ts';
 import { contextMutationPending } from '../../context/store.ts';
 import { refusals } from '../../control/schema/refusals.ts';
-import { delegationStopped } from '../../delegation/cancel.ts';
+import { delegationStopped } from '../../delegation/stopRecord.ts';
 import {
   isDescendantProcess,
   type ProcessSnapshot,
@@ -35,7 +35,11 @@ import { usesDirectSessionHost } from '../hostKind.ts';
 import { loadSessions } from '../registry.ts';
 import { readLifecycle, readWaiting, resolveLiveState } from '../status.ts';
 import { loadDeclaredMcpSpecs, matchesAnyMcpSpec } from './mcpSpecs.ts';
-import { classifyTuiProcessTree, isProviderExecutable, isShellExecutable } from './processTree.ts';
+import {
+  classifyTuiProcessTree,
+  isProviderExecutable,
+  isShellExecutable,
+} from './processTree.ts';
 import { type IdleProof, IdleProofSchema } from './schema.ts';
 
 /** Defense-in-depth footer detector for detached Claude background shells/agents. */
@@ -80,7 +84,8 @@ export async function listSessionPanes(
     if (!line) continue;
     const [paneId, pidRaw, agentPaneRaw] = line.split('|');
     const panePid = Number(pidRaw);
-    if (!paneId?.startsWith('%') || !Number.isSafeInteger(panePid) || panePid <= 1) continue;
+    if (!paneId?.startsWith('%') || !Number.isSafeInteger(panePid) || panePid <= 1)
+      continue;
     rows.push({
       paneId,
       panePid,
@@ -101,7 +106,7 @@ function isNonDelegatedNativeAllowedChild(
   row: ProcessSnapshot,
   ownerPid: number,
   providerPid: number,
-  agent: 'claude' | 'codex' | 'antigravity',
+  agent: Session['agent'],
   mcpSpecs: ReturnType<typeof loadDeclaredMcpSpecs>,
   providerBin?: string,
 ): boolean {
@@ -190,7 +195,7 @@ export async function idleProof(
   const target = managedPeer(m.rcPrefix, s);
   const cursors = loadCursors(m);
   const acks = loadAcks(m);
-  const ledger = loadLedger(m);
+  const ledger = loadLetters(m);
   // Only DUE pending mail blocks sleep: future `notBefore` letters wake the session when due.
   const pending = ledger.flatMap((message, index) =>
     message !== null &&
@@ -229,7 +234,9 @@ export async function idleProof(
   }
 
   const rows =
-    options.rows !== undefined ? options.rows : await processSnapshotAsync(options.signal);
+    options.rows !== undefined
+      ? options.rows
+      : await processSnapshotAsync(options.signal);
   const waiting = readWaiting(s.name, now) !== null;
 
   if (hasNativeRuntime(s)) {
@@ -246,7 +253,8 @@ export async function idleProof(
       ownership.provider.startTime === provider?.startTime &&
       owner !== undefined &&
       provider !== undefined &&
-      (provider.pid === owner.pid || isDescendantProcess(rows ?? [], provider.pid, owner.pid));
+      (provider.pid === owner.pid ||
+        isDescendantProcess(rows ?? [], provider.pid, owner.pid));
     const processes =
       rows?.filter(
         (row) =>
@@ -259,8 +267,11 @@ export async function idleProof(
     if (owned && rows !== null && owner !== undefined && provider !== undefined) {
       const mcpSpecs = s.delegation === undefined ? loadDeclaredMcpSpecs(s, m) : [];
       const providerBin =
-        s.agent === 'claude' ? m.claudeBin : s.agent === 'codex' ? m.codexBin : m.antigravityBin;
-      const nativeAgent = s.agent as 'claude' | 'codex' | 'antigravity';
+        s.agent === 'claude'
+          ? m.claudeBin
+          : s.agent === 'codex'
+            ? m.codexBin
+            : m.antigravityBin;
       // Baseline processes are matched strictly by (pid, startTime) below so PID reuse can never
       // hide a newly spawned background process. `allowedPids` tracks ONLY verified non-delegated
       // MCP / remote-client / caffeinate subtrees spawned after baseline.
@@ -272,7 +283,7 @@ export async function idleProof(
               row,
               owner.pid,
               provider.pid,
-              nativeAgent,
+              s.agent,
               mcpSpecs,
               providerBin,
             )
@@ -330,7 +341,9 @@ export async function idleProof(
 
     const input = readRuntimeInput(m, s);
     const agyChildren =
-      s.agent === 'antigravity' ? checkAntigravitySleepChildren(m, s, snapshot?.subagents) : null;
+      s.agent === 'antigravity'
+        ? checkAntigravitySleepChildren(m, s, snapshot?.subagents)
+        : null;
     const run =
       read.status !== 'live' || snapshot === null
         ? 'unknown'
@@ -384,16 +397,22 @@ export async function idleProof(
   // Interactive TUI branch (`claude` or `codex` in tmux).
   const panes = await listSessionPanes(m, s.name, options.signal);
   const agentPane =
-    panes?.find((pane) => pane.agentPaneId !== null && pane.paneId === pane.agentPaneId) ??
-    panes?.[0];
-  if ((s.agent !== 'claude' && s.agent !== 'codex') || panes === null || agentPane === undefined) {
+    panes?.find(
+      (pane) => pane.agentPaneId !== null && pane.paneId === pane.agentPaneId,
+    ) ?? panes?.[0];
+  if (
+    (s.agent !== 'claude' && s.agent !== 'codex') ||
+    panes === null ||
+    agentPane === undefined
+  ) {
     return finalizeProof({
       target,
       registrationGeneration: s.registrationGeneration,
       generation: null,
       now,
       run: 'unknown',
-      reason: s.agent !== 'claude' && s.agent !== 'codex' ? 'unsupported' : 'owner-unavailable',
+      reason:
+        s.agent !== 'claude' && s.agent !== 'codex' ? 'unsupported' : 'owner-unavailable',
       pending,
       runtimeInput: null,
       approvals: null,
@@ -417,7 +436,8 @@ export async function idleProof(
     .filter((line) => line.trim() !== '')
     .slice(-10)
     .join('\n');
-  const claudeBackgroundFooter = s.agent === 'claude' && CLAUDE_BG_FOOTER_RE.test(tailText);
+  const claudeBackgroundFooter =
+    s.agent === 'claude' && CLAUDE_BG_FOOTER_RE.test(tailText);
   const typing = await clientTypingRecently(m, s.name, typingWindowSec);
   const mcpSpecs = loadDeclaredMcpSpecs(s, m);
   const tree =
@@ -446,7 +466,9 @@ export async function idleProof(
         ? 'active'
         : 'unknown';
   const background =
-    tree === null ? null : tree.backgroundProcesses.length + (claudeBackgroundFooter ? 1 : 0);
+    tree === null
+      ? null
+      : tree.backgroundProcesses.length + (claudeBackgroundFooter ? 1 : 0);
 
   const reason = delegationStopped(m, s)
     ? 'delegation-ended'

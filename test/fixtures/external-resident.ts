@@ -29,7 +29,9 @@ export const row = (id = UUID, type = 'active') => ({
   updatedAt: 1_787_900_000,
   status: { type, activeFlags: [] },
   preview: 'private body never exported',
-  turns: [{ id: 'prior', status: 'completed', items: [{ type: 'agentMessage', secret: true }] }],
+  turns: [
+    { id: 'prior', status: 'completed', items: [{ type: 'agentMessage', secret: true }] },
+  ],
 });
 
 export async function fixture() {
@@ -47,7 +49,11 @@ export async function fixture() {
     cursor: false,
     race: false,
     version: 'codex/0.150.0-alpha.12.2',
-    turn: { id: 'turn-one', status: 'inProgress', startedAt: 1_787_900_000 } satisfies NativeTurn,
+    turn: {
+      id: 'turn-one',
+      status: 'inProgress',
+      startedAt: 1_787_900_000,
+    } satisfies NativeTurn,
     turnRequests: 0,
     turnRace: false,
   };
@@ -66,7 +72,9 @@ export async function fixture() {
         const request = RequestSchema.parse(JSON.parse(String(bytes)));
         state.methods.add(request.method);
         if (request.method === 'initialize')
-          ws.send(JSON.stringify({ id: request.id, result: { userAgent: state.version } }));
+          ws.send(
+            JSON.stringify({ id: request.id, result: { userAgent: state.version } }),
+          );
         if (request.method === 'thread/turns/list') {
           state.turnRequests++;
           expect(request.params).toEqual({
@@ -82,7 +90,11 @@ export async function fixture() {
                 method: 'turn/started',
                 params: {
                   threadId: UUID,
-                  turn: { id: 'turn-race', status: 'inProgress', startedAt: 1_787_900_900 },
+                  turn: {
+                    id: 'turn-race',
+                    status: 'inProgress',
+                    startedAt: 1_787_900_900,
+                  },
                 },
               }),
             );
@@ -123,8 +135,8 @@ export async function fixture() {
       },
     },
   });
-  const external = new ExternalStatusPublisher(machine.rcPrefix),
-    observer = new ExternalStatusObserver(machine, external);
+  const external = new ExternalStatusPublisher(machine.rcPrefix);
+  const observer = new ExternalStatusObserver(machine, external);
   const managed = new ControlPublisher(machine);
   const owned = createControlServer(machine, managed, undefined, () => machine, external);
   const client = createControlClient({ socket: controlSocket(machine) });

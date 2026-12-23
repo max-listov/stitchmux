@@ -1,4 +1,6 @@
-import { freshestLimits, type ProfileView } from '../quota/view.ts';
+import { STOCK_PROFILE } from '../config/claudeProfileSchema.ts';
+import { freshestLimits } from '../quota/merge.ts';
+import type { ProfileView } from '../quota/view.ts';
 import { planLimitsStaleAfterMs, planWindowExpired } from '../runtime/planLimits.ts';
 import type { PlanLimits } from '../runtime/planLimitsSchema.ts';
 import {
@@ -6,9 +8,14 @@ import {
   normalizeAccountProvider,
   normalizeNativeAccount,
 } from '../runtime/projectionSchema.ts';
+import { unlistedProfileName } from '../session/profileName.ts';
 import type { FleetAccount, FleetMachine, ProjectedPlanLimits } from './fleetSchema.ts';
+import { planPrice } from './planPrices.ts';
 
-function projectLimits(limits: PlanLimits | null, now: number): ProjectedPlanLimits | null {
+function projectLimits(
+  limits: PlanLimits | null,
+  now: number,
+): ProjectedPlanLimits | null {
   if (limits === null) return null;
   return {
     ...limits,
@@ -62,6 +69,12 @@ export function fleetMachineProfiles(
           error: profile.error,
           attemptedAt: profile.attemptedAt,
           home: profile.home,
+          name:
+            profile.name ??
+            (profile.home === null ? STOCK_PROFILE : unlistedProfileName(profile.home)),
+          label: profile.label ?? null,
+          subscribedAt: profile.subscribedAt ?? null,
+          paidUntil: profile.paidUntil ?? null,
           sessions: profile.sessions,
           identityChanged: false,
           loginExpiresAt: profile.loginExpiresAt ?? null,
@@ -77,6 +90,8 @@ export function fleetAccounts(
   machines: readonly AccountMachine[],
   now = Date.now(),
   profiles: readonly AccountProfileInput[] = [],
+  /** What a person said a plan costs, by account id (`planPrices` of `machine.json`). */
+  prices: Readonly<Record<string, number>> = {},
 ): FleetAccount[] {
   type Group = Omit<FleetAccount, 'limits' | 'costUsd'> & {
     costUsd: number | null;
@@ -84,13 +99,18 @@ export function fleetAccounts(
     candidates: (PlanLimits | null)[];
   };
   const groups = new Map<string, Group>();
-  const ensureGroup = (key: string, init: Pick<Group, 'id' | 'label' | 'provider'>): Group => {
+  const ensureGroup = (
+    key: string,
+    init: Pick<Group, 'id' | 'label' | 'provider'>,
+  ): Group => {
     let group = groups.get(key);
     if (group === undefined) {
       group = {
         ...init,
         plan: null,
         subscription: null,
+        subscribedAt: null,
+        paidUntil: null,
         costUsd: null,
         costed: false,
         sessions: [],
@@ -143,9 +163,13 @@ export function fleetAccounts(
     if (group === null) continue;
     group.candidates.push(view.limits);
     group.subscription ??= view.account?.subscription ?? null;
+    group.subscribedAt ??= view.subscribedAt;
+    group.paidUntil ??= view.paidUntil;
     group.profiles.push({
       machine,
       profile: profileLabel,
+      name: view.name,
+      label: view.label,
       sessions: view.sessions.length,
       error: view.error,
       attemptedAt: view.attemptedAt,
@@ -157,9 +181,11 @@ export function fleetAccounts(
     .sort((a, b) => a.id.localeCompare(b.id))
     .map(({ candidates, costed, ...group }) => {
       const limits = freshestLimits(...candidates);
+      const plan = limits?.plan ?? null;
       return {
         ...group,
-        plan: limits?.plan ?? null,
+        plan,
+        ...planPrice({ ...group, plan }, prices),
         costUsd: costed ? group.costUsd : null,
         limits: projectLimits(limits, now),
       };

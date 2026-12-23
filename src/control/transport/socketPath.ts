@@ -16,6 +16,8 @@ export function prepareControlDirectory(m: Pick<MachineConfig, 'stateDir'>): voi
     stat.uid !== process.getuid?.() ||
     (stat.mode & 0o077) !== 0
   ) {
-    throw new Error('Control directory must be a private directory owned by the current user');
+    throw new Error(
+      'Control directory must be a private directory owned by the current user',
+    );
   }
 }

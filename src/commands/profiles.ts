@@ -1,8 +1,7 @@
+import { resolve } from 'node:path';
 import { antigravityCanProbeUsage } from '../agent/antigravity/account.ts';
 import {
   antigravityLaunchOptions,
-  antigravityProfileDataDir,
-  namedAntigravityProfiles,
   selectAntigravityProfile,
 } from '../agent/antigravity/namedProfiles.ts';
 import {
@@ -12,9 +11,16 @@ import {
   preflightAntigravity,
   readAntigravityVersion,
 } from '../agent/antigravity/preflight.ts';
-import { namedClaudeProfiles, selectClaudeProfile } from '../agent/claude/namedProfiles.ts';
+import { selectClaudeProfile } from '../agent/claude/namedProfiles.ts';
 import { loadMachineConfig } from '../config/machine.ts';
-import { profileAuthStatus } from '../quota/probe.ts';
+import {
+  createHostProfile,
+  listHostProfiles,
+  updateHostProfile,
+} from '../control/host/profiles.ts';
+import type { ProfileEntry } from '../control/host/schema.ts';
+import { processEnv } from '../env.ts';
+import { profileAuthStatus } from '../quota/probeClaude.ts';
 import { childEnv } from '../quota/probeEnv.ts';
 import { antigravityProfileEmail } from '../quota/view.ts';
 import type { MachineConfig } from '../types.ts';
@@ -23,44 +29,36 @@ import { tableLines } from '../util/table.ts';
 import { compareSemver } from '../util/version.ts';
 import { parseFlags } from './flags.ts';
 
+function profileLines(profiles: readonly ProfileEntry[]): string[] {
+  return tableLines(
+    ['PROFILE', 'LABEL', 'ACCOUNT', 'DIRECTORY'],
+    profiles.map((p) => [
+      p.name,
+      p.label ?? '-',
+      p.email ?? '(signed out)',
+      p.directory ?? '(its own)',
+    ]),
+  );
+}
+
+/** What was made or changed: the profile itself for a program, its line for a person. */
+async function printProfile(profile: ProfileEntry, json: boolean): Promise<number> {
+  if (json) await printLine(JSON.stringify(profile));
+  else for (const line of profileLines([profile])) console.log(line);
+  return 0;
+}
+
 async function cmdAntigravityProfiles(
   m: MachineConfig,
   action: string | undefined,
   name: string | undefined,
   json: boolean,
 ): Promise<number> {
-  if (action === 'list' && name === undefined) {
-    const profiles = namedAntigravityProfiles(m).map((profile) => {
-      const dataDir = antigravityProfileDataDir(m, profile);
-      return {
-        agent: 'antigravity' as const,
-        name: profile.name,
-        source: profile.source,
-        storage: profile.storage,
-        dataDir,
-        email: antigravityProfileEmail(dataDir, {
-          forceFileStorage: profile.storage === 'file',
-        }),
-      };
-    });
-    if (json) await printLine(JSON.stringify(profiles));
-    else
-      for (const line of tableLines(
-        ['PROFILE', 'SOURCE', 'STORAGE', 'ACCOUNT', 'DATA DIRECTORY'],
-        profiles.map((p) => [
-          p.name,
-          p.source,
-          p.storage,
-          p.email ?? (p.storage === 'default' ? '(keychain/probe)' : '(signed out)'),
-          p.dataDir,
-        ]),
-      ))
-        console.log(line);
-    return 0;
-  }
-
   if (action === 'login' && name !== undefined) {
-    const profile = selectAntigravityProfile(m, name, { allowMissingDir: true, createDir: true });
+    const profile = selectAntigravityProfile(m, name, {
+      allowMissingDir: true,
+      createDir: true,
+    });
     const launch = antigravityLaunchOptions(m, profile);
     const minVersion = launch.forceFileStorage
       ? ANTIGRAVITY_MULTIPROFILE_MIN_VERSION
@@ -71,7 +69,7 @@ async function cmdAntigravityProfiles(
       skipAuthCheck: true,
     });
     const env: Record<string, string> = {};
-    for (const [key, value] of Object.entries(process.env)) {
+    for (const [key, value] of Object.entries(processEnv)) {
       if (value !== undefined) env[key] = value;
     }
     if (launch.forceFileStorage) env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
@@ -87,7 +85,7 @@ async function cmdAntigravityProfiles(
 
   if (action !== 'doctor' || name === undefined)
     throw new Error(
-      'Use profiles list, profiles doctor --profile NAME, or profiles login --agent antigravity --profile NAME',
+      'Use profiles list, add, doctor or login with --agent antigravity --profile NAME; update is for Claude profiles',
     );
 
   const profile = selectAntigravityProfile(m, name, { allowMissingDir: true });
@@ -139,7 +137,8 @@ async function cmdAntigravityProfiles(
       }),
     );
   } else {
-    const who = email ?? (profile.storage === 'default' ? 'keychain/default' : 'signed in');
+    const who =
+      email ?? (profile.storage === 'default' ? 'keychain/default' : 'signed in');
     console.log(
       `${name}: ${error ?? `signed in (${who}, agy ${version ?? '?'} at ${executable ?? '?'})`}`,
     );
@@ -155,31 +154,40 @@ export async function cmdProfiles(args: string[]): Promise<number> {
   const name = flags.str('profile');
   const json = flags.bool('json');
 
-  if (agent === 'antigravity') {
-    return await cmdAntigravityProfiles(m, action, name, json);
-  }
-  if (agent !== 'claude')
+  if (agent !== 'claude' && agent !== 'antigravity')
     throw new Error('Named profiles are available for Claude and Antigravity only');
-
   if (action === 'list' && name === undefined) {
-    const profiles = namedClaudeProfiles(m).map(({ name, source, configDir }) => ({
-      name,
-      source,
-      configDir,
-    }));
+    const { profiles } = listHostProfiles(m, null, { agent });
     if (json) await printLine(JSON.stringify(profiles));
-    else
-      for (const line of tableLines(
-        ['PROFILE', 'SOURCE', 'CONFIG DIRECTORY'],
-        profiles.map((p) => [p.name, p.source, p.configDir ?? '(implicit)']),
-      ))
-        console.log(line);
+    else for (const line of profileLines(profiles)) console.log(line);
     return 0;
+  }
+  if (action === 'add' && name !== undefined) {
+    const directory = flags.str('directory');
+    const { profile } = await createHostProfile(m, null, {
+      agent,
+      profile: name,
+      ...(directory === undefined ? {} : { directory: resolve(directory) }),
+    });
+    return await printProfile(profile, json);
+  }
+  if (agent === 'antigravity') return await cmdAntigravityProfiles(m, action, name, json);
+  if (action === 'update' && name !== undefined) {
+    const [next, label] = [
+      flags.str('name'),
+      flags.bool('no-label') ? null : flags.str('label'),
+    ];
+    const { profile } = await updateHostProfile(m, {
+      profile: name,
+      ...(next === undefined ? {} : { name: next }),
+      ...(label === undefined ? {} : { label }),
+    });
+    return await printProfile(profile, json);
   }
   if (action === 'login' && name !== undefined) return await claudeLogin(m, name);
   if (action !== 'doctor' || name === undefined)
     throw new Error(
-      'Use profiles list, profiles doctor --profile NAME, or profiles login --profile NAME',
+      'Use profiles list, or add, update, doctor or login with --profile NAME',
     );
   const profile = selectClaudeProfile(m, 'claude', name);
   const result = await profileAuthStatus(m, profile.configDir);
@@ -189,7 +197,14 @@ export async function cmdProfiles(args: string[]): Promise<number> {
   const error = result.ok ? null : result.error;
   if (json)
     await printLine(
-      JSON.stringify({ name, source: profile.source, loggedIn, authMethod, loginExpiresAt, error }),
+      JSON.stringify({
+        name,
+        source: profile.source,
+        loggedIn,
+        authMethod,
+        loginExpiresAt,
+        error,
+      }),
     );
   else
     console.log(

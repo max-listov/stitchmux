@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { buildArgv as buildClaudeArgv } from '../src/agent/claude/launch.ts';
-import { buildArgv as buildCodexArgv, buildForkArgv } from '../src/agent/codex/launch.ts';
+import { buildClaudeArgv } from '../src/agent/claude/launch.ts';
+import { buildCodexArgv, buildForkArgv } from '../src/agent/codex/launch.ts';
 import { ownedCodexDeveloperInstructions } from '../src/agent/codex/owned/launch.ts';
 import { buildPrompt } from '../src/agent/prompt/managePrompt.ts';
 import { pickInvocation } from '../src/util/env.ts';
@@ -42,7 +42,9 @@ test('buildPrompt pins provider/source/address and keeps Desktop native routing 
   );
   expect(p).toContain('desktop-native plane');
   expect(p).toContain('does not mirror or duplicate');
-  expect(p).toContain('Never choose between Desktop-native and stitchmux-managed by cwd/project');
+  expect(p).toContain(
+    'Never choose between Desktop-native and stitchmux-managed by cwd/project',
+  );
 });
 
 test('pickInvocation prefers the bare shim, else the absolute invocation', () => {
@@ -107,7 +109,10 @@ test('the recipe lives in ONE place — the chat block no longer restates it', (
 test('buildPrompt gives the macOS protected-folder hint only to a darwin session on a tmux host', () => {
   // `hasTmuxHost` needs an executable that exists; the test runner's own binary stands in for tmux.
   const tmuxHost = { pluginMode: false, tmuxBin: process.execPath };
-  const prompt = (agent: 'claude' | 'codex', options: Parameters<typeof buildPrompt>[8]) =>
+  const prompt = (
+    agent: 'claude' | 'codex',
+    options: Parameters<typeof buildPrompt>[8],
+  ) =>
     buildPrompt(
       'cc-x',
       '/abs/stitchmux',
@@ -141,7 +146,9 @@ test('buildPrompt gives the macOS protected-folder hint only to a darwin session
   });
   expect(pluginMac).not.toContain('install --restart-tmux');
   // A prompt built without knowing its host never claims a tmux launcher.
-  expect(prompt('claude', { platform: 'darwin' })).not.toContain('install --restart-tmux');
+  expect(prompt('claude', { platform: 'darwin' })).not.toContain(
+    'install --restart-tmux',
+  );
 });
 
 test('every launch path decides the macOS hint from the same host predicate', () => {
@@ -171,7 +178,11 @@ test('every launch path decides the macOS hint from the same host predicate', ()
       ownedDeveloper: ownedCodexDeveloperInstructions(owned, m),
     };
     for (const [path, text] of Object.entries(texts)) {
-      expect({ kind, path, hint: text.includes(hint) }).toEqual({ kind, path, hint: expected });
+      expect({ kind, path, hint: text.includes(hint) }).toEqual({
+        kind,
+        path,
+        hint: expected,
+      });
     }
   }
 });

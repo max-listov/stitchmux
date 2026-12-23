@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { monitoringStatusPath } from '../src/config/paths.ts';
@@ -98,8 +105,11 @@ test('native capacity, independent abort, invalid deadline and no retention of c
   expect((await readMonitoringStatus({ signal: stop.signal })).reason).toBe('cancelled');
   expect((await readMonitoringStatus({ timeoutMs: Infinity })).reason).toBe('invalid');
   expect(
-    (await Reflect.apply(readMonitoringStatus, null, [{ path: '/arbitrary', refresh: true }]))
-      .reason,
+    (
+      await Reflect.apply(readMonitoringStatus, null, [
+        { path: '/arbitrary', refresh: true },
+      ])
+    ).reason,
   ).toBe('invalid');
   const activeStop = new AbortController();
   const cancelled = readMonitoringStatus({ signal: activeStop.signal });
@@ -117,7 +127,8 @@ test('native capacity, independent abort, invalid deadline and no retention of c
     return { refused, served: await Promise.all(inFlight) };
   };
   let { refused, served } = await saturate();
-  if (served.some((read) => read.reason === 'deadline')) ({ refused, served } = await saturate());
+  if (served.some((read) => read.reason === 'deadline'))
+    ({ refused, served } = await saturate());
   expect(refused).toBe('busy');
   expect(served.every((read) => read.status === 'live')).toBe(true);
 });
@@ -126,16 +137,25 @@ test('native malformed, oversized, stale, mismatched and dead-producer snapshots
   const { snapshot, path } = await fixture();
   const check = async (value: string, reason: string) => {
     writeFileSync(path, value);
-    expect(await readMonitoringStatus(UNHURRIED)).toMatchObject({ reason, snapshot: null });
+    expect(await readMonitoringStatus(UNHURRIED)).toMatchObject({
+      reason,
+      snapshot: null,
+    });
   };
   await check('{', 'invalid');
   await check(' '.repeat(STATUS_MAX_BYTES + 1), 'oversized');
   await check(
-    JSON.stringify({ ...snapshot, observedAt: new Date(Date.now() - 11000).toISOString() }),
+    JSON.stringify({
+      ...snapshot,
+      observedAt: new Date(Date.now() - 11000).toISOString(),
+    }),
     'expired',
   );
   await check(
-    JSON.stringify({ ...snapshot, observedAt: new Date(Date.now() + 11000).toISOString() }),
+    JSON.stringify({
+      ...snapshot,
+      observedAt: new Date(Date.now() + 11000).toISOString(),
+    }),
     'clock-skew',
   );
   await check(JSON.stringify({ ...snapshot, rcPrefix: 'host-b' }), 'invalid');
@@ -154,8 +174,13 @@ test('native reader accepts snapshots with startedAt/step/atPrompt/waitingFor, l
   expect(withFields.snapshot?.sessions[0]?.waitingFor).toBeNull();
 
   const legacyRows = snapshot.sessions.map(
-    ({ startedAt: _started, step: _step, atPrompt: _prompt, waitingFor: _waiting, ...rest }) =>
-      rest,
+    ({
+      startedAt: _started,
+      step: _step,
+      atPrompt: _prompt,
+      waitingFor: _waiting,
+      ...rest
+    }) => rest,
   );
   writeFileSync(path, JSON.stringify({ ...snapshot, sessions: legacyRows }));
   const legacyRead = await readMonitoringStatus(UNHURRIED);
@@ -203,7 +228,9 @@ test('native reader accepts snapshots with startedAt/step/atPrompt/waitingFor, l
 
 test('native discovery follows root/config changes and replaces identities/removals without caches', async () => {
   const { machine, publisher, snapshot } = await fixture();
-  expect((await readMonitoringStatus(UNHURRIED)).snapshot?.generation).toBe(snapshot.generation);
+  expect((await readMonitoringStatus(UNHURRIED)).snapshot?.generation).toBe(
+    snapshot.generation,
+  );
   const stateDir = join(root, 'new-state');
   mkdirSync(stateDir);
   const nextMachine = { ...machine, stateDir };

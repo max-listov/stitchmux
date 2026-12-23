@@ -1,5 +1,12 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import {
   type ReadControlDirectoryOptions,
@@ -27,7 +34,11 @@ function fixture() {
   return root;
 }
 const read = (input: unknown, options?: ReadControlDirectoryOptions) =>
-  readControlDirectory(ControlDirectoryReadSchema.parse(input), AbortSignal.timeout(5000), options);
+  readControlDirectory(
+    ControlDirectoryReadSchema.parse(input),
+    AbortSignal.timeout(5000),
+    options,
+  );
 test('directory listing paginates names, omits hidden entries and reports but refuses symlinks', async () => {
   const path = fixture();
   const first = await read({ path, limit: 2 });
@@ -41,7 +52,9 @@ test('directory listing paginates names, omits hidden entries and reports but re
   expect(JSON.stringify(await read({ path, includeHidden: true }))).not.toContain(
     'secret-like-fixture',
   );
-  await expect(read({ path: join(path, 'c') })).rejects.toMatchObject({ code: 'SYMLINK_REFUSED' });
+  await expect(read({ path: join(path, 'c') })).rejects.toMatchObject({
+    code: 'SYMLINK_REFUSED',
+  });
   await expect(read({ path: join(path, 'c', 'child') })).rejects.toMatchObject({
     code: 'SYMLINK_REFUSED',
   });
@@ -49,14 +62,16 @@ test('directory listing paginates names, omits hidden entries and reports but re
 test('directory mutation and different selectors invalidate cursors rather than skip entries', async () => {
   const path = fixture();
   const first = await read({ path, limit: 1 });
-  await expect(read({ path, cursor: first.nextCursor, includeHidden: true })).rejects.toMatchObject(
-    { code: 'STALE_CURSOR' },
-  );
+  await expect(
+    read({ path, cursor: first.nextCursor, includeHidden: true }),
+  ).rejects.toMatchObject({ code: 'STALE_CURSOR' });
   writeFileSync(join(path, 'aa'), '');
   await expect(read({ path, cursor: first.nextCursor })).rejects.toMatchObject({
     code: 'STALE_CURSOR',
   });
-  await expect(read({ path, cursor: 'invalid' })).rejects.toMatchObject({ code: 'INVALID_CURSOR' });
+  await expect(read({ path, cursor: 'invalid' })).rejects.toMatchObject({
+    code: 'INVALID_CURSOR',
+  });
 });
 test('an entry added within the same clock tick as the cursor still invalidates it', async () => {
   // Linux stamps a directory's mtime from the kernel's coarse clock: a change made a millisecond
@@ -73,8 +88,12 @@ test('an entry added within the same clock tick as the cursor still invalidates 
 });
 test('directory errors and bounds stay explicit and contain no file contents', async () => {
   const path = fixture();
-  await expect(read({ path: join(path, 'absent') })).rejects.toMatchObject({ code: 'NOT_FOUND' });
-  await expect(read({ path: join(path, 'b') })).rejects.toMatchObject({ code: 'NOT_A_DIRECTORY' });
+  await expect(read({ path: join(path, 'absent') })).rejects.toMatchObject({
+    code: 'NOT_FOUND',
+  });
+  await expect(read({ path: join(path, 'b') })).rejects.toMatchObject({
+    code: 'NOT_A_DIRECTORY',
+  });
   expect(ControlDirectoryReadSchema.safeParse({ limit: 513 }).success).toBe(false);
   const signal = AbortSignal.abort();
   await expect(
@@ -92,7 +111,11 @@ test('directory kind filter returns matching entries without skipping past prece
 
   // All three dirs appear on the first page even though >128 files precede z-dir-*.
   const dirsOnly = await read({ path, kind: 'dir', limit: 128 });
-  expect(dirsOnly.entries.map((entry) => entry.name)).toEqual(['a', 'z-dir-1', 'z-dir-2']);
+  expect(dirsOnly.entries.map((entry) => entry.name)).toEqual([
+    'a',
+    'z-dir-1',
+    'z-dir-2',
+  ]);
   expect(dirsOnly.total).toBe(3);
   expect(dirsOnly.nextCursor).toBeNull();
 
@@ -107,7 +130,9 @@ test('directory kind filter returns matching entries without skipping past prece
   expect(page2.nextCursor).toBeNull();
 
   // Changing `kind` between pages invalidates the cursor.
-  await expect(read({ path, kind: 'file', cursor: page1.nextCursor })).rejects.toMatchObject({
+  await expect(
+    read({ path, kind: 'file', cursor: page1.nextCursor }),
+  ).rejects.toMatchObject({
     code: 'STALE_CURSOR',
   });
   await expect(read({ path, cursor: page1.nextCursor })).rejects.toMatchObject({
@@ -116,12 +141,16 @@ test('directory kind filter returns matching entries without skipping past prece
 
   // `total` respects `includeHidden` and `kind` together (150 generated + `b` + `.hidden`).
   expect((await read({ path, kind: 'file', limit: 1 })).total).toBe(151);
-  expect((await read({ path, kind: 'file', includeHidden: true, limit: 1 })).total).toBe(152);
-  expect((await read({ path, kind: 'symlink', limit: 10 })).entries.map((e) => e.name)).toEqual([
-    'c',
-  ]);
+  expect((await read({ path, kind: 'file', includeHidden: true, limit: 1 })).total).toBe(
+    152,
+  );
+  expect(
+    (await read({ path, kind: 'symlink', limit: 10 })).entries.map((e) => e.name),
+  ).toEqual(['c']);
   expect((await read({ path, limit: 1 })).total).toBe(155);
-  expect(ControlDirectoryReadSchema.safeParse({ path, kind: 'socket' }).success).toBe(false);
+  expect(ControlDirectoryReadSchema.safeParse({ path, kind: 'socket' }).success).toBe(
+    false,
+  );
 });
 
 test('directory listing confines scoped callers to allowedWorkspaces without existence oracle', async () => {
@@ -155,7 +184,8 @@ test('directory listing confines scoped callers to allowedWorkspaces without exi
 
   // Disjoint allowed roots each report `parent: null` at their own boundary.
   expect(
-    (await read({ path: secondRoot }, { allowedWorkspaces: [allowed, secondRoot] })).parent,
+    (await read({ path: secondRoot }, { allowedWorkspaces: [allowed, secondRoot] }))
+      .parent,
   ).toBeNull();
 
   // OS-level ancestor symlink above the root (e.g. `/tmp` -> `/private/tmp` on macOS) works and
@@ -180,7 +210,9 @@ test('directory listing confines scoped callers to allowedWorkspaces without exi
     join(allowed, 'escape'),
     join(allowed, 'escape', 'missing'),
   ]) {
-    await expect(read({ path: denied }, scoped)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(read({ path: denied }, scoped)).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
   }
   await expect(read({}, scoped)).rejects.toMatchObject({ code: 'FORBIDDEN' });
   await expect(read({ path: allowed }, { allowedWorkspaces: [] })).rejects.toMatchObject({
@@ -191,21 +223,30 @@ test('directory listing confines scoped callers to allowedWorkspaces without exi
   ).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
   // Omitted path succeeds when the default directory is inside `allowedWorkspaces`.
-  const atDefault = await read({}, { allowedWorkspaces: [allowed], defaultPath: allowed });
+  const atDefault = await read(
+    {},
+    { allowedWorkspaces: [allowed], defaultPath: allowed },
+  );
   expect(atDefault.path).toBe(allowed);
   expect(atDefault.parent).toBeNull();
 
   // Inside the allowed root, symlinks and genuine filesystem errors stay explicit.
-  await expect(read({ path: join(allowed, 'internal-link') }, scoped)).rejects.toMatchObject({
+  await expect(
+    read({ path: join(allowed, 'internal-link') }, scoped),
+  ).rejects.toMatchObject({
     code: 'SYMLINK_REFUSED',
   });
   await expect(read({ path: join(allowed, 'dangling') }, scoped)).rejects.toMatchObject({
     code: 'SYMLINK_REFUSED',
   });
-  await expect(read({ path: join(base, 'outside-link-to-sub') }, scoped)).rejects.toMatchObject({
+  await expect(
+    read({ path: join(base, 'outside-link-to-sub') }, scoped),
+  ).rejects.toMatchObject({
     code: 'SYMLINK_REFUSED',
   });
-  await expect(read({ path: join(allowed, 'missing-inside') }, scoped)).rejects.toMatchObject({
+  await expect(
+    read({ path: join(allowed, 'missing-inside') }, scoped),
+  ).rejects.toMatchObject({
     code: 'NOT_FOUND',
   });
   await expect(read({ path: join(allowed, 'file.txt') }, scoped)).rejects.toMatchObject({

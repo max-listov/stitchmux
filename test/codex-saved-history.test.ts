@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
-import { savedHistory } from '../src/agent/codex/savedHistory.ts';
+import { codexSavedHistory } from '../src/agent/codex/savedHistory.ts';
 import { ContentRecordSchema } from '../src/content/schema.ts';
 
 test('recorded items keep turn and tool identity and omit private reasoning and service initialization', () => {
-  const h = savedHistory();
+  const h = codexSavedHistory();
   const event = (turn_id: string, type: string, item?: unknown) =>
     h.visit({
       timestamp: new Date().toISOString(),
@@ -13,7 +13,7 @@ test('recorded items keep turn and tool identity and omit private reasoning and 
   for (const turn of ['bootstrap', 'human']) {
     event(turn, 'task_started');
     event(turn, 'item_completed', {
-      id: 'u-' + turn,
+      id: `u-${turn}`,
       type: 'UserMessage',
       client_id: turn,
       content: [
@@ -26,13 +26,17 @@ test('recorded items keep turn and tool identity and omit private reasoning and 
       ],
     });
     event(turn, 'item_completed', {
-      id: 'a-' + turn,
+      id: `a-${turn}`,
       type: 'AgentMessage',
       content: [{ text: 'READY' }],
     });
-    event(turn, 'item_completed', { id: 't-' + turn, type: 'ImageView', path: '/not-opened' });
     event(turn, 'item_completed', {
-      id: 'r-' + turn,
+      id: `t-${turn}`,
+      type: 'ImageView',
+      path: '/not-opened',
+    });
+    event(turn, 'item_completed', {
+      id: `r-${turn}`,
       type: 'Reasoning',
       content: [{ text: 'secret' }],
     });

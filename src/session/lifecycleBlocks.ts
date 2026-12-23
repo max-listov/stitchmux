@@ -10,7 +10,10 @@ import { loadSessions } from './registry.ts';
 import { withSessionRegistryLock } from './registryLock.ts';
 import { LifecycleBlockSchema } from './schema.ts';
 
-export function readLifecycleBlock(m: MachineConfig, name: string): LifecycleBlock | null {
+export function readLifecycleBlock(
+  m: MachineConfig,
+  name: string,
+): LifecycleBlock | null {
   const path = lifecycleBlockPath(m, name);
   if (!existsSync(path)) return null;
   const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
@@ -47,7 +50,10 @@ export function sessionBlock(
   };
 }
 
-export async function writeLifecycleBlock(m: MachineConfig, block: LifecycleBlock): Promise<void> {
+export async function writeLifecycleBlock(
+  m: MachineConfig,
+  block: LifecycleBlock,
+): Promise<void> {
   // Every block says which version judged the session, whoever builds the block.
   const parsed = LifecycleBlockSchema.parse({ ...block, version: VERSION });
   await withSessionRegistryLock(m, async () => {
@@ -63,7 +69,8 @@ export async function writeLifecycleBlock(m: MachineConfig, block: LifecycleBloc
       (ready.registrationGeneration !== undefined && parsed.generation !== undefined
         ? parsed.generation === ready.registrationGeneration
         : parsed.uuid === ready.uuid);
-    const matchesPending = pending !== undefined && parsed.generation === pending.generation;
+    const matchesPending =
+      pending !== undefined && parsed.generation === pending.generation;
     if (!matchesReady && !matchesPending) return;
     const path = lifecycleBlockPath(m, parsed.name);
     mkdirSync(dirname(path), { recursive: true });

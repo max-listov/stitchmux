@@ -7,6 +7,7 @@ import {
   reloadLaunchdJob,
 } from 'stitchkit/service-host';
 import { DATA_DIR } from '../config/paths.ts';
+import { processEnv } from '../env.ts';
 import type { MachineConfig } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
 import { bootArgv, IS_DEV } from '../util/env.ts';
@@ -16,12 +17,14 @@ import { type RunResult, run } from '../util/spawn.ts';
 import {
   ensureMacosAppBundle,
   type MacosBundleInstallResult,
-  macosAppPath,
-  macosLauncherPath,
   verifyMacosBundle,
 } from './macos/bundle.ts';
 import { MACOS_STALE_TMUX_LAUNCHER_ACTION } from './macos/doctor.ts';
-import { MACOS_DEFAULT_BUNDLE_ID } from './macos/launcherSource.ts';
+import {
+  MACOS_DEFAULT_BUNDLE_ID,
+  macosAppPath,
+  macosLauncherPath,
+} from './macos/launcherSource.ts';
 import {
   inspectLaunchdJob,
   type LaunchAgentPlistSettings,
@@ -65,13 +68,17 @@ function pathEnv(m: MachineConfig): string {
   return [...new Set(dirs)].join(':');
 }
 
-function context(m: MachineConfig, macosLauncher?: string, macosAppBundleId?: string): BootContext {
+function context(
+  m: MachineConfig,
+  macosLauncher?: string,
+  macosAppBundleId?: string,
+): BootContext {
   return {
     selfArgv: bootArgv(),
     label: m.bootLabel,
-    user: UID === 0 ? 'root' : (process.env.USER ?? ''),
+    user: UID === 0 ? 'root' : (processEnv.USER ?? ''),
     home: HOME,
-    configPath: process.env.STITCHMUX_CONFIG ?? `${HOME}/.config/stitchmux/machine.json`,
+    configPath: processEnv.STITCHMUX_CONFIG ?? `${HOME}/.config/stitchmux/machine.json`,
     pathEnv: pathEnv(m),
     logDir: isMac ? `${HOME}/Library/Logs` : '/var/log',
     ...(macosLauncher ? { macosLauncher } : {}),
@@ -90,7 +97,7 @@ function tmuxContext(
     tmuxBin: m.tmuxBin,
     ...(m.tmuxSocket ? { tmuxSocket: m.tmuxSocket } : {}),
     home: HOME,
-    configPath: process.env.STITCHMUX_CONFIG ?? `${HOME}/.config/stitchmux/machine.json`,
+    configPath: processEnv.STITCHMUX_CONFIG ?? `${HOME}/.config/stitchmux/machine.json`,
     pathEnv: pathEnv(m),
     logDir: `${HOME}/Library/Logs`,
     macosLauncher,
@@ -108,9 +115,19 @@ export async function applyLaunchAgent(
   expectedProgram: string,
   adapter: LaunchdHostAdapter = createDefaultLaunchdHostAdapter(),
 ) {
-  const result = await adapter.runCommand('/bin/launchctl', ['enable', `gui/${UID}/${label}`]);
+  const result = await adapter.runCommand('/bin/launchctl', [
+    'enable',
+    `gui/${UID}/${label}`,
+  ]);
   if (result.exitCode !== 0) throw new Error(`Cannot enable ${label}: ${result.stderr}`);
-  await reloadLaunchdJob({ label, uid: UID, plistPath, content, expectedProgram, adapter });
+  await reloadLaunchdJob({
+    label,
+    uid: UID,
+    plistPath,
+    content,
+    expectedProgram,
+    adapter,
+  });
 }
 
 /** What converging the managed tmux LaunchAgent touches — injected so a test drives every branch
@@ -118,7 +135,9 @@ export async function applyLaunchAgent(
 export interface ManagedTmuxIo {
   readonly platform: NodeJS.Platform;
   readonly inspectJob: (label: string) => Promise<LaunchdJobInfo>;
-  readonly readPlistSettings: (plistPath: string) => Promise<LaunchAgentPlistSettings | null>;
+  readonly readPlistSettings: (
+    plistPath: string,
+  ) => Promise<LaunchAgentPlistSettings | null>;
   readonly readFile: (path: string) => string | null;
   readonly write: (path: string, content: string) => Promise<void>;
   readonly applyAgent: (
@@ -170,13 +189,17 @@ export async function convergeManagedTmuxAgent(
 ): Promise<void> {
   if (!usesManagedTmuxAgent(m, io.platform)) {
     if (options.restartTmux)
-      io.log('--restart-tmux: this instance has no managed tmux LaunchAgent; nothing restarted');
+      io.log(
+        '--restart-tmux: this instance has no managed tmux LaunchAgent; nothing restarted',
+      );
     return;
   }
   const domain = `gui/${UID}`;
   const tmuxLabel = tmuxBootLabel(m);
   const tmuxPlist = managedTmuxPlistPath(m);
-  const renderedTmux = renderLaunchdTmuxPlist(tmuxContext(m, app.launcherPath, app.bundleId));
+  const renderedTmux = renderLaunchdTmuxPlist(
+    tmuxContext(m, app.launcherPath, app.bundleId),
+  );
   const previousTmux = io.readFile(tmuxPlist);
   const tmuxJob = await io.inspectJob(tmuxLabel);
   if (tmuxJob.running && options.restartTmux) {
@@ -215,7 +238,9 @@ export async function convergeManagedTmuxAgent(
         `updated ${tmuxPlist}; existing ${tmuxLabel} left running to preserve live sessions (takes effect on next planned tmux restart or reboot)`,
       );
     } else {
-      io.log(`managed tmux LaunchAgent ${tmuxLabel} already running (pid ${tmuxJob.pid})`);
+      io.log(
+        `managed tmux LaunchAgent ${tmuxLabel} already running (pid ${tmuxJob.pid})`,
+      );
     }
     if (app.state === 'installed') {
       io.log(
@@ -246,7 +271,7 @@ export async function installBoot(
   options: { force?: boolean; restartTmux?: boolean } = {},
 ): Promise<void> {
   if (isMac) {
-    const app = ensureMacosAppBundle({
+    const app = await ensureMacosAppBundle({
       ...(options.force ? { force: true } : {}),
       ...(m.macosBundleId ? { bundleId: m.macosBundleId } : {}),
     });
@@ -407,15 +432,19 @@ export async function restartBoot(
   if (platform === 'darwin') {
     const domain = `gui/${uid}`;
     const plist = launchdPlistPath(m.bootLabel, home);
-    const shouldConverge = options.ownsInstall ?? ownsInstallation(DATA_DIR, IS_DEV, m.pluginMode);
-    const converged = shouldConverge ? await (options.converge ?? convergeBootUnit)(m) : false;
+    const shouldConverge =
+      options.ownsInstall ?? ownsInstallation(DATA_DIR, IS_DEV, m.pluginMode);
+    const converged = shouldConverge
+      ? await (options.converge ?? convergeBootUnit)(m)
+      : false;
     const [job, plistArgs, plistSettings] = await Promise.all([
       inspectLaunchdJob(m.bootLabel, uid, runCmd),
       readPlistProgramArguments(plist, runCmd),
       readLaunchAgentPlist(plist, runCmd),
     ]);
     const effectiveArgs = plistArgs ?? plistSettings?.programArguments ?? null;
-    const expectedProcessType = plistSettings !== null ? plistSettings.processType : undefined;
+    const expectedProcessType =
+      plistSettings !== null ? plistSettings.processType : undefined;
     if (
       effectiveArgs !== null &&
       (converged || !launchdJobMatchesPlist(job, effectiveArgs, expectedProcessType))

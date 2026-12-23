@@ -3,6 +3,13 @@
  * client read the same sessions, messages, attachments and receipts, so they export the same schemas.
  * Each client adds only what is its own — its transport and the profile it speaks.
  */
+
+export {
+  type HarnessNote,
+  HarnessNoteSchema,
+  type MessagePart,
+  MessagePartSchema,
+} from '../../agent/transcript/messagePartsSchema.ts';
 export {
   type TranscriptAgent,
   TranscriptAgentSchema,
@@ -16,6 +23,12 @@ export {
   type TranscriptUsage,
   TranscriptUsageSchema,
 } from '../../agent/transcript/messageSchema.ts';
+export {
+  type Step,
+  type StepKind,
+  StepKindSchema,
+  StepSchema,
+} from '../../agent/transcript/step.ts';
 export {
   ATTACHMENT_LIMITS,
   type AttachmentMediaType,
@@ -126,6 +139,10 @@ export {
   SentListSchema,
 } from '../../chat/sentLetterSchema.ts';
 export {
+  type TranscriptLetter,
+  TranscriptLetterSchema,
+} from '../../chat/transcriptLetterSchema.ts';
+export {
   LaunchRecipeMetadataSchema,
   LaunchRecipeReferenceSchema,
   ModelSelectionSchema,
@@ -184,7 +201,10 @@ export {
   type HandoffNotTransferredKind,
   HandoffNotTransferredKindSchema,
 } from '../../context/handoffSchema.ts';
-export { type MessageSender, MessageSenderSchema } from '../../context/messageSenderSchema.ts';
+export {
+  type MessageSender,
+  MessageSenderSchema,
+} from '../../context/messageSenderSchema.ts';
 export {
   type NativeForkRequest,
   NativeForkRequestSchema,
@@ -208,6 +228,10 @@ export {
   type SearchRequest,
   SearchRequestSchema,
 } from '../../context/searchRequestSchema.ts';
+export {
+  type TranscriptEvent,
+  TranscriptEventSchema,
+} from '../../context/transcriptEventSchema.ts';
 export {
   ApplicationAuthorityCapabilitiesSchema,
   ApplicationAuthorityOpenSchema,
@@ -336,6 +360,7 @@ export {
 } from '../../runtime/selectionSchema.ts';
 export {
   DeclaredProjectSchema,
+  ProductNameSchema,
   type SessionIdentity,
   SessionIdentitySchema,
   type SessionLife,
@@ -355,6 +380,25 @@ export {
   type WhoisMachine,
   WhoisMachineSchema,
 } from '../../session/identitySchema.ts';
+export {
+  type BackgroundWork,
+  BackgroundWorkSchema,
+  type OngoingWork,
+  OngoingWorkSchema,
+  type RunStep,
+  RunStepSchema,
+  type SessionRun,
+  SessionRunSchema,
+} from '../../session/ongoingSchema.ts';
+export {
+  type ProjectPicture,
+  ProjectPictureReadSchema,
+  type ProjectPictureResult,
+  ProjectPictureResultSchema,
+  ProjectPictureSchema,
+  type ProjectPresentation,
+  ProjectPresentationSchema,
+} from '../../session/presentationSchema.ts';
 export {
   IdleProofSchema,
   PinReceiptSchema,
@@ -380,6 +424,15 @@ export type {
   LaunchRecipeReference,
   TranscriptMessage,
 } from '../../types.ts';
+export {
+  type MachineUsagePace,
+  type MachineUsagePaceInput,
+  MachineUsagePaceInputSchema,
+  MachineUsagePaceSchema,
+  USAGE_PACE_MINUTES,
+  type UsageSpender,
+  UsageSpenderSchema,
+} from '../../usage/paceSchema.ts';
 export {
   UsageListResultSchema,
   UsageListSchema,
@@ -470,6 +523,10 @@ export {
   AccountListInputSchema,
   type AccountListResult,
   AccountListResultSchema,
+  type AccountPriceInput,
+  AccountPriceInputSchema,
+  type AccountPriceResult,
+  AccountPriceResultSchema,
   type AccountProbeInput,
   AccountProbeInputSchema,
   type AccountProbeOutcome,
@@ -542,6 +599,10 @@ export {
   ProfileSourceSchema,
   type ProfileStorage,
   ProfileStorageSchema,
+  type ProfileUpdateInput,
+  ProfileUpdateInputSchema,
+  type ProfileUpdateResult,
+  ProfileUpdateResultSchema,
 } from '../host/schema.ts';
 export { ControlTransportCallerSchema } from '../transport/boundary.ts';
 export {
@@ -571,10 +632,11 @@ export {
   CONTROL_MESSAGE_MAX_JSON_BODY_BYTES,
   ControlMessageCancelReceiptSchema,
   ControlMessageCancelSchema,
+  ControlMessageNowReceiptSchema,
+  ControlMessageNowSchema,
   type ControlMessagePendingItem,
   ControlMessagePendingItemSchema,
   type ControlMessagePendingRead,
-  ControlMessagePendingReadSchema,
   type ControlMessagePendingResult,
   ControlMessagePendingResultSchema,
 } from './message.ts';
@@ -587,7 +649,6 @@ export {
   ControlModelsReadSchema,
 } from './model.ts';
 export {
-  ControlNativeCursorSchema,
   ControlNativeReadSchema,
   type ControlNativeResponse,
   type ControlNativeResponseReceipt,
@@ -597,8 +658,14 @@ export {
   ControlNativeSnapshotSchema,
   ControlTranscriptReadSchema,
   ControlTranscriptResultSchema,
+  type ControlTranscriptWatch,
+  ControlTranscriptWatchSchema,
   RecordedNativeHistorySchema,
   RecordedTurnModelSchema,
+  type TranscriptImageRead,
+  TranscriptImageReadSchema,
+  type TranscriptImageResult,
+  TranscriptImageResultSchema,
 } from './native.ts';
 export { PerformanceConfigureSchema } from './performance.ts';
 export {

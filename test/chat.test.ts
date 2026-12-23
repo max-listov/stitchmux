@@ -73,7 +73,9 @@ test('append + loadLedger round-trips a full immutable envelope', () => {
   const a = peer('agent-a', THREAD_A);
   const b = peer('agent-b', THREAD_B, 'codex');
   appendMessage(m, msg(a, b, 'one'));
-  expect(loadLedger(m)[0]).toEqual(expect.objectContaining({ from: a, to: b, body: 'one' }));
+  expect(loadLedger(m)[0]).toEqual(
+    expect.objectContaining({ from: a, to: b, body: 'one' }),
+  );
 });
 
 test('unread cursors key the exact managed peer, not its reusable session name', async () => {
@@ -109,16 +111,28 @@ test('conditional dedup filters by exact principal and target identity', () => {
     notBefore: '2026-08-11T00:00:00.000Z',
   };
   expect(
-    pendingConditional([conditional], new Map(), { from: sender, to: target, task: 'job' }),
+    pendingConditional([conditional], new Map(), {
+      from: sender,
+      to: target,
+      task: 'job',
+    }),
   ).toEqual([conditional]);
   expect(
-    pendingConditional([conditional], new Map(), { from: otherSender, to: target, task: 'job' }),
+    pendingConditional([conditional], new Map(), {
+      from: otherSender,
+      to: target,
+      task: 'job',
+    }),
   ).toEqual([]);
 });
 
 test('fmtMessage exposes source, provider, machine, session and thread', () => {
   const rendered = fmtMessage(
-    msg(peer('agent-a', THREAD_A, 'claude'), peer('agent-b', THREAD_B, 'codex', 'host-b'), 'hello'),
+    msg(
+      peer('agent-a', THREAD_A, 'claude'),
+      peer('agent-b', THREAD_B, 'codex', 'host-b'),
+      'hello',
+    ),
   );
   expect(rendered).toContain(`stitchmux/claude@host-a:agent-a#${THREAD_A}`);
   expect(rendered).toContain(`stitchmux/codex@host-b:agent-b#${THREAD_B}`);
@@ -139,7 +153,10 @@ test('a record from an older generation fails LOUD, and says which generation it
   // stale file into invisible data loss. The generation lives in the record, so the refusal can name
   // the cause instead of complaining about a field shape, and point at where such records belong.
   const m = tempConfig();
-  writeFileSync(chatPaths(m).ledger, `${JSON.stringify({ id: 'old', from: 'a', to: 'b' })}\n`);
+  writeFileSync(
+    chatPaths(m).ledger,
+    `${JSON.stringify({ id: 'old', from: 'a', to: 'b' })}\n`,
+  );
   expect(() => loadLedger(m)).toThrow(/generation none, this build reads 2/);
   expect(() => loadLedger(m)).toThrow(/archive/);
 });
@@ -172,7 +189,11 @@ test('a record of THIS generation that is merely extended is skew, not damage', 
   // Everything the current generation requires is still there, so it is skipped rather than fatal.
   const m = tempConfig();
   const extended = {
-    ...msg({ kind: 'cli', source: 'stitchmux', machine: 'test' }, peer('agent-a', THREAD_A), 'x'),
+    ...msg(
+      { kind: 'cli', source: 'stitchmux', machine: 'test' },
+      peer('agent-a', THREAD_A),
+      'x',
+    ),
     somethingNewer: true,
     to: { kind: 'external', source: 'stitchmux', name: 'someone' },
   };

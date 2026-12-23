@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { errnoCode } from './errno.ts';
 
 /** Maximum `.db` size eligible for zero-write in-memory WAL header downgrade when URI open fails. */
 const MAX_IN_MEMORY_DB_BYTES = 64 * 1024 * 1024;
@@ -30,7 +31,13 @@ export interface ReadOnlySqliteOptions {
 }
 
 export type ReadOnlySqliteFailureCode =
-  'missing' | 'symlink' | 'not-file' | 'permission-denied' | 'corrupt' | 'unreadable' | 'too-large';
+  | 'missing'
+  | 'symlink'
+  | 'not-file'
+  | 'permission-denied'
+  | 'corrupt'
+  | 'unreadable'
+  | 'too-large';
 
 export class ReadOnlySqliteOpenError extends Error {
   readonly code: ReadOnlySqliteFailureCode;
@@ -41,11 +48,14 @@ export class ReadOnlySqliteOpenError extends Error {
   }
 }
 
-/** Extract POSIX or SQLite string error code from an unknown thrown value. */
-export function errnoCode(error: unknown): string | undefined {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string'
-    ? error.code
-    : undefined;
+/** The tables a foreign database has: what is not there is not asked for. */
+export function tableNames(db: Database): Set<string> {
+  return new Set(
+    db
+      .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => row.name),
+  );
 }
 
 function isCanOpenOrReadOnly(error: unknown): boolean {
@@ -81,24 +91,38 @@ function inspectFileNoFollow(filePath: string): { size: number } {
   } catch (error) {
     const code = errnoCode(error);
     if (code === 'ENOENT' || code === 'ENOTDIR') {
-      throw new ReadOnlySqliteOpenError('missing', 'SQLite database file does not exist', {
-        cause: error,
-      });
+      throw new ReadOnlySqliteOpenError(
+        'missing',
+        'SQLite database file does not exist',
+        {
+          cause: error,
+        },
+      );
     }
     if (code === 'EACCES' || code === 'EPERM') {
-      throw new ReadOnlySqliteOpenError('permission-denied', 'SQLite database is not readable', {
-        cause: error,
-      });
+      throw new ReadOnlySqliteOpenError(
+        'permission-denied',
+        'SQLite database is not readable',
+        {
+          cause: error,
+        },
+      );
     }
     throw new ReadOnlySqliteOpenError('unreadable', 'Cannot inspect SQLite database', {
       cause: error,
     });
   }
   if (stat.isSymbolicLink()) {
-    throw new ReadOnlySqliteOpenError('symlink', 'Refusing to open symbolic link as SQLite DB');
+    throw new ReadOnlySqliteOpenError(
+      'symlink',
+      'Refusing to open symbolic link as SQLite DB',
+    );
   }
   if (!stat.isFile()) {
-    throw new ReadOnlySqliteOpenError('not-file', 'Refusing to open non-regular SQLite path');
+    throw new ReadOnlySqliteOpenError(
+      'not-file',
+      'Refusing to open non-regular SQLite path',
+    );
   }
   return { size: stat.size };
 }
@@ -113,12 +137,19 @@ function inspectOptionalSidecar(
   } catch (error) {
     const code = errnoCode(error);
     if (code === 'ENOENT' || code === 'ENOTDIR') return { exists: false, size: 0 };
-    throw new ReadOnlySqliteOpenError('unreadable', `Cannot inspect SQLite ${label} sidecar`, {
-      cause: error,
-    });
+    throw new ReadOnlySqliteOpenError(
+      'unreadable',
+      `Cannot inspect SQLite ${label} sidecar`,
+      {
+        cause: error,
+      },
+    );
   }
   if (stat.isSymbolicLink()) {
-    throw new ReadOnlySqliteOpenError('symlink', `Refusing to read symbolic link SQLite ${label}`);
+    throw new ReadOnlySqliteOpenError(
+      'symlink',
+      `Refusing to read symbolic link SQLite ${label}`,
+    );
   }
   if (!stat.isFile()) {
     throw new ReadOnlySqliteOpenError(
@@ -137,30 +168,49 @@ function readSqliteHeaderMode(dbPath: string, dbSize: number): { walMode: boolea
   } catch (error) {
     const code = errnoCode(error);
     if (code === 'ELOOP') {
-      throw new ReadOnlySqliteOpenError('symlink', 'Refusing to open symbolic link as SQLite DB', {
-        cause: error,
-      });
+      throw new ReadOnlySqliteOpenError(
+        'symlink',
+        'Refusing to open symbolic link as SQLite DB',
+        {
+          cause: error,
+        },
+      );
     }
     if (code === 'ENOENT' || code === 'ENOTDIR') {
-      throw new ReadOnlySqliteOpenError('missing', 'SQLite database file does not exist', {
-        cause: error,
-      });
+      throw new ReadOnlySqliteOpenError(
+        'missing',
+        'SQLite database file does not exist',
+        {
+          cause: error,
+        },
+      );
     }
     if (code === 'EACCES' || code === 'EPERM') {
-      throw new ReadOnlySqliteOpenError('permission-denied', 'SQLite database is not readable', {
-        cause: error,
-      });
+      throw new ReadOnlySqliteOpenError(
+        'permission-denied',
+        'SQLite database is not readable',
+        {
+          cause: error,
+        },
+      );
     }
-    throw new ReadOnlySqliteOpenError('unreadable', 'Cannot read SQLite database header', {
-      cause: error,
-    });
+    throw new ReadOnlySqliteOpenError(
+      'unreadable',
+      'Cannot read SQLite database header',
+      {
+        cause: error,
+      },
+    );
   }
   try {
     if (dbSize === 0) return { walMode: false };
     const header = Buffer.alloc(20);
     const bytesRead = readSync(fd, header, 0, 20, 0);
     if (bytesRead < 20 || !header.subarray(0, 16).equals(SQLITE_MAGIC)) {
-      throw new ReadOnlySqliteOpenError('corrupt', 'File does not carry a valid SQLite header');
+      throw new ReadOnlySqliteOpenError(
+        'corrupt',
+        'File does not carry a valid SQLite header',
+      );
     }
     return { walMode: header[18] === 2 && header[19] === 2 };
   } finally {
@@ -198,7 +248,11 @@ function openAndProbe(
   }
 }
 
-function openColdWalInMemory(dbPath: string, dbSize: number, maxInMemoryBytes: number): Database {
+function openColdWalInMemory(
+  dbPath: string,
+  dbSize: number,
+  maxInMemoryBytes: number,
+): Database {
   if (dbSize > maxInMemoryBytes) {
     throw new ReadOnlySqliteOpenError(
       'too-large',
@@ -236,7 +290,9 @@ function openColdWalReadOnly(
     return openAndProbe(uri, uriFlags, limits.busyTimeoutMs);
   } catch (error) {
     if (isCorruptSqliteError(error)) {
-      throw new ReadOnlySqliteOpenError('corrupt', 'SQLite database is corrupt', { cause: error });
+      throw new ReadOnlySqliteOpenError('corrupt', 'SQLite database is corrupt', {
+        cause: error,
+      });
     }
     try {
       return openColdWalInMemory(dbPath, dbSize, limits.maxInMemoryBytes);
@@ -247,9 +303,13 @@ function openColdWalReadOnly(
           cause: fallbackError,
         });
       }
-      throw new ReadOnlySqliteOpenError('unreadable', 'Failed to read cold WAL SQLite database', {
-        cause: fallbackError,
-      });
+      throw new ReadOnlySqliteOpenError(
+        'unreadable',
+        'Failed to read cold WAL SQLite database',
+        {
+          cause: fallbackError,
+        },
+      );
     }
   }
 }
@@ -305,15 +365,24 @@ function openTempWalSnapshot(
     rmSync(dir, { recursive: true, force: true });
     if (error instanceof ReadOnlySqliteOpenError) throw error;
     if (isCorruptSqliteError(error)) {
-      throw new ReadOnlySqliteOpenError('corrupt', 'SQLite database is corrupt', { cause: error });
+      throw new ReadOnlySqliteOpenError('corrupt', 'SQLite database is corrupt', {
+        cause: error,
+      });
     }
-    throw new ReadOnlySqliteOpenError('unreadable', 'Failed to open active WAL snapshot copy', {
-      cause: error,
-    });
+    throw new ReadOnlySqliteOpenError(
+      'unreadable',
+      'Failed to open active WAL snapshot copy',
+      {
+        cause: error,
+      },
+    );
   }
 }
 
-function openReadOnlyHandle(dbPath: string, limits: ResolvedReadOnlyLimits): OpenedReadOnlyHandle {
+function openReadOnlyHandle(
+  dbPath: string,
+  limits: ResolvedReadOnlyLimits,
+): OpenedReadOnlyHandle {
   const { size: dbSize } = inspectFileNoFollow(dbPath);
   const wal = inspectOptionalSidecar(`${dbPath}-wal`, 'WAL');
   const shm = inspectOptionalSidecar(`${dbPath}-shm`, 'SHM');
@@ -335,12 +404,18 @@ function openReadOnlyHandle(dbPath: string, limits: ResolvedReadOnlyLimits): Ope
     return { db, cleanup: () => db.close() };
   } catch (error) {
     if (isCorruptSqliteError(error)) {
-      throw new ReadOnlySqliteOpenError('corrupt', 'SQLite database is corrupt', { cause: error });
-    }
-    if (!isCanOpenOrReadOnly(error)) {
-      throw new ReadOnlySqliteOpenError('unreadable', 'Failed to open SQLite database read-only', {
+      throw new ReadOnlySqliteOpenError('corrupt', 'SQLite database is corrupt', {
         cause: error,
       });
+    }
+    if (!isCanOpenOrReadOnly(error)) {
+      throw new ReadOnlySqliteOpenError(
+        'unreadable',
+        'Failed to open SQLite database read-only',
+        {
+          cause: error,
+        },
+      );
     }
     if (wal.exists && wal.size > 0) {
       return openTempWalSnapshot(dbPath, dbSize, wal.size, limits);

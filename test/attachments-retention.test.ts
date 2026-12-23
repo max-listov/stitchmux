@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { inheritAttachmentPins, resolveMessageAttachments } from '../src/attachments/pins.ts';
-import { cancelAttachmentUpload, readAttachmentChunk } from '../src/attachments/service.ts';
+import {
+  inheritAttachmentPins,
+  resolveMessageAttachments,
+} from '../src/attachments/pins.ts';
+import {
+  cancelAttachmentUpload,
+  readAttachmentChunk,
+} from '../src/attachments/service.ts';
 import { withAttachmentStore } from '../src/attachments/store.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
@@ -10,10 +16,10 @@ import { attachmentFixture, pin, upload } from './attachments-fixture.test.ts';
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 test('acceptance atomically pins ordered references and uncertainty never makes assets collectible', async () => {
-  const f = await attachmentFixture(),
-    first = await upload(f),
-    second = await upload(f),
-    messageId = crypto.randomUUID();
+  const f = await attachmentFixture();
+  const first = await upload(f);
+  const second = await upload(f);
+  const messageId = crypto.randomUUID();
   await expect(
     pin(f, messageId, [first, second], async () => {
       throw new Error('unknown-ledger-outcome');
@@ -23,8 +29,12 @@ test('acceptance atomically pins ordered references and uncertainty never makes 
     for (const row of tx.store.records) row.expiresAt = 0;
     tx.persist();
   });
-  expect(await pin(f, messageId, [first, second], async () => 'accepted')).toBe('accepted');
-  await expect(pin(f, messageId, [second, first], async () => 'wrong')).rejects.toMatchObject({
+  expect(await pin(f, messageId, [first, second], async () => 'accepted')).toBe(
+    'accepted',
+  );
+  await expect(
+    pin(f, messageId, [second, first], async () => 'wrong'),
+  ).rejects.toMatchObject({
     code: 'ATTACHMENT_UNAVAILABLE',
   });
   await expect(
@@ -44,18 +54,27 @@ test('acceptance atomically pins ordered references and uncertainty never makes 
   );
   expect(resolved.map((item) => item.reference.id)).toEqual([first.id, second.id]);
   // Verified bytes, never a store path: a sandboxed provider cannot open the state directory.
-  expect(resolved.map((item) => sha256(item.bytes))).toEqual([first.digest, second.digest]);
+  expect(resolved.map((item) => sha256(item.bytes))).toEqual([
+    first.digest,
+    second.digest,
+  ]);
   expect(resolved.every((item) => !('path' in item))).toBe(true);
 });
 
 test('restart and archive preserve retained inputs while registration replacement cannot reuse them', async () => {
-  const f = await attachmentFixture(),
-    reference = await upload(f),
-    messageId = crypto.randomUUID();
+  const f = await attachmentFixture();
+  const reference = await upload(f);
+  const messageId = crypto.randomUUID();
   await pin(f, messageId, [reference], async () => true);
   const restarted = { ...f.session };
   expect(
-    await resolveMessageAttachments({ ...f.machine }, restarted, messageId, [reference], f.signal),
+    await resolveMessageAttachments(
+      { ...f.machine },
+      restarted,
+      messageId,
+      [reference],
+      f.signal,
+    ),
   ).toHaveLength(1);
   await writeSessionsUnlocked(f.machine, [{ ...f.session, archived: true }]);
   expect(
@@ -82,9 +101,9 @@ test('restart and archive preserve retained inputs while registration replacemen
 });
 
 test('fork retention copies reachability, not bytes, and preserves exact caller authorization', async () => {
-  const f = await attachmentFixture(),
-    reference = await upload(f),
-    messageId = crypto.randomUUID();
+  const f = await attachmentFixture();
+  const reference = await upload(f);
+  const messageId = crypto.randomUUID();
   await pin(f, messageId, [reference], async () => true);
   const destination = {
     ...f.session,
@@ -97,8 +116,14 @@ test('fork retention copies reachability, not bytes, and preserves exact caller 
   await inheritAttachmentPins(f.machine, f.session, destination, f.signal);
   const target = managedPeer(f.machine.rcPrefix, destination);
   expect(
-    (await readAttachmentChunk(f.machine, f.principal, { target, reference, offset: 0 }, f.signal))
-      .complete,
+    (
+      await readAttachmentChunk(
+        f.machine,
+        f.principal,
+        { target, reference, offset: 0 },
+        f.signal,
+      )
+    ).complete,
   ).toBe(true);
   await expect(
     readAttachmentChunk(

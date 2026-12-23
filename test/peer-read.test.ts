@@ -1,9 +1,16 @@
 import { afterAll, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { machineConfigPath } from '../src/config/location.ts';
+import { sessionsPath } from '../src/config/paths.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
+import { createControlClient } from '../src/control/transport/client.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
-import { makeMachine } from './helpers.ts';
+import { listAnswer, packListAnswer } from '../src/fleet/peerRead.ts';
+import { collectRows } from '../src/inventory/rows.ts';
+import { writeSessionsUnlocked } from '../src/session/registry.ts';
+import { record } from './helpers/present.ts';
+import { makeMachine, makeSession } from './helpers.ts';
 
 // A fleet reader on another machine runs `stitchmux _peer-read` here. The answer is the daemon's, built
 // with its caches warm; the command only relays it. Which side answered is told apart by the
@@ -15,13 +22,19 @@ const config = join(root, 'machine.json');
 // `claudeBin` because the machine config requires one and a CI runner has no provider installed.
 writeFileSync(
   config,
-  JSON.stringify({ stateDir: root, rcPrefix: 'host-config', claudeBin: process.execPath }),
+  JSON.stringify({
+    stateDir: root,
+    rcPrefix: 'host-config',
+    claudeBin: process.execPath,
+  }),
 );
 const cli = join(import.meta.dir, '..', 'src', 'cli.ts');
 
-async function peerRead(...args: string[]) {
+const peerRead = (...args: string[]) => peerReadWith(config, ...args);
+
+async function peerReadWith(path: string, ...args: string[]) {
   const child = Bun.spawn([process.execPath, cli, '_peer-read', ...args], {
-    env: { ...process.env, STITCHMUX_CONFIG: config },
+    env: { ...process.env, STITCHMUX_CONFIG: path },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -62,6 +75,47 @@ test('the daemon answers a peer read and the command only relays it', async () =
   }
 });
 
+test('a profile renamed under a running daemon is called by its new name in the answers of that daemon', async () => {
+  const stateDir = mkdtempSync('/tmp/stitchmux-peer-name-');
+  const own = join(stateDir, 'machine.json');
+  writeFileSync(own, JSON.stringify({ stateDir, claudeBin: process.execPath }));
+  const m = makeMachine({
+    stateDir,
+    rcPrefix: 'host-served',
+    tmuxBin: Bun.which('tmux') ?? '/usr/bin/tmux',
+  });
+  writeFileSync(sessionsPath(m), `${JSON.stringify(makeSession({ name: 'agent-A' }))}\n`);
+  mkdirSync(dirname(machineConfigPath()), { recursive: true });
+  const publisher = new ControlPublisher(m);
+  const owned = createControlServer(m, publisher);
+  const client = createControlClient({ socket: join(stateDir, 'control', 'api.sock') });
+  const shown = async () => {
+    const { answer } = await peerReadWith(own, 'list');
+    expect(answer.rcPrefix).toBe('host-served');
+    const rows = Object.values(answer.sessions.items);
+    const { machines } = await client['fleet.list']({});
+    return {
+      peer: rows.map((row) => record(row).profile),
+      fleet: machines[0]?.sessions.map((row) => row.profile),
+    };
+  };
+  try {
+    expect(await shown()).toEqual({ peer: ['default'], fleet: ['default'] });
+    writeFileSync(
+      machineConfigPath(),
+      JSON.stringify({ claudeProfiles: { '1': { directory: null } } }),
+    );
+    expect(await shown()).toEqual({ peer: ['1'], fleet: ['1'] });
+  } finally {
+    rmSync(machineConfigPath(), { force: true });
+    publisher.close();
+    owned.external.close();
+    await owned.server.shutdown({ gracePeriodMs: 200 });
+    await owned.observability.close();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
 test('with no daemon the same answer is built here, and a malformed request is refused', async () => {
   // A daemon that died leaves its socket file: listen, then die without closing it.
   rmSync(join(root, 'control', 'api.sock'), { force: true });
@@ -85,19 +139,22 @@ test('with no daemon the same answer is built here, and a malformed request is r
 });
 
 test('warm peer reads retain every session field without running tmux and relay the same external snapshot', async () => {
-  const { collectRows } = await import('../src/inventory/rows.ts');
-  const { listAnswer } = await import('../src/fleet/peerRead.ts');
-  const { writeSessionsUnlocked } = await import('../src/session/registry.ts');
-  const { makeSession } = await import('./helpers.ts');
-  const { packListAnswer } = await import('../src/fleet/peerRead.ts');
-  const { createControlClient } = await import('../src/control/transport/client.ts');
-  const m = makeMachine({ stateDir: root, rcPrefix: 'host-served', tmuxBin: '/no-such-tmux' });
+  const m = makeMachine({
+    stateDir: root,
+    rcPrefix: 'host-served',
+    tmuxBin: '/no-such-tmux',
+  });
   const sessions = [
     makeSession({ name: 'working', dir: root }),
     makeSession({ name: 'idle', dir: root, uuid: crypto.randomUUID() }),
     makeSession({ name: 'prompt', dir: root, uuid: crypto.randomUUID() }),
     makeSession({ name: 'stopped', dir: root, uuid: crypto.randomUUID() }),
-    makeSession({ name: 'archive', dir: root, uuid: crypto.randomUUID(), archived: true }),
+    makeSession({
+      name: 'archive',
+      dir: root,
+      uuid: crypto.randomUUID(),
+      archived: true,
+    }),
   ];
   await writeSessionsUnlocked(m, sessions);
   const created = new Map([
@@ -124,8 +181,16 @@ test('warm peer reads retain every session field without running tmux and relay 
       ]),
     },
   });
-  expect(rows.map((row) => row.state)).toEqual(['working', 'idle', 'idle', 'stopped', 'stopped']);
-  expect(rows.find((row) => row.session.name === 'prompt')?.atPrompt).toBe('trust this folder');
+  expect(rows.map((row) => row.state)).toEqual([
+    'working',
+    'idle',
+    'idle',
+    'stopped',
+    'stopped',
+  ]);
+  expect(rows.find((row) => row.session.name === 'prompt')?.atPrompt).toBe(
+    'trust this folder',
+  );
   const publisher = new ControlPublisher(m);
   const owned = createControlServer(m, publisher, undefined, () => m, undefined, {
     peerRows: () => rows,
@@ -138,8 +203,18 @@ test('warm peer reads retain every session field without running tmux and relay 
     expect(actual.answer.sessions).toEqual(Object(expected).sessions);
     const direct = await client['external.list']();
     const worker = Bun.spawn(
-      [process.execPath, 'src/commands/controlExternalEntry.ts', 'control', 'external', '--json'],
-      { env: { ...process.env, STITCHMUX_CONFIG: config }, stdout: 'pipe', stderr: 'pipe' },
+      [
+        process.execPath,
+        'src/commands/controlExternalEntry.ts',
+        'control',
+        'external',
+        '--json',
+      ],
+      {
+        env: { ...process.env, STITCHMUX_CONFIG: config },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
     );
     const text = await new Response(worker.stdout).text();
     const external = { code: await worker.exited, answer: JSON.parse(text) };

@@ -27,7 +27,10 @@ const LOADED = currentBundleStamp();
 
 /** Pure: the installed bundle differs from the loaded one. A bundle that is missing at this instant
  *  (an update replacing the file) or unknown is never "different" — the next check will see it. */
-export function installedCodeDiffers(loaded: string | null, installed: string | null): boolean {
+export function installedCodeDiffers(
+  loaded: string | null,
+  installed: string | null,
+): boolean {
   return (
     loaded !== null &&
     loaded !== 'missing' &&

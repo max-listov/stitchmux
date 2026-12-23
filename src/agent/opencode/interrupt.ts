@@ -17,7 +17,8 @@ export async function applyOpenCodeInterrupt(
 ): Promise<void> {
   const command = readRuntimeInterrupt(m, session);
   if (command?.phase !== 'queued') return;
-  const valid = () => isCancellableTurn(projection.snapshot(), command.generation, command.turnId);
+  const valid = () =>
+    isCancellableTurn(projection.snapshot(), command.generation, command.turnId);
   if (!valid() || !session.nativeSession) {
     await writeRuntimeInterrupt(m, session, { ...command, phase: 'rejected' });
     return;

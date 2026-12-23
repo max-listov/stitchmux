@@ -30,23 +30,12 @@ import {
 import { idleProof } from './proof.ts';
 import { reconcileSleepRecord } from './reconcile.ts';
 import { awaitRelease, releaseTuiProcesses } from './release.ts';
-import { SleepReceiptSchema, type SleepRecord, type SleepRequestSchema } from './schema.ts';
+import {
+  SleepReceiptSchema,
+  type SleepRecord,
+  type SleepRequestSchema,
+} from './schema.ts';
 import { readSleep, sleepBlocksStart, writeSleep } from './store.ts';
-
-export { reconcileSleepRecord } from './reconcile.ts';
-export { processesReleased, processesReleasedAsync } from './release.ts';
-export {
-  WAKE_COMMAND_TIMEOUT_MS,
-  WAKE_READY_BUDGET_MS,
-  type WakeBudgetOptions,
-  type WakeByNameOptions,
-  type WakeSleepingOptions,
-  wakeBeforeAttach,
-  wakeOuterSignal,
-  wakeSession,
-  wakeSessionByName,
-  wakeSleepingSession,
-} from './wake.ts';
 
 function refuse(code: RefusalCode, message: string): never {
   throw refusals.errors[code]({ message });
@@ -63,7 +52,12 @@ export function assertSleepTarget(
   return s;
 }
 
-function receipt(s: Session, row: SleepRecord, state: 'sleeping' | 'awake', duplicate: boolean) {
+function receipt(
+  s: Session,
+  row: SleepRecord,
+  state: 'sleeping' | 'awake',
+  duplicate: boolean,
+) {
   return SleepReceiptSchema.parse({
     target: row.target,
     registrationGeneration: row.registrationGeneration,
@@ -224,7 +218,8 @@ export async function sleepSession(
               ? {}
               : { typingWindowSec: options.typingWindowSec }),
           });
-          if (proof.revision !== input.revision) refuse('REVISION_CONFLICT', 'Idle proof changed');
+          if (proof.revision !== input.revision)
+            refuse('REVISION_CONFLICT', 'Idle proof changed');
           if (proof.reason === 'unsupported') {
             return {
               unsupported: SleepReceiptSchema.parse({
@@ -238,7 +233,8 @@ export async function sleepSession(
               }),
             };
           }
-          if (!proof.eligible) refuse('NOT_IDLE', proof.reason ?? 'Idle proof unavailable');
+          if (!proof.eligible)
+            refuse('NOT_IDLE', proof.reason ?? 'Idle proof unavailable');
 
           // Refuse sleeping an interactive Claude session whose conversation forked to a new UUID
           // before `healOnce` or `sleepSessionByName` re-pinned it (otherwise `sleep.json` would
@@ -299,7 +295,10 @@ export async function sleepSession(
   if (hasNativeRuntime(activeSession)) {
     const released = await awaitRelease(row, signal, releaseBudgetMs);
     if (!released) {
-      refuse('SLEEP_PENDING', 'Owned executor has not confirmed release; retry the same operation');
+      refuse(
+        'SLEEP_PENDING',
+        'Owned executor has not confirmed release; retry the same operation',
+      );
     }
   } else {
     await releaseTuiProcesses(m, activeSession, row, signal, releaseBudgetMs);
@@ -338,7 +337,9 @@ export async function previewSleep(
   s: Session,
   assumeSleeping: ReadonlySet<string>,
   signal: AbortSignal,
-): Promise<{ readonly allowed: true } | { readonly code: RefusalCode; readonly reason: string }> {
+): Promise<
+  { readonly allowed: true } | { readonly code: RefusalCode; readonly reason: string }
+> {
   if (s.archived) return { code: 'ARCHIVED', reason: `Session '${s.name}' is archived` };
   const proof = await idleProof(m, s, { signal });
   if (proof.reason === 'unsupported')
@@ -366,7 +367,9 @@ export async function previewSleep(
     ...policyState,
     forcePolicy: false,
   });
-  return policy.allowed ? { allowed: true } : { code: policy.code, reason: policy.reason };
+  return policy.allowed
+    ? { allowed: true }
+    : { code: policy.code, reason: policy.reason };
 }
 
 /**
@@ -404,7 +407,9 @@ export async function sleepSessionByName(
   }
   const proof = await idleProof(m, session, {
     signal,
-    ...(options.typingWindowSec === undefined ? {} : { typingWindowSec: options.typingWindowSec }),
+    ...(options.typingWindowSec === undefined
+      ? {}
+      : { typingWindowSec: options.typingWindowSec }),
     ...(options.rows === undefined ? {} : { rows: options.rows }),
   });
   if (proof.reason === 'unsupported') {
@@ -423,6 +428,8 @@ export async function sleepSessionByName(
       ...(options.forcePolicy === true ? { forcePolicy: true } : {}),
     },
     signal,
-    options.typingWindowSec === undefined ? {} : { typingWindowSec: options.typingWindowSec },
+    options.typingWindowSec === undefined
+      ? {}
+      : { typingWindowSec: options.typingWindowSec },
   );
 }

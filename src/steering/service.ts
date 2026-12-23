@@ -1,8 +1,14 @@
 import { AppError } from 'stitchkit';
-import type { CodexControlConnection, CodexTurnInputPart } from 'stitchkit/agent-executor/codex';
+import type {
+  CodexControlConnection,
+  CodexTurnInputPart,
+} from 'stitchkit/agent-executor/codex';
 import { stageCodexImages } from '../agent/codex/owned/images.ts';
 import { isOwnedCodex } from '../agent/codex/owned/paths.ts';
-import { type CodexControlConnectOptions, connectOwnedCodex } from '../agent/codex/owned/rpc.ts';
+import {
+  type CodexControlConnectOptions,
+  connectOwnedCodex,
+} from '../agent/codex/owned/rpc.ts';
 import { inspectNativeCodexInput } from '../agent/codex/pane.ts';
 import { resolveMessageAttachments, withPinnedAttachments } from '../attachments/pins.ts';
 import { requireCommunicationAuthorization } from '../chat/communicationAuthorization.ts';
@@ -16,7 +22,11 @@ import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { requestRuntimeSteer } from '../runtime/steer.ts';
 import { usesDirectSessionHost } from '../session/hostKind.ts';
 import { withSessionRegistryLock } from '../session/registryLock.ts';
-import { capturePaneStyled, clientTypingRecently, setPaneInputEnabled } from '../tmux/tmux.ts';
+import {
+  capturePaneStyled,
+  clientTypingRecently,
+  setPaneInputEnabled,
+} from '../tmux/tmux.ts';
 import type { ChatPrincipal, MachineConfig, Session } from '../types.ts';
 import { probeAntigravitySteeringTurn, submitAntigravitySteer } from './antigravity.ts';
 import { probeClaudeSteeringTurn, submitClaudeSteer } from './claude.ts';
@@ -67,6 +77,8 @@ export interface SteeringDependencies {
   gate: typeof setPaneInputEnabled;
   capture: typeof capturePaneStyled;
   images: typeof validateSteeringImages;
+  /** Asked under the locks, right before the turn is touched. Throws to refuse. */
+  admit?: () => void;
 }
 
 export const steeringDependencies: SteeringDependencies = {
@@ -118,7 +130,9 @@ async function reconcileUnlocked(
     } catch {
       /* An absent or unreachable proof retains prior state; nothing is reinjected. */
     } finally {
-      await controls?.close().catch(() => {});
+      await controls?.close().catch(() => {
+        // the connection is finished with; one that is already closed changes nothing
+      });
     }
   } else if (session.agent === 'antigravity') {
     outcome = probeAntigravitySteeringTurn(m, session, prior, deps.readStatus);
@@ -151,7 +165,10 @@ export async function steerNativeTurn(
   const input = SteeringInputSchema.parse(raw);
   if (Buffer.byteLength(JSON.stringify(input)) > STEERING_LIMITS.requestBytes)
     return steeringFailure('TOO_LARGE');
-  const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(STEERING_LIMITS.deadlineMs)]);
+  const signal = AbortSignal.any([
+    callerSignal,
+    AbortSignal.timeout(STEERING_LIMITS.deadlineMs),
+  ]);
   const session = steeringTarget(m, input, false);
   return safeSteering(async () => {
     const outcome = await withNativeAdmission(m, session, () =>
@@ -166,10 +183,21 @@ export async function steerNativeTurn(
           });
         let body = input.body;
         if (attested) {
-          const origin = admitMessageOrigin(m, principal, attested.origin, 'conversation');
+          const origin = admitMessageOrigin(
+            m,
+            principal,
+            attested.origin,
+            'conversation',
+          );
           if (origin.actor !== 'human')
-            throw refusals.errors.ORIGIN_REFUSED({ message: 'Steering requires human input' });
-          requireCommunicationAuthorization(principal, origin, attested.communicationAuthorization);
+            throw refusals.errors.ORIGIN_REFUSED({
+              message: 'Steering requires human input',
+            });
+          requireCommunicationAuthorization(
+            principal,
+            origin,
+            attested.communicationAuthorization,
+          );
           if (authority)
             requireApplicationInput(
               m,
@@ -187,18 +215,29 @@ export async function steerNativeTurn(
             onBehalfOf: null,
           });
         }
-        const journal = readSteeringJournal(m, live),
-          fingerprint = steeringFingerprint(principal, input);
+        const journal = readSteeringJournal(m, live);
+        const fingerprint = steeringFingerprint(principal, input);
         const prior = priorSteering(journal, principal, input.operationId, fingerprint);
         if (prior) return { kind: 'prior' as const, session: live, prior };
         if (journal.operations.length >= STEERING_LIMITS.operations)
           return steeringFailure('JOURNAL_CAPACITY');
+        deps.admit?.();
         requireSteeringTurn(m, live, input, deps.readStatus);
         await deps.images(m, live, input, signal);
         const hasTerminal = isOwnedCodex(live) && !usesDirectSessionHost(m, live);
-        if (hasTerminal && (await deps.typing(m, live.name, 3))) return steeringFailure('NOT_IDLE');
+        if (hasTerminal && (await deps.typing(m, live.name, 3)))
+          return steeringFailure('NOT_IDLE');
         const receipt = isOwnedCodex(live)
-          ? await submit(m, live, principal, { ...input, body }, signal, deps, journal, fingerprint)
+          ? await submit(
+              m,
+              live,
+              principal,
+              { ...input, body },
+              signal,
+              deps,
+              journal,
+              fingerprint,
+            )
           : live.agent === 'claude'
             ? await submitClaudeSteer(
                 m,
@@ -228,7 +267,15 @@ export async function steerNativeTurn(
       }),
     );
     if (outcome.kind === 'submitted') return outcome.receipt;
-    return reconcileUnlocked(m, outcome.session, principal, input, outcome.prior, signal, deps);
+    return reconcileUnlocked(
+      m,
+      outcome.session,
+      principal,
+      input,
+      outcome.prior,
+      signal,
+      deps,
+    );
   });
 }
 
@@ -250,7 +297,8 @@ async function submit(
       gated = await deps.gate(m, session.name, false);
       if (
         !gated ||
-        inspectNativeCodexInput(await deps.capture(m, session.name, 40)).state !== 'deliverable'
+        inspectNativeCodexInput(await deps.capture(m, session.name, 40)).state !==
+          'deliverable'
       )
         return steeringFailure('NOT_IDLE');
     }
@@ -306,7 +354,8 @@ async function submit(
         clientId: operation.receipt.clientUserMessageId,
         input: steerParts,
       });
-      if (response.turnId !== input.expectedTurnId) throw new Error('native-turn-mismatch');
+      if (response.turnId !== input.expectedTurnId)
+        throw new Error('native-turn-mismatch');
       operation.phase = 'submitted';
     } catch {
       operation.phase = 'uncertain';
@@ -329,7 +378,9 @@ async function submit(
     try {
       if (gated) await deps.gate(m, session.name, true);
     } finally {
-      await controls.close().catch(() => {});
+      await controls.close().catch(() => {
+        // the connection is finished with; one that is already closed changes nothing
+      });
     }
   }
 }
@@ -342,7 +393,10 @@ export async function readNativeSteering(
   deps: SteeringDependencies = steeringDependencies,
 ): Promise<{ operation: SteeringReceipt | null }> {
   const input = SteeringSelectorSchema.parse(raw);
-  const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(STEERING_LIMITS.deadlineMs)]);
+  const signal = AbortSignal.any([
+    callerSignal,
+    AbortSignal.timeout(STEERING_LIMITS.deadlineMs),
+  ]);
   return safeSteering(async () => {
     signal.throwIfAborted();
     const session = steeringTarget(m, input, false);
@@ -350,7 +404,15 @@ export async function readNativeSteering(
     const prior = priorSteering(journal, principal, input.operationId);
     if (prior === null) return { operation: null };
     return {
-      operation: await reconcileUnlocked(m, session, principal, input, prior, signal, deps),
+      operation: await reconcileUnlocked(
+        m,
+        session,
+        principal,
+        input,
+        prior,
+        signal,
+        deps,
+      ),
     };
   });
 }

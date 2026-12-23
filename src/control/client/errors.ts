@@ -1,5 +1,6 @@
 import { AppError, isRetryableStatus } from 'stitchkit/contract';
 import { ApiError, StreamLineLimitError, StreamTruncatedLineError } from 'stitchkit/http';
+import { isRecord } from '../../util/record.ts';
 import { refusals } from '../schema/refusals.ts';
 
 /** Transport surface that produced a control failure. */
@@ -75,7 +76,9 @@ const TRANSIENT_CODES = new Set([
   'UND_ERR_SOCKET',
 ]);
 
-const NON_RETRYABLE_HTTP_STATUSES = new Set([400, 401, 403, 404, 405, 410, 413, 415, 422]);
+const NON_RETRYABLE_HTTP_STATUSES = new Set([
+  400, 401, 403, 404, 405, 410, 413, 415, 422,
+]);
 
 const NON_RETRYABLE_TEXT_MARKERS: ReadonlyArray<{
   readonly marker: string;
@@ -121,10 +124,6 @@ const TRANSIENT_TEXT_MARKERS: ReadonlyArray<{
   { marker: 'EOF', code: 'EOF' },
 ];
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
 function channelForCode(
   code: string | null,
   status: number | null,
@@ -148,7 +147,8 @@ function classifyCodeAndStatus(
     code !== null || normalizedStatus !== null
       ? channelForCode(code, normalizedStatus, fallbackChannel)
       : fallbackChannel;
-  const reason = message && message.length > 0 ? message : (code ?? 'Control request failed');
+  const reason =
+    message && message.length > 0 ? message : (code ?? 'Control request failed');
 
   // Structured owner policy wins over substring heuristics (e.g. `{ error, retryable }`).
   if (explicitRetryable === false) {
@@ -175,7 +175,13 @@ function classifyCodeAndStatus(
   }
   if (normalizedStatus !== null) {
     if (NON_RETRYABLE_HTTP_STATUSES.has(normalizedStatus)) {
-      return { retryable: false, code, status: normalizedStatus, channel: 'http', reason };
+      return {
+        retryable: false,
+        code,
+        status: normalizedStatus,
+        channel: 'http',
+        reason,
+      };
     }
     if (isRetryableStatus(normalizedStatus) || normalizedStatus >= 500) {
       return { retryable: true, code, status: normalizedStatus, channel: 'http', reason };
@@ -202,7 +208,8 @@ function classifyStructuredPayload(
 
   // CLI stream refusal frame: `{ error: string, retryable?: boolean }`.
   if (typeof payload.error === 'string') {
-    const explicit = typeof payload.retryable === 'boolean' ? payload.retryable : undefined;
+    const explicit =
+      typeof payload.retryable === 'boolean' ? payload.retryable : undefined;
     const message = typeof payload.message === 'string' ? payload.message : payload.error;
     if (explicit !== undefined) {
       return {
@@ -213,7 +220,13 @@ function classifyStructuredPayload(
         reason: message,
       };
     }
-    const classified = classifyCodeAndStatus(payload.error, null, undefined, message, 'stream');
+    const classified = classifyCodeAndStatus(
+      payload.error,
+      null,
+      undefined,
+      message,
+      'stream',
+    );
     if (classified !== null) return classified;
   }
 
@@ -221,7 +234,8 @@ function classifyStructuredPayload(
   if (typeof payload.code === 'string' || typeof payload.status === 'number') {
     const code = typeof payload.code === 'string' ? payload.code : null;
     const status = typeof payload.status === 'number' ? payload.status : null;
-    const explicit = typeof payload.retryable === 'boolean' ? payload.retryable : undefined;
+    const explicit =
+      typeof payload.retryable === 'boolean' ? payload.retryable : undefined;
     const message = typeof payload.message === 'string' ? payload.message : undefined;
     return classifyCodeAndStatus(code, status, explicit, message, fallbackChannel);
   }
@@ -359,7 +373,12 @@ function classifyWithDepth(value: unknown, depth: number): ControlFailureClassif
     );
     if (fromApi !== null) {
       // Unknown transport wrappers (`UNKNOWN_ERROR`) may carry a definitive cause underneath.
-      if (fromApi.retryable && value.code === 'UNKNOWN_ERROR' && depth < 4 && value.cause) {
+      if (
+        fromApi.retryable &&
+        value.code === 'UNKNOWN_ERROR' &&
+        depth < 4 &&
+        value.cause
+      ) {
         const inner = classifyWithDepth(value.cause, depth + 1);
         if (!inner.retryable || inner.code !== null) return inner;
       }
@@ -440,7 +459,9 @@ function classifyWithDepth(value: unknown, depth: number): ControlFailureClassif
  * Classify an HTTP `ApiError`, contract stream error, CLI NDJSON error frame, stderr line, or
  * transport failure into a unified retryability verdict.
  */
-export function classifyControlFailure(errorOrLine: unknown): ControlFailureClassification {
+export function classifyControlFailure(
+  errorOrLine: unknown,
+): ControlFailureClassification {
   return classifyWithDepth(errorOrLine, 0);
 }
 

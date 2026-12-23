@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { withReadOnlySqliteAsync } from '../../util/sqliteReadOnly.ts';
+import { tableNames, withReadOnlySqliteAsync } from '../../util/sqliteReadOnly.ts';
 import {
   ANTIGRAVITY_MODEL_IDS,
   type DecodedAntigravityEntry,
@@ -20,8 +20,6 @@ import {
   YieldTimer,
 } from './types.ts';
 
-export { decodeProtoFields, normalizeAntigravityRateModel } from './antigravityProto.ts';
-
 export const ANTIGRAVITY_PARSER_VERSION = 2;
 
 const GEN_PAGE_ROWS = 16;
@@ -35,6 +33,11 @@ interface Candidate {
   keys: string[];
 }
 
+interface IndexedEntry {
+  idx: number;
+  entry: DecodedAntigravityEntry;
+}
+
 function mergeCandidates(candidates: Candidate[]): ScannedUsageRecord[] {
   const parents = candidates.map((_, i) => i);
   const groups = candidates.map((c) => ({ ...c }));
@@ -42,10 +45,10 @@ function mergeCandidates(candidates: Candidate[]): ScannedUsageRecord[] {
 
   const find = (i: number): number => {
     let root = i;
-    while (parents[root] !== root) root = parents[root] as number;
-    let cur = i;
-    while (cur !== root) {
-      const next = parents[cur] as number;
+    for (let up = parents[root]; up !== undefined && up !== root; up = parents[root])
+      root = up;
+    for (let cur = i; cur !== root; ) {
+      const next = parents[cur] ?? root;
       parents[cur] = root;
       cur = next;
     }
@@ -55,9 +58,8 @@ function mergeCandidates(candidates: Candidate[]): ScannedUsageRecord[] {
   const union = (aIdx: number, bIdx: number): void => {
     const a = find(aIdx);
     const b = find(bIdx);
-    if (a === b) return;
-    const ga = groups[a] as Candidate;
-    const gb = groups[b] as Candidate;
+    const [ga, gb] = [groups[a], groups[b]];
+    if (a === b || ga === undefined || gb === undefined) return;
     const bestTime = gb.timestampQuality > ga.timestampQuality ? gb : ga;
     const bestModel = gb.modelQuality > ga.modelQuality ? gb : ga;
     const ta = ga.record.totals;
@@ -78,7 +80,10 @@ function mergeCandidates(candidates: Candidate[]): ScannedUsageRecord[] {
           Math.max(ta.cacheCreation1hTokens, tb.cacheCreation1hTokens),
         ),
         outputTokens,
-        reasoningTokens: Math.min(outputTokens, Math.max(ta.reasoningTokens, tb.reasoningTokens)),
+        reasoningTokens: Math.min(
+          outputTokens,
+          Math.max(ta.reasoningTokens, tb.reasoningTokens),
+        ),
       },
     };
     ga.timestampQuality = bestTime.timestampQuality;
@@ -86,19 +91,15 @@ function mergeCandidates(candidates: Candidate[]): ScannedUsageRecord[] {
     parents[b] = a;
   };
 
-  for (let i = 0; i < candidates.length; i++) {
-    for (const key of (candidates[i] as Candidate).keys) {
+  for (const [i, { keys }] of candidates.entries()) {
+    for (const key of keys) {
       const existing = byIdentity.get(key);
       if (existing !== undefined) union(existing, i);
       else byIdentity.set(key, i);
     }
   }
 
-  const out: ScannedUsageRecord[] = [];
-  for (let i = 0; i < groups.length; i++) {
-    if (parents[i] === i) out.push((groups[i] as Candidate).record);
-  }
-  return out;
+  return groups.filter((_, i) => parents[i] === i).map((group) => group.record);
 }
 
 /**
@@ -118,41 +119,32 @@ export async function scanAntigravityDb(
   const rawResult = await withReadOnlySqliteAsync(
     dbPath,
     async (db) => {
-      const tables = new Set(
-        (
-          db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{
-            name: string;
-          }>
-        ).map((r) => r.name),
-      );
+      const tables = tableNames(db);
+      const generations: IndexedEntry[] = [];
+      const steps: IndexedEntry[] = [];
+      let trajectoryTimestamp: number | null = null;
+      let malformed = 0;
       if (!tables.has('gen_metadata') && !tables.has('steps')) {
-        return {
-          generations: [] as Array<{ idx: number; entry: DecodedAntigravityEntry }>,
-          steps: [] as Array<{ idx: number; entry: DecodedAntigravityEntry }>,
-          trajectoryTimestamp: null as number | null,
-          malformed: 0,
-        };
+        return { generations, steps, trajectoryTimestamp, malformed };
       }
 
-      let malformed = 0;
-      const generations: Array<{ idx: number; entry: DecodedAntigravityEntry }> = [];
       if (tables.has('gen_metadata')) {
-        const stmt = db.query(
+        const stmt = db.query<{ idx: number; data: Uint8Array | null }, [number, number]>(
           'SELECT idx, data FROM gen_metadata WHERE idx > ? ORDER BY idx ASC LIMIT ?',
         );
         let after = Number.MIN_SAFE_INTEGER;
         for (;;) {
           signal?.throwIfAborted();
-          const rows = stmt.all(after, GEN_PAGE_ROWS) as Array<{
-            idx: number;
-            data: Uint8Array | null;
-          }>;
+          const rows = stmt.all(after, GEN_PAGE_ROWS);
           if (rows.length === 0) break;
           for (const row of rows) {
             after = row.idx;
             if (!(row.data instanceof Uint8Array)) continue;
             try {
-              generations.push({ idx: row.idx, entry: decodeMetadataBlob(row.data, false) });
+              generations.push({
+                idx: row.idx,
+                entry: decodeMetadataBlob(row.data, false),
+              });
             } catch {
               malformed++;
             }
@@ -162,11 +154,12 @@ export async function scanAntigravityDb(
         }
       }
 
-      let trajectoryTimestamp: number | null = null;
       if (tables.has('trajectory_metadata_blob')) {
-        const rows = db.query('SELECT data FROM trajectory_metadata_blob LIMIT 4').all() as Array<{
-          data: Uint8Array | null;
-        }>;
+        const rows = db
+          .query<{ data: Uint8Array | null }, []>(
+            'SELECT data FROM trajectory_metadata_blob LIMIT 4',
+          )
+          .all();
         for (const row of rows) {
           if (trajectoryTimestamp !== null || !(row.data instanceof Uint8Array)) continue;
           try {
@@ -178,19 +171,16 @@ export async function scanAntigravityDb(
         }
       }
 
-      const steps: Array<{ idx: number; entry: DecodedAntigravityEntry }> = [];
       if (tables.has('steps')) {
         // Select ONLY `idx, metadata` — never `step_payload` (which can be hundreds of MiB).
-        const stmt = db.query(
-          'SELECT idx, metadata FROM steps WHERE idx > ? ORDER BY idx ASC LIMIT ?',
-        );
+        const stmt = db.query<
+          { idx: number; metadata: Uint8Array | null },
+          [number, number]
+        >('SELECT idx, metadata FROM steps WHERE idx > ? ORDER BY idx ASC LIMIT ?');
         let after = Number.MIN_SAFE_INTEGER;
         for (;;) {
           signal?.throwIfAborted();
-          const rows = stmt.all(after, STEP_PAGE_ROWS) as Array<{
-            idx: number;
-            metadata: Uint8Array | null;
-          }>;
+          const rows = stmt.all(after, STEP_PAGE_ROWS);
           if (rows.length === 0) break;
           for (const row of rows) {
             after = row.idx;
@@ -217,7 +207,9 @@ export async function scanAntigravityDb(
   for (const { entry } of [...rawResult.generations, ...rawResult.steps]) {
     rememberModel(learnedModels, entry.modelId, entry.model);
   }
-  const generationByIdx = new Map(rawResult.generations.map(({ idx, entry }) => [idx, entry]));
+  const generationByIdx = new Map(
+    rawResult.generations.map(({ idx, entry }) => [idx, entry]),
+  );
 
   const candidates: Candidate[] = [];
   for (const [source, entries] of [
@@ -233,7 +225,8 @@ export async function scanAntigravityDb(
         if (!usage) continue;
         const modelId = protoNumber(usage, 1) || entry.modelId;
         const gen = source === 'step' ? generationByIdx.get(idx) : undefined;
-        const matchesId = (e: DecodedAntigravityEntry) => modelId === 0 || e.modelId === modelId;
+        const matchesId = (e: DecodedAntigravityEntry) =>
+          modelId === 0 || e.modelId === modelId;
         const explicitModel =
           matchesId(entry) && entry.model
             ? entry.model
@@ -241,7 +234,8 @@ export async function scanAntigravityDb(
               ? gen.model
               : '';
         const learned = learnedModels.get(modelId);
-        const tableFallback = learned === null ? undefined : ANTIGRAVITY_MODEL_IDS[modelId];
+        const tableFallback =
+          learned === null ? undefined : ANTIGRAVITY_MODEL_IDS[modelId];
         const model =
           (isConcreteModel(explicitModel) ? explicitModel : '') ||
           learned ||
@@ -259,7 +253,10 @@ export async function scanAntigravityDb(
                 : 0;
 
         const reasoningRaw = protoNumber(usage, 9);
-        const outputTokens = Math.max(protoNumber(usage, 3), reasoningRaw + protoNumber(usage, 10));
+        const outputTokens = Math.max(
+          protoNumber(usage, 3),
+          reasoningRaw + protoNumber(usage, 10),
+        );
         const totals = {
           uncachedInputTokens: protoNumber(usage, 2),
           cachedInputTokens: protoNumber(usage, 5),
@@ -286,7 +283,8 @@ export async function scanAntigravityDb(
           timestampQuality,
           keys,
           record: {
-            dedupeKey: keys[0] ?? `antigravity:${sessionId}:${source}:${entryIdx}:${usageIdx}`,
+            dedupeKey:
+              keys[0] ?? `antigravity:${sessionId}:${source}:${entryIdx}:${usageIdx}`,
             provider: 'antigravity',
             sessionId,
             timestampMs: timestampMs > 0 ? timestampMs : null,

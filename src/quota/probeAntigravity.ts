@@ -14,7 +14,10 @@ import {
 } from '../agent/antigravity/preflight.ts';
 import type { MachineConfig } from '../types.ts';
 import { run } from '../util/spawn.ts';
-import { parseAntigravityLogIdentity, parseAntigravityUsage } from './antigravityUsage.ts';
+import {
+  parseAntigravityLogIdentity,
+  parseAntigravityUsage,
+} from './antigravityUsage.ts';
 import {
   childEnv,
   clean,
@@ -68,7 +71,10 @@ export async function probeAntigravity(
     let logLabel: string | null = null;
     if (existsSync(logFile)) {
       try {
-        logLabel = clean(parseAntigravityLogIdentity(readFileSync(logFile, 'utf8')).email, 256);
+        logLabel = clean(
+          parseAntigravityLogIdentity(readFileSync(logFile, 'utf8')).email,
+          256,
+        );
       } catch {
         logLabel = null;
       }

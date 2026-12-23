@@ -15,7 +15,10 @@ async function tag(version: string, recorded: boolean) {
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  const [err, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  const [err, code] = await Promise.all([
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
   return { code, err };
 }
 

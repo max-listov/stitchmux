@@ -1,3 +1,4 @@
+import { processEnv } from '../env.ts';
 import { selfAddress } from '../fleet/address.ts';
 import { forwardIfRemote } from '../fleet/forward.ts';
 import { collectRows, toListItem } from '../inventory/rows.ts';
@@ -36,9 +37,11 @@ export async function cmdState(args: string[]): Promise<number> {
     console.error(`--since is not a time: ${sinceRaw}`);
     return 1;
   }
-  const target = flags.positionals[0] ?? process.env.STITCHMUX_SESSION;
+  const target = flags.positionals[0] ?? processEnv.STITCHMUX_SESSION;
   if (target === undefined || target === '') {
-    console.error(`${usageLine('state')}\nno address given and this is not a managed session`);
+    console.error(
+      `${usageLine('state')}\nno address given and this is not a managed session`,
+    );
     return 1;
   }
   const forwarded = await forwardIfRemote(target, 'state', flags.flagArgs);
@@ -48,7 +51,10 @@ export async function cmdState(args: string[]): Promise<number> {
   const session = findSession(loadSessions(m), name);
   if (session === undefined) {
     const reason = `no session named ${name} on ${m.rcPrefix}`;
-    if (json) await printLine(JSON.stringify({ version: VERSION, address, exists: false, reason }));
+    if (json)
+      await printLine(
+        JSON.stringify({ version: VERSION, address, exists: false, reason }),
+      );
     else console.error(reason);
     return NOT_FOUND;
   }
@@ -56,7 +62,10 @@ export async function cmdState(args: string[]): Promise<number> {
   if (row === undefined) {
     // Removed between the two reads: the registry answered first, and it is the authority.
     const reason = `no session named ${name} on ${m.rcPrefix}`;
-    if (json) await printLine(JSON.stringify({ version: VERSION, address, exists: false, reason }));
+    if (json)
+      await printLine(
+        JSON.stringify({ version: VERSION, address, exists: false, reason }),
+      );
     else console.error(reason);
     return NOT_FOUND;
   }
@@ -88,8 +97,12 @@ export async function cmdState(args: string[]): Promise<number> {
     return 0;
   }
   const started =
-    lifeStartedAt === null ? 'not running' : `running since ${lifeStartedAt} (${item.uptime.text})`;
-  await printLine(`${address}  ${item.state}${item.archived ? ' (archived)' : ''}  ${started}`);
+    lifeStartedAt === null
+      ? 'not running'
+      : `running since ${lifeStartedAt} (${item.uptime.text})`;
+  await printLine(
+    `${address}  ${item.state}${item.archived ? ' (archived)' : ''}  ${started}`,
+  );
   await printLine(`conversation ${item.agent} ${item.uuid}`);
   if (life !== null)
     await printLine(

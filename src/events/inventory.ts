@@ -6,8 +6,13 @@ import { monitoringStepOf } from '../monitoring/project.ts';
 import type { MonitoringRow } from '../monitoring/schema.ts';
 import type { MachineConfig, Session, TranscriptMessage } from '../types.ts';
 import { writeEphemeralSnapshot } from '../util/atomic.ts';
+import { errnoCode } from '../util/errno.ts';
 import { appendRecord, buildEvent } from './feed.ts';
-import { type InventoryRow, type InventorySnapshot, InventorySnapshotSchema } from './schema.ts';
+import {
+  type InventoryRow,
+  type InventorySnapshot,
+  InventorySnapshotSchema,
+} from './schema.ts';
 
 /**
  * The machine's session inventory, as the observation pass sees it, published as CHANGES.
@@ -51,18 +56,19 @@ export function inventoryRow(
     contextPercent: row.contextPercent === null ? null : Math.round(row.contextPercent),
     startedAt: startedAt === undefined ? null : new Date(startedAt * 1000).toISOString(),
     turnStartedAt: row.turnStartedAt,
-    step: monitoringStepOf(row.running, message) ?? (row.running ? (row.step ?? null) : null),
+    step:
+      monitoringStepOf(row.running, message) ?? (row.running ? (row.step ?? null) : null),
   };
 }
 
-export interface InventoryChange {
+interface InventoryChange {
   name: string;
   before: InventoryRow | null;
   after: InventoryRow | null;
 }
 
 /** What differs between two passes, ordered by name so a replay of the same passes is the same. */
-export function inventoryChanges(
+function inventoryChanges(
   previous: ReadonlyMap<string, InventoryRow>,
   next: readonly InventoryRow[],
 ): InventoryChange[] {
@@ -93,8 +99,15 @@ export class InventoryPublisher {
     this.pass = [];
   }
 
-  sample(m: MachineConfig, s: Session, row: MonitoringRow, startedAt: number | undefined): void {
-    this.pass.push(inventoryRow(row, startedAt, row.running ? lastTranscriptMessage(s, m) : null));
+  sample(
+    m: MachineConfig,
+    s: Session,
+    row: MonitoringRow,
+    startedAt: number | undefined,
+  ): void {
+    this.pass.push(
+      inventoryRow(row, startedAt, row.running ? lastTranscriptMessage(s, m) : null),
+    );
   }
 
   /**
@@ -102,7 +115,11 @@ export class InventoryPublisher {
    * snapshot sees the gap on its next read and re-reads, instead of trusting rows that have quietly
    * stopped being maintained.
    */
-  async publish(m: MachineConfig, publishEvents: boolean, nowIso = new Date().toISOString()) {
+  async publish(
+    m: MachineConfig,
+    publishEvents: boolean,
+    nowIso = new Date().toISOString(),
+  ) {
     const changes = inventoryChanges(this.current, this.pass);
     for (const change of changes) {
       this.sequence += 1;
@@ -141,7 +158,10 @@ export class InventoryPublisher {
   }
 
   stop(): void {
-    if (this.machine !== null && readInventory(this.machine)?.generation === this.generation)
+    if (
+      this.machine !== null &&
+      readInventory(this.machine)?.generation === this.generation
+    )
       rmSync(inventoryPath(this.machine), { force: true });
   }
 }
@@ -151,7 +171,7 @@ function alive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
+    return errnoCode(error) === 'EPERM';
   }
 }
 

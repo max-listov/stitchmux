@@ -20,7 +20,7 @@ export const ContentCursorSchema = z
   })
   .strict();
 export type ContentCursor = z.infer<typeof ContentCursorSchema>;
-export const ContentKindSchema = z.enum([
+const ContentKindSchema = z.enum([
   'assistant',
   'reasoning-summary',
   'tool',
@@ -28,7 +28,6 @@ export const ContentKindSchema = z.enum([
   'request',
   'terminal',
 ]);
-export type ContentKind = z.infer<typeof ContentKindSchema>;
 export const ContentRecordSchema = z.object({
   sequence: z.number().int().nonnegative(),
   at: z.iso.datetime(),

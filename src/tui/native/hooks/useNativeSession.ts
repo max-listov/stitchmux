@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ControlCommand } from '../../../agent/claude/native/commandSchema.ts';
 import type { ContentCursor } from '../../../content/schema.ts';
 import { classifyControlFailure } from '../../../control/client/errors.ts';
 import type { ControlNativeSnapshot } from '../../../control/schema/native.ts';
+import {
+  ConversationReader,
+  ConversationUnavailable,
+} from '../../../conversation/reader.ts';
 import type { PermissionMode } from '../../../runtime/projectionSchema.ts';
 import type { AcceptedTurnOptions } from '../../../runtime/selectionSchema.ts';
 import { useSpinner } from '../../hooks/useSpinner.ts';
@@ -12,13 +16,14 @@ import {
   applyChatEnabledUpdate,
   applyChatLogRow,
   applyConnectionFailure,
+  applyHistoryRefresh,
   applyNativeSnapshot,
   applyNotice,
+  applyOlderHistory,
   applyOptimisticSend,
   applyPermissionUpdate,
   applySelectionUpdate,
   applySessionRow,
-  applyTranscriptResult,
   applyTranscriptUnsupported,
   applyViewPrefs,
   applyWakingState,
@@ -36,6 +41,8 @@ import type {
 
 const COALESCE_MS = 60;
 const TRANSCRIPT_DEBOUNCE_MS = 120;
+/** Stored messages asked for at a time: a page crosses a network for a session on another machine. */
+const TRANSCRIPT_PAGE_LINES = 120;
 const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 5_000] as const;
 
 export interface UseNativeSessionResult {
@@ -56,6 +63,8 @@ export interface UseNativeSessionResult {
   readonly interruptTurn: () => Promise<void>;
   readonly wakeSession: () => Promise<void>;
   readonly reconnect: () => void;
+  /** Read the stored conversation further up. */
+  readonly older: (budgetMs: number, signal: AbortSignal) => Promise<void>;
   readonly addNotice: (text: string, level?: 'info' | 'warn' | 'error') => void;
   readonly setDetail: (detail: DetailMode) => void;
   readonly setShowReasoning: (show: boolean) => void;
@@ -130,30 +139,49 @@ export function useNativeSession(
     };
   }, []);
 
-  const addNotice = useCallback((text: string, level: 'info' | 'warn' | 'error' = 'info') => {
-    setState((prev) => applyNotice(prev, { text, level }));
-  }, []);
+  const addNotice = useCallback(
+    (text: string, level: 'info' | 'warn' | 'error' = 'info') => {
+      setState((prev) => applyNotice(prev, { text, level }));
+    },
+    [],
+  );
 
   const reconnect = useCallback(() => {
     setWatchNonce((n) => n + 1);
   }, []);
 
+  const reader = useMemo(
+    () =>
+      new ConversationReader({
+        pageLines: TRANSCRIPT_PAGE_LINES,
+        read: (window, signal) => transport.readTranscript(window, signal),
+      }),
+    [transport],
+  );
+  const older = useCallback(
+    async (budgetMs: number, signal: AbortSignal) => {
+      const history = await reader.older(signal, budgetMs);
+      setState((prev) => applyOlderHistory(prev, history));
+    },
+    [reader],
+  );
+
   const refreshTranscript = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal: AbortSignal) => {
       if (!stateRef.current.transcriptSupported) return;
       try {
-        const result = await transport.readTranscript({ tail: 120 }, signal);
-        if (signal?.aborted) return;
-        setState((prev) => applyTranscriptResult(prev, result));
+        const history = await reader.refresh(signal);
+        setState((prev) => applyHistoryRefresh(prev, history));
       } catch (error) {
-        if (signal?.aborted) return;
+        // Nothing stored to read yet: the live stream is the conversation until there is.
+        if (signal.aborted || error instanceof ConversationUnavailable) return;
         const classified = classifyControlFailure(error);
         if (classified.code === 'UNSUPPORTED') {
           setState((prev) => applyTranscriptUnsupported(prev));
         }
       }
     },
-    [transport],
+    [reader],
   );
 
   const triggerWake = useCallback(
@@ -218,7 +246,10 @@ export function useNativeSession(
     void (async () => {
       while (!abort.signal.aborted) {
         try {
-          for await (const frame of transport.watchNative(cursorRef.current, abort.signal)) {
+          for await (const frame of transport.watchNative(
+            cursorRef.current,
+            abort.signal,
+          )) {
             if (abort.signal.aborted) return;
             attempt = 0;
             enqueueFrame(frame);
@@ -226,13 +257,18 @@ export function useNativeSession(
           if (abort.signal.aborted) return;
           // Clean EOF without error — retry gently.
           const delay =
-            RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)] ?? 2_000;
+            RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)] ??
+            2_000;
           attempt += 1;
           await abortableSleep(delay, abort.signal);
         } catch (error) {
           if (abort.signal.aborted) return;
           const classified = classifyControlFailure(error);
-          if (classified.code === 'SESSION_SLEEPING' && config.autoWake && !autoWokeRef.current) {
+          if (
+            classified.code === 'SESSION_SLEEPING' &&
+            config.autoWake &&
+            !autoWokeRef.current
+          ) {
             autoWokeRef.current = true;
             const woke = await triggerWake(abort.signal);
             if (woke) return; // watchNonce bump starts fresh effect
@@ -246,7 +282,8 @@ export function useNativeSession(
           );
           if (!classified.retryable) return;
           const delay =
-            RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)] ?? 5_000;
+            RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)] ??
+            5_000;
           attempt += 1;
           await abortableSleep(delay, abort.signal);
         }
@@ -301,7 +338,8 @@ export function useNativeSession(
     void (async () => {
       try {
         const full = await transport.readNative(cursorRef.current, current.abort.signal);
-        if (!current.abort.signal.aborted) setState((prev) => applyNativeSnapshot(prev, full));
+        if (!current.abort.signal.aborted)
+          setState((prev) => applyNativeSnapshot(prev, full));
       } catch {
         /* next snapshot with omittedPending > 0 bumps pendingRefreshNonce and retries */
       } finally {
@@ -450,13 +488,16 @@ export function useNativeSession(
       await triggerWake();
     },
     reconnect,
+    older,
     addNotice,
     setDetail: (detail) => setState((prev) => applyViewPrefs(prev, { detail })),
     setShowReasoning: (showReasoning) =>
       setState((prev) => applyViewPrefs(prev, { showReasoning })),
-    togglePlan: () => setState((prev) => applyViewPrefs(prev, { showPlan: !prev.showPlan })),
+    togglePlan: () =>
+      setState((prev) => applyViewPrefs(prev, { showPlan: !prev.showPlan })),
     setCompacting,
-    onSelectionUpdated: (selection) => setState((prev) => applySelectionUpdate(prev, selection)),
+    onSelectionUpdated: (selection) =>
+      setState((prev) => applySelectionUpdate(prev, selection)),
     onPermissionUpdated: (mode) => setState((prev) => applyPermissionUpdate(prev, mode)),
     onChatUpdated: (enabled) => setState((prev) => applyChatEnabledUpdate(prev, enabled)),
     onSlept: () =>

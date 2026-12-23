@@ -1,11 +1,12 @@
-import { DEFAULT_TEXT_LIMIT } from '../agent/transcript/normalize.ts';
 import type { TranscriptRead } from '../agent/transcript/transcriptRead.ts';
-import { parseTranscriptMessageEnvelope } from '../chat/envelope.ts';
 import { rcName } from '../config/machine.ts';
 import type { MachineConfig, Session, TranscriptJson } from '../types.ts';
 import { VERSION } from '../util/version.ts';
-import { senderJudge } from './messageSender.ts';
-import { readTranscriptWindow, type TranscriptWindowOptions } from './transcriptWindow.ts';
+import { messageDescriber } from './describeMessage.ts';
+import {
+  readTranscriptWindow,
+  type TranscriptWindowOptions,
+} from './transcriptWindow.ts';
 
 /**
  * One session's transcript window as the published answer.
@@ -21,27 +22,13 @@ export async function transcriptJson(
   signal?: AbortSignal,
 ): Promise<TranscriptJson> {
   const read = await readTranscriptWindow(m, s, window, signal);
-  // Who sent each user message, said by the owner of the conversation and of the records that
-  // tell a letter and typed keys from a person's own message. A spawned subagent has no pane of
-  // its own, so pass '' rather than the parent session name when reading `window.agent`.
-  const judge = senderJudge(
+  // A spawned subagent has no pane of its own, so its messages are judged for no session.
+  const describe = messageDescriber(
     m,
     window.agent !== undefined ? '' : s.name,
-    window.textLimit ?? DEFAULT_TEXT_LIMIT,
+    window.textLimit,
   );
-  const messages = read.messages.map((message) => {
-    const sender = judge(message);
-    const envelope =
-      message.role === 'user' && message.kind === 'message' && message.text !== null
-        ? parseTranscriptMessageEnvelope(message.text)
-        : null;
-    if (sender === null && envelope === null) return message;
-    return {
-      ...message,
-      ...(sender === null ? {} : { sender }),
-      ...(envelope === null ? {} : { envelope }),
-    };
-  });
+  const messages = read.messages.map(describe);
   return transcriptReadJson(m, s, { ...read, messages });
 }
 

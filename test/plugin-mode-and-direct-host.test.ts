@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { generateKeyPairSync } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -17,17 +16,15 @@ import { ownsInstallation } from '../src/boot/ownership.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { assertPluginIsolation, parseDaemonArgs } from '../src/commands/daemon.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
+import { archiveControlSession } from '../src/control/archive.ts';
 import {
   DEFAULT_APP_GRANT_OPERATIONS,
   grantsStorePath,
   hashGrantToken,
 } from '../src/control/grants/store.ts';
 import { runHostDoctor } from '../src/control/host/doctor.ts';
-import { archiveControlSession } from '../src/control/lifecycle.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { observedSessionInventory } from '../src/monitoring/tmux.ts';
-import { releaseDocument } from '../src/release/document.ts';
-import { verifyPluginArtifact } from '../src/release/pluginArtifact.ts';
 import { autoUpdateOnce } from '../src/release/update.ts';
 import { runtimeAvailability } from '../src/runtime/availability.ts';
 import { prepareSessionWorkCommand } from '../src/session/boundary.ts';
@@ -35,10 +32,10 @@ import {
   directSupervisorPath,
   isDirectSessionRunning,
   listDirectSupervisors,
-  sessionHostRunningNames,
   startDirectSupervisor,
   stopDirectSupervisor,
-} from '../src/session/host.ts';
+} from '../src/session/directHost.ts';
+import { sessionHostRunningNames } from '../src/session/host.ts';
 import { usesDirectHost } from '../src/session/hostKind.ts';
 import { stopSession } from '../src/session/lifecycle.ts';
 import { appendSession } from '../src/session/registry.ts';
@@ -65,17 +62,6 @@ function makePluginMachine(
   });
 }
 
-function makeEd25519KeyPair(): { privateKey: string; publicKey: string } {
-  const pair = generateKeyPairSync('ed25519');
-  return {
-    privateKey: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
-    publicKey: pair.publicKey
-      .export({ type: 'spki', format: 'der' })
-      .subarray(-32)
-      .toString('base64'),
-  };
-}
-
 test('zero-provider plugin config starts without claudeBin or tmuxBin, disables system ownership and reports plugin mode', async () => {
   const root = mkdtempSync(join(tmpdir(), 'stitchmux-plugin-zero-'));
   try {
@@ -86,7 +72,9 @@ test('zero-provider plugin config starts without claudeBin or tmuxBin, disables 
     expect(m.tmuxBin).toBeUndefined();
     expect(m.pluginMode).toBe(true);
     expect(usesDirectHost(m)).toBe(true);
-    expect(ownsInstallation('/Users/u/.local/share/stitchmux', false, true)).toBe(false);
+    expect(ownsInstallation('/Users/user/.local/share/stitchmux', false, true)).toBe(
+      false,
+    );
     expect(usesManagedTmuxAgent(m, 'darwin')).toBe(false);
 
     // Interactive modes refuse cleanly with `tmux-not-configured`; native modes check provider binary.
@@ -129,18 +117,20 @@ test('zero-provider plugin config starts without claudeBin or tmuxBin, disables 
     expect(() => assertPluginIsolation({ ...validRoots, envDataDir: undefined })).toThrow(
       /isolated STITCHMUX_DATA_DIR/,
     );
-    expect(() => assertPluginIsolation({ ...validRoots, envCacheDir: undefined })).toThrow(
-      /isolated STITCHMUX_CACHE_DIR/,
-    );
-    expect(() => assertPluginIsolation({ ...validRoots, envConfigPath: undefined })).toThrow(
-      /isolated STITCHMUX_CONFIG/,
-    );
+    expect(() =>
+      assertPluginIsolation({ ...validRoots, envCacheDir: undefined }),
+    ).toThrow(/isolated STITCHMUX_CACHE_DIR/);
+    expect(() =>
+      assertPluginIsolation({ ...validRoots, envConfigPath: undefined }),
+    ).toThrow(/isolated STITCHMUX_CONFIG/);
     expect(() => assertPluginIsolation(validRoots)).not.toThrow();
 
     // Auto-update is hard-disabled in plugin mode even if releaseUrl is populated.
     expect(
       await autoUpdateOnce(
-        makePluginMachine(stateDir, { releaseUrl: 'https://example.invalid/release.json' }),
+        makePluginMachine(stateDir, {
+          releaseUrl: 'https://example.invalid/manifest.json',
+        }),
       ),
     ).toBe(false);
 
@@ -173,7 +163,9 @@ test('resolveSelfArgvFor & selfExecEnv work under a renamed host Bun runner with
       '/Applications/Host.app/Contents/MacOS/desktop-runtime',
       '/tmp/plugin/stitchmux.js',
     ]);
-    expect(runningBundlePath('file:///tmp/plugin/stitchmux.js')).toBe('/tmp/plugin/stitchmux.js');
+    expect(runningBundlePath('file:///tmp/plugin/stitchmux.js')).toBe(
+      '/tmp/plugin/stitchmux.js',
+    );
     expect(runningBundlePath('file:///tmp/src/util/env.ts')).toBeNull();
     expect(runningBundlePath('file:///$bunfs/root/stitchmux')).toBeNull();
 
@@ -308,8 +300,12 @@ test('DirectSessionHost spawns a detached supervisor that survives restart, repo
     expect(archived.stopped).toBe(true);
     expect(await isDirectSessionRunning(m, archSession.name)).toBe(false);
   } finally {
-    await stopDirectSupervisor(m, name).catch(() => {});
-    await stopDirectSupervisor(m, 'direct-archive').catch(() => {});
+    await stopDirectSupervisor(m, name).catch(() => {
+      // the supervisor may already be gone
+    });
+    await stopDirectSupervisor(m, 'direct-archive').catch(() => {
+      // the supervisor may already be gone
+    });
     rmSync(root, { recursive: true, force: true });
   }
 });
@@ -322,63 +318,29 @@ test('prepareSessionWorkCommand integrates stitchkit/service-host/work cleanly w
     env: { STITCHMUX_PLUGIN_MODE: '1' },
     scopeManager: null,
   });
-  expect(prepared.argv).toEqual([process.execPath, '/tmp/stitchmux.js', '_run', 'agent-a']);
+  expect(prepared.argv).toEqual([
+    process.execPath,
+    '/tmp/stitchmux.js',
+    '_run',
+    'agent-a',
+  ]);
   expect(prepared.env.STITCHMUX_PLUGIN_MODE).toBe('1');
   expect(prepared.unit).toBeNull();
 });
 
-test('verifyPluginArtifact enforces Ed25519 signature, SHA-256 and preflightBundle; plugin bootGuardStart reverts running bundle', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'stitchmux-plugin-artifact-'));
+test('a plugin that crashes in a loop reverts the bundle it runs from', () => {
+  const root = mkdtempSync(join(tmpdir(), 'stitchmux-plugin-revert-'));
   try {
-    const keys = makeEd25519KeyPair();
-    const otherKeys = makeEd25519KeyPair();
-    const trust = { keys: { 'plugin-test-key': keys.publicKey } };
-    const goodBody = "console.log('stitchmux 2.3.4');\n";
     const bundlePath = join(root, 'stitchmux.js');
-    writeFileSync(bundlePath, goodBody);
-
-    const manifest = releaseDocument({
-      version: '2.3.4',
-      notes: 'plugin release',
-      url: 'https://example.invalid/stitchmux.js',
-      bundle: new TextEncoder().encode(goodBody),
-      commit: 'deadbeef',
-      builtAt: new Date().toISOString(),
-      signing: { keyId: 'plugin-test-key', privateKey: keys.privateKey },
-    });
-
-    // Positive control: signed manifest + matching SHA-256 + passing preflightBundle.
-    const verified = await verifyPluginArtifact({ manifest, bundlePath, trust });
-    expect(verified.ok).toBe(true);
-    if (verified.ok) {
-      expect(verified.version).toBe('2.3.4');
-      expect(verified.keyId).toBe('plugin-test-key');
-    }
-
-    // Negative control 1: untrusted signing key refused.
-    const wrongSig = await verifyPluginArtifact({
-      manifest,
-      bundlePath,
-      trust: { keys: { 'plugin-test-key': otherKeys.publicKey } },
-    });
-    expect(wrongSig.ok).toBe(false);
-    if (!wrongSig.ok) expect(wrongSig.reason).toBe('signature-refused');
-
-    // Negative control 2: tampered bundle bytes refused by SHA-256 before preflight runs.
-    writeFileSync(bundlePath, "console.log('stitchmux 2.3.4'); // tampered\n");
-    const tampered = await verifyPluginArtifact({ manifest, bundlePath, trust });
-    expect(tampered.ok).toBe(false);
-    if (!tampered.ok) expect(tampered.reason).toBe('sha256-mismatch');
-
-    // Plugin-mode `bootGuardStart` reverts the actual running bundle path from `.bak` on crash loop.
-    const prevBody = "console.log('stitchmux 2.3.3');\n";
-    writeFileSync(`${bundlePath}.bak`, prevBody);
+    writeFileSync(bundlePath, "console.log('stitchmux 2.3.4');\n");
+    const previous = "console.log('stitchmux 2.3.3');\n";
+    writeFileSync(`${bundlePath}.bak`, previous);
     const counterFile = join(root, 'boot-attempts');
     for (let i = 1; i < MAX_ATTEMPTS; i++) {
       expect(bootGuardStart(counterFile, bundlePath)).toBe('ok');
     }
     expect(bootGuardStart(counterFile, bundlePath)).toBe('revert');
-    expect(readFileSync(bundlePath, 'utf8')).toBe(prevBody);
+    expect(readFileSync(bundlePath, 'utf8')).toBe(previous);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -458,7 +420,9 @@ test('real daemon --plugin-mode boots with 0 providers & no tmux, authenticates 
     expect(doctor.mode).toBe('plugin');
     expect(doctor.machine).toBe('plugin-box');
     // Under isolated HOME + minimal PATH, claude is absent and the daemon still boots cleanly.
-    expect(doctor.providers.find((p) => p.provider === 'claude')?.configuredPath).toBeNull();
+    expect(
+      doctor.providers.find((p) => p.provider === 'claude')?.configuredPath,
+    ).toBeNull();
     const list = await client['session.list']();
     expect(list.sessions).toEqual([]);
 

@@ -10,7 +10,9 @@ import { UsageQuerySchema } from '../src/usage/schema.ts';
 import { UsageStore } from '../src/usage/store.ts';
 
 const numbered = (from: number, count: number) =>
-  Array.from({ length: count }, (_, i) => `${JSON.stringify({ n: from + i })}\n`).join('');
+  Array.from({ length: count }, (_, i) => `${JSON.stringify({ n: from + i })}\n`).join(
+    '',
+  );
 
 /** Another process advancing the same index: its write lock, held until released. */
 const holdWriteLock = (path: string) => {
@@ -59,7 +61,9 @@ test('usage for a transcript another process is indexing is never "accounting un
     const path = join(dir, 'transcript.jsonl');
     writeFileSync(path, numbered(1, 1_000));
     const query = UsageQuerySchema.parse({});
-    expect(readUsageFile('host-a:agent-a', path, 'claude', query, true).state).not.toBe('failed');
+    expect(readUsageFile('host-a:agent-a', path, 'claude', query, true).state).not.toBe(
+      'failed',
+    );
     appendFileSync(path, numbered(1_001, 5));
     const release = holdWriteLock(transcriptIndexPath(path, 'claude'));
     try {
@@ -80,7 +84,9 @@ test('usage stays readable while another process holds the index through its com
     const path = join(dir, 'transcript.jsonl');
     writeFileSync(path, numbered(1, 1_000));
     const query = UsageQuerySchema.parse({});
-    expect(readUsageFile('host-a:agent-a', path, 'claude', query, true).state).not.toBe('failed');
+    expect(readUsageFile('host-a:agent-a', path, 'claude', query, true).state).not.toBe(
+      'failed',
+    );
     // A writer committing, or one whose large transaction spilled to disk, holds the file
     // exclusively. A reader that cannot even take a shared lock for that long is the same busy
     // lock as a writer queue, and must not read as "accounting unavailable" either.

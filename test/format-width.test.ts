@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test';
-import { clipWidth, dispWidth, fmtTokens, pad, sliceToWidth, wrapText } from '../src/tui/format.ts';
+import {
+  clipWidth,
+  dispWidth,
+  fmtTokens,
+  sliceToWidth,
+  wrapText,
+} from '../src/tui/format.ts';
 
 // TUI window/wrap primitives — pure, and the thing that keeps text inside a bordered box. Wide
 // glyphs (emoji, CJK) take 2 columns, so width must be measured in COLUMNS, not string length.
@@ -39,9 +45,4 @@ test('fmtTokens: k tier truncates (matches the bash %dk), M tier is one decimal'
   expect(fmtTokens(40_000)).toBe('40k');
   expect(fmtTokens(1_999)).toBe('1k'); // k tier truncates, not "2k"
   expect(fmtTokens(1_250_000)).toBe('1.3M'); // M tier: toFixed(1)
-});
-
-test('pad fills to width and truncates past it', () => {
-  expect(pad('ab', 4)).toBe('ab  ');
-  expect(pad('abcdef', 4)).toBe('abcd');
 });

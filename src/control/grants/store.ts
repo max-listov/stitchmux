@@ -61,6 +61,7 @@ export const DEFAULT_APP_GRANT_OPERATIONS = [
   'mcp.control',
   'mcp.list',
   'message.cancel',
+  'message.now',
   'message.operation',
   'message.pending',
   'message.read',
@@ -94,6 +95,8 @@ export const DEFAULT_APP_GRANT_OPERATIONS = [
   'session.wake',
   'terminal.prompt',
   'terminal.respond',
+  'terminal.model',
+  'transcript.image',
   'transcript.read',
   'turn.interrupt',
   'turn.steer',
@@ -102,10 +105,11 @@ export const DEFAULT_APP_GRANT_OPERATIONS = [
   'watch',
   'watchAccounts',
   'watchNative',
+  'watchTranscript',
 ] as const;
 
 /** Operations that enforce `allowedWorkspaces` via `assertWorkspaceAllowedForGrant` / `workspaceAllowedForGrant` / `resolveDirectoryWorkspacesForGrant`. */
-export const WORKSPACE_REQUIRED_OPERATIONS = [
+const WORKSPACE_REQUIRED_OPERATIONS = [
   'session.create',
   'session.fork',
   'external.adopt',
@@ -129,6 +133,8 @@ export const HOST_ADMIN_ONLY_OPERATIONS = new Set<string>([
   'grant.request.deny',
   'session.bind',
   'session.unbind',
+  'profile.update',
+  'account.price',
   'list', // peerReadContract.list
   'identities', // peerReadContract.identities
   'chat-log', // peerReadContract['chat-log']
@@ -137,7 +143,7 @@ export const HOST_ADMIN_ONLY_OPERATIONS = new Set<string>([
 export const grantsStorePath = (m: Pick<MachineConfig, 'stateDir'>) =>
   join(m.stateDir, 'control', 'grants.json');
 
-export const grantsLockPath = (m: Pick<MachineConfig, 'stateDir'>) =>
+const grantsLockPath = (m: Pick<MachineConfig, 'stateDir'>) =>
   join(m.stateDir, 'control', 'grants.lock');
 
 export function hashGrantToken(token: string): string {
@@ -173,7 +179,8 @@ export function loadGrantRecords(m: Pick<MachineConfig, 'stateDir'>): AppGrantRe
     assertPrivateStoreFile(path, 'grants');
     const raw = JSON.parse(readFileSync(path, 'utf8'));
     // Support both `{ version: 1, grants: [...] }` and a plain array for pre-seeded plugin configs.
-    if (Array.isArray(raw)) return z.array(AppGrantRecordSchema).max(GRANTS_MAX_ITEMS).parse(raw);
+    if (Array.isArray(raw))
+      return z.array(AppGrantRecordSchema).max(GRANTS_MAX_ITEMS).parse(raw);
     return GrantsFileSchema.parse(raw).grants;
   } catch {
     throw refusals.errors.CORRUPT_STATE({ message: 'App grant store is unavailable' });
@@ -236,7 +243,9 @@ export function normalizeGrantMessageOrigin(
 }
 
 /** Deduplicate optional per-grant `sessionEnvironment` allowlist preserving caller order. */
-export function normalizeGrantSessionEnvironment(raw: readonly string[] | undefined): string[] {
+export function normalizeGrantSessionEnvironment(
+  raw: readonly string[] | undefined,
+): string[] {
   if (raw === undefined || raw.length === 0) return [];
   const names: string[] = [];
   const seen = new Set<string>();
@@ -342,7 +351,10 @@ export async function issueAppGrant(
 ): Promise<{ grant: AppGrantPublic; token: string }> {
   const input = GrantIssueInputSchema.parse(rawInput);
   const operations = normalizeGrantOperations(input.operations);
-  const allowedWorkspaces = normalizeAllowedWorkspaces(input.allowedWorkspaces, input.scope);
+  const allowedWorkspaces = normalizeAllowedWorkspaces(
+    input.allowedWorkspaces,
+    input.scope,
+  );
   const normalizedMessageOrigin = normalizeGrantMessageOrigin(
     input.appId,
     operations,
@@ -372,7 +384,9 @@ export async function issueAppGrant(
         profiles: input.profiles ?? [],
         allowedWorkspaces,
         ...(input.sandbox === undefined ? {} : { sandbox: input.sandbox }),
-        ...(input.resourceLimits === undefined ? {} : { resourceLimits: input.resourceLimits }),
+        ...(input.resourceLimits === undefined
+          ? {}
+          : { resourceLimits: input.resourceLimits }),
         ...(normalizedMessageOrigin === undefined
           ? {}
           : {

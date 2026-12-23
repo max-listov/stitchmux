@@ -2,7 +2,10 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { StoredIndexSchema, transcriptIndexPath } from '../agent/transcript/transcriptIndex.ts';
+import {
+  StoredIndexSchema,
+  transcriptIndexPath,
+} from '../agent/transcript/transcriptIndex.ts';
 import { CACHE_DIR } from '../config/paths.ts';
 import { withExternalTranscript } from '../external/transcript.ts';
 import type { MachineConfig } from '../types.ts';
@@ -27,7 +30,9 @@ export async function readExternalUsage(
   const identity = createHash('sha256')
     .update(JSON.stringify([m.stateDir, m.codexSessionsDir]))
     .digest('hex');
-  const locations = new UsageStore(join(CACHE_DIR, 'usage-locations', `${identity}.sqlite`));
+  const locations = new UsageStore(
+    join(CACHE_DIR, 'usage-locations', `${identity}.sqlite`),
+  );
   try {
     const prior = locations.read(threadId, LocationSchema);
     const result = await withExternalTranscript(
@@ -40,12 +45,19 @@ export async function readExternalUsage(
       signal,
     );
     if (result.source === 'readable') {
-      if (prior?.path !== result.value.path) locations.write(threadId, { path: result.value.path });
+      if (prior?.path !== result.value.path)
+        locations.write(threadId, { path: result.value.path });
       return result.value.summary;
     }
-    const unavailable = unavailableUsage(exact, 'codex', result.source, `source-${result.source}`);
+    const unavailable = unavailableUsage(
+      exact,
+      'codex',
+      result.source,
+      `source-${result.source}`,
+    );
     unavailable.timezone = query.timezone;
-    if (!prior || !existsSync(transcriptIndexPath(prior.path, 'codex'))) return unavailable;
+    if (!prior || !existsSync(transcriptIndexPath(prior.path, 'codex')))
+      return unavailable;
     const store = new UsageStore(transcriptIndexPath(prior.path, 'codex'));
     try {
       return store.transaction(() => {

@@ -46,7 +46,15 @@ export class OpenCodeContentObserver {
           ? openCodeTurnError(message.error)
           : null;
       if (failure === null) this.buffer.lifecycle('terminal', turn, message.id, outcome);
-      else this.buffer.lifecycle('terminal', turn, message.id, outcome, failure.message, failure);
+      else
+        this.buffer.lifecycle(
+          'terminal',
+          turn,
+          message.id,
+          outcome,
+          failure.message,
+          failure,
+        );
     }
   }
   part(part: OpenCodePart): void {
@@ -68,7 +76,8 @@ export class OpenCodeContentObserver {
         'replace',
         part.time?.end !== undefined,
       );
-    else if (part.type === 'tool') this.buffer.tool(turn, part.id, openCodeToolObservation(part));
+    else if (part.type === 'tool')
+      this.buffer.tool(turn, part.id, openCodeToolObservation(part));
   }
   event(raw: unknown): void {
     const decoded = decodeOpenCodeEvent(raw);

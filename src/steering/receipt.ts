@@ -102,7 +102,10 @@ export function advanceSteeringOperation(
 ): { changed: boolean; operation: SteeringOperation } {
   const prev = operation.receipt;
   if (outcome === null) {
-    if (prev.recorded === true && (operation.phase !== 'submitted' || prev.state !== 'submitted')) {
+    if (
+      prev.recorded === true &&
+      (operation.phase !== 'submitted' || prev.state !== 'submitted')
+    ) {
       const nextOperation: SteeringOperation = {
         ...operation,
         phase: 'submitted',

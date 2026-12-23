@@ -2,12 +2,13 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
 import { AntigravityProjection } from '../src/agent/antigravity/projection.ts';
 import { adoptNativeFork } from '../src/agent/claude/native/fork.ts';
 import { ClaudeNativeOwner } from '../src/agent/claude/native/owner.ts';
 import { TurnPickup } from '../src/agent/claude/native/pickup.ts';
-import { NativeProjection } from '../src/agent/claude/native/projection.ts';
+import { ClaudeNativeProjection } from '../src/agent/claude/native/projection.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { ContentBuffer } from '../src/content/buffer.ts';
 import { ContentProducer } from '../src/content/producer.ts';
@@ -19,17 +20,18 @@ import { readControlNative } from '../src/control/nativeFeed.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
 import { ControlRowSchema } from '../src/control/schema/core.ts';
 import { ControlNativeSnapshotSchema } from '../src/control/schema/native.ts';
-import {
-  ControlNativeStreamFrameSchema,
-  controlNativeStreamFrame,
-} from '../src/control/schema/nativeStreamContract.ts';
+import { controlNativeStreamFrame } from '../src/control/schema/nativeStreamContract.ts';
+import { ControlNativeStreamFrameSchema } from '../src/control/schema/nativeStreamWire.ts';
 import { MonitoringSnapshotSchema } from '../src/monitoring/schema.ts';
 import { RuntimeInputSchema, writeRuntimeInput } from '../src/runtime/input.ts';
 import {
   NATIVE_RUNTIME_MAX_BYTES,
   NATIVE_RUNTIME_MAX_EVENTS,
 } from '../src/runtime/projectionSchema.ts';
-import { nativeResponseFingerprint, writeNativeCommand } from '../src/runtime/response.ts';
+import {
+  nativeResponseFingerprint,
+  writeNativeCommand,
+} from '../src/runtime/response.ts';
 import { seedNativeSelection } from '../src/runtime/selection.ts';
 import {
   ManagedRuntimeStatusWriter,
@@ -43,16 +45,19 @@ import { makeMachine, makeSession } from './helpers.ts';
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-  const globals = globalThis as Record<string, unknown>;
-  delete globals.__lastPermissionDecision;
-  delete globals.__openedModel;
-  delete globals.__appliedFlagSettings;
-  delete globals.__usageGate;
-  delete globals.__mcpGate;
-  delete globals.__usageCallCount;
+  globalThis.__lastPermissionDecision = undefined;
+  globalThis.__openedModel = undefined;
+  globalThis.__appliedFlagSettings = undefined;
+  globalThis.__usageGate = undefined;
+  globalThis.__mcpGate = undefined;
+  globalThis.__usageCallCount = undefined;
 });
 
-async function waitFor(check: () => boolean, label: string, timeoutMs = 4_000): Promise<void> {
+async function waitFor(
+  check: () => boolean,
+  label: string,
+  timeoutMs = 4_000,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (check()) return;
@@ -99,6 +104,16 @@ export function query({ prompt, options }) {
           api_message_id: 'm1',
           event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: decision.behavior } },
         });
+      } else if (text === 'ask-question') {
+        const decision = await options.canUseTool('AskUserQuestion', {
+          questions: [
+            { question: 'Which colour?', header: 'Colour', multiSelect: false,
+              options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cold' }] },
+            { question: 'Which sizes?', header: 'Sizes', multiSelect: true,
+              options: [{ label: 'S', description: '' }, { label: 'M', description: '' }, { label: 'L', description: '' }] },
+          ],
+        }, { signal: new AbortController().signal, toolUseID: 'tu-2' });
+        globalThis.__lastPermissionDecision = decision;
       } else {
         push({
           type: 'stream_event',
@@ -164,7 +179,11 @@ test('ClaudeNativeOwner runs turns, session-scoped approvals, usage and planLimi
   mkdirSync(sdkDir);
   writeFileSync(join(sdkDir, 'sdk.mjs'), FAKE_LIVE_SDK);
   const generation = '55555555-5555-4555-8555-555555555555';
-  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const m = makeMachine({
+    stateDir: root,
+    claudeNativeRuntime: true,
+    claudeNativeSdk: sdkDir,
+  });
   const session = makeSession({
     name: 'agent-e2e',
     uuid: generation,
@@ -217,7 +236,8 @@ test('ClaudeNativeOwner runs turns, session-scoped approvals, usage and planLimi
     }, 'pending approval');
 
     const waiting = readManagedRuntimeStatus(m, session);
-    if (waiting.status !== 'live' || waiting.snapshot === null) throw new Error('expected live');
+    if (waiting.status !== 'live' || waiting.snapshot === null)
+      throw new Error('expected live');
     const pending = waiting.snapshot.pendingRequests[0];
     if (!pending) throw new Error('expected pending request');
     expect(waiting.snapshot.state).toBe('waiting-approval');
@@ -253,10 +273,10 @@ test('ClaudeNativeOwner runs turns, session-scoped approvals, usage and planLimi
       throw new Error('expected live');
     expect(completed.snapshot.state).toBe('idle');
     expect(completed.snapshot.spend?.totalCostUsd).toBe(0.01);
-    expect(completed.snapshot.nativeItems.some((item) => item.text === 'allow')).toBe(true);
-    expect(
-      (globalThis as { __lastPermissionDecision?: unknown }).__lastPermissionDecision,
-    ).toMatchObject({
+    expect(completed.snapshot.nativeItems.some((item) => item.text === 'allow')).toBe(
+      true,
+    );
+    expect(globalThis.__lastPermissionDecision).toMatchObject({
       behavior: 'allow',
       updatedPermissions: [
         {
@@ -268,6 +288,94 @@ test('ClaudeNativeOwner runs turns, session-scoped approvals, usage and planLimi
       ],
     });
     expect(errors).toEqual([]);
+  } finally {
+    await owner.close();
+  }
+});
+
+test('a question of the agent is asked with its options, and the runtime gets the chosen ones', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'stitchmux-claude-owner-ask-'));
+  roots.push(root);
+  const sdkDir = join(root, 'sdk');
+  mkdirSync(sdkDir);
+  writeFileSync(join(sdkDir, 'sdk.mjs'), FAKE_LIVE_SDK);
+  const generation = '55555555-5555-4555-8555-555555555556';
+  const m = makeMachine({
+    stateDir: root,
+    claudeNativeRuntime: true,
+    claudeNativeSdk: sdkDir,
+  });
+  const session = makeSession({
+    name: 'agent-ask',
+    uuid: generation,
+    dir: root,
+    agent: 'claude',
+    runtime: 'native',
+    registrationGeneration: generation,
+    nativeSession: { runtime: 'claude', id: generation, version: '0.3.332' },
+  });
+  const live = () => {
+    const status = readManagedRuntimeStatus(m, session);
+    return status.status === 'live' ? status.snapshot : null;
+  };
+  const owner = new ClaudeNativeOwner(m, session, async () => undefined);
+  await owner.open();
+  try {
+    await writeRuntimeInput(
+      m,
+      session,
+      RuntimeInputSchema.parse({
+        messageId: '66666666-6666-4666-8666-666666666667',
+        nativeId: 'turn-ask-1',
+        text: 'ask-question',
+        phase: 'queued',
+      }),
+    );
+    await owner.tick(true);
+    await waitFor(() => live()?.pendingRequests.length === 1, 'the question');
+    const asked = live();
+    const request = asked?.pendingRequests[0];
+    if (!request) throw new Error('expected a pending question');
+    expect(asked?.state).toBe('waiting-input');
+    expect(request).toMatchObject({ kind: 'input', approvalKind: null, decisions: [] });
+    expect(request.questions).toMatchObject([
+      {
+        id: '0',
+        header: 'Colour',
+        question: 'Which colour?',
+        multiple: false,
+        isOther: true,
+      },
+      {
+        id: '1',
+        multiple: true,
+        options: [{ label: 'S' }, { label: 'M' }, { label: 'L' }],
+      },
+    ]);
+
+    const answer = {
+      generation,
+      requestId: request.requestId,
+      kind: 'input' as const,
+      decision: null,
+      answers: { '0': ['Blue'], '1': ['S', 'an odd one'] },
+    };
+    await writeNativeCommand(m, session.name, {
+      operationId: '77777777-7777-4777-8777-777777777778',
+      fingerprint: nativeResponseFingerprint(answer),
+      ...answer,
+    });
+    await owner.tick(true);
+    await waitFor(() => live()?.turn?.status === 'completed', 'turn completion');
+    expect(live()?.pendingRequests).toEqual([]);
+    expect(live()?.state).toBe('idle');
+    expect(globalThis.__lastPermissionDecision).toMatchObject({
+      behavior: 'allow',
+      updatedInput: {
+        questions: [{ question: 'Which colour?' }, { question: 'Which sizes?' }],
+        answers: { 'Which colour?': 'Blue', 'Which sizes?': 'S, an odd one' },
+      },
+    });
   } finally {
     await owner.close();
   }
@@ -307,7 +415,11 @@ export function query({ options }) {
 `,
   );
   const generation = '66666666-6666-4666-8666-666666666666';
-  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const m = makeMachine({
+    stateDir: root,
+    claudeNativeRuntime: true,
+    claudeNativeSdk: sdkDir,
+  });
   const session = makeSession({
     name: 'agent-restart',
     uuid: generation,
@@ -330,12 +442,11 @@ export function query({ options }) {
   });
   try {
     await owner.open();
-    expect((globalThis as { __openedModel?: unknown }).__openedModel).toBe('sonnet');
-    expect((globalThis as { __appliedFlagSettings?: unknown[] }).__appliedFlagSettings).toEqual([
-      { effortLevel: 'high' },
-    ]);
+    expect(globalThis.__openedModel).toBe('sonnet');
+    expect(globalThis.__appliedFlagSettings).toEqual([{ effortLevel: 'high' }]);
     const live = readManagedRuntimeStatus(m, session);
-    if (live.status !== 'live' || live.snapshot === null) throw new Error('expected live');
+    if (live.status !== 'live' || live.snapshot === null)
+      throw new Error('expected live');
     expect(live.snapshot.nativeSelection).toEqual({
       model: { provider: 'claude', model: 'sonnet' },
       options: {
@@ -370,7 +481,7 @@ test('ClaudeNativeOwner.open does not block on slow refreshPlanLimits or refresh
   const mcpGate = new Promise((resolve) => {
     resolveMcp = resolve;
   });
-  const globals = globalThis as Record<string, unknown>;
+  const globals = globalThis;
   globals.__usageGate = [usage1, usage2];
   globals.__mcpGate = mcpGate;
   globals.__usageCallCount = 0;
@@ -443,7 +554,11 @@ export function query({ prompt }) {
   );
 
   const generation = '88888888-8888-4888-8888-888888888888';
-  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const m = makeMachine({
+    stateDir: root,
+    claudeNativeRuntime: true,
+    claudeNativeSdk: sdkDir,
+  });
   const session = makeSession({
     name: 'agent-fast-init',
     uuid: generation,
@@ -469,7 +584,8 @@ export function query({ prompt }) {
     // Immediately after open(): live status, account, commands are available even while planLimits & mcpServers are still pending.
     const live = readManagedRuntimeStatus(m, session);
     expect(live.status).toBe('live');
-    if (live.status !== 'live' || live.snapshot === null) throw new Error('expected live snapshot');
+    if (live.status !== 'live' || live.snapshot === null)
+      throw new Error('expected live snapshot');
     expect(live.snapshot.account?.label).toBe('u@example.com');
     expect(live.snapshot.planLimits).toBeUndefined();
     expect(live.snapshot.mcpServers).toBeUndefined();
@@ -518,13 +634,20 @@ export function query({ prompt }) {
     resolveUsage1({
       subscription_type: 'max',
       rate_limits_available: true,
-      rate_limits: { five_hour: { utilization: 15, resets_at: '2026-12-01T00:00:00.000Z' } },
+      rate_limits: {
+        five_hour: { utilization: 15, resets_at: '2026-12-01T00:00:00.000Z' },
+      },
     });
-    await waitFor(() => (globals.__usageCallCount as number) >= 2, 'follow-up usage read');
+    await waitFor(
+      () => z.number().parse(globals.__usageCallCount) >= 2,
+      'follow-up usage read',
+    );
     resolveUsage2({
       subscription_type: 'max',
       rate_limits_available: true,
-      rate_limits: { five_hour: { utilization: 40, resets_at: '2026-12-01T00:00:00.000Z' } },
+      rate_limits: {
+        five_hour: { utilization: 40, resets_at: '2026-12-01T00:00:00.000Z' },
+      },
     });
 
     await waitFor(() => {
@@ -536,12 +659,22 @@ export function query({ prompt }) {
       );
     }, 'background planLimits follow-up and mcpServers publication');
 
-    expect(readControlMcpServers(m, managedPeer(m.rcPrefix, session)).data).toHaveLength(1);
+    expect(readControlMcpServers(m, managedPeer(m.rcPrefix, session)).data).toHaveLength(
+      1,
+    );
     expect(errors).toEqual([]);
   } finally {
     resolveMcp([]);
-    resolveUsage1({ subscription_type: 'max', rate_limits_available: false, rate_limits: {} });
-    resolveUsage2({ subscription_type: 'max', rate_limits_available: false, rate_limits: {} });
+    resolveUsage1({
+      subscription_type: 'max',
+      rate_limits_available: false,
+      rate_limits: {},
+    });
+    resolveUsage2({
+      subscription_type: 'max',
+      rate_limits_available: false,
+      rate_limits: {},
+    });
     await owner.close();
   }
 });
@@ -555,7 +688,7 @@ test('ClaudeNativeOwner.open cancels immediately on external AbortSignal without
   const initEntered = new Promise<void>((resolve) => {
     enteredInit = resolve;
   });
-  (globalThis as Record<string, unknown>).__onInitEntered = enteredInit;
+  globalThis.__onInitEntered = enteredInit;
   writeFileSync(
     join(sdkDir, 'sdk.mjs'),
     `
@@ -579,7 +712,11 @@ export function query() {
 `,
   );
   const generation = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const m = makeMachine({
+    stateDir: root,
+    claudeNativeRuntime: true,
+    claudeNativeSdk: sdkDir,
+  });
   const session = makeSession({
     name: 'agent-open-abort',
     uuid: generation,
@@ -598,13 +735,16 @@ export function query() {
     const openPromise = owner.open(controller.signal).catch((error: unknown) => error);
     await initEntered;
     controller.abort(new Error('sigterm-cancel'));
-    const outcome = await Promise.race([openPromise, Bun.sleep(1_500).then(() => 'hung' as const)]);
+    const outcome = await Promise.race([
+      openPromise,
+      Bun.sleep(1_500).then(() => 'hung' as const),
+    ]);
     expect(outcome).not.toBe('hung');
     expect(outcome).toBeInstanceOf(Error);
     expect(readManagedRuntimeStatus(m, session).status).toBe('unavailable');
     expect(errors).toEqual([]);
   } finally {
-    delete (globalThis as Record<string, unknown>).__onInitEntered;
+    globalThis.__onInitEntered = undefined;
     await owner.close();
   }
 });
@@ -631,9 +771,9 @@ test('adoptNativeFork and AntigravityOwner.open honor external AbortSignal clean
         registrationGeneration: generation,
       }),
       {
-        query: (() => {
+        query: () => {
           throw new Error('unexpected query');
-        }) as never,
+        },
         forkSession: async () => {
           forkCalled = true;
           return { sessionId: generation };
@@ -657,10 +797,10 @@ test('adoptNativeFork and AntigravityOwner.open honor external AbortSignal clean
       registrationGeneration: generation,
     }),
     async () => {},
-    (() => {
+    () => {
       driverCreated = true;
       throw new Error('should not construct ACP driver after abort');
-    }) as never,
+    },
   );
   try {
     await expect(agyOwner.open(aborted.signal)).rejects.toThrow('fork-aborted');
@@ -783,7 +923,11 @@ export function query({ prompt }) {
   );
 
   const generation = '99999999-9999-4999-8999-999999999999';
-  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const m = makeMachine({
+    stateDir: root,
+    claudeNativeRuntime: true,
+    claudeNativeSdk: sdkDir,
+  });
   const session = makeSession({
     name: 'agent-rate-limit',
     uuid: generation,
@@ -851,20 +995,26 @@ export function query({ prompt }) {
     // End-to-end public control-plane projection (`native.read`, `watchNative` wire frame, and `ControlRow`).
     await writeSessionsUnlocked(m, [session]);
     const target = managedPeer(m.rcPrefix, session);
-    const nativeRead = ControlNativeSnapshotSchema.parse(readControlNative(m, target, null));
+    const nativeRead = ControlNativeSnapshotSchema.parse(
+      readControlNative(m, target, null),
+    );
     expect(nativeRead.turn).toMatchObject({
       id: 'turn-limit-1',
       status: 'failed',
       error: { code: 'rate_limit', message: limitText },
     });
     expect(
-      nativeRead.baseline.find((r) => r.kind === 'terminal' && r.turnId === 'turn-limit-1'),
+      nativeRead.baseline.find(
+        (r) => r.kind === 'terminal' && r.turnId === 'turn-limit-1',
+      ),
     ).toMatchObject({
       status: 'failed',
       text: limitText,
       error: { code: 'rate_limit', message: limitText },
     });
-    const wireFrame = ControlNativeStreamFrameSchema.parse(controlNativeStreamFrame(nativeRead));
+    const wireFrame = ControlNativeStreamFrameSchema.parse(
+      controlNativeStreamFrame(nativeRead),
+    );
     expect(wireFrame.channel).toBe('data');
 
     const publisher = new ControlPublisher(m);
@@ -965,7 +1115,11 @@ export function query({ prompt }) {
     const okTerminal = okContent.baseline.find(
       (record) => record.kind === 'terminal' && record.turnId === 'turn-ok-2',
     );
-    expect(okTerminal).toMatchObject({ kind: 'terminal', status: 'completed', text: null });
+    expect(okTerminal).toMatchObject({
+      kind: 'terminal',
+      status: 'completed',
+      text: null,
+    });
     expect(okTerminal?.error).toBeUndefined();
     expect(errors).toEqual([]);
   } finally {
@@ -978,7 +1132,11 @@ test('AntigravityProjection maps ExecutorDelta error onto turn.error and termina
   roots.push(root);
   const generation = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   const m = makeMachine({ stateDir: root });
-  const nativeSession = { runtime: 'antigravity' as const, id: generation, version: '1.0.0' };
+  const nativeSession = {
+    runtime: 'antigravity' as const,
+    id: generation,
+    version: '1.0.0',
+  };
   const session = {
     ...makeSession({
       name: 'agent-agy-err',
@@ -992,7 +1150,13 @@ test('AntigravityProjection maps ExecutorDelta error onto turn.error and termina
     nativeSession,
   };
   const content = new ContentBuffer(m, session, generation);
-  const projection = new AntigravityProjection(m, session, content, generation, process.pid);
+  const projection = new AntigravityProjection(
+    m,
+    session,
+    content,
+    generation,
+    process.pid,
+  );
   projection.ready();
   projection.startTurn('turn-err-1', new Date().toISOString());
   projection.applyDelta({
@@ -1016,7 +1180,9 @@ test('AntigravityProjection maps ExecutorDelta error onto turn.error and termina
     error: { code: 'rate_limit', message: 'Quota exceeded until tomorrow' },
   });
   expect(
-    content.snapshot().baseline.find((r) => r.kind === 'terminal' && r.turnId === 'turn-err-1'),
+    content
+      .snapshot()
+      .baseline.find((r) => r.kind === 'terminal' && r.turnId === 'turn-err-1'),
   ).toMatchObject({
     status: 'failed',
     text: 'Quota exceeded until tomorrow',
@@ -1090,7 +1256,11 @@ test('AntigravityProjection keeps 128 idle ticks under NATIVE_RUNTIME_MAX_BYTES 
   roots.push(root);
   const generation = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
   const m = makeMachine({ stateDir: root });
-  const nativeSession = { runtime: 'antigravity' as const, id: generation, version: '1.0.0' };
+  const nativeSession = {
+    runtime: 'antigravity' as const,
+    id: generation,
+    version: '1.0.0',
+  };
   const session = {
     ...makeSession({
       name: 'agent-agy-budget',
@@ -1104,7 +1274,13 @@ test('AntigravityProjection keeps 128 idle ticks under NATIVE_RUNTIME_MAX_BYTES 
     nativeSession,
   };
   const content = new ContentBuffer(m, session, generation);
-  const projection = new AntigravityProjection(m, session, content, generation, process.pid);
+  const projection = new AntigravityProjection(
+    m,
+    session,
+    content,
+    generation,
+    process.pid,
+  );
   projection.ready();
   projection.startTurn('turn-huge-err', new Date().toISOString());
   projection.applyDelta({
@@ -1171,7 +1347,11 @@ test('ClaudeNativeOwner fails active turn cleanly on silent EOF and TurnPickup f
   );
 
   const generation = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
-  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const m = makeMachine({
+    stateDir: root,
+    claudeNativeRuntime: true,
+    claudeNativeSdk: sdkDir,
+  });
   const session = makeSession({
     name: 'agent-eof',
     uuid: generation,
@@ -1210,7 +1390,9 @@ test('ClaudeNativeOwner fails active turn cleanly on silent EOF and TurnPickup f
       JSON.parse(readFileSync(contentPath(m, session), 'utf8')),
     );
     expect(
-      diskContent.baseline.find((r) => r.kind === 'terminal' && r.turnId === 'turn-eof-1'),
+      diskContent.baseline.find(
+        (r) => r.kind === 'terminal' && r.turnId === 'turn-eof-1',
+      ),
     ).toMatchObject({ status: 'failed', error: { code: 'runtime_error' } });
   } finally {
     await owner.close();
@@ -1230,7 +1412,7 @@ test('ClaudeNativeOwner fails active turn cleanly on silent EOF and TurnPickup f
       version: '0.3.336',
     },
   });
-  const projection = new NativeProjection();
+  const projection = new ClaudeNativeProjection();
   projection.connected = true;
   projection.content = new ContentProducer(
     m,
@@ -1260,7 +1442,7 @@ test('ClaudeNativeOwner fails active turn cleanly on silent EOF and TurnPickup f
         setResolvedFiles: () => {},
         startTurn: async () => {
           throw new Error(
-            'Cannot read /Users/u/secret.key with Bearer sk-ant-api03-abcdef01234567890',
+            'Cannot read /Users/user/secret.key with Bearer sk-ant-api03-abcdef01234567890',
           );
         },
         publish: async () => {
@@ -1270,7 +1452,7 @@ test('ClaudeNativeOwner fails active turn cleanly on silent EOF and TurnPickup f
     ).rejects.toThrow();
     expect(projection.turn.status).toBe('failed');
     expect(projection.turn.error?.code).toBe('runtime_error');
-    expect(projection.turn.error?.message).not.toContain('/Users/u');
+    expect(projection.turn.error?.message).not.toContain('/Users/user');
     expect(projection.turn.error?.message).not.toContain('sk-ant-api03-');
     expect(published).toBe(1);
     const termRec = projection.content.buffer
@@ -1310,7 +1492,11 @@ test('ClaudeNativeOwner.compactTurn fails turn cleanly instead of stranding inPr
   );
 
   const generation = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
-  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const m = makeMachine({
+    stateDir: root,
+    claudeNativeRuntime: true,
+    claudeNativeSdk: sdkDir,
+  });
   const session = makeSession({
     name: 'agent-compact-fail',
     uuid: generation,
@@ -1325,11 +1511,11 @@ test('ClaudeNativeOwner.compactTurn fails turn cleanly instead of stranding inPr
   await owner.open();
   try {
     // Force startTurn to throw inside compactTurn by clearing sdkSession.
-    (owner as unknown as { sdkSession: unknown }).sdkSession = null;
+    Reflect.set(owner, 'sdkSession', null);
     await expect(
-      (owner as unknown as { compactTurn: (signal: AbortSignal) => Promise<void> }).compactTurn(
+      Reflect.apply(Reflect.get(owner, 'compactTurn'), owner, [
         new AbortController().signal,
-      ),
+      ]),
     ).rejects.toThrow('Native Claude session is not open');
     const live = readManagedRuntimeStatus(m, session);
     expect(live.status).toBe('live');
@@ -1339,7 +1525,9 @@ test('ClaudeNativeOwner.compactTurn fails turn cleanly instead of stranding inPr
       message: 'Native Claude session is not open',
     });
     const content = readContent(m, session, null);
-    expect(content.baseline.some((r) => r.kind === 'terminal' && r.status === 'failed')).toBe(true);
+    expect(
+      content.baseline.some((r) => r.kind === 'terminal' && r.status === 'failed'),
+    ).toBe(true);
   } finally {
     await owner.close();
   }
@@ -1475,7 +1663,11 @@ export function query({ prompt }) {
   );
 
   const generation = '12121212-1212-4121-8121-121212121212';
-  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const m = makeMachine({
+    stateDir: root,
+    claudeNativeRuntime: true,
+    claudeNativeSdk: sdkDir,
+  });
   const session = makeSession({
     name: 'agent-fallback-err',
     uuid: generation,
@@ -1514,8 +1706,12 @@ export function query({ prompt }) {
     }, 'synthetic fallback rate_limit turn');
 
     const first = readManagedRuntimeStatus(m, session);
-    if (first.status !== 'live' || first.snapshot === null) throw new Error('expected live');
-    expect(first.snapshot.turn?.error).toEqual({ code: 'rate_limit', message: limitText });
+    if (first.status !== 'live' || first.snapshot === null)
+      throw new Error('expected live');
+    expect(first.snapshot.turn?.error).toEqual({
+      code: 'rate_limit',
+      message: limitText,
+    });
     expect(first.snapshot.nativeSelection?.model.model).not.toBe('<synthetic>');
     expect(
       readContent(m, session, null).baseline.find(
@@ -1549,7 +1745,8 @@ export function query({ prompt }) {
     }, 'auth_required errors[] fallback turn');
 
     const second = readManagedRuntimeStatus(m, session);
-    if (second.status !== 'live' || second.snapshot === null) throw new Error('expected live');
+    if (second.status !== 'live' || second.snapshot === null)
+      throw new Error('expected live');
     expect(second.snapshot.turn?.error).toEqual({
       code: 'auth_required',
       message: 'Account on hold; Contact billing',
@@ -1586,7 +1783,8 @@ export function query({ prompt }) {
     }, 'isolated subagent completed turn');
 
     const third = readManagedRuntimeStatus(m, session);
-    if (third.status !== 'live' || third.snapshot === null) throw new Error('expected live');
+    if (third.status !== 'live' || third.snapshot === null)
+      throw new Error('expected live');
     expect(third.snapshot.turn?.error).toBeUndefined();
     expect(third.snapshot.reason).toBeNull();
     expect(

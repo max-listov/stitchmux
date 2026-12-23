@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { LOCAL_API_VERSION } from '@stitchwire/client';
 import { deliveryOf } from '../src/fleet/stitchwire.ts';
 import { runPeer } from '../src/fleet/transport.ts';
+import { offTheWire } from './helpers/present.ts';
 import { makeMachine, shortTempDir } from './helpers.ts';
 
 test('direct Wire command calls use the agent and do not switch to SSH after refusal or uncertain delivery', async () => {
@@ -64,7 +65,11 @@ test('direct Wire command calls use the agent and do not switch to SSH after ref
     expect(denied.fallback).toBeUndefined();
     result = { failure: 'timeout', refusal: 'none', truncated: false };
     const timeout = await call();
-    expect(timeout).toMatchObject({ code: 1, delivery: 'unknown', transportFailed: true });
+    expect(timeout).toMatchObject({
+      code: 1,
+      delivery: 'unknown',
+      transportFailed: true,
+    });
     expect(timeout.fallback).toBeUndefined();
     expect(received).toHaveLength(3);
   } finally {
@@ -79,5 +84,5 @@ test('a StitchWire failure counts as not sent only when it stopped before dispat
   for (const failure of ['offline', 'denied', 'rejected'] as const)
     expect([failure, deliveryOf(failure)]).toEqual([failure, 'not-sent']);
   // A kind a newer StitchWire adds is not a licence to retry a mutation.
-  expect(deliveryOf('lane-migrated' as never)).toBe('unknown');
+  expect(deliveryOf(offTheWire('lane-migrated'))).toBe('unknown');
 });

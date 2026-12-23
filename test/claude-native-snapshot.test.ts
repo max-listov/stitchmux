@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
-import { composeSnapshot, type SnapshotInput } from '../src/agent/claude/native/snapshot.ts';
+import {
+  composeSnapshot,
+  type SnapshotInput,
+} from '../src/agent/claude/native/snapshot.ts';
 import { initialTurn } from '../src/agent/claude/native/turn.ts';
 
 const UUID_A = '11111111-1111-4111-8111-111111111111';
@@ -57,7 +60,10 @@ test('a turn is published only once it has a status and an id', () => {
   expect(composeSnapshot(input()).turn).toBeNull();
   expect(composeSnapshot(input({ turnId: 'turn-1' })).turn).toBeNull();
   const running = composeSnapshot(
-    input({ turnId: 'turn-1', turn: { ...initialTurn, status: 'inProgress', state: 'working' } }),
+    input({
+      turnId: 'turn-1',
+      turn: { ...initialTurn, status: 'inProgress', state: 'working' },
+    }),
   );
   expect(running.turn).toEqual({ id: 'turn-1', status: 'inProgress', startedAt: null });
 });
@@ -93,7 +99,9 @@ test('a failed turn publishes turn.error and snapshot.reason, while a completed 
     startedAt: null,
     error,
   });
-  expect(failed.reason).toBe("rate_limit: You've hit your weekly limit · resets Dec 14 at 2pm");
+  expect(failed.reason).toBe(
+    "rate_limit: You've hit your weekly limit · resets Dec 14 at 2pm",
+  );
 
   // Negative control: completed turn has neither turn.error nor failure reason.
   const completed = composeSnapshot(

@@ -7,7 +7,9 @@ import {
 import { buildToolPayload } from '../content/toolPayload.ts';
 import { observedToolName } from '../content/toolSchema.ts';
 import { refusals } from '../control/schema/refusals.ts';
+import { steeredTurns } from '../steering/store.ts';
 import type { MachineConfig, Session, TranscriptMessage } from '../types.ts';
+import { isRecord } from '../util/record.ts';
 import { boundedHistoryPage, historyCursor } from './history.ts';
 import type { NativeContextApi } from './pump.ts';
 import { HISTORY_LIMITS, type NativeHistoryEntry } from './schema.ts';
@@ -33,7 +35,8 @@ export function antigravityHistoryEntry(message: TranscriptMessage): NativeHisto
           : 'other';
   const name = observedToolName(message.toolName ?? undefined);
   const completed = message.done;
-  const fallbackOutcome = message.status === 'error' ? ('failed' as const) : ('succeeded' as const);
+  const fallbackOutcome =
+    message.status === 'error' ? ('failed' as const) : ('succeeded' as const);
   const resolvedTool = completed
     ? resolveAntigravityToolOutcome(name, message.resultText, fallbackOutcome)
     : { outcome: 'unknown' as const, exitCode: null };
@@ -60,7 +63,7 @@ export function antigravityHistoryEntry(message: TranscriptMessage): NativeHisto
       ? 'failed'
       : 'completed';
   return {
-    turnId: message.id,
+    turnId: message.turnId ?? message.id,
     itemId: message.id,
     kind,
     text: message.text ?? null,
@@ -69,6 +72,8 @@ export function antigravityHistoryEntry(message: TranscriptMessage): NativeHisto
     omittedImages: 0,
     status,
     tool,
+    ...(message.model === undefined ? {} : { model: message.model }),
+    ...(message.provider === undefined ? {} : { provider: message.provider }),
   };
 }
 
@@ -84,13 +89,9 @@ const offsetOf = (cursor: string | undefined): number => {
 export function antigravityCheckpointMarker(raw: string | undefined): string | null {
   if (!raw?.includes('CHECKPOINT')) return null;
   try {
-    const entry = JSON.parse(raw) as {
-      type?: unknown;
-      status?: unknown;
-      step_index?: unknown;
-      created_at?: unknown;
-    };
-    if (entry.type !== 'CHECKPOINT' || entry.status !== 'DONE') return null;
+    const entry: unknown = JSON.parse(raw);
+    if (!isRecord(entry) || entry.type !== 'CHECKPOINT' || entry.status !== 'DONE')
+      return null;
     const step = typeof entry.step_index === 'number' ? String(entry.step_index) : '';
     const createdAt = typeof entry.created_at === 'string' ? entry.created_at : '';
     return step || createdAt ? `${step}:${createdAt}` : null;
@@ -100,7 +101,9 @@ export function antigravityCheckpointMarker(raw: string | undefined): string | n
 }
 
 /** Return the latest completed Antigravity `CHECKPOINT` marker in `transcriptPath`, if any. */
-export function latestAntigravityCheckpointMarker(transcriptPath: string | null): string | null {
+export function latestAntigravityCheckpointMarker(
+  transcriptPath: string | null,
+): string | null {
   if (transcriptPath === null || !existsSync(transcriptPath)) return null;
   let marker: string | null = null;
   for (const raw of readFileSync(transcriptPath, 'utf8').split('\n')) {
@@ -116,8 +119,8 @@ export function antigravityHasCompactionHistory(transcriptPath: string | null): 
   for (const raw of lines) {
     if (!raw.includes('PLANNER_RESPONSE')) continue;
     try {
-      const entry = JSON.parse(raw) as { type?: unknown };
-      if (entry.type === 'PLANNER_RESPONSE') return true;
+      const entry: unknown = JSON.parse(raw);
+      if (isRecord(entry) && entry.type === 'PLANNER_RESPONSE') return true;
     } catch {
       // Ignore malformed/partial lines.
     }
@@ -134,15 +137,21 @@ export function antigravityContextApi(
   const path = antigravityTranscriptPath(s, m);
   return {
     async history(query) {
-      if (path === null || !existsSync(path)) return boundedHistoryPage(m, s, [], null, 'complete');
+      if (path === null || !existsSync(path))
+        return boundedHistoryPage(m, s, [], null, 'complete');
       const allLines = readFileSync(path, 'utf8').split('\n');
       const from = offsetOf(historyCursor(m, s, query.cursor));
       // Parse the whole file once in O(N) so GENERIC tool outputs fold into their PLANNER_RESPONSE
       // calls before pagination, and paginate by entry index so multi-tool responses never lose
       // entries at the HISTORY_LIMITS.entries (64) page boundary.
-      const messages = parseAntigravityTranscript(allLines, 1, undefined, undefined, 1, { path });
+      const messages = parseAntigravityTranscript(allLines, 1, undefined, undefined, 1, {
+        path,
+        steers: steeredTurns(m, s),
+      });
       if (from > messages.length)
-        throw refusals.errors.HISTORY_CURSOR({ message: 'Native history cursor is out of range' });
+        throw refusals.errors.HISTORY_CURSOR({
+          message: 'Native history cursor is out of range',
+        });
       const limit = Math.min(query.limit, HISTORY_LIMITS.entries);
       const pageMessages = messages.slice(from, from + limit);
       const entries = pageMessages.map(antigravityHistoryEntry);

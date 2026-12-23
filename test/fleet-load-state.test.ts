@@ -6,6 +6,7 @@ const load = (over: Partial<FleetLoad> = {}): FleetLoad => ({
   loaded: true,
   externalOn: true,
   externalScanning: false,
+  externalFailed: false,
   ...over,
 });
 
@@ -24,6 +25,13 @@ test('the inventory reports off, working, and answered as three different things
 test('a scan that has already found rows shows them while it keeps going', () => {
   // Mid-pass with results in hand: the count is real, so state it rather than hiding it.
   expect(inventoryLabel(load({ externalScanning: true }), 3)).toBe('3 external');
+});
+
+test('a scan that failed is not a machine with no external sessions', () => {
+  expect(inventoryLabel(load({ externalFailed: true }), 0)).toBe('external scan failed');
+  expect(inventoryLabel(load({ externalFailed: true }), 3)).toBe(
+    '3 external, scan failed',
+  );
 });
 
 test('switching the inventory off is reported as off, not as an empty result', () => {

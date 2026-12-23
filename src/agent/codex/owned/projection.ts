@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { nativeTurnState } from '../../../external/turnState.ts';
-import type { ApplicationPolicyEvidence } from '../../../policy/schema.ts';
-import { ApplicationPolicyEvidenceSchema } from '../../../policy/schema.ts';
+import {
+  type ApplicationPolicyEvidence,
+  ApplicationPolicyEvidenceSchema,
+} from '../../../policy/reference.ts';
 import type { PlanLimits } from '../../../runtime/planLimitsSchema.ts';
 import {
   NATIVE_RUNTIME_MAX_EVENTS,
@@ -81,7 +83,11 @@ export class OwnedCodexProjection {
    * beside it cannot be grouped, and a fleet of sessions on one plan would then be drawn as many
    * independent windows instead of the one they actually share.
    */
-  accountLimits(account: NativeAccount | null, limits: PlanLimits, now = Date.now()): void {
+  accountLimits(
+    account: NativeAccount | null,
+    limits: PlanLimits,
+    now = Date.now(),
+  ): void {
     if (account !== null) this.value.account = account;
     this.value.planLimits = limits;
     this.touch(now);
@@ -115,7 +121,11 @@ export class OwnedCodexProjection {
   }
 
   event(event: CodexRpcEvent, now = Date.now()): boolean {
-    const selection = codexSelectionEvent(event, this.value.threadId, this.value.nativeSelection);
+    const selection = codexSelectionEvent(
+      event,
+      this.value.threadId,
+      this.value.nativeSelection,
+    );
     if (selection !== null) {
       this.selectionEvidence(selection);
       this.touch(now);
@@ -139,7 +149,8 @@ export class OwnedCodexProjection {
         this.value.turn.id !== turn.id
       )
         return false;
-      if (this.value.turn?.id === turn.id && this.value.turn.status === turn.status) return false;
+      if (this.value.turn?.id === turn.id && this.value.turn.status === turn.status)
+        return false;
       {
         this.revision++;
         const previous = this.value.turn;
@@ -209,7 +220,9 @@ export class OwnedCodexProjection {
   }
 
   pendingRequest(requestId: string): NativePendingRequest | null {
-    return this.value.pendingRequests.find((item) => item.requestId === requestId) ?? null;
+    return (
+      this.value.pendingRequests.find((item) => item.requestId === requestId) ?? null
+    );
   }
 
   submitRequest(requestId: string, now = Date.now()): boolean {
@@ -221,7 +234,8 @@ export class OwnedCodexProjection {
   }
 
   resolveRequest(requestId: string, now = Date.now()): boolean {
-    const pending = this.pendingRequest(requestId) ?? this.submittedRequests.get(requestId) ?? null;
+    const pending =
+      this.pendingRequest(requestId) ?? this.submittedRequests.get(requestId) ?? null;
     if (pending === null) return false;
     this.submittedRequests.delete(requestId);
     this.settleRequest(pending, 'resolved', now);
@@ -238,7 +252,10 @@ export class OwnedCodexProjection {
     this.value.pendingRequests = this.value.pendingRequests.filter(
       (item) => item.requestId !== pending.requestId,
     );
-    if (this.value.pendingRequests.length === 0 && this.value.turn?.status === 'inProgress')
+    if (
+      this.value.pendingRequests.length === 0 &&
+      this.value.turn?.status === 'inProgress'
+    )
       this.value.state = 'working';
     this.touch(now);
     this.appendNative({
@@ -273,7 +290,9 @@ export class OwnedCodexProjection {
     const native = nativeTurnState(status, now);
     const reason = native.evidence === 'observed' ? null : native.reason;
     const changed =
-      this.value.state !== native.state || this.value.reason !== reason || !this.value.connected;
+      this.value.state !== native.state ||
+      this.value.reason !== reason ||
+      !this.value.connected;
     this.value.connected = true;
     this.value.state = native.state;
     this.value.reason = reason;
@@ -299,8 +318,11 @@ export class OwnedCodexProjection {
 
   private appendNative(item: NativeItem): void {
     this.value.nativeSequence = item.sequence;
-    const items = [...this.value.nativeItems, item].slice(-NATIVE_RUNTIME_MAX_NATIVE_ITEMS);
-    while (items.length > 1 && Buffer.byteLength(JSON.stringify(items)) > 64 * 1024) items.shift();
+    const items = [...this.value.nativeItems, item].slice(
+      -NATIVE_RUNTIME_MAX_NATIVE_ITEMS,
+    );
+    while (items.length > 1 && Buffer.byteLength(JSON.stringify(items)) > 64 * 1024)
+      items.shift();
     this.value.nativeItems = items;
   }
 }

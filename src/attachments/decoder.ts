@@ -56,7 +56,10 @@ export async function decodeAttachment(
     signal.addEventListener('abort', stop, { once: true });
     if (signal.aborted) stop();
     try {
-      const [outcome, output] = await Promise.all([child.settled, readReply(child.stdout)]);
+      const [outcome, output] = await Promise.all([
+        child.settled,
+        readReply(child.stdout),
+      ]);
       signal.throwIfAborted();
       if (outcome.status !== 'completed')
         throw new AttachmentFault(outcome.reason, { cause: outcome.detail });

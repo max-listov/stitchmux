@@ -10,7 +10,7 @@ export const ApplicationPolicyReferenceSchema = z
   .object({ id: PolicyIdSchema, revision: PolicyIdSchema })
   .strict();
 export type ApplicationPolicyReference = z.infer<typeof ApplicationPolicyReferenceSchema>;
-export const PolicyCapabilitySchema = z.enum([
+const PolicyCapabilitySchema = z.enum([
   'developer-instructions',
   'native-skills',
   'native-agent',
@@ -60,7 +60,7 @@ export type ApplicationPolicyMetadata = z.infer<typeof ApplicationPolicyMetadata
  * either go stale silently or drop a reason it had never heard of, which is the failure this field
  * exists to end. The charset is what keeps it a code.
  */
-export const PolicyUnavailableReasonSchema = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
+const PolicyUnavailableReasonSchema = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 export const ApplicationPolicyEvidenceSchema = z
   .object({
     policy: ApplicationPolicyMetadataSchema,

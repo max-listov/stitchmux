@@ -5,6 +5,7 @@ import type { ListRow } from '../../inventory/rows.ts';
 import type { DaemonPerformance } from '../../monitoring/performance.ts';
 import type { createManagedSession } from '../../session/create.ts';
 import type { MachineConfig } from '../../types.ts';
+import type { PriceBook } from '../../usage/pricing/prices.ts';
 import type { MachineUsageService } from '../../usage/summary/service.ts';
 import type { readControlDirectory } from '../directories.ts';
 import type { HostCatalogCache } from '../modelCatalogCache.ts';
@@ -24,6 +25,8 @@ export type ControlOperationDependencies = {
   wakeDelivery?: () => void;
   /** How a directory is listed; a test answers it with a listing that never returns. */
   readDirectory?: typeof readControlDirectory;
+  /** Published API prices usage is reckoned with; without it, those that came with the build. */
+  prices?: PriceBook;
   /** Resolve the live host machine config (reflecting newly created profiles without daemon restart). */
   currentMachine?: () => MachineConfig;
 };

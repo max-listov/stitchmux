@@ -38,10 +38,17 @@ async function emitAdoptReceiptJson(
 ): Promise<boolean> {
   const session = findSession(loadSessions(m), managedName);
   if (!session) {
-    console.error(`adopt: adopted session '${managedName}' was not found in the registry`);
+    console.error(
+      `adopt: adopted session '${managedName}' was not found in the registry`,
+    );
     return false;
   }
-  const receipt = buildAdoptReceipt(m, session, { provider, threadId, mode, terminatedPid });
+  const receipt = buildAdoptReceipt(m, session, {
+    provider,
+    threadId,
+    mode,
+    terminatedPid,
+  });
   await printLine(JSON.stringify(receipt));
   return true;
 }
@@ -52,7 +59,10 @@ export interface AdoptCommandDeps {
   takeoverAntigravity?: typeof takeoverAntigravityExternal;
 }
 
-export async function cmdAdopt(args: string[], deps: AdoptCommandDeps = {}): Promise<number> {
+export async function cmdAdopt(
+  args: string[],
+  deps: AdoptCommandDeps = {},
+): Promise<number> {
   const flags = parseFlags('adopt', args, [2, 3]);
   const providerResult = ExternalDiscoverProviderSchema.safeParse(flags.positionals[0]);
   if (!providerResult.success) {
@@ -71,7 +81,9 @@ export async function cmdAdopt(args: string[], deps: AdoptCommandDeps = {}): Pro
 
   const name = flags.positionals[2];
   if (name !== undefined && !SessionNameSchema.safeParse(name).success) {
-    console.error("adopt: invalid session name (must not contain whitespace, '|', '#' or ':')");
+    console.error(
+      "adopt: invalid session name (must not contain whitespace, '|', '#' or ':')",
+    );
     return 1;
   }
 
@@ -123,7 +135,9 @@ export async function cmdAdopt(args: string[], deps: AdoptCommandDeps = {}): Pro
 
   if (provider === 'antigravity') {
     if (fork) {
-      console.error('adopt: Antigravity does not support non-conflicting conversation fork');
+      console.error(
+        'adopt: Antigravity does not support non-conflicting conversation fork',
+      );
       return 1;
     }
     const normalizedUuid = uuid.toLowerCase();
@@ -135,7 +149,9 @@ export async function cmdAdopt(args: string[], deps: AdoptCommandDeps = {}): Pro
     };
 
     if (takeover && (confirmedPid === undefined || confirmedPid <= 1)) {
-      console.error('adopt: --takeover requires --confirm-writer <pid> from the current inventory');
+      console.error(
+        'adopt: --takeover requires --confirm-writer <pid> from the current inventory',
+      );
       return 1;
     }
 
@@ -156,9 +172,18 @@ export async function cmdAdopt(args: string[], deps: AdoptCommandDeps = {}): Pro
           );
 
     if (!result.ok || result.session === undefined) {
-      console.error(`adopt: ${result.error ?? result.code ?? 'Antigravity adoption failed'}`);
-      const dedicated = result.writers?.filter((w) => w.kind === 'dedicated-cli' && w.pid !== null);
-      if (!takeover && dedicated && dedicated.length === 1 && dedicated[0]?.pid !== null) {
+      console.error(
+        `adopt: ${result.error ?? result.code ?? 'Antigravity adoption failed'}`,
+      );
+      const dedicated = result.writers?.filter(
+        (w) => w.kind === 'dedicated-cli' && w.pid !== null,
+      );
+      if (
+        !takeover &&
+        dedicated &&
+        dedicated.length === 1 &&
+        dedicated[0]?.pid !== null
+      ) {
         const profileArg = profile === undefined ? '' : ` --profile ${profile}`;
         console.error(
           `  stitchmux adopt antigravity ${normalizedUuid}${profileArg} --takeover --confirm-writer ${dedicated[0]?.pid}`,
@@ -193,7 +218,9 @@ export async function cmdAdopt(args: string[], deps: AdoptCommandDeps = {}): Pro
         managed = await forkCodexExternal(m, uuid, name);
       } else if (takeover) {
         if (confirmedPid === undefined || confirmedPid <= 1) {
-          throw new Error('--takeover requires --confirm-writer <pid> from the current inventory');
+          throw new Error(
+            '--takeover requires --confirm-writer <pid> from the current inventory',
+          );
         }
         managed = await takeoverCodexExternal(m, uuid, confirmedPid, name);
       } else {
@@ -229,7 +256,9 @@ export async function cmdAdopt(args: string[], deps: AdoptCommandDeps = {}): Pro
     if (fork) {
       const managed = await forkAdopt(m, uuid, name);
       if (json) {
-        return (await emitAdoptReceiptJson(m, managed, 'claude', uuid, 'fork', null)) ? 0 : 1;
+        return (await emitAdoptReceiptJson(m, managed, 'claude', uuid, 'fork', null))
+          ? 0
+          : 1;
       }
       await printLine(
         `forked ${uuid.slice(0, 8)} as '${managed}' (new uuid, original untouched) — resumed in stitchmux tmux.`,
@@ -260,7 +289,9 @@ export async function cmdAdopt(args: string[], deps: AdoptCommandDeps = {}): Pro
     }
     const managed = await adoptSession(m, t.dir, uuid, name);
     if (json) {
-      return (await emitAdoptReceiptJson(m, managed, 'claude', uuid, 'cold', null)) ? 0 : 1;
+      return (await emitAdoptReceiptJson(m, managed, 'claude', uuid, 'cold', null))
+        ? 0
+        : 1;
     }
     await printLine(
       `adopted ${uuid.slice(0, 8)} as '${managed}' (dir ${t.dir}) — resumed in stitchmux tmux.`,

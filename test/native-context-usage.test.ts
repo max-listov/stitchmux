@@ -1,5 +1,10 @@
 import { expect, test } from 'bun:test';
-import { nativeContextInfo, nativeContextUsage } from '../src/agent/claude/native/context.ts';
+import {
+  nativeContextInfo,
+  nativeContextUsage,
+} from '../src/agent/claude/native/context.ts';
+import { RemoteSessionSchema } from '../src/fleet/fleetSchema.ts';
+import { standIn } from './helpers/present.ts';
 
 const NOW = Date.parse('2026-09-01T10:00:00.000Z');
 
@@ -53,10 +58,15 @@ test('a session that has measured nothing reports nothing, not zero', () => {
 
 test('the reported shape is the one every other session reports', () => {
   const usage = nativeContextUsage(
-    { totalTokens: 300_000, maxTokens: 1_000_000, rawMaxTokens: 1_000_000, percentage: 30 },
+    {
+      totalTokens: 300_000,
+      maxTokens: 1_000_000,
+      rawMaxTokens: 1_000_000,
+      percentage: 30,
+    },
     NOW,
   );
-  expect(nativeContextInfo({ contextUsage: usage } as never)).toEqual({
+  expect(nativeContextInfo(standIn({ contextUsage: usage }))).toEqual({
     text: '300k/1.0M 30%',
     usedTokens: 300_000,
     limitTokens: 1_000_000,
@@ -69,7 +79,6 @@ test('the reported shape is the one every other session reports', () => {
 });
 
 test('a peer session carries its context fill through the fleet slice', async () => {
-  const { RemoteSessionSchema } = await import('../src/fleet/fleetSchema.ts');
   // What `list --json` already sends. Dropped before, because this schema did not name the field —
   // so a consumer watching the whole fleet could read context for local sessions only.
   const parsed = RemoteSessionSchema.parse({

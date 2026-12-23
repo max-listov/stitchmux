@@ -6,22 +6,23 @@ import { loadMachineConfig } from '../src/config/machine.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { processEnv } from '../src/env.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { loadSessions } from '../src/session/registry.ts';
-import { killSession } from '../src/tmux/tmux.ts';
+import { killTmuxSession } from '../src/tmux/tmux.ts';
 import { atomicWrite } from '../src/util/atomic.ts';
 import {
   acceptanceAuthorizationArgs,
   acceptancePositionals,
   readAcceptanceCommunicationAuthorization,
 } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import { declaredServiceFetch } from './control-client.ts';
 import { verifyOpenCodeActions } from './opencode-actions-e2e.ts';
 import { verifyRuntimeCoexistence } from './runtime-coexistence-e2e.ts';
 import { verifyRuntimeConfidentiality } from './runtime-confidentiality-e2e.ts';
+
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
 
 function check(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
@@ -41,7 +42,12 @@ const [root] = acceptancePositionals();
 if (root === undefined) {
   const probe = mkdtempSync(join(tmpdir(), 'stitchmux-opencode-e2e-'));
   const source = loadMachineConfig();
-  const { telegram: _telegram, fleet: _fleet, launchRecipes: _recipes, ...machine } = source;
+  const {
+    telegram: _telegram,
+    fleet: _fleet,
+    launchRecipes: _recipes,
+    ...machine
+  } = source;
   const config = join(probe, 'machine.json');
   mkdirSync(join(probe, 'workspace'));
   await atomicWrite(
@@ -69,7 +75,7 @@ if (root === undefined) {
     0o600,
   );
   const env: Record<string, string | undefined> = {
-    ...process.env,
+    ...processEnv,
     STITCHMUX_CONFIG: config,
     STITCHMUX_STATE_DIR: join(probe, 'state'),
     STITCHMUX_CACHE_DIR: join(probe, 'cache'),
@@ -96,16 +102,19 @@ if (root === undefined) {
   report('isolated-probe', { root: probe });
   process.exit(await child.exited);
 }
-check(basename(root).startsWith('stitchmux-opencode-e2e-'), 'Not an isolated probe directory');
+check(
+  basename(root).startsWith('stitchmux-opencode-e2e-'),
+  'Not an isolated probe directory',
+);
 const m = loadMachineConfig();
 check(
   m.stateDir === join(root, 'state') && !m.telegram && !Object.keys(m.fleet ?? {}).length,
   'Not an isolated runtime',
 );
-const cli = process.env.STITCHMUX_E2E_CLI ?? join(process.cwd(), 'src/cli.ts');
+const cli = processEnv.STITCHMUX_E2E_CLI ?? join(process.cwd(), 'src/cli.ts');
 const spawnDaemon = () =>
   Bun.spawn([process.execPath, '--no-env-file', cli, 'daemon'], {
-    env: process.env,
+    env: processEnv,
     stdin: 'ignore',
     stdout: 'ignore',
     stderr: 'ignore',
@@ -133,11 +142,15 @@ try {
   check(loadSessions(m).length === 0, 'Probe registry is not empty');
   const catalog = await service['runtime.list']({});
   check(
-    catalog.runtimes.some((row) => row.runtime === 'opencode' && row.availability === 'configured'),
+    catalog.runtimes.some(
+      (row) => row.runtime === 'opencode' && row.availability === 'configured',
+    ),
     'OpenCode runtime is not discoverable',
   );
   check(
-    catalog.runtimes.some((row) => row.runtime === 'custom' && row.availability === 'unavailable'),
+    catalog.runtimes.some(
+      (row) => row.runtime === 'custom' && row.availability === 'unavailable',
+    ),
     'Custom capability was fabricated',
   );
   const create = {
@@ -272,7 +285,9 @@ try {
   check(
     after.every(
       (row, i) =>
-        row && row.providerPid === before[i]?.providerPid && row.threadId === before[i]?.threadId,
+        row &&
+        row.providerPid === before[i]?.providerPid &&
+        row.threadId === before[i]?.threadId,
     ),
     'Daemon shutdown changed provider identity or PID',
   );
@@ -293,7 +308,7 @@ try {
     writersPreserved: true,
     providers: after.map((row) => row?.provider),
   });
-  await killSession(m, session.name);
+  await killTmuxSession(m, session.name);
   await service['session.start']({ target });
   await until(
     'same identity after restart',
@@ -325,9 +340,13 @@ try {
   await until(
     'resumed native turn',
     async () =>
-      (await service['session.wait']({ target, timeoutMs: 1_000 })).outcome === 'completed',
+      (await service['session.wait']({ target, timeoutMs: 1_000 })).outcome ===
+      'completed',
   );
-  report('restart-resume', { managedId: target.threadId, nativeId: receipt.nativeSession?.id });
+  report('restart-resume', {
+    managedId: target.threadId,
+    nativeId: receipt.nativeSession?.id,
+  });
   await service['session.archive']({ target });
   const archived = loadSessions(m).find((row) => row.uuid === target.threadId);
   check(
@@ -343,7 +362,7 @@ try {
     archive: true,
   });
 } finally {
-  for (const session of loadSessions(m)) await killSession(m, session.name);
+  for (const session of loadSessions(m)) await killTmuxSession(m, session.name);
   daemon.kill('SIGTERM');
   await daemon.exited;
   await local.close();

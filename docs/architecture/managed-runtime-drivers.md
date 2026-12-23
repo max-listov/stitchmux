@@ -797,6 +797,14 @@ Tool permissions arrive as answerable requests carrying the arguments the tool w
 are answered through the same native response path the other runtimes use. They have no timeout: an
 unanswered request leaves the session visibly `waiting-approval`, which a person can act on, whereas
 a timeout that declined on its own would make a decision nobody made and record it as the operator's.
+
+`AskUserQuestion` comes through the same permission callback, but is published as an `input` request
+with its questions and options (`askRequest`), and the session reads `waiting-input`. The reply allows
+the call with the runtime's own input plus `answers`, keyed by the text of each question; several
+choices are joined with a comma, as the SDK documents. Allowed without `answers`, the tool tells the
+model that nothing was chosen. A call that cannot be asked this way, such as two questions with the
+same text, stays an approval.
+
 Interrupt uses the runtime's own interrupt so the writer survives and answers `accepted` or
 `rejected`, which is what this project's interrupt contract requires.
 
@@ -806,7 +814,7 @@ settings apply exactly as they do in a terminal session. Incremental output is e
 deltas are the transcript — the finished message and the terminal result repeat the same text, and
 recording all three wrote every answer three times. When a turn fails with an executor error delta
 (for example, a `rateLimited` plan-limit refusal or `authRequired`) or an unexpected stream exit,
-`NativeProjection` retains the structured `NativeTurnError` (`code`, `message`), publishes it on
+`OwnedCodexProjection` retains the structured `NativeTurnError` (`code`, `message`), publishes it on
 the `terminal` content record (`text` and `error`), on `turn.error`, on the `terminal` native item,
 and in `snapshot.reason`, flushes pending content before publishing turn completion, and clears the
 error when the next turn starts. The ACP (`antigravity`) projection applies the same `ExecutorDelta`

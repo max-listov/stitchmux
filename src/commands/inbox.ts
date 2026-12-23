@@ -2,11 +2,13 @@ import { supportsManagedInput } from '../agent/index.ts';
 import { loadAckedIds } from '../chat/ackLog.ts';
 import { loadCursors, markRead } from '../chat/cursors.ts';
 import { holdReason } from '../chat/holdReason.ts';
+import { loadLetters } from '../chat/hurry.ts';
 import { managedPeer } from '../chat/identity.ts';
-import { loadLedger, unreadableCount } from '../chat/ledger.ts';
+import { unreadableCount } from '../chat/ledger.ts';
 import { fmtMessage, OWNER, unreadFor } from '../chat/store.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { loadMachineConfig } from '../config/machine.ts';
+import { processEnv } from '../env.ts';
 import { forwardIfRemote } from '../fleet/forward.ts';
 import { isSessionHostRunning } from '../session/host.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
@@ -27,7 +29,7 @@ import { outstandingLines } from './relay.ts';
  *   stitchmux inbox [name] [--peek]
  */
 export async function cmdInbox(args: string[]): Promise<number> {
-  const self = process.env.STITCHMUX_SESSION;
+  const self = processEnv.STITCHMUX_SESSION;
   const flags = parseFlags('inbox', args, [0, 1]);
   const peek = flags.bool('peek');
   let name = flags.positionals[0] ?? self;
@@ -38,7 +40,9 @@ export async function cmdInbox(args: string[]): Promise<number> {
     const outstanding = outstandingLines(loadMachineConfig());
     for (const line of outstanding) console.log(line);
     if (outstanding.length > 0) console.log('');
-    console.log('usage: stitchmux inbox <name> [--peek]   (name defaults to STITCHMUX_SESSION)');
+    console.log(
+      'usage: stitchmux inbox <name> [--peek]   (name defaults to STITCHMUX_SESSION)',
+    );
     return outstanding.length > 0 ? 0 : 1;
   }
   const fwd = await forwardIfRemote(name, 'inbox', peek ? ['--peek'] : []);
@@ -51,7 +55,7 @@ export async function cmdInbox(args: string[]): Promise<number> {
     return 1;
   }
   const peer = managedPeer(m.rcPrefix, recipient);
-  const ledger = loadLedger(m);
+  const ledger = loadLetters(m);
   // Consult the ack-log: conditional mail is delivered OFF the read cursor, so without this an
   // already-injected deferred message would be reported as pending forever.
   const unread = unreadFor(peer, ledger, loadCursors(m), loadAckedIds(m));

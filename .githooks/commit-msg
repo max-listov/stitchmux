@@ -11,7 +11,7 @@
 #     one — a guard that spells the name it is protecting publishes it in the same breath, which
 #     is exactly the mistake the first version of this hook made.
 #
-# `/Users/u/` and `/home/u/` are the placeholders CLAUDE.md prescribes, and are allowed.
+# `/Users/user/` and `/home/user/` are the placeholders CLAUDE.md prescribes, and are allowed.
 # Bypass deliberately with `git commit --no-verify` if you genuinely mean it.
 set -e
 MSG_FILE="$1"
@@ -23,8 +23,8 @@ if grep -qiE '^(Co-Authored-By: Claude|Claude-Session:)' "$MSG_FILE"; then
   exit 1
 fi
 
-if grep -oE '(/Users/|/home/|~/home/)[A-Za-z0-9._-]+/' "$MSG_FILE" | grep -qvE '^(/Users/u/|/home/u/)$'; then
+if grep -oE '(/Users/|/home/|~/home/)[A-Za-z0-9._-]+/' "$MSG_FILE" | grep -qvE '^(/Users/user/|/home/user/)$'; then
   echo "commit-msg: refusing — the message names a real home path." >&2
-  echo "            Use the placeholders CLAUDE.md prescribes: /Users/u/… , ~/projects/… , host-A." >&2
+  echo "            Use the placeholders CLAUDE.md prescribes: /Users/user/… , ~/projects/… , host-A." >&2
   exit 1
 fi

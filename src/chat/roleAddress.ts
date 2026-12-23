@@ -70,7 +70,8 @@ export function resolveRole(
 ): RoleResolution {
   const want = roleOf(token);
   const matches = candidates.filter((c) => c.role === want);
-  if (matches.length === 1) return { name: (matches[0] as RoleCandidate).name };
+  const [only, another] = matches;
+  if (only !== undefined && another === undefined) return { name: only.name };
   const where = label === '' ? 'this machine' : label.replace(/:$/, '');
   if (matches.length === 0) {
     const declared = [
@@ -82,13 +83,17 @@ export function resolveRole(
       declared.length === 0
         ? `nothing there declares a role yet; declare one with: stitchmux role ${label}<session> ${want}`
         : `roles declared there: ${declared.map((r) => `${ROLE_SIGIL}${r}`).join(', ')}`;
-    return { error: `no session matches role '${ROLE_SIGIL}${want}' on ${where} — ${known}` };
+    return {
+      error: `no session matches role '${ROLE_SIGIL}${want}' on ${where} — ${known}`,
+    };
   }
   // Never pick one. The whole point is that choosing silently is the failure being removed.
-  const lines = matches.map((c) => `${describe(c)}\n    address: ${label}${c.name}`).join('\n');
+  const lines = matches
+    .map((c) => `${describe(c)}\n    address: ${label}${c.name}`)
+    .join('\n');
   return {
     error:
       `role '${ROLE_SIGIL}${want}' matches ${matches.length} sessions — refusing to choose one.\n${lines}\n` +
-      `Address the one you mean by name, or give them distinct roles: stitchmux role <session> <role>`,
+      'Address the one you mean by name, or give them distinct roles: stitchmux role <session> <role>',
   };
 }

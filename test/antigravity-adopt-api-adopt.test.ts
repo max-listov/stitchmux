@@ -18,6 +18,7 @@ import {
   makeExternal,
   publishLiveSnapshot,
 } from './helpers/antigravityAdoptApiFixture.ts';
+import { record, standIn } from './helpers/present.ts';
 
 describe('external.adopt domain handler and operations', () => {
   test('refuses managed callers and honest fork refusal for antigravity', async () => {
@@ -29,7 +30,8 @@ describe('external.adopt domain handler and operations', () => {
         makeAntigravitySession(env.allowedDir, id),
       );
       await expectRefusal(
-        () => adoptExternalControl(env.m, { provider: 'antigravity', threadId: id }, managed),
+        () =>
+          adoptExternalControl(env.m, { provider: 'antigravity', threadId: id }, managed),
         'FORBIDDEN',
       );
       const service = servicePrincipal('host-a', 'local');
@@ -76,7 +78,13 @@ describe('external.adopt domain handler and operations', () => {
         null,
         makeExternal({ threadId, profile: 'work', dir: env.outsideDir }),
         makeExternal({ threadId, profile: 'work', dir: env.escapeLink }),
-        makeExternal({ threadId, profile: 'work', dir: null, storage: 'missing', path: null }),
+        makeExternal({
+          threadId,
+          profile: 'work',
+          dir: null,
+          storage: 'missing',
+          path: null,
+        }),
         makeExternal({ threadId, profile: 'personal', dir: env.allowedDir }),
       ]) {
         const err = await expectRefusal(
@@ -153,9 +161,14 @@ describe('external.adopt domain handler and operations', () => {
         {
           discoverAntigravityOne: async () =>
             makeExternal({ threadId, profile: 'work', dir: env.allowedDir }),
-          assertSandboxAvailable: async () => ({ available: true, backend: 'seatbelt' }) as never,
+          assertSandboxAvailable: async () =>
+            standIn({
+              available: true,
+              backend: 'seatbelt',
+              executable: '/usr/bin/sandbox-exec',
+            }),
           adoptAntigravity: async (_m, _id, _name, opts) => {
-            seenOpts = opts as unknown as Record<string, unknown>;
+            seenOpts = { ...opts };
             return { ok: true, session: promoted };
           },
         },
@@ -165,7 +178,9 @@ describe('external.adopt domain handler and operations', () => {
       expect(seenOpts?.resourceLimits).toEqual({ memoryMaxMb: 512 });
       expect(seenOpts?.chatEnabled).toBe(true);
       expect(seenOpts?.profile).toBe('work');
-      expect(ExternalAdoptReceiptSchema.parse(receipt).session.appNamespace).toBe('demo-ns');
+      expect(ExternalAdoptReceiptSchema.parse(receipt).session.appNamespace).toBe(
+        'demo-ns',
+      );
     } finally {
       env.cleanup();
     }
@@ -266,7 +281,7 @@ describe('external.adopt domain handler and operations', () => {
           agent: 'antigravity',
           source: 'machine',
           name: 'work',
-          dataDir: '/Users/u/.gemini/profiles/work',
+          dataDir: '/Users/user/.gemini/profiles/work',
           storage: 'file',
         },
       });
@@ -340,7 +355,7 @@ describe('external.adopt domain handler and operations', () => {
           agent: 'antigravity',
           source: 'machine',
           name: 'work',
-          dataDir: '/Users/u/.gemini/profiles/work',
+          dataDir: '/Users/user/.gemini/profiles/work',
           storage: 'file',
         },
       });
@@ -361,11 +376,15 @@ describe('external.adopt domain handler and operations', () => {
             makeExternal({ threadId, profile: 'work', dir: env.allowedDir }),
           assertSandboxAvailable: async () => {
             order.push('sandbox');
-            return { available: true, backend: 'seatbelt' } as never;
+            return {
+              available: true,
+              backend: 'seatbelt',
+              executable: '/usr/bin/sandbox-exec',
+            };
           },
           takeoverAntigravity: async (_m, _id, pid, _name, opts) => {
             order.push('takeover');
-            grantOpts = { pid, ...(opts as Record<string, unknown>) };
+            grantOpts = { pid, ...record(opts) };
             return { ok: true, session: grantPromoted, terminatedPid: pid };
           },
         },
@@ -406,13 +425,14 @@ describe('external.adopt domain handler and operations', () => {
               adoptAntigravity: async () => ({
                 ok: false,
                 code: 'PRECONDITION_FAILED',
-                error: 'writer pid 999 owns /Users/u/private/secret-dir/conversations.db',
+                error:
+                  'writer pid 999 owns /Users/user/private/secret-dir/conversations.db',
               }),
             },
           ),
         'PRECONDITION_FAILED',
       );
-      expect(refused.message).not.toContain('/Users/u/private');
+      expect(refused.message).not.toContain('/Users/user/private');
 
       const publisher = new ControlPublisher(env.m);
       publishLiveSnapshot(env.m, publisher, [], 1);
@@ -424,15 +444,17 @@ describe('external.adopt domain handler and operations', () => {
         return origUpsert(mCfg, s);
       };
 
-      const promoted = makeAntigravitySession(env.allowedDir, threadId, { name: 'ag-live' });
+      const promoted = makeAntigravitySession(env.allowedDir, threadId, {
+        name: 'ag-live',
+      });
       const ctx: OperationContext = {
         m: env.m,
         publisher,
-        external: {} as ExternalStatusPublisher,
+        external: standIn<ExternalStatusPublisher>({}),
         mutations: createBoundedAdmission({ policy: { global: { maxConcurrent: 4 } } }),
         waits: createBoundedAdmission({ policy: { global: { maxConcurrent: 4 } } }),
         reads: createBoundedAdmission({ policy: { global: { maxConcurrent: 4 } } }),
-        catalog: {} as HostCatalogCache,
+        catalog: standIn<HostCatalogCache>({}),
         dependencies: { wakeObservation: () => woke++ },
       };
       const ops = externalOperations(ctx, {

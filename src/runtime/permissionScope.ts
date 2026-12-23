@@ -39,7 +39,11 @@ export function openCodePermissionScope(request: {
   patterns?: string[] | undefined;
   always?: string[] | undefined;
 }): PermissionScope | null {
-  if (!['external_directory', 'read', 'edit', 'glob', 'grep', 'list'].includes(request.permission))
+  if (
+    !['external_directory', 'read', 'edit', 'glob', 'grep', 'list'].includes(
+      request.permission,
+    )
+  )
     return null;
   return {
     operation: request.permission,

@@ -1,4 +1,7 @@
-import { TranscriptKindSchema, TranscriptRoleSchema } from '../agent/transcript/messageSchema.ts';
+import {
+  TranscriptKindSchema,
+  TranscriptRoleSchema,
+} from '../agent/transcript/messageSchema.ts';
 import type { TranscriptRead } from '../agent/transcript/transcriptRead.ts';
 import type { SenderJudge } from '../context/messageSender.ts';
 import { DEFAULT_MATCHES } from '../context/searchRequestSchema.ts';
@@ -52,13 +55,17 @@ const HIGHLIGHT = ['\u001b[1;31m', '\u001b[0m'] as const;
 function row(match: TranscriptMatch, now: number, color: boolean): string[] {
   const at = match.createdAt === null ? Number.NaN : Date.parse(match.createdAt);
   const { before, after } = match.excerpt;
-  const hit = color ? `${HIGHLIGHT[0]}${match.excerpt.match}${HIGHLIGHT[1]}` : match.excerpt.match;
+  const hit = color
+    ? `${HIGHLIGHT[0]}${match.excerpt.match}${HIGHLIGHT[1]}`
+    : match.excerpt.match;
   return [
     String(match.seq),
     match.id,
     Number.isFinite(at) ? humanizeDuration(Math.max(0, now - at) / 1000) : '-',
     match.role,
-    match.kind === 'tool_call' && match.toolName !== null ? `tool:${match.toolName}` : match.kind,
+    match.kind === 'tool_call' && match.toolName !== null
+      ? `tool:${match.toolName}`
+      : match.kind,
     match.field,
     `${before}${hit}${after}${match.count > 1 ? `  (+${match.count - 1})` : ''}`,
   ];
@@ -91,7 +98,7 @@ export function searchSummary(search: TranscriptSearch, target: string): string[
 }
 
 /** The search as the command's JSON: the same session/source header a window read carries. */
-export function searchJson(
+function searchJson(
   header: TranscriptJson,
   search: TranscriptSearch,
   query: TranscriptQuery,

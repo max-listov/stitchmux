@@ -4,8 +4,11 @@ import {
   discoverExternalControl,
   type ExternalControlDependencies,
 } from '../adopt.ts';
-import { effectiveMachineConfig } from '../host/profiles.ts';
-import type { ExternalAdoptRequest, ExternalDiscoverRequest } from '../schema/externalAdopt.ts';
+import { effectiveMachineConfig } from '../host/profileConfig.ts';
+import type {
+  ExternalAdoptRequest,
+  ExternalDiscoverRequest,
+} from '../schema/externalAdopt.ts';
 import type { OperationContext } from './context.ts';
 import {
   admissionTimeoutMs,
@@ -15,8 +18,8 @@ import {
   type RemainingBudget,
 } from './refusal.ts';
 
-export const EXTERNAL_DISCOVER_TIMEOUT_MS = 15_000;
-export const EXTERNAL_ADOPT_TIMEOUT_MS = 30_000;
+const EXTERNAL_DISCOVER_TIMEOUT_MS = 15_000;
+const EXTERNAL_ADOPT_TIMEOUT_MS = 30_000;
 
 export interface ExternalOperationsOptions {
   currentMachine?: () => MachineConfig;
@@ -41,7 +44,10 @@ export function externalOperations(
       signal?: AbortSignal,
       remainingTimeoutMs?: RemainingBudget,
     ) => {
-      const timeoutMs = admissionTimeoutMs(EXTERNAL_DISCOVER_TIMEOUT_MS, remainingTimeoutMs);
+      const timeoutMs = admissionTimeoutMs(
+        EXTERNAL_DISCOVER_TIMEOUT_MS,
+        remainingTimeoutMs,
+      );
       return reads
         .run(
           undefined,

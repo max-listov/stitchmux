@@ -75,11 +75,11 @@ CLI and TUI call the same create service. The TUI new-session bar uses Tab to ch
 ## Restart and self-heal
 
 Every ready child launch reloads the Session by name and verifies the provider has not changed.
-Общий `_run` до запуска provider проверяет рабочий каталог. Отсутствующий каталог,
-обычный файл вместо каталога или ошибка его чтения создают штатный lifecycle block
-для exact registration. Та же проверка выполняется после ошибки spawn, если каталог
-исчез между preflight и запуском. Heal не повторяет отказ этого выпуска; UUID,
-история и durable queue сохраняются до явного исправления и `start`/`restart`.
+The shared `_run` checks the working directory before starting the provider. A missing directory,
+a regular file in place of a directory, or an error reading it creates a normal lifecycle block
+for the exact registration. The same check runs after a spawn error if the directory
+disappeared between the preflight and the launch. Heal does not repeat this release's refusal; the UUID,
+history and durable queue are kept until an explicit fix and `start`/`restart`.
 A ready Codex row without its rollout is a terminal error, not permission to mint a replacement.
 Stopping a pane waits for its managed process group to disappear before restart starts a new
 writer. Killing the Codex child leaves `_run` alive and resumes the same UUID; killing tmux lets the

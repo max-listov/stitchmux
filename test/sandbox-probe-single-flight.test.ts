@@ -218,7 +218,9 @@ test('delegated Antigravity and sandboxed create/fork probe the host OS sandbox 
     // preflightCreateInference + resolveCreateExecutionPolicy.
     const hostSandbox = await probeHostProcessSandbox();
     if (!hostSandbox.available) {
-      throw new Error(`Expected OS process sandbox on this host, got: ${hostSandbox.reason}`);
+      throw new Error(
+        `Expected OS process sandbox on this host, got: ${hostSandbox.reason}`,
+      );
     }
     const passProbeMocked = makeCountingSandboxBin(extraDir, 'pass');
     const receipt = await createControlSession(
@@ -253,7 +255,11 @@ test('delegated Antigravity and sandboxed create/fork probe the host OS sandbox 
           initialization: input.initialization,
           modelSelection: input.modelSelection,
           sandbox: input.sandbox,
-          nativeSession: { runtime: 'antigravity', id: crypto.randomUUID(), version: '1.0.0' },
+          nativeSession: {
+            runtime: 'antigravity',
+            id: crypto.randomUUID(),
+            version: '1.0.0',
+          },
         });
         await appendSession(machine, s);
         return s;
@@ -305,7 +311,8 @@ test('delegated Antigravity and sandboxed create/fork probe the host OS sandbox 
     // in nativeDriver.preflight because claudeNativeSdk is unset).
     const forkProbe = makeCountingSandboxBin(extraDir, 'pass');
     const forkSourceDir = realpathSync(
-      mkdirSync(join(extraDir, 'fork-ws'), { recursive: true }) ?? join(extraDir, 'fork-ws'),
+      mkdirSync(join(extraDir, 'fork-ws'), { recursive: true }) ??
+        join(extraDir, 'fork-ws'),
     );
     const sourceGen = crypto.randomUUID();
     const sourceStatusGen = crypto.randomUUID();

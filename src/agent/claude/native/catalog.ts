@@ -4,6 +4,7 @@ import { AppError } from 'stitchkit';
 import { z } from 'zod';
 import type { ClaudeProfileBinding } from '../../../config/claudeProfileSchema.ts';
 import type { ModelSelection } from '../../../config/modelSelectionFlags.ts';
+import { effortAccepted } from '../../../control/effort.ts';
 import { pageModelCatalog } from '../../../control/modelPage.ts';
 import type {
   ControlModel,
@@ -11,12 +12,12 @@ import type {
   ControlModelsRead,
 } from '../../../control/schema/model.ts';
 import { refusals } from '../../../control/schema/refusals.ts';
-import { effortAccepted } from '../../../control/selection.ts';
 import { requireLiveNativeRuntime } from '../../../runtime/inactiveRefusal.ts';
 import { hasNativeRuntime } from '../../../runtime/modes.ts';
 import { modelSelectionLabel } from '../../../runtime/selectionSchema.ts';
 import { managedRuntimeRoot, readManagedRuntimeStatus } from '../../../runtime/status.ts';
 import { privateRuntimeDirectory, readPrivateJson } from '../../../runtime/store.ts';
+import { sessionProfileName } from '../../../session/profileName.ts';
 import { loadSessions } from '../../../session/registry.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { atomicWrite } from '../../../util/atomic.ts';
@@ -68,76 +69,8 @@ const PreparedSchema = z
   })
   .strict();
 const MAX_BYTES = 512 * 1024;
-const path = (m: MachineConfig, s: Session) => join(managedRuntimeRoot(m, s), 'models.json');
-
-/** What the runtime reported about a model, kept to the fields a chooser needs. */
-export interface SupportedModel {
-  value: string;
-  displayName?: string;
-  description?: string;
-  resolvedModel?: string;
-  supportsEffort?: boolean;
-  supportedEffortLevels?: readonly string[];
-}
-
-/**
- * What the runtime says a model's effort levels are, in the shape a chooser reads.
- *
- * A turn carrying an effort is validated against this list, so a model that reports none accepts no
- * effort at all — which is the honest answer for a model without the parameter, and the reason this
- * is read from the runtime rather than filled in with the five names the type happens to allow.
- */
-function efforts(model: SupportedModel): { reasoningEffort: string; description: string }[] {
-  if (model.supportsEffort === false) return [];
-  return (model.supportedEffortLevels ?? []).slice(0, 32).map((level) => ({
-    reasoningEffort: level,
-    description: '',
-  }));
-}
-
-/**
- * Map the runtime's answer into the catalog shape.
- *
- * `provider: 'claude'` on every row, because that is what serves them — the same word the session's
- * own provenance carries, so a chooser never has to reconcile two names for one runtime.
- */
-export function claudeModels(
-  models: readonly SupportedModel[],
-  current: string | null,
-): ControlModel[] {
-  return models.slice(0, 128).map((model) => ({
-    provider: 'claude',
-    id: model.value,
-    /**
-     * The id a caller SELECTS with, not the one it resolves to.
-     *
-     * Turn validation matches a session's stored selection against this field, and a selection
-     * carries the alias a person chose (`haiku`), not the wire id behind it
-     * (`claude-haiku-4-5-…`). Publishing the resolved id here made every alias selection look like a
-     * model the catalog does not offer, and the control plane refused the turn.
-     */
-    model: model.value,
-    displayName: (model.displayName ?? model.value).slice(0, 256),
-    // The resolved id is real information a chooser wants; it just is not the matching key.
-    description: [model.description ?? '', model.resolvedModel ? `→ ${model.resolvedModel}` : '']
-      .filter((part) => part.length > 0)
-      .join(' ')
-      .slice(0, 2_048),
-    hidden: false,
-    // The runtime reports what it would use when nobody chooses; marking that row is how a chooser
-    // shows "current" without a second request.
-    isDefault: current !== null && (model.value === current || model.resolvedModel === current),
-    /**
-     * Stated here rather than reported: the runtime's model list carries no modality field at all.
-     * Every model this runtime offers accepts images, which is a property of the family and not a
-     * guess about an unknown row — and the alternative was worse than a label, because a catalog
-     * claiming text-only makes the control plane REFUSE an image the runtime would have accepted.
-     */
-    inputModalities: ['text', 'image'],
-    serviceTiers: [],
-    ...(efforts(model).length === 0 ? {} : { supportedReasoningEfforts: efforts(model) }),
-  }));
-}
+const path = (m: MachineConfig, s: Session) =>
+  join(managedRuntimeRoot(m, s), 'models.json');
 
 export async function writeClaudeCatalog(
   m: MachineConfig,
@@ -173,8 +106,11 @@ function hostCatalog(
   m: MachineConfig,
   profile?: ClaudeProfileBinding,
 ): { models: readonly ControlModel[]; observedAt: string | null; live: boolean } | null {
-  let best: { models: readonly ControlModel[]; observedAt: string | null; live: boolean } | null =
-    null;
+  let best: {
+    models: readonly ControlModel[];
+    observedAt: string | null;
+    live: boolean;
+  } | null = null;
   for (const candidate of loadSessions(m)) {
     if (candidate.agent !== 'claude' || !hasNativeRuntime(candidate)) continue;
     const effective = claudeProfile(candidate, m);
@@ -201,7 +137,8 @@ function hostCatalog(
         observedAt = null;
       }
     }
-    const live = !candidate.archived && readManagedRuntimeStatus(m, candidate).status === 'live';
+    const live =
+      !candidate.archived && readManagedRuntimeStatus(m, candidate).status === 'live';
     // Newest wins, and a live publisher outranks a stopped one at the same instant: both describe
     // the same installation, and the live one can still be asked again.
     const better =
@@ -285,12 +222,14 @@ async function readClaudeHostModels(
       message: 'This host does not publish a catalog for this runtime',
     });
   const profile =
-    input.profile === undefined ? undefined : selectClaudeProfile(m, 'claude', input.profile);
+    input.profile === undefined
+      ? undefined
+      : selectClaudeProfile(m, 'claude', input.profile);
   const best = hostCatalog(m, profile);
   if (best?.live)
     return pageModelCatalog(best.models, input, {
       kind: 'host',
-      ...(profile ? { profile: profile.name } : {}),
+      ...(input.profile === undefined ? {} : { profile: input.profile }),
       machine: m.rcPrefix,
       runtime: 'claude',
       provider: 'claude',
@@ -311,7 +250,7 @@ async function readClaudeHostModels(
       });
       return pageModelCatalog(best.models, input, {
         kind: 'host',
-        ...(profile ? { profile: profile.name } : {}),
+        ...(input.profile === undefined ? {} : { profile: input.profile }),
         machine: m.rcPrefix,
         runtime: 'claude',
         provider: 'claude',
@@ -327,7 +266,7 @@ async function readClaudeHostModels(
   }
   return pageModelCatalog(probed.models, input, {
     kind: 'host',
-    ...(profile ? { profile: profile.name } : {}),
+    ...(input.profile === undefined ? {} : { profile: input.profile }),
     machine: m.rcPrefix,
     runtime: 'claude',
     provider: 'claude',
@@ -345,11 +284,18 @@ export async function readClaudeModels(
   signal: AbortSignal,
 ): Promise<ControlModelCatalog> {
   if (session === undefined) return await readClaudeHostModels(m, input, signal);
-  if (!hasNativeRuntime(session))
-    // The interactive mode has no catalog to read, and answering with the native mode's
-    // unavailability would describe a runtime this session is not running. Dispatch keys on the
-    // agent alone, so this is where the two modes part.
-    throw refusals.errors.UNSUPPORTED({ message: 'This runtime does not expose a model catalog' });
+  if (!hasNativeRuntime(session)) {
+    // A terminal publishes nothing, but offers what its installation does under the same profile.
+    const profile = sessionProfileName(m, session);
+    if (profile === null)
+      throw refusals.errors.UNSUPPORTED({
+        message: 'The profile of this session has no name on its machine',
+      });
+    const { target, ...host } = input;
+    const answer = await readClaudeHostModels(m, { ...host, profile }, signal);
+    if (target === undefined) return answer;
+    return { ...answer, target, source: { ...answer.source, kind: 'session' } };
+  }
   if (input.launchRecipe !== undefined)
     throw refusals.errors.UNSUPPORTED({
       message: 'This runtime does not accept a Codex launch recipe',
@@ -358,8 +304,13 @@ export async function readClaudeModels(
     refusals.errors.UNAVAILABLE({ message: 'Native runtime catalog is unavailable' }),
   );
   const prepared = readPrivateJson(path(m, session), PreparedSchema, MAX_BYTES);
-  if (prepared === null || prepared.registrationGeneration !== session.registrationGeneration)
-    throw refusals.errors.UNAVAILABLE({ message: 'Native runtime catalog is unavailable' });
+  if (
+    prepared === null ||
+    prepared.registrationGeneration !== session.registrationGeneration
+  )
+    throw refusals.errors.UNAVAILABLE({
+      message: 'Native runtime catalog is unavailable',
+    });
   return pageModelCatalog(
     prepared.models,
     input,

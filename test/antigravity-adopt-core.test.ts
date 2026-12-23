@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { hasChatCredential } from '../src/chat/auth.ts';
 import { loadCursors } from '../src/chat/cursors.ts';
 import { managedPeer } from '../src/chat/identity.ts';
@@ -28,6 +29,7 @@ import {
   writeMachineConfigFile,
   writeTranscript,
 } from './helpers/antigravityAdoptFixture.ts';
+import { instance, present } from './helpers/present.ts';
 import { makeMachine } from './helpers.ts';
 
 const harness = createAdoptHarness();
@@ -45,7 +47,9 @@ describe('Antigravity cold adopt, rollback, concurrency, bootstrap TOCTOU, and b
     mkdirSync(defaultDir, { recursive: true });
     mkdirSync(workDir, { recursive: true });
     writeFileSync(join(defaultDir, 'installation_id'), 'test-default\n');
-    writeFileSync(join(workDir, 'antigravity-oauth-token'), 'test-work-token\n', { mode: 0o600 });
+    writeFileSync(join(workDir, 'antigravity-oauth-token'), 'test-work-token\n', {
+      mode: 0o600,
+    });
 
     const WORK_ID = '77771111-1111-4111-8111-111111111111';
     const RACE_ID = '77772222-2222-4222-8222-222222222222';
@@ -53,7 +57,12 @@ describe('Antigravity cold adopt, rollback, concurrency, bootstrap TOCTOU, and b
     const dbWork = createSummariesDb(workDir);
     insertConversation(dbWork, { id: WORK_ID, workspaceDir: ws });
     insertConversation(dbWork, { id: RACE_ID, workspaceDir: ws });
-    insertConversation(dbWork, { id: SUB_ID, parentId: WORK_ID, depth: 1, workspaceDir: ws });
+    insertConversation(dbWork, {
+      id: SUB_ID,
+      parentId: WORK_ID,
+      depth: 1,
+      workspaceDir: ws,
+    });
     dbWork.close();
     writeTranscript(workDir, WORK_ID, 'prior external turn');
     writeTranscript(workDir, RACE_ID, 'race turn');
@@ -78,12 +87,16 @@ describe('Antigravity cold adopt, rollback, concurrency, bootstrap TOCTOU, and b
     process.env.ANTIGRAVITY_CONVERSATION_ID = '99999999-9999-4999-8999-999999999999';
     try {
       // Subagent refuses UNSUPPORTED.
-      const subRes = await adoptAntigravityExternal(m, SUB_ID, undefined, { profile: 'work' });
+      const subRes = await adoptAntigravityExternal(m, SUB_ID, undefined, {
+        profile: 'work',
+      });
       expect(subRes.ok).toBe(false);
       expect(subRes.code).toBe('UNSUPPORTED');
 
       // Cold adopt with sanitized auto-name (dir has spaces, ':', '#') and default chatEnabled: true!
-      const adopted = await adoptAntigravityExternal(m, WORK_ID, undefined, { profile: 'work' });
+      const adopted = await adoptAntigravityExternal(m, WORK_ID, undefined, {
+        profile: 'work',
+      });
       expect(adopted).toMatchObject({ ok: true });
       if (!adopted.session) throw new Error('expected adopted session');
       harness.trackSupervisor(m, adopted.session.name);
@@ -98,9 +111,14 @@ describe('Antigravity cold adopt, rollback, concurrency, bootstrap TOCTOU, and b
       expect(adopted.session.profile?.name).toBe('work');
 
       // Explicit wantName collision fails without silent rename.
-      const nameCollision = await adoptAntigravityExternal(m, RACE_ID, adopted.session.name, {
-        profile: 'work',
-      });
+      const nameCollision = await adoptAntigravityExternal(
+        m,
+        RACE_ID,
+        adopted.session.name,
+        {
+          profile: 'work',
+        },
+      );
       expect(nameCollision.ok).toBe(false);
       expect(nameCollision.code).toBe('PRECONDITION_FAILED');
 
@@ -108,22 +126,23 @@ describe('Antigravity cold adopt, rollback, concurrency, bootstrap TOCTOU, and b
       const events = readFileSync(logPath, 'utf8')
         .trim()
         .split('\n')
-        .map(
-          (line) =>
-            JSON.parse(line) as {
-              event: string;
-              method?: string;
-              params?: Record<string, unknown>;
-              env?: Record<string, string>;
-            },
+        .map((line) =>
+          z
+            .looseObject({
+              event: z.string(),
+              method: z.string().optional(),
+              params: z.record(z.string(), z.unknown()).optional(),
+              env: z.record(z.string(), z.string()).optional(),
+            })
+            .parse(JSON.parse(line)),
         );
       const spawnEv = events.find((e) => e.event === 'spawn');
       expect(spawnEv?.env?.STITCHMUX_SESSION).toBe(adopted.session.name);
       expect(spawnEv?.env?.STITCHMUX_ADDRESS).toBe(`host-a:${adopted.session.name}`);
       expect(spawnEv?.env?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe('1');
-      expect(hasChatCredential(m, adopted.session, spawnEv?.env?.STITCHMUX_CHAT_CREDENTIAL)).toBe(
-        true,
-      );
+      expect(
+        hasChatCredential(m, adopted.session, spawnEv?.env?.STITCHMUX_CHAT_CREDENTIAL),
+      ).toBe(true);
       expect(spawnEv?.env?.ANTIGRAVITY_CONVERSATION_ID).toBeUndefined();
       expect(
         events.some(
@@ -138,7 +157,7 @@ describe('Antigravity cold adopt, rollback, concurrency, bootstrap TOCTOU, and b
       expect(
         await waitUntil(
           () =>
-            readManagedRuntimeStatus(m, adopted.session as NonNullable<typeof adopted.session>)
+            readManagedRuntimeStatus(m, present(adopted.session, 'adopted.session'))
               .snapshot?.state === 'idle',
         ),
       ).toBe(true);
@@ -169,7 +188,8 @@ describe('Antigravity cold adopt, rollback, concurrency, bootstrap TOCTOU, and b
         await waitUntil(() => {
           const lines = readFileSync(logPath, 'utf8').trim().split('\n');
           return lines.some(
-            (l) => l.includes('session/prompt') && l.includes('PING_ADOPTED_BIDIRECTIONAL'),
+            (l) =>
+              l.includes('session/prompt') && l.includes('PING_ADOPTED_BIDIRECTIONAL'),
           );
         }),
       ).toBe(true);
@@ -204,7 +224,9 @@ describe('Antigravity cold adopt, rollback, concurrency, bootstrap TOCTOU, and b
 
       // Adopted session is excluded from external discovery and re-adopt refuses PRECONDITION_FAILED.
       expect(discoverAntigravityOne(m, WORK_ID, { profile: 'work' })).toBeNull();
-      const reAdopt = await adoptAntigravityExternal(m, WORK_ID, 'dup-name', { profile: 'work' });
+      const reAdopt = await adoptAntigravityExternal(m, WORK_ID, 'dup-name', {
+        profile: 'work',
+      });
       expect(reAdopt.ok).toBe(false);
       expect(reAdopt.code).toBe('PRECONDITION_FAILED');
 
@@ -220,8 +242,14 @@ describe('Antigravity cold adopt, rollback, concurrency, bootstrap TOCTOU, and b
 
       // Concurrent adopt race on RACE_ID: exactly one wins, one fails PRECONDITION_FAILED!
       const [r1, r2] = await Promise.all([
-        adoptAntigravityExternal(m, RACE_ID, 'race-a', { profile: 'work', chatEnabled: false }),
-        adoptAntigravityExternal(m, RACE_ID, 'race-b', { profile: 'work', chatEnabled: false }),
+        adoptAntigravityExternal(m, RACE_ID, 'race-a', {
+          profile: 'work',
+          chatEnabled: false,
+        }),
+        adoptAntigravityExternal(m, RACE_ID, 'race-b', {
+          profile: 'work',
+          chatEnabled: false,
+        }),
       ]);
       const wins = [r1, r2].filter((r) => r.ok);
       const losses = [r1, r2].filter((r) => !r.ok);
@@ -280,7 +308,14 @@ describe('Antigravity cold adopt, rollback, concurrency, bootstrap TOCTOU, and b
       const failEvents = readFileSync(failLogPath, 'utf8')
         .trim()
         .split('\n')
-        .map((line) => JSON.parse(line) as { event: string; env?: Record<string, string> });
+        .map((line) =>
+          z
+            .looseObject({
+              event: z.string(),
+              env: z.record(z.string(), z.string()).optional(),
+            })
+            .parse(JSON.parse(line)),
+        );
       const issuedCred = failEvents.find((e) => e.event === 'spawn')?.env
         ?.STITCHMUX_CHAT_CREDENTIAL;
       expect(issuedCred).toBeTruthy();
@@ -381,8 +416,8 @@ describe('Antigravity cold adopt, rollback, concurrency, bootstrap TOCTOU, and b
         caught = e;
       }
       expect(caught).toBeInstanceOf(Error);
-      expect((caught as Error).name).toBe('AbortError');
-      expect((caught as Error).message).not.toContain('could not start');
+      expect(instance(caught, Error).name).toBe('AbortError');
+      expect(instance(caught, Error).message).not.toContain('could not start');
       expect(loadPendingSessions(m)).toEqual([]);
       expect(loadSessions(m)).toEqual([]);
     } finally {

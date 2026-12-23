@@ -1,180 +1,189 @@
-# Основание для межсессионной переписки
+# Basis for cross-session correspondence
 
-`message.send`, `stitchmux msg`, адресованный сессии `stitchmux relay` и remote chat reception
-требуют основание до записи письма. Правило одинаково для managed, role, fleet-prefixed
-и exact App addresses. Наличие транспорта, reply address или `onBehalfOf` не является
-разрешением. Обход отказа другим инструментом ввода не допускается.
+A correspondence between two sessions about one task says once what permits it: in its first letter.
+A reply, and every further letter of either side with the same `--task`, needs nothing more:
 
-## Три основания
+```sh
+stitchmux msg host-b:agent-B "here it is" --task archive
+```
 
-| basis | Что передаёт отправитель | Что проверяет StitchMux |
+StitchMux finds the newest letter these two sessions have exchanged about the task in this machine's own
+records, and the new letter continues it: the words the first one quoted travel along as its receipt. The
+reply command printed with every delivered letter is complete as it stands.
+
+The first letter to a session about a task supplies a basis. The rule is the same for managed, role,
+fleet-prefixed and exact App addresses, for `message.send`, for `stitchmux relay` addressed to a session and
+for remote reception. The existence of a transport, a reply address or `onBehalfOf` is not a permission.
+Working around a refusal with another input tool is not allowed.
+
+## Three bases
+
+| basis | What the sender supplies | What StitchMux checks |
 | --- | --- | --- |
-| `user-instruction` | Обоснование, дословную цитату человека, ссылку на его сообщение | Форму заявления; содержимое внешнего разговора StitchMux не удостоверяет |
-| `peer-letter` | Обоснование, дословную цитату из письма соседа, `<peer thread uuid>#<message uuid>` | Наличие письма, точного автора письма, его треда и task, совпадение получателя (для managed — той же регистрации сессии `machine`, runtime, имя и `registrationGeneration`, а для записей без него — `ts >= registeredAt`; для остальных — точного ключа с thread), наличие цитаты в тексте |
-| `thread-continuation` | Только `sourceMessageRef` на собственное принятое письмо этой переписки | Ту же пару endpoints, тред, task и наличие сохранённой начальной расписки |
+| `user-instruction` | A rationale, a verbatim quote of the person, a reference to their message | The form of the statement; StitchMux does not vouch for the contents of an external conversation |
+| `peer-letter` | A rationale, the user's words quoted from a letter this session received, `<peer thread uuid>#<message uuid>` | The existence of the letter, its thread and task, that it was addressed to this session (for managed — the same session registration: `machine`, runtime, name and `registrationGeneration`, and for records without it — `ts >= registeredAt`; for the rest — the exact key with the thread), the presence of the quote in the text |
+| `thread-continuation` | Nothing on the command line; through `message.send`, a `sourceMessageRef` to an accepted letter of this correspondence, its own or the other side's | The same two sessions, the task and the presence of the stored initial receipt |
 
-`CommunicationAuthorizationInputSchema` — схема новых запросов, экспортируемая control
-service client. `basis` обязателен. `CommunicationAuthorizationSchema` описывает
-сохранённые наблюдения: историческая запись без `basis` остаётся без него, но не
-принимается как новый запрос. Отсутствие факта не превращается в разрешение.
+`CommunicationAuthorizationInputSchema` is the schema of new requests, exported by the control
+service client. `basis` is required. `CommunicationAuthorizationSchema` describes
+stored observations: a historical record without `basis` stays without it, but is not
+accepted as a new request. The absence of a fact is not turned into a permission.
 
-У двух открывающих оснований обязательны:
+The two opening bases require:
 
-- `whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope`: 40–4000 символов
-  после trim — зачем нужен этот адресат, какой результат ожидается и чем ограничена работа.
-- `userAuthorizationQuote`: 1–4000 символов, не пробельная строка; сохраняется дословно.
-- `sourceMessageRef`: 1–1000 символов после trim.
+- `whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope`: 40–4000 characters
+  after trim — why this addressee is needed, what result is expected and what bounds the work.
+- `userAuthorizationQuote`: 1–4000 characters, not a whitespace-only string; stored verbatim.
+- `sourceMessageRef`: 1–1000 characters after trim.
 
-Неизвестные поля запрещены. У continuation обоснование и цитата запрещены: оно ссылается
-на уже принятое основание, а не переписывает его. Один файл continuation можно повторно
-использовать для той же пары и того же `--task`, ссылаясь на одно принятое письмо.
+Unknown fields are forbidden. For a continuation, the rationale and the quote are forbidden: it refers
+to an already accepted basis instead of rewriting it.
 
-## Форма файлов
+## File forms
 
-Первое письмо по разрешению в собственном разговоре:
+The first letter, on permission given in its own conversation. When the user's words cover the whole work
+("write to whoever you need"), one file serves every recipient the work needs:
 
 ```json
 {
   "basis": "user-instruction",
   "whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope": "Contact the designated reviewer to obtain the requested review result within the agreed scope.",
-  "userAuthorizationQuote": "<дословные слова пользователя>",
+  "userAuthorizationQuote": "<the user's words, verbatim>",
   "sourceMessageRef": "host-a:agent-a · user message 2026-09-15 13:31 +07:00"
 }
 ```
 
-Для `user-instruction` ссылка — текст для читающего: где и когда человек это сказал, в форме
-`<свой адрес> · user message <дата время>`. StitchMux её не проверяет, поэтому идентификатор сообщения
-в транскрипте не ищут: сообщение, пришедшее посреди хода, отдельной записью туда не ложится.
-Проверяемая ссылка `<peer thread uuid>#<message uuid>` бывает только у двух оснований ниже — её
-копируют из тега письма.
+For `user-instruction` the reference is text for the reader: where and when the person said it, in the form
+`<own address> · user message <date time>`. StitchMux does not check it, so the message identifier
+is not looked up in the transcript: a message that arrived in the middle of a turn does not land there as a separate record.
+A checkable reference `<peer thread uuid>#<message uuid>` exists only for the two bases below — it is
+copied from the letter's tag.
 
-Ответ на разрешение, переданное соседом:
+A letter to somebody else, on the user's words passed on in a neighbour's letter:
 
 ```json
 {
   "basis": "peer-letter",
-  "whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope": "Reply to the designated reviewer within the work authorized in the referenced letter.",
-  "userAuthorizationQuote": "<дословная цитата из письма>",
+  "whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope": "Deliver the archive to the session that the referenced letter names as its consumer.",
+  "userAuthorizationQuote": "<the user's words, as the letter quotes them>",
   "sourceMessageRef": "<peer thread uuid>#<message uuid>"
 }
 ```
 
-Следующие письма:
+A continuation named explicitly, for a program that calls `message.send`:
 
 ```json
 {
   "basis": "thread-continuation",
-  "sourceMessageRef": "<peer thread uuid>#<идентификатор своего принятого письма>"
+  "sourceMessageRef": "<peer thread uuid>#<identifier of an accepted letter of either side>"
 }
 ```
 
-UUID берутся из адресной строки письма, а не придумываются. Peer thread — тред соседа,
-написавшего исходное письмо, либо адресата продолжаемой переписки.
+The UUIDs are taken from the letter's address line, not invented. The peer thread is the thread of the neighbour
+who wrote the original letter, or of the addressee of the correspondence being continued.
 
-### Откуда берётся значение для своего письма
+### Where the value for your own letter comes from
 
-У входящего письма оба UUID стоят в его теге. У собственного отправленного их даёт сама
-отправка: успешная отправка сессии печатает строку `letter <peer thread uuid>#<message uuid>` —
-это ссылка на только что принятое письмо, и она копируется в `sourceMessageRef` целиком, без
-сборки из частей. Прозаическая ссылка у continuation отбивается как `reference-unreadable`, а
-подмена основания на `user-instruction` записала бы в журнал не то, по которому шла переписка,
-— поэтому значение печатается там, где оно возникает.
+For an incoming letter both UUIDs are in its tag. For your own sent letter the sending
+itself provides them: a successful send to a session prints the line `letter <peer thread uuid>#<message uuid>` —
+this is a reference to the letter just accepted, and it is copied into `sourceMessageRef` whole, without
+assembling it from parts. A prose reference for a continuation is rejected as `reference-unreadable`, and
+substituting the basis with `user-instruction` would record in the journal a basis other than the one the correspondence went by
+— so the value is printed where it arises.
 
-Названо только **принятое** письмо: задержанное до повторной попытки имеет id и запись в
-outbox, но в ledger адресата ещё не лежит. Посмотреть позже — `stitchmux msg sent [task] [--json]`:
-отправленные этой сессией письма с адресатом, task, временем, состоянием и ссылкой. Состояние
-отвечает на тот же вопрос, что и печать: `accepted` — письмо в ledger адресата (для сессии на
-этой же машине это момент записи; когда его покажут в пейне, отвечает `msg pending`), `held` —
-попытка ещё повторяется, `undelivered` — окно повторов истекло. Ссылку выдаёт только `accepted`:
-у задержанного письма переписка не открыта. Письмо владельцу ссылки не имеет — для него основание
-не требуется.
+Only an **accepted** letter is named: one held for a retry has an id and an entry in the
+outbox, but is not yet in the addressee's ledger. To look later — `stitchmux msg sent [task] [--json]`:
+the letters sent by this session with the addressee, task, time, state and reference. The state
+answers the same question as the printout: `accepted` — the letter is in the addressee's ledger (for a session on
+the same machine this is the moment of writing; when it will be shown in the pane is answered by `msg pending`), `held` —
+the attempt is still being retried, `undelivered` — the retry window has expired. Only `accepted` yields a reference:
+a held letter has not opened the correspondence. A letter to the owner has no reference — it needs no
+basis.
 
-Программе тот же ответ отдаётся сразу при отправке: `stitchmux msg <кому> <текст> --json` печатает ровно
-одну строку — квитанцию этого письма в той же форме, в какой его потом покажет `msg sent --json`
-(`ref`, `state`, `id`, `thread`, `to`, `task`, `ts`, `preview`), плюс `from`, `notBefore` и `note`.
-Состояний пять. `held` — письмо ещё не принято: машина адресата не достигнута либо ответила
-отказом; оно лежит в outbox и повторяется в пределах окна, `note` несёт ответ. `refused` — сторона
-адресата откажет одинаково при любом повторе: письмо закрыто, не повторяется, и `msg sent`
-показывает его тем же `refused` без ссылки. `recorded` — адрес, куда stitchmux не доставляет: письмо
-записано и отражено владельцу. Примечания для человека при `--json` идут в stderr. Отказ до записи письма
-(нет такой сессии, нет основания, машина адресата не ответила на вопрос, кто получатель) квитанции
-не даёт: код выхода 1, причина в stderr, stdout пуст. `stitchmux msg --schema` печатает JSON Schema
-квитанции и списка; обе построены из одной схемы `src/chat/sentLetterSchema.ts`.
+For a program the same answer is returned right at send time: `stitchmux msg <to> <text> --json` prints exactly
+one line — the receipt of this letter in the same form in which `msg sent --json` will later show it
+(`ref`, `state`, `id`, `thread`, `to`, `task`, `ts`, `preview`), plus `from`, `notBefore` and `note`.
+There are five states. `held` — the letter is not yet accepted: the addressee's machine was not reached or answered
+with a refusal; it sits in the outbox and is retried within the window, and `note` carries the answer. `refused` — the
+addressee's side will refuse identically on any retry: the letter is closed, not retried, and `msg sent`
+shows it with the same `refused`, without a reference. `recorded` — an address where stitchmux does not deliver: the letter is
+recorded and mirrored to the owner. Notes for a human go to stderr under `--json`. A refusal before the letter is written
+(no such session, no basis, the addressee's machine did not answer the question of who the recipient is) gives no
+receipt: exit code 1, the reason on stderr, stdout empty. `stitchmux msg --schema` prints the JSON Schema
+of the receipt and of the list; both are built from one schema, `src/chat/sentLetterSchema.ts`.
 
-Ссылка принадлежит той жизни сессии, которая написала письмо: после restart или renew у той же
-`machine:session` новый thread, и продолжение от новой жизни отклоняется. `msg sent` показывает
-письма текущей жизни и отдельной строкой считает остальные, вместо того чтобы выдавать ссылки,
-которые будут отклонены при использовании.
+`msg sent` lists the letters of the session's current life and counts the earlier ones on a separate line.
 
-CLI получает файл через `--communication-authorization <JSON file>`; чтение ограничено
-64 КиБ и regular file. Цитата не попадает в process arguments или error output.
-Отказ показывает три основания и форму файла. Файл с частными цитатами следует хранить
-с ограниченными правами доступа.
+The CLI receives the file through `--communication-authorization <JSON file>`; reading is limited to
+64 KiB and a regular file. The quote does not get into process arguments or error output.
+A refusal shows the three bases and the file form. A file with private quotes should be kept
+with restricted access permissions.
 
-## Пара, задача и долговечная расписка
+## Pair, task and durable receipt
 
-Переписка связана с exact identities обеих сторон: machine, runtime, managed session и
-thread либо App thread. Переиспользованное имя сессии не означает ту же переписку.
-Для `peer-letter` сторона получателя у managed-сессии допускает смену `thread` внутри той же
-регистрации (после сжатия контекста, форка, `/clear` или `renew`), если совпадают `machine`,
-runtime, имя сессии и `registrationGeneration` (на записях без `registrationGeneration` —
-`record.ts >= session.registeredAt`). Удалённая и заново созданная сессия с тем же именем,
-другой runtime, другая машина и другой App thread получают отказ; текст отказа называет
-записанного у письма получателя и проверяемого отправителя. Автор письма-основания и его
-`thread`, а также `thread-continuation` остаются привязаны к точному `thread`.
-`task` должен точно совпадать, включая `null`; для другой работы нужно новое основание.
-`peer-letter` разрешает ссылку только при ответе автору этого письма, не третьей стороне.
+The correspondence is bound to the exact identities of both sides: machine, runtime, managed session and
+thread or App thread. A reused session name does not mean the same correspondence.
+A managed session of this machine stays the same party when its `thread` changes within one registration
+(after context compaction, a fork, `/clear` or `renew`): as the recipient of a letter by
+`registrationGeneration` (on records without it, `record.ts >= session.registeredAt`), as its author by
+`record.ts >= session.registeredAt`. A session of another machine is recognised by its exact `thread`: its
+registration is not known here. A deleted and re-created session with the same name, another runtime, another
+machine and another App thread get a refusal; the refusal names the recipient recorded on the letter and the
+session being checked.
+`task` must match exactly, including `null`; other work needs a new basis.
+`peer-letter` opens a letter to any recipient: what permits it is the person's words, which the letter
+carries, and the work it hands on may need somebody else.
 
-В `communicationReceipt` сохраняются `rootMessageId`, исходное заявление и
-`sourceLetter` — полный текст, ID, время, стороны и task письма-основания. Для прямого
-user instruction `sourceLetter=null`: StitchMux не заявляет, что прочитал внешний разговор.
-Письмо-основание ограничено 16 384 символами; превышение явно отклоняется, текст не режется.
+`communicationReceipt` stores `rootMessageId`, the original statement and
+`sourceLetter` — the full text, ID, time, sides and task of the basis letter. For a direct
+user instruction `sourceLetter=null`: StitchMux does not claim that it read the external conversation.
+The basis letter is limited to 16,384 characters; an excess is explicitly rejected, the text is not cut.
 
-Каждое continuation наследует одну исходную расписку, без растущей цепочки копий и
-повторного объяснения. Сообщение без разрешения или без разрешённой начальной расписки
-не может служить основанием continuation. Источник — append-only ledger и outbound
-envelope, а не отдельный изменяемый registry разрешений.
+Every continuation inherits one original receipt, with no growing chain of copies and
+no repeated explanation. A message without a permission or without a permitted initial receipt
+cannot serve as the basis of a continuation. The source is the append-only ledger and the outbound
+envelope, not a separate mutable permission registry.
 
-Ссылка на письмо, не дошедшее до адресата, отклоняется: у неудачной отправки на другую машину
-есть и id, и запись, и полная расписка, и все остальные проверки на ней проходят — поэтому
-переписку можно было бы объявить из письма, которого никто не получил. Originating host —
-единственное место, где эта разница известна: ledger хранит уже принятое, outbound envelope
-остаётся попыткой, пока транзит её не завершит.
+A reference to a letter that did not reach the addressee is rejected: a failed send to another machine
+has an id, an entry, a full receipt, and all the other checks pass on it — so
+a correspondence could have been declared from a letter nobody received. The originating host is
+the only place where this difference is known: the ledger holds what is already accepted, the outbound envelope
+remains an attempt until transit finishes it.
 
-Ссылка разрешается на originating host. Входящий транспорт несёт уже разрешённую
-расписку; принимающий узел не выдумывает результат чтения чужого диска. Remote
-`message.send` с reference-based основанием отклоняется: его следует разрешить на
-originating host через `msg`. Прямое `user-instruction` остаётся явно непроверенным
-заявлением. Это не remote lookup и не fallback.
+The reference is resolved on the originating host. The incoming transport carries an already resolved
+receipt; the receiving node does not invent the result of reading someone else's disk. A remote
+`message.send` with a reference-based basis is rejected: it must be resolved on the
+originating host through `msg`. A direct `user-instruction` remains an explicitly unverified
+statement. This is not a remote lookup and not a fallback.
 
-## Приёмка и проекции
+## Acceptance and projections
 
-Control input содержит `communicationAuthorization`; `null` допустим только для
-`service` caller или `app-grant` caller (при совпадении `origin.application.applicationId === from.appId`)
-с human application channel, допущенным host `messageApplications` или собственной привязкой
-`messageOrigin` активного App Grant.
-CLI и managed caller не могут объявить себя человеком. Raw remote envelope не
-предоставляет этого исключения. Attributed input дополнительно пиннит registration
-generation, когда она есть у адресуемой сессии.
+The control input contains `communicationAuthorization`; `null` is allowed only for a
+`service` caller or an `app-grant` caller (when `origin.application.applicationId === from.appId`)
+with a human application channel permitted by the host's `messageApplications` or by the active App Grant's own
+`messageOrigin` binding.
+The CLI and a managed caller cannot declare themselves a human. A raw remote envelope does not
+provide this exception. Attributed input additionally pins the registration
+generation when the addressed session has one.
 
-Исходное заявление и расписка доступны в JSON log/feed. Они не добавляются к тексту
-доставленного сообщения или уведомления. Oversized feed явно исключает evidence целиком,
-не обрезая цитату; полная запись остаётся в ledger по message ID. Повтор одного ID с
-другим заявлением конфликтует. Owner notifications и cancellation не требуют основания
-межсессионного обращения.
+The original statement and the receipt are available in the JSON log/feed. They are not appended to the text
+of the delivered message or notification. An oversized feed explicitly excludes the evidence as a whole,
+without cutting the quote; the full record stays in the ledger by message ID. A repeat of one ID with
+a different statement conflicts. Owner notifications and cancellation do not require a basis for
+cross-session contact.
 
-## Граница доверия
+## Trust boundary
 
-Расписка подтверждает запись заявления, **не согласие человека**. Даже точное совпадение
-цитаты с письмом агента не доказывает, что человек это говорил. Смысл разрешения, срок,
-ограничение числа писем, последующий отзыв и допустимость конкретного действия проверяет
-слой, владеющий разговором. StitchMux не извлекает ограничения из прозы и не выдаёт credential
-по совпадению подстроки.
+The receipt confirms that the statement was recorded, **not the person's consent**. Even an exact match of the
+quote with the agent's letter does not prove that the person said it. The meaning of the permission, its term,
+a limit on the number of letters, a later revocation and the admissibility of a specific action are checked by
+the layer that owns the conversation. StitchMux does not extract restrictions from prose and does not issue a credential
+on a substring match.
 
-Разрешение переписки не разрешает передачу файлов или изменение чужого репозитория.
-Такие операции сохраняют собственную пообъектную приёмку; этот контракт не заменяет
-handoff authorization. Он также не перехватывает инструменты других продуктов или
-произвольный shell и не является sandbox для злонамеренного агента.
+Permission to correspond does not permit transferring files or changing someone else's repository.
+Such operations keep their own per-object acceptance; this contract does not replace
+handoff authorization. It also does not intercept the tools of other products or
+an arbitrary shell and is not a sandbox against a malicious agent.
 
-Live acceptance требует настоящего разрешения. Изолированные тесты используют только
-синтетические письма и не обращаются к живым сессиям.
+Live acceptance requires a real permission. Isolated tests use only
+synthetic letters and do not touch live sessions.

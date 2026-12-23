@@ -12,7 +12,9 @@ import type { MachineConfig, Session } from '../types.ts';
  * tracked via `ProcessInstance`) instead of `tmux`. True in `--plugin-mode` or whenever `tmuxBin`
  * is not configured on the host.
  */
-export function usesDirectHost(m: Pick<MachineConfig, 'pluginMode' | 'tmuxBin'>): boolean {
+export function usesDirectHost(
+  m: Pick<MachineConfig, 'pluginMode' | 'tmuxBin'>,
+): boolean {
   return m.pluginMode === true || m.tmuxBin === undefined || !existsSync(m.tmuxBin);
 }
 
@@ -31,7 +33,10 @@ export function usesDirectSessionHost(
 ): boolean {
   if (usesDirectHost(m)) return true;
   if (session === undefined) return false;
-  return hasNoComposer(session) || (hasNativeRuntime(session) && session.delegation !== undefined);
+  return (
+    hasNoComposer(session) ||
+    (hasNativeRuntime(session) && session.delegation !== undefined)
+  );
 }
 
 /** Whether `tmux` is configured and executable on this host (and not disabled by `--plugin-mode`). */

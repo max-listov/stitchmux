@@ -5,7 +5,11 @@ import { buildEnvelope } from '../src/chat/compose.ts';
 import { loadCursors } from '../src/chat/cursors.ts';
 import { chatTargetKey, cliPrincipal, managedPeer } from '../src/chat/identity.ts';
 import { appendMessage, loadLedger } from '../src/chat/ledger.ts';
-import { deliverableTargets, pendingConditional, pendingImmediate } from '../src/chat/store.ts';
+import {
+  deliverableTargets,
+  pendingConditional,
+  pendingImmediate,
+} from '../src/chat/store.ts';
 import { settleUndeliverable } from '../src/chat/undeliverable.ts';
 import { sessionsPath } from '../src/config/paths.ts';
 import { makeMachine, makeSession } from './helpers.ts';
@@ -19,11 +23,19 @@ function fixture() {
   const root = mkdtempSync('/tmp/stitchmux-undeliverable-');
   roots.push(root);
   const machine = makeMachine({ stateDir: root, rcPrefix: 'host-a', chatEnabled: true });
-  const live = makeSession({ name: 'alive', dir: root, chat: true, uuid: crypto.randomUUID() });
+  const live = makeSession({
+    name: 'alive',
+    dir: root,
+    chat: true,
+    uuid: crypto.randomUUID(),
+  });
   writeFileSync(sessionsPath(machine), `${JSON.stringify(live)}\n`);
   // Removed from the registry, which is what "the session no longer exists" IS: delivery walks that
   // file, so nothing addressed to this peer is ever looked at again.
-  const gone = managedPeer('host-a', makeSession({ name: 'gone', uuid: crypto.randomUUID() }));
+  const gone = managedPeer(
+    'host-a',
+    makeSession({ name: 'gone', uuid: crypto.randomUUID() }),
+  );
   const from = cliPrincipal('host-a');
   const write = (to: ReturnType<typeof managedPeer>, body: string, defer: boolean) => {
     const envelope = buildEnvelope(from, to, body, { defer, task: 'orphans' });

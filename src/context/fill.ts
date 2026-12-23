@@ -28,7 +28,13 @@ export function tokNum(label: string): number | null {
 export function parseContext(ctx: string | null): ContextInfo {
   const unmeasured = { rawLimitTokens: null, window: null } as const;
   if (!ctx)
-    return { text: null, usedTokens: null, limitTokens: null, percent: null, ...unmeasured };
+    return {
+      text: null,
+      usedTokens: null,
+      limitTokens: null,
+      percent: null,
+      ...unmeasured,
+    };
   const [pair, pct] = ctx.split(' ');
   if (pair?.includes('/')) {
     const [used, limit] = pair.split('/');
@@ -40,5 +46,11 @@ export function parseContext(ctx: string | null): ContextInfo {
       ...unmeasured,
     };
   }
-  return { text: ctx, usedTokens: tokNum(ctx), limitTokens: null, percent: null, ...unmeasured };
+  return {
+    text: ctx,
+    usedTokens: tokNum(ctx),
+    limitTokens: null,
+    percent: null,
+    ...unmeasured,
+  };
 }

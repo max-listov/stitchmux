@@ -1,5 +1,11 @@
-import { type SessionEnvironment, SessionEnvironmentSchema } from '../runtime/envOverlaySchema.ts';
-import { type SessionMcpServers, SessionMcpServersSchema } from '../runtime/mcpOverlaySchema.ts';
+import {
+  type SessionEnvironment,
+  SessionEnvironmentSchema,
+} from '../runtime/envOverlaySchema.ts';
+import {
+  type SessionMcpServers,
+  SessionMcpServersSchema,
+} from '../runtime/mcpOverlaySchema.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import type { ChatPrincipal, MachineConfig, Session } from '../types.ts';
 import { assertSessionEnvironmentAllowedForGrant } from './grants/policy.ts';
@@ -26,7 +32,9 @@ export function parseAndAuthorizeSessionOverlays(
   input: SessionOverlayAdmissionInput,
 ): AdmittedSessionOverlays {
   const mcpServers =
-    input.mcpServers === undefined ? undefined : SessionMcpServersSchema.parse(input.mcpServers);
+    input.mcpServers === undefined
+      ? undefined
+      : SessionMcpServersSchema.parse(input.mcpServers);
   if (mcpServers !== undefined) {
     if (target.delegation !== undefined)
       throw refusals.errors.FORBIDDEN({
@@ -39,7 +47,9 @@ export function parseAndAuthorizeSessionOverlays(
   }
 
   const environment =
-    input.environment === undefined ? undefined : SessionEnvironmentSchema.parse(input.environment);
+    input.environment === undefined
+      ? undefined
+      : SessionEnvironmentSchema.parse(input.environment);
   if (environment !== undefined) {
     if (target.delegation !== undefined)
       throw refusals.errors.FORBIDDEN({

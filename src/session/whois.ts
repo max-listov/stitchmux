@@ -12,8 +12,8 @@ import type {
   WhoisCandidate,
   WhoisMachine,
 } from './identitySchema.ts';
+import { projectNames } from './project.ts';
 import { loadSessions } from './registry.ts';
-import { declaredProjectOnly, repositoryOf } from './repository.ts';
 
 /**
  * "Which session is this?" — asked with whatever name of it the asker happened to see.
@@ -34,7 +34,8 @@ const CONVERSATION_ID =
 
 export function readQuestion(text: string): WhoisQuestion {
   const query = text.trim();
-  if (CONVERSATION_ID.test(query)) return { kind: 'conversation', id: query.toLowerCase() };
+  if (CONVERSATION_ID.test(query))
+    return { kind: 'conversation', id: query.toLowerCase() };
   const colon = query.indexOf(':');
   const machine = query.slice(0, colon);
   const name = query.slice(colon + 1);
@@ -48,7 +49,7 @@ export function machineAsked(question: WhoisQuestion): string | null {
   return question.kind === 'address' ? question.machine : null;
 }
 
-export function matchSessions(
+function matchSessions(
   m: MachineConfig,
   question: WhoisQuestion,
   identities: readonly SessionIdentity[],
@@ -71,7 +72,7 @@ export function matchSessions(
 }
 
 /** A provider id that no session answers for: the conversation itself, if this machine keeps it. */
-export async function strayConversation(
+async function strayConversation(
   m: MachineConfig,
   id: string,
   sessions: readonly Session[],
@@ -89,8 +90,7 @@ export async function strayConversation(
     address: stored.address,
     title: stored.provider === 'claude' ? conversationTitle(file.path) : null,
     dir,
-    repository: await repositoryOf(dir),
-    ...(await declaredProjectOnly(dir)),
+    ...(await projectNames(dir)),
   };
 }
 
@@ -133,7 +133,9 @@ export async function whoisHere(
 ): Promise<MachineWhois> {
   const targeted = candidateSessions(m, question, sessions);
   const identities =
-    targeted.length === 0 ? [] : await sessionIdentities(m, sessions, cache, { only: targeted });
+    targeted.length === 0
+      ? []
+      : await sessionIdentities(m, sessions, cache, { only: targeted });
   const candidates = matchSessions(m, question, identities);
   const conversation =
     candidates.length === 0 && question.kind === 'conversation'
@@ -149,7 +151,8 @@ export function settleWhois(
   machines: WhoisMachine[],
 ): WhoisAnswer {
   const candidates = parts.flatMap((part) => part.candidates);
-  const only = candidates.length === 1 ? (candidates[0] as WhoisCandidate) : null;
+  const [first = null, another] = candidates;
+  const only = another === undefined ? first : null;
   const conversation =
     candidates.length === 0
       ? (parts.find((part) => part.conversation)?.conversation ?? null)

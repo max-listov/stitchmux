@@ -20,6 +20,7 @@ import {
   staleTmuxLauncherDetail,
 } from '../../boot/macos/doctor.ts';
 import { machineConfigPath } from '../../config/location.ts';
+import { processEnv } from '../../env.ts';
 import type { MachineConfig } from '../../types.ts';
 import { PLATFORM } from '../../util/home.ts';
 import { run } from '../../util/spawn.ts';
@@ -121,7 +122,11 @@ export async function probeProviderBinaryVersion(
       : { version: null, error: `${probed.reason}: ${probed.detail}` };
   }
   if (provider === 'opencode') {
-    const probed = await probeOpenCodeVersionAsync(executable, VERSION_TIMEOUT_MS, signal);
+    const probed = await probeOpenCodeVersionAsync(
+      executable,
+      VERSION_TIMEOUT_MS,
+      signal,
+    );
     return probed.ok
       ? { version: probed.version, error: null }
       : { version: null, error: probed.message };
@@ -129,8 +134,11 @@ export async function probeProviderBinaryVersion(
   const spec = PROVIDERS.find((p) => p.provider === provider);
   const args = spec?.versionArgs ?? ['--version'];
   try {
-    const res = await run([executable, ...args], { timeoutMs: VERSION_TIMEOUT_MS, signal });
-    if (res.timedOut) return { version: null, error: `version check timed out` };
+    const res = await run([executable, ...args], {
+      timeoutMs: VERSION_TIMEOUT_MS,
+      signal,
+    });
+    if (res.timedOut) return { version: null, error: 'version check timed out' };
     if (res.code !== 0) {
       const detail = res.stderr.trim() || res.stdout.trim() || `exited ${res.code}`;
       return { version: null, error: detail.slice(0, 160) };
@@ -143,7 +151,8 @@ export async function probeProviderBinaryVersion(
   } catch (error) {
     return {
       version: null,
-      error: error instanceof Error ? error.message.slice(0, 160) : 'failed to probe version',
+      error:
+        error instanceof Error ? error.message.slice(0, 160) : 'failed to probe version',
     };
   }
 }
@@ -172,8 +181,8 @@ function scanPathCandidates(
   return found;
 }
 
-export function detectHostMode(): HostMode {
-  const env = process.env.STITCHMUX_PLUGIN_MODE?.trim().toLowerCase();
+function detectHostMode(): HostMode {
+  const env = processEnv.STITCHMUX_PLUGIN_MODE?.trim().toLowerCase();
   if (env === '1' || env === 'true' || env === 'yes') return 'plugin';
   if (process.argv.includes('--plugin-mode')) return 'plugin';
   return 'system';
@@ -208,7 +217,9 @@ function projectMacosDoctor(state: MacosRuntimeDoctor | null): HostMacosDoctor |
             processTypeMatches: ta.processTypeMatches,
             loadedMatchesPlist: ta.loadedMatchesPlist,
             staleLauncherAction: stale ? MACOS_STALE_TMUX_LAUNCHER_ACTION : null,
-            staleLauncherDetail: stale ? staleTmuxLauncherDetail(ta.responsiblePid) : null,
+            staleLauncherDetail: stale
+              ? staleTmuxLauncherDetail(ta.responsiblePid)
+              : null,
           },
   };
 }
@@ -222,7 +233,7 @@ export async function runHostDoctor(
   m: MachineConfig,
   opts: HostDoctorOptions = {},
 ): Promise<HostDoctorResult> {
-  const pathEnv = opts.pathEnv ?? process.env.PATH ?? '';
+  const pathEnv = opts.pathEnv ?? processEnv.PATH ?? '';
   const mode = opts.mode ?? (m.pluginMode ? 'plugin' : detectHostMode());
   const macosPromise =
     mode === 'plugin'
@@ -249,10 +260,18 @@ export async function runHostDoctor(
           configuredPath === null
             ? { exists: false, executable: false }
             : isExecutableFile(configuredPath);
-        const rawCandidates = scanPathCandidates(spec.binaryName, configuredPath, pathEnv);
+        const rawCandidates = scanPathCandidates(
+          spec.binaryName,
+          configuredPath,
+          pathEnv,
+        );
         const candidates: HostBinaryCandidate[] = await Promise.all(
           rawCandidates.map(async (entry) => {
-            const probe = await probeProviderBinaryVersion(spec.provider, entry.path, opts.signal);
+            const probe = await probeProviderBinaryVersion(
+              spec.provider,
+              entry.path,
+              opts.signal,
+            );
             return {
               path: entry.path,
               resolvedPath: entry.resolvedPath,

@@ -2,7 +2,9 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { observeProcessInstance, ProcessInstanceSchema } from 'stitchkit/process';
+import type { WorkScopeLimits } from 'stitchkit/service-host/work';
 import { z } from 'zod';
+import { processEnv } from '../env.ts';
 import { matchesInstance, pidExists } from '../external/terminate.ts';
 import { privateRuntimeDirectory } from '../runtime/store.ts';
 import type { MachineConfig } from '../types.ts';
@@ -10,7 +12,7 @@ import { atomicWrite } from '../util/atomic.ts';
 import { selfExecEnv } from '../util/env.ts';
 import { LOCK_TIMEOUT_MS, withLock } from '../util/lock.ts';
 import { log } from '../util/log.ts';
-import { prepareSessionWorkCommand, type WorkScopeLimits } from './boundary.ts';
+import { prepareSessionWorkCommand } from './boundary.ts';
 import { captureSessionTree, reapSessionTree } from './descendants.ts';
 import { clearStatus } from './status.ts';
 
@@ -39,15 +41,21 @@ export interface DirectSupervisorInventory {
   live: Set<string>;
 }
 
-export function directSupervisorsDir(m: Pick<MachineConfig, 'stateDir'>): string {
+function directSupervisorsDir(m: Pick<MachineConfig, 'stateDir'>): string {
   return join(m.stateDir, 'direct-supervisors');
 }
 
-export function directSupervisorPath(m: Pick<MachineConfig, 'stateDir'>, name: string): string {
+export function directSupervisorPath(
+  m: Pick<MachineConfig, 'stateDir'>,
+  name: string,
+): string {
   return join(directSupervisorsDir(m), `${name}.json`);
 }
 
-function directSupervisorLockPath(m: Pick<MachineConfig, 'stateDir'>, name: string): string {
+function directSupervisorLockPath(
+  m: Pick<MachineConfig, 'stateDir'>,
+  name: string,
+): string {
   return join(directSupervisorsDir(m), `${name}.lock`);
 }
 
@@ -157,7 +165,7 @@ const DIRECT_STRIPPED_ENV_PREFIXES = ['ANTIGRAVITY_'] as const;
 export function buildDirectChildEnv(
   m: Pick<MachineConfig, 'stateDir' | 'pluginMode'>,
   extraEnv: Record<string, string | undefined> = {},
-  sourceEnv: NodeJS.ProcessEnv = process.env,
+  sourceEnv: NodeJS.ProcessEnv = processEnv,
 ): Record<string, string> {
   const base: Record<string, string | undefined> = { ...sourceEnv };
   for (const key of DIRECT_STRIPPED_ENV_KEYS) {
@@ -262,7 +270,8 @@ export async function startDirectSupervisor(
         ...(input.limits === undefined ? {} : { limits: input.limits }),
       });
       const [executable, ...args] = prepared.argv;
-      if (executable === undefined) throw new Error(`Empty supervisor command for '${input.name}'`);
+      if (executable === undefined)
+        throw new Error(`Empty supervisor command for '${input.name}'`);
       // If the registered workspace directory disappeared, start the supervisor from `stateDir`
       // so `_run` can still record its terminal LifecycleBlock instead of failing `nodeSpawn` ENOENT.
       const cwd = existsSync(input.dir) ? input.dir : m.stateDir;

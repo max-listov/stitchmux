@@ -5,6 +5,7 @@ import { retiredModelRefusal } from '../src/agent/antigravity/catalog.ts';
 import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
 import { runAntigravityProcess } from '../src/agent/antigravity/process.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
+import { instance } from './helpers/present.ts';
 
 // The fake agent offers gemini-4-neon, claude-opus-5-5 and gpt-oss-120b-medium; this one is gone.
 const RETIRED = { provider: 'antigravity', model: 'gemini-3.8-flash' } as const;
@@ -44,7 +45,7 @@ test('the runtime names the refusal in its failure instead of only pointing at t
       (error: unknown) => error,
     );
     expect(failure).toBeInstanceOf(Error);
-    expect((failure as Error).message).toStartWith(
+    expect(instance(failure, Error).message).toStartWith(
       'Antigravity runtime refused: Model antigravity/gemini-3.8-flash is no longer offered by Antigravity',
     );
   } finally {
@@ -56,7 +57,10 @@ test('an offered model opens, and any other failure is left as it was', async ()
   const f = antigravityFixture();
   const owner = new AntigravityOwner(
     f.m,
-    { ...f.session, modelSelection: { provider: 'antigravity', model: 'claude-opus-5-5' } },
+    {
+      ...f.session,
+      modelSelection: { provider: 'antigravity', model: 'claude-opus-5-5' },
+    },
     async () => undefined,
   );
   try {

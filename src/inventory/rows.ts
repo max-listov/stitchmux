@@ -1,49 +1,52 @@
 import { existsSync } from 'node:fs';
 import type { PaneScan } from '../agent/index.ts';
-import {
-  lastActivityMs,
-  lastTranscriptMessage,
-  lastTurnMessage,
-  providerFor,
-  sessionModel,
-  sessionUsedTokens,
-  transcriptTurnActivityMs,
-} from '../agent/index.ts';
+import { providerFor, sessionTail } from '../agent/index.ts';
 import { envFilePath } from '../agent/launch/launchInputs.ts';
-import { launchStaleReasons } from '../agent/launch/launchStamp.ts';
 import { localRows } from '../chat/fleetLog.ts';
 import { loadLedger } from '../chat/ledger.ts';
-import { letterCounts, NO_LETTERS, type SessionLetters } from '../chat/letters.ts';
-import { assistantEndedCurrentTurn, turnState } from '../chat/turnState.ts';
+import { NO_LETTERS, recordedLetters, type SessionLetters } from '../chat/letters.ts';
+import {
+  assistantEndedCurrentTurn,
+  reportInForce,
+  turnState,
+} from '../chat/turnState.ts';
 import { rcName } from '../config/machine.ts';
 import { lastSignOfLife } from '../events/observe.ts';
 import { paneWorkingSince } from '../events/paneActivity.ts';
 import { loadOutboxAcked } from '../fleet/flush.ts';
 import { loadOutbox } from '../fleet/outbox.ts';
-import { resolveSessionModel } from '../monitoring/project.ts';
-import type { ModelReason } from '../monitoring/schema.ts';
-import { type ProfileView, profileViews, sessionAccount, viewsBySession } from '../quota/view.ts';
+import type { ModelReason } from '../monitoring/modelReasonSchema.ts';
+import { currentMetrics, resolveSessionModel } from '../monitoring/project.ts';
+import {
+  type ProfileView,
+  profileViews,
+  sessionAccount,
+  viewsBySession,
+} from '../quota/view.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import type { PlanLimits } from '../runtime/planLimitsSchema.ts';
 import type { NativeAccount } from '../runtime/projectionSchema.ts';
 import { latestActivityMs, managedRuntimeView } from '../runtime/view.ts';
-import { listDirectSupervisors } from '../session/host.ts';
+import { sessionContext } from '../session/contextFill.ts';
+import { listDirectSupervisors } from '../session/directHost.ts';
 import { hasTmuxHost, usesDirectSessionHost } from '../session/hostKind.ts';
 import { readLifecycleBlockForSession } from '../session/lifecycleBlocks.ts';
+import { readMetricsFile } from '../session/metricsFile.ts';
+import { ongoingWork } from '../session/ongoing.ts';
+import { refreshRuns } from '../session/ongoingRuns.ts';
+import type { OngoingWork } from '../session/ongoingSchema.ts';
+import { sessionProfileDirectory, sessionProfileName } from '../session/profileName.ts';
 import { loadSessions } from '../session/registry.ts';
 import { showsAsSleeping } from '../session/sleep/store.ts';
 import {
   idleBoundaryMs,
   type LifecycleStatus,
-  readLaunchStamp,
   readLifecycle,
-  readMetrics,
   readWaiting,
   resolveLiveState,
 } from '../session/status.ts';
 import { listAgentLiveness } from '../tmux/agentPane.ts';
 import { capturePane, listSessionsCreated } from '../tmux/tmux.ts';
-import { fmtTokens } from '../tui/format.ts';
 import type {
   ContextInfo,
   ListItem,
@@ -53,9 +56,9 @@ import type {
   TranscriptMessage,
 } from '../types.ts';
 import { humanizeDuration } from '../util/duration.ts';
-import { promptInvocation } from '../util/env.ts';
+import { restartAnswer } from './restart.ts';
 
-// Last pane scan per session — lets the TUI skip the `tmux capture-pane` FORK for cards that
+// Last pane scan per session — lets the TUI skip the `tmux capture-pane` FORK for rows that
 // aren't visible (off-screen state is invisible anyway; it refreshes the moment it scrolls in).
 // Keyed by session name; cleared when a session stops so a restart always re-captures.
 const scanCache = new Map<string, PaneScan>();
@@ -75,10 +78,17 @@ export interface ListRow {
   modelId: string | null;
   /** Why `model` is null, or null whenever `model` is known. Always populated by `buildRow`. */
   modelReason?: ModelReason | null;
+  /** The effort a Claude session in a terminal is set to; null when it said nothing of it. */
+  effort: string | null;
   /** Which account this session runs on and what it has spent, for the runtimes that report it. */
   account: NativeAccount | null;
   /** The account's plan windows, for the runtimes that report them. Null = never asked. */
   planLimits: PlanLimits | null;
+  /** The profile this session runs under, awake or not, with its account and quota. Null for a
+   *  session on its own credentials and for one out of service: neither is signed in as a profile. */
+  profileView: ProfileView | null;
+  /** What that profile is called; null when this machine has no name for its directory. */
+  profileName: string | null;
   costUsd: number | null;
   contextLabel: string; // human CTX column
   context: ContextInfo; // structured, for --json
@@ -98,6 +108,8 @@ export interface ListRow {
   /** When the turn that is running now began (ISO), or null. See `turnStartedAt` in the JSON
    *  contract for why it is an instant rather than an elapsed time. */
   turnStartedAt: string | null;
+  /** What runs outside its turn; null when it is not running. */
+  ongoing: OngoingWork | null;
   /** What blocking menu this session is sitting at, if any — it cannot act until that is answered. */
   atPrompt: string | null;
   /** The session this one is waiting for, while it waits. */
@@ -117,13 +129,15 @@ async function buildRow(
   agentPane: string | null,
   hasTmux: boolean,
   profile: ProfileView | undefined,
+  restartMaxAgeMs: number,
   observation?: { pane: string | null },
 ): Promise<ListRow> {
-  const lastMessage = lastTranscriptMessage(s, m); // works running or stopped
-  const turnMessage = lastTurnMessage(s, m);
-  const native = hasNativeRuntime(s) ? managedRuntimeView(m, s, nowSec * 1000, startedAt) : null;
-  const activity = latestActivityMs(lastActivityMs(s, m), native?.activity.atMs ?? null);
-  const turnActivityMs = transcriptTurnActivityMs(s, m);
+  const tail = sessionTail(s, m); // works running or stopped
+  const { lastMessage, turnMessage, turnActivityMs } = tail;
+  const native = hasNativeRuntime(s)
+    ? managedRuntimeView(m, s, nowSec * 1000, startedAt)
+    : null;
+  const activity = latestActivityMs(tail.activityMs, native?.activity.atMs ?? null);
   const nativeAlive =
     native?.read.status === 'live' ||
     (native?.read.status === 'stale' && native.read.transient === true);
@@ -138,6 +152,7 @@ async function buildRow(
       native: native !== null,
       nativeModelId: null,
       transcriptModelId: null,
+      turnActivityMs: null,
       metrics: null,
       startedAtSec: undefined,
     });
@@ -152,8 +167,11 @@ async function buildRow(
       model: stoppedModel.displayModel,
       modelId: stoppedModel.modelId,
       modelReason: stoppedModel.modelReason,
+      effort: null,
       account: null,
       planLimits: null,
+      profileView: profile ?? null,
+      profileName: sessionProfileName(m, s),
       costUsd: null,
       contextLabel: '-',
       context: {
@@ -168,6 +186,7 @@ async function buildRow(
       stale: [],
       staleUnknown: null,
       turnStartedAt: null, // a stopped session is not in a turn
+      ongoing: null,
       uptimeSeconds: null,
       createdAt: null,
       tmux: null,
@@ -177,7 +196,7 @@ async function buildRow(
     };
   }
   const provider = providerFor(s);
-  // Capture the live pane only when this card is visible (or has no scan yet); otherwise reuse the
+  // Capture the live pane only when this row is on screen (or has no scan yet); otherwise reuse the
   // last scan — one fewer fork per off-screen running session, every poll.
   const cached = scanCache.get(s.name);
   let scan: PaneScan;
@@ -198,8 +217,7 @@ async function buildRow(
   // Structured status (Claude hooks + statusLine tee) is authoritative when present; the pane is the
   // cold-start fallback. State: a positive pane "working" (esc to interrupt) always wins — it covers a
   // session already mid-turn when stitchmux (re)started, before a hook fired; else the hook lifecycle file;
-  // else the pane. Context: prefer the statusLine-tee metrics (Claude's own %, no regex, no statusline-
-  // format dependency), else the pane label, else the used-tokens count from the transcript.
+  // else the pane. Context: `sessionContext`.
   const lifecycle = readLifecycle(s.name);
   const turnStartedMs = lifecycle?.state === 'working' ? lifecycle.ts : null;
   const paneWorking = scan.state === 'working';
@@ -209,46 +227,28 @@ async function buildRow(
     turnStartedMs,
     idleBoundaryMs(lifecycle),
   );
+  const reported =
+    native === null
+      ? reportInForce(provider.reportedTurn?.(s, m) ?? null, lifecycle, nowSec * 1000)
+      : null;
   const evidence = turnState({
     paneWorking,
     paneReady: provider.inspectChatPane === undefined ? true : scan.ready,
     atMenu: scan.atPrompt !== null,
-    endedOnAssistantText: assistantEndedCurrentTurn(turnMessage, turnActivityMs, turnStartedMs),
+    endedOnAssistantText: assistantEndedCurrentTurn(
+      turnMessage,
+      turnActivityMs,
+      turnStartedMs,
+    ),
     msSinceActivity: aliveMs === null ? null : nowSec * 1000 - aliveMs,
+    reported,
   });
-  const state: SessionState = native?.state ?? resolveLiveState(scan.state, lifecycle, evidence);
-  let context = scan.context;
-  let contextLabel = scan.contextLabel;
-  const metrics = readMetrics(s.name);
-  if (metrics !== null && metrics.pct !== null && metrics.contextSizeTokens !== null) {
-    const used = Math.round((metrics.contextSizeTokens * metrics.pct) / 100);
-    contextLabel = `${fmtTokens(used)}/${fmtTokens(metrics.contextSizeTokens)} ${metrics.pct}%`;
-    context = {
-      text: contextLabel,
-      usedTokens: used,
-      limitTokens: metrics.contextSizeTokens,
-      percent: metrics.pct,
-      // Scraped from a status line, which prints one number and never says which ceiling it is:
-      // stated as unknown rather than guessed at.
-      rawLimitTokens: null,
-      window: null,
-    };
-  } else if (context.text === null) {
-    const used = sessionUsedTokens(s, m);
-    if (used !== null && used > 0) {
-      contextLabel = fmtTokens(used);
-      context = {
-        text: contextLabel,
-        usedTokens: used,
-        limitTokens: null,
-        percent: null,
-        rawLimitTokens: null,
-        window: null,
-      };
-    }
-  }
+  const state: SessionState =
+    native?.state ?? resolveLiveState(scan.state, lifecycle, evidence);
+  const metrics = readMetricsFile(s.name);
+  const context = sessionContext(s, m, metrics, scan.context);
   const uptimeSeconds = startedAt === undefined ? null : Math.floor(nowSec - startedAt);
-  const restart = launchStaleReasons(readLaunchStamp(s.name), s, m, promptInvocation());
+  const restart = restartAnswer(m, s, restartMaxAgeMs);
   const plan = sessionAccount(native?.read ?? null, profile);
   const resolvedModel = resolveSessionModel({
     agent: s.agent,
@@ -256,7 +256,8 @@ async function buildRow(
     blocked: state === 'blocked',
     native: native !== null,
     nativeModelId: native?.read.snapshot?.nativeSelection?.model.model ?? null,
-    transcriptModelId: sessionModel(s, m),
+    transcriptModelId: tail.modelId,
+    turnActivityMs,
     metrics,
     startedAtSec: startedAt,
   });
@@ -265,26 +266,35 @@ async function buildRow(
     running: true,
     sleeping: false,
     state,
-    atPrompt: scan.atPrompt,
+    atPrompt: scan.atPrompt ?? reported?.question ?? null,
     waitingFor: readWaiting(s.name)?.target ?? null,
     lifecycleError: native?.lifecycleError ?? null,
-    // Model from native selection or jsonl transcript first, with fresh status-line metrics as
-    // fallback for running interactive Claude sessions before their first assistant turn — never
-    // scraped from a rendered statusline whitelist.
+    // Never scraped from a rendered statusline whitelist: see `resolveSessionModel`.
     model: resolvedModel.displayModel,
     modelId: resolvedModel.modelId,
     modelReason: resolvedModel.modelReason,
+    effort:
+      currentMetrics({
+        agent: s.agent,
+        native: native !== null,
+        metrics,
+        startedAtSec: startedAt,
+      })?.effort ?? null,
     // Dropping a blocked session's account made a consumer's plan bar read as "no plan".
     account: plan.account,
     planLimits: plan.limits,
+    profileView: profile ?? null,
+    profileName: sessionProfileName(m, s),
     costUsd: native?.read.snapshot?.spend?.totalCostUsd ?? null,
-    contextLabel,
+    contextLabel: context.text ?? '-',
     context,
     uptimeText: uptimeSeconds === null ? '—' : humanizeDuration(uptimeSeconds),
     // A stopped session is never "stale": it will pick everything up whenever it next starts.
     stale: restart.reasons,
     staleUnknown: restart.unknown,
-    turnStartedAt: native === null ? turnStartedAt(state, lifecycle) : native.turnStartedAt,
+    turnStartedAt:
+      native === null ? turnStartedAt(state, lifecycle) : native.turnStartedAt,
+    ongoing: ongoingWork(m, s, startedAt, native?.read.snapshot ?? null),
     uptimeSeconds,
     createdAt: startedAt === undefined ? null : new Date(startedAt * 1000).toISOString(),
     // A session running without tmux (e.g., DirectSessionHost) has no tmux target to declare.
@@ -385,6 +395,7 @@ export function toListItem(m: MachineConfig, r: ListRow): ListItem {
     model: r.model,
     modelId: r.modelId,
     modelReason: r.modelReason ?? null,
+    ...(r.effort === null ? {} : { effort: r.effort }),
     account: r.account,
     planLimits: r.planLimits,
     costUsd: r.costUsd,
@@ -394,8 +405,10 @@ export function toListItem(m: MachineConfig, r: ListRow): ListItem {
     staleUnknown: r.staleUnknown,
     role: r.session.role ?? null,
     turnStartedAt: r.turnStartedAt,
+    ...(r.ongoing === null ? {} : { ongoing: r.ongoing }),
     envFile: envFileEntry(r.session),
-    ...(r.session.profile === undefined ? {} : { profile: r.session.profile.name }),
+    ...(r.profileName === null ? {} : { profile: r.profileName }),
+    ...(r.profileView?.label ? { profileLabel: r.profileView.label } : {}),
     createdAt: r.createdAt,
     lastMessage: r.lastMessage,
   };
@@ -409,6 +422,8 @@ export async function collectRows(
   opts?: {
     liveNames?: Set<string>;
     only?: string;
+    /** How old the answer to "what would a restart change" may be; measured now when omitted. */
+    restartMaxAgeMs?: number;
     observation?: {
       created: ReadonlyMap<string, number>;
       agentPanes: ReadonlyMap<string, string>;
@@ -443,20 +458,34 @@ export async function collectRows(
     agentPanes = tmuxAgentPanes;
     tmuxSessions = new Set(tmuxCreated.keys());
   }
+  await refreshRuns();
   const nowSec = Date.now() / 1000;
   // One session's row is built by the same code as the whole list: a second way to decide a
   // session's state would disagree with the first the day either changed.
   const registered = loadSessions(m);
-  const sessions = registered.filter((s) => opts?.only === undefined || s.name === opts.only);
+  const sessions = registered.filter(
+    (s) => opts?.only === undefined || s.name === opts.only,
+  );
   // The profile each session runs under, built from EVERY registered session: a profile's window is
   // measured by whichever of its sessions spoke last, not by the one asked about.
-  const profiles = viewsBySession(profileViews(m, registered), registered, m);
+  const views = profileViews(m, registered);
+  const profiles = viewsBySession(views, registered, m);
+  // An archived session has no part in what is measured of a profile, and is still called by its name.
+  const byDirectory = new Map(
+    views.map((view) => [`${view.provider}:${view.home}`, view]),
+  );
+  const profileOf = (s: Session) =>
+    profiles.get(s.name) ??
+    (s.archived
+      ? byDirectory.get(`${s.agent}:${sessionProfileDirectory(m, s)}`)
+      : undefined);
   const liveNames = opts?.liveNames;
   // One pass for the whole machine, from the same two sources `chat log` prints: the ledger for what
   // arrived and the outbox for what was sent. Per row it would be one pass per session.
-  const letters = letterCounts(
-    localRows(m.rcPrefix, loadLedger(m), loadOutbox(m), loadOutboxAcked(m)),
-    m.rcPrefix,
+  const ledger = loadLedger(m);
+  const outbox = loadOutbox(m);
+  const letters = recordedLetters(m.rcPrefix, [ledger, outbox], () =>
+    localRows(m.rcPrefix, ledger, outbox, loadOutboxAcked(m)),
   );
   return Promise.all(
     sessions.map((s) => {
@@ -465,7 +494,8 @@ export async function collectRows(
       const hasTmux =
         tmuxSessions !== undefined
           ? tmuxSessions.has(s.name)
-          : startedAt !== undefined && (agentPane !== null || !usesDirectSessionHost(m, s));
+          : startedAt !== undefined &&
+            (agentPane !== null || !usesDirectSessionHost(m, s));
       return buildRow(
         m,
         s,
@@ -475,7 +505,8 @@ export async function collectRows(
         letters,
         agentPane,
         hasTmux,
-        profiles.get(s.name),
+        profileOf(s),
+        opts?.restartMaxAgeMs ?? 0,
         opts?.observation === undefined
           ? undefined
           : { pane: opts.observation.panes.get(s.name) ?? null },

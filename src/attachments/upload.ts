@@ -2,7 +2,13 @@ import { closeSync, constants, fstatSync, ftruncateSync, readSync } from 'node:f
 import { sameTarget } from '../chat/identity.ts';
 import type { ChatPrincipal, ManagedPeer, Session } from '../types.ts';
 import { AttachmentFault, assertAttachment, runtimeImageRefusal } from './errors.ts';
-import { attachmentPath, lstatExists, openPrivate, syncDirectory, writePrivate } from './files.ts';
+import {
+  attachmentPath,
+  lstatExists,
+  openPrivate,
+  syncDirectory,
+  writePrivate,
+} from './files.ts';
 import { ownedAttachment, registration } from './identity.ts';
 import { ATTACHMENT_LIMITS } from './reference.ts';
 import type {
@@ -13,7 +19,7 @@ import type {
 } from './schema.ts';
 import type { AttachmentTransaction } from './store.ts';
 
-export function uploadReceipt(row: AttachmentRecord): AttachmentUploadReceipt {
+function uploadReceipt(row: AttachmentRecord): AttachmentUploadReceipt {
   return {
     uploadId: row.id,
     receivedBytes: row.received,
@@ -30,7 +36,10 @@ function ensureUploadFile(tx: AttachmentTransaction, row: AttachmentRecord): voi
     closeSync(fd);
     return;
   }
-  assertAttachment(row.received === 0 && row.phase === 'uploading', 'attachment-bytes-missing');
+  assertAttachment(
+    row.received === 0 && row.phase === 'uploading',
+    'attachment-bytes-missing',
+  );
   const fd = openPrivate(path, constants.O_CREAT | constants.O_EXCL | constants.O_RDWR);
   closeSync(fd);
   syncDirectory(tx.root);
@@ -40,7 +49,8 @@ function checkQuota(tx: AttachmentTransaction, target: ManagedPeer, bytes: numbe
   const records = tx.store.records;
   assertAttachment(records.length < ATTACHMENT_LIMITS.records, 'attachment-record-quota');
   assertAttachment(
-    records.reduce((sum, row) => sum + row.bytes, 0) + bytes <= ATTACHMENT_LIMITS.hostBytes,
+    records.reduce((sum, row) => sum + row.bytes, 0) + bytes <=
+      ATTACHMENT_LIMITS.hostBytes,
     'attachment-disk-quota',
   );
   const uploads = records.filter((row) => row.phase === 'uploading');
@@ -75,7 +85,8 @@ export function beginUpload(
     return uploadReceipt(row);
   }
   const tooLarge = runtimeImageRefusal(session, input.totalBytes);
-  if (tooLarge !== null) throw new AttachmentFault('runtime-image-bytes', { refusal: tooLarge });
+  if (tooLarge !== null)
+    throw new AttachmentFault('runtime-image-bytes', { refusal: tooLarge });
   checkQuota(tx, input.target, input.totalBytes);
   const now = Date.now();
   const row: AttachmentRecord = {
@@ -112,7 +123,10 @@ export function appendUpload(
     'attachment-chunk-encoding',
   );
   const end = input.offset + data.length;
-  assertAttachment(end <= row.bytes && input.offset <= row.received, 'attachment-chunk-order');
+  assertAttachment(
+    end <= row.bytes && input.offset <= row.received,
+    'attachment-chunk-order',
+  );
   ensureUploadFile(tx, row);
   const fd = openPrivate(attachmentPath(tx.root, row), constants.O_RDWR);
   try {
@@ -122,7 +136,8 @@ export function appendUpload(
       assertAttachment(end <= row.received, 'attachment-chunk-overlap');
       const prior = Buffer.alloc(data.length);
       assertAttachment(
-        readSync(fd, prior, 0, prior.length, input.offset) === prior.length && prior.equals(data),
+        readSync(fd, prior, 0, prior.length, input.offset) === prior.length &&
+          prior.equals(data),
         'attachment-chunk-conflict',
       );
       return uploadReceipt(row);

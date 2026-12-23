@@ -1,20 +1,27 @@
 import { connect } from 'node:net';
+import { processEnv } from '../env.ts';
 import { readEnvOverlayRecord } from '../runtime/envOverlay.ts';
 import type { MachineConfig, Session } from '../types.ts';
 
 /** Cloud endpoint `agy acp` queries during cold startup to populate its model catalog. */
 export const ANTIGRAVITY_MODEL_CATALOG_HOST = 'daily-cloudcode-pa.googleapis.com';
 export const ANTIGRAVITY_MODEL_CATALOG_PORT = 443;
-export const DEFAULT_HANDOVER_READINESS_TIMEOUT_MS = 2_000;
+const DEFAULT_HANDOVER_READINESS_TIMEOUT_MS = 2_000;
 
 export interface ProbeEndpoint {
   readonly host: string;
   readonly port: number;
 }
 
-export type ProviderHandoverReadinessProbe = (m: MachineConfig, s: Session) => Promise<boolean>;
+export type ProviderHandoverReadinessProbe = (
+  m: MachineConfig,
+  s: Session,
+) => Promise<boolean>;
 
-function isBypassedByNoProxy(targetHost: string, noProxyRaw: string | undefined): boolean {
+function isBypassedByNoProxy(
+  targetHost: string,
+  noProxyRaw: string | undefined,
+): boolean {
   if (!noProxyRaw) return false;
   const host = targetHost.toLowerCase();
   for (const entry of noProxyRaw.split(',')) {
@@ -47,7 +54,7 @@ function defaultPortForProtocol(protocol: string): number {
  * upstream endpoint otherwise.
  */
 export function resolveAntigravityProbeEndpoint(
-  env: Readonly<Record<string, string | undefined>> = process.env,
+  env: Readonly<Record<string, string | undefined>> = processEnv,
 ): ProbeEndpoint {
   const direct: ProbeEndpoint = {
     host: ANTIGRAVITY_MODEL_CATALOG_HOST,
@@ -66,7 +73,8 @@ export function resolveAntigravityProbeEndpoint(
     const parsedPort = url.port
       ? Number.parseInt(url.port, 10)
       : defaultPortForProtocol(url.protocol);
-    if (!Number.isFinite(parsedPort) || parsedPort <= 0 || parsedPort > 65_535) return direct;
+    if (!Number.isFinite(parsedPort) || parsedPort <= 0 || parsedPort > 65_535)
+      return direct;
     return { host: url.hostname, port: parsedPort };
   } catch {
     return direct;
@@ -111,12 +119,13 @@ export async function probeProviderHandoverReadiness(
   if (s.agent !== 'antigravity') return true;
   const overlay = s.delegation === undefined ? readEnvOverlayRecord(m, s) : null;
   const env: Record<string, string | undefined> = {
-    ...(options.env ?? process.env),
+    ...(options.env ?? processEnv),
     ...(overlay ?? {}),
   };
   const endpoint = resolveAntigravityProbeEndpoint(env);
   const runProbe = options.probe ?? probeTcpEndpoint;
-  return runProbe(endpoint, options.timeoutMs ?? DEFAULT_HANDOVER_READINESS_TIMEOUT_MS).catch(
-    () => false,
-  );
+  return runProbe(
+    endpoint,
+    options.timeoutMs ?? DEFAULT_HANDOVER_READINESS_TIMEOUT_MS,
+  ).catch(() => false);
 }

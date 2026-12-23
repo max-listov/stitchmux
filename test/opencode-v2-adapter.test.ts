@@ -2,11 +2,14 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { OpenCodeProjection } from '../src/agent/opencode/projection.ts';
-import { OpenCodeMessageSchema, OpenCodePartSchema } from '../src/agent/opencode/protocol.ts';
+import {
+  OpenCodeMessageSchema,
+  OpenCodePartSchema,
+} from '../src/agent/opencode/protocol.ts';
 import { createOpenCodeV2Client } from '../src/agent/opencode/v2/client.ts';
-import type { Session } from '../src/types.ts';
-import { makeMachine } from './helpers.ts';
+import { makeMachine, makeSession } from './helpers.ts';
 
 /**
  * OpenCode 2.x (`/api`) answered through the adapter the driver calls. The event frames and
@@ -42,14 +45,22 @@ function turnFrames(
       },
     },
     { id: 'evt_a2', type: 'session.execution.started', data: { sessionID: SID } },
-    { id: 'evt_a3', type: 'session.inbox.delivered', data: { sessionID: SID, inboxID: USER } },
+    {
+      id: 'evt_a3',
+      type: 'session.inbox.delivered',
+      data: { sessionID: SID, inboxID: USER },
+    },
     {
       id: 'evt_a4',
       type: 'session.step.started',
       data: step(STEP1, { agent: 'build', model: MODEL, started: 1 }),
     },
     { id: 'evt_a5', type: 'session.text.started', data: step(STEP1, { ordinal: 0 }) },
-    { id: 'evt_a6', type: 'session.text.delta', data: step(STEP1, { ordinal: 0, delta: 'Runn' }) },
+    {
+      id: 'evt_a6',
+      type: 'session.text.delta',
+      data: step(STEP1, { ordinal: 0, delta: 'Runn' }),
+    },
     {
       id: 'evt_a7',
       type: 'session.text.ended',
@@ -89,7 +100,11 @@ function turnFrames(
         data: step(STEP2, { agent: 'build', model: MODEL, started: 2 }),
       },
       { id: 'evt_b2', type: 'session.text.started', data: step(STEP2, { ordinal: 0 }) },
-      { id: 'evt_b3', type: 'session.text.ended', data: step(STEP2, { ordinal: 0, text: 'DONE' }) },
+      {
+        id: 'evt_b3',
+        type: 'session.text.ended',
+        data: step(STEP2, { ordinal: 0, text: 'DONE' }),
+      },
       {
         id: 'evt_b4',
         type: 'session.step.ended',
@@ -170,7 +185,9 @@ function fake(options: FakeOptions) {
       }
       if (path.startsWith(`/api/session/${SID}/message/`)) {
         const id = decodeURIComponent(path.split('/').at(-1) ?? '');
-        const found = entries.find((entry) => (entry as { id: string }).id === id);
+        const found = entries.find(
+          (entry) => z.looseObject({ id: z.string() }).parse(entry).id === id,
+        );
         return found === undefined
           ? Response.json({ _tag: 'MessageNotFoundError' }, { status: 404 })
           : Response.json({ data: found });
@@ -207,7 +224,11 @@ function fake(options: FakeOptions) {
                     { value: 'g', label: 'Green' },
                   ],
                 },
-                { key: 'tags', type: 'multiselect', options: [{ value: 't1', label: 'One' }] },
+                {
+                  key: 'tags',
+                  type: 'multiselect',
+                  options: [{ value: 't1', label: 'One' }],
+                },
               ],
             },
           ],
@@ -237,12 +258,14 @@ function projection() {
   const dir = mkdtempSync(join(tmpdir(), 'stitchmux-oc2-'));
   dirs.push(dir);
   const m = makeMachine({ rcPrefix: 'host-a', stateDir: dir });
-  const session = {
+  const session = makeSession({
+    agent: 'opencode',
+    runtime: 'native',
     name: 'agent-a',
     uuid: crypto.randomUUID(),
     registrationGeneration: crypto.randomUUID(),
     nativeSession: { runtime: 'opencode', id: SID, version: '2.4.5' },
-  } as unknown as Session;
+  });
   return new OpenCodeProjection(m, session, 1);
 }
 
@@ -274,7 +297,9 @@ describe('OpenCode 2.x stream through the shared projection', () => {
     expect(items).toContainEqual(['tool', 'completed', 'completed', null, 'shell']);
     expect(items).toContainEqual(['assistant', 'completed', null, 'DONE', null]);
     const terminals = snapshot.nativeItems.filter((item) => item.kind === 'terminal');
-    expect(terminals.map((item) => [item.nativeId, item.status])).toEqual([[STEP2, 'completed']]);
+    expect(terminals.map((item) => [item.nativeId, item.status])).toEqual([
+      [STEP2, 'completed'],
+    ]);
     expect(snapshot.nativeItems.filter((item) => item.kind === 'usage')).toHaveLength(1);
   });
 
@@ -301,7 +326,8 @@ describe('OpenCode 2.x stream through the shared projection', () => {
     const refused = await replay(
       failedWith({
         type: 'provider.transport',
-        message: 'ECONNREFUSED: Unable to connect. Is the computer able to access the url?',
+        message:
+          'ECONNREFUSED: Unable to connect. Is the computer able to access the url?',
       }),
     );
     const cause = {
@@ -311,7 +337,11 @@ describe('OpenCode 2.x stream through the shared projection', () => {
     };
     expect(refused.turn).toMatchObject({ status: 'failed', error: cause });
     const terminal = refused.nativeItems.find((item) => item.kind === 'terminal');
-    expect(terminal).toMatchObject({ status: 'failed', text: cause.message, error: cause });
+    expect(terminal).toMatchObject({
+      status: 'failed',
+      text: cause.message,
+      error: cause,
+    });
 
     const limited = await replay(
       failedWith({ type: 'provider.api', message: 'Too many requests', status: 429 }),
@@ -351,7 +381,13 @@ describe('OpenCode 2.x message store as turn records', () => {
       },
     ],
   };
-  const running = { ...step1, id: STEP2, time: { created: 4 }, finish: undefined, content: [] };
+  const running = {
+    ...step1,
+    id: STEP2,
+    time: { created: 4 },
+    finish: undefined,
+    content: [],
+  };
 
   test('the newest step of a running turn names its user message, read past the window', async () => {
     const { client } = fake({ entries: [running, step1, user] });
@@ -359,7 +395,9 @@ describe('OpenCode 2.x message store as turn records', () => {
       { sessionID: SID, limit: 1 },
       { signal: AbortSignal.timeout(5_000) },
     );
-    const records = page.data as { info: unknown; parts: unknown[] }[];
+    const records = z
+      .array(z.looseObject({ info: z.unknown(), parts: z.array(z.unknown()) }))
+      .parse(page.data);
     expect(records).toHaveLength(1);
     const info = OpenCodeMessageSchema.parse(records[0]?.info);
     expect(info).toMatchObject({ id: STEP2, role: 'assistant', parentID: USER });
@@ -376,22 +414,36 @@ describe('OpenCode 2.x message store as turn records', () => {
       error: { type: 'ProviderError', message: 'quota' },
     };
     const { client } = fake({ entries: [failed, step1, user] });
-    const all = (
-      await client.session.messages(
-        { sessionID: SID, limit: 10 },
-        { signal: AbortSignal.timeout(5_000) },
+    const all = z
+      .array(
+        z.looseObject({
+          info: z.looseObject({
+            id: z.string(),
+            role: z.string(),
+            parentID: z.string().optional(),
+            error: z.looseObject({ name: z.string() }).optional(),
+          }),
+          parts: z.array(z.unknown()),
+        }),
       )
-    ).data as {
-      info: { id: string; role: string; parentID?: string; error?: { name: string } };
-      parts: unknown[];
-    }[];
-    expect(all.map((record) => [record.info.id, record.info.role, record.info.parentID])).toEqual([
+      .parse(
+        (
+          await client.session.messages(
+            { sessionID: SID, limit: 10 },
+            { signal: AbortSignal.timeout(5_000) },
+          )
+        ).data,
+      );
+    expect(
+      all.map((record) => [record.info.id, record.info.role, record.info.parentID]),
+    ).toEqual([
       [USER, 'user', undefined],
       [STEP1, 'assistant', USER],
       ['msg_idle1', 'assistant', USER],
     ]);
     expect(all[2]?.info.error?.name).toBe('ProviderError');
-    for (const record of all) for (const part of record.parts) OpenCodePartSchema.parse(part);
+    for (const record of all)
+      for (const part of record.parts) OpenCodePartSchema.parse(part);
 
     const stopped = {
       ...step1,
@@ -399,14 +451,23 @@ describe('OpenCode 2.x message store as turn records', () => {
       finish: 'stop',
       content: [{ type: 'text', text: 'DONE' }],
     };
-    const idle = { id: 'msg_idle2', type: 'idle', outcome: 'succeeded', time: { created: 6 } };
+    const idle = {
+      id: 'msg_idle2',
+      type: 'idle',
+      outcome: 'succeeded',
+      time: { created: 6 },
+    };
     const ended = fake({ entries: [idle, stopped, step1, user] });
-    const last = (
-      await ended.client.session.messages(
-        { sessionID: SID, limit: 10 },
-        { signal: AbortSignal.timeout(5_000) },
-      )
-    ).data as { info: { id: string } }[];
+    const last = z
+      .array(z.looseObject({ info: z.looseObject({ id: z.string() }) }))
+      .parse(
+        (
+          await ended.client.session.messages(
+            { sessionID: SID, limit: 10 },
+            { signal: AbortSignal.timeout(5_000) },
+          )
+        ).data,
+      );
     expect(last.map((record) => record.info.id)).toEqual([USER, STEP1, STEP2]);
   });
 });
@@ -414,8 +475,13 @@ describe('OpenCode 2.x message store as turn records', () => {
 describe('OpenCode 2.x readiness', () => {
   test('a server that has not loaded its plugins is not ready yet', async () => {
     const { client } = fake({ plugins: [[], [{ id: 'opencode.agent' }]] });
-    await expect(client.global.health()).rejects.toThrow('has not loaded its configuration yet');
-    expect((await client.global.health()).data).toEqual({ healthy: true, version: '2.4.5' });
+    await expect(client.global.health()).rejects.toThrow(
+      'has not loaded its configuration yet',
+    );
+    expect((await client.global.health()).data).toEqual({
+      healthy: true,
+      version: '2.4.5',
+    });
   });
 });
 
@@ -439,12 +505,17 @@ describe('OpenCode 2.x requests and input', () => {
       path: `/api/session/${SID}/permission/per_1/reply`,
       body: { decision: 'always' },
     });
-    const questions = (await client.question.list()).data;
-    expect(
-      questions[0]?.questions.map((q) => [q.header, q.multiple, q.options.map((o) => o.label)]),
-    ).toEqual([
-      ['Color', false, ['Red', 'Green']],
-      ['tags', true, ['One']],
+    expect((await client.question.list()).data).toMatchObject([
+      {
+        questions: [
+          {
+            header: 'Color',
+            multiple: false,
+            options: [{ label: 'Red' }, { label: 'Green' }],
+          },
+          { header: 'tags', multiple: true, options: [{ label: 'One' }] },
+        ],
+      },
     ]);
     await client.question.reply({ requestID: 'frm_1', answers: [['Green'], ['One']] });
     expect(calls.at(-1)).toMatchObject({
@@ -481,7 +552,9 @@ describe('OpenCode 2.x requests and input', () => {
       `POST /api/session/${SID}/agent`,
       `POST /api/session/${SID}/prompt`,
     ]);
-    expect(other.calls[1]?.body).toEqual({ model: { id: 'model-b', providerID: 'provider-b' } });
+    expect(other.calls[1]?.body).toEqual({
+      model: { id: 'model-b', providerID: 'provider-b' },
+    });
   });
 
   test('a refusal names the route and status, not the body', async () => {

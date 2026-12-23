@@ -22,6 +22,7 @@ import { cmdLogs } from '../src/commands/logs.ts';
 import { reportSweep } from '../src/commands/restartAll.ts';
 import { cmdAttach } from '../src/commands/sleep.ts';
 import { cmdWindow } from '../src/commands/window.ts';
+import { pidExists } from '../src/external/terminate.ts';
 import { collectRows } from '../src/inventory/rows.ts';
 import {
   observedAgentPanes,
@@ -34,32 +35,34 @@ import { buildSessionWorkOwner } from '../src/session/boundary.ts';
 import {
   buildDirectChildEnv,
   isDirectSessionRunning,
-  pidExists,
   startDirectSupervisor,
   stopDirectSupervisor,
   stopDirectSupervisorIfGeneration,
-  stopSessionHost,
-  tmuxAttachRefusal,
-} from '../src/session/host.ts';
+} from '../src/session/directHost.ts';
+import { stopSessionHost, tmuxAttachRefusal } from '../src/session/host.ts';
 import { usesDirectSessionHost } from '../src/session/hostKind.ts';
 import { typeKeys } from '../src/session/keys.ts';
 import { reservePendingSession } from '../src/session/pending.ts';
 import { appendSession } from '../src/session/registry.ts';
 import { PendingSessionSchema } from '../src/session/schema.ts';
 import { sleepIdleSessions } from '../src/session/sleep/autoSleep.ts';
-import { wakeSession } from '../src/session/sleep/operations.ts';
 import { tmuxSessionAlive } from '../src/session/sleep/release.ts';
 import { readSleep, writeSleep } from '../src/session/sleep/store.ts';
+import { wakeSession } from '../src/session/sleep/wake.ts';
 import { startBootstrapSession, startSession } from '../src/session/start.ts';
 import { steerNativeTurn } from '../src/steering/service.ts';
-import { newSession } from '../src/tmux/tmux.ts';
+import { newTmuxSession } from '../src/tmux/tmux.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
 import { killTmuxServer, makeMachine, makeSession } from './helpers.ts';
 
 function makeFailingTmuxBin(dir: string): { bin: string; callsFile: string } {
   const callsFile = join(dir, 'tmux-calls.log');
   const bin = join(dir, 'fake-tmux.sh');
-  writeFileSync(bin, `#!/bin/sh\necho "$*" >> ${JSON.stringify(callsFile)}\nexit 99\n`, 'utf8');
+  writeFileSync(
+    bin,
+    `#!/bin/sh\necho "$*" >> ${JSON.stringify(callsFile)}\nexit 99\n`,
+    'utf8',
+  );
   chmodSync(bin, 0o755);
   return { bin, callsFile };
 }
@@ -162,7 +165,9 @@ test('headless native sessions start via DirectSessionHost without launching in 
     // startSession for an existing headless native session never calls tmux new-session and stays alive.
     await startSession(m, s.name, s.dir);
     await Bun.sleep(500);
-    const tmuxCalls = existsSync(tmux.callsFile) ? readFileSync(tmux.callsFile, 'utf8') : '';
+    const tmuxCalls = existsSync(tmux.callsFile)
+      ? readFileSync(tmux.callsFile, 'utf8')
+      : '';
     expect(tmuxCalls).not.toContain('new-session');
     expect(await isDirectSessionRunning(m, s.name)).toBe(true);
   } finally {
@@ -227,7 +232,7 @@ test('collectRows reports tmux=null with live uptime for direct sessions and tmu
       cmd: ['/bin/sleep', '30'],
     });
     if (realTmux) {
-      await newSession(m, tmuxSession.name, root, ['/bin/sleep', '30'], {});
+      await newTmuxSession(m, tmuxSession.name, root, ['/bin/sleep', '30'], {});
     }
 
     const cliRows = await collectRows(m);
@@ -388,7 +393,11 @@ test('delegated Codex app-server steers without tmux pane checks and typeKeys re
             reason: null,
             observedAt: new Date().toISOString(),
             expiresAt: new Date(Date.now() + 60_000).toISOString(),
-            turn: { id: 'turn-1', status: 'inProgress', startedAt: new Date().toISOString() },
+            turn: {
+              id: 'turn-1',
+              status: 'inProgress',
+              startedAt: new Date().toISOString(),
+            },
             events: [],
             nativeSequence: 0,
             nativeItems: [],
@@ -548,8 +557,12 @@ test('usesDirectSessionHost routes headless natives and delegated Codex to Direc
   const noTmuxM = makeMachine({ tmuxBin: undefined, pluginMode: false });
 
   expect(usesDirectSessionHost(tmuxM, { agent: 'claude', runtime: 'native' })).toBe(true);
-  expect(usesDirectSessionHost(tmuxM, { agent: 'antigravity', runtime: 'native' })).toBe(true);
-  expect(usesDirectSessionHost(tmuxM, { agent: 'opencode', runtime: 'native' })).toBe(true);
+  expect(usesDirectSessionHost(tmuxM, { agent: 'antigravity', runtime: 'native' })).toBe(
+    true,
+  );
+  expect(usesDirectSessionHost(tmuxM, { agent: 'opencode', runtime: 'native' })).toBe(
+    true,
+  );
   expect(usesDirectSessionHost(tmuxM, { agent: 'custom', runtime: 'native' })).toBe(true);
   expect(
     usesDirectSessionHost(tmuxM, {
@@ -568,18 +581,27 @@ test('usesDirectSessionHost routes headless natives and delegated Codex to Direc
           },
           registrationGeneration: crypto.randomUUID(),
         },
-        policy: { workspace: '/tmp', access: 'read-only', readScope: 'host', network: false },
+        policy: {
+          workspace: '/tmp',
+          access: 'read-only',
+          readScope: 'host',
+          network: false,
+        },
         policyDigest: 'b'.repeat(64),
       },
     }),
   ).toBe(true);
-  expect(usesDirectSessionHost(tmuxM, { agent: 'codex', runtime: 'app-server' })).toBe(false);
+  expect(usesDirectSessionHost(tmuxM, { agent: 'codex', runtime: 'app-server' })).toBe(
+    false,
+  );
   expect(usesDirectSessionHost(tmuxM, { agent: 'claude', runtime: 'tui' })).toBe(false);
   expect(usesDirectSessionHost(tmuxM, { agent: 'codex', runtime: 'tui' })).toBe(false);
   expect(usesDirectSessionHost(tmuxM)).toBe(false);
 
   expect(usesDirectSessionHost(pluginM, { agent: 'claude', runtime: 'tui' })).toBe(true);
-  expect(usesDirectSessionHost(noTmuxM, { agent: 'codex', runtime: 'app-server' })).toBe(true);
+  expect(usesDirectSessionHost(noTmuxM, { agent: 'codex', runtime: 'app-server' })).toBe(
+    true,
+  );
 
   const delegatedPrompt = buildPrompt(
     'c-del',
@@ -609,7 +631,12 @@ test('usesDirectSessionHost routes headless natives and delegated Codex to Direc
             },
             registrationGeneration: crypto.randomUUID(),
           },
-          policy: { workspace: '/tmp', access: 'read-only', readScope: 'host', network: false },
+          policy: {
+            workspace: '/tmp',
+            access: 'read-only',
+            readScope: 'host',
+            network: false,
+          },
           policyDigest: 'c'.repeat(64),
         },
       },
@@ -690,7 +717,9 @@ test('buildDirectChildEnv strips caller session, plugin-mode, tmux, and provider
     expect(env[forbidden]).toBeUndefined();
   }
   const pluginM = makeMachine({ stateDir: '/tmp/stitchmux-env-test', pluginMode: true });
-  expect(buildDirectChildEnv(pluginM, {}, { PATH: '/usr/bin' }).STITCHMUX_PLUGIN_MODE).toBe('1');
+  expect(
+    buildDirectChildEnv(pluginM, {}, { PATH: '/usr/bin' }).STITCHMUX_PLUGIN_MODE,
+  ).toBe('1');
   const withProfile = buildDirectChildEnv(
     m,
     { CLAUDE_CONFIG_DIR: '/tmp/selected-profile' },
@@ -974,7 +1003,11 @@ test('CLI commands (inbox, logs, attach, window) support live and sleeping direc
   });
   appendMessage(
     m,
-    buildEnvelope(cliPrincipal(m.rcPrefix), managedPeer(m.rcPrefix, liveSession), 'hello direct'),
+    buildEnvelope(
+      cliPrincipal(m.rcPrefix),
+      managedPeer(m.rcPrefix, liveSession),
+      'hello direct',
+    ),
   );
 
   const out: string[] = [];
@@ -985,12 +1018,12 @@ test('CLI commands (inbox, logs, attach, window) support live and sleeping direc
   const errSpy = spyOn(console, 'error').mockImplementation((...a: unknown[]) => {
     err.push(a.map(String).join(' '));
   });
-  const writeSpy = spyOn(process.stdout, 'write').mockImplementation(((
-    chunk: string | Uint8Array,
-  ) => {
-    out.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
-    return true;
-  }) as typeof process.stdout.write);
+  const writeSpy = spyOn(process.stdout, 'write').mockImplementation(
+    (chunk: string | Uint8Array) => {
+      out.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+      return true;
+    },
+  );
 
   try {
     await startDirectSupervisor(m, {

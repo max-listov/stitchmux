@@ -35,7 +35,9 @@ describe('7. Native snapshot live projection fields (readControlNative, subscrib
 
       const fixedObservedMs = Date.now();
       const fixedObservedAt = new Date(fixedObservedMs).toISOString();
-      const fixedExpiresAt = new Date(fixedObservedMs + NATIVE_RUNTIME_TTL_MS).toISOString();
+      const fixedExpiresAt = new Date(
+        fixedObservedMs + NATIVE_RUNTIME_TTL_MS,
+      ).toISOString();
       const mutateStatus = (patch: Record<string, unknown>) => {
         const cur = readManagedRuntimeStatus(m, session).snapshot;
         if (cur === null) throw new Error('expected live snapshot');
@@ -90,7 +92,9 @@ describe('7. Native snapshot live projection fields (readControlNative, subscrib
       // subscribeControlNative stamp dedup emits new frame for EACH of the 5 field changes at constant sequence
       const abort = new AbortController();
       const received: Array<ReturnType<typeof readControlNative>> = [];
-      const iter = subscribeControlNative(m, target, null, abort.signal)[Symbol.asyncIterator]();
+      const iter = subscribeControlNative(m, target, null, abort.signal)[
+        Symbol.asyncIterator
+      ]();
       const nextFrame = async () => {
         const res = await Promise.race([
           iter.next(),
@@ -276,7 +280,7 @@ describe('8. cmdAttach local and remote routing matrix', () => {
           isTTY: () => true,
           listRemote: async () => makeRemoteSnap(),
           runNative: async (opts) => {
-            launched = opts as unknown as Record<string, unknown>;
+            launched = { ...opts };
             return 0;
           },
         }),
@@ -313,7 +317,8 @@ describe('8. cmdAttach local and remote routing matrix', () => {
       expect(
         await cmdAttach(['host-b:agent-b'], {
           isTTY: () => true,
-          listRemote: async () => makeRemoteSnap({ status: 'stale', reason: 'heartbeat lag' }),
+          listRemote: async () =>
+            makeRemoteSnap({ status: 'stale', reason: 'heartbeat lag' }),
         }),
       ).toBe(1);
       expect(errors.join('\n')).toContain('stale');
@@ -355,7 +360,7 @@ describe('8. cmdAttach local and remote routing matrix', () => {
         await cmdAttach([agyLocal.name, '--compact'], {
           isTTY: () => true,
           runNative: async (opts) => {
-            launched = opts as unknown as Record<string, unknown>;
+            launched = { ...opts };
             return 0;
           },
         }),

@@ -14,7 +14,10 @@ import { OwnedCodexProjection } from '../src/agent/codex/owned/projection.ts';
 import { OwnedCodexStatusWriter } from '../src/agent/codex/owned/status.ts';
 import { loadAcks } from '../src/chat/ackLog.ts';
 import { managedPeer, managedPeerKey } from '../src/chat/identity.ts';
-import { prepareMessageOperation, readMessageJournal } from '../src/chat/messageOperationStore.ts';
+import {
+  prepareMessageOperation,
+  readMessageJournal,
+} from '../src/chat/messageOperationStore.ts';
 import { ChatCursorsSchema } from '../src/chat/messageSchema.ts';
 import { deliverNativeRuntimePending } from '../src/chat/nativeRuntime.ts';
 import { readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
@@ -35,6 +38,11 @@ import { makeChatMessage, makeMachine, makeSession } from './helpers.ts';
  * whether a person is typing, the pane's composer, the thread's own status, identity and policy.
  */
 
+type Answer<K extends keyof OwnedCodexInputClient> = Awaited<
+  ReturnType<OwnedCodexInputClient[K]>
+>;
+type Thread = Answer<'readThread'>['thread'];
+
 function owner() {
   const m = makeMachine({
     rcPrefix: 'host-a',
@@ -54,13 +62,13 @@ function owner() {
   let snapshot: NativeSnapshot = projection.snapshot();
   const calls: string[] = [];
   let pane = frames.idle;
-  let nativeStatus: unknown = { type: 'idle' };
+  let nativeStatus: Thread['status'] = { type: 'idle' };
   let canAcceptDirectInput = true;
   let failStart = false;
-  let collaborationModes: unknown[] = [
+  let collaborationModes: Answer<'listCollaborationModes'>['data'] = [
     { name: 'Plan', mode: 'plan', model: null, reasoning_effort: 'medium' },
   ];
-  let receipts: unknown[] = [];
+  let receipts: Answer<'listTurns'>['data'] = [];
   let resumeParams: unknown = null;
   let hold = '';
   const makeThread = () => ({
@@ -73,12 +81,16 @@ function owner() {
   const rpc: OwnedCodexInputClient & OwnedCodexInterruptClient = {
     async readThread() {
       calls.push('thread/read');
-      return { thread: makeThread() } as never;
+      return { thread: makeThread() };
     },
     async resumeThread(params) {
       calls.push('thread/resume');
       resumeParams = params;
-      return { thread: makeThread(), model: 'model-current', reasoningEffort: 'low' } as never;
+      return {
+        thread: makeThread(),
+        model: 'model-current',
+        reasoningEffort: 'low',
+      };
     },
     async listSkills() {
       calls.push('skills/list');
@@ -86,7 +98,7 @@ function owner() {
     },
     async listCollaborationModes() {
       calls.push('collaborationMode/list');
-      return { data: collaborationModes } as never;
+      return { data: collaborationModes };
     },
     async startTurn(turnInput) {
       calls.push('turn/start');
@@ -114,7 +126,7 @@ function owner() {
     },
     async listTurns() {
       calls.push('thread/turns/list');
-      return { data: receipts } as never;
+      return { data: receipts };
     },
     async interruptTurn() {
       calls.push('turn/interrupt');
@@ -163,19 +175,19 @@ function owner() {
     setPane(value: string) {
       pane = value;
     },
-    setNativeStatus(value: unknown) {
+    setNativeStatus(value: typeof nativeStatus) {
       nativeStatus = value;
     },
     setPolicy(value: boolean) {
       canAcceptDirectInput = value;
     },
-    setCollaborationModes(value: unknown[]) {
+    setCollaborationModes(value: typeof collaborationModes) {
       collaborationModes = value;
     },
     loseResponse() {
       failStart = true;
     },
-    receipts(value: unknown[]) {
+    receipts(value: typeof receipts) {
       receipts = value;
     },
     hold: () => hold,
@@ -249,14 +261,24 @@ test('a different Plan preset model cannot replace the loaded thread model', asy
   const f = owner();
   f.s.launchRecipe = recipe;
   f.setCollaborationModes([
-    { name: 'Plan', mode: 'plan', model: 'preset-other-model', reasoning_effort: 'medium' },
+    {
+      name: 'Plan',
+      mode: 'plan',
+      model: 'preset-other-model',
+      reasoning_effort: 'medium',
+    },
   ]);
   await f.queue();
   expect(await f.run()).toBe(true); // the fake asserts turn/start still carries model-current
 });
 
 test('a busy, waiting or disconnected runtime is not touched at all', async () => {
-  for (const state of ['working', 'waiting-approval', 'waiting-input', 'unknown'] as const) {
+  for (const state of [
+    'working',
+    'waiting-approval',
+    'waiting-input',
+    'unknown',
+  ] as const) {
     const f = owner();
     f.setSnapshot({ ...f.projection.snapshot(), state });
     await f.queue();
@@ -311,7 +333,7 @@ test('the thread is read again at submission, and a busy or refusing thread star
     { type: 'active', activeFlags: ['waitingOnApproval'] },
     { type: 'notLoaded' },
     { type: 'systemError' },
-  ]) {
+  ] satisfies Thread['status'][]) {
     const f = owner();
     f.setNativeStatus(status);
     await f.queue();
@@ -372,7 +394,11 @@ test('an interrupt stops the named running turn through the owner, and refuses a
   f.setSnapshot(running);
   f.setNativeStatus({ type: 'active', activeFlags: [] });
   privateRuntimeDirectory(managedRuntimeRoot(f.m, f.s));
-  await writeRuntimeInterrupt(f.m, f.s, { turnId: 'native-turn', generation, phase: 'queued' });
+  await writeRuntimeInterrupt(f.m, f.s, {
+    turnId: 'native-turn',
+    generation,
+    phase: 'queued',
+  });
   await f.interrupt();
   expect(f.calls).toEqual(['thread/read', 'turn/interrupt']);
   expect(readRuntimeInterrupt(f.m, f.s)?.phase).toBe('accepted');
@@ -449,14 +475,21 @@ test('a letter settles on the turn the provider named, and a conditional one is 
   await f.run();
   const input = readRuntimeInput(f.m, f.s);
   if (input === null) throw new Error('fixture mailbox missing');
-  await writeRuntimeInput(f.m, f.s, { ...input, phase: 'accepted', turnId: 'native-turn' });
+  await writeRuntimeInput(f.m, f.s, {
+    ...input,
+    phase: 'accepted',
+    turnId: 'native-turn',
+  });
   await f.writer.write({
     ...f.projection.snapshot(),
     state: 'working',
     turn: { id: 'native-turn', status: 'inProgress', startedAt: null },
   });
   await f.run();
-  expect(f.cursors.pickups[f.key]?.native).toEqual({ phase: 'accepted', turnId: 'native-turn' });
+  expect(f.cursors.pickups[f.key]?.native).toEqual({
+    phase: 'accepted',
+    turnId: 'native-turn',
+  });
   expect(loadAcks(f.m).has(f.msg.id)).toBe(false);
   await f.writer.write({
     ...f.projection.snapshot(),

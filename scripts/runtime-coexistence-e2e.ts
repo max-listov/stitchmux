@@ -3,6 +3,7 @@ import { samePrincipal, sameTarget } from '../src/chat/identity.ts';
 import { loadLedger } from '../src/chat/ledger.ts';
 import type { ControlNativeSnapshot } from '../src/control/schema/native.ts';
 import type { createInjectedControlClient } from '../src/control/transport/boundary.ts';
+import { processEnv } from '../src/env.ts';
 import { loadSessions } from '../src/session/registry.ts';
 import type { MachineConfig, ManagedPeer } from '../src/types.ts';
 import { shellJoin } from '../src/util/shellQuote.ts';
@@ -71,13 +72,17 @@ export async function verifyRuntimeCoexistence(
   a: ManagedPeer,
   request: Parameters<Client['session.create']>[0],
 ) {
-  const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
+  const acceptanceCommunicationAuthorization =
+    await readAcceptanceCommunicationAuthorization();
   const b = (await client['session.create'](request)).target;
   check(
     (await client['session.create'](request)).target.threadId === b.threadId,
     'Peer retry changed identity',
   );
-  check(a.threadId !== b.threadId && a.session !== b.session, 'Writer identities collided');
+  check(
+    a.threadId !== b.threadId && a.session !== b.session,
+    'Writer identities collided',
+  );
   // Create answers with an identity; a native runtime publishes its projection after admission,
   // and the daemon observes the session only on its next pass — until then `session.get` has no
   // row to answer with, while the list simply does not show it live yet.
@@ -94,7 +99,7 @@ export async function verifyRuntimeCoexistence(
   const invocation = shellJoin([
     process.execPath,
     '--no-env-file',
-    process.env.STITCHMUX_E2E_CLI ?? join(process.cwd(), 'src/cli.ts'),
+    processEnv.STITCHMUX_E2E_CLI ?? join(process.cwd(), 'src/cli.ts'),
   ]);
   await client['message.send']({
     communicationAuthorization: acceptanceCommunicationAuthorization,
@@ -121,7 +126,9 @@ export async function verifyRuntimeCoexistence(
     }
     const messages = loadLedger(m).filter((row) => row?.body.includes(token));
     proved =
-      messages.some((row) => row && samePrincipal(row.from, a) && sameTarget(row.to, b)) &&
+      messages.some(
+        (row) => row && samePrincipal(row.from, a) && sameTarget(row.to, b),
+      ) &&
       messages.some((row) => row && samePrincipal(row.from, b) && sameTarget(row.to, a));
     await Bun.sleep(200);
   }

@@ -2,9 +2,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { claudeProfile } from '../agent/claude/profileRoot.ts';
 import { encodeDir } from '../agent/claude/resume.ts';
-import { parse } from '../agent/claude/transcript.ts';
+import { parseClaudeTranscript } from '../agent/claude/transcript.ts';
+import { claudeTurns } from '../agent/claude/turns.ts';
+import { turnAboveIn } from '../agent/transcript/turns.ts';
 import { refusals } from '../control/schema/refusals.ts';
+import { steeredTurns } from '../steering/store.ts';
 import type { MachineConfig, Session, TranscriptMessage } from '../types.ts';
+import { isRecord } from '../util/record.ts';
 import { boundedHistoryPage, historyCursor } from './history.ts';
 import type { NativeContextApi } from './pump.ts';
 import type { NativeHistoryEntry } from './schema.ts';
@@ -24,7 +28,10 @@ import type { NativeHistoryEntry } from './schema.ts';
  * daemon, but the profile it runs under is what its session declared, not what the process asking
  * happens to carry in its environment — and the file's existence is checked rather than assumed.
  */
-export function nativeTranscriptPath(s: Session, m: Pick<MachineConfig, 'projectsDir'>): string {
+export function nativeTranscriptPath(
+  s: Session,
+  m: Pick<MachineConfig, 'projectsDir'>,
+): string {
   const id = s.nativeSession?.id;
   if (!id) throw new Error('Native context identity is absent');
   return join(claudeProfile(s, m).projectsDir, encodeDir(s.dir), `${id}.jsonl`);
@@ -41,7 +48,7 @@ export function historyEntry(message: TranscriptMessage): NativeHistoryEntry {
           ? message.role
           : 'other';
   return {
-    turnId: message.id,
+    turnId: message.turnId ?? message.id,
     itemId: message.id,
     kind,
     text: message.text ?? null,
@@ -53,6 +60,8 @@ export function historyEntry(message: TranscriptMessage): NativeHistoryEntry {
     // verdict here would be a second opinion about a fact the transcript states.
     status: message.status === 'error' ? 'failed' : 'completed',
     tool: null,
+    ...(message.model === undefined ? {} : { model: message.model }),
+    ...(message.provider === undefined ? {} : { provider: message.provider }),
   };
 }
 
@@ -60,8 +69,10 @@ export function historyEntry(message: TranscriptMessage): NativeHistoryEntry {
 export function compactBoundary(raw: string | undefined): string | null {
   if (!raw?.includes('compact_boundary')) return null;
   try {
-    const entry = JSON.parse(raw) as { uuid?: unknown; subtype?: unknown };
-    return entry.subtype === 'compact_boundary' && typeof entry.uuid === 'string'
+    const entry: unknown = JSON.parse(raw);
+    return isRecord(entry) &&
+      entry.subtype === 'compact_boundary' &&
+      typeof entry.uuid === 'string'
       ? entry.uuid
       : null;
   } catch {
@@ -88,7 +99,9 @@ export function claudeContextApi(
     if (!existsSync(path))
       // Said rather than answered with an empty page: a conversation whose transcript is not where
       // this build expects it is unknown, not empty, and the two call for different actions.
-      throw refusals.errors.HISTORY_UNAVAILABLE({ message: 'Native transcript is unavailable' });
+      throw refusals.errors.HISTORY_UNAVAILABLE({
+        message: 'Native transcript is unavailable',
+      });
     return readFileSync(path, 'utf8').split('\n');
   };
   return {
@@ -97,6 +110,8 @@ export function claudeContextApi(
       const from = offsetOf(historyCursor(m, s, query.cursor));
       const entries: NativeHistoryEntry[] = [];
       let line = from;
+      const steers = steeredTurns(m, s);
+      let turn = turnAboveIn(all, from + 1, claudeTurns, steers);
       // Parsed a line at a time so the cursor is exactly "how far this reader got", which a page
       // built by parsing everything and slicing could not report honestly.
       while (line < all.length && entries.length < query.limit) {
@@ -121,8 +136,20 @@ export function claudeContextApi(
         }
         // Exactly one line per step. `parse` takes a 1-based start and an exclusive end, so an end of
         // `line + 2` reads two lines while the cursor advances by one — which duplicated every entry.
-        for (const message of parse(all, line + 1, undefined, line + 1))
+        for (const message of parseClaudeTranscript(
+          all,
+          line + 1,
+          undefined,
+          line + 1,
+          1,
+          {
+            turn,
+            steers,
+          },
+        )) {
           entries.push(historyEntry(message));
+          turn = { ...turn, turnId: message.turnId ?? turn.turnId };
+        }
         line += 1;
       }
       const done = line >= all.length;

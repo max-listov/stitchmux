@@ -26,6 +26,7 @@ export function assertInferenceFreeCreate(
     input.modelSelection.model === 'default'
   )
     throw refusals.errors.NO_INFERENCE_CREATE_REQUIREMENTS({
-      message: 'No-inference create requires immutable delegation and an explicit provider/model',
+      message:
+        'No-inference create requires immutable delegation and an explicit provider/model',
     });
 }

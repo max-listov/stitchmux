@@ -54,13 +54,20 @@ export function advanceTurn(current: TurnState, event: TurnEvent): TurnState {
       error: current.error ?? makeNativeTurnError('runtime_error', event.error),
     };
   if (event.step === 'interrupted')
-    return { ...current, status: 'interrupted', state: 'idle', outstanding: 0, error: null };
+    return {
+      ...current,
+      status: 'interrupted',
+      state: 'idle',
+      outstanding: 0,
+      error: null,
+    };
   if (event.step === 'answered') {
     const outstanding = Math.max(0, current.outstanding - 1);
     return {
       ...current,
       outstanding,
-      state: outstanding > 0 ? current.state : isRunning(current.status) ? 'working' : 'idle',
+      state:
+        outstanding > 0 ? current.state : isRunning(current.status) ? 'working' : 'idle',
     };
   }
   const { delta } = event;
@@ -93,7 +100,8 @@ export function advanceTurn(current: TurnState, event: TurnEvent): TurnState {
     return {
       ...current,
       outstanding,
-      state: outstanding > 0 ? current.state : isRunning(current.status) ? 'working' : 'idle',
+      state:
+        outstanding > 0 ? current.state : isRunning(current.status) ? 'working' : 'idle',
     };
   }
   if (delta.type === 'turn-end') {

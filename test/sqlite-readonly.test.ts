@@ -14,7 +14,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { ReadOnlySqliteOpenError, withReadOnlySqlite } from '../src/util/sqliteReadOnly.ts';
+import {
+  ReadOnlySqliteOpenError,
+  withReadOnlySqlite,
+} from '../src/util/sqliteReadOnly.ts';
+import { instance } from './helpers/present.ts';
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -31,7 +35,9 @@ test('reads a cold WAL database with missing -shm without mutating mtime or crea
   const dir = makeTempDir();
   const dbPath = join(dir, 'cold-wal.db');
   const db = new Database(dbPath, { create: true });
-  db.exec('PRAGMA journal_mode = WAL; CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT);');
+  db.exec(
+    'PRAGMA journal_mode = WAL; CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT);',
+  );
   db.query("INSERT INTO items (id, val) VALUES (1, 'alpha'), (2, 'beta')").run();
   db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
   db.close();
@@ -111,7 +117,7 @@ test('refuses symlinks and missing files with typed ReadOnlySqliteOpenError', ()
     linkErr = e;
   }
   expect(linkErr).toBeInstanceOf(ReadOnlySqliteOpenError);
-  expect((linkErr as ReadOnlySqliteOpenError).code).toBe('symlink');
+  expect(instance(linkErr, ReadOnlySqliteOpenError).code).toBe('symlink');
 
   let missingErr: unknown;
   try {
@@ -120,7 +126,7 @@ test('refuses symlinks and missing files with typed ReadOnlySqliteOpenError', ()
     missingErr = e;
   }
   expect(missingErr).toBeInstanceOf(ReadOnlySqliteOpenError);
-  expect((missingErr as ReadOnlySqliteOpenError).code).toBe('missing');
+  expect(instance(missingErr, ReadOnlySqliteOpenError).code).toBe('missing');
 });
 
 test('propagates callback query errors instead of swallowing them in open fallback', () => {
@@ -146,12 +152,14 @@ test('classifies corrupt files as code=corrupt and reads 0o400 active WAL databa
     corruptErr = e;
   }
   expect(corruptErr).toBeInstanceOf(ReadOnlySqliteOpenError);
-  expect((corruptErr as ReadOnlySqliteOpenError).code).toBe('corrupt');
+  expect(instance(corruptErr, ReadOnlySqliteOpenError).code).toBe('corrupt');
 
   // Read-only 0o400 active WAL DB with uncheckpointed -wal and no -shm must still open cleanly.
   const srcDb = join(dir, 'src.db');
   const db = new Database(srcDb, { create: true });
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE t (v TEXT);');
+  db.exec(
+    'PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE t (v TEXT);',
+  );
   db.query("INSERT INTO t (v) VALUES ('one')").run();
   db.exec('PRAGMA wal_checkpoint(FULL);');
   db.query("INSERT INTO t (v) VALUES ('wal-only')").run();
@@ -165,7 +173,9 @@ test('classifies corrupt files as code=corrupt and reads 0o400 active WAL databa
   chmodSync(roDb, 0o400);
   chmodSync(`${roDb}-wal`, 0o400);
   try {
-    const rows = withReadOnlySqlite(roDb, (ro) => ro.query('SELECT v FROM t ORDER BY v').all());
+    const rows = withReadOnlySqlite(roDb, (ro) =>
+      ro.query('SELECT v FROM t ORDER BY v').all(),
+    );
     expect(rows).toEqual([{ v: 'one' }, { v: 'wal-only' }]);
     expect(existsSync(`${roDb}-shm`)).toBe(false);
   } finally {
@@ -180,9 +190,11 @@ test('opens cold WAL via SQLITE_OPEN_URI beyond maxInMemoryBytes, handles URI-sp
   // back to openColdWalInMemory (on Linux CI, where SQLITE_USE_URI is off by default, removing
   // SQLITE_OPEN_URI turns this test red with ReadOnlySqliteOpenError code=too-large).
   const dir = makeTempDir();
-  const dbPath = join(dir, 'cold a b?c#d%20e [1] данные.db');
+  const dbPath = join(dir, 'cold a b?c#d%20e [1] donnés.db');
   const db = new Database(dbPath, { create: true });
-  db.exec('PRAGMA journal_mode = WAL; CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT);');
+  db.exec(
+    'PRAGMA journal_mode = WAL; CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT);',
+  );
   db.query("INSERT INTO items (id, val) VALUES (1, 'uri-ok')").run();
   db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
   db.close();
@@ -228,6 +240,6 @@ test('opens cold WAL via SQLITE_OPEN_URI beyond maxInMemoryBytes, handles URI-sp
     tooLargeErr = e;
   }
   expect(tooLargeErr).toBeInstanceOf(ReadOnlySqliteOpenError);
-  expect((tooLargeErr as ReadOnlySqliteOpenError).code).toBe('too-large');
+  expect(instance(tooLargeErr, ReadOnlySqliteOpenError).code).toBe('too-large');
   expect(existsSync(`${cappedDb}-shm`)).toBe(false);
 });

@@ -3,7 +3,10 @@ import type { ApplicationPolicyEvidence } from '../../policy/reference.ts';
 import { ApplicationPolicyEvidenceSchema } from '../../policy/reference.ts';
 import { openCodePermissionScope } from '../../runtime/permissionScope.ts';
 import type { NativeItem, NativePendingRequest } from '../../runtime/projectionSchema.ts';
-import { NATIVE_RUNTIME_TTL_MS, nativeEventTurn } from '../../runtime/projectionSchema.ts';
+import {
+  NATIVE_RUNTIME_TTL_MS,
+  nativeEventTurn,
+} from '../../runtime/projectionSchema.ts';
 import type { ManagedRuntimeSnapshot } from '../../runtime/schema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { openCodeUsage, recordUsage } from '../../usage/live.ts';
@@ -21,7 +24,13 @@ import {
 import { openCodeTurnError } from './turnError.ts';
 
 type Item = Omit<NativeItem, 'sequence' | 'at'>;
-const ItemDefaults = { requestId: null, status: null, text: null, tool: null, usage: null };
+const ItemDefaults = {
+  requestId: null,
+  status: null,
+  text: null,
+  tool: null,
+  usage: null,
+};
 
 /** One observer epoch; bounded causal records and exact native request identities. */
 export class OpenCodeProjection {
@@ -170,10 +179,12 @@ export class OpenCodeProjection {
         message.time.created < Date.parse(this.value.turn.startedAt)
       )
         return;
-      if (this.value.turn?.id !== message.id) this.start(message.id, message.time.created);
+      if (this.value.turn?.id !== message.id)
+        this.start(message.id, message.time.created);
       return;
     }
-    if (message.parentID === undefined || this.value.turn?.id !== message.parentID) return;
+    if (message.parentID === undefined || this.value.turn?.id !== message.parentID)
+      return;
     if (this.parents.size >= 256 && !this.parents.has(message.id))
       this.parents.delete(this.parents.keys().next().value ?? '');
     this.parents.set(message.id, message.parentID);
@@ -192,8 +203,11 @@ export class OpenCodeProjection {
     const outcome = openCodeTerminal(message);
     if (!complete || outcome === null || this.value.turn.status !== 'inProgress') return;
     const failure =
-      outcome === 'failed' && message.error !== undefined ? openCodeTurnError(message.error) : null;
-    if (outcome === 'failed') this.report?.({ messageId: message.id, error: message.error });
+      outcome === 'failed' && message.error !== undefined
+        ? openCodeTurnError(message.error)
+        : null;
+    if (outcome === 'failed')
+      this.report?.({ messageId: message.id, error: message.error });
     const tokens = message.tokens;
     if (tokens)
       this.append({
@@ -204,7 +218,8 @@ export class OpenCodeProjection {
         turnId: message.parentID,
         usage: {
           totalTokens:
-            tokens.total ?? tokens.input + tokens.output + tokens.cache.read + tokens.cache.write,
+            tokens.total ??
+            tokens.input + tokens.output + tokens.cache.read + tokens.cache.write,
           inputTokens: tokens.input,
           outputTokens: tokens.output,
           reasoningOutputTokens: tokens.reasoning,
@@ -237,7 +252,12 @@ export class OpenCodeProjection {
     if (part.type === 'text' || part.type === 'reasoning') {
       this.append({
         ...ItemDefaults,
-        kind: part.messageID === turnId ? 'user' : part.type === 'text' ? 'assistant' : 'reasoning',
+        kind:
+          part.messageID === turnId
+            ? 'user'
+            : part.type === 'text'
+              ? 'assistant'
+              : 'reasoning',
         stage: part.time?.end === undefined ? 'updated' : 'completed',
         nativeId: part.id,
         turnId,
@@ -249,7 +269,9 @@ export class OpenCodeProjection {
       this.append({
         ...ItemDefaults,
         kind: 'tool',
-        stage: ['completed', 'error'].includes(part.state.status) ? 'completed' : 'started',
+        stage: ['completed', 'error'].includes(part.state.status)
+          ? 'completed'
+          : 'started',
         nativeId: part.callID ?? part.id,
         turnId,
         status: part.state.status,
@@ -269,7 +291,8 @@ export class OpenCodeProjection {
     const prior = this.value.nativeItems.findLast(
       (item) => item.nativeId === delta.partID && item.turnId === this.value.turn?.id,
     );
-    if (prior === undefined || !['assistant', 'reasoning', 'user'].includes(prior.kind)) return;
+    if (prior === undefined || !['assistant', 'reasoning', 'user'].includes(prior.kind))
+      return;
     this.append({
       ...prior,
       stage: 'updated',
@@ -277,8 +300,10 @@ export class OpenCodeProjection {
     });
   }
   pending(request: NativePendingRequest): void {
-    if (this.value.pendingRequests.some((value) => value.requestId === request.requestId)) return;
-    if (this.value.pendingRequests.length >= 4) throw new Error('Native request window exceeded');
+    if (this.value.pendingRequests.some((value) => value.requestId === request.requestId))
+      return;
+    if (this.value.pendingRequests.length >= 4)
+      throw new Error('Native request window exceeded');
     this.value.pendingRequests.push(request);
     this.value.state = request.kind === 'approval' ? 'waiting-approval' : 'waiting-input';
     this.append({
@@ -292,7 +317,9 @@ export class OpenCodeProjection {
     });
   }
   resolve(requestId: string): void {
-    const request = this.value.pendingRequests.find((value) => value.requestId === requestId);
+    const request = this.value.pendingRequests.find(
+      (value) => value.requestId === requestId,
+    );
     if (!request) return;
     this.value.pendingRequests = this.value.pendingRequests.filter(
       (value) => value.requestId !== requestId,
@@ -323,7 +350,9 @@ export class OpenCodeProjection {
       if (this.own(data.sessionID)) this.status(data.status);
     } else if (event.type === 'permission.asked') this.permission(event.properties);
     else if (event.type === 'question.asked') this.question(event.properties);
-    else if (['permission.replied', 'question.replied', 'question.rejected'].includes(event.type)) {
+    else if (
+      ['permission.replied', 'question.replied', 'question.rejected'].includes(event.type)
+    ) {
       const data = z
         .object({ sessionID: z.string(), requestID: z.string() })
         .parse(event.properties);
@@ -337,7 +366,8 @@ export class OpenCodeProjection {
     tool?: { messageID: string } | undefined;
   }): string | null {
     const turn = this.value.turn;
-    if (!this.own(request.sessionID) || !turn || turn.status !== 'inProgress') return null;
+    if (!this.own(request.sessionID) || !turn || turn.status !== 'inProgress')
+      return null;
     if (request.tool && this.parents.get(request.tool.messageID) !== turn.id) return null;
     return turn.id;
   }

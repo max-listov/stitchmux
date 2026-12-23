@@ -16,11 +16,13 @@ export async function cmdUsage(args: string[]): Promise<number> {
       json: flags.bool('json'),
       fleet: flags.bool('fleet'),
       summary: flags.bool('summary'),
+      pace: flags.bool('pace'),
       resolution: flags.str('resolution'),
       provider: flags.list('provider'),
       model: flags.list('model'),
       'await-refresh': flags.bool('await-refresh'),
       'include-unattributed': flags.bool('include-unattributed'),
+      machine: flags.str('machine'),
       since: flags.str('since'),
       until: flags.str('until'),
       timezone: flags.str('timezone'),
@@ -28,15 +30,36 @@ export async function cmdUsage(args: string[]): Promise<number> {
       'pipeline-cursor': flags.str('pipeline-cursor'),
       limit: flags.int('limit'),
     };
+    if (values.pace) {
+      const { json, pace, machine, ...others } = values;
+      if (
+        positionals.length > 0 ||
+        Object.values(others).some((value) =>
+          Array.isArray(value) ? value.length > 0 : value,
+        )
+      )
+        throw new Error('--pace goes only with --machine and --json');
+      const client = createControlClient({ socket: controlSocket(loadMachineConfig()) });
+      try {
+        const result = await client['usage.pace'](
+          machine === undefined ? {} : { machine },
+        );
+        await printLine(JSON.stringify(result));
+        return result.refreshing ? 2 : 0;
+      } finally {
+        await client.close();
+      }
+    }
     const summaryOnlyFlagsUsed =
       values.resolution !== undefined ||
       values.provider.length > 0 ||
       values.model.length > 0 ||
       values['await-refresh'] ||
-      values['include-unattributed'];
+      values['include-unattributed'] ||
+      values.machine !== undefined;
     if (summaryOnlyFlagsUsed && !values.summary) {
       throw new Error(
-        '--resolution, --provider, --model, --await-refresh and --include-unattributed require --summary',
+        '--resolution, --provider, --model, --machine, --await-refresh and --include-unattributed require --summary',
       );
     }
     if (values.summary) {
@@ -48,7 +71,9 @@ export async function cmdUsage(args: string[]): Promise<number> {
         values['pipeline-cursor'] !== undefined ||
         values.limit !== undefined
       ) {
-        throw new Error('--summary cannot be combined with --cursor, --pipeline-cursor or --limit');
+        throw new Error(
+          '--summary cannot be combined with --cursor, --pipeline-cursor or --limit',
+        );
       }
       const input = MachineUsageSummaryInputSchema.parse({
         ...(values.since !== undefined ? { since: values.since } : {}),
@@ -57,6 +82,7 @@ export async function cmdUsage(args: string[]): Promise<number> {
         ...(values.resolution !== undefined ? { resolution: values.resolution } : {}),
         ...(values.provider.length > 0 ? { providers: values.provider } : {}),
         ...(values.model.length > 0 ? { models: values.model } : {}),
+        ...(values.machine !== undefined ? { machine: values.machine } : {}),
         awaitRefresh: values['await-refresh'],
         includeUnattributed: values['include-unattributed'],
       });
@@ -79,7 +105,9 @@ export async function cmdUsage(args: string[]): Promise<number> {
     if (positionals.length > 1 || (values.fleet && positionals.length))
       throw new Error('Choose one address or --fleet');
     if (values.fleet && values.cursor)
-      throw new Error('A cursor belongs to one machine; continue that machine separately');
+      throw new Error(
+        'A cursor belongs to one machine; continue that machine separately',
+      );
     if (values['pipeline-cursor'] && !positionals.length)
       throw new Error('A pipeline cursor requires one exact address');
     const query = UsageQuerySchema.parse({

@@ -34,12 +34,15 @@ test('release native ESM asset loads offline and reads in-process without runtim
       }
       console.log("native asset OK");
     `;
-    const proc = Bun.spawn([process.execPath, '--no-env-file', '--no-install', '--eval', script], {
-      cwd: root,
-      env: { ...process.env, STITCHMUX_CONFIG: config, STITCHMUX_RC_PREFIX: 'host-a' },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
+    const proc = Bun.spawn(
+      [process.execPath, '--no-env-file', '--no-install', '--eval', script],
+      {
+        cwd: root,
+        env: { ...process.env, STITCHMUX_CONFIG: config, STITCHMUX_RC_PREFIX: 'host-a' },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    );
     const [out, err, exit] = await Promise.all([
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),

@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { NativeAccountSchema, NativeSnapshotSchema } from '../../../runtime/projectionSchema.ts';
+import {
+  NativeAccountSchema,
+  NativeSnapshotSchema,
+} from '../../../runtime/projectionSchema.ts';
 
 export const OwnedCodexSnapshotSchema = NativeSnapshotSchema.extend({
   provider: z.literal('codex'),
@@ -13,7 +16,11 @@ export const OwnedCodexReadSchema = z
     transient: z.boolean().optional(),
     snapshot: OwnedCodexSnapshotSchema.nullable(),
     /** What stays true after the runtime stops — see `ManagedRuntimeReadSchema.retained`. */
-    retained: z.object({ account: NativeAccountSchema.nullable() }).strict().nullable().optional(),
+    retained: z
+      .object({ account: NativeAccountSchema.nullable() })
+      .strict()
+      .nullable()
+      .optional(),
   })
   .strict();
 export type OwnedCodexRead = z.infer<typeof OwnedCodexReadSchema>;

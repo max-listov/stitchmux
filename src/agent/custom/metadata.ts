@@ -35,11 +35,16 @@ export function appendCustomMetadata(
       tool: event.toolName.slice(0, 128),
     });
   else if (event.type === 'terminal') {
-    push({ kind: 'terminal', stage: 'completed', nativeId: event.runId, status: event.reason });
+    push({
+      kind: 'terminal',
+      stage: 'completed',
+      nativeId: event.runId,
+      status: event.reason,
+    });
     const usage = event.metrics?.usage;
     if (usage) {
-      const input = usage.inputTokens.value ?? null,
-        output = usage.outputTokens.value ?? null;
+      const input = usage.inputTokens.value ?? null;
+      const output = usage.outputTokens.value ?? null;
       push({
         kind: 'usage',
         stage: 'updated',

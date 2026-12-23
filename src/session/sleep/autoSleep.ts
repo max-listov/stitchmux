@@ -12,7 +12,7 @@ import { listAgentLiveness } from '../../tmux/agentPane.ts';
 import { lastClientActivityMs } from '../../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { log } from '../../util/log.ts';
-import { listDirectSupervisors } from '../host.ts';
+import { listDirectSupervisors } from '../directHost.ts';
 import { usesDirectHost, usesDirectSessionHost } from '../hostKind.ts';
 import { readLifecycleBlockForSession } from '../lifecycleBlocks.ts';
 import { loadSessions } from '../registry.ts';
@@ -149,18 +149,25 @@ export async function sleepIdleSessions(
       : liveness.live.has(s.name);
     if (!live) continue;
     if (readLifecycleBlockForSession(m, s) !== null) {
-      receipt(s, 'skipped', 'SESSION_BLOCKED', 'The session is blocked until it is repaired');
+      receipt(
+        s,
+        'skipped',
+        'SESSION_BLOCKED',
+        'The session is blocked until it is repaired',
+      );
       continue;
     }
 
-    const awakeAtRaw = sleep?.phase === 'awake' ? Date.parse(sleep.updatedAt) : Number.NaN;
+    const awakeAtRaw =
+      sleep?.phase === 'awake' ? Date.parse(sleep.updatedAt) : Number.NaN;
     const awakeAtMs = Number.isFinite(awakeAtRaw) ? awakeAtRaw : null;
     const startedSec = liveness.startedAt.get(s.name) ?? direct.startedAt.get(s.name);
     const startedAtMs = startedSec !== undefined ? startedSec * 1000 : null;
     const hasTerminal = !usesDirectSessionHost(m, s);
     const clientActivityMs = hasTerminal ? await lastClientActivityMs(m, s.name) : null;
     const nativeActivityMs = native ? managedRuntimeView(m, s, now).activity.atMs : null;
-    const fileMtimeMs = transcriptTurnActivityMs(s, m) ?? antigravityTranscriptMtimeMs(s, m);
+    const fileMtimeMs =
+      transcriptTurnActivityMs(s, m) ?? antigravityTranscriptMtimeMs(s, m);
     const anchor = computeIdleAnchorMs({
       lastActivityMs: lastActivityMs(s, m),
       transcriptMtimeMs: fileMtimeMs,
@@ -186,16 +193,24 @@ export async function sleepIdleSessions(
 
   // Oldest idle first, so the profile's minimum keeps the freshest sessions awake.
   candidates.sort(
-    (a, b) => a.idleAnchorMs - b.idleAnchorMs || a.session.name.localeCompare(b.session.name),
+    (a, b) =>
+      a.idleAnchorMs - b.idleAnchorMs || a.session.name.localeCompare(b.session.name),
   );
 
   const sharedRows =
-    candidates.length > 0 && !options.dryRun ? await processSnapshotAsync(options.signal) : null;
+    candidates.length > 0 && !options.dryRun
+      ? await processSnapshotAsync(options.signal)
+      : null;
   const assumed = new Set<string>();
   for (const { session } of candidates) {
     options.signal?.throwIfAborted();
     if (options.deadlineMs !== undefined && Date.now() >= options.deadlineMs) {
-      receipt(session, 'not-attempted', null, 'The pass ran out of its time budget first');
+      receipt(
+        session,
+        'not-attempted',
+        null,
+        'The pass ran out of its time budget first',
+      );
       continue;
     }
     try {
@@ -218,7 +233,13 @@ export async function sleepIdleSessions(
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
       if (slept.state === 'sleeping') receipt(session, 'slept');
-      else receipt(session, 'skipped', 'UNSUPPORTED', 'The runtime does not release on sleep');
+      else
+        receipt(
+          session,
+          'skipped',
+          'UNSUPPORTED',
+          'The runtime does not release on sleep',
+        );
     } catch (error) {
       if (error instanceof AppError)
         receipt(
@@ -252,14 +273,18 @@ export async function runAutoSleepPass(
   for (const row of receipts) {
     if (row.outcome === 'slept') {
       slept.push(row.target.session);
-      log.info({ msg: 'auto-sleep: put idle session to sleep', name: row.target.session });
+      log.info({
+        msg: 'auto-sleep: put idle session to sleep',
+        name: row.target.session,
+      });
     } else if (row.outcome === 'refused')
       log.warn({
         msg: 'auto-sleep: failed for candidate',
         name: row.target.session,
         code: row.code,
       });
-    else log.debug({ msg: 'auto-sleep: skipped', name: row.target.session, code: row.code });
+    else
+      log.debug({ msg: 'auto-sleep: skipped', name: row.target.session, code: row.code });
   }
   return { slept };
 }

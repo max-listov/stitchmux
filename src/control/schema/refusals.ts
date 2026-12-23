@@ -21,10 +21,22 @@ export const refusals = defineErrors({
     retryable: false,
     message: 'The attachment is unavailable',
   },
-  BUSY: { status: 429, retryable: true, message: 'The daemon is at capacity; try again shortly' },
+  BUSY: {
+    status: 429,
+    retryable: true,
+    message: 'The daemon is at capacity; try again shortly',
+  },
   CANCELLED: { status: 499, retryable: true, message: 'The operation was cancelled' },
-  CAPACITY: { status: 429, retryable: true, message: 'Capacity is exhausted; try again shortly' },
-  CHAT_DISABLED: { status: 409, retryable: false, message: 'Chat is disabled for this session' },
+  CAPACITY: {
+    status: 429,
+    retryable: true,
+    message: 'Capacity is exhausted; try again shortly',
+  },
+  CHAT_DISABLED: {
+    status: 409,
+    retryable: false,
+    message: 'Chat is disabled for this session',
+  },
   COLLABORATION_MODE_UNAVAILABLE: {
     status: 409,
     retryable: false,
@@ -45,7 +57,11 @@ export const refusals = defineErrors({
     retryable: true,
     message: 'The machine configuration changed; retry the read',
   },
-  CONTEXT_BUSY: { status: 409, retryable: true, message: 'Another context operation is running' },
+  CONTEXT_BUSY: {
+    status: 409,
+    retryable: true,
+    message: 'Another context operation is running',
+  },
   CONTEXT_CAPACITY: {
     status: 409,
     retryable: false,
@@ -72,9 +88,21 @@ export const refusals = defineErrors({
     retryable: false,
     message: 'No more sessions can be created now',
   },
-  CREATE_FAILED: { status: 409, retryable: false, message: 'The session could not be created' },
-  CREATE_PENDING: { status: 503, retryable: true, message: 'The session is still being created' },
-  CURSOR_MISMATCH: { status: 409, retryable: false, message: 'The cursor belongs to another read' },
+  CREATE_FAILED: {
+    status: 409,
+    retryable: false,
+    message: 'The session could not be created',
+  },
+  CREATE_PENDING: {
+    status: 503,
+    retryable: true,
+    message: 'The session is still being created',
+  },
+  CURSOR_MISMATCH: {
+    status: 409,
+    retryable: false,
+    message: 'The cursor belongs to another read',
+  },
   DELEGATION_REFUSED: {
     status: 409,
     retryable: false,
@@ -91,9 +119,17 @@ export const refusals = defineErrors({
     message: 'The folder did not answer in time',
   },
   FORBIDDEN: { status: 403, retryable: false, message: 'This caller may not do that' },
-  FORK_BUSY: { status: 409, retryable: true, message: 'A fork of this session is in progress' },
+  FORK_BUSY: {
+    status: 409,
+    retryable: true,
+    message: 'A fork of this session is in progress',
+  },
   FORK_PENDING: { status: 503, retryable: true, message: 'The fork has not settled yet' },
-  FORK_UNAVAILABLE: { status: 409, retryable: false, message: 'This session cannot be forked' },
+  FORK_UNAVAILABLE: {
+    status: 409,
+    retryable: false,
+    message: 'This session cannot be forked',
+  },
   FORK_UNCERTAIN: {
     status: 409,
     retryable: false,
@@ -128,8 +164,16 @@ export const refusals = defineErrors({
     message: 'The launch recipe cannot create this session',
   },
   INVALID_TARGET: { status: 400, retryable: false, message: 'The target is invalid' },
-  INVALID_WORKSPACE: { status: 400, retryable: false, message: 'The workspace is invalid' },
-  JOURNAL_CAPACITY: { status: 409, retryable: false, message: 'The selection journal is full' },
+  INVALID_WORKSPACE: {
+    status: 400,
+    retryable: false,
+    message: 'The workspace is invalid',
+  },
+  JOURNAL_CAPACITY: {
+    status: 409,
+    retryable: false,
+    message: 'The selection journal is full',
+  },
   LAGGED: {
     status: 409,
     retryable: false,
@@ -146,7 +190,11 @@ export const refusals = defineErrors({
     retryable: true,
     message: 'The message evidence is unavailable',
   },
-  MENU_OPEN: { status: 409, retryable: false, message: 'The session is at a selection menu' },
+  MENU_OPEN: {
+    status: 409,
+    retryable: false,
+    message: 'The session is at a selection menu',
+  },
   MIN_AWAKE_PER_PROFILE: {
     status: 409,
     retryable: false,
@@ -167,7 +215,11 @@ export const refusals = defineErrors({
     retryable: false,
     message: 'This runtime cannot guarantee a create without inference',
   },
-  NOT_A_DIRECTORY: { status: 400, retryable: false, message: 'The path is not a directory' },
+  NOT_A_DIRECTORY: {
+    status: 400,
+    retryable: false,
+    message: 'The path is not a directory',
+  },
   NOT_FOUND: { status: 404, retryable: false, message: 'No such session or item' },
   NOT_IDLE: { status: 409, retryable: false, message: 'The session is busy' },
   NOT_RUNNING: { status: 409, retryable: false, message: 'The session is not running' },
@@ -183,7 +235,16 @@ export const refusals = defineErrors({
     retryable: false,
     message: 'The permission mode is unavailable',
   },
-  PINNED_SESSION: { status: 409, retryable: false, message: 'The session is pinned awake' },
+  PINNED_SESSION: {
+    status: 409,
+    retryable: false,
+    message: 'The session is pinned awake',
+  },
+  PICTURE_CHANGED: {
+    status: 409,
+    retryable: false,
+    message: 'The project no longer shows this picture',
+  },
   PRECONDITION_FAILED: {
     status: 409,
     retryable: false,
@@ -214,7 +275,11 @@ export const refusals = defineErrors({
     retryable: false,
     message: 'The state changed since it was read',
   },
-  ROLLBACK_UNSUPPORTED: { status: 409, retryable: false, message: 'This session cannot roll back' },
+  ROLLBACK_UNSUPPORTED: {
+    status: 409,
+    retryable: false,
+    message: 'This session cannot roll back',
+  },
   SANDBOX_UNAVAILABLE: {
     status: 409,
     retryable: false,
@@ -235,13 +300,21 @@ export const refusals = defineErrors({
     retryable: false,
     message: 'The session is sleeping; wake it first',
   },
-  SLEEP_PENDING: { status: 409, retryable: true, message: 'A sleep operation is pending' },
+  SLEEP_PENDING: {
+    status: 409,
+    retryable: true,
+    message: 'A sleep operation is pending',
+  },
   SLEEP_SUPERSEDED: {
     status: 409,
     retryable: false,
     message: 'The sleep was followed by another lifecycle operation',
   },
-  STALE_CURSOR: { status: 409, retryable: false, message: 'The cursor needs a fresh baseline' },
+  STALE_CURSOR: {
+    status: 409,
+    retryable: false,
+    message: 'The cursor needs a fresh baseline',
+  },
   STEERING_UNAVAILABLE: {
     status: 503,
     retryable: true,
@@ -257,20 +330,52 @@ export const refusals = defineErrors({
     retryable: false,
     message: 'The request refers to a state that has moved on',
   },
-  SYMLINK_REFUSED: { status: 409, retryable: false, message: 'Symbolic links are refused here' },
-  TIMEOUT: { status: 504, retryable: true, message: 'The operation did not finish in time' },
-  TOO_LARGE: { status: 413, retryable: false, message: 'The content exceeds its byte budget' },
-  TURN_MISMATCH: { status: 409, retryable: false, message: 'The turn is not the current one' },
-  UNAUTHORIZED: { status: 401, retryable: false, message: 'The caller is not authenticated' },
-  UNAVAILABLE: { status: 503, retryable: true, message: 'The runtime or service is unavailable' },
+  SYMLINK_REFUSED: {
+    status: 409,
+    retryable: false,
+    message: 'Symbolic links are refused here',
+  },
+  TIMEOUT: {
+    status: 504,
+    retryable: true,
+    message: 'The operation did not finish in time',
+  },
+  TOO_LARGE: {
+    status: 413,
+    retryable: false,
+    message: 'The content exceeds its byte budget',
+  },
+  TURN_MISMATCH: {
+    status: 409,
+    retryable: false,
+    message: 'The turn is not the current one',
+  },
+  UNAUTHORIZED: {
+    status: 401,
+    retryable: false,
+    message: 'The caller is not authenticated',
+  },
+  UNAVAILABLE: {
+    status: 503,
+    retryable: true,
+    message: 'The runtime or service is unavailable',
+  },
   UNSUPPORTED: {
     status: 409,
     retryable: false,
     message: 'This session or runtime does not support that',
   },
-  VALIDATION_ERROR: { status: 400, retryable: false, message: 'The request failed validation' },
+  VALIDATION_ERROR: {
+    status: 400,
+    retryable: false,
+    message: 'The request failed validation',
+  },
   WAKE_CAPACITY: { status: 409, retryable: false, message: 'The wake journal is full' },
-  WAKE_FAILED: { status: 409, retryable: false, message: 'The session could not be woken' },
+  WAKE_FAILED: {
+    status: 409,
+    retryable: false,
+    message: 'The session could not be woken',
+  },
   WAKE_PENDING: { status: 409, retryable: true, message: 'A wake is pending' },
 });
 

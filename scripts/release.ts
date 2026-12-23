@@ -15,38 +15,26 @@
 //                                    The two halves of the ceremony, for a conductor that runs
 //                                    the check between them and reports each step as it goes.
 //   bun run stage                 → build bundle → the cache's staged/ (local `stitchmux update` test)
-//   bun scripts/release.ts --ci-assets URL  → bundle + manifest at URL (CI release job only)
+//   bun scripts/release.ts --ci-assets → the sealed release set (CI release job only)
 //   bun scripts/release.ts --release-notes OUT X.Y.Z TAG REPO [ASSETS_DIR] → build validated GitHub Release notes
-//   bun scripts/release.ts --stamp-released-at FILE X.Y.Z SHA [ISO] → stamp publication time in CI activate job
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  extractChangelogSummary,
-  validatePublicChangelogSection,
-} from 'stitchdevkit/release/artifacts';
+import { validatePublicChangelogSection } from 'stitchdevkit/release/artifacts';
 import { assertChangelogRelativeLinksExist } from 'stitchdevkit/release/library';
-import {
-  assertCliPublishable,
-  type CliBuildManifest,
-  CliBuildManifestSchema,
-  cliSignatureAccepted,
-  verifyCliManifest,
-} from 'stitchkit/cli';
-import {
-  RELEASE_BUNDLE,
-  RELEASE_MANIFEST,
-  RELEASES_DIR,
-  STAGED_BUNDLE,
-} from '../src/config/paths.ts';
-import { releaseDocument, stampReleaseDocument } from '../src/release/document.ts';
-import { RELEASE_KEY_ID, RELEASE_KEYS } from '../src/release/trust.ts';
+import { ProductReleaseManifestSchema } from 'stitchkit/products';
+import { RELEASES_DIR, STAGED_BUNDLE } from '../src/config/paths.ts';
+import { processEnv } from '../src/env.ts';
+import { cacheBusted, LATEST_RELEASE_URL } from '../src/release/releaseFiles.ts';
+import { BUNDLE_ASSET } from '../src/release/releaseSet.ts';
 import { compareSemver, VERSION } from '../src/util/version.ts';
 import { buildCodexRuntimeReader } from './build-codex-runtime-reader.ts';
 import { buildMonitoringReader } from './build-monitoring-reader.ts';
 import { buildBundle } from './bundle.ts';
 import { rollChangelogText } from './changelog.ts';
+import { buildInstaller } from './installer/build.ts';
+import { sealReleaseSet } from './installer/releaseSet.ts';
 import { packageClient } from './package-client.ts';
 import { packageSourceAsync } from './package-source.ts';
 import {
@@ -62,76 +50,27 @@ const CHANGELOG = join(ROOT, 'CHANGELOG.md');
 
 function sha256(path: string): { bytes: number; hex: string } {
   const buf = readFileSync(path);
-  return { bytes: buf.length, hex: new Bun.CryptoHasher('sha256').update(buf).digest('hex') };
+  return {
+    bytes: buf.length,
+    hex: new Bun.CryptoHasher('sha256').update(buf).digest('hex'),
+  };
 }
 
-/** The key id the CI secret `STITCHMUX_RELEASE_SIGNING_KEY` belongs to — see `src/release/trust.ts`. */
-const SIGNING_KEY_ID = RELEASE_KEY_ID;
+/** The folder of a release: every file its manifest lists, and nothing else. */
+const RELEASE_SET = 'set';
 
-/** `release.json` for the bundle just built: a signed build manifest, plus the flat fields earlier
- *  stitchmux and the install script read (`src/release/document.ts`). Unsigned only when no key is
- *  given, which `--ci-assets` refuses: a release the fleet cannot verify is not published. */
-async function writeManifest(
-  url: string,
-  notes: string,
-  signingKey: string | undefined,
-  paths?: { readonly bundlePath?: string; readonly manifestPath?: string },
-): Promise<string> {
-  const bundlePath = paths?.bundlePath ?? RELEASE_BUNDLE;
-  const manifestPath = paths?.manifestPath ?? RELEASE_MANIFEST;
-  const bundle = readFileSync(bundlePath);
-  const installScriptPath = join(ROOT, 'scripts', 'install.sh');
-  const installScript = existsSync(installScriptPath)
-    ? {
-        url: new URL('install.sh', url).href,
-        bytes: readFileSync(installScriptPath),
-      }
-    : undefined;
-  const commit = (await git(['rev-parse', 'HEAD'], true)).out;
-  // `builtAt` records when the bundle was built (covered by the Ed25519 signature). `releasedAt`
-  // starts equal to `builtAt` in the draft and is stamped again by the CI `activate` job right
-  // before the GitHub Release leaves draft, so npm SDK delays never eat `autoUpdateSettleSeconds`.
-  const document = releaseDocument({
-    version: VERSION,
-    notes,
-    url,
-    bundle,
-    commit,
-    builtAt: new Date().toISOString(),
-    ...(installScript === undefined ? {} : { installScript }),
-    ...(signingKey === undefined
-      ? {}
-      : { signing: { keyId: SIGNING_KEY_ID, privateKey: signingKey } }),
-  });
-  if (signingKey !== undefined) {
-    const manifest = CliBuildManifestSchema.parse(document);
-    if (
-      !cliSignatureAccepted(verifyCliManifest(manifest, manifest.signature, { keys: RELEASE_KEYS }))
-    )
-      throw new Error('the signing key is not the one stitchmux trusts (src/release/trust.ts)');
-    assertCliPublishable(await publishedManifest(), manifest);
-  }
-  await Bun.write(manifestPath, `${JSON.stringify(document, null, 2)}\n`);
-  return sha256(bundlePath).hex;
+/** The version published as latest; null when nothing is, or when it is older than release sets. */
+async function publishedVersion(): Promise<string | null> {
+  const answer = await fetch(cacheBusted(LATEST_RELEASE_URL, Date.now()));
+  if (answer.status === 404) return null;
+  if (!answer.ok) throw new Error(`${LATEST_RELEASE_URL} answers HTTP ${answer.status}`);
+  return ProductReleaseManifestSchema.parse(await answer.json()).version;
 }
 
-/** The manifest currently published as latest, when it is one: a version published twice from two
- *  commits is only visible against what is already out. Absent or pre-manifest — nothing to hold. */
-async function publishedManifest(): Promise<CliBuildManifest | undefined> {
-  const repository = process.env.GITHUB_REPOSITORY;
-  if (repository === undefined) return undefined;
-  try {
-    const resp = await fetch(
-      `https://github.com/${repository}/releases/latest/download/release.json?stitchmux=${Date.now()}`,
-    );
-    if (!resp.ok) return undefined;
-    return CliBuildManifestSchema.safeParse(await resp.json()).data;
-  } catch {
-    return undefined;
-  }
-}
-
-async function git(argv: string[], capture = false): Promise<{ ok: boolean; out: string }> {
+async function git(
+  argv: string[],
+  capture = false,
+): Promise<{ ok: boolean; out: string }> {
   const proc = Bun.spawn(['git', '-C', ROOT, ...argv], {
     stdout: capture ? 'pipe' : 'inherit',
     stderr: capture ? 'pipe' : 'inherit',
@@ -149,12 +88,9 @@ async function doStage(): Promise<number> {
 
 export interface CiAssetsDependencies {
   readonly buildBundle: (outputPath: string) => Promise<boolean>;
-  readonly writeManifest: (
-    url: string,
-    summary: string,
-    signingKey: string,
-    paths?: { readonly bundlePath?: string; readonly manifestPath?: string },
-  ) => Promise<string>;
+  readonly buildInstaller: (outputPath: string) => Promise<void>;
+  readonly sealReleaseSet: typeof sealReleaseSet;
+  readonly publishedVersion: typeof publishedVersion;
   readonly buildMonitoringReader: (outputDirectory: string) => Promise<void>;
   readonly buildCodexRuntimeReader: (outputDirectory: string) => Promise<void>;
   readonly packageClient: (outputDirectory: string) => Promise<unknown>;
@@ -162,98 +98,78 @@ export interface CiAssetsDependencies {
 }
 
 /**
- * Build all independent CI release assets concurrently while keeping bundle → signed manifest
- * ordered and settling every sibling task before reporting a failure.
+ * Build all independent CI release assets concurrently, settling every sibling task before
+ * reporting a failure, then seal them: the list a release is signed over names every file.
  */
 export async function buildCiAssets(input: {
-  readonly url: string;
   readonly version: string;
-  readonly summary: string;
   readonly signingKey: string;
   readonly outputDirectory: string;
-  readonly bundlePath: string;
-  readonly manifestPath?: string;
   readonly deps?: Partial<CiAssetsDependencies>;
-}): Promise<string> {
-  if (!input.url.startsWith('https://')) {
-    throw new Error('--ci-assets needs the versioned https bundle url');
-  }
+}): Promise<void> {
   if (input.signingKey === '') {
     throw new Error(
       '--ci-assets needs STITCHMUX_RELEASE_SIGNING_KEY: an unsigned release is refused by the fleet',
     );
   }
-  mkdirSync(input.outputDirectory, { recursive: true });
-  const manifestPath = input.manifestPath ?? join(input.outputDirectory, 'release.json');
   const deps: CiAssetsDependencies = {
     buildBundle: input.deps?.buildBundle ?? buildBundle,
-    writeManifest: input.deps?.writeManifest ?? writeManifest,
+    buildInstaller: input.deps?.buildInstaller ?? buildInstaller,
+    sealReleaseSet: input.deps?.sealReleaseSet ?? sealReleaseSet,
+    publishedVersion: input.deps?.publishedVersion ?? publishedVersion,
     buildMonitoringReader: input.deps?.buildMonitoringReader ?? buildMonitoringReader,
-    buildCodexRuntimeReader: input.deps?.buildCodexRuntimeReader ?? buildCodexRuntimeReader,
+    buildCodexRuntimeReader:
+      input.deps?.buildCodexRuntimeReader ?? buildCodexRuntimeReader,
     packageClient: input.deps?.packageClient ?? packageClient,
     packageSource: input.deps?.packageSource ?? packageSourceAsync,
   };
+  // The fleet takes what is latest, so a version below it would be offered to nobody.
+  const published = await deps.publishedVersion();
+  if (published !== null && compareSemver(input.version, published) <= 0)
+    throw new Error(`v${published} is already published, v${input.version} is not newer`);
+  // A file left by an earlier build would be listed as a file of this release.
+  const set = join(input.outputDirectory, RELEASE_SET);
+  rmSync(set, { recursive: true, force: true });
+  mkdirSync(set, { recursive: true });
 
-  const [digest] = await settleNamedTasks('CI asset build failed', [
+  await settleNamedTasks('CI asset build failed', [
     [
-      'bundle+manifest',
-      (async (): Promise<string> => {
-        if (!(await deps.buildBundle(input.bundlePath))) {
+      'bundle',
+      (async () => {
+        if (!(await deps.buildBundle(join(set, BUNDLE_ASSET))))
           throw new Error('build failed');
-        }
-        return await deps.writeManifest(input.url, input.summary, input.signingKey, {
-          bundlePath: input.bundlePath,
-          manifestPath,
-        });
       })(),
     ],
-    ['monitoring-reader', deps.buildMonitoringReader(input.outputDirectory)],
-    ['codex-runtime-reader', deps.buildCodexRuntimeReader(input.outputDirectory)],
-    ['control-client', deps.packageClient(input.outputDirectory)],
-    ['source-archive', deps.packageSource(input.outputDirectory, input.version)],
-  ] as const);
-  return digest;
+    ['installer', deps.buildInstaller(join(set, 'install.sh'))],
+    ['monitoring-reader', deps.buildMonitoringReader(set)],
+    ['codex-runtime-reader', deps.buildCodexRuntimeReader(set)],
+    ['control-client', deps.packageClient(set)],
+    ['source-archive', deps.packageSource(set, input.version)],
+  ]);
+  await deps.sealReleaseSet({
+    folder: set,
+    version: input.version,
+    signingKey: input.signingKey,
+  });
 }
 
 /** Build CI's fleet assets and npm candidate from the tagged checkout.
  * The workflow installs the exact SDK archive before publishing it and opening the GitHub release. */
-async function doCiAssets(url: string): Promise<number> {
-  const signingKey = process.env.STITCHMUX_RELEASE_SIGNING_KEY ?? '';
-  const notes = changelogSection(VERSION) ?? `stitchmux v${VERSION}`;
-  const summary = extractChangelogSummary(notes) ?? notes.split('\n')[0] ?? '';
+async function doCiAssets(): Promise<number> {
   try {
-    const hex = await buildCiAssets({
-      url,
+    await buildCiAssets({
       version: VERSION,
-      summary,
-      signingKey,
+      signingKey: processEnv.STITCHMUX_RELEASE_SIGNING_KEY ?? '',
       outputDirectory: RELEASES_DIR,
-      bundlePath: RELEASE_BUNDLE,
     });
+    const { hex } = sha256(join(RELEASES_DIR, RELEASE_SET, BUNDLE_ASSET));
     console.log(
-      `assets ready: ${RELEASE_BUNDLE} + ${RELEASE_MANIFEST} (sha256 ${hex.slice(0, 12)}…)`,
+      `assets ready: ${join(RELEASES_DIR, RELEASE_SET)} (bundle sha256 ${hex.slice(0, 12)}…)`,
     );
     return 0;
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }
-}
-
-/** The section body for `## [X.Y.Z]` in CHANGELOG.md, or null. */
-function changelogSection(version: string): string | null {
-  if (!existsSync(CHANGELOG)) return null;
-  const lines = readFileSync(CHANGELOG, 'utf8').split('\n');
-  const out: string[] = [];
-  let found = false;
-  for (const line of lines) {
-    if (line.startsWith(`## [${version}]`)) {
-      found = true;
-      continue;
-    }
-    if (found && line.startsWith('## [')) break;
-    if (found) out.push(line);
-  }
-  return found ? out.join('\n').trim() : null;
 }
 
 function rollChangelog(version: string, notes: string, today: string): string | null {
@@ -262,13 +178,16 @@ function rollChangelog(version: string, notes: string, today: string): string | 
 
 /** A release is cut from a clean main whose tag does not exist yet; null when it may proceed. */
 async function releasableTree(version: string): Promise<string | null> {
-  if (!/^\d+\.\d+\.\d+$/.test(version)) return `bad version '${version}' (expected X.Y.Z)`;
+  if (!/^\d+\.\d+\.\d+$/.test(version))
+    return `bad version '${version}' (expected X.Y.Z)`;
   const branch = (await git(['rev-parse', '--abbrev-ref', 'HEAD'], true)).out;
   if (branch !== 'main' && branch !== 'master')
     return `releases cut from main only (on '${branch}')`;
   const dirty = (await git(['status', '--porcelain'], true)).out;
   if (dirty !== '') return `working tree is dirty — commit or stash first:\n${dirty}`;
-  if ((await git(['rev-parse', '--verify', '--quiet', `refs/tags/v${version}`], true)).ok) {
+  if (
+    (await git(['rev-parse', '--verify', '--quiet', `refs/tags/v${version}`], true)).ok
+  ) {
     return `tag v${version} already exists — releases are immutable`;
   }
   return null;
@@ -295,12 +214,15 @@ async function doCommit(version: string, notes: string): Promise<number> {
   // bump version — targeted textual replace keeps package.json formatting untouched
   const pkg = readFileSync(PKG_JSON, 'utf8');
   const bumped = pkg.replace(`"version": "${VERSION}"`, `"version": "${version}"`);
-  if (bumped === pkg) return fail(`could not find "version": "${VERSION}" in package.json`);
+  if (bumped === pkg)
+    return fail(`could not find "version": "${VERSION}" in package.json`);
 
   const today = new Date().toISOString().slice(0, 10);
   const rolled = rollChangelog(version, notes, today);
   if (rolled === null)
-    return fail('CHANGELOG.md: no [Unreleased] content and no notes — nothing to release');
+    return fail(
+      'CHANGELOG.md: no [Unreleased] content and no notes — nothing to release',
+    );
 
   const validation = validatePublicChangelogSection({
     markdown: rolled,
@@ -313,7 +235,10 @@ async function doCommit(version: string, notes: string): Promise<number> {
     );
   }
   try {
-    await assertChangelogRelativeLinksExist({ root: ROOT, markdown: validation.sectionBody });
+    await assertChangelogRelativeLinksExist({
+      root: ROOT,
+      markdown: validation.sectionBody,
+    });
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }
@@ -330,7 +255,9 @@ async function doCommit(version: string, notes: string): Promise<number> {
     if (!(await git(step)).ok)
       return fail(`git ${step[0]} failed — resolve manually (tree may hold the bump)`);
   }
-  console.log(`release commit ${version}: ${(await git(['rev-parse', 'HEAD'], true)).out}`);
+  console.log(
+    `release commit ${version}: ${(await git(['rev-parse', 'HEAD'], true)).out}`,
+  );
   return 0;
 }
 
@@ -340,7 +267,7 @@ async function doTag(version: string): Promise<number> {
   // A tag publishes. The conductor that records every release in the maintainer's publication
   // journal sets this; a bare `--tag` or ceremony would publish a release nobody recorded, which
   // is how three releases once left no trace. Setting it by hand is a deliberate unrecorded release.
-  if (process.env.STITCHMUX_RELEASE_RECORDED !== '1')
+  if (processEnv.STITCHMUX_RELEASE_RECORDED !== '1')
     return fail(
       `refusing to tag v${version}: a release is tagged by the conductor that records it. ` +
         'Export STITCHMUX_RELEASE_RECORDED=1 only to release without a record.',
@@ -349,8 +276,13 @@ async function doTag(version: string): Promise<number> {
   if (refused !== null) return fail(refused);
   // Read from disk: the imported VERSION predates a `--commit` made in this same process.
   const declared = JSON.parse(readFileSync(PKG_JSON, 'utf8')).version;
-  if (declared !== version) return fail(`package.json declares ${declared}, not ${version}`);
-  const validation = await validateStitchmuxChangelog({ root: ROOT, version, requireDate: true });
+  if (declared !== version)
+    return fail(`package.json declares ${declared}, not ${version}`);
+  const validation = await validateStitchmuxChangelog({
+    root: ROOT,
+    version,
+    requireDate: true,
+  });
   if (!validation.ok) {
     return fail(
       `CHANGELOG.md [${version}] failed Keep a Changelog 2.0.0 validation:\n${formatChangelogFindings(validation.errors)}`,
@@ -362,8 +294,12 @@ async function doTag(version: string): Promise<number> {
   ]) {
     if (!(await git(step)).ok) return fail(`git ${step[0]} failed — resolve manually`);
   }
-  console.log(`\nv${version} tagged and pushed — CI takes it from here (gate → build → publish).`);
-  console.log('watch: gh run watch   ·   fleet picks the release up via releaseUrl within ~5 min');
+  console.log(
+    `\nv${version} tagged and pushed — CI takes it from here (gate → build → publish).`,
+  );
+  console.log(
+    'watch: gh run watch   ·   fleet picks the release up via releaseUrl within ~5 min',
+  );
   return 0;
 }
 
@@ -388,25 +324,6 @@ function fail(msg: string): number {
   return 1;
 }
 
-function doStampReleasedAt(
-  manifestPath: string,
-  version: string,
-  commit: string,
-  releasedAt = new Date().toISOString(),
-): number {
-  try {
-    const raw = readFileSync(manifestPath, 'utf8');
-    const stamped = stampReleaseDocument(raw, { version, commit, releasedAt });
-    writeFileSync(manifestPath, stamped);
-    console.log(
-      `stamped releasedAt=${releasedAt} on ${manifestPath} (v${version}, ${commit.slice(0, 12)}, signature ok)`,
-    );
-    return 0;
-  } catch (error) {
-    return fail(error instanceof Error ? error.message : String(error));
-  }
-}
-
 async function doReleaseNotes(
   outFile: string,
   version: string,
@@ -429,7 +346,9 @@ async function doReleaseNotes(
     });
     mkdirSync(dirname(outFile), { recursive: true });
     writeFileSync(outFile, body);
-    console.log(`release notes ready: ${outFile} (${Buffer.byteLength(body, 'utf8')} bytes)`);
+    console.log(
+      `release notes ready: ${outFile} (${Buffer.byteLength(body, 'utf8')} bytes)`,
+    );
     return 0;
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
@@ -443,8 +362,7 @@ if (import.meta.main) {
   if (args.includes('--stage')) {
     code = await doStage();
   } else if (args.includes('--ci-assets')) {
-    const url = positional[0];
-    code = url === undefined ? fail('--ci-assets <bundle-url>') : await doCiAssets(url);
+    code = await doCiAssets();
   } else if (args.includes('--release-notes')) {
     const [outFile, version, tag, repository, assetsDirectory] = positional;
     code =
@@ -454,12 +372,6 @@ if (import.meta.main) {
       repository === undefined
         ? fail('--release-notes <out-file> <version> <tag> <repository> [assets-dir]')
         : await doReleaseNotes(outFile, version, tag, repository, assetsDirectory);
-  } else if (args.includes('--stamp-released-at')) {
-    const [manifestPath, version, commit, releasedAt] = positional;
-    code =
-      manifestPath === undefined || version === undefined || commit === undefined
-        ? fail('--stamp-released-at <manifest-path> <version> <commit> [releasedAt]')
-        : doStampReleasedAt(manifestPath, version, commit, releasedAt);
   } else if (args.includes('--commit') && positional[0] !== undefined) {
     code = await doCommit(positional[0], positional.slice(1).join(' '));
   } else if (args.includes('--tag') && positional[0] !== undefined) {
@@ -468,7 +380,7 @@ if (import.meta.main) {
     code = await doCeremony(positional[0], positional.slice(1).join(' '));
   } else {
     console.log(
-      'usage: bun run release X.Y.Z "notes"   (or: --commit X.Y.Z "notes" · --tag X.Y.Z · --stage · --ci-assets URL · --release-notes OUT X.Y.Z TAG REPO [ASSETS_DIR] · --stamp-released-at FILE X.Y.Z SHA [ISO])',
+      'usage: bun run release X.Y.Z "notes"   (or: --commit X.Y.Z "notes" · --tag X.Y.Z · --stage · --ci-assets · --release-notes OUT X.Y.Z TAG REPO [ASSETS_DIR])',
     );
     code = 1;
   }

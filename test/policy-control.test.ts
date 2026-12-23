@@ -13,7 +13,10 @@ import { join } from 'node:path';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
 import { z } from 'zod';
 import { prepareManagedCodexTurn } from '../src/agent/codex/appServer.ts';
-import { ownedCodexArgv, ownedCodexThreadParams } from '../src/agent/codex/owned/launch.ts';
+import {
+  ownedCodexArgv,
+  ownedCodexThreadParams,
+} from '../src/agent/codex/owned/launch.ts';
 import { runOwnedCodexProcess } from '../src/agent/codex/owned/process.ts';
 import { OwnedCodexProjection } from '../src/agent/codex/owned/projection.ts';
 import { startOwnedCodexTurn } from '../src/agent/codex/owned/thread.ts';
@@ -25,10 +28,16 @@ import { applyOpenCodeInput } from '../src/agent/opencode/input.ts';
 import { runOpenCodeProcess } from '../src/agent/opencode/process.ts';
 import { OpenCodeProjection } from '../src/agent/opencode/projection.ts';
 import { createControlSession } from '../src/control/lifecycle.ts';
-import { ControlCreateReceiptSchema, ControlCreateSchema } from '../src/control/schema/session.ts';
+import {
+  ControlCreateReceiptSchema,
+  ControlCreateSchema,
+} from '../src/control/schema/session.ts';
 import { nativePolicySkillsAcknowledged } from '../src/policy/codex.ts';
 import { projectApplicationPolicy } from '../src/policy/projection.ts';
-import { applicationPolicyEvidence, resolveApplicationPolicy } from '../src/policy/resolve.ts';
+import {
+  applicationPolicyEvidence,
+  resolveApplicationPolicy,
+} from '../src/policy/resolve.ts';
 import { policySha256 } from '../src/policy/sources.ts';
 import { readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
 import { seedNativeSelection } from '../src/runtime/selection.ts';
@@ -171,7 +180,14 @@ test('Codex applies private thread instructions plus native skills and preserves
     listCollaborationModes: async (params?: unknown) => {
       calls.push({ method: 'collaborationMode/list', params });
       return {
-        data: [{ name: 'Plan', mode: 'plan', model: 'native-default', reasoning_effort: 'medium' }],
+        data: [
+          {
+            name: 'Plan',
+            mode: 'plan',
+            model: 'native-default',
+            reasoning_effort: 'medium',
+          },
+        ],
       };
     },
     startTurn: async (params: unknown) => {
@@ -215,19 +231,26 @@ test('Codex applies private thread instructions plus native skills and preserves
   expect(ownedCodexThreadParams(f.s, f.m).developerInstructions).toContain(f.body);
   expect(JSON.stringify(ownedCodexArgv(f.s, f.m))).not.toContain(f.body);
   expect(JSON.stringify(ownedCodexArgv(f.s, f.m))).not.toContain(f.skill.path);
-  expect(await startOwnedCodexTurn(rpc, crypto.randomUUID(), codexTextInput('hello'), policy)).toBe(
-    'turn-a',
-  );
+  expect(
+    await startOwnedCodexTurn(rpc, crypto.randomUUID(), codexTextInput('hello'), policy),
+  ).toBe('turn-a');
   const sent = z
     .object({ input: z.array(z.unknown()), collaborationMode: z.unknown() })
     .parse(calls.find((call) => call.method === 'turn/start')?.params);
-  expect(sent.input).toContainEqual({ type: 'skill', name: f.skill.name, path: f.skill.path });
+  expect(sent.input).toContainEqual({
+    type: 'skill',
+    name: f.skill.name,
+    path: f.skill.path,
+  });
   expect(JSON.stringify(sent.input)).not.toContain(f.body);
   expect(JSON.stringify(sent.input)).not.toContain(f.skillBody);
-  expect(JSON.stringify(calls.find((call) => call.method === 'turn/start')?.params)).not.toContain(
-    'skillInputs',
-  );
-  expect(calls[0]).toEqual({ method: 'skills/list', params: { cwds: [f.dir], forceReload: true } });
+  expect(
+    JSON.stringify(calls.find((call) => call.method === 'turn/start')?.params),
+  ).not.toContain('skillInputs');
+  expect(calls[0]).toEqual({
+    method: 'skills/list',
+    params: { cwds: [f.dir], forceReload: true },
+  });
   const count = calls.length;
   writeFileSync(f.source.path, 'Changed source');
   await expect(
@@ -259,7 +282,9 @@ test('source failure prevents provider restart while status/stamp reads remain b
       { ...stamp, applicationPolicy: { ...f.policy.metadata, digest: 'f'.repeat(64) } },
     ),
   ).toContain('policy');
-  await expect(runOwnedCodexProcess(f.m, f.s)).rejects.toThrow('Application policy is unavailable');
+  await expect(runOwnedCodexProcess(f.m, f.s)).rejects.toThrow(
+    'Application policy is unavailable',
+  );
 });
 
 test('policy applied evidence requires native identity and cannot survive stale/disconnected status', () => {
@@ -292,12 +317,18 @@ test('policy applied evidence requires native identity and cannot survive stale/
   ).toBe(false);
   projection.policyEvidence(applicationPolicyEvidence(f.policy, 'applied'));
   expect(
-    projectApplicationPolicy(f.policy.metadata, 'live', projection.snapshot().applicationPolicy)
-      .state,
+    projectApplicationPolicy(
+      f.policy.metadata,
+      'live',
+      projection.snapshot().applicationPolicy,
+    ).state,
   ).toBe('applied');
   expect(
-    projectApplicationPolicy(f.policy.metadata, 'stale', projection.snapshot().applicationPolicy)
-      .state,
+    projectApplicationPolicy(
+      f.policy.metadata,
+      'stale',
+      projection.snapshot().applicationPolicy,
+    ).state,
   ).toBe('unavailable');
   projection.unavailable('disconnected');
   expect(projection.snapshot().applicationPolicy?.state).toBe('unavailable');
@@ -305,7 +336,10 @@ test('policy applied evidence requires native identity and cannot survive stale/
 
 test('OpenCode native policy selection survives exact receipt reconciliation without another prompt', async () => {
   const f = fixture();
-  const policy = resolveApplicationPolicy(f.m, 'opencode', { id: 'agent-a', revision: 'r1' });
+  const policy = resolveApplicationPolicy(f.m, 'opencode', {
+    id: 'agent-a',
+    revision: 'r1',
+  });
   const s = makeSession({
     name: 'agent-a',
     dir: f.dir,
@@ -413,7 +447,10 @@ test('non-native policy and mismatched OpenCode source refuse before reservation
     }),
   ).rejects.toThrow('Application policy is unavailable');
   expect(loadSessions(f.m)).toEqual([]);
-  const policy = resolveApplicationPolicy(f.m, 'opencode', { id: 'agent-a', revision: 'r1' });
+  const policy = resolveApplicationPolicy(f.m, 'opencode', {
+    id: 'agent-a',
+    revision: 'r1',
+  });
   const s = makeSession({
     name: 'blocked',
     dir: f.dir,
@@ -497,7 +534,9 @@ test('native canonical agent catalog accepts null hidden while excluding explici
     );
     const result = z
       .object({ agents: z.array(z.string()) })
-      .parse(JSON.parse(readFileSync(join(managedRuntimeRoot(f.m, s), 'models.json'), 'utf8')));
+      .parse(
+        JSON.parse(readFileSync(join(managedRuntimeRoot(f.m, s), 'models.json'), 'utf8')),
+      );
     expect(result.agents).toEqual(['canonical', 'omitted', 'visible']);
   } finally {
     await server.stop(true);

@@ -1,14 +1,16 @@
 import { describe, expect, test } from 'bun:test';
-import { utf8ByteLength } from '../src/control/schema/nativeStreamWire.ts';
+import {
+  contentItemKey,
+  sliceUtf8FromByteOffset,
+} from '../src/conversation/liveContent.ts';
 import {
   applyConnectionFailure,
   applyNativeSnapshot,
   applyOptimisticSend,
-  contentItemKey,
   createInitialNativeClientState,
   removeOptimisticSend,
-  sliceUtf8FromByteOffset,
 } from '../src/tui/native/state.ts';
+import { utf8ByteLength } from '../src/util/redactText.ts';
 import {
   MSG_UUID_1,
   MSG_UUID_2,
@@ -20,11 +22,11 @@ import {
 
 describe('state reducer (src/tui/native/state.ts)', () => {
   test('reassembles multibyte UTF-8 append, overlapping replay, and gaps using UTF-8 bytes', () => {
-    const part1 = 'Привет ';
-    const part2 = 'мир 🚀🎉';
+    const part1 = 'Café ';
+    const part2 = 'mondé 🚀🎉';
     const part1Bytes = utf8ByteLength(part1);
-    const overlapPrefix = 'ет ';
-    const overlapStart = utf8ByteLength('Прив');
+    const overlapPrefix = 'fé ';
+    const overlapStart = utf8ByteLength('Ca');
     expect(part1Bytes).toBeGreaterThan(part1.length);
 
     let state = createInitialNativeClientState({ target: TARGET, isRemote: false });
@@ -61,12 +63,12 @@ describe('state reducer (src/tui/native/state.ts)', () => {
     );
 
     const key = contentItemKey('turn-1', 'item-1');
-    const item = state.liveItems.get(key);
-    expect(item?.text).toBe('Привет мир 🚀🎉');
-    expect(item?.endBytes).toBe(utf8ByteLength('Привет мир 🚀🎉'));
+    const item = state.live.items.get(key);
+    expect(item?.text).toBe('Café mondé 🚀🎉');
+    expect(item?.endBytes).toBe(utf8ByteLength('Café mondé 🚀🎉'));
     expect(item?.omittedBytes).toBe(0);
 
-    const gapTail = ' конец';
+    const gapTail = ' fin';
     const gapOffset = (item?.endBytes ?? 0) + 12;
     state = applyNativeSnapshot(
       state,
@@ -82,10 +84,10 @@ describe('state reducer (src/tui/native/state.ts)', () => {
         ],
       }),
     );
-    const afterGap = state.liveItems.get(key);
+    const afterGap = state.live.items.get(key);
     expect(afterGap?.omittedBytes).toBe(12);
-    expect(afterGap?.text).toBe('Привет мир 🚀🎉 конец');
-    expect(sliceUtf8FromByteOffset('🚀мир', 4)).toBe('мир');
+    expect(afterGap?.text).toBe('Café mondé 🚀🎉 fin');
+    expect(sliceUtf8FromByteOffset('🚀mondé', 4)).toBe('mondé');
   });
 
   test('paginated reset:gap preserves page 1 and protects known complete items at same revision', () => {
@@ -139,8 +141,8 @@ describe('state reducer (src/tui/native/state.ts)', () => {
       }),
     );
 
-    const itemA = state.liveItems.get(contentItemKey('turn-1', 'item-a'));
-    const itemB = state.liveItems.get(contentItemKey('turn-1', 'item-b'));
+    const itemA = state.live.items.get(contentItemKey('turn-1', 'item-a'));
+    const itemB = state.live.items.get(contentItemKey('turn-1', 'item-b'));
     expect(itemA?.text).toBe(fullText);
     expect(itemA?.complete).toBe(true);
     expect(itemB?.text).toBe('Second item from page 2');
@@ -163,7 +165,7 @@ describe('state reducer (src/tui/native/state.ts)', () => {
         ],
       }),
     );
-    expect(state.liveItems.get(contentItemKey('turn-1', 'item-a'))?.text).toBe(
+    expect(state.live.items.get(contentItemKey('turn-1', 'item-a'))?.text).toBe(
       'New revision content',
     );
   });
@@ -240,12 +242,12 @@ describe('state reducer (src/tui/native/state.ts)', () => {
       }),
     );
 
-    const toolItem = state.liveItems.get(contentItemKey('turn-1', 'tool-1'));
+    const toolItem = state.live.items.get(contentItemKey('turn-1', 'tool-1'));
     expect(toolItem?.tool?.title).toBe('bun test');
     expect(toolItem?.tool?.input).toBe('bun test');
     expect(toolItem?.tool?.output).toBe('ok');
     expect(toolItem?.tool?.exitCode).toBe(0);
-    expect(state.liveItems.get(contentItemKey('turn-1', 'asst-1'))?.complete).toBe(true);
+    expect(state.live.items.get(contentItemKey('turn-1', 'asst-1'))?.complete).toBe(true);
     expect(state.needsTranscriptRefresh).toBe(true);
   });
 
@@ -271,8 +273,8 @@ describe('state reducer (src/tui/native/state.ts)', () => {
       }),
     );
     const key1 = contentItemKey('turn-1', 'partial-1');
-    expect(state.liveItems.get(key1)?.endBytes).toBe(5);
-    expect(state.liveItems.get(key1)?.totalBytes).toBe(100);
+    expect(state.live.items.get(key1)?.endBytes).toBe(5);
+    expect(state.live.items.get(key1)?.totalBytes).toBe(100);
 
     // Next append at offsetBytes: 5 must append cleanly instead of being dropped!
     state = applyNativeSnapshot(
@@ -292,8 +294,8 @@ describe('state reducer (src/tui/native/state.ts)', () => {
         ],
       }),
     );
-    expect(state.liveItems.get(key1)?.text).toBe('hello world');
-    expect(state.liveItems.get(key1)?.endBytes).toBe(11);
+    expect(state.live.items.get(key1)?.text).toBe('hello world');
+    expect(state.live.items.get(key1)?.endBytes).toBe(11);
 
     // Truncated item receiving lifecycle completion with text:null MUST preserve offsetBytes, omittedBytes, prefixKnown
     state = applyNativeSnapshot(
@@ -335,7 +337,7 @@ describe('state reducer (src/tui/native/state.ts)', () => {
         ],
       }),
     );
-    const trunc = state.liveItems.get(contentItemKey('turn-1', 'trunc-1'));
+    const trunc = state.live.items.get(contentItemKey('turn-1', 'trunc-1'));
     expect(trunc?.text).toBe('tail only');
     expect(trunc?.offsetBytes).toBe(40);
     expect(trunc?.endBytes).toBe(49);
@@ -344,8 +346,16 @@ describe('state reducer (src/tui/native/state.ts)', () => {
     expect(trunc?.complete).toBe(true);
 
     // removeOptimisticSend removes only the failed id
-    let optState = applyOptimisticSend(state, { messageId: MSG_UUID_1, body: 'keep', at: NOW });
-    optState = applyOptimisticSend(optState, { messageId: MSG_UUID_2, body: 'drop', at: NOW });
+    let optState = applyOptimisticSend(state, {
+      messageId: MSG_UUID_1,
+      body: 'keep',
+      at: NOW,
+    });
+    optState = applyOptimisticSend(optState, {
+      messageId: MSG_UUID_2,
+      body: 'drop',
+      at: NOW,
+    });
     optState = removeOptimisticSend(optState, MSG_UUID_2);
     expect(optState.optimisticMessages.map((m) => m.messageId)).toEqual([MSG_UUID_1]);
   });
@@ -353,12 +363,18 @@ describe('state reducer (src/tui/native/state.ts)', () => {
   test('maps connection failure codes cleanly to sleeping/archived/blocked/error/reconnecting', () => {
     const base = createInitialNativeClientState({ target: TARGET, isRemote: false });
     expect(
-      applyConnectionFailure(base, { code: 'SESSION_SLEEPING', message: 'sleep', retryable: false })
-        .connectionStatus,
+      applyConnectionFailure(base, {
+        code: 'SESSION_SLEEPING',
+        message: 'sleep',
+        retryable: false,
+      }).connectionStatus,
     ).toBe('sleeping');
     expect(
-      applyConnectionFailure(base, { code: 'ARCHIVED', message: 'archived', retryable: false })
-        .connectionStatus,
+      applyConnectionFailure(base, {
+        code: 'ARCHIVED',
+        message: 'archived',
+        retryable: false,
+      }).connectionStatus,
     ).toBe('archived');
     expect(
       applyConnectionFailure(base, {
@@ -368,12 +384,18 @@ describe('state reducer (src/tui/native/state.ts)', () => {
       }).connectionStatus,
     ).toBe('blocked');
     expect(
-      applyConnectionFailure(base, { code: 'FORBIDDEN', message: 'denied', retryable: false })
-        .connectionStatus,
+      applyConnectionFailure(base, {
+        code: 'FORBIDDEN',
+        message: 'denied',
+        retryable: false,
+      }).connectionStatus,
     ).toBe('error');
     expect(
-      applyConnectionFailure(base, { code: 'UNAVAILABLE', message: 'down', retryable: true })
-        .connectionStatus,
+      applyConnectionFailure(base, {
+        code: 'UNAVAILABLE',
+        message: 'down',
+        retryable: true,
+      }).connectionStatus,
     ).toBe('reconnecting');
   });
 });

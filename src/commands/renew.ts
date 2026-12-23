@@ -35,11 +35,12 @@ export function renewRefusal(
 
 /** The line printed after a successful renewal — names what was kept, because that is the point. */
 export function renewSummary(s: Session, uuid: string): string {
+  const chat = chatOverrideLabel(s);
   const kept = [
     `dir ${s.dir}`,
     `agent ${s.agent}`,
     ...(s.permissionMode !== undefined ? [`mode ${s.permissionMode}`] : []),
-    ...(chatOverrideLabel(s) !== null ? [chatOverrideLabel(s) as string] : []),
+    ...(chat !== null ? [chat] : []),
     ...(s.promptModules.length > 0 ? [`modules ${s.promptModules.join('+')}`] : []),
   ];
   return `renewed ${s.name}: new conversation ${uuid}. Kept: ${kept.join(', ')}.`;
@@ -57,7 +58,7 @@ export function renewSummary(s: Session, uuid: string): string {
  */
 export async function cmdRenew(args: string[] = []): Promise<number> {
   const flags = parseFlags('renew', args, [1, 1]);
-  let name = flags.positionals[0] as string;
+  let name = flags.required(0);
   const force = flags.bool('force');
   const fwd = await forwardIfRemote(name, 'renew', force ? ['--force'] : []);
   if (fwd.done) return fwd.code;

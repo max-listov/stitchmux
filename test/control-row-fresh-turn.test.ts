@@ -72,15 +72,20 @@ test('session.get answers the turn the status file holds now, not the last obser
     expect(operations.get({ target }).turn?.status).toBe('inProgress');
 
     // The turn ends; the status file says so before the next pass.
-    const error = { code: 'runtime_error' as const, message: 'provider.transport: ECONNREFUSED' };
-    await writer.write(snapshot(m, s, { id: 'msg_u', status: 'failed', startedAt, error }));
+    const error = {
+      code: 'runtime_error' as const,
+      message: 'provider.transport: ECONNREFUSED',
+    };
+    await writer.write(
+      snapshot(m, s, { id: 'msg_u', status: 'failed', startedAt, error }),
+    );
     const row = operations.get({ target });
     expect(row.turn).toMatchObject({ status: 'failed', error });
     expect(row.state).toBe('idle');
     // The shared snapshot — and so every watcher — carries the fresh row too.
-    expect(publisher.read().sessions.find((r) => r.identity.session === s.name)?.turn?.status).toBe(
-      'failed',
-    );
+    expect(
+      publisher.read().sessions.find((r) => r.identity.session === s.name)?.turn?.status,
+    ).toBe('failed');
     publisher.close();
   } finally {
     rmSync(root, { recursive: true, force: true });

@@ -29,8 +29,8 @@ export async function forkControlSession(
   create?: typeof createManagedSession,
   validateSelection: typeof validateModelSelection = validateModelSelection,
 ) {
-  const input = NativeForkRequestSchema.parse(raw),
-    sourceTarget = input.target;
+  const input = NativeForkRequestSchema.parse(raw);
+  const sourceTarget = input.target;
   const source = controlTarget(m, sourceTarget, principal);
   if (source.delegation !== undefined)
     throw refusals.errors.DELEGATION_REFUSED({
@@ -40,7 +40,9 @@ export async function forkControlSession(
     const current = controlTarget(m, sourceTarget);
     const targetWorkspace =
       input.workspace === undefined ? current.dir : normalizeWorkspace(input.workspace);
-    const accepted = loadCreateReceipts(m).find((row) => row.requestId === input.requestId);
+    const accepted = loadCreateReceipts(m).find(
+      (row) => row.requestId === input.requestId,
+    );
     if (
       accepted !== undefined &&
       (accepted.forkSource === undefined ||
@@ -51,7 +53,9 @@ export async function forkControlSession(
         accepted.workspace !== targetWorkspace ||
         stableJson(accepted.forkSource.target) !== stableJson(sourceTarget))
     )
-      throw refusals.errors.IDEMPOTENCY_CONFLICT({ message: 'Native fork source changed' });
+      throw refusals.errors.IDEMPOTENCY_CONFLICT({
+        message: 'Native fork source changed',
+      });
     if (accepted === undefined) assertNoContextMutation(m, current);
     const status = readManagedRuntimeStatus(m, current);
     if (accepted === undefined) {
@@ -73,7 +77,9 @@ export async function forkControlSession(
         status.snapshot.turn?.status === 'inProgress' ||
         status.snapshot.pendingRequests.length !== 0
       )
-        throw refusals.errors.FORK_BUSY({ message: 'Native source must be idle before fork' });
+        throw refusals.errors.FORK_BUSY({
+          message: 'Native source must be idle before fork',
+        });
     }
     const pendingInput = readRuntimeInput(m, current);
     if (
@@ -81,7 +87,9 @@ export async function forkControlSession(
       (blockingInbound(m, current, Date.now()).length !== 0 ||
         (pendingInput !== null && pendingInput.phase !== 'accepted'))
     )
-      throw refusals.errors.FORK_BUSY({ message: 'Native source has accepted input pending' });
+      throw refusals.errors.FORK_BUSY({
+        message: 'Native source has accepted input pending',
+      });
     // Asked of the declared capability, not of a list of runtime names: the capability is what the
     // control plane answers `runtime.list` with, and a name list beside it is a second answer that
     // goes stale the moment a runtime gains the operation.
@@ -108,10 +116,13 @@ export async function forkControlSession(
         // The retained store holds only a selection somebody CHANGED; a session running its
         // admission default has none there, and reading only that store called every such session
         // unforkable. The snapshot's own selection is what the session is actually running.
-        selection: readSelection(m, current)?.options ?? status.snapshot?.nativeSelection?.options,
+        selection:
+          readSelection(m, current)?.options ?? status.snapshot?.nativeSelection?.options,
       });
     if (sourceIdentity.selection === undefined)
-      throw refusals.errors.FORK_UNAVAILABLE({ message: 'Native source selection is unavailable' });
+      throw refusals.errors.FORK_UNAVAILABLE({
+        message: 'Native source selection is unavailable',
+      });
     const sourceLaunch = accepted ?? current;
     const modelFlags = modelSelectionFlags(sourceLaunch.modelSelection);
     const flags =

@@ -11,10 +11,10 @@ import {
 import {
   ANTIGRAVITY_UUID_RE,
   type AntigravityConversationSummaryRow,
-  antigravityChildTranscriptPath,
   antigravitySummariesDbPath,
   listAntigravityConversations,
-} from '../agent/antigravity/subagents.ts';
+} from '../agent/antigravity/subagentDb.ts';
+import { antigravityChildTranscriptPath } from '../agent/antigravity/subagents.ts';
 import { parseAntigravityTranscript } from '../agent/antigravity/transcript.ts';
 import { loadPendingSessions } from '../session/pending.ts';
 import { loadSessions } from '../session/registry.ts';
@@ -62,7 +62,7 @@ const transcriptCache = new MtimeCache<TranscriptSummary>();
  * Every Antigravity conversation ID this machine already manages (registered `uuid`, ACP
  * `nativeSession.id`, and in-flight pending adopts), so managed sessions stay out of external discovery.
  */
-export function ownedAntigravityConversations(
+function ownedAntigravityConversations(
   sessions: readonly Session[],
   pending: readonly PendingSession[] = [],
 ): Set<string> {
@@ -99,7 +99,9 @@ function parseWorkspaceDir(raw: string): string | null {
       try {
         const path = fileURLToPath(c);
         if (path.startsWith('/')) return path;
-      } catch {}
+      } catch {
+        // not a file URL: the next candidate decides
+      }
     } else if (c.startsWith('/')) return c;
   }
   return null;
@@ -113,7 +115,9 @@ function parseTimestampMs(raw: string): number | null {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
-function antigravityOrigin(row: AntigravityConversationSummaryRow): ExternalSession['origin'] {
+function antigravityOrigin(
+  row: AntigravityConversationSummaryRow,
+): ExternalSession['origin'] {
   if (row.parentConversationId !== '' || row.nestingDepth > 0) return 'subagent';
   const source = row.source.trim().toLowerCase();
   if (source.includes('vscode')) return 'vscode';
@@ -162,7 +166,11 @@ function readTranscriptSummary(path: string): TranscriptSummary {
           lastMessage = msg;
         if (lastActivityMs !== null && usedTokens !== null && lastMessage !== null) break;
       }
-      return { lastActivityMs, usedTokens, lastMessage: lastMessage ?? messages.at(-1) ?? null };
+      return {
+        lastActivityMs,
+        usedTokens,
+        lastMessage: lastMessage ?? messages.at(-1) ?? null,
+      };
     }) ?? EMPTY_SUMMARY
   );
 }
@@ -230,7 +238,9 @@ export function resolveAntigravityProfileContexts(
     all.push({ profile: binding.name, dataDir: canonical });
   }
   const target =
-    filterProfile === undefined ? all : all.filter((item) => item.profile === filterProfile);
+    filterProfile === undefined
+      ? all
+      : all.filter((item) => item.profile === filterProfile);
   return { all, target };
 }
 
@@ -298,7 +308,8 @@ function collectBulkCandidates(
     if (rows.length === 0) continue;
     const byId = new Map(rows.map((row) => [row.conversationId, row]));
     for (const row of rows) {
-      if (managed.has(row.conversationId) || isManagedDescendant(row, byId, managed)) continue;
+      if (managed.has(row.conversationId) || isManagedDescendant(row, byId, managed))
+        continue;
       const list = byThread.get(row.conversationId) ?? [];
       list.push({ profile: ctx.profile, dataDir: ctx.dataDir, row });
       byThread.set(row.conversationId, list);
@@ -416,7 +427,9 @@ function prepareSingleDiscovery(
     };
   }
   const match = matches[0];
-  return match ? { kind: 'inspect', normalized, match, all } : { kind: 'done', row: null };
+  return match
+    ? { kind: 'inspect', normalized, match, all }
+    : { kind: 'done', row: null };
 }
 
 /**
@@ -449,9 +462,14 @@ export async function discoverAntigravityAsync(
   }
   const prep = prepareBulkDiscovery(m, opts?.profile);
   if (!prep) return [];
-  const inspections = await inspectAntigravityWritersAsync(m, prep.all, prep.inspectTargets, {
-    signal: opts?.signal,
-  });
+  const inspections = await inspectAntigravityWritersAsync(
+    m,
+    prep.all,
+    prep.inspectTargets,
+    {
+      signal: opts?.signal,
+    },
+  );
   return assembleBulkResults(m, prep.byThread, inspections);
 }
 
@@ -465,7 +483,11 @@ export function discoverAntigravityOne(
   if (prep.kind === 'done') return prep.row;
   const inspection = inspectAntigravityThreadWriters(
     m,
-    { profile: prep.match.profile, dataDir: prep.match.dataDir, threadId: prep.normalized },
+    {
+      profile: prep.match.profile,
+      dataDir: prep.match.dataDir,
+      threadId: prep.normalized,
+    },
     prep.all,
   );
   return inspection.runtime?.kind === 'managed'
@@ -484,7 +506,11 @@ export async function discoverAntigravityOneAsync(
   if (prep.kind === 'done') return prep.row;
   const inspection = await inspectAntigravityThreadWritersAsync(
     m,
-    { profile: prep.match.profile, dataDir: prep.match.dataDir, threadId: prep.normalized },
+    {
+      profile: prep.match.profile,
+      dataDir: prep.match.dataDir,
+      threadId: prep.normalized,
+    },
     prep.all,
     { signal: opts?.signal },
   );

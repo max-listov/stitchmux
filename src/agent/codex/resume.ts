@@ -11,7 +11,11 @@ const RolloutSessionMetaSchema = z.looseObject({
 
 export type RolloutReadiness =
   | { status: 'missing'; path: null; detail: 'rollout-missing' }
-  | { status: 'pending'; path: string; detail: 'metadata-unpublished' | 'metadata-invalid' }
+  | {
+      status: 'pending';
+      path: string;
+      detail: 'metadata-unpublished' | 'metadata-invalid';
+    }
   | { status: 'ready'; path: string; detail: null };
 
 /**
@@ -23,7 +27,8 @@ export type RolloutReadiness =
  */
 export function historyFile(s: Session, m: MachineConfig): string | null {
   return (
-    currentRolloutFile(codexRolloutFiles(codexProfile(s, m).sessionsDir, s.uuid))?.path ?? null
+    currentRolloutFile(codexRolloutFiles(codexProfile(s, m).sessionsDir, s.uuid))?.path ??
+    null
   );
 }
 

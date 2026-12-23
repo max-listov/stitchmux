@@ -1,3 +1,4 @@
+import { processEnv } from '../../env.ts';
 import { PLATFORM } from '../../util/home.ts';
 import { closeActiveAntigravityAuthFlows } from './antigravityAuthFlow.ts';
 
@@ -13,7 +14,10 @@ interface ActiveAuthHelper {
 
 const activeAuthHelpers = new Map<string, ActiveAuthHelper>();
 
-function trackAuthHelper(key: string, proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'>): void {
+function trackAuthHelper(
+  key: string,
+  proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'>,
+): void {
   const existing = activeAuthHelpers.get(key);
   if (existing !== undefined) {
     clearTimeout(existing.timer);
@@ -52,7 +56,7 @@ export function closeActiveAuthProcesses(): void {
 
 export function canOpenDesktopBrowser(): boolean {
   if (PLATFORM === 'darwin') return true;
-  return Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+  return Boolean(processEnv.DISPLAY || processEnv.WAYLAND_DISPLAY);
 }
 
 function extractUrl(text: string): string | null {
@@ -80,7 +84,7 @@ export async function launchNonBlockingBrowserAuth(
   envOverrides: Record<string, string>,
 ): Promise<BrowserAuthLaunchResult> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
+  for (const [k, v] of Object.entries(processEnv)) {
     if (v !== undefined) env[k] = v;
   }
   Object.assign(env, envOverrides);
@@ -139,7 +143,8 @@ export async function launchNonBlockingBrowserAuth(
 
   if (!exited && url !== null) {
     trackAuthHelper(key, proc);
-    if (code !== null) return { kind: 'device-code', verificationUrl: url, userCode: code };
+    if (code !== null)
+      return { kind: 'device-code', verificationUrl: url, userCode: code };
     return { kind: 'browser-opened', verificationUrl: url };
   }
 
@@ -156,6 +161,7 @@ export async function launchNonBlockingBrowserAuth(
     kind: 'failed',
     verificationUrl: url,
     reason:
-      captured.trim().slice(0, 200) || `Login command exited with code ${exitCode ?? 'unknown'}`,
+      captured.trim().slice(0, 200) ||
+      `Login command exited with code ${exitCode ?? 'unknown'}`,
   };
 }

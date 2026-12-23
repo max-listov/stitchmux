@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { askPeer, FROM_ANOTHER_MACHINE, NOT_IN_FLEET, type PeerRunner } from '../fleet/askPeer.ts';
+import {
+  askPeer,
+  FROM_ANOTHER_MACHINE,
+  NOT_IN_FLEET,
+  type PeerRunner,
+} from '../fleet/askPeer.ts';
 import { peersOf } from '../fleet/transport.ts';
 import type { MachineConfig } from '../types.ts';
 import { readSearchJournal, SearchJournalEntrySchema } from './searchJournal.ts';
@@ -14,11 +19,10 @@ import { readSearchJournal, SearchJournalEntrySchema } from './searchJournal.ts'
 const PEER_TIMEOUT_MS = 20_000;
 const PEER_CONNECT_SECONDS = 5;
 
-export const SearchReportEntrySchema = SearchJournalEntrySchema.extend({
+const SearchReportEntrySchema = SearchJournalEntrySchema.extend({
   /** The machine whose journal holds the line: where the search was asked. */
   machine: z.string().min(1),
 });
-export type SearchReportEntry = z.infer<typeof SearchReportEntrySchema>;
 
 export const SearchReportJsonSchema = z.strictObject({
   since: z.iso.datetime(),
@@ -61,7 +65,9 @@ const unavailable = (machine: string, error: string): MachineReport => ({
 function reportHere(m: MachineConfig, plan: SearchReportPlan): MachineReport {
   const { entries, unreadable } = readSearchJournal(m, plan.since, plan.until);
   return {
-    machines: [{ machine: m.rcPrefix, status: 'read', searches: entries.length, unreadable }],
+    machines: [
+      { machine: m.rcPrefix, status: 'read', searches: entries.length, unreadable },
+    ],
     entries: entries.map((entry) => ({ ...entry, machine: m.rcPrefix })),
   };
 }
@@ -95,7 +101,10 @@ async function reportThere(
   );
   if (!asked.ok) return unavailable(peer.machine, asked.error);
   const own = asked.answer.machines.filter((row) => row.machine === peer.machine);
-  if (own.length !== 1 || asked.answer.entries.some((entry) => entry.machine !== peer.machine))
+  if (
+    own.length !== 1 ||
+    asked.answer.entries.some((entry) => entry.machine !== peer.machine)
+  )
     return unavailable(peer.machine, FROM_ANOTHER_MACHINE);
   return { machines: own, entries: asked.answer.entries };
 }

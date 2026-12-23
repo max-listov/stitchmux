@@ -24,6 +24,7 @@ import { createControlClient } from '../src/control/transport/client.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
 import type { MachineConfig } from '../src/types.ts';
+import { instance, record } from './helpers/present.ts';
 import { makeMachine } from './helpers.ts';
 
 const tempDirs: string[] = [];
@@ -45,7 +46,7 @@ async function catchError(fn: () => Promise<unknown>): Promise<Record<string, un
   try {
     await fn();
   } catch (error) {
-    return error as Record<string, unknown>;
+    return record(error);
   }
   throw new Error('Expected function to reject');
 }
@@ -96,8 +97,16 @@ describe('OpenCode version parsing and classification', () => {
   });
 
   test('classifies supported 1.18.20–2.x, too-old/prerelease, 3.x+, and unparseable outputs', () => {
-    expect(classifyOpenCodeVersion('1.18.20')).toEqual({ ok: true, version: '1.18.20', major: 1 });
-    expect(classifyOpenCodeVersion('v1.19.6')).toEqual({ ok: true, version: '1.19.6', major: 1 });
+    expect(classifyOpenCodeVersion('1.18.20')).toEqual({
+      ok: true,
+      version: '1.18.20',
+      major: 1,
+    });
+    expect(classifyOpenCodeVersion('v1.19.6')).toEqual({
+      ok: true,
+      version: '1.19.6',
+      major: 1,
+    });
     expect(classifyOpenCodeVersion('1.19.6-beta.1')).toEqual({
       ok: true,
       version: '1.19.6-beta.1',
@@ -137,7 +146,8 @@ describe('OpenCode version parsing and classification', () => {
       version: '1.18.19',
       major: 1,
     });
-    if (!old.ok) expect(old.message).toContain(`requires version ${OPENCODE_MIN_VERSION} or newer`);
+    if (!old.ok)
+      expect(old.message).toContain(`requires version ${OPENCODE_MIN_VERSION} or newer`);
 
     const minPrerelease = classifyOpenCodeVersion('1.18.20-rc.1');
     expect(minPrerelease).toMatchObject({
@@ -201,11 +211,11 @@ echo "opencode v3.0.0"
       thrown = error;
     }
     expect(thrown).toBeInstanceOf(OpenCodeVersionError);
-    expect((thrown as OpenCodeVersionError).reason).toBe('major-unsupported');
-    expect((thrown as OpenCodeVersionError).message).toContain(
+    expect(instance(thrown, OpenCodeVersionError).reason).toBe('major-unsupported');
+    expect(instance(thrown, OpenCodeVersionError).message).toContain(
       'OpenCode 3.x is not supported, found 3.0.0',
     );
-    expect((thrown as OpenCodeVersionError).message).not.toContain(dir);
+    expect(instance(thrown, OpenCodeVersionError).message).not.toContain(dir);
     expect(readFileSync(counterFile, 'utf8').trim().split('\n')).toHaveLength(4);
   });
 
@@ -219,8 +229,8 @@ echo "opencode v3.0.0"
       missingErr = error;
     }
     expect(missingErr).toBeInstanceOf(OpenCodeVersionError);
-    expect((missingErr as OpenCodeVersionError).reason).toBe('exec-failed');
-    expect((missingErr as OpenCodeVersionError).message).not.toContain(dir);
+    expect(instance(missingErr, OpenCodeVersionError).reason).toBe('exec-failed');
+    expect(instance(missingErr, OpenCodeVersionError).message).not.toContain(dir);
   });
 });
 
@@ -242,10 +252,22 @@ describe('OpenCode 3.x refusal across preflight, runtime.list, host.doctor, prof
       join(binDir, 'opencode-300'),
       '#!/bin/sh\necho "opencode v3.0.0"\n',
     );
-    const oc11819 = makeExecutable(join(binDir, 'opencode-11819'), '#!/bin/sh\necho "1.18.19"\n');
-    const ocRc = makeExecutable(join(binDir, 'opencode-rc'), '#!/bin/sh\necho "1.18.20-rc.1"\n');
-    const oc1196 = makeExecutable(join(binDir, 'opencode-1196'), '#!/bin/sh\necho "v1.19.6"\n');
-    const ocGarbage = makeExecutable(join(binDir, 'opencode-bad'), '#!/bin/sh\necho "broken"\n');
+    const oc11819 = makeExecutable(
+      join(binDir, 'opencode-11819'),
+      '#!/bin/sh\necho "1.18.19"\n',
+    );
+    const ocRc = makeExecutable(
+      join(binDir, 'opencode-rc'),
+      '#!/bin/sh\necho "1.18.20-rc.1"\n',
+    );
+    const oc1196 = makeExecutable(
+      join(binDir, 'opencode-1196'),
+      '#!/bin/sh\necho "v1.19.6"\n',
+    );
+    const ocGarbage = makeExecutable(
+      join(binDir, 'opencode-bad'),
+      '#!/bin/sh\necho "broken"\n',
+    );
 
     const m300: MachineConfig = makeMachine({
       rcPrefix: 'host-a',
@@ -255,7 +277,9 @@ describe('OpenCode 3.x refusal across preflight, runtime.list, host.doctor, prof
     });
 
     // 1. preflightOpenCode
-    expect(() => preflightOpenCode(m300)).toThrow('OpenCode 3.x is not supported, found 3.0.0');
+    expect(() => preflightOpenCode(m300)).toThrow(
+      'OpenCode 3.x is not supported, found 3.0.0',
+    );
 
     // 2. openCodeAvailability (runtime.list)
     expect(await openCodeAvailability({ opencodeBin: oc300 })).toEqual({
@@ -311,7 +335,9 @@ describe('OpenCode 3.x refusal across preflight, runtime.list, host.doctor, prof
         setHostProviderBin(m300, { provider: 'opencode', path: oc300 }),
       );
       expect(err300.code).toBe('PRECONDITION_FAILED');
-      expect(String(err300.message)).toContain('OpenCode 3.x is not supported, found 3.0.0');
+      expect(String(err300.message)).toContain(
+        'OpenCode 3.x is not supported, found 3.0.0',
+      );
 
       const errRc = await catchError(() =>
         setHostProviderBin(m300, { provider: 'opencode', path: ocRc }),
@@ -324,7 +350,10 @@ describe('OpenCode 3.x refusal across preflight, runtime.list, host.doctor, prof
       );
       expect(errBad.code).toBe('INVALID_INPUT');
 
-      const okRes = await setHostProviderBin(m300, { provider: 'opencode', path: oc1196 });
+      const okRes = await setHostProviderBin(m300, {
+        provider: 'opencode',
+        path: oc1196,
+      });
       expect(okRes.version).toBe('1.19.6');
     } finally {
       if (prevConfig === undefined) delete process.env.STITCHMUX_CONFIG;
@@ -341,7 +370,9 @@ describe('OpenCode 3.x refusal across preflight, runtime.list, host.doctor, prof
       ),
     );
     expect(catalogErr.code).toBe('UNSUPPORTED');
-    expect(String(catalogErr.message)).toContain('OpenCode 3.x is not supported, found 3.0.0');
+    expect(String(catalogErr.message)).toContain(
+      'OpenCode 3.x is not supported, found 3.0.0',
+    );
     expect(String(catalogErr.message)).not.toContain(dir);
 
     // 6. session.create + model.list + runtime.list over real control server/client
@@ -359,15 +390,21 @@ describe('OpenCode 3.x refusal across preflight, runtime.list, host.doctor, prof
         }),
       );
       expect(createErr.code).toBe('UNSUPPORTED');
-      expect(String(createErr.message)).toContain('OpenCode 3.x is not supported, found 3.0.0');
+      expect(String(createErr.message)).toContain(
+        'OpenCode 3.x is not supported, found 3.0.0',
+      );
       expect(String(createErr.message)).not.toContain(dir);
       // Receipt store must NOT be poisoned by preflight refusal.
       expect(loadCreateReceipts(m300)).toEqual([]);
 
       // model.list via socket also surfaces UNSUPPORTED
-      const modelErr = await catchError(() => client['model.list']({ runtime: 'opencode' }));
+      const modelErr = await catchError(() =>
+        client['model.list']({ runtime: 'opencode' }),
+      );
       expect(modelErr.code).toBe('UNSUPPORTED');
-      expect(String(modelErr.message)).toContain('OpenCode 3.x is not supported, found 3.0.0');
+      expect(String(modelErr.message)).toContain(
+        'OpenCode 3.x is not supported, found 3.0.0',
+      );
 
       // runtime.list via socket also surfaces runtime-version-unsupported
       const runtimes = await client['runtime.list']({});
@@ -425,10 +462,15 @@ describe('OpenCode 3.x refusal across preflight, runtime.list, host.doctor, prof
       ),
     );
     expect(catchErr.code).toBe('UNSUPPORTED');
-    expect(String(catchErr.message)).toContain('OpenCode 3.x is not supported, found 3.0.0');
+    expect(String(catchErr.message)).toContain(
+      'OpenCode 3.x is not supported, found 3.0.0',
+    );
 
     // 8. Transient exec-failed / timeout probe errors map to retryable UNAVAILABLE, not UNSUPPORTED.
-    const ocFailing = makeExecutable(join(binDir, 'opencode-fail'), '#!/bin/sh\nexit 1\n');
+    const ocFailing = makeExecutable(
+      join(binDir, 'opencode-fail'),
+      '#!/bin/sh\nexit 1\n',
+    );
     const mFailing: MachineConfig = makeMachine({
       rcPrefix: 'host-a',
       stateDir,
@@ -462,8 +504,8 @@ describe('OpenCode 3.x refusal across preflight, runtime.list, host.doctor, prof
     // 9. Aborted AbortSignal preserves AbortError instead of collapsing to exec-failed.
     const aborted = new AbortController();
     aborted.abort(new Error('caller cancelled'));
-    await expect(probeOpenCodeVersionAsync(oc1196, 5_000, aborted.signal)).rejects.toThrow(
-      'caller cancelled',
-    );
+    await expect(
+      probeOpenCodeVersionAsync(oc1196, 5_000, aborted.signal),
+    ).rejects.toThrow('caller cancelled');
   });
 });

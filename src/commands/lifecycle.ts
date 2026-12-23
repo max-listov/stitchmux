@@ -3,8 +3,9 @@ import { forwardIfRemote } from '../fleet/forward.ts';
 import { restartSession, stopSession } from '../session/lifecycle.ts';
 import { clearLifecycleBlock } from '../session/lifecycleBlocks.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
-import { WAKE_COMMAND_TIMEOUT_MS, wakeSessionByName } from '../session/sleep/operations.ts';
 import { sleepUnsettled } from '../session/sleep/store.ts';
+import { wakeSessionByName } from '../session/sleep/wake.ts';
+import { WAKE_COMMAND_TIMEOUT_MS } from '../session/sleep/wakeBudget.ts';
 import { startSession } from '../session/start.ts';
 import { lingeringNotice } from '../tmux/tmux.ts';
 import type { MachineConfig } from '../types.ts';
@@ -15,15 +16,18 @@ import {
   type TurnDefaultsChange,
 } from './restartModel.ts';
 
-export async function cmdStart(name: string | undefined): Promise<number> {
-  if (!name) {
-    console.log('usage: stitchmux start <name>   ·   <machine>:<name> for another fleet machine');
+export async function cmdStart(address: string | undefined): Promise<number> {
+  if (!address) {
+    console.log(
+      'usage: stitchmux start <name>   ·   <machine>:<name> for another fleet machine',
+    );
     return 1;
   }
-  const fwd = await forwardIfRemote(name, 'start', [], { timeoutMs: WAKE_COMMAND_TIMEOUT_MS });
+  const fwd = await forwardIfRemote(address, 'start', [], {
+    timeoutMs: WAKE_COMMAND_TIMEOUT_MS,
+  });
   if (fwd.done) return fwd.code;
-  const { session, m } = fwd;
-  name = session;
+  const { session: name, m } = fwd;
   const s = findSession(loadSessions(m), name);
   if (!s) {
     console.log(`unknown session: ${name}`);
@@ -38,15 +42,19 @@ export async function cmdStart(name: string | undefined): Promise<number> {
   return 0;
 }
 
-export async function cmdStop(name: string | undefined, force = false): Promise<number> {
-  if (!name) {
-    console.log('usage: stitchmux stop <name>   ·   <machine>:<name> for another fleet machine');
+export async function cmdStop(
+  address: string | undefined,
+  force = false,
+): Promise<number> {
+  if (!address) {
+    console.log(
+      'usage: stitchmux stop <name>   ·   <machine>:<name> for another fleet machine',
+    );
     return 1;
   }
-  const fwd = await forwardIfRemote(name, 'stop', force ? ['--force'] : []);
+  const fwd = await forwardIfRemote(address, 'stop', force ? ['--force'] : []);
   if (fwd.done) return fwd.code;
-  const { session, m } = fwd;
-  name = session;
+  const { session: name, m } = fwd;
   if (refusesSelf('stop', name, force)) return 1;
   // The ADDRESS is checked before the state, and the two answers stay apart. Without this a typo
   // printed "not running" and exited zero — the most common mistake answered as success, which is
@@ -107,7 +115,9 @@ export async function cmdRestart(
       );
       console.log(`${name}: ${describeTurnDefaultsChange(before, after)}`);
     } catch (error) {
-      console.error(`cannot change ${name}: ${error instanceof Error ? error.message : error}`);
+      console.error(
+        `cannot change ${name}: ${error instanceof Error ? error.message : error}`,
+      );
       return 1;
     }
   }

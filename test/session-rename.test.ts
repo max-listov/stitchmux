@@ -1,7 +1,15 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { commitCursors, loadCursors } from '../src/chat/cursors.ts';
 import { managedPeer, managedPeerKey } from '../src/chat/identity.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
@@ -13,6 +21,7 @@ import { appendSession, findSession, loadSessions } from '../src/session/registr
 import { renameRegisteredSession } from '../src/session/rename.ts';
 import { readLifecycle, writeLifecycle } from '../src/session/status.ts';
 import type { Session } from '../src/types.ts';
+import { present } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 const ROOT = join(import.meta.dir, '..');
@@ -20,7 +29,11 @@ const ROOT = join(import.meta.dir, '..');
 test('renameRegisteredSession preserves metadata, migrates runtime root and chat cursors, and fails closed on conflicts/invalid names', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'stitchmux-rename-'));
   try {
-    const m = makeMachine({ stateDir: join(dir, 'state'), rcPrefix: 'host-a', pluginMode: true });
+    const m = makeMachine({
+      stateDir: join(dir, 'state'),
+      rcPrefix: 'host-a',
+      pluginMode: true,
+    });
     const projectDir = join(dir, 'project');
     mkdirSync(projectDir, { recursive: true });
     const envPath = join(projectDir, '.env.local');
@@ -64,18 +77,18 @@ test('renameRegisteredSession preserves metadata, migrates runtime root and chat
     await writeLifecycle('old-worker', { state: 'idle', ts: Date.now(), event: 'Stop' });
 
     // Negative controls: conflict, invalid name, same name, missing session
-    await expect(renameRegisteredSession(m, 'old-worker', 'other-worker')).rejects.toThrow(
-      /already exists/,
-    );
+    await expect(
+      renameRegisteredSession(m, 'old-worker', 'other-worker'),
+    ).rejects.toThrow(/already exists/);
     await expect(renameRegisteredSession(m, 'old-worker', 'bad name/1')).rejects.toThrow(
       /Invalid session name/,
     );
     await expect(renameRegisteredSession(m, 'old-worker', 'old-worker')).rejects.toThrow(
       /same as the current name/,
     );
-    await expect(renameRegisteredSession(m, 'missing-worker', 'new-worker')).rejects.toThrow(
-      /not registered/,
-    );
+    await expect(
+      renameRegisteredSession(m, 'missing-worker', 'new-worker'),
+    ).rejects.toThrow(/not registered/);
     // Registry remains untouched after all refusals
     expect(findSession(loadSessions(m), 'old-worker')).toBeDefined();
 
@@ -124,7 +137,11 @@ test('renameRegisteredSession preserves metadata, migrates runtime root and chat
 
 test('stitchmux rename CLI and control session.rename rename sessions end-to-end', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'stitchmux-rename-cli-'));
-  const m = makeMachine({ stateDir: join(dir, 'state'), rcPrefix: 'host-a', pluginMode: true });
+  const m = makeMachine({
+    stateDir: join(dir, 'state'),
+    rcPrefix: 'host-a',
+    pluginMode: true,
+  });
   const projectDir = join(dir, 'repo');
   mkdirSync(projectDir, { recursive: true });
   const cfgPath = join(dir, 'machine.json');
@@ -155,7 +172,11 @@ test('stitchmux rename CLI and control session.rename rename sessions end-to-end
     const cli = join(ROOT, 'src', 'cli.ts');
     const runCli = async (args: string[]) => {
       const proc = Bun.spawn([process.execPath, 'run', cli, ...args], {
-        env: { ...process.env, STITCHMUX_CONFIG: cfgPath, STITCHMUX_STATE_DIR: m.stateDir },
+        env: {
+          ...process.env,
+          STITCHMUX_CONFIG: cfgPath,
+          STITCHMUX_STATE_DIR: m.stateDir,
+        },
         stdout: 'pipe',
         stderr: 'pipe',
       });
@@ -180,9 +201,16 @@ test('stitchmux rename CLI and control session.rename rename sessions end-to-end
     // `stitchmux list --json` shows only modern-name
     const listRes = await runCli(['list', '--json']);
     expect(listRes.code).toBe(0);
-    const parsedList = JSON.parse(listRes.stdout) as
-      | Array<{ name: string; rc: string; pinned: boolean }>
-      | { sessions: Array<{ name: string; rc: string; pinned: boolean }> };
+    const parsedList = z
+      .union([
+        z.array(z.looseObject({ name: z.string(), rc: z.string(), pinned: z.boolean() })),
+        z.looseObject({
+          sessions: z.array(
+            z.looseObject({ name: z.string(), rc: z.string(), pinned: z.boolean() }),
+          ),
+        }),
+      ])
+      .parse(JSON.parse(listRes.stdout));
     const listed = Array.isArray(parsedList) ? parsedList : parsedList.sessions;
     expect(listed.map((r) => r.name)).toEqual(['modern-name']);
     expect(listed[0]).toMatchObject({
@@ -194,7 +222,7 @@ test('stitchmux rename CLI and control session.rename rename sessions end-to-end
     // 2. Control API `session.rename` renames modern-name -> final-name
     const renamedSession = findSession(loadSessions(m), 'modern-name');
     expect(renamedSession).toBeDefined();
-    const target = managedPeer(m.rcPrefix, renamedSession as Session);
+    const target = managedPeer(m.rcPrefix, present(renamedSession, 'renamedSession'));
     const receipt = await client['session.rename']({ target, newName: 'final-name' });
     expect(receipt).toMatchObject({
       previousTarget: target,

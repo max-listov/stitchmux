@@ -19,19 +19,34 @@ const ErrorDataSchema = z
   })
   .loose();
 
-function code(name: string, status: number | undefined, retry: boolean): NativeTurnErrorCode {
-  if (name === 'ProviderAuthError' || /auth/i.test(name) || status === 401 || status === 403)
+function code(
+  name: string,
+  status: number | undefined,
+  retry: boolean,
+): NativeTurnErrorCode {
+  if (
+    name === 'ProviderAuthError' ||
+    /auth/i.test(name) ||
+    status === 401 ||
+    status === 403
+  )
     return 'auth_required';
   if (status === 429 || retry || /rate.?limit/i.test(name)) return 'rate_limit';
   return 'runtime_error';
 }
 
 /** A failed turn's error, public-safe: `<native name>: <first line of its message>`. */
-export function openCodeTurnError(error: { name: string; data: unknown }): NativeTurnError {
+export function openCodeTurnError(error: {
+  name: string;
+  data: unknown;
+}): NativeTurnError {
   const data = ErrorDataSchema.safeParse(error.data ?? {});
   const message = data.success ? data.data.message?.trim() : undefined;
   const status = data.success ? data.data.statusCode : undefined;
   const retry = data.success && data.data.retryAfterMs !== undefined;
   const text = message ? `${error.name}: ${message}` : error.name;
-  return makeNativeTurnError(code(error.name, status, retry), sanitizeRuntimeErrorMessage(text));
+  return makeNativeTurnError(
+    code(error.name, status, retry),
+    sanitizeRuntimeErrorMessage(text),
+  );
 }

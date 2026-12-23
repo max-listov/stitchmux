@@ -1,17 +1,20 @@
 import { expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { ApiError } from 'stitchkit/http';
+import { z } from 'zod';
 import { streamRefusal } from '../src/commands/controlNativeStream.ts';
 import {
   controlNativeStreamFrame,
-  controlNativeStreamFrameBytes,
   controlNativeStreamFrames,
+} from '../src/control/schema/nativeStreamContract.ts';
+import {
+  controlNativeStreamFrameBytes,
   NativeStreamFrameUnrepresentable,
   readControlNativeStreamCursor,
   STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
   STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
   STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES,
-} from '../src/control/schema/nativeStreamContract.ts';
+} from '../src/control/schema/nativeStreamWire.ts';
 import { refusals } from '../src/control/schema/refusals.ts';
 
 const target = {
@@ -85,9 +88,13 @@ test('the frame budget is measured on the line a consumer reads, not on the payl
 
 test('an ordinary snapshot passes through whole', () => {
   const value = snapshot(4, 60);
-  expect(rawLineBytes(value)).toBeLessThanOrEqual(STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES);
+  expect(rawLineBytes(value)).toBeLessThanOrEqual(
+    STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
+  );
   const frame = controlNativeStreamFrame(value);
-  const sent = JSON.parse(frame.data) as { records: unknown[]; omittedRecords: number };
+  const sent = z
+    .looseObject({ records: z.array(z.unknown()), omittedRecords: z.number() })
+    .parse(JSON.parse(frame.data));
   expect(sent.records).toHaveLength(4);
   // Nothing was shed, so nothing is counted as shed. A shed count invented for a shed that did not
   // happen is the same lie as any other invented number.
@@ -105,10 +112,12 @@ test('a snapshot too large for the line is shed until it fits, and says how much
     STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
   );
 
-  const sent = JSON.parse(frame.data) as {
-    records: { sequence: number }[];
-    omittedRecords: number;
-  };
+  const sent = z
+    .looseObject({
+      records: z.array(z.looseObject({ sequence: z.number() })),
+      omittedRecords: z.number(),
+    })
+    .parse(JSON.parse(frame.data));
   expect(sent.records.length).toBeGreaterThan(0);
   expect(sent.records.length).toBeLessThan(512);
   // Exactly what was dropped, added to what the snapshot already carried.
@@ -134,7 +143,9 @@ test("the budget comes from the remote transport under it, not from this project
   // `maxChunkBytes * 2` and separately refuses a framed chunk whose `data` exceeds `maxChunkBytes`.
   // That knob's schema maximum and its default are both 32 KiB, so no deployment carries more.
   expect(STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES).toBe(32 * 1024);
-  expect(STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES).toBe(2 * STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES);
+  expect(STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES).toBe(
+    2 * STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
+  );
 
   // The earlier value was this project's own 513 KiB — eight times what the remote transport carries — and a
   // frame sized against it satisfied the contract and died on the remote transport. This pins the relationship
@@ -198,7 +209,9 @@ test('pending requests too large for the line are shed, and the frame says how m
   expect(controlNativeStreamFrameBytes(frame)).toBeLessThanOrEqual(
     STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
   );
-  const sent = JSON.parse(frame.data) as { pending: unknown[]; omittedPending: number };
+  const sent = z
+    .looseObject({ pending: z.array(z.unknown()), omittedPending: z.number() })
+    .parse(JSON.parse(frame.data));
   // Every request had to go — one alone is over the budget — and the count says so. An empty
   // `pending` with no count would read as "the session is asking nothing" while it sits blocked.
   expect(sent.pending).toHaveLength(0);
@@ -211,7 +224,9 @@ test('content comes back once the pending list that displaced it has been shed',
     pending: Array.from({ length: 16 }, (_, i) => pendingRequest(i, 4)),
   };
   const frame = controlNativeStreamFrame(value);
-  const sent = JSON.parse(frame.data) as { records: unknown[]; omittedPending: number };
+  const sent = z
+    .looseObject({ records: z.array(z.unknown()), omittedPending: z.number() })
+    .parse(JSON.parse(frame.data));
   // The records fit easily; they were only shed because the search ran against a pending list that
   // no frame could carry. Searching once and stopping would leave them shed for a reason that no
   // longer applies — an empty conversation beside a shed count, with room to spare.
@@ -225,11 +240,13 @@ test('a small pending request survives while the content around it is shed', () 
     pending: [pendingRequest(0, 0)],
   };
   const frame = controlNativeStreamFrame(value);
-  const sent = JSON.parse(frame.data) as {
-    records: unknown[];
-    pending: unknown[];
-    omittedPending: number;
-  };
+  const sent = z
+    .looseObject({
+      records: z.array(z.unknown()),
+      pending: z.array(z.unknown()),
+      omittedPending: z.number(),
+    })
+    .parse(JSON.parse(frame.data));
   // Pending is shed last, because it is the only part of the frame a human can act on.
   expect(sent.pending).toHaveLength(1);
   expect(sent.omittedPending).toBe(0);
@@ -255,10 +272,12 @@ test('a refusal says whether repeating it can help', () => {
     error: 'FRAME_UNREPRESENTABLE',
     retryable: false,
   });
-  expect(streamRefusal(new Error('Native stream input exceeds its byte budget'))).toEqual({
-    error: 'INPUT_TOO_LARGE',
-    retryable: false,
-  });
+  expect(streamRefusal(new Error('Native stream input exceeds its byte budget'))).toEqual(
+    {
+      error: 'INPUT_TOO_LARGE',
+      retryable: false,
+    },
+  );
   expect(streamRefusal(refusals.errors.SESSION_SLEEPING())).toEqual({
     error: 'SESSION_SLEEPING',
     retryable: false,
@@ -284,11 +303,16 @@ test('the producer prints that refusal on stderr and exits non-zero', async () =
   // consumer: the shape above is what a transport reads back from a producer that gave up.
   const child = Bun.spawn(['bun', 'src/cli.ts', 'control-native-stream'], {
     cwd: resolve('.'),
-    stdin: new TextEncoder().encode('a'.repeat(STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES + 1)),
+    stdin: new TextEncoder().encode(
+      'a'.repeat(STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES + 1),
+    ),
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  const [err, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  const [err, code] = await Promise.all([
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
   expect(code).toBe(1);
   expect(JSON.parse(err)).toEqual({ error: 'INPUT_TOO_LARGE', retryable: false });
 });
@@ -298,7 +322,7 @@ test('many small append records for one assistant item coalesce instead of dropp
   // > 32 KiB in JSON because of per-record envelope overhead) for a single assistant message.
   const chunks = Array.from(
     { length: 141 },
-    (_, i) => `chunk-${String(i).padStart(3, '0')}: ${'абвгд '.repeat(8)}\n`,
+    (_, i) => `chunk-${String(i).padStart(3, '0')}: ${'éééée '.repeat(8)}\n`,
   );
   let offset = 0;
   const appendRecords = chunks.map((chunk, i) => {
@@ -345,30 +369,36 @@ test('many small append records for one assistant item coalesce instead of dropp
     STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
   );
 
-  const sent = JSON.parse(frame.data) as {
-    reset: string | null;
-    omittedRecords: number;
-    records: Array<{
-      itemId: string;
-      offsetBytes: number;
-      omittedBytes: number;
-      prefixKnown: boolean;
-      text: string | null;
-      totalBytes: number;
-      complete: boolean;
-      sequence: number;
-    }>;
-    baseline: Array<{
-      itemId: string;
-      offsetBytes: number;
-      omittedBytes: number;
-      prefixKnown: boolean;
-      text: string | null;
-      totalBytes: number;
-      complete: boolean;
-      sequence: number;
-    }>;
-  };
+  const sent = z
+    .looseObject({
+      reset: z.string().nullable(),
+      omittedRecords: z.number(),
+      records: z.array(
+        z.looseObject({
+          itemId: z.string(),
+          offsetBytes: z.number(),
+          omittedBytes: z.number(),
+          prefixKnown: z.boolean(),
+          text: z.string().nullable(),
+          totalBytes: z.number(),
+          complete: z.boolean(),
+          sequence: z.number(),
+        }),
+      ),
+      baseline: z.array(
+        z.looseObject({
+          itemId: z.string(),
+          offsetBytes: z.number(),
+          omittedBytes: z.number(),
+          prefixKnown: z.boolean(),
+          text: z.string().nullable(),
+          totalBytes: z.number(),
+          complete: z.boolean(),
+          sequence: z.number(),
+        }),
+      ),
+    })
+    .parse(JSON.parse(frame.data));
   const delivered = sent.reset === null ? sent.records : sent.baseline;
   expect(delivered).toHaveLength(1);
   expect(delivered[0]).toMatchObject({
@@ -423,19 +453,23 @@ test('mid-message reconnect preserves the starting byte offset when coalescing a
     STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
   );
   const frame = controlNativeStreamFrame(value);
-  const sent = JSON.parse(frame.data) as {
-    reset: string | null;
-    omittedRecords: number;
-    records: Array<{
-      operation: string;
-      offsetBytes: number;
-      omittedBytes: number;
-      prefixKnown: boolean;
-      text: string | null;
-      totalBytes: number;
-      complete: boolean;
-    }>;
-  };
+  const sent = z
+    .looseObject({
+      reset: z.string().nullable(),
+      omittedRecords: z.number(),
+      records: z.array(
+        z.looseObject({
+          operation: z.string(),
+          offsetBytes: z.number(),
+          omittedBytes: z.number(),
+          prefixKnown: z.boolean(),
+          text: z.string().nullable(),
+          totalBytes: z.number(),
+          complete: z.boolean(),
+        }),
+      ),
+    })
+    .parse(JSON.parse(frame.data));
   expect(sent.reset).toBeNull();
   expect(sent.omittedRecords).toBe(0);
   expect(sent.records).toHaveLength(1);
@@ -503,20 +537,24 @@ test('controlNativeStreamFrames paginates >32 KiB coalesced messages without ski
     expect(new TextEncoder().encode(frame.data).byteLength).toBeLessThanOrEqual(
       STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
     );
-    const parsed = JSON.parse(frame.data) as {
-      generation: string;
-      sequence: number;
-      reset: string | null;
-      omittedRecords: number;
-      records: Array<{
-        operation: string;
-        offsetBytes: number;
-        omittedBytes: number;
-        prefixKnown: boolean;
-        text: string | null;
-        complete: boolean;
-      }>;
-    };
+    const parsed = z
+      .looseObject({
+        generation: z.string(),
+        sequence: z.number(),
+        reset: z.string().nullable(),
+        omittedRecords: z.number(),
+        records: z.array(
+          z.looseObject({
+            operation: z.string(),
+            offsetBytes: z.number(),
+            omittedBytes: z.number(),
+            prefixKnown: z.boolean(),
+            text: z.string().nullable(),
+            complete: z.boolean(),
+          }),
+        ),
+      })
+      .parse(JSON.parse(frame.data));
     const decodedCursor = readControlNativeStreamCursor(frame.cursor, target);
     expect(decodedCursor).toEqual({
       generation: parsed.generation,
@@ -573,10 +611,18 @@ test('controlNativeStreamFrames paginates multi-item baseline across initial + g
   expect(frames.length).toBeGreaterThanOrEqual(2);
   const receivedIds: string[] = [];
   frames.forEach((frame, index) => {
-    const parsed = JSON.parse(frame.data) as {
-      reset: string | null;
-      baseline: Array<{ itemId: string; offsetBytes: number; omittedBytes: number }>;
-    };
+    const parsed = z
+      .looseObject({
+        reset: z.string().nullable(),
+        baseline: z.array(
+          z.looseObject({
+            itemId: z.string(),
+            offsetBytes: z.number(),
+            omittedBytes: z.number(),
+          }),
+        ),
+      })
+      .parse(JSON.parse(frame.data));
     expect(parsed.reset).toBe(index === 0 ? 'initial' : 'gap');
     for (const item of parsed.baseline) {
       expect(item.offsetBytes).toBe(0);

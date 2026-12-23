@@ -1,9 +1,16 @@
 import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { inspectNativeArtifact } from 'stitchkit/files/packaging';
-import { requireUniversalNativePackaging } from '../scripts/native-companion.ts';
+import { desktopSources } from '../scripts/desktop/sources.ts';
+import {
+  nativePlugins,
+  requireUniversalNativePackaging,
+} from '../scripts/native-companion.ts';
+import { DESKTOP_APP } from '../src/boot/desktop/identity.ts';
 import { ensureRoutedPrograms } from '../src/boot/routedInstall.ts';
 
 // Build in the release process shape, outside the test runner's module resolver/cache.
@@ -35,11 +42,28 @@ test('the shipped bundle carries no react-devtools-core import (the specific reg
   expect(readFileSync(out, 'utf8')).not.toContain('from "react-devtools-core"');
 }, 60_000);
 
+test('the shipped bundle draws with production React and still reads the real NODE_ENV', async () => {
+  const out = join(
+    mkdtempSync(join(tmpdir(), 'stitchmux-bundle-react-')),
+    'stitchmux.js',
+  );
+  expect(await buildBundle(out)).toBe(true);
+  const text = readFileSync(out, 'utf8');
+  expect(text).toContain('react-reconciler.production');
+  expect(text).not.toContain('react-reconciler.development');
+  // Which env files a session is kept from depends on it: a value baked in answers for nobody.
+  expect(text).toMatch(/sessionEnvRecipe\(session, processEnv, processEnv\.NODE_ENV\)/);
+  expect(text).not.toMatch(/sessionEnvRecipe\([^)]*"(?:development|production)"\)/);
+}, 60_000);
+
 // StitchKit refuses the Darwin addon inside a bundle built without its packaging plugin, and then
 // the daemon has no exclusive lock and no process identity on macOS. The classification reads the
 // marker the plugin's loader carries, so it answers without running the bundle.
 test('the shipped bundle carries the packaged native loader, not the refusing default', async () => {
-  const out = join(mkdtempSync(join(tmpdir(), 'stitchmux-bundle-native-')), 'stitchmux.js');
+  const out = join(
+    mkdtempSync(join(tmpdir(), 'stitchmux-bundle-native-')),
+    'stitchmux.js',
+  );
   expect(await buildBundle(out)).toBe(true);
   expect(inspectNativeArtifact(readFileSync(out))).toBe('packaged');
 }, 60_000);
@@ -59,7 +83,11 @@ test('the shipped bundle starts with an EMPTY bun cache and NO network (the real
   env.BUN_INSTALL_CACHE_DIR = join(fakeHome, '.bun', 'install', 'cache');
   env.BUN_CONFIG_REGISTRY = 'http://127.0.0.1:1'; // nothing listens → no network install
 
-  const proc = Bun.spawn(['bun', out, 'version'], { env, stdout: 'pipe', stderr: 'pipe' });
+  const proc = Bun.spawn(['bun', out, 'version'], {
+    env,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
@@ -68,6 +96,13 @@ test('the shipped bundle starts with an EMPTY bun cache and NO network (the real
   expect(stderr).not.toContain('Cannot find package');
   expect(code).toBe(0);
   expect(stdout).toContain('stitchmux');
+
+  // Another project's tests call the installed command, and Bun gives them NODE_ENV=test.
+  delete env.STITCHMUX_TEST_HOME;
+  const called = Bun.spawnSync(['bun', out, 'list'], {
+    env: { ...env, NODE_ENV: 'test' },
+  });
+  expect(called.stderr.toString()).not.toContain('test/preload.ts');
 }, 60_000);
 
 test('the shipped bundle carries the routed programs, and each runs on its own', async () => {
@@ -106,16 +141,70 @@ test('the shipped bundle carries the routed programs, and each runs on its own',
       stderr: 'pipe',
     },
   );
-  expect(await new Response(relay.stderr).text()).toContain('usage: stitchmux _peer-read');
+  expect(await new Response(relay.stderr).text()).toContain(
+    'usage: stitchmux _peer-read',
+  );
   expect(await relay.exited).toBe(2);
   const proc = Bun.spawn([process.execPath, app], {
-    stdin: new Response('{"model":{"display_name":"M"},"context_window":{"used_percentage":5}}'),
+    stdin: new Response(
+      '{"model":{"display_name":"M"},"context_window":{"used_percentage":5}}',
+    ),
     stdout: 'pipe',
     stderr: 'pipe',
     env: { ...process.env, HOME: dir, STITCHMUX_SESSION: '' },
   });
   expect(await proc.exited).toBe(0);
 }, 120_000);
+
+test('the shipped bundle carries the sources of the macOS app, byte for byte', async () => {
+  const out = join(mkdtempSync(join(tmpdir(), 'stitchmux-bundle-app-')), 'stitchmux.js');
+  expect(await buildBundle(out)).toBe(true);
+  const [, data, sha256] =
+    /DESKTOP_ARTIFACT = \{\s*"?data"?: "([^"]+)",\s*"?sha256"?: "([0-9a-f]{64})"/.exec(
+      readFileSync(out, 'utf8'),
+    ) ?? [];
+  const bytes = gunzipSync(Buffer.from(data ?? '', 'base64'));
+  expect(createHash('sha256').update(bytes).digest('hex')).toBe(sha256 ?? '');
+  expect(JSON.parse(bytes.toString('utf8'))).toEqual(await desktopSources());
+}, 60_000);
+
+test.skipIf(process.platform !== 'darwin')(
+  'the shipped bundle reports the app and gets past its own sources to the install',
+  async () => {
+    const home = mkdtempSync(join(tmpdir(), 'stitchmux-bundle-app-home-'));
+    const out = join(home, 'stitchmux.js');
+    expect(await buildBundle(out)).toBe(true);
+    const run = async (...args: string[]) => {
+      const child = Bun.spawn([process.execPath, out, 'app', ...args], {
+        env: { ...process.env, HOME: home },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      return { stdout, stderr, code };
+    };
+    const app = join(home, 'Applications', `${DESKTOP_APP.name}.app`);
+    const status = await run('status', '--json');
+    expect(status.code).toBe(0);
+    expect(JSON.parse(status.stdout)).toEqual({
+      installed: false,
+      version: null,
+      running: false,
+      path: app,
+    });
+    // The sources are read before the target is looked at, so this refusal is about the target only
+    // in a bundle that has them; nothing is compiled.
+    mkdirSync(app, { recursive: true });
+    const refused = await run('install', '--no-open');
+    expect(refused.code).not.toBe(0);
+    expect(refused.stderr).toContain('belongs to an unknown app');
+  },
+  60_000,
+);
 
 // A lock records its holder's process birth so a pid reused after a crash reboot cannot pass for a
 // dead writer. On macOS that birth is read through stitchkit's native backend, which its loader
@@ -147,7 +236,7 @@ test.skipIf(process.platform !== 'darwin')(
       target: 'bun',
       naming: { entry: 'app/probe.js' },
       splitting: false,
-      plugins: [native.plugin],
+      plugins: nativePlugins(native),
     });
     expect(built.success).toBe(true);
     expect(built.outputs).toHaveLength(1);
@@ -187,9 +276,9 @@ test.skipIf(process.platform !== 'darwin')(
     if (!selected || !other) throw new Error('Both native targets must be packaged');
     // Installation materializes the host target; qualification adds the other valid addon
     // explicitly to prove that it cannot become a fallback when the host target fails.
-    expect(Buffer.compare(readFileSync(join(installed, selected.outputPath)), selected.bytes)).toBe(
-      0,
-    );
+    expect(
+      Buffer.compare(readFileSync(join(installed, selected.outputPath)), selected.bytes),
+    ).toBe(0);
     await Bun.write(join(installed, other.outputPath), other.bytes);
     // The other valid addon cannot rescue a missing or wrong-architecture selected addon.
     const selectedPath = join(installed, selected.outputPath);

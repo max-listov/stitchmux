@@ -52,7 +52,11 @@ test('a snapshot from a newer daemon reads: unknown state, agent and modelReason
           futureField: { x: 1 },
         }),
         row({ name: 'agent-known', modelReason: 'metrics-unavailable' }),
-        row({ name: 'agent-booting', state: 'starting', modelReason: 'no-assistant-turn' }),
+        row({
+          name: 'agent-booting',
+          state: 'starting',
+          modelReason: 'no-assistant-turn',
+        }),
         row({ name: 'agent-resolved', model: 'claude-opus-5-5', modelReason: null }),
         row({ name: 'agent-old' }),
       ]),
@@ -95,8 +99,12 @@ test('a row that breaks a required field or bound is still refused, not read as 
     row({ contextPercent: 140 }),
     row({ name: undefined }),
   ])
-    expect(MonitoringSnapshotReadSchema.safeParse(snapshot([broken])).success).toBe(false);
-  expect(validateSnapshot(JSON.stringify(snapshot([row({ uuid: 'x' })])), 'host-a')).toMatchObject({
+    expect(MonitoringSnapshotReadSchema.safeParse(snapshot([broken])).success).toBe(
+      false,
+    );
+  expect(
+    validateSnapshot(JSON.stringify(snapshot([row({ uuid: 'x' })])), 'host-a'),
+  ).toMatchObject({
     status: 'unavailable',
     reason: 'invalid',
   });

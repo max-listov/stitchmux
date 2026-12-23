@@ -14,11 +14,13 @@ function stateDisplay(
   isBusy: boolean,
 ): { readonly label: string; readonly color: string } {
   if (state.connectionStatus === 'sleeping') return { label: 'sleeping', color: 'blue' };
-  if (state.connectionStatus === 'waking') return { label: `${spin} waking`, color: 'yellow' };
+  if (state.connectionStatus === 'waking')
+    return { label: `${spin} waking`, color: 'yellow' };
   if (state.connectionStatus === 'archived') return { label: 'archived', color: 'gray' };
   if (state.connectionStatus === 'blocked') return { label: 'blocked', color: 'red' };
   if (state.connectionStatus === 'error') return { label: 'error', color: 'red' };
-  if (state.connectionStatus === 'reconnecting') return { label: 'reconnecting', color: 'yellow' };
+  if (state.connectionStatus === 'reconnecting')
+    return { label: 'reconnecting', color: 'yellow' };
   if (state.connectionStatus === 'connecting')
     return { label: `${spin} connecting`, color: 'yellow' };
   switch (state.sessionState) {
@@ -31,7 +33,10 @@ function stateDisplay(
     case 'waiting-input':
       return { label: 'waiting-input', color: 'magenta' };
     case 'idle':
-      return { label: isBusy ? `${spin} working` : 'idle', color: isBusy ? 'yellow' : 'green' };
+      return {
+        label: isBusy ? `${spin} working` : 'idle',
+        color: isBusy ? 'yellow' : 'green',
+      };
     default:
       return { label: state.sessionState, color: 'gray' };
   }
@@ -48,7 +53,8 @@ function modelAndEffort(state: NativeClientState): {
   let effort: string | null = null;
   if (opts !== null) {
     if ('effort' in opts && opts.effort !== undefined) effort = opts.effort;
-    else if (opts.runtime === 'opencode' && opts.variant !== undefined) effort = opts.variant;
+    else if (opts.runtime === 'opencode' && opts.variant !== undefined)
+      effort = opts.variant;
   }
   return { modelId, label: modelId ?? 'model:—', effort };
 }
@@ -60,7 +66,7 @@ function formatContextUsage(state: NativeClientState): string | null {
   return `${fmtTokens(ctx.usedTokens)}/${fmtTokens(ctx.limitTokens)} (${pct}%)`;
 }
 
-export interface StatusBarProps {
+interface StatusBarProps {
   readonly state: NativeClientState;
   readonly width: number;
   readonly spin: string;
@@ -73,7 +79,8 @@ function StatusBarImpl({ state, width, spin, isBusy }: StatusBarProps) {
   const { modelId, label: modelLabel, effort } = modelAndEffort(state);
   const mark = vendorMark(modelId);
   const ctxText = formatContextUsage(state);
-  const chatText = state.chatEnabled === null ? null : state.chatEnabled ? 'chat on' : 'chat off';
+  const chatText =
+    state.chatEnabled === null ? null : state.chatEnabled ? 'chat on' : 'chat off';
 
   const titleParts = [
     state.target.session,
@@ -88,12 +95,15 @@ function StatusBarImpl({ state, width, spin, isBusy }: StatusBarProps) {
     ...(ctxText !== null ? [`ctx ${ctxText}`] : []),
     ...(chatText !== null ? [chatText] : []),
   ];
-  const line2 = clipWidth(sanitize(metaParts.join(' · ')), Math.max(10, safeW - (mark ? 2 : 0)));
+  const line2 = clipWidth(
+    sanitize(metaParts.join(' · ')),
+    Math.max(10, safeW - (mark ? 2 : 0)),
+  );
 
   return (
-    <Box flexDirection="column" width={safeW}>
-      <Box justifyContent="space-between" width={safeW}>
-        <Txt bold color="cyan">
+    <Box flexDirection='column' width={safeW}>
+      <Box justifyContent='space-between' width={safeW}>
+        <Txt bold color='cyan'>
           {clipWidth(sanitize(line1Left), Math.max(10, safeW - 22))}
         </Txt>
         <Txt bold color={st.color}>

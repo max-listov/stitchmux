@@ -21,7 +21,11 @@ const age = (limits: PlanLimits): number => Date.parse(limits.observedAt);
  * On a tie in time the runtime's own answer wins, then a vendor probe, then a passive status line:
  * a status line never overrides an authoritative probe or native reading at the same timestamp.
  */
-const SOURCE_RANK: Record<PlanLimits['source'], number> = { native: 0, probe: 1, statusline: 2 };
+const SOURCE_RANK: Record<PlanLimits['source'], number> = {
+  native: 0,
+  probe: 1,
+  statusline: 2,
+};
 
 const ANSWER_RANK: Record<PlanLimits['answer'], number> = {
   known: 0,
@@ -35,7 +39,7 @@ const ANSWER_RANK: Record<PlanLimits['answer'], number> = {
  * shortest real quota window across all providers is 5 hours (300 minutes), so 5 minutes cleanly
  * identifies the same bucket without ever conflating consecutive cycles.
  */
-export const WINDOW_BUCKET_TOLERANCE_MS = 5 * 60_000;
+const WINDOW_BUCKET_TOLERANCE_MS = 5 * 60_000;
 
 const parseReset = (window: PlanWindow): number | null => {
   if (window.resetsAt === null) return null;
@@ -48,7 +52,9 @@ const sameWindowBucket = (a: PlanWindow, b: PlanWindow): boolean => {
   const aReset = parseReset(a);
   const bReset = parseReset(b);
   return (
-    aReset !== null && bReset !== null && Math.abs(aReset - bReset) <= WINDOW_BUCKET_TOLERANCE_MS
+    aReset !== null &&
+    bReset !== null &&
+    Math.abs(aReset - bReset) <= WINDOW_BUCKET_TOLERANCE_MS
   );
 };
 
@@ -129,7 +135,10 @@ function evaluateStatuslineWindow(
     if (sameWindowBucket(cur, slW)) {
       return { advance: slW.percent > cur.percent, sameActiveBucket: true };
     }
-    return { advance: slReset > curReset + WINDOW_BUCKET_TOLERANCE_MS, sameActiveBucket: false };
+    return {
+      advance: slReset > curReset + WINDOW_BUCKET_TOLERANCE_MS,
+      sameActiveBucket: false,
+    };
   }
   if (curReset !== null && slReset === null) {
     // A status line can only witness a post-reset null window if it was itself observed after `cur` ended.
@@ -138,14 +147,16 @@ function evaluateStatuslineWindow(
   if (curReset === null && slReset !== null) {
     return {
       advance:
-        slW.percent >= cur.percent || slAt - curObservedAt > planLimitsStaleAfterMs(curSource),
+        slW.percent >= cur.percent ||
+        slAt - curObservedAt > planLimitsStaleAfterMs(curSource),
       sameActiveBucket: false,
     };
   }
   return {
     advance:
       slW.percent > cur.percent ||
-      (slAt - curObservedAt > planLimitsStaleAfterMs(curSource) && slW.percent >= cur.percent),
+      (slAt - curObservedAt > planLimitsStaleAfterMs(curSource) &&
+        slW.percent >= cur.percent),
     sameActiveBucket: false,
   };
 }
@@ -157,12 +168,18 @@ function mergeAuthoritative(pool: readonly PlanLimits[]): {
   entries: Map<string, MergedWindowEntry>;
 } {
   const sorted = [...pool].sort(compareNewestFirst);
-  const base = sorted[0] as PlanLimits;
+  const [base] = sorted;
+  if (base === undefined) throw new Error('nothing to merge');
   const at = age(base);
   let plan = base.plan;
   const entries = new Map<string, MergedWindowEntry>();
   for (const window of base.windows) {
-    entries.set(window.key, { window, observedAt: at, source: base.source, confirmedAt: null });
+    entries.set(window.key, {
+      window,
+      observedAt: at,
+      source: base.source,
+      confirmedAt: null,
+    });
   }
   for (const other of sorted.slice(1)) {
     plan ??= other.plan;
@@ -237,8 +254,12 @@ function pruneCarryoverEntries(
       const stillConfirmed =
         entry.confirmedAt !== null &&
         finalAt - entry.confirmedAt <= planLimitsStaleAfterMs('statusline');
-      const withinOwnStale = finalAt - entry.observedAt <= planLimitsStaleAfterMs(entry.source);
-      if ((!withinOwnStale && !stillConfirmed) || planWindowExpired(entry.window, finalAt)) {
+      const withinOwnStale =
+        finalAt - entry.observedAt <= planLimitsStaleAfterMs(entry.source);
+      if (
+        (!withinOwnStale && !stillConfirmed) ||
+        planWindowExpired(entry.window, finalAt)
+      ) {
         continue;
       }
     }
@@ -249,7 +270,8 @@ function pruneCarryoverEntries(
 
 function mergeStatuslineOnly(pool: readonly PlanLimits[]): PlanLimits {
   const sorted = [...pool].sort(compareOldestFirst);
-  const first = sorted[0] as PlanLimits;
+  const [first] = sorted;
+  if (first === undefined) throw new Error('nothing to merge');
   const firstAt = age(first);
   let observedAt = first.observedAt;
   let observedMs = firstAt;
@@ -391,7 +413,9 @@ function applyStatuslines(
 export function freshestLimits(
   ...candidates: (PlanLimits | null | undefined)[]
 ): PlanLimits | null {
-  const present = candidates.filter((c): c is PlanLimits => c !== null && c !== undefined);
+  const present = candidates.filter(
+    (c): c is PlanLimits => c !== null && c !== undefined,
+  );
   if (present.length === 0) return null;
   const known = present.filter((c) => c.answer === 'known');
   if (known.length === 0) {

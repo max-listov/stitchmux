@@ -16,6 +16,7 @@ import { COMMAND_SCHEMAS } from './answerSchemas.ts';
 import { parseFlags } from './flags.ts';
 import { usageLine } from './help.ts';
 import { msgCancel } from './msgCancel.ts';
+import { msgNow } from './msgNow.ts';
 import { msgPending } from './msgPending.ts';
 import { msgSent } from './msgSent.ts';
 
@@ -47,7 +48,10 @@ async function report(outcome: LetterOutcome, asJson: boolean): Promise<number> 
   return outcome.exitCode;
 }
 
-export async function cmdMsg(args: string[], transport?: RemoteTransport | null): Promise<number> {
+export async function cmdMsg(
+  args: string[],
+  transport?: RemoteTransport | null,
+): Promise<number> {
   const flags = parseFlags('msg', args);
   const positionals = flags.positionals;
   const asJson = flags.bool('json');
@@ -65,7 +69,8 @@ export async function cmdMsg(args: string[], transport?: RemoteTransport | null)
   const authorizationPath = flags.str('communication-authorization');
   if (authorizationPath !== undefined) {
     try {
-      communicationAuthorization = await readCommunicationAuthorization(authorizationPath);
+      communicationAuthorization =
+        await readCommunicationAuthorization(authorizationPath);
     } catch {
       console.error(
         `msg: invalid communication authorization file. ${COMMUNICATION_AUTHORIZATION_HELP}`,
@@ -78,7 +83,7 @@ export async function cmdMsg(args: string[], transport?: RemoteTransport | null)
     await printLine(JSON.stringify(COMMAND_SCHEMAS.msg()));
     return 0;
   }
-  if (asJson && (positionals[0] === 'pending' || positionals[0] === 'cancel')) {
+  if (asJson && ['pending', 'cancel', 'now'].includes(positionals[0] ?? '')) {
     console.error(`msg: --json answers a send and 'sent', not '${positionals[0]}'`);
     return 1;
   }
@@ -91,6 +96,7 @@ export async function cmdMsg(args: string[], transport?: RemoteTransport | null)
 
   if (positionals[0] === 'pending') return msgPending(machine, from, positionals[1]);
   if (positionals[0] === 'sent') return msgSent(machine, from, positionals[1], asJson);
+  if (positionals[0] === 'now') return msgNow(machine, from, positionals[1]);
   if (positionals[0] === 'cancel') return msgCancel(machine, from, positionals[1]);
 
   const to = positionals[0];

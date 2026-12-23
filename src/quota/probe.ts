@@ -1,20 +1,8 @@
 import type { MachineConfig } from '../types.ts';
 import { probeAntigravity } from './probeAntigravity.ts';
-import { probeClaude, profileAuthStatus } from './probeClaude.ts';
+import { probeClaude } from './probeClaude.ts';
 import { probeCodex } from './probeCodex.ts';
 import type { ProbeOutcome, ProbeTarget } from './probeEnv.ts';
-
-/**
- * One account's quota, asked of the vendor's own program or SDK.
- *
- * No token is read or sent by stitchmux: each vendor authenticates itself for the targeted PROFILE
- * (a Claude config directory, Codex home, or Antigravity data directory), so accounts with zero
- * running sessions remain as visible as active ones. Answers carry `source: 'probe'`.
- */
-
-export type { AuthResult } from './probeClaude.ts';
-export type { ProbeOutcome, ProbeTarget } from './probeEnv.ts';
-export { probeAntigravity, probeClaude, probeCodex, profileAuthStatus };
 
 export async function probe(
   m: MachineConfig,

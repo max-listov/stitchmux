@@ -19,7 +19,10 @@ test('small file (< chunk): whole file, trailing newline dropped', () => {
 
 test('large file (> chunk): exact tail lines, complete (no partial first line)', () => {
   // ~2MB = 4× the 512KB chunk → the loop walks multiple windows
-  const lines = Array.from({ length: 60_000 }, (_, i) => `{"n":${i},"pad":"xxxxxxxxxxxxxxxx"}`);
+  const lines = Array.from(
+    { length: 60_000 },
+    (_, i) => `{"n":${i},"pad":"xxxxxxxxxxxxxxxx"}`,
+  );
   const p = tmpFile(`${lines.join('\n')}\n`);
   const tail = readTailLines(p, 120);
   expect(tail.length).toBe(120);
@@ -28,9 +31,9 @@ test('large file (> chunk): exact tail lines, complete (no partial first line)',
 });
 
 test('multibyte chars survive chunk borders', () => {
-  // Cyrillic = 2 bytes/char in UTF-8 → some 512KB border is guaranteed to land mid-char;
+  // é = 2 bytes/char in UTF-8 → some 512KB border is guaranteed to land mid-char;
   // decode-once over the joined buffer must yield zero replacement chars.
-  const lines = Array.from({ length: 40_000 }, (_, i) => `строка-${i}-проверка`);
+  const lines = Array.from({ length: 40_000 }, (_, i) => `lignè-${i}-vérifié`);
   const p = tmpFile(`${lines.join('\n')}\n`);
   const tail = readTailLines(p, 50);
   expect(tail.length).toBe(50);
@@ -44,7 +47,10 @@ test('missing file → [] (no throw)', () => {
 
 /** A line cap bounds nothing when records are huge — this is the shape that made the fleet view
  *  read gigabytes to show a model name. 40 lines × 256KB = 10MB, asked for 2000 lines. */
-function hugeLineFile(count: number, lineBytes: number): { path: string; lines: string[] } {
+function hugeLineFile(
+  count: number,
+  lineBytes: number,
+): { path: string; lines: string[] } {
   const lines = Array.from({ length: count }, (_, i) => `${i}:${'x'.repeat(lineBytes)}`);
   return { path: tmpFile(`${lines.join('\n')}\n`), lines };
 }

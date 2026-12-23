@@ -48,7 +48,8 @@ export function doctorText(r: DoctorReport): string[] {
     const { conversations, folders, problems } = r.claudeTemporary;
     for (const problem of problems) say(`claude: unknown — ${problem}`);
     for (const { name, conversationId, registeredId } of conversations ?? []) {
-      const registry = conversationId === registeredId ? '' : ` (registered ${registeredId})`;
+      const registry =
+        conversationId === registeredId ? '' : ` (registered ${registeredId})`;
       say(`claude: ${name} conversation ${conversationId ?? 'unknown'}${registry}`);
     }
     if (folders?.length) {
@@ -57,7 +58,11 @@ export function doctorText(r: DoctorReport): string[] {
         const size = folder.sizeKiB === null ? 'unknown' : `${folder.sizeKiB} KiB`;
         const holders = folder.openBySessions;
         const label =
-          holders === null ? 'unknown' : holders.length ? holders.join(', ') : 'none observed';
+          holders === null
+            ? 'unknown'
+            : holders.length
+              ? holders.join(', ')
+              : 'none observed';
         say(`  ${size}  ${folder.path}  open by: ${label}`);
       }
     }
@@ -79,7 +84,9 @@ export function doctorText(r: DoctorReport): string[] {
       `remote: ${r.remoteTransport.ready ? `socket ${r.remoteTransport.socket}` : `PROBLEM — no socket at ${r.remoteTransport.socket}`}`,
     );
   if (r.unhonourableModes.length > 0) {
-    say(`perms:  PROBLEM — configured but impossible here: ${r.unhonourableModes.join(', ')}`);
+    say(
+      `perms:  PROBLEM — configured but impossible here: ${r.unhonourableModes.join(', ')}`,
+    );
     say(`        ${escalationRefusal('bypassPermissions', true) ?? ''}`);
   }
   if (r.mutedChat.length > 0) {
@@ -115,9 +122,12 @@ export function doctorText(r: DoctorReport): string[] {
     );
   }
   if (r.launchInputs.length > 0) {
-    say('inputs: what shapes a session besides argv (hashed; a change here shows in RESTART)');
+    say(
+      'inputs: what shapes a session besides argv (hashed; a change here shows in RESTART)',
+    );
     for (const o of r.launchInputs) {
-      const spread = o.variants > 1 ? `, ${o.variants} distinct configurations, e.g.` : ' —';
+      const spread =
+        o.variants > 1 ? `, ${o.variants} distinct configurations, e.g.` : ' —';
       say(`        ${o.reason.padEnd(6)} ${o.sessions} session(s)${spread} ${o.example}`);
     }
   }
@@ -131,7 +141,9 @@ export function doctorText(r: DoctorReport): string[] {
         : o.drifted
           ? ' — file changed since launch, restart to pick it up'
           : '';
-      say(`        ${o.name} — ${o.keys.length} name(s) from ${o.paths.join(', ')}${note}`);
+      say(
+        `        ${o.name} — ${o.keys.length} name(s) from ${o.paths.join(', ')}${note}`,
+      );
     }
   }
   if (stillInheriting.length > 0) {
@@ -152,7 +164,9 @@ export function doctorText(r: DoctorReport): string[] {
     say(
       '        into the supervisor and the launcher passed them to the agent — and to every process it spawns.',
     );
-    say('        A restart now would take them away, so declare them first if they are needed:');
+    say(
+      '        A restart now would take them away, so declare them first if they are needed:',
+    );
     say(
       '        fix: stitchmux env-file --adopt --dry-run   (then without --dry-run, then restart)',
     );
@@ -177,14 +191,18 @@ export function doctorText(r: DoctorReport): string[] {
       '        A running daemon serves from memory, so the fleet looks healthy until something restarts it.',
     );
     say(
-      '        fix: stitchmux update   (restores it), or reinstall: curl -fsSL <releaseUrl>/../install.sh | bash',
+      '        fix: stitchmux update   (restores it), or reinstall: curl -fsSL https://github.com/max-listov/stitchmux/releases/latest/download/install.sh | bash',
     );
   }
   if (r.macos !== null) {
     const app = r.macos.appBundle;
     const expectedBundleId = app.bundleId ?? MACOS_DEFAULT_BUNDLE_ID;
     const formatBundleIds = (ids: readonly string[] | null): string =>
-      ids === null ? '(unreadable)' : ids.length === 0 ? '(missing)' : `[${ids.join(', ')}]`;
+      ids === null
+        ? '(unreadable)'
+        : ids.length === 0
+          ? '(missing)'
+          : `[${ids.join(', ')}]`;
     if (app.valid) {
       if (app.displayName !== null && app.displayName !== MACOS_APP_DISPLAY_NAME) {
         say(
@@ -211,7 +229,9 @@ export function doctorText(r: DoctorReport): string[] {
       }
       if (da.loadedMatchesPlist === false) {
         const spawnNote = da.spawnType ? ` (spawn type: ${da.spawnType})` : '';
-        daemonProblems.push(`loaded launchd definition${spawnNote} differs from ${da.plistPath}`);
+        daemonProblems.push(
+          `loaded launchd definition${spawnNote} differs from ${da.plistPath}`,
+        );
       }
       if (daemonProblems.length > 0) {
         say(
@@ -253,7 +273,9 @@ export function doctorText(r: DoctorReport): string[] {
         }
         if (ta.loadedMatchesPlist === false) {
           const spawnNote = ta.spawnType ? ` (spawn type: ${ta.spawnType})` : '';
-          tmuxProblems.push(`loaded launchd definition${spawnNote} differs from ${ta.plistPath}`);
+          tmuxProblems.push(
+            `loaded launchd definition${spawnNote} differs from ${ta.plistPath}`,
+          );
         }
         const staleLauncher = ta.responsibleRunsInstalledLauncher === false;
         if (staleLauncher) {

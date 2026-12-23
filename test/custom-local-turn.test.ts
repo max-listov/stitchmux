@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { openCustomEngine } from '../src/agent/custom/engine.ts';
 import { normalizeLocalUsage } from '../src/agent/custom/provider.ts';
-import { customFixture as fixture } from './custom-fixture.ts';
+import { customFixture } from './custom-fixture.ts';
+import { fetchStub } from './helpers/present.ts';
 
 /**
  * These turns run against the published OpenAI-compatible adapter, not a mock model.
@@ -18,7 +20,7 @@ const ENDPOINT = 'http://127.0.0.1:1234/v1';
 const LOCAL_MODEL = { provider: 'local', model: 'local/fixture' } as const;
 
 const localFixture = () =>
-  fixture(async (_root, config) => {
+  customFixture(async (_root, config) => {
     config.provider = { kind: 'local', endpoint: ENDPOINT };
     config.models = [
       { selection: { ...LOCAL_MODEL }, contextWindow: 8192, capabilities: ['tools'] },
@@ -36,7 +38,7 @@ interface Attempt {
 function stubEndpoint(respond: (init?: RequestInit) => Response | Promise<Response>) {
   const attempts: Attempt[] = [];
   const original = globalThis.fetch;
-  globalThis.fetch = (async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+  globalThis.fetch = fetchStub(async (input, init) => {
     const headers = new Headers(init?.headers);
     attempts.push({
       url: typeof input === 'string' ? input : input.toString(),
@@ -44,7 +46,7 @@ function stubEndpoint(respond: (init?: RequestInit) => Response | Promise<Respon
       body: JSON.parse(String(init?.body ?? '{}')),
     });
     return await respond(init);
-  }) as typeof globalThis.fetch;
+  });
   const restore = () => {
     globalThis.fetch = original;
   };
@@ -135,12 +137,20 @@ test('counts the local server reports are carried; counts it omits stay unavaila
   // A run's usage is the harness summing its steps, so the run-level provenance is `computed` even
   // from a single step the provider reported. The value is the server's; the arithmetic is ours,
   // and the words say which is which.
-  expect(reported.result.run.usage?.inputTokens).toEqual({ value: 11, provenance: 'computed' });
-  expect(reported.result.run.usage?.outputTokens).toEqual({ value: 4, provenance: 'computed' });
+  expect(reported.result.run.usage?.inputTokens).toEqual({
+    value: 11,
+    provenance: 'computed',
+  });
+  expect(reported.result.run.usage?.outputTokens).toEqual({
+    value: 4,
+    provenance: 'computed',
+  });
 
   // Many local servers omit usage on a streamed response. Mapping that to zero would turn "it did
   // not say" into "it said none", and a later context decision would rest on an invented number.
-  const silent = await turn(() => sse([chunk({ content: 'measured' }, null), chunk({}, 'stop')]));
+  const silent = await turn(() =>
+    sse([chunk({ content: 'measured' }, null), chunk({}, 'stop')]),
+  );
   expect(silent.result.run.usage?.inputTokens).toEqual({ provenance: 'unavailable' });
   expect(silent.result.run.usage?.outputTokens).toEqual({ provenance: 'unavailable' });
   // Local inference reports no price. Zero would be a claim the provider never made.
@@ -251,7 +261,9 @@ test('a streamed tool call is decoded as a tool call, not invented into a text a
   // The tool is an approval tool, so the decoded call stops at a signed approval rather than
   // running. That it stopped here is the proof the call was decoded as a call.
   expect(pending).toHaveLength(1);
-  expect((pending[0] as { signature?: string }).signature).toBeString();
+  expect(
+    z.looseObject({ signature: z.string().optional() }).parse(pending[0]).signature,
+  ).toBeString();
   expect(await Bun.file(join(root, 'effect.txt')).exists()).toBe(false);
   // No assistant prose was manufactured to stand in for the answer that has not happened yet.
   expect(JSON.stringify(result.message.parts)).not.toContain('"type":"text"');

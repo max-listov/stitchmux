@@ -35,5 +35,4 @@ StitchKit 0.70.1 history validator. The failing regression stays enabled; removi
 patching provider history in this adapter or shipping partial approval support is not accepted.
 Publication and rollout require the corrected dependency and complete integrated acceptance.
 
-See [architecture](../architecture/managed-runtime-drivers.md) and the
-[adoption program](../backlog/in-progress/2026-08-30-stitchkit-069-adoption-program.md).
+See [architecture](../architecture/managed-runtime-drivers.md).

@@ -16,7 +16,8 @@ const SafeAbsolutePathSchema = z
   .startsWith('/')
   .max(4_096)
   .refine((value) => !/[\0\r\n]/.test(value) && !value.split('/').includes('..'), {
-    message: 'Path must be a normalized absolute path without control characters or traversal',
+    message:
+      'Path must be a normalized absolute path without control characters or traversal',
   });
 
 /** Explicit host Unix socket exposed inside an OS-sandboxed provider process (e.g. per-space MCP). */
@@ -78,7 +79,8 @@ export function mergeStricterSandboxPolicy(
   a?: SandboxPolicy,
   b?: SandboxPolicy,
 ): SandboxPolicy | undefined {
-  if (a === 'workspace-readonly' || b === 'workspace-readonly') return 'workspace-readonly';
+  if (a === 'workspace-readonly' || b === 'workspace-readonly')
+    return 'workspace-readonly';
   if (a === 'workspace-strict' || b === 'workspace-strict') return 'workspace-strict';
   return undefined;
 }

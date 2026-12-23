@@ -10,6 +10,7 @@ import { admitMessageOrigin } from '../chat/origin.ts';
 import { controlTarget } from '../control/target.ts';
 import { privateRuntimeDirectory, readPrivateJournal } from '../runtime/store.ts';
 import type { ChatPrincipal, MachineConfig } from '../types.ts';
+import { keysOf } from '../util/keysOf.ts';
 import { withLock } from '../util/lock.ts';
 import {
   ApplicationAuthorityCapabilitiesSchema,
@@ -19,7 +20,7 @@ import {
   type ApplicationAuthoritySelectorSchema,
   type ApplicationAuthorityUpdateSchema,
 } from './applicationSchema.ts';
-import { delegationRefused } from './resolve.ts';
+import { delegationRefused } from './refusal.ts';
 
 type Authority = z.infer<typeof ApplicationAuthoritySchema>;
 const OperationSchema = z
@@ -45,11 +46,16 @@ const fingerprint = (value: unknown) =>
   createHash('sha256').update(stableJson(value)).digest('hex');
 type Parent = z.infer<typeof ApplicationAuthoritySelectorSchema>['parent'];
 const root = (m: MachineConfig) => join(m.stateDir, 'control', 'application-authorities');
-const file = (id: string) => `${ApplicationAuthorityOpenSchema.shape.operationId.parse(id)}.json`;
+const file = (id: string) =>
+  `${ApplicationAuthorityOpenSchema.shape.operationId.parse(id)}.json`;
 function read(m: MachineConfig, id: string) {
   return readPrivateJournal(join(root(m), file(id)), RecordSchema, 2 * 1024 * 1024);
 }
-function binding(m: MachineConfig, principal: ChatPrincipal, input: Authority['binding']) {
+function binding(
+  m: MachineConfig,
+  principal: ChatPrincipal,
+  input: Authority['binding'],
+) {
   const origin = admitMessageOrigin(m, principal, input, 'conversation');
   const grant = m.applicationDelegationAuthorities?.find(
     (row) => stableJson(row.binding) === stableJson(input),
@@ -60,7 +66,10 @@ function binding(m: MachineConfig, principal: ChatPrincipal, input: Authority['b
     delegationRefused('Application authority workspace must be canonical');
   return { grant, digest: origin.application.digest };
 }
-export function applicationAuthorityCapabilities(m: MachineConfig, principal: ChatPrincipal) {
+export function applicationAuthorityCapabilities(
+  m: MachineConfig,
+  principal: ChatPrincipal,
+) {
   const bindings = (m.applicationDelegationAuthorities ?? []).filter((grant) => {
     try {
       binding(m, principal, grant.binding);
@@ -124,10 +133,7 @@ export async function openApplicationAuthority(
         issuer(m, principal, prior);
         const original = ApplicationAuthorityOpenSchema.parse(
           Object.fromEntries(
-            Object.keys(ApplicationAuthorityOpenSchema.shape).map((key) => [
-              key,
-              prior[key as keyof Authority],
-            ]),
+            keysOf(ApplicationAuthorityOpenSchema.shape).map((key) => [key, prior[key]]),
           ),
         );
         if (stableJson(original) !== stableJson(input))
@@ -154,7 +160,9 @@ export async function openApplicationAuthority(
         bindingDigest: digest,
         policy: grant.policy,
         issuedAt: new Date(now).toISOString(),
-        expiresAt: new Date(now + Math.min(grant.leaseMs, grant.lifetimeMs)).toISOString(),
+        expiresAt: new Date(
+          now + Math.min(grant.leaseMs, grant.lifetimeMs),
+        ).toISOString(),
         deadlineAt: new Date(now + grant.lifetimeMs).toISOString(),
         closedAt: null,
         lastOperationId: input.operationId,
@@ -176,12 +184,14 @@ export async function updateApplicationAuthority(
   return withLock(
     join(root(m), `${file(input.parent.target.authorityId)}.lock`),
     async () => {
-      const row = exact(m, input.parent),
-        grant = issuer(m, principal, row);
+      const row = exact(m, input.parent);
+      const grant = issuer(m, principal, row);
       const digest = fingerprint({ input, close });
       if (input.operationId === row.operationId)
         delegationRefused('Application authority operation conflicts with open');
-      const prior = row.operations.find((operation) => operation.id === input.operationId);
+      const prior = row.operations.find(
+        (operation) => operation.id === input.operationId,
+      );
       if (prior !== undefined) {
         if (prior.fingerprint !== digest)
           delegationRefused('Application authority operation conflicts');
@@ -272,7 +282,9 @@ export function requireApplicationInput(
     authorization.sourceMessageRef !== row.sourceMessageRef ||
     authorization.userAuthorizationQuote !== row.authorizationQuote
   )
-    delegationRefused('Application input does not match its attested human authorization');
+    delegationRefused(
+      'Application input does not match its attested human authorization',
+    );
 }
 
 /** A run's other lifecycle controls must not bypass its issuer through a generic endpoint. */
@@ -282,8 +294,8 @@ export function authorizeApplicationMutation(
   target: z.infer<typeof ManagedPeerSchema>,
   allowEnded = false,
 ): void {
-  const child = controlTarget(m, target),
-    root = child.delegation?.applicationAuthority;
+  const child = controlTarget(m, target);
+  const root = child.delegation?.applicationAuthority;
   if (root === undefined) return;
   if (principal.kind !== 'managed') {
     requireApplicationAuthority(m, principal, root, allowEnded);

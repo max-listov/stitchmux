@@ -24,7 +24,6 @@ import type {
 } from './config/launchSchema.ts';
 import type {
   MachineConfigSchema,
-  ReleaseSchema,
   TelegramConfigSchema,
 } from './config/machineSchema.ts';
 import type {
@@ -57,7 +56,6 @@ import type {
 export type Session = z.infer<typeof SessionSchema>;
 export type PermissionMode = z.infer<typeof PermissionModeSchema>;
 export type MachineConfig = z.infer<typeof MachineConfigSchema>;
-export type Release = z.infer<typeof ReleaseSchema>;
 export type SessionState = z.infer<typeof SessionStateSchema>;
 export type ContextInfo = z.infer<typeof ContextInfoSchema>;
 export type ListItem = z.infer<typeof ListItemSchema>;

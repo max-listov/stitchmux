@@ -9,7 +9,10 @@ import type { AgentHarnessPendingApproval } from 'stitchkit/agent-runtime/harnes
 import type { ContentBuffer } from '../../content/buffer.ts';
 import type { RuntimeAppliedProfile } from '../../policy/runtimeProfile.ts';
 import type { NativePendingRequest } from '../../runtime/projectionSchema.ts';
-import { NATIVE_RUNTIME_TTL_MS, nativeEventTurn } from '../../runtime/projectionSchema.ts';
+import {
+  NATIVE_RUNTIME_TTL_MS,
+  nativeEventTurn,
+} from '../../runtime/projectionSchema.ts';
 import type { ManagedRuntimeSnapshot } from '../../runtime/schema.ts';
 import type { NativeModelSelection } from '../../runtime/selectionSchema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
@@ -137,7 +140,11 @@ export class CustomProjection {
           : 'idle';
     this.touch();
   }
-  run(id: string, status: NonNullable<ManagedRuntimeSnapshot['turn']>['status'], at: string): void {
+  run(
+    id: string,
+    status: NonNullable<ManagedRuntimeSnapshot['turn']>['status'],
+    at: string,
+  ): void {
     this.value.turn = { id, status, startedAt: at };
     if (status !== 'inProgress') this.content.lifecycle('terminal', id, id, status);
     this.ready();

@@ -48,7 +48,8 @@ which a consumer reads as "that session has nothing to show".
 A fleet reader asks every peer for its session list and its chat log every few seconds, and
 between two reads almost nothing moves. The peer is asked `stitchmux _peer-read list`,
 `stitchmux _peer-read identities` (who its sessions are, for `whois --follow`) or
-`stitchmux _peer-read chat-log -n N`, and the reader names in `--known` the rows it already holds. The
+`stitchmux _peer-read chat-log -n N` (with `--until` and `--between` for older letters, which are neither
+kept nor named), and the reader names in `--known` the rows it already holds. The
 answer is the `list --json` / `chat log --json` envelope with each large array —
 `sessions`, `inventory.sessions`, the log's `rows` — packed as `{ refs, items, volatile? }`: `refs`
 is every row in order as a 16-hex digest of its bytes, and `items` carries only the rows the reader
@@ -471,17 +472,17 @@ an instant `Permission denied (publickey)`, depending on how far ssh gets. Respo
 tells you nothing. The only reliable answer comes from the check above with all three overrides, plus
 looking at the socket itself — whether the path resolves and whether an agent answers on it.
 
-### Дозвон и выполнение — разные пределы
+### Dialling and execution — different limits
 
-Хоп, который обязан состояться (сообщение, проброшенная команда), ждёт установления связи десять
-секунд: медленное рукопожатие — всё-таки рукопожатие. Веерный опрос флота (`fleet`) ждёт три: он
-спрашивает все машины разом, у него есть ячейка «сейчас недостижима», и ждать полный дозвон одной
-лежащей машины — значит отнять свежесть у всех остальных строк. Замерено на чёрной дыре в маршруте:
-10.1 с против 3.2 с, при живом флоте 1.5 с.
+A hop that has to succeed (a message, a forwarded command) waits ten seconds for the connection to
+be established: a slow handshake is still a handshake. The fleet-wide poll (`fleet`) waits three: it
+asks all machines at once, it has a "currently unreachable" cell, and waiting out the full dial of
+one downed machine would take the freshness away from every other row. Measured on a black hole in
+the route: 10.1 s against 3.2 s, with a live fleet at 1.5 s.
 
-Урезается ИМЕННО дозвон, а не общий предел выполнения. Машина, которая приняла соединение и
-перечисляет много сессий, отвечает — а не отсутствует; общий короткий предел нарисовал бы занятую
-машину мёртвой, и это ложь хуже медленного ответа.
+It is the dial that is cut, NOT the overall execution limit. A machine that accepted the connection and
+is listing many sessions is answering — not absent; a short overall limit would paint a busy
+machine dead, and that lie is worse than a slow answer.
 
 ### A hop that fails is not a message that was lost
 
@@ -507,12 +508,43 @@ every pass — and it sends the reader to inspect the one component that is heal
 throws writes the hold itself, carrying the failure's own sentence: a repeating failure is the case
 that most needs a name, because it is the one that never clears on its own.
 
-`msg cancel <task>` withdraws **conditional** mail — deferred or time-delayed — and only from this
-machine's ledger. Immediate mail (`--interrupt`) has no withdrawal at all, and a letter sent across
-the fleet lives in the recipient machine's ledger, where a local tombstone cannot reach it: cancel
-is local-only for the same reason `--after` is. Both limits are printed beside the count, because a
-bare "cancelled 0" is read as "nothing of mine is waiting" — the opposite of the truth in exactly
-the two cases a sender cannot check from here.
+**`msg now <task|letter id>` has a letter that already waits read now.** What was right when the letter was
+written can be wrong an hour later: the recipient goes on without the correction. Withdrawing it and writing
+again gave a second letter with another id, and nothing could be withdrawn from another machine. Now the change of
+mind is one line in `chat-hurry.jsonl`, by the id of the letter (`src/chat/hurry.ts`). The envelope is not touched,
+since retries and receipts compare it. Delivery reads the ledger through that log: a hurried letter waits for neither
+the turn nor its timer, goes ahead of the letters that do, and is settled by its id as before.
+
+- **Who may.** The session that sent it, and the person at the machine (the command line and the app). Another
+  session does not decide what interrupts a colleague.
+- **Another machine.** The letter lives in the ledger there, so `message.now` is executed by that machine's daemon.
+  It sees only which machine asks; that the letter is the caller's own is checked against the outbox here.
+- **A program that takes nothing while it works** (OpenCode): the answer is `next`, and the letter comes when the turn
+  ends.
+
+**A letter that breaks in is read, not only typed.** Three ways, by what the session runs:
+
+| Session | How the letter gets into the running turn |
+|---|---|
+| Claude Code in a terminal | Typed text stands in the program's own queue until the running tool ends. stitchmux looks for the line "to send now" above the composer and presses its chord (`src/chat/programQueue.ts`), with the input closed to everybody else, never at a menu and never over a half-written line. A running command goes on in the background |
+| A session without a terminal, and Codex under its App Server | The mailbox starts turns and takes nothing during one. The letter goes the way of `turn.steer`, under its own id (`src/chat/steerLetter.ts`); an answer that was lost is looked up, not sent again |
+| Another terminal program | Not possible; the letter waits |
+
+A message from an application (`message.send` with `defer: false`) keeps its meaning, the next one in line. An
+application that means the running turn calls `turn.steer`.
+
+**When to break in** is the sender's to judge, and by default nothing does. It is right when the letter changes what
+the recipient is doing now (stop, a correction, a replaced file), when the user waits for the answer or calls it urgent,
+and when the sender stands still until the recipient acts. A status or a receipt waits.
+
+**`msg cancel <task>` withdraws this sender's letters of a task that nobody has read yet, wherever they wait.** A
+letter that waits for the end of a turn or for a timer on this machine is closed in the ledger by the command itself. The
+other two need a daemon. A letter that breaks in may be half way into the session, so the daemon withdraws it under the
+session's admission lock. A letter to another machine lives in the ledger there: `message.cancel` names the session it
+waits for, this machine checks against its outbox that the caller wrote it, and that machine's daemon closes it. Here,
+unlike for `msg now`, the person at the machine does not decide for its sessions. What could not be withdrawn is said by
+name, with exit code 1: no daemon, a machine that does not answer, a letter that has not reached its machine and is still
+being sent, a Codex App thread.
 
 **Who may withdraw a letter is its SESSION, not the life of it that wrote it.** A managed principal
 carries the conversation uuid; that uuid is an instance, and `<machine>:<session>` outlives it —
@@ -522,9 +554,9 @@ gone, and the same session's next life was a stranger to its own outstanding mai
 in the key, so a freed name taken by another provider is a different sender and does not inherit the
 previous owner's queue.
 
-**A count is not an answer.** `cancelled 0` covered four different states at once — nothing of mine
-is waiting, someone else's is, the task name is a typo, and the instance that could retract it is
-gone — and each needs a different next move, so each is said by name. The typo verdict consults the
+**A count is not an answer.** `cancelled 0` covered several states at once — nothing of mine
+is waiting, someone else's is, the task name is a typo — and each needs a different next move, so
+each is said by name. The typo verdict consults the
 outbox as well as the ledger: a task whose only letters went to another machine is known, and
 announcing it as a misspelling one line above the line saying where those letters went sent readers
 hunting a mistake that was not there.

@@ -1,25 +1,22 @@
 #!/usr/bin/env bun
 import { readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { readOwnedCodexStatus } from '../src/agent/codex/owned/status.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { processEnv } from '../src/env.ts';
 import { loadSessions } from '../src/session/registry.ts';
-import { hasSession, killSession, newSession } from '../src/tmux/tmux.ts';
+import { hasTmuxSession, killTmuxSession, newTmuxSession } from '../src/tmux/tmux.ts';
 import { readAcceptanceCommunicationAuthorization } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import { declaredServiceFetch } from './control-client.ts';
 
-const configArgument = process.argv[2];
-if (
-  configArgument === undefined ||
-  !basename(dirname(configArgument)).startsWith('stitchmux-owned-probe-')
-)
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
+
+const config = resolve(process.argv[2] ?? '');
+if (!basename(dirname(config)).startsWith('stitchmux-owned-probe-'))
   throw new Error('Pass an isolated owned-runtime probe machine.json');
-const config = configArgument;
 const root = dirname(config);
 const cli = process.argv[3] ?? join(process.cwd(), 'src/cli.ts');
 const recipeId = 'input-policy';
@@ -33,7 +30,8 @@ function check(value: unknown, message: string): asserts value {
 
 const base = MachineConfigSchema.parse(JSON.parse(readFileSync(config, 'utf8')));
 check(
-  base.stateDir === join(root, 'state') && base.tmuxSocket?.startsWith('stitchmux-owned-'),
+  base.stateDir === join(root, 'state') &&
+    base.tmuxSocket?.startsWith('stitchmux-owned-'),
   'probe is not isolated',
 );
 check(
@@ -58,7 +56,7 @@ const environment: Record<string, string> = {
   STITCHMUX_CACHE_DIR: join(root, 'cache'),
   STITCHMUX_DATA_DIR: join(root, 'data'),
 };
-for (const [key, value] of Object.entries(process.env))
+for (const [key, value] of Object.entries(processEnv))
   if (value !== undefined && environment[key] === undefined) environment[key] = value;
 for (const key of [
   'STITCHMUX_SESSION',
@@ -102,14 +100,14 @@ async function command(args: string[], timeoutMs = 150_000): Promise<string> {
 }
 
 async function restartDaemon(): Promise<void> {
-  await killSession(activeMachine, 'probe-daemon');
+  await killTmuxSession(activeMachine, 'probe-daemon');
   await waitFor(
     'old daemon stopped',
-    async () => !(await hasSession(activeMachine, 'probe-daemon')),
+    async () => !(await hasTmuxSession(activeMachine, 'probe-daemon')),
     10_000,
   );
   await Bun.sleep(300);
-  await newSession(
+  await newTmuxSession(
     activeMachine,
     'probe-daemon',
     root,
@@ -140,7 +138,10 @@ async function expectCode(run: () => Promise<unknown>, code: string): Promise<vo
     await run();
   } catch (error) {
     check(
-      typeof error === 'object' && error !== null && 'code' in error && error.code === code,
+      typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === code,
       `Expected ${code}, got ${String(error)}`,
     );
     return;
@@ -178,7 +179,10 @@ async function requestAndAnswer(
   const input = frame.pending.find((request) => request.kind === 'input');
   check(input !== undefined && input.questions.length > 0, 'exact input request missing');
   const answers = Object.fromEntries(
-    input.questions.map((question) => [question.id, [question.options?.[0]?.label ?? 'Red']]),
+    input.questions.map((question) => [
+      question.id,
+      [question.options?.[0]?.label ?? 'Red'],
+    ]),
   );
   await expectCode(
     () =>
@@ -257,7 +261,9 @@ async function requestAndAnswer(
     ).outcome === 'submitted',
     'identical input response retry lost its receipt',
   );
-  const changedAnswers = Object.fromEntries(Object.entries(answers).map(([id]) => [id, ['Blue']]));
+  const changedAnswers = Object.fromEntries(
+    Object.entries(answers).map(([id]) => [id, ['Blue']]),
+  );
   await expectCode(
     () =>
       remote['native.respond']({
@@ -294,7 +300,8 @@ async function requestAndAnswer(
   };
 }
 
-let target: Awaited<ReturnType<(typeof remote)['session.create']>>['target'] | null = null;
+let target: Awaited<ReturnType<(typeof remote)['session.create']>>['target'] | null =
+  null;
 let archived = false;
 try {
   const createInput = {
@@ -335,7 +342,8 @@ try {
     );
   });
   check(
-    loadSessions(activeMachine).find((item) => item.name === sessionName)?.uuid === target.threadId,
+    loadSessions(activeMachine).find((item) => item.name === sessionName)?.uuid ===
+      target.threadId,
     'provider restart changed native identity',
   );
 
@@ -372,5 +380,8 @@ try {
     }),
   );
 } finally {
-  if (target !== null && !archived) await remote['session.archive']({ target }).catch(() => {});
+  if (target !== null && !archived)
+    await remote['session.archive']({ target }).catch(() => {
+      // the probe may have archived it already
+    });
 }

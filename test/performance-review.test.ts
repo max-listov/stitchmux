@@ -56,7 +56,10 @@ test('performance read cannot configure or reset collection; configuration is ad
     } finally {
       if (lease.outcome === 'leased') lease.lease.release();
     }
-    const reset = await client['daemon.performance.configure']({ enabled: true, reset: true });
+    const reset = await client['daemon.performance.configure']({
+      enabled: true,
+      reset: true,
+    });
     expect(reset.scopes).toEqual([]);
     const stopped = await client['daemon.performance.configure']({ enabled: false });
     expect(stopped.enabled).toBe(false);
@@ -83,7 +86,12 @@ test('peer CLI lists every registered row before observation and after its fresh
   writeFileSync(config, JSON.stringify(m));
   await writeSessionsUnlocked(m, [
     makeSession({ name: 'agent-a', dir: root }),
-    makeSession({ name: 'agent-b', dir: root, uuid: crypto.randomUUID(), archived: true }),
+    makeSession({
+      name: 'agent-b',
+      dir: root,
+      uuid: crypto.randomUUID(),
+      archived: true,
+    }),
   ]);
   const rows = new PeerRows();
   const publisher = new ControlPublisher(m);
@@ -93,7 +101,11 @@ test('peer CLI lists every registered row before observation and after its fresh
   const read = async () => {
     const child = Bun.spawn(
       [process.execPath, join(import.meta.dir, '../src/cli.ts'), '_peer-read', 'list'],
-      { env: { ...process.env, STITCHMUX_CONFIG: config }, stdout: 'pipe', stderr: 'pipe' },
+      {
+        env: { ...process.env, STITCHMUX_CONFIG: config },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
     );
     const [out, err, code] = await Promise.all([
       new Response(child.stdout).text(),
@@ -140,7 +152,9 @@ test('inventory skips isolated invalid rows, retains agent death, and rejects an
   expect([...rows.live]).toEqual(['agent-a']);
   expect([...rows.agentGone]).toEqual(['agent-b']);
   expect([...rows.startedAt]).toEqual([['agent-a', 100]]);
-  expect(() => parsePaneInventory('broken\nforeign|broken||100')).toThrow('no valid rows');
+  expect(() => parsePaneInventory('broken\nforeign|broken||100')).toThrow(
+    'no valid rows',
+  );
   expect(parsePaneInventory('').live.size).toBe(0);
   const roots = parsePaneInventory(
     'broken\nagent-a|%1|%1|100|200|201|24\nagent-b|%2|%2|100|oops|201|24',

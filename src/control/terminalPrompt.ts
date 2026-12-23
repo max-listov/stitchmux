@@ -1,7 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
-import { expectedSelection, menuFingerprint, navigationKey } from '../agent/claude/menuStep.ts';
+import {
+  expectedSelection,
+  menuFingerprint,
+  navigationKey,
+} from '../agent/claude/menuStep.ts';
 import { liveFrame, terminalMenu } from '../agent/claude/prompts.ts';
+import { withSessionRegistryLock } from '../session/registryLock.ts';
+import type { MachineConfig, ManagedPeer } from '../types.ts';
+import { refusals } from './schema/refusals.ts';
+import {
+  TerminalPromptReceiptSchema,
+  type TerminalPromptRespondSchema,
+} from './schema/terminalPrompt.ts';
+import { controlTarget } from './target.ts';
+import { TerminalPane } from './terminalPane.ts';
 
 /** The menu on screen now; a screen whose footer belongs to a frame drawn over is not one. */
 const menuOf = (text: string) => {
@@ -9,17 +22,12 @@ const menuOf = (text: string) => {
   return frame === null ? null : terminalMenu(frame);
 };
 
-import { withSessionRegistryLock } from '../session/registryLock.ts';
-import { listAgentLiveness } from '../tmux/agentPane.ts';
-import { tmuxArgv } from '../tmux/argv.ts';
-import type { MachineConfig, ManagedPeer } from '../types.ts';
-import { run } from '../util/spawn.ts';
-import { refusals } from './schema/refusals.ts';
-import {
-  TerminalPromptReceiptSchema,
-  type TerminalPromptRespondSchema,
-} from './schema/terminalPrompt.ts';
-import { controlTarget } from './target.ts';
+/** A client that knows only the startup menus still reads a permission, and can answer it. */
+function onWire(menu: ReturnType<typeof menuOf>) {
+  if (menu === null) return null;
+  const { kind, ...rest } = menu;
+  return { ...rest, kind: kind === 'permission' ? ('unrecognised' as const) : kind };
+}
 
 type Observation = {
   id: string;
@@ -29,61 +37,29 @@ type Observation = {
   expires: number;
   consumed: boolean;
 };
-const fingerprint = menuFingerprint;
 
 /** One short-lived, single-use observation per exact session. Terminal input is not a provider CAS. */
 export class TerminalPrompts {
   private observations = new Map<string, Observation>();
   constructor(private m: MachineConfig) {}
-  private async pane(target: ManagedPeer) {
-    const session = controlTarget(this.m, target);
-    if (session.agent !== 'claude' || (session.runtime && session.runtime !== 'tui'))
-      throw refusals.errors.UNSUPPORTED({
-        message: 'Terminal menus require an interactive Claude session',
-      });
-    const state = await listAgentLiveness(this.m);
-    const pane = state.agentPanes.get(session.name);
-    if (!pane || !state.live.has(session.name))
-      throw refusals.errors.PRECONDITION_FAILED({
-        message: 'The recorded agent pane is unavailable',
-      });
-    return pane;
-  }
-  private async command(_pane: string, ...args: string[]) {
-    const result = await run(tmuxArgv(this.m, ...args));
-    if (result.code !== 0)
-      throw refusals.errors.PRECONDITION_FAILED({ message: 'The terminal operation failed' });
-    return result.stdout;
-  }
-  private capture(pane: string) {
-    return this.command(pane, 'capture-pane', '-t', pane, '-p');
-  }
-  private generation(pane: string) {
-    return this.command(
-      pane,
-      'display-message',
-      '-p',
-      '-t',
-      pane,
-      '#{pid}:#{pane_id}:#{pane_pid}:#{session_created}',
-    );
-  }
   async read(target: ManagedPeer) {
-    const pane = await this.pane(target);
-    const generation = await this.generation(pane);
-    const text = await this.capture(pane);
-    if (generation !== (await this.generation(pane)))
-      throw refusals.errors.STALE_PROMPT({ message: 'The terminal changed during observation' });
-    const menu = menuOf(text);
+    const pane = await TerminalPane.of(this.m, target);
+    const generation = await pane.generation();
+    const text = await pane.capture();
+    if (generation !== (await pane.generation()))
+      throw refusals.errors.STALE_PROMPT({
+        message: 'The terminal changed during observation',
+      });
+    const menu = onWire(menuOf(text));
     const now = Date.now();
     for (const [key, value] of this.observations)
       if (!value.consumed && value.expires <= now) this.observations.delete(key);
     const previous = this.observations.get(target.threadId);
     if (
       previous &&
-      previous.pane === pane &&
+      previous.pane === pane.id &&
       previous.generation === generation &&
-      previous.fingerprint === fingerprint(text)
+      previous.fingerprint === menuFingerprint(text)
     ) {
       return {
         target,
@@ -93,14 +69,17 @@ export class TerminalPrompts {
       };
     }
     this.observations.delete(target.threadId);
-    if (!menu?.options.length) return { target, menu, observationId: null, expiresAt: null };
+    if (!menu?.options.length)
+      return { target, menu, observationId: null, expiresAt: null };
     if (this.observations.size >= 256)
-      throw refusals.errors.CAPACITY({ message: 'Terminal observation capacity reached' });
+      throw refusals.errors.CAPACITY({
+        message: 'Terminal observation capacity reached',
+      });
     const observation = {
       id: randomUUID(),
-      pane,
+      pane: pane.id,
       generation,
-      fingerprint: fingerprint(text),
+      fingerprint: menuFingerprint(text),
       expires: now + 30_000,
       consumed: false,
     };
@@ -127,19 +106,24 @@ export class TerminalPrompts {
         observation.expires <= Date.now()
       )
         throw stale();
-      const pane = await this.pane(target);
-      if (pane !== observation.pane || (await this.generation(pane)) !== observation.generation)
+      const pane = await TerminalPane.of(this.m, target);
+      if (
+        pane.id !== observation.pane ||
+        (await pane.generation()) !== observation.generation
+      )
         throw stale();
-      // Hold human input while inspecting. Each key is enqueued together with re-closing the gate.
-      await this.command(pane, 'select-pane', '-d', '-t', pane);
-      try {
+      return pane.held(async () => {
         for (let step = 0; step < 20; step++) {
           signal.throwIfAborted();
           controlTarget(this.m, target);
-          if ((await this.generation(pane)) !== observation.generation) throw stale();
-          const text = await this.capture(pane);
+          if ((await pane.generation()) !== observation.generation) throw stale();
+          const text = await pane.capture();
           const menu = menuOf(text);
-          if (fingerprint(text) !== observation.fingerprint || !menu || menu.selected === null)
+          if (
+            menuFingerprint(text) !== observation.fingerprint ||
+            !menu ||
+            menu.selected === null
+          )
             throw stale();
           const desired = menu.options.findIndex((o) => o.id === input.optionId);
           if (desired < 0)
@@ -148,23 +132,7 @@ export class TerminalPrompts {
             });
           observation.consumed = true;
           const key = navigationKey(menu.selected, desired);
-          await this.command(
-            pane,
-            'select-pane',
-            '-e',
-            '-t',
-            pane,
-            ';',
-            'send-keys',
-            '-t',
-            pane,
-            key,
-            ';',
-            'select-pane',
-            '-d',
-            '-t',
-            pane,
-          );
+          await pane.press(key);
           if (key === 'Enter')
             return TerminalPromptReceiptSchema.parse({ ...input, outcome: 'submitted' });
           // Wait for this single navigation key to render; never repeat it against the old selection.
@@ -173,9 +141,10 @@ export class TerminalPrompts {
           while (Date.now() < deadline) {
             signal.throwIfAborted();
             await Bun.sleep(20);
-            const next = await this.capture(pane);
+            const next = await pane.capture();
             const nextMenu = menuOf(next);
-            if (fingerprint(next) !== observation.fingerprint || !nextMenu) throw stale();
+            if (menuFingerprint(next) !== observation.fingerprint || !nextMenu)
+              throw stale();
             // Exactly one option nearer: a jump, a wrap past the end or an unrelated change is not
             // the key's doing, and pressing again from there would be navigating a menu we lost.
             if (nextMenu.selected === expectedSelection(menu.selected, key)) {
@@ -192,9 +161,7 @@ export class TerminalPrompts {
         throw refusals.errors.PROMPT_UNCONFIRMED({
           message: 'Terminal navigation budget exhausted',
         });
-      } finally {
-        await this.command(pane, 'select-pane', '-e', '-t', pane);
-      }
+      });
     });
   }
 }

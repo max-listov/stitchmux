@@ -4,7 +4,12 @@ import { selfExecEnv } from './env.ts';
 // The ONLY place external processes are launched (except the foreground claude in
 // commands/run.ts). Everything is an argv ARRAY → no shell, no quoting, no globbing.
 
-export type RunResult = { code: number; stdout: string; stderr: string; timedOut?: boolean };
+export type RunResult = {
+  code: number;
+  stdout: string;
+  stderr: string;
+  timedOut?: boolean;
+};
 
 /** Kill the child once `timeoutMs` elapses; returns a canceller so the happy path clears the timer.
  *  Needed for anything that talks to the network (ssh): a blackholed route never refuses and never
@@ -49,7 +54,13 @@ function collect(stream: ReadableStream<Uint8Array>): {
     }
     return Buffer.concat(chunks).toString('utf8');
   })();
-  return { text, cancel: () => void reader.cancel().catch(() => {}) };
+  return {
+    text,
+    cancel: () =>
+      void reader.cancel().catch(() => {
+        // the pipe may have closed by itself
+      }),
+  };
 }
 
 export async function run(

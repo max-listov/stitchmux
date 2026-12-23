@@ -23,7 +23,8 @@ test('ensureOnce starts only down, non-archived sessions; re-reads each call', (
       return sessionList;
     },
     // reflects reality: cc-a is up, and anything we start becomes running
-    observe: () => Promise.resolve({ live: new Set<string>(['cc-a', ...started]), agentGone }),
+    observe: () =>
+      Promise.resolve({ live: new Set<string>(['cc-a', ...started]), agentGone }),
     retire,
     followFork: keepPin,
     start: (name: string) => {
@@ -92,7 +93,10 @@ test('a session whose agent pane died while another window kept it alive is take
       makeSession({ name: 'cc-arch', archived: true }),
     ],
     observe: () =>
-      Promise.resolve({ live: new Set<string>(), agentGone: new Set(['cc-a', 'cc-arch']) }),
+      Promise.resolve({
+        live: new Set<string>(),
+        agentGone: new Set(['cc-a', 'cc-arch']),
+      }),
     retire: (name) => {
       events.push(`retire ${name}`);
       return Promise.resolve();
@@ -124,7 +128,8 @@ test('a session whose rows tmux reported unreadably is neither taken down nor st
   const retired: string[] = [];
   const started: string[] = [];
   await ensureOnce({
-    sessions: () => ['agent-a', 'agent-b', 'agent-c'].map((name) => makeSession({ name })),
+    sessions: () =>
+      ['agent-a', 'agent-b', 'agent-c'].map((name) => makeSession({ name })),
     observe: () => Promise.resolve(inventory),
     retire: (name: string) => {
       retired.push(name);

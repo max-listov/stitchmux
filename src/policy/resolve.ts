@@ -1,20 +1,15 @@
 import { stableJson } from '../agent/launch/launchInputs.ts';
 import { policyUnavailable } from './errors.ts';
-import type {
-  AgentPolicies,
-  ApplicationPolicyEvidence,
-  ApplicationPolicyMetadata,
-  ApplicationPolicyReference,
-  MaterializedPolicy,
-  PolicySource,
-} from './schema.ts';
 import {
-  AgentPoliciesSchema,
+  type ApplicationPolicyEvidence,
   ApplicationPolicyEvidenceSchema,
+  type ApplicationPolicyMetadata,
   ApplicationPolicyMetadataSchema,
+  type ApplicationPolicyReference,
   ApplicationPolicyReferenceSchema,
-  MaterializedPolicySchema,
-} from './schema.ts';
+} from './reference.ts';
+import type { AgentPolicies, MaterializedPolicy, PolicySource } from './schema.ts';
+import { AgentPoliciesSchema, MaterializedPolicySchema } from './schema.ts';
 import {
   canonicalAgentPrompt,
   MAX_POLICY_BYTES,
@@ -46,13 +41,17 @@ export function resolveApplicationPolicy(
     seen.add(source.id);
     const body = readPolicySource(ref.data.id, definition.trustedRoots, source);
     totalBytes += Buffer.byteLength(body);
-    if (totalBytes > MAX_POLICY_BYTES) policyUnavailable(ref.data.id, 'composition-size-limit');
+    if (totalBytes > MAX_POLICY_BYTES)
+      policyUnavailable(ref.data.id, 'composition-size-limit');
     return { ...source, body };
   };
   const digest = policySha256(stableJson({ id: ref.data.id, ...definition }));
   if (definition.runtime === 'codex') {
     const instructionSources = definition.instructionSources.map(load);
-    const skills = definition.skills.map((skill) => ({ ...load(skill), name: skill.name }));
+    const skills = definition.skills.map((skill) => ({
+      ...load(skill),
+      name: skill.name,
+    }));
     if (new Set(skills.map((skill) => skill.name)).size !== skills.length)
       policyUnavailable(ref.data.id, 'duplicate-skill-name');
     const metadata = ApplicationPolicyMetadataSchema.parse({
@@ -72,7 +71,12 @@ export function resolveApplicationPolicy(
         ...(skills.length ? ['native-skills'] : []),
       ],
     });
-    return MaterializedPolicySchema.parse({ runtime, metadata, instructionSources, skills });
+    return MaterializedPolicySchema.parse({
+      runtime,
+      metadata,
+      instructionSources,
+      skills,
+    });
   }
   const source = load(definition.agent.source);
   const prompt = canonicalAgentPrompt(ref.data.id, source.body);
@@ -82,7 +86,10 @@ export function resolveApplicationPolicy(
     runtime,
     digest,
     sources: [{ id: source.id, digest: source.sha256, kind: 'agent' }],
-    capabilities: ['native-agent', ...(definition.denyTools.length ? ['tool-denials'] : [])],
+    capabilities: [
+      'native-agent',
+      ...(definition.denyTools.length ? ['tool-denials'] : []),
+    ],
   });
   return MaterializedPolicySchema.parse({
     runtime,

@@ -44,7 +44,8 @@ export function withWaitingQueue(
         signal?.removeEventListener('abort', abort);
         reject(error);
       };
-      const abort = () => leave(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+      const abort = () =>
+        leave(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
       const timer =
         deadline === undefined
           ? undefined
@@ -68,8 +69,10 @@ export function withWaitingQueue(
     // Arrival order: while anyone waits, a newcomer waits behind them instead of taking the slot.
     let wait: 'none' | 'back' | 'front' = waiting.length > 0 ? 'back' : 'none';
     for (;;) {
-      if (wait !== 'none') await waitForTurn(deadline, runOptions.signal, wait === 'front');
-      const timeoutMs = deadline === undefined ? undefined : Math.max(1, deadline - Date.now());
+      if (wait !== 'none')
+        await waitForTurn(deadline, runOptions.signal, wait === 'front');
+      const timeoutMs =
+        deadline === undefined ? undefined : Math.max(1, deadline - Date.now());
       try {
         return await inner.run(key, (context) => settleThenWake(work, context), {
           ...(runOptions.signal ? { signal: runOptions.signal } : {}),

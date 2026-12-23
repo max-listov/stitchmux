@@ -14,7 +14,10 @@ import {
   STATUS_MAX_ITEMS,
 } from '../src/monitoring/schema.ts';
 import { NATIVE_RUNTIME_STARTUP_GRACE_MS } from '../src/runtime/projectionSchema.ts';
-import { type ManagedRuntimeRead, ManagedRuntimeSnapshotSchema } from '../src/runtime/schema.ts';
+import {
+  type ManagedRuntimeRead,
+  ManagedRuntimeSnapshotSchema,
+} from '../src/runtime/schema.ts';
 import { managedRuntimeRoot, readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { isNativeRuntimeStarting } from '../src/runtime/view.ts';
 import {
@@ -108,7 +111,12 @@ test('live DirectSessionHost start over stale producer-stopped status.json repor
   const deadProc = Bun.spawn(['/bin/sh', '-c', 'exit 0']);
   const deadPid = deadProc.pid;
   await deadProc.exited;
-  writeStaleNativeStatus(m, session, deadPid, new Date(Date.now() - 60_000).toISOString());
+  writeStaleNativeStatus(
+    m,
+    session,
+    deadPid,
+    new Date(Date.now() - 60_000).toISOString(),
+  );
 
   try {
     // Launch a real DirectSessionHost supervisor process (simulating `_run` still booting).
@@ -121,7 +129,8 @@ test('live DirectSessionHost start over stale producer-stopped status.json repor
     const inv = await listDirectSupervisors(m);
     const startedAtSec = inv.startedAt.get(session.name);
     expect(startedAtSec).toBe(started.startedAt);
-    if (startedAtSec === undefined) throw new Error('expected live DirectSessionHost startedAt');
+    if (startedAtSec === undefined)
+      throw new Error('expected live DirectSessionHost startedAt');
 
     // Confirm underlying status reader genuinely reports producer-stopped from the dead prior PID.
     const rawRead = readManagedRuntimeStatus(m, session, startedAtSec * 1000 + 2_000);
@@ -130,21 +139,45 @@ test('live DirectSessionHost start over stale producer-stopped status.json repor
 
     // Inside startup window (+2s): monitoring reports `starting`, never `unknown`, and observe does not block.
     const bootingNow = startedAtSec * 1000 + 2_000;
-    const bootingRow = projectMonitoringRow(m, session, startedAtSec, null, UNSEEN, bootingNow);
+    const bootingRow = projectMonitoringRow(
+      m,
+      session,
+      startedAtSec,
+      null,
+      UNSEEN,
+      bootingNow,
+    );
     expect(bootingRow.running).toBe(true);
     expect(bootingRow.state).toBe('starting');
-    expect(observe(m, session, true, null, bootingNow, null, startedAtSec).blocked).toBeNull();
+    expect(
+      observe(m, session, true, null, bootingNow, null, startedAtSec).blocked,
+    ).toBeNull();
 
     // End-to-end wiring: `observeOnce` threads `startedAt` from live DirectSessionHost into
     // `observeWithInputs` (no false `blocked` event) and into the sample callback (`state: 'starting'`).
     const previous = new Map<string, Observed>();
     const observedRowStates: string[] = [];
-    await observeOnce(m, previous, bootingNow, (cfg, s, sStartedAt, pane, seen, inputs) => {
-      if (s.name !== session.name) return;
-      observedRowStates.push(
-        projectMonitoringRow(cfg, s, sStartedAt, pane, seen, bootingNow, null, null, inputs).state,
-      );
-    });
+    await observeOnce(
+      m,
+      previous,
+      bootingNow,
+      (cfg, s, sStartedAt, pane, seen, inputs) => {
+        if (s.name !== session.name) return;
+        observedRowStates.push(
+          projectMonitoringRow(
+            cfg,
+            s,
+            sStartedAt,
+            pane,
+            seen,
+            bootingNow,
+            null,
+            null,
+            inputs,
+          ).state,
+        );
+      },
+    );
     expect(previous.get(session.name)?.running).toBe(true);
     expect(previous.get(session.name)?.blocked).toBeNull();
     expect(observedRowStates).toEqual(['starting']);
@@ -204,12 +237,19 @@ test('live DirectSessionHost start over stale producer-stopped status.json repor
 
     // After startup window expires: stale producer-stopped status.json reverts to `unknown` + blocked observe.
     const expiredNow = startedAtSec * 1000 + NATIVE_RUNTIME_STARTUP_GRACE_MS + 1_000;
-    const expiredRow = projectMonitoringRow(m, session, startedAtSec, null, UNSEEN, expiredNow);
+    const expiredRow = projectMonitoringRow(
+      m,
+      session,
+      startedAtSec,
+      null,
+      UNSEEN,
+      expiredNow,
+    );
     expect(expiredRow.running).toBe(true);
     expect(expiredRow.state).toBe('unknown');
-    expect(observe(m, session, true, null, expiredNow, null, startedAtSec).blocked).toContain(
-      'producer-stopped',
-    );
+    expect(
+      observe(m, session, true, null, expiredNow, null, startedAtSec).blocked,
+    ).toContain('producer-stopped');
   } finally {
     await stopDirectSupervisor(m, session.name);
     rmSync(root, { recursive: true, force: true });
@@ -234,18 +274,18 @@ test('missing status.json reports starting within window while corrupt (invalid)
     // 1. Missing status.json → reason 'missing', state 'starting' inside window, 'unknown' after.
     expect(readManagedRuntimeStatus(m, claude, inWindowNow).reason).toBe('missing');
     expect(readManagedRuntimeStatus(m, codex, inWindowNow).reason).toBe('missing');
-    expect(projectMonitoringRow(m, claude, startedAtSec, null, UNSEEN, inWindowNow).state).toBe(
-      'starting',
-    );
-    expect(projectMonitoringRow(m, codex, startedAtSec, null, UNSEEN, inWindowNow).state).toBe(
-      'starting',
-    );
-    expect(projectMonitoringRow(m, claude, startedAtSec, null, UNSEEN, afterWindowNow).state).toBe(
-      'unknown',
-    );
-    expect(projectMonitoringRow(m, codex, startedAtSec, null, UNSEEN, afterWindowNow).state).toBe(
-      'unknown',
-    );
+    expect(
+      projectMonitoringRow(m, claude, startedAtSec, null, UNSEEN, inWindowNow).state,
+    ).toBe('starting');
+    expect(
+      projectMonitoringRow(m, codex, startedAtSec, null, UNSEEN, inWindowNow).state,
+    ).toBe('starting');
+    expect(
+      projectMonitoringRow(m, claude, startedAtSec, null, UNSEEN, afterWindowNow).state,
+    ).toBe('unknown');
+    expect(
+      projectMonitoringRow(m, codex, startedAtSec, null, UNSEEN, afterWindowNow).state,
+    ).toBe('unknown');
 
     // 2. Corrupt status.json → reason 'invalid', state 'unknown' immediately even inside startup window.
     const claudeFile = join(managedRuntimeRoot(m, claude), 'status.json');
@@ -260,12 +300,12 @@ test('missing status.json reports starting within window while corrupt (invalid)
 
     expect(readManagedRuntimeStatus(m, claude, inWindowNow).reason).toBe('invalid');
     expect(readManagedRuntimeStatus(m, codex, inWindowNow).reason).toBe('invalid');
-    expect(projectMonitoringRow(m, claude, startedAtSec, null, UNSEEN, inWindowNow).state).toBe(
-      'unknown',
-    );
-    expect(projectMonitoringRow(m, codex, startedAtSec, null, UNSEEN, inWindowNow).state).toBe(
-      'unknown',
-    );
+    expect(
+      projectMonitoringRow(m, claude, startedAtSec, null, UNSEEN, inWindowNow).state,
+    ).toBe('unknown');
+    expect(
+      projectMonitoringRow(m, codex, startedAtSec, null, UNSEEN, inWindowNow).state,
+    ).toBe('unknown');
 
     // 3. Direct branch checks on isNativeRuntimeStarting: live+unknown & bootable unavailable
     // reasons return true inside the window and false after, while hard errors always return false.
@@ -295,8 +335,12 @@ test('missing status.json reports starting within window while corrupt (invalid)
         pendingRequests: [],
       }),
     };
-    expect(isNativeRuntimeStarting(liveUnknownRead, startedAtSec, inWindowNow)).toBe(true);
-    expect(isNativeRuntimeStarting(liveUnknownRead, startedAtSec, afterWindowNow)).toBe(false);
+    expect(isNativeRuntimeStarting(liveUnknownRead, startedAtSec, inWindowNow)).toBe(
+      true,
+    );
+    expect(isNativeRuntimeStarting(liveUnknownRead, startedAtSec, afterWindowNow)).toBe(
+      false,
+    );
     for (const reason of ['starting', 'disconnected', 'identity-mismatch']) {
       expect(
         isNativeRuntimeStarting(
@@ -306,7 +350,13 @@ test('missing status.json reports starting within window while corrupt (invalid)
         ),
       ).toBe(true);
     }
-    for (const reason of ['invalid', 'unauthorized', 'oversized', 'clock-skew', 'unavailable']) {
+    for (const reason of [
+      'invalid',
+      'unauthorized',
+      'oversized',
+      'clock-skew',
+      'unavailable',
+    ]) {
       expect(
         isNativeRuntimeStarting(
           { protocol: 1, status: 'unavailable', reason, snapshot: null },

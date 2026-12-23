@@ -1,9 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { readImage } from '../agent/claude/images.ts';
-import { providerFor } from '../agent/index.ts';
 import { codexAppThreadId, isCodexAppToken } from '../chat/identity.ts';
 import { readExactMessage } from '../context/exactMessage.ts';
 import { senderJudge } from '../context/messageSender.ts';
+import { readTranscriptImage } from '../context/transcriptImage.ts';
 import { transcriptJson, transcriptReadJson } from '../context/transcriptJson.ts';
 import type { TranscriptWindowOptions } from '../context/transcriptWindow.ts';
 import { readTranscriptWindow } from '../context/transcriptWindow.ts';
@@ -75,7 +73,7 @@ export function parseOpts(args: string[]): Opts {
       ? 'sensitive'
       : 'smart';
   const opts: Opts = {
-    name: flags.positionals[0] as string,
+    name: flags.required(0),
     flagArgs: flags.flagArgs,
     json: flags.bool('json'),
     lastMessage: flags.bool('last-message'),
@@ -164,15 +162,18 @@ export async function cmdTranscript(args: string[]): Promise<number> {
             dir = found.dir;
             return found.read;
           },
-          searchArgs(o),
+          searchArgs(o, o.search),
           {
             json: o.json,
             target: rc,
-            header: (read) => transcriptReadJson(m, { name, uuid: threadId, dir }, read, rc),
+            header: (read) =>
+              transcriptReadJson(m, { name, uuid: threadId, dir }, read, rc),
           },
         );
       }
-      const window = o.lastMessage ? { tail: LAST_MESSAGE_WINDOW, textLimit: FULL_TEXT_LIMIT } : o;
+      const window = o.lastMessage
+        ? { tail: LAST_MESSAGE_WINDOW, textLimit: FULL_TEXT_LIMIT }
+        : o;
       const { read, dir } = await readExternalTranscript(m, target, window);
       if (o.lastMessage) {
         const last = lastAssistantText(read.messages);
@@ -200,17 +201,19 @@ export async function cmdTranscript(args: string[]): Promise<number> {
   // `--image`: the picture itself, by the address the message carried. Kept off the message so a
   // listing stays cheap — `lastMessage` in `list --json` is read constantly and wants no pictures.
   if (o.image !== undefined) {
-    const path = providerFor(s).historyFile(s, m);
-    if (!path || !existsSync(path)) {
-      console.error(`${name}: transcript file not found`);
-      return 1;
-    }
-    const found = readImage(readFileSync(path, 'utf8').split('\n'), o.image);
+    const found = await readTranscriptImage(
+      m,
+      s,
+      o.image,
+      o.agent ? { agent: o.agent } : {},
+    );
     if ('unavailable' in found) {
       console.error(`${name}: image unavailable (${found.unavailable})`);
       return 1;
     }
-    await printLine(`data:${found.mediaType ?? 'application/octet-stream'};base64,${found.data}`);
+    await printLine(
+      `data:${found.mediaType ?? 'application/octet-stream'};base64,${found.base64}`,
+    );
     return 0;
   }
 
@@ -218,7 +221,8 @@ export async function cmdTranscript(args: string[]): Promise<number> {
   if (o.message !== undefined) {
     const result = await readExactMessage(m, s, o.message);
     if (o.json) await printLine(JSON.stringify(result));
-    else if (result.message === null) console.error(`${name}: ${o.message} — ${result.outcome}`);
+    else if (result.message === null)
+      console.error(`${name}: ${o.message} — ${result.outcome}`);
     else {
       const { message } = result;
       await printLine(
@@ -230,12 +234,16 @@ export async function cmdTranscript(args: string[]): Promise<number> {
   }
 
   if (o.search !== undefined)
-    return runSearch((window) => readTranscriptWindow(m, s, window), searchArgs(o), {
-      json: o.json,
-      target: selfAddress(m, s.name),
-      header: (read) => transcriptReadJson(m, s, read),
-      sender: senderJudge(m, o.agent !== undefined ? '' : s.name),
-    });
+    return runSearch(
+      (window) => readTranscriptWindow(m, s, window),
+      searchArgs(o, o.search),
+      {
+        json: o.json,
+        target: selfAddress(m, s.name),
+        header: (read) => transcriptReadJson(m, s, read),
+        sender: senderJudge(m, o.agent !== undefined ? '' : s.name),
+      },
+    );
 
   // `--last-message`: the agent's final answer as plain text — the "take the report" gesture, so an
   // orchestrator doesn't have to pull a window of JSON and dig the last assistant block out of it.
@@ -263,8 +271,8 @@ export async function cmdTranscript(args: string[]): Promise<number> {
   return 0;
 }
 
-function searchArgs(o: Opts): SearchArgs {
-  const args: SearchArgs = { ...(o.search as NonNullable<Opts['search']>) };
+function searchArgs(o: Opts, search: NonNullable<Opts['search']>): SearchArgs {
+  const args: SearchArgs = { ...search };
   if (o.limit !== undefined) args.limit = o.limit;
   if (o.cursor !== undefined) args.cursor = o.cursor;
   if (o.before !== undefined) args.before = o.before;

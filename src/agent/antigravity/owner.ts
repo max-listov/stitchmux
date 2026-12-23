@@ -24,8 +24,9 @@ import {
 } from '../../context/pump.ts';
 import { contextMutationPending } from '../../context/store.ts';
 import { delegatedAntigravityOptions } from '../../delegation/antigravity.ts';
-import { delegationStopped } from '../../delegation/cancel.ts';
 import { recordDelegationApplied } from '../../delegation/evidence.ts';
+import { delegationStopped } from '../../delegation/stopRecord.ts';
+import { processEnv } from '../../env.ts';
 import { tryNativeAdmission } from '../../runtime/admission.ts';
 import {
   consumeBackgroundStopHint,
@@ -56,6 +57,7 @@ import type { MachineConfig, Session } from '../../types.ts';
 import { linkAbortSignal } from '../../util/abort.ts';
 import { HOME } from '../../util/home.ts';
 import { log } from '../../util/log.ts';
+import { isRecord } from '../../util/record.ts';
 import { sanitizeRuntimeErrorMessage } from '../../util/redactText.ts';
 import { VERSION } from '../../util/version.ts';
 import { verifySessionProfile } from '../claude/namedProfiles.ts';
@@ -98,7 +100,10 @@ import {
 } from './preflight.ts';
 import { AntigravityProjection } from './projection.ts';
 import { AntigravityPromptWatchdog } from './promptWatchdog.ts';
-import { type SubagentDiscoveryStamps, syncAntigravitySubagents } from './subagentDiscovery.ts';
+import {
+  type SubagentDiscoveryStamps,
+  syncAntigravitySubagents,
+} from './subagentDiscovery.ts';
 import {
   antigravitySessionDataDir,
   extractSubagentInvocationsFromTranscript,
@@ -108,11 +113,11 @@ import { SubagentTelemetryCache } from './subagentTelemetry.ts';
 import { AntigravityToolOutputBackfill } from './toolOutputBackfill.ts';
 import { antigravityTranscriptPath } from './transcript.ts';
 import {
-  type AntigravityTurnOutcomeResult,
   createAntigravityWatchPromptOutcome,
   hasAntigravityPlannerResponseDoneAfter,
   readAntigravityLastStepIndex,
 } from './turnOutcome.ts';
+import type { AntigravityTurnOutcomeResult } from './turnOutcomeParse.ts';
 
 /**
  * The single-writer owner of one Antigravity ACP session, built on `stitchkit/agent-executor/acp`.
@@ -177,26 +182,25 @@ async function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** Extract normalized slash commands from an ACP `available_commands_update` notification. */
-export function extractAcpAvailableCommands(update: AcpSessionUpdate): ControlCommand[] | null {
+export function extractAcpAvailableCommands(
+  update: AcpSessionUpdate,
+): ControlCommand[] | null {
   if (update.sessionUpdate !== 'available_commands_update') return null;
   if (!Array.isArray(update.availableCommands)) return null;
   const list: SupportedCommand[] = [];
   const seen = new Set<string>();
-  for (const raw of update.availableCommands) {
-    if (!raw || typeof raw !== 'object') continue;
-    const entry = raw as {
-      name?: unknown;
-      description?: unknown;
-      input?: { hint?: unknown } | null;
-    };
-    const normalized = typeof entry.name === 'string' ? entry.name.trim().replace(/^\/+/, '') : '';
+  for (const entry of update.availableCommands) {
+    if (!isRecord(entry)) continue;
+    const normalized =
+      typeof entry.name === 'string' ? entry.name.trim().replace(/^\/+/, '') : '';
     if (normalized.length === 0) continue;
     const key = normalized.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    const description = typeof entry.description === 'string' ? entry.description : undefined;
+    const description =
+      typeof entry.description === 'string' ? entry.description : undefined;
     const argumentHint =
-      entry.input && typeof entry.input === 'object' && typeof entry.input.hint === 'string'
+      isRecord(entry.input) && typeof entry.input.hint === 'string'
         ? entry.input.hint
         : undefined;
     list.push({
@@ -209,14 +213,21 @@ export function extractAcpAvailableCommands(update: AcpSessionUpdate): ControlCo
 }
 
 export class AntigravityOwner {
-  private admitted: { content: ContentProducer; projection: AntigravityProjection } | null = null;
+  private admitted: {
+    content: ContentProducer;
+    projection: AntigravityProjection;
+  } | null = null;
   private writer: ManagedRuntimeStatusWriter;
   private readonly inputReceipts: AntigravityInputReceipts;
   private driver: AcpDriver | null = null;
   private acpSession: AcpSession | null = null;
   private activeTurn: AgentEngineTurn | null = null;
   private activeTurnId: string | null = null;
-  private midTurnSteerOp: { operationId: string; generation: string; turnId: string } | null = null;
+  private midTurnSteerOp: {
+    operationId: string;
+    generation: string;
+    turnId: string;
+  } | null = null;
   private turnText = '';
   private hadToolCalls = false;
   private activeCompactTurnId: string | null = null;
@@ -268,7 +279,8 @@ export class AntigravityOwner {
   }
 
   private get observation() {
-    if (!this.admitted) throw new Error('Antigravity content requires an admitted ACP session');
+    if (!this.admitted)
+      throw new Error('Antigravity content requires an admitted ACP session');
     return this.admitted;
   }
 
@@ -282,7 +294,8 @@ export class AntigravityOwner {
       isTurnBusy: () => this.activeTurn !== null && this.activeTurnId !== null,
       projection: this.observation.projection,
       resolvedFiles: this.resolvedFiles,
-      syncConfigState: (options, source, turnId) => this.syncConfigState(options, source, turnId),
+      syncConfigState: (options, source, turnId) =>
+        this.syncConfigState(options, source, turnId),
       publishNow: () => this.publishNow(),
       report: this.report,
       onInterruptAccepted: (turnId) => this.armStopUnresponsiveTimer(turnId),
@@ -344,8 +357,8 @@ export class AntigravityOwner {
       const sessionEnv: Record<string, string> = {
         ...launch.extraEnv,
         ...Object.fromEntries(
-          ['STITCHMUX_CONFIG', 'STITCHMUX_CACHE_DIR', 'STITCHMUX_DATA_DIR'].flatMap((name) =>
-            process.env[name] === undefined ? [] : [[name, process.env[name]]],
+          ['STITCHMUX_CONFIG', 'STITCHMUX_CACHE_DIR', 'STITCHMUX_DATA_DIR'].flatMap(
+            (name) => (processEnv[name] === undefined ? [] : [[name, processEnv[name]]]),
           ),
         ),
         STITCHMUX_STATE_DIR: this.m.stateDir,
@@ -358,7 +371,9 @@ export class AntigravityOwner {
 
       const watchPromptOutcome = this.buildWatchPromptOutcome(launch.dataDir);
 
-      const buildDriverConfig = (autoFallback?: { mode: string | null }): AcpDriverConfig =>
+      const buildDriverConfig = (autoFallback?: {
+        mode: string | null;
+      }): AcpDriverConfig =>
         buildAntigravityDriverConfig({
           m: this.m,
           session: this.session,
@@ -374,7 +389,9 @@ export class AntigravityOwner {
           resolveFile: async (reference) => {
             const bytes = this.resolvedFiles.get(reference);
             if (bytes === undefined)
-              throw new Error(`Attached image ${reference} is not retained for this turn`);
+              throw new Error(
+                `Attached image ${reference} is not retained for this turn`,
+              );
             return bytes;
           },
           onUpdate: (event) => this.handleAcpUpdate(event),
@@ -490,13 +507,15 @@ export class AntigravityOwner {
       if (admitted.delegation !== undefined) {
         await registerRuntimeOwnership(this.m, admitted, providerPid);
       } else if (acpSession.providerPid !== undefined) {
-        await registerRuntimeOwnership(this.m, admitted, acpSession.providerPid).catch((error) => {
-          log.warn({
-            msg: 'native antigravity ownership registration skipped',
-            name: admitted.name,
-            err: String(error),
-          });
-        });
+        await registerRuntimeOwnership(this.m, admitted, acpSession.providerPid).catch(
+          (error) => {
+            log.warn({
+              msg: 'native antigravity ownership registration skipped',
+              name: admitted.name,
+              err: String(error),
+            });
+          },
+        );
       }
       // Clients may read native items immediately on observing ready.
       await content.writer.flushPending();
@@ -522,12 +541,19 @@ export class AntigravityOwner {
       //   all future mail delivery once this fresh owner starts with `turn: null`.
       const priorInput = readRuntimeInput(this.m, this.session);
       if (priorInput?.phase === 'dispatching') {
-        await writeRuntimeInput(this.m, this.session, { ...priorInput, phase: 'uncertain' });
+        await writeRuntimeInput(this.m, this.session, {
+          ...priorInput,
+          phase: 'uncertain',
+        });
       } else if (priorInput?.phase === 'accepted' && priorInput.terminal === undefined) {
         const priorTurnId = inputTurnId(priorInput);
         const priorSnapshot =
-          this.priorSnapshotBeforeOpen ?? readPriorManagedRuntimeSnapshot(this.m, admitted);
-        if (priorSnapshot?.turn?.id === priorTurnId && priorSnapshot.turn.status !== 'inProgress') {
+          this.priorSnapshotBeforeOpen ??
+          readPriorManagedRuntimeSnapshot(this.m, admitted);
+        if (
+          priorSnapshot?.turn?.id === priorTurnId &&
+          priorSnapshot.turn.status !== 'inProgress'
+        ) {
           await writeRuntimeInput(this.m, this.session, {
             ...priorInput,
             terminal: priorSnapshot.turn.status,
@@ -541,7 +567,11 @@ export class AntigravityOwner {
             priorSnapshot?.turn?.id === priorTurnId &&
             priorSnapshot.turn.status === 'inProgress'
           ) {
-            this.observation.projection.failTurn(priorTurnId, 'interrupted', 'owner-restarted');
+            this.observation.projection.failTurn(
+              priorTurnId,
+              'interrupted',
+              'owner-restarted',
+            );
             this.observation.content.publish();
             await content.writer.flushPending();
           }
@@ -659,7 +689,9 @@ export class AntigravityOwner {
 
   private serveContext(signal: AbortSignal): void {
     this.contextPump.start(signal, async (contextSignal) => {
-      const api = antigravityContextApi(this.m, this.session, (inner) => this.compactTurn(inner));
+      const api = antigravityContextApi(this.m, this.session, (inner) =>
+        this.compactTurn(inner),
+      );
       const wake = nativeContextWake(this.m, this.session, contextSignal);
       let pending = false;
       try {
@@ -742,7 +774,9 @@ export class AntigravityOwner {
       ).catch(() => undefined);
     }
     if (outcome !== 'completed') {
-      await observeContextFailure(this.m, this.session, this.generation).catch(() => undefined);
+      await observeContextFailure(this.m, this.session, this.generation).catch(
+        () => undefined,
+      );
     }
   }
 
@@ -769,7 +803,10 @@ export class AntigravityOwner {
     const parentContext =
       snap.contextUsage !== undefined
         ? {
-            model: snap.nativeSelection?.model.model ?? this.session.modelSelection?.model ?? null,
+            model:
+              snap.nativeSelection?.model.model ??
+              this.session.modelSelection?.model ??
+              null,
             limitTokens: snap.contextUsage.limitTokens,
           }
         : null;
@@ -814,7 +851,9 @@ export class AntigravityOwner {
     this.observation.projection.setPermissionMode(fromAcpMode(modeOpt?.currentValue));
   }
 
-  private async seedInitialSelection(configOptions: readonly AcpConfigOption[]): Promise<void> {
+  private async seedInitialSelection(
+    configOptions: readonly AcpConfigOption[],
+  ): Promise<void> {
     const modelOpt = configOptions.find((option) => option.category === 'model');
     const effortOpt = configOptions.find((option) => option.category === 'thought_level');
     const modelId = modelOpt?.currentValue ?? this.session.modelSelection?.model;
@@ -850,7 +889,9 @@ export class AntigravityOwner {
     if (advertisedCommands !== null) {
       this.availableCommands = advertisedCommands;
       if (this.admitted && this.session.delegation === undefined) {
-        void writeClaudeCommands(this.m, this.session, advertisedCommands).catch(() => undefined);
+        void writeClaudeCommands(this.m, this.session, advertisedCommands).catch(
+          () => undefined,
+        );
       }
     }
     if (event.duringActiveTurn || !this.admitted) return;
@@ -905,7 +946,10 @@ export class AntigravityOwner {
     }
   }
 
-  private enrichToolDelta(delta: ExecutorDelta, transcriptPath: string | null): ExecutorDelta {
+  private enrichToolDelta(
+    delta: ExecutorDelta,
+    transcriptPath: string | null,
+  ): ExecutorDelta {
     if (delta.type === 'tool-call') {
       this.toolOutputBackfill.recordCall(delta);
       return delta;
@@ -920,7 +964,11 @@ export class AntigravityOwner {
   private flushPendingToolOutputs(force: boolean): boolean {
     if (!this.admitted || !this.toolOutputBackfill.hasPending()) return false;
     const transcriptPath = antigravityTranscriptPath(this.session, this.m);
-    const matches = this.toolOutputBackfill.pollPending(transcriptPath, Date.now(), force);
+    const matches = this.toolOutputBackfill.pollPending(
+      transcriptPath,
+      Date.now(),
+      force,
+    );
     if (matches.length === 0) return false;
     let sawSubagent = false;
     for (const match of matches) {
@@ -941,7 +989,10 @@ export class AntigravityOwner {
     );
   }
 
-  private syncBackgroundFromTranscript(transcriptPath: string | null, force = false): boolean {
+  private syncBackgroundFromTranscript(
+    transcriptPath: string | null,
+    force = false,
+  ): boolean {
     if (!this.admitted) return false;
     const projection = this.admitted.projection;
     const pendingCommands = projection.pendingInFlightCommands();
@@ -1102,7 +1153,9 @@ export class AntigravityOwner {
               name: this.session.name,
               turnId: ctx.turnId,
             });
-            await this.acpSession.steerTurn({ input: [{ type: 'text', text: 'continue' }] });
+            await this.acpSession.steerTurn({
+              input: [{ type: 'text', text: 'continue' }],
+            });
             return undefined;
           } catch (error) {
             log.warn({
@@ -1131,7 +1184,9 @@ export class AntigravityOwner {
       const limit: NativeUsageLimit = {
         reason: meta.override.message.slice(0, 512),
         ...(meta.resetsAt === undefined ? {} : { resetsAt: meta.resetsAt }),
-        ...(meta.validationUrl === undefined ? {} : { validationUrl: meta.validationUrl }),
+        ...(meta.validationUrl === undefined
+          ? {}
+          : { validationUrl: meta.validationUrl }),
       };
       this.admitted.projection.setUsageLimit(limit);
     }
@@ -1168,7 +1223,8 @@ export class AntigravityOwner {
   }
 
   private async checkPromptWatchdog(): Promise<void> {
-    if (!this.admitted || !this.promptWatchdog.armed || this.activeTurnId === null) return;
+    if (!this.admitted || !this.promptWatchdog.armed || this.activeTurnId === null)
+      return;
     const snap = this.admitted.projection.snapshot();
     const dataDir = this.dataDir ?? antigravitySessionDataDir(this.session, this.m);
     const sessionId = this.session.nativeSession?.id;
@@ -1230,7 +1286,9 @@ export class AntigravityOwner {
     const dataDir = this.dataDir ?? antigravitySessionDataDir(this.session, this.m);
     const sessionId = this.session.nativeSession?.id;
     this.turnBaselineStep =
-      sessionId !== undefined ? (readAntigravityLastStepIndex(dataDir, sessionId) ?? -1) : -1;
+      sessionId !== undefined
+        ? (readAntigravityLastStepIndex(dataDir, sessionId) ?? -1)
+        : -1;
     this.promptWatchdog.arm(turnId);
     this.backgroundWait.beginLogicalTurn(transcriptPath);
     this.liveUsage.beginTurn(turnId, transcriptPath);
@@ -1280,7 +1338,8 @@ export class AntigravityOwner {
     const session = this.acpSession;
     if (!session || this.activeCompactTurnId !== null) return;
     if (this.activeTurn !== null && this.activeTurnId !== null) return;
-    if (sleepBlocksStart(this.m, this.session) || delegationStopped(this.m, this.session)) return;
+    if (sleepBlocksStart(this.m, this.session) || delegationStopped(this.m, this.session))
+      return;
     const input = readRuntimeInput(this.m, this.session);
     if (input?.phase !== 'queued' || input.nativeId === this.dispatched) return;
     if (this.observation.projection.hasOpenAutonomousTurn()) {
@@ -1398,9 +1457,16 @@ export class AntigravityOwner {
           this.hadToolCalls = false;
           if (quotaError !== null) {
             if (this.observation.projection.snapshot().usageLimit === undefined) {
-              this.observation.projection.setUsageLimit({ reason: quotaError.slice(0, 512) });
+              this.observation.projection.setUsageLimit({
+                reason: quotaError.slice(0, 512),
+              });
             }
-            this.observation.projection.failTurn(turnId, 'failed', quotaError, 'rate_limit');
+            this.observation.projection.failTurn(
+              turnId,
+              'failed',
+              quotaError,
+              'rate_limit',
+            );
             await this.inputReceipts.record(turnId, 'failed');
             await this.settleCompactTurn(turnId, 'failed');
             this.liveUsage.clear();
@@ -1422,7 +1488,10 @@ export class AntigravityOwner {
         }
 
         if (rawDelta.type === 'error' && rawDelta.itemId.startsWith('steer-refused:')) {
-          if (this.midTurnSteerOp !== null && this.midTurnSteerOp.turnId === this.activeTurnId) {
+          if (
+            this.midTurnSteerOp !== null &&
+            this.midTurnSteerOp.turnId === this.activeTurnId
+          ) {
             const op = this.midTurnSteerOp;
             this.midTurnSteerOp = null;
             const current = readRuntimeSteer(this.m, this.session);
@@ -1462,13 +1531,17 @@ export class AntigravityOwner {
 
         if (this.activeTurnId === null) {
           if (rawDelta.type === 'tool-result') {
-            const fallbackTurnId = this.observation.projection.snapshot().turn?.id ?? 'post-settle';
+            const fallbackTurnId =
+              this.observation.projection.snapshot().turn?.id ?? 'post-settle';
             const delta = this.enrichToolDelta(
               { ...rawDelta, turnId: fallbackTurnId },
               transcriptPath,
             );
             this.observation.projection.applyPostSettleDelta(delta);
-            if (delta.type === 'tool-result' && SUBAGENT_REFRESH_TOOLS.has(delta.toolName)) {
+            if (
+              delta.type === 'tool-result' &&
+              SUBAGENT_REFRESH_TOOLS.has(delta.toolName)
+            ) {
               this.refreshSubagents(true);
             }
             this.flushPendingToolOutputs(false);
@@ -1481,8 +1554,12 @@ export class AntigravityOwner {
             rawDelta.type === 'window' ||
             rawDelta.type === 'status'
           ) {
-            const fallbackTurnId = this.observation.projection.snapshot().turn?.id ?? 'post-settle';
-            this.observation.projection.applyDelta({ ...rawDelta, turnId: fallbackTurnId });
+            const fallbackTurnId =
+              this.observation.projection.snapshot().turn?.id ?? 'post-settle';
+            this.observation.projection.applyDelta({
+              ...rawDelta,
+              turnId: fallbackTurnId,
+            });
             await this.publishNow();
             continue;
           }
@@ -1564,7 +1641,9 @@ export class AntigravityOwner {
         this.admitted.projection.failTurn(
           turnId,
           'failed',
-          effectiveError instanceof Error ? effectiveError.message : String(effectiveError),
+          effectiveError instanceof Error
+            ? effectiveError.message
+            : String(effectiveError),
           'runtime_error',
         );
         await this.inputReceipts.record(turnId, 'failed').catch(() => undefined);

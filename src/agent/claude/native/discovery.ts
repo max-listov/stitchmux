@@ -9,11 +9,12 @@ import {
 import { readSelection, seedNativeSelection } from '../../../runtime/selection.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { accountIsEmpty, nativeAccount } from './account.ts';
-import { claudeModels, writeClaudeCatalog } from './catalog.ts';
+import { writeClaudeCatalog } from './catalog.ts';
 import { claudeCommands, writeClaudeCommands } from './commands.ts';
 import { nativeContextUsage } from './context.ts';
 import { nativeMcpServers } from './mcp.ts';
-import type { NativeProjection } from './projection.ts';
+import { claudeModels } from './models.ts';
+import type { ClaudeNativeProjection } from './projection.ts';
 
 /** How often the sample is CHECKED, not how often it is read: `planLimitsDue` decides the read. */
 const PLAN_LIMITS_TICK_MS = 15_000;
@@ -26,7 +27,7 @@ export interface Discovery {
   m: MachineConfig;
   session: Session;
   sdkSession: ClaudeSdkSession | null;
-  projection: NativeProjection;
+  projection: ClaudeNativeProjection;
   report: (error: unknown) => Promise<void>;
   signal?: AbortSignal;
 }
@@ -69,7 +70,10 @@ export async function loadCatalog(d: Discovery): Promise<void> {
         turnId: null,
       };
     if (storedClaude === null) {
-      if (requested !== undefined && models.some((model) => model.id === requested.model)) {
+      if (
+        requested !== undefined &&
+        models.some((model) => model.id === requested.model)
+      ) {
         await seedNativeSelection(d.m, d.session, {
           runtime: 'claude',
           model: { provider: 'claude', model: requested.model },
@@ -140,7 +144,7 @@ export async function refreshContextUsage(d: Discovery): Promise<void> {
   }
 }
 
-export async function refreshPlanLimits(d: Discovery): Promise<void> {
+async function refreshPlanLimits(d: Discovery): Promise<void> {
   if (d.signal?.aborted) return;
   const sdkSession = d.sdkSession;
   if (sdkSession === null) {

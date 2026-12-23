@@ -13,6 +13,13 @@ export type PackagedInstall = 'written' | 'current';
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
+/** The bytes of a packaged file; a digest that differs is an error, never a shorter file. */
+export function unpackPackagedFile(artifact: PackagedFile, what: string): Uint8Array {
+  const bytes = gunzipSync(Buffer.from(artifact.data, 'base64'));
+  if (sha(bytes) !== artifact.sha256) throw new Error(`${what} artifact digest differs`);
+  return bytes;
+}
+
 /**
  * Lay a packaged file down at `path`, convergently: a file that already holds the right bytes is
  * left alone, anything else is replaced whole. The digest is checked against the bytes actually
@@ -24,8 +31,7 @@ export async function convergePackagedFile(
   mode: number,
   what: string,
 ): Promise<PackagedInstall> {
-  const bytes = gunzipSync(Buffer.from(artifact.data, 'base64'));
-  if (sha(bytes) !== artifact.sha256) throw new Error(`${what} artifact digest differs`);
+  const bytes = unpackPackagedFile(artifact, what);
   if (existsSync(path)) {
     try {
       if (sha(readFileSync(path)) === artifact.sha256) return 'current';

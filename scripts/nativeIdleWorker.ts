@@ -3,11 +3,11 @@ import { runOwnedCodexProcess } from '../src/agent/codex/owned/process.ts';
 import { loadMachineConfig } from '../src/config/machine.ts';
 import { SessionSchema } from '../src/session/schema.ts';
 
-const m = loadMachineConfig(),
-  s = SessionSchema.parse(JSON.parse(Bun.argv[3] ?? ''));
-let before = process.cpuUsage(),
-  start = performance.now(),
-  measured = false;
+const m = loadMachineConfig();
+const s = SessionSchema.parse(JSON.parse(Bun.argv[3] ?? ''));
+let before = process.cpuUsage();
+let start = performance.now();
+let measured = false;
 const begin = setTimeout(() => {
   before = process.cpuUsage();
   start = performance.now();
@@ -15,8 +15,8 @@ const begin = setTimeout(() => {
 }, 5000);
 const end = setTimeout(
   () => {
-    const cpu = process.cpuUsage(before),
-      elapsedMs = performance.now() - start;
+    const cpu = process.cpuUsage(before);
+    const elapsedMs = performance.now() - start;
     console.log(
       JSON.stringify({
         elapsedMs,

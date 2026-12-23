@@ -19,10 +19,16 @@ test('an override wins in BOTH directions — silence on a chatty box, and the r
   // Both matter: a client-facing session staying silent where the machine talks, and one session
   // talking on a machine that otherwise does not.
   expect(
-    chatEnabledFor(makeSession({ chatEnabled: false }), makeMachine({ chatEnabled: true })),
+    chatEnabledFor(
+      makeSession({ chatEnabled: false }),
+      makeMachine({ chatEnabled: true }),
+    ),
   ).toBe(false);
   expect(
-    chatEnabledFor(makeSession({ chatEnabled: true }), makeMachine({ chatEnabled: false })),
+    chatEnabledFor(
+      makeSession({ chatEnabled: true }),
+      makeMachine({ chatEnabled: false }),
+    ),
   ).toBe(true);
 });
 
@@ -36,17 +42,29 @@ test('changing the MACHINE default marks sessions for restart', () => {
   // default would flag nothing, and the column would stay silent exactly where a restart is needed —
   // while chat framing and the Stop hook are launch-time and would not be live.
   const s = makeSession();
-  const before = { ...computeStamp(s, makeMachine({ chatEnabled: false }), 'stitchmux'), ts: 0 };
+  const before = {
+    ...computeStamp(s, makeMachine({ chatEnabled: false }), 'stitchmux'),
+    ts: 0,
+  };
   expect(
-    staleReasons(before, computeStamp(s, makeMachine({ chatEnabled: true }), 'stitchmux')),
+    staleReasons(
+      before,
+      computeStamp(s, makeMachine({ chatEnabled: true }), 'stitchmux'),
+    ),
   ).toContain('chat');
 });
 
 test('a session that overrides is NOT disturbed by the machine flipping', () => {
   const s = makeSession({ chatEnabled: false });
-  const before = { ...computeStamp(s, makeMachine({ chatEnabled: false }), 'stitchmux'), ts: 0 };
+  const before = {
+    ...computeStamp(s, makeMachine({ chatEnabled: false }), 'stitchmux'),
+    ts: 0,
+  };
   expect(
-    staleReasons(before, computeStamp(s, makeMachine({ chatEnabled: true }), 'stitchmux')),
+    staleReasons(
+      before,
+      computeStamp(s, makeMachine({ chatEnabled: true }), 'stitchmux'),
+    ),
   ).not.toContain('chat');
 });
 
@@ -83,7 +101,9 @@ test('what a session CARRIES is reported separately from what it will DO', () =>
   // Reporting the resolved value as the session's own would tell someone their session is
   // configured when it is only inheriting the machine's answer.
   expect(chatOverrideLabel(makeSession({ chatEnabled: true }))).toBe('chat override on');
-  expect(chatOverrideLabel(makeSession({ chatEnabled: false }))).toBe('chat override off');
+  expect(chatOverrideLabel(makeSession({ chatEnabled: false }))).toBe(
+    'chat override off',
+  );
   expect(chatOverrideLabel(makeSession())).toBeNull();
   // ...while the resolver still answers the behaviour question for that same inheriting session.
   expect(chatEnabledFor(makeSession(), makeMachine({ chatEnabled: true }))).toBe(true);

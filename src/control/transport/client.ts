@@ -5,8 +5,6 @@ import { controlContract } from '../schema/contract.ts';
 import { controlEventsContract } from '../schema/eventsContract.ts';
 import { type ControlClientOptions, createControlConnection } from './connection.ts';
 
-export { type ControlClientOptions, ControlClientOptionsSchema } from './connection.ts';
-
 const CONTRACTS = [controlContract, controlEventsContract, controlHostContract] as const;
 
 /** Connect again after a daemon/root change; watch always begins with a full baseline. */

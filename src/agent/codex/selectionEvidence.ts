@@ -15,7 +15,11 @@ const Settings = z.object({
     collaborationMode: z.object({ mode: z.enum(['default', 'plan']) }),
   }),
 });
-const Reroute = z.object({ threadId: z.string(), turnId: z.string(), toModel: z.string() });
+const Reroute = z.object({
+  threadId: z.string(),
+  turnId: z.string(),
+  toModel: z.string(),
+});
 
 /** Native settings events carry effective configuration; desired defaults never masquerade as it. */
 export function codexSelectionEvent(

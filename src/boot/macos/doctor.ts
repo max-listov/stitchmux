@@ -4,12 +4,11 @@ import { HOME, PLATFORM, UID } from '../../util/home.ts';
 import { run } from '../../util/spawn.ts';
 import {
   type MacosBundleVerification,
-  macosAppPath,
-  macosLauncherPath,
   resolveMacosBundleId,
   responsiblePidOf,
   verifyMacosBundle,
 } from './bundle.ts';
+import { macosAppPath, macosLauncherPath } from './launcherSource.ts';
 import {
   associatedBundleIdsMatch,
   inspectLaunchdJob,
@@ -197,7 +196,8 @@ export async function macosRuntimeState(
     let responsibleRunsInstalledLauncher: boolean | null = null;
     if (responsiblePid !== null) {
       const comm = await runCmd(['ps', '-o', 'comm=', '-p', String(responsiblePid)]);
-      responsibleMatchesApp = comm.code === 0 ? comm.stdout.trim() === launcherPath : null;
+      responsibleMatchesApp =
+        comm.code === 0 ? comm.stdout.trim() === launcherPath : null;
       if (responsibleMatchesApp === true) {
         const running = await getExecutableInode(responsiblePid);
         const installed = installedLauncherInode(launcherPath);

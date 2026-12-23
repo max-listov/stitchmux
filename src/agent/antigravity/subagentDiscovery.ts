@@ -1,4 +1,7 @@
-import { type RuntimeSubagent, RuntimeSubagentSchema } from '../../runtime/projectionSchema.ts';
+import {
+  type RuntimeSubagent,
+  RuntimeSubagentSchema,
+} from '../../runtime/projectionSchema.ts';
 import {
   ANTIGRAVITY_UUID_RE,
   antigravitySummariesDbPath,
@@ -109,7 +112,9 @@ export function discoverAntigravitySubagents(
     const existing = byId.get(member.conversationId);
     if (existing !== undefined) {
       const mergedState =
-        existing.state === 'killed' || member.state === 'killed' ? 'killed' : member.state;
+        existing.state === 'killed' || member.state === 'killed'
+          ? 'killed'
+          : member.state;
       const parsed = RuntimeSubagentSchema.safeParse({
         ...existing,
         role: existing.role ?? member.role,
@@ -194,7 +199,9 @@ export function syncAntigravitySubagents(input: {
   const trackedIds = [
     ...new Set([...input.current.map((s) => s.conversationId), ...input.known.keys()]),
   ];
-  const childPaths = trackedIds.map((id) => antigravityChildTranscriptPath(input.dataDir, id));
+  const childPaths = trackedIds.map((id) =>
+    antigravityChildTranscriptPath(input.dataDir, id),
+  );
   const childrenStamp = input.cache
     ? input.cache.stampFor(childPaths)
     : childPaths.map((p) => subagentTranscriptStamp(p)).join('|');
@@ -202,7 +209,9 @@ export function syncAntigravitySubagents(input: {
     input.parentContext == null
       ? 'none'
       : `${input.parentContext.model ?? ''}:${input.parentContext.limitTokens}`;
-  const hasMissingMeta = input.current.some((sub) => sub.role === null && sub.typeName === null);
+  const hasMissingMeta = input.current.some(
+    (sub) => sub.role === null && sub.typeName === null,
+  );
   const transcriptChanged = transcriptStamp !== input.stamps.transcript;
   if (
     !input.force &&
@@ -224,10 +233,15 @@ export function syncAntigravitySubagents(input: {
   input.stamps.children = childrenStamp;
   input.stamps.parentContext = parentCtxStamp;
   input.stamps.swarm = swarmStamp;
-  let subagents = discoverAntigravitySubagents(input.dataDir, input.parentId, input.known, {
-    parentContext: input.parentContext ?? null,
-    ...(input.cache === undefined ? {} : { cache: input.cache }),
-  });
+  let subagents = discoverAntigravitySubagents(
+    input.dataDir,
+    input.parentId,
+    input.known,
+    {
+      parentContext: input.parentContext ?? null,
+      ...(input.cache === undefined ? {} : { cache: input.cache }),
+    },
+  );
   if (
     input.transcriptPath !== null &&
     transcriptChanged &&
@@ -237,10 +251,15 @@ export function syncAntigravitySubagents(input: {
     const recovered = extractSubagentInvocationsFromTranscript(input.transcriptPath);
     if (recovered.size > 0) {
       input.seed(recovered);
-      subagents = discoverAntigravitySubagents(input.dataDir, input.parentId, input.known, {
-        parentContext: input.parentContext ?? null,
-        ...(input.cache === undefined ? {} : { cache: input.cache }),
-      });
+      subagents = discoverAntigravitySubagents(
+        input.dataDir,
+        input.parentId,
+        input.known,
+        {
+          parentContext: input.parentContext ?? null,
+          ...(input.cache === undefined ? {} : { cache: input.cache }),
+        },
+      );
     }
   }
   const finalTrackedIds = [

@@ -34,12 +34,15 @@ export function customContextApi(
         if (message.conversationId !== engine.conversationId)
           throw new Error('History identity differs');
         const metadata = CustomInputMetadataSchema.safeParse(message.metadata);
-        const turnId = message.runId ?? (metadata.success ? metadata.data.messageId : undefined);
+        const turnId =
+          message.runId ?? (metadata.success ? metadata.data.messageId : undefined);
         if (!turnId || !['user', 'assistant'].includes(message.role)) {
           omitted++;
           continue;
         }
-        const pointers = message.parts.filter((p) => p.type === 'file').map((p) => p.reference);
+        const pointers = message.parts
+          .filter((p) => p.type === 'file')
+          .map((p) => p.reference);
         const images = await historyImageReferences(m, s, pointers, signal);
         const text = message.parts
           .filter((p) => p.type === 'text')
@@ -122,5 +125,7 @@ export function customContextApi(
 function historyStatus(message: AgentMessage): NativeHistoryEntry['status'] {
   if (message.status === 'streaming') return 'inProgress';
   if (message.status === 'failed' || message.status === 'interrupted') return 'failed';
-  return message.status === 'completed' || message.status === 'committed' ? 'completed' : 'unknown';
+  return message.status === 'completed' || message.status === 'committed'
+    ? 'completed'
+    : 'unknown';
 }

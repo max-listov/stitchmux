@@ -20,7 +20,9 @@ test('a cause is reported only when the transport reported one', () => {
   // owner's laptop. Silence must read as silence.
   expect(queuedForRetryNotice('msg x', null, 60)).toContain('no reason');
   expect(queuedForRetryNotice('msg x', null, 60)).not.toMatch(/agent forwarding/i);
-  expect(queuedForRetryNotice('msg x', 'connection refused', 60)).toContain('connection refused');
+  expect(queuedForRetryNotice('msg x', 'connection refused', 60)).toContain(
+    'connection refused',
+  );
 });
 
 test('relay itself no longer invents a cause either', () => {

@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { EXECUTOR_ENV_KEY_PATTERN } from 'stitchkit/agent-executor';
+import { z } from 'zod';
 import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
 import { ClaudeNativeOwner } from '../src/agent/claude/native/owner.ts';
 import { OwnedCodexConnection } from '../src/agent/codex/owned/connection.ts';
@@ -35,7 +36,11 @@ import { managedPeer } from '../src/chat/identity.ts';
 import { ContentProducer } from '../src/content/producer.ts';
 import { forkControlSession } from '../src/control/fork.ts';
 import { createGrantPairingRequest } from '../src/control/grants/requestsStore.ts';
-import { grantsStorePath, hashGrantToken, issueAppGrant } from '../src/control/grants/store.ts';
+import {
+  grantsStorePath,
+  hashGrantToken,
+  issueAppGrant,
+} from '../src/control/grants/store.ts';
 import { createControlSession } from '../src/control/lifecycle.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
@@ -58,7 +63,10 @@ import {
   SessionEnvNameSchema,
 } from '../src/runtime/envOverlaySchema.ts';
 import { readRuntimeOwnership } from '../src/runtime/ownership.ts';
-import { declaredSessionEnvKeys, probeHostProcessSandbox } from '../src/runtime/processSandbox.ts';
+import {
+  declaredSessionEnvKeys,
+  probeHostProcessSandbox,
+} from '../src/runtime/processSandbox.ts';
 import { NATIVE_RUNTIME_TTL_MS } from '../src/runtime/projectionSchema.ts';
 import { seedNativeSelection } from '../src/runtime/selection.ts';
 import {
@@ -70,11 +78,13 @@ import { privateRuntimeDirectory } from '../src/runtime/store.ts';
 import { stopSessionHost } from '../src/session/host.ts';
 import { clearProvisionalSessionOverlays } from '../src/session/registrationState.ts';
 import { loadSessions, writeSessionsUnlocked } from '../src/session/registry.ts';
-import { sleepSession, wakeSession } from '../src/session/sleep/operations.ts';
+import { sleepSession } from '../src/session/sleep/operations.ts';
 import { idleProof } from '../src/session/sleep/proof.ts';
+import { wakeSession } from '../src/session/sleep/wake.ts';
 import { startSession } from '../src/session/start.ts';
 import { writeLaunchStamp } from '../src/session/status.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
+import { present } from './helpers/present.ts';
 import { makeMachine, makeSession, shortTempDir } from './helpers.ts';
 
 function isAtomicTempFile(name: string): boolean {
@@ -90,7 +100,21 @@ function findFilesContaining(dir: string, needle: string): string[] {
     try {
       entries = readdirSync(current, { withFileTypes: true });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+      if (
+        z
+          .looseObject({
+            errno: z.number().optional(),
+            code: z.string().optional(),
+            path: z.string().optional(),
+            syscall: z.string().optional(),
+            name: z.string(),
+            message: z.string(),
+            stack: z.string().optional(),
+            cause: z.unknown().optional(),
+          })
+          .parse(error)?.code === 'ENOENT'
+      )
+        return;
       throw error;
     }
     for (const entry of entries) {
@@ -103,7 +127,21 @@ function findFilesContaining(dir: string, needle: string): string[] {
           const text = readFileSync(full, 'utf8');
           if (text.includes(needle)) hits.push(full);
         } catch (error) {
-          if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') continue;
+          if (
+            z
+              .looseObject({
+                errno: z.number().optional(),
+                code: z.string().optional(),
+                path: z.string().optional(),
+                syscall: z.string().optional(),
+                name: z.string(),
+                message: z.string(),
+                stack: z.string().optional(),
+                cause: z.unknown().optional(),
+              })
+              .parse(error)?.code === 'ENOENT'
+          )
+            continue;
           throw error;
         }
       }
@@ -261,8 +299,11 @@ function buildFakeOpenCode(dir: string): string {
 async function serverBaseUrl(
   server: Awaited<ReturnType<typeof startOpenCodeServer>>,
 ): Promise<string> {
-  const cfg = (await server.client.config.get()).data as { probeBaseUrl?: string };
-  if (!cfg?.probeBaseUrl) throw new Error('missing probeBaseUrl from fake OpenCode server');
+  const cfg = z
+    .looseObject({ probeBaseUrl: z.string().optional() })
+    .parse((await server.client.config.get()).data);
+  if (!cfg?.probeBaseUrl)
+    throw new Error('missing probeBaseUrl from fake OpenCode server');
   return cfg.probeBaseUrl;
 }
 
@@ -396,7 +437,10 @@ test('App Grant secret session environment: create, sandboxed OpenCode delivery,
       sessionEnvironment: ['SESSION_LLM_KEY', 'SESSION_LLM_KEY'],
     });
     expect(issued.grant.sessionEnvironment).toEqual(['SESSION_LLM_KEY']);
-    grantClient = createControlClient({ socket: controlSocket(m), grantToken: issued.token });
+    grantClient = createControlClient({
+      socket: controlSocket(m),
+      grantToken: issued.token,
+    });
 
     // Negative control 1: unapproved env var name is refused BEFORE creating the session.
     await expect(
@@ -412,7 +456,12 @@ test('App Grant secret session environment: create, sandboxed OpenCode delivery,
     expect(findFilesContaining(stateDir, SECRET_FORBIDDEN)).toEqual([]);
 
     // Negative control 2: reserved names are refused before creating the session without leaking value.
-    for (const reservedName of ['PATH', 'HOME', 'STITCHMUX_SESSION', 'OPENCODE_CONFIG_CONTENT']) {
+    for (const reservedName of [
+      'PATH',
+      'HOME',
+      'STITCHMUX_SESSION',
+      'OPENCODE_CONFIG_CONTENT',
+    ]) {
       let caught = '';
       try {
         await grantClient['session.create']({
@@ -461,7 +510,9 @@ test('App Grant secret session environment: create, sandboxed OpenCode delivery,
         workspace,
         runtime: 'opencode',
         modelSelection: { provider: 'openrouter', model: 'demo/flash' },
-        environment: [{ name: 'SESSION_LLM_KEY', value: `SECRET_ALT_${crypto.randomUUID()}` }],
+        environment: [
+          { name: 'SESSION_LLM_KEY', value: `SECRET_ALT_${crypto.randomUUID()}` },
+        ],
       }),
     ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
 
@@ -519,12 +570,12 @@ test('App Grant secret session environment: create, sandboxed OpenCode delivery,
     ocServerA1 = await startOpenCodeServer(m, sessionA, abort.signal, sessionA);
     ocServerB = await startOpenCodeServer(m, sessionB, abort.signal, sessionB);
 
-    const envA1 = (await (await fetch(`${await serverBaseUrl(ocServerA1)}/probe/env`)).json()) as {
-      sessionKey: string | null;
-    };
-    const envB = (await (await fetch(`${await serverBaseUrl(ocServerB)}/probe/env`)).json()) as {
-      sessionKey: string | null;
-    };
+    const envA1 = z
+      .looseObject({ sessionKey: z.string().nullable() })
+      .parse(await (await fetch(`${await serverBaseUrl(ocServerA1)}/probe/env`)).json());
+    const envB = z
+      .looseObject({ sessionKey: z.string().nullable() })
+      .parse(await (await fetch(`${await serverBaseUrl(ocServerB)}/probe/env`)).json());
     expect(envA1.sessionKey).toBe(SECRET_V1);
     expect(envB.sessionKey).toBeNull();
 
@@ -534,10 +585,15 @@ test('App Grant secret session environment: create, sandboxed OpenCode delivery,
     expect(existsSync(join(stateDir, 'control', 'create-requests.json'))).toBe(true);
     expect(existsSync(join(managedRuntimeRoot(m, sessionA), 'status.json'))).toBe(true);
     expect(existsSync(join(stateDir, 'monitoring-status.json'))).toBe(true);
-    expect(readFileSync(join(stateDir, 'monitoring-status.json'), 'utf8')).toContain(sessionA.name);
+    expect(readFileSync(join(stateDir, 'monitoring-status.json'), 'utf8')).toContain(
+      sessionA.name,
+    );
     expect(findFilesContaining(stateDir, SECRET_V1)).toEqual([overlayFileA]);
     monitoring.stop();
-    const nativeReadA = await grantClient['native.read']({ target: receiptA.target, cursor: null });
+    const nativeReadA = await grantClient['native.read']({
+      target: receiptA.target,
+      cursor: null,
+    });
     expect(nativeReadA.status).toBe('live');
     expect(JSON.stringify(nativeReadA)).not.toContain(SECRET_V1);
 
@@ -612,13 +668,23 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
   const target = managedPeer(m.rcPrefix, session);
   const prevConfig = process.env.STITCHMUX_CONFIG;
 
-  const readEnvSpawns = (): Array<{ sessionKey: string | null; identity: string | null }> =>
+  const readEnvSpawns = (): Array<{
+    sessionKey: string | null;
+    identity: string | null;
+  }> =>
     existsSync(envLogPath)
       ? readFileSync(envLogPath, 'utf8')
           .trim()
           .split('\n')
           .filter(Boolean)
-          .map((line) => JSON.parse(line) as { sessionKey: string | null; identity: string | null })
+          .map((line) =>
+            z
+              .looseObject({
+                sessionKey: z.string().nullable(),
+                identity: z.string().nullable(),
+              })
+              .parse(JSON.parse(line)),
+          )
       : [];
 
   const waitForLive = async () => {
@@ -646,8 +712,13 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
       sessionEnvironment: ['SESSION_LLM_KEY', 'SESSION_PROXY_TOKEN'],
     });
     expect(req.sessionEnvironment).toEqual(['SESSION_LLM_KEY', 'SESSION_PROXY_TOKEN']);
-    const approved = await ownerClient['grant.request.approve']({ requestId: req.requestId });
-    expect(approved.grant.sessionEnvironment).toEqual(['SESSION_LLM_KEY', 'SESSION_PROXY_TOKEN']);
+    const approved = await ownerClient['grant.request.approve']({
+      requestId: req.requestId,
+    });
+    expect(approved.grant.sessionEnvironment).toEqual([
+      'SESSION_LLM_KEY',
+      'SESSION_PROXY_TOKEN',
+    ]);
 
     const pairClient = createControlClient({
       socket: controlSocket(m),
@@ -663,7 +734,9 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
       // Start the real Antigravity native runtime (NO tmux) and prove AntigravityOwner injects SECRET_V1.
       await startSession(m, session.name, session.dir);
       await waitForLive();
-      expect(readEnvSpawns()).toEqual([{ sessionKey: SECRET_V1, identity: session.name }]);
+      expect(readEnvSpawns()).toEqual([
+        { sessionKey: SECRET_V1, identity: session.name },
+      ]);
 
       // Real sleepSession #1 -> cleanly releases the owner process (NO forged sleep.json!).
       const proof1 = await idleProof(m, session);
@@ -672,7 +745,10 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
         m,
         {
           target,
-          registrationGeneration: session.registrationGeneration as string,
+          registrationGeneration: present(
+            session.registrationGeneration,
+            'session.registrationGeneration',
+          ),
           operationId: crypto.randomUUID(),
           revision: proof1.revision,
           forcePolicy: true,
@@ -685,32 +761,46 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
       await expect(
         pairClient['session.wake']({
           target,
-          registrationGeneration: session.registrationGeneration as string,
+          registrationGeneration: present(
+            session.registrationGeneration,
+            'session.registrationGeneration',
+          ),
           operationId: crypto.randomUUID(),
           environment: [{ name: 'UNAPPROVED_KEY', value: 'blocked' }],
         }),
       ).rejects.toMatchObject({ code: 'FORBIDDEN' });
-      expect(readEnvOverlay(m, session)).toEqual([{ name: 'SESSION_LLM_KEY', value: SECRET_V1 }]);
+      expect(readEnvOverlay(m, session)).toEqual([
+        { name: 'SESSION_LLM_KEY', value: SECRET_V1 },
+      ]);
 
       // Real session.wake over IPC rotating SECRET_V1 -> SECRET_V2 and completing cleanly (`state: 'awake'`)!
       const wakeOp1 = crypto.randomUUID();
       const wake1 = await pairClient['session.wake']({
         target,
-        registrationGeneration: session.registrationGeneration as string,
+        registrationGeneration: present(
+          session.registrationGeneration,
+          'session.registrationGeneration',
+        ),
         operationId: wakeOp1,
         environment: [{ name: 'SESSION_LLM_KEY', value: SECRET_V2 }],
       });
       expect(wake1).toMatchObject({ state: 'awake', duplicate: false });
       expect(JSON.stringify(wake1)).not.toContain(SECRET_V2);
       await waitForLive();
-      expect(readEnvSpawns().at(-1)).toEqual({ sessionKey: SECRET_V2, identity: session.name });
+      expect(readEnvSpawns().at(-1)).toEqual({
+        sessionKey: SECRET_V2,
+        identity: session.name,
+      });
       expect(findFilesContaining(stateDir, SECRET_V1)).toEqual([]);
       expect(findFilesContaining(stateDir, SECRET_V2)).toEqual([overlayFile]);
 
       // Idempotent replay with same secret returns duplicate: true; different secret returns IDEMPOTENCY_CONFLICT!
       const wake1Replay = await pairClient['session.wake']({
         target,
-        registrationGeneration: session.registrationGeneration as string,
+        registrationGeneration: present(
+          session.registrationGeneration,
+          'session.registrationGeneration',
+        ),
         operationId: wakeOp1,
         environment: [{ name: 'SESSION_LLM_KEY', value: SECRET_V2 }],
       });
@@ -718,7 +808,10 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
       await expect(
         pairClient['session.wake']({
           target,
-          registrationGeneration: session.registrationGeneration as string,
+          registrationGeneration: present(
+            session.registrationGeneration,
+            'session.registrationGeneration',
+          ),
           operationId: wakeOp1,
           environment: [{ name: 'SESSION_LLM_KEY', value: SECRET_V3 }],
         }),
@@ -729,12 +822,17 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
       await expect(
         pairClient['session.wake']({
           target,
-          registrationGeneration: session.registrationGeneration as string,
+          registrationGeneration: present(
+            session.registrationGeneration,
+            'session.registrationGeneration',
+          ),
           operationId: crypto.randomUUID(),
           environment: [{ name: 'SESSION_LLM_KEY', value: SECRET_V3 }],
         }),
       ).rejects.toMatchObject({ code: 'NOT_SLEEPING' });
-      expect(readEnvOverlay(m, session)).toEqual([{ name: 'SESSION_LLM_KEY', value: SECRET_V2 }]);
+      expect(readEnvOverlay(m, session)).toEqual([
+        { name: 'SESSION_LLM_KEY', value: SECRET_V2 },
+      ]);
 
       // Real sleepSession #2 -> wake with OMITTED environment preserves SECRET_V2!
       const proof2 = await idleProof(m, session);
@@ -743,7 +841,10 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
         m,
         {
           target,
-          registrationGeneration: session.registrationGeneration as string,
+          registrationGeneration: present(
+            session.registrationGeneration,
+            'session.registrationGeneration',
+          ),
           operationId: crypto.randomUUID(),
           revision: proof2.revision,
           forcePolicy: true,
@@ -752,13 +853,21 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
       );
       const wake2 = await pairClient['session.wake']({
         target,
-        registrationGeneration: session.registrationGeneration as string,
+        registrationGeneration: present(
+          session.registrationGeneration,
+          'session.registrationGeneration',
+        ),
         operationId: crypto.randomUUID(),
       });
       expect(wake2).toMatchObject({ state: 'awake', duplicate: false });
       await waitForLive();
-      expect(readEnvSpawns().at(-1)).toEqual({ sessionKey: SECRET_V2, identity: session.name });
-      expect(readEnvOverlay(m, session)).toEqual([{ name: 'SESSION_LLM_KEY', value: SECRET_V2 }]);
+      expect(readEnvSpawns().at(-1)).toEqual({
+        sessionKey: SECRET_V2,
+        identity: session.name,
+      });
+      expect(readEnvOverlay(m, session)).toEqual([
+        { name: 'SESSION_LLM_KEY', value: SECRET_V2 },
+      ]);
 
       // Real sleepSession #3 -> wake with `environment: []` deletes env-overlay.json!
       const proof3 = await idleProof(m, session);
@@ -767,7 +876,10 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
         m,
         {
           target,
-          registrationGeneration: session.registrationGeneration as string,
+          registrationGeneration: present(
+            session.registrationGeneration,
+            'session.registrationGeneration',
+          ),
           operationId: crypto.randomUUID(),
           revision: proof3.revision,
           forcePolicy: true,
@@ -776,7 +888,10 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
       );
       const wake3 = await pairClient['session.wake']({
         target,
-        registrationGeneration: session.registrationGeneration as string,
+        registrationGeneration: present(
+          session.registrationGeneration,
+          'session.registrationGeneration',
+        ),
         operationId: crypto.randomUUID(),
         environment: [],
       });
@@ -784,7 +899,10 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
       await waitForLive();
       expect(existsSync(overlayFile)).toBe(false);
       expect(readEnvOverlay(m, session)).toBeNull();
-      expect(readEnvSpawns().at(-1)).toEqual({ sessionKey: null, identity: session.name });
+      expect(readEnvSpawns().at(-1)).toEqual({
+        sessionKey: null,
+        identity: session.name,
+      });
       expect(findFilesContaining(stateDir, SECRET_V2)).toEqual([]);
     } finally {
       await stopSessionHost(m, session.name).catch(() => undefined);
@@ -819,7 +937,10 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
       ]),
       { mode: 0o600 },
     );
-    const seededClient = createControlClient({ socket: controlSocket(m), grantToken: seededToken });
+    const seededClient = createControlClient({
+      socket: controlSocket(m),
+      grantToken: seededToken,
+    });
     try {
       const inspected = await seededClient['grant.inspect']({});
       expect(inspected.sessionEnvironment).toEqual(['SESSION_LLM_KEY']);
@@ -849,7 +970,9 @@ test('real session.sleep -> session.wake over IPC rotates, preserves, and clears
       ]),
       { mode: 0o600 },
     );
-    await expect(ownerClient['grant.list']({})).rejects.toMatchObject({ code: 'CORRUPT_STATE' });
+    await expect(ownerClient['grant.list']({})).rejects.toMatchObject({
+      code: 'CORRUPT_STATE',
+    });
   } finally {
     await stopSessionHost(m, session.name).catch(() => undefined);
     await ownerClient.close();
@@ -883,7 +1006,9 @@ test('env-overlay helpers migrate across UUID promotion, exclude delegated sessi
   });
 
   try {
-    await writeEnvOverlay(m, provisional, [{ name: 'SESSION_LLM_KEY', value: 'v-provisional' }]);
+    await writeEnvOverlay(m, provisional, [
+      { name: 'SESSION_LLM_KEY', value: 'v-provisional' },
+    ]);
     expect(readEnvOverlayKeysSafe(m, provisional)).toEqual(['SESSION_LLM_KEY']);
     expect(await migrateEnvOverlay(m, provisional, promoted)).toBe(true);
     expect(existsSync(envOverlayPath(m, provisional))).toBe(false);
@@ -990,7 +1115,9 @@ test('Claude native, Codex App Server (+ TUI isolation, UUID migration, mid-admi
       workspace: realWorkspace,
       network: false,
     };
-    const delegPolicyDigest = createHash('sha256').update(stableJson(delegPolicy)).digest('hex');
+    const delegPolicyDigest = createHash('sha256')
+      .update(stableJson(delegPolicy))
+      .digest('hex');
     const claudeDeleg = makeSession({
       name: 'claude-deleg',
       dir: realWorkspace,
@@ -1077,9 +1204,13 @@ test('Claude native, Codex App Server (+ TUI isolation, UUID migration, mid-admi
       },
       websocket: {
         message(ws, raw) {
-          const msg = JSON.parse(String(raw)) as { id?: number; method?: string };
+          const msg = z
+            .looseObject({ id: z.number().optional(), method: z.string().optional() })
+            .parse(JSON.parse(String(raw)));
           if (msg.method === 'initialize') {
-            ws.send(JSON.stringify({ id: msg.id, result: { userAgent: 'codex/0.147.0' } }));
+            ws.send(
+              JSON.stringify({ id: msg.id, result: { userAgent: 'codex/0.147.0' } }),
+            );
           } else if (msg.method === 'config/read') {
             ws.send(JSON.stringify({ id: msg.id, result: { config: {} } }));
           } else if (msg.method === 'thread/start' || msg.method === 'thread/resume') {
@@ -1149,7 +1280,9 @@ test('Claude native, Codex App Server (+ TUI isolation, UUID migration, mid-admi
       await connFail.open(AbortSignal.timeout(5_000));
       await expect(connFail.admit(true, AbortSignal.timeout(5_000))).rejects.toThrow();
       await connFail.close('failed');
-      expect(readEnvOverlay(codexMachine, { ...codexInitial, uuid: promotedUuid })).toBeNull();
+      expect(
+        readEnvOverlay(codexMachine, { ...codexInitial, uuid: promotedUuid }),
+      ).toBeNull();
       expect(
         existsSync(envOverlayPath(codexMachine, { ...codexInitial, uuid: promotedUuid })),
       ).toBe(false);
@@ -1256,7 +1389,10 @@ test('Claude native, Codex App Server (+ TUI isolation, UUID migration, mid-admi
     });
     expect(
       existsSync(
-        envOverlayPath(codexProcMachine, { ...codexProcSession, uuid: codexProcPromoted }),
+        envOverlayPath(codexProcMachine, {
+          ...codexProcSession,
+          uuid: codexProcPromoted,
+        }),
       ),
     ).toBe(false);
 
@@ -1296,7 +1432,9 @@ test('Claude native, Codex App Server (+ TUI isolation, UUID migration, mid-admi
             registrationGeneration: parentGen,
           },
           policy: agyDelegPolicy,
-          policyDigest: createHash('sha256').update(stableJson(agyDelegPolicy)).digest('hex'),
+          policyDigest: createHash('sha256')
+            .update(stableJson(agyDelegPolicy))
+            .digest('hex'),
         },
       });
       await writeEnvOverlay(agyFix.m, agyDelegSession, [
@@ -1308,7 +1446,9 @@ test('Claude native, Codex App Server (+ TUI isolation, UUID migration, mid-admi
       const lines = readFileSync(agyDelegEnvOut, 'utf8')
         .trim()
         .split('\n')
-        .map((l) => JSON.parse(l) as { sessionKey: string | null });
+        .map((l) =>
+          z.looseObject({ sessionKey: z.string().nullable() }).parse(JSON.parse(l)),
+        );
       expect(lines).toEqual([{ sessionKey: null }]);
     } finally {
       rmSync(agyFix.dir, { recursive: true, force: true });
@@ -1323,7 +1463,8 @@ test('create rollback, UUID promotion migration, real forkControlSession non-inh
   const stateDir = join(root, 'state');
   const workspace = join(root, 'workspace');
   const binDir = join(root, 'bin');
-  for (const dir of [stateDir, workspace, binDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const dir of [stateDir, workspace, binDir])
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
   const fakeOpenCode = buildFakeOpenCode(binDir);
   const m = makeMachine({
     stateDir,
@@ -1375,7 +1516,10 @@ test('create rollback, UUID promotion migration, real forkControlSession non-inh
         m,
         {
           target: managedPeer(m.rcPrefix, tuiSession),
-          registrationGeneration: tuiSession.registrationGeneration as string,
+          registrationGeneration: present(
+            tuiSession.registrationGeneration,
+            'tuiSession.registrationGeneration',
+          ),
           operationId: crypto.randomUUID(),
           environment: [{ name: 'SESSION_LLM_KEY', value: 'v1' }],
         },
@@ -1387,7 +1531,10 @@ test('create rollback, UUID promotion migration, real forkControlSession non-inh
         m,
         {
           target: managedPeer(m.rcPrefix, customSession),
-          registrationGeneration: customSession.registrationGeneration as string,
+          registrationGeneration: present(
+            customSession.registrationGeneration,
+            'customSession.registrationGeneration',
+          ),
           operationId: crypto.randomUUID(),
           environment: [{ name: 'SESSION_LLM_KEY', value: 'v1' }],
         },
@@ -1459,7 +1606,10 @@ test('create rollback, UUID promotion migration, real forkControlSession non-inh
         m,
         {
           target: managedPeer(m.rcPrefix, delegatedChild),
-          registrationGeneration: delegatedChild.registrationGeneration as string,
+          registrationGeneration: present(
+            delegatedChild.registrationGeneration,
+            'delegatedChild.registrationGeneration',
+          ),
           operationId: crypto.randomUUID(),
           environment: [{ name: 'SESSION_LLM_KEY', value: 'v1' }],
         },
@@ -1493,10 +1643,12 @@ test('create rollback, UUID promotion migration, real forkControlSession non-inh
           provisionalGen = opts.registrationGeneration ?? '';
           // Simulate startOpenCodeServer creating the sandbox home before bootstrap fails.
           prepareOpenCodeSandboxHome({ uuid: provisionalGen });
-          expect(existsSync(openCodeSandboxHomeRoot({ uuid: provisionalGen }))).toBe(true);
-          expect(existsSync(envOverlayPath(m, { name: opts.name, uuid: provisionalGen }))).toBe(
+          expect(existsSync(openCodeSandboxHomeRoot({ uuid: provisionalGen }))).toBe(
             true,
           );
+          expect(
+            existsSync(envOverlayPath(m, { name: opts.name, uuid: provisionalGen })),
+          ).toBe(true);
           throw new Error('simulated bootstrap failure');
         },
         undefined,
@@ -1513,9 +1665,9 @@ test('create rollback, UUID promotion migration, real forkControlSession non-inh
     ).rejects.toMatchObject({ code: 'CREATE_FAILED' });
     expect(provisionalGen.length).toBeGreaterThan(0);
     expect(existsSync(openCodeSandboxHomeRoot({ uuid: provisionalGen }))).toBe(false);
-    expect(existsSync(envOverlayPath(m, { name: 'oc-rollback', uuid: provisionalGen }))).toBe(
-      false,
-    );
+    expect(
+      existsSync(envOverlayPath(m, { name: 'oc-rollback', uuid: provisionalGen })),
+    ).toBe(false);
     expect(findFilesContaining(stateDir, rollbackSecret)).toEqual([]);
 
     // 3b. clearProvisionalSessionOverlays cleans both env-overlay and sandbox-opencode (used by rollbackPending/bootstrap.block).
@@ -1566,7 +1718,9 @@ test('create rollback, UUID promotion migration, real forkControlSession non-inh
     expect(promoteReceipt.target.threadId).toBe(promotedUuid);
     expect(seenProvisionalUuid).not.toBe(promotedUuid);
     expect(
-      existsSync(envOverlayPath(m, { name: 'codex-promote-env', uuid: seenProvisionalUuid })),
+      existsSync(
+        envOverlayPath(m, { name: 'codex-promote-env', uuid: seenProvisionalUuid }),
+      ),
     ).toBe(false);
     expect(
       readEnvOverlay(m, {
@@ -1622,13 +1776,19 @@ test('create rollback, UUID promotion migration, real forkControlSession non-inh
         },
         AbortSignal.timeout(15_000),
       );
-      const destSession = loadSessions(m).find((row) => row.name === forked.target.session);
+      const destSession = loadSessions(m).find(
+        (row) => row.name === forked.target.session,
+      );
       expect(destSession).toBeDefined();
       if (!destSession) throw new Error('expected forked destination session');
       expect(readEnvOverlay(m, destSession)).toBeNull();
       expect(existsSync(envOverlayPath(m, destSession))).toBe(false);
-      expect(readEnvOverlay(m, source)).toEqual([{ name: 'SESSION_LLM_KEY', value: forkSecret }]);
-      expect(findFilesContaining(stateDir, forkSecret)).toEqual([envOverlayPath(m, source)]);
+      expect(readEnvOverlay(m, source)).toEqual([
+        { name: 'SESSION_LLM_KEY', value: forkSecret },
+      ]);
+      expect(findFilesContaining(stateDir, forkSecret)).toEqual([
+        envOverlayPath(m, source),
+      ]);
     } finally {
       await stopSessionHost(m, 'oc-fork-dest').catch(() => undefined);
     }
@@ -1643,7 +1803,8 @@ test('stitchmux control grant CLI parses --session-env, displays SESSION ENV, an
   const root = shortTempDir('stitchmux-grant-env-cli-');
   const stateDir = join(root, 'state');
   const workspace = join(root, 'workspace');
-  for (const dir of [stateDir, workspace]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const dir of [stateDir, workspace])
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
   const configPath = join(root, 'machine.json');
   writeFileSync(
     configPath,
@@ -1687,7 +1848,9 @@ test('stitchmux control grant CLI parses --session-env, displays SESSION ENV, an
       'SESSION_PROXY_TOKEN',
     ]);
     expect(issued.exitCode).toBe(0);
-    expect(issued.stdout.toString()).toContain('session env: SESSION_LLM_KEY, SESSION_PROXY_TOKEN');
+    expect(issued.stdout.toString()).toContain(
+      'session env: SESSION_LLM_KEY, SESSION_PROXY_TOKEN',
+    );
 
     const listed = runCli(['control', 'grant', 'list']);
     expect(listed.exitCode).toBe(0);
@@ -1715,16 +1878,22 @@ test('stitchmux control grant CLI parses --session-env, displays SESSION ENV, an
       runCli(['control', 'grant', 'issue', 'app-bad', '--session-env', 'PATH']).exitCode,
     ).not.toBe(0);
     expect(
-      runCli(['control', 'grant', 'issue', 'app-bad', '--session-env', 'lowercase_key']).exitCode,
+      runCli(['control', 'grant', 'issue', 'app-bad', '--session-env', 'lowercase_key'])
+        .exitCode,
     ).not.toBe(0);
-    expect(runCli(['control', 'grant', 'issue', 'app-bad', '--session-env']).exitCode).not.toBe(0);
-    expect(runCli(['control', 'grant', 'list', '--session-env', 'SESSION_KEY']).exitCode).not.toBe(
-      0,
-    );
+    expect(
+      runCli(['control', 'grant', 'issue', 'app-bad', '--session-env']).exitCode,
+    ).not.toBe(0);
+    expect(
+      runCli(['control', 'grant', 'list', '--session-env', 'SESSION_KEY']).exitCode,
+    ).not.toBe(0);
 
     // Ensure issueAppGrant direct path also rejects reserved names.
     await expect(
-      issueAppGrant(m, { appId: 'app-bad', sessionEnvironment: ['OPENCODE_CONFIG_CONTENT'] }),
+      issueAppGrant(m, {
+        appId: 'app-bad',
+        sessionEnvironment: ['OPENCODE_CONFIG_CONTENT'],
+      }),
     ).rejects.toThrow();
   } finally {
     rmSync(root, { recursive: true, force: true });

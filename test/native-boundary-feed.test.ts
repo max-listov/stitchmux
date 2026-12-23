@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { OwnedCodexProjection } from '../src/agent/codex/owned/projection.ts';
 import type { OwnedCodexSnapshot } from '../src/agent/codex/owned/schema.ts';
 import { eventsPath } from '../src/config/paths.ts';
@@ -21,13 +22,15 @@ const feed = (m: ReturnType<typeof makeMachine>): { event: string }[] =>
   readFileSync(eventsPath(m), 'utf8')
     .split('\n')
     .filter((line) => line.trim() !== '')
-    .map((line) => JSON.parse(line) as { event: string });
+    .map((line) => z.looseObject({ event: z.string() }).parse(JSON.parse(line)));
 
 test('native turn boundaries reach the feed exactly once each', () => {
   const m = makeMachine({ stateDir: mkdtempSync(join(tmpdir(), 'stitchmux-boundary-')) });
   const s = makeSession({ agent: 'codex', runtime: 'app-server', eventsEnabled: true });
   const projection = new OwnedCodexProjection(m, s, process.pid);
-  const snapshot = (kinds: OwnedCodexSnapshot['events'][number]['kind'][]): OwnedCodexSnapshot => ({
+  const snapshot = (
+    kinds: OwnedCodexSnapshot['events'][number]['kind'][],
+  ): OwnedCodexSnapshot => ({
     ...projection.snapshot(),
     events: kinds.map((kind, index) => ({
       sequence: index + 1,
@@ -45,13 +48,20 @@ test('native turn boundaries reach the feed exactly once each', () => {
   expect(feed(m).map((row) => row.event)).toEqual(['turn-start']);
 
   // The end arrives behind a state change, so it is never the ring's last entry — and must still land.
-  cursor = emitRuntimeBoundaries(m, s, snapshot(['turn-start', 'turn-end', 'state']), cursor);
+  cursor = emitRuntimeBoundaries(
+    m,
+    s,
+    snapshot(['turn-start', 'turn-end', 'state']),
+    cursor,
+  );
   expect(feed(m).map((row) => row.event)).toEqual(['turn-start', 'turn-end']);
   expect(cursor).toBe(3);
 });
 
 test('boundaries passed while the feed is off are not replayed when it is turned on', () => {
-  const m = makeMachine({ stateDir: mkdtempSync(join(tmpdir(), 'stitchmux-boundary-off-')) });
+  const m = makeMachine({
+    stateDir: mkdtempSync(join(tmpdir(), 'stitchmux-boundary-off-')),
+  });
   const off = makeSession({ agent: 'opencode', runtime: 'native', eventsEnabled: false });
   const events = (count: number) => ({
     events: Array.from({ length: count }, (_, index) => ({

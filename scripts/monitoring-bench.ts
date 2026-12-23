@@ -6,13 +6,15 @@ import { type Observed, observeOnce } from '../src/events/observe.ts';
 import { MonitoringPublisher } from '../src/monitoring/publish.ts';
 import { MonitoringReadSchema } from '../src/monitoring/schema.ts';
 import '../src/monitoring/tmux.ts';
+import { processEnv } from '../src/env.ts';
 import { loadSessions, writeSessionsUnlocked } from '../src/session/registry.ts';
 import { producerMetrics } from '../src/util/producerMetrics.ts';
 
 // Read-only live pane workload. Its archived registry copy prevents lifecycle repair/events;
 // no ensure, chat delivery, supervisor or managed process is started by this harness.
 const seconds = Number(Bun.argv[2] ?? 900);
-if (!Number.isFinite(seconds) || seconds < 1) throw new Error('positive duration required');
+if (!Number.isFinite(seconds) || seconds < 1)
+  throw new Error('positive duration required');
 const actual = loadMachineConfig();
 const dir = mkdtempSync(join(tmpdir(), 'stitchmux-status-bench-'));
 const machine = { ...actual, stateDir: dir, sessionEvents: false };
@@ -34,7 +36,7 @@ const cpuStart = process.cpuUsage();
 async function read(): Promise<string> {
   const at = performance.now();
   const proc = Bun.spawn([process.execPath, cli, 'status', '--json'], {
-    env: { ...process.env, STITCHMUX_CONFIG: config },
+    env: { ...processEnv, STITCHMUX_CONFIG: config },
     stdout: 'pipe',
     stderr: 'pipe',
     stdin: 'ignore',
@@ -59,16 +61,23 @@ while (Date.now() - started < seconds * 1000) {
     loadSessions(actual).map((session) => ({ ...session, archived: true })),
   );
   publisher.begin(machine);
-  await observeOnce(machine, previous, Date.now(), (m, s, startedAt, pane, seen, inputs) => {
-    publisher.sample(m, s, startedAt, pane, seen, undefined, undefined, inputs);
-  });
+  await observeOnce(
+    machine,
+    previous,
+    Date.now(),
+    (m, s, startedAt, pane, seen, inputs) => {
+      publisher.sample(m, s, startedAt, pane, seen, undefined, undefined, inputs);
+    },
+  );
   const snapshot = await publisher.publish(machine);
   rows = snapshot.sessions.length;
   passes++;
   const pair = await Promise.all([read(), read()]);
-  if (pair[0] !== pair[1]) throw new Error('simultaneous readers observed different generations');
+  if (pair[0] !== pair[1])
+    throw new Error('simultaneous readers observed different generations');
   if (passes === 1)
-    for (let i = 0; i < 10; i++) await Promise.all(Array.from({ length: 10 }, () => read()));
+    for (let i = 0; i < 10; i++)
+      await Promise.all(Array.from({ length: 10 }, () => read()));
   maxRss = Math.max(maxRss, process.memoryUsage().rss);
   if (passes % 15 === 0)
     console.log(

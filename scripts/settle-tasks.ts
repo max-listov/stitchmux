@@ -2,10 +2,10 @@
  * Wait for every named concurrent task to settle before reporting any rejection.
  * Ensures sibling child processes or builds exit cleanly before callers run cleanup.
  */
-export async function settleNamedTasks<T extends readonly (readonly [string, Promise<unknown>])[]>(
+export async function settleNamedTasks(
   label: string,
-  tasks: T,
-): Promise<{ [K in keyof T]: T[K] extends readonly [string, Promise<infer R>] ? R : never }> {
+  tasks: readonly (readonly [string, Promise<unknown>])[],
+): Promise<void> {
   const settled = await Promise.allSettled(tasks.map(([, promise]) => promise));
   const failures: { name: string; reason: unknown }[] = [];
   for (let i = 0; i < settled.length; i++) {
@@ -24,7 +24,4 @@ export async function settleNamedTasks<T extends readonly (readonly [string, Pro
       .join('; ');
     throw new Error(`${label} (${detail})`, { cause: failures[0]?.reason });
   }
-  return settled.map((outcome) => (outcome as PromiseFulfilledResult<unknown>).value) as {
-    [K in keyof T]: T[K] extends readonly [string, Promise<infer R>] ? R : never;
-  };
 }

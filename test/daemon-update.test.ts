@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test';
-import { generateKeyPairSync } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
@@ -15,9 +14,9 @@ import { z } from 'zod';
 import { buildBundle } from '../scripts/bundle.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
-import { releaseDocument } from '../src/release/document.ts';
 import { VERSION } from '../src/util/version.ts';
 import { makeMachine } from './helpers.ts';
+import { releaseKey, sealedRelease, serveRelease } from './releaseFixture.ts';
 
 const StartupLogSchema = z.object({ pid: z.number(), msg: z.string() });
 
@@ -43,8 +42,8 @@ test('daemon readiness requires the current process completed-start fact', () =>
 
 test('bundled daemon self-update settles healing before clean SIGTERM and restored-bundle restart', async () => {
   const root = mkdtempSync('/tmp/stitchmux-self-update-');
-  const bundle = join(root, 'data/app/stitchmux.js'),
-    bin = join(root, 'bin');
+  const bundle = join(root, 'data/app/stitchmux.js');
+  const bin = join(root, 'bin');
   mkdirSync(bin);
   for (const name of ['launchctl', 'systemctl'])
     writeFileSync(
@@ -58,32 +57,9 @@ test('bundled daemon self-update settles healing before clean SIGTERM and restor
     copyFileSync(released, bundle);
   } else expect(await buildBundle(bundle)).toBe(true);
   const bytes = readFileSync(bundle);
-  const pair = generateKeyPairSync('ed25519');
-  const signing = {
-    keyId: 'test-key',
-    privateKey: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
-  };
-  const publicKey = pair.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32);
-  let requests = 0;
-  const server = Bun.serve({
-    hostname: '127.0.0.1',
-    port: 0,
-    fetch(req): Response {
-      requests++;
-      if (new URL(req.url).pathname === '/bundle') return new Response(bytes);
-      return Response.json(
-        releaseDocument({
-          version: VERSION,
-          notes: 'isolated self-update test',
-          url: new URL('/bundle', server.url).href,
-          bundle: bytes,
-          commit: 'test',
-          builtAt: new Date().toISOString(),
-          signing,
-        }),
-      );
-    },
-  });
+  const key = releaseKey();
+  const release = await sealedRelease({ version: VERSION, bundle: bytes, key });
+  const feed = serveRelease(() => release);
   const machine = makeMachine({
     rcPrefix: 'host-a',
     stateDir: join(root, 'state'),
@@ -94,9 +70,9 @@ test('bundled daemon self-update settles healing before clean SIGTERM and restor
     autoUpdate: true,
     ensureInterval: 1,
     updateCheckInterval: 1,
-    releaseUrl: new URL('/release', server.url).href,
+    releaseUrl: feed.url,
     releaseAllowPrivateHosts: true,
-    releaseTrustKeys: { 'test-key': publicKey.toString('base64') },
+    releaseTrustKeys: { 'test-key': key.publicKey },
     sessionEvents: false,
     chatEnabled: false,
   });
@@ -124,14 +100,19 @@ test('bundled daemon self-update settles healing before clean SIGTERM and restor
   // This case stops a fully started daemon, not an interrupted startup. The completed-start
   // log must belong to this PID; a previous process's record cannot prove its successor ready.
   const ready = async () => {
-    const client = createControlClient({ socket: controlSocket(machine), timeoutMs: 2_000 });
+    const client = createControlClient({
+      socket: controlSocket(machine),
+      timeoutMs: 2_000,
+    });
     try {
       const deadline = Date.now() + 20_000;
       while (Date.now() < deadline) {
         try {
           const log = readFileSync(join(machine.stateDir, 'stitchmux.log'), 'utf8');
           if (daemonStarted(log, daemon.pid)) return await client['session.list']();
-        } catch {}
+        } catch {
+          // not up yet: asked again below
+        }
         await Bun.sleep(20);
       }
       throw new Error('isolated daemon did not become ready');
@@ -156,7 +137,7 @@ test('bundled daemon self-update settles healing before clean SIGTERM and restor
     expect(out).not.toContain('"daemon resource failed"');
     expect(existsSync(bundle)).toBe(true);
     expect(readFileSync(bundle).equals(bytes)).toBe(true);
-    expect(requests).toBeGreaterThanOrEqual(2);
+    expect(feed.requests).toContain('stitchmux.js');
     daemon = start();
     errors = new Response(daemon.stderr).text();
     const second = await ready();
@@ -170,7 +151,7 @@ test('bundled daemon self-update settles healing before clean SIGTERM and restor
     daemon.kill('SIGKILL');
     await daemon.exited;
     await errors;
-    server.stop(true);
+    feed.stop();
     rmSync(root, { recursive: true, force: true });
   }
 }, 60_000);

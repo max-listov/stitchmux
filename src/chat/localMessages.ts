@@ -18,22 +18,26 @@ import { loadLedger } from './ledger.ts';
  * letter is here because it arrived. An outbound envelope is an ATTEMPT until transit settles it:
  * the record says whether the far side accepted it, and the ack log says which later retry did.
  */
+export function localMessages(m: MachineConfig): Map<string, LocalMessageRecord> {
+  const index = new Map<string, LocalMessageRecord>();
+  for (const slot of loadLedger(m))
+    if (slot !== null) index.set(slot.id, { message: slot, reachedRecipient: true });
+  const acked = loadOutboxAcked(m);
+  for (const sent of loadOutbox(m)) {
+    const reachedRecipient = sent.result.ok || acked.has(sent.envelope.id);
+    // Attempt and retries share one id, so acceptance wins over any earlier failure rather than
+    // depending on which row happens to be read last.
+    if (index.get(sent.envelope.id)?.reachedRecipient === true) continue;
+    index.set(sent.envelope.id, { message: sent.envelope, reachedRecipient });
+  }
+  return index;
+}
+
+/** The same by id, read once and only when an id is asked for. */
 export function localMessageLookup(m: MachineConfig): LocalMessageLookup {
   let index: Map<string, LocalMessageRecord> | null = null;
   return (id: string) => {
-    if (index === null) {
-      index = new Map();
-      for (const slot of loadLedger(m))
-        if (slot !== null) index.set(slot.id, { message: slot, reachedRecipient: true });
-      const acked = loadOutboxAcked(m);
-      for (const sent of loadOutbox(m)) {
-        const reachedRecipient = sent.result.ok || acked.has(sent.envelope.id);
-        // Attempt and retries share one id, so acceptance wins over any earlier failure rather than
-        // depending on which row happens to be read last.
-        if (index.get(sent.envelope.id)?.reachedRecipient === true) continue;
-        index.set(sent.envelope.id, { message: sent.envelope, reachedRecipient });
-      }
-    }
+    index ??= localMessages(m);
     return index.get(id) ?? null;
   };
 }

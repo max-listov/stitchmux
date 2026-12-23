@@ -1,7 +1,10 @@
-import { expect, onTestFinished, test } from 'bun:test';
-import { mkdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { expect, test } from 'bun:test';
+import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { selectClaudeProfile, verifyClaudeProfile } from '../src/agent/claude/namedProfiles.ts';
+import {
+  selectClaudeProfile,
+  verifyClaudeProfile,
+} from '../src/agent/claude/namedProfiles.ts';
 import { createControlSession } from '../src/control/lifecycle.ts';
 import type { CreateManagedInput } from '../src/session/create.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
@@ -9,24 +12,12 @@ import { makeMachine, makeSession, shortTempDir } from './helpers.ts';
 
 test('a control retry keeps the admitted account after registry drift and rejects a different requested profile', async () => {
   const workspace = realpathSync(shortTempDir('stitchmux-profile-control-'));
-  const oldXdg = process.env.XDG_CONFIG_HOME;
-  process.env.XDG_CONFIG_HOME = workspace;
-  onTestFinished(() => {
-    if (oldXdg === undefined) delete process.env.XDG_CONFIG_HOME;
-    else process.env.XDG_CONFIG_HOME = oldXdg;
-  });
-  const m = makeMachine({ stateDir: join(workspace, 'state') });
-  const registryDir = join(workspace, 'claude-multiprofile');
   const dir = join(workspace, 'work');
   const other = join(workspace, 'other');
-  for (const path of [registryDir, dir, other]) mkdirSync(path);
-  const registry = join(registryDir, 'profiles.json');
-  const declare = (configDir: string) =>
-    writeFileSync(
-      registry,
-      JSON.stringify({ version: 1, profiles: [{ name: 'work', code: { configDir } }] }),
-    );
-  declare(dir);
+  for (const path of [dir, other]) mkdirSync(path);
+  const machine = (claudeProfiles: Record<string, string>) =>
+    makeMachine({ stateDir: join(workspace, 'state'), claudeProfiles });
+  const m = machine({ work: dir });
   const pinned = selectClaudeProfile(m, 'claude', 'work');
   let called = 0;
   const create = async (_host: typeof m, input: CreateManagedInput) => {
@@ -46,20 +37,15 @@ test('a control retry keeps the admitted account after registry drift and reject
     createControlSession(m, { ...input, profile }, new AbortController().signal, create);
   const receipt = await call('work');
   expect(receipt.profile).toBe('work');
-  expect(JSON.stringify(receipt)).not.toContain(registryDir);
-  process.env.XDG_CONFIG_HOME = other;
-  expect(() => verifyClaudeProfile(m, pinned)).not.toThrow();
+  expect(JSON.stringify(receipt)).not.toContain(dir);
   const alias = join(workspace, 'renamed-dir');
   symlinkSync(dir, alias, 'dir');
-  writeFileSync(
-    registry,
-    JSON.stringify({ version: 1, profiles: [{ name: 'renamed', code: { configDir: alias } }] }),
+  expect(() => verifyClaudeProfile(machine({ renamed: alias }), pinned)).not.toThrow();
+  expect(() => verifyClaudeProfile(machine({ work: other }), pinned)).toThrow(
+    'No Claude profile',
   );
-  expect(() => verifyClaudeProfile(m, pinned)).not.toThrow();
-  declare(other);
-  expect(() => verifyClaudeProfile(m, pinned)).toThrow('different directory');
-  unlinkSync(registry);
-  expect(() => verifyClaudeProfile(m, pinned)).toThrow('no longer registered');
+  delete m.claudeProfiles;
+  expect(() => verifyClaudeProfile(m, pinned)).toThrow('No Claude profile');
   expect((await call('work')).target).toEqual(receipt.target);
   await expect(call('default')).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
   expect(called).toBe(1);

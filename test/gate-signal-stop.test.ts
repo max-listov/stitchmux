@@ -6,6 +6,7 @@ import {
   type ProcessInstanceObservation,
   probeProcessOwner,
 } from 'stitchkit/process';
+import { z } from 'zod';
 import { shortTempDir } from './helpers.ts';
 
 const ROOT = join(import.meta.dir, '..');
@@ -26,7 +27,10 @@ interface ShardMarker {
 
 type PipedProcess = Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
 
-async function waitUntil(check: () => boolean | Promise<boolean>, label: string): Promise<void> {
+async function waitUntil(
+  check: () => boolean | Promise<boolean>,
+  label: string,
+): Promise<void> {
   const deadline = Date.now() + WAIT_TIMEOUT_MS;
   while (Date.now() < deadline) {
     if (await check()) return;
@@ -73,7 +77,10 @@ async function trackProcess(label: string, pid: number): Promise<TrackedProcess>
   return { label, pid, observation };
 }
 
-async function assertAllGone(tracked: readonly TrackedProcess[], context: string): Promise<void> {
+async function assertAllGone(
+  tracked: readonly TrackedProcess[],
+  context: string,
+): Promise<void> {
   await waitUntil(async () => {
     const probes = await Promise.all(
       tracked.map(async ({ pid, observation }) => {
@@ -89,11 +96,14 @@ async function assertAllGone(tracked: readonly TrackedProcess[], context: string
   }, `${context}: all tracked processes exit`);
 
   for (const { label, pid, observation } of tracked) {
-    if (observation.state !== 'observed') throw new Error(`Missing observation for ${label}`);
+    if (observation.state !== 'observed')
+      throw new Error(`Missing observation for ${label}`);
     const probe = await probeProcessOwner(pid, observation.instance);
     expect(probe.liveness, `${label} (pid ${pid}) should be gone`).toBe('gone');
     if (probe.identity === 'pid-gone') {
-      expect(isPidGone(pid), `${label} (pid ${pid}) should fail kill(0) with ESRCH`).toBe(true);
+      expect(isPidGone(pid), `${label} (pid ${pid}) should fail kill(0) with ESRCH`).toBe(
+        true,
+      );
     }
   }
 }
@@ -109,7 +119,8 @@ async function reapSurvivors(
     try {
       process.kill(pid, 'SIGKILL');
     } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+      if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH'))
+        throw error;
     }
   }
   for (const home of testHomes) {
@@ -203,8 +214,22 @@ async function waitForMarkers(
     );
   }
   return [
-    JSON.parse(readFileSync(markerA, 'utf8')) as ShardMarker,
-    JSON.parse(readFileSync(markerB, 'utf8')) as ShardMarker,
+    z
+      .looseObject({
+        bunTestPid: z.number(),
+        shardGuardPid: z.number(),
+        leafPid: z.number(),
+        testHome: z.string().nullable(),
+      })
+      .parse(JSON.parse(readFileSync(markerA, 'utf8'))),
+    z
+      .looseObject({
+        bunTestPid: z.number(),
+        shardGuardPid: z.number(),
+        leafPid: z.number(),
+        testHome: z.string().nullable(),
+      })
+      .parse(JSON.parse(readFileSync(markerB, 'utf8'))),
   ];
 }
 
@@ -264,10 +289,11 @@ async function runStopScenario(options: {
 
     await assertAllGone(tracked, options.label);
 
-    if (neighborIdentity.state !== 'observed') throw new Error('Missing neighbor identity');
-    expect((await probeProcessOwner(neighbor.pid, neighborIdentity.instance)).identity).toBe(
-      'matched',
-    );
+    if (neighborIdentity.state !== 'observed')
+      throw new Error('Missing neighbor identity');
+    expect(
+      (await probeProcessOwner(neighbor.pid, neighborIdentity.instance)).identity,
+    ).toBe('matched');
   } finally {
     target.kill('SIGKILL');
     neighbor.kill('SIGKILL');
@@ -352,13 +378,16 @@ test('SIGKILL directly to test-shards reaps bun test shards via stitchkit owner-
     label: 'SIGKILL to test-shards',
     signal: 'SIGKILL',
     spawnTarget: (fixtures) =>
-      Bun.spawn([process.execPath, 'scripts/test-shards.ts', '--shares', '2', ...fixtures], {
-        cwd: ROOT,
-        env: { ...process.env, STITCHMUX_CHECK_RUNNING: '1' },
-        stdin: 'ignore',
-        stdout: 'pipe',
-        stderr: 'pipe',
-      }),
+      Bun.spawn(
+        [process.execPath, 'scripts/test-shards.ts', '--shares', '2', ...fixtures],
+        {
+          cwd: ROOT,
+          env: { ...process.env, STITCHMUX_CHECK_RUNNING: '1' },
+          stdin: 'ignore',
+          stdout: 'pipe',
+          stderr: 'pipe',
+        },
+      ),
     collectExtraTracked: async (shards, a, b) => {
       expect(readParentPid(a.shardGuardPid)).toBe(shards.pid);
       expect(readParentPid(b.shardGuardPid)).toBe(shards.pid);

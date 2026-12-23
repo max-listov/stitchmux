@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 import { z } from 'zod';
 import {
   isAntigravityProfileBinding,
@@ -8,9 +8,11 @@ import {
 } from '../../config/antigravityProfileSchema.ts';
 import {
   type ClaudeProfileBinding,
-  ProfileDirectorySchema,
-  ProfileNameSchema,
+  type ClaudeProfileEntry,
+  claudeProfileEntries,
+  STOCK_PROFILE,
 } from '../../config/claudeProfileSchema.ts';
+import { processEnv } from '../../env.ts';
 import type { AgentKind, MachineConfig, Session } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
 import { verifyAntigravityProfile } from '../antigravity/namedProfiles.ts';
@@ -23,19 +25,9 @@ type SessionProfileHost = Pick<
   MachineConfig,
   'claudeProfiles' | 'antigravityDataDir' | 'antigravityProfiles'
 >;
-const RegistrySchema = z.object({
-  version: z.literal(1),
-  profiles: z.array(
-    z.object({
-      name: ProfileNameSchema,
-      code: z.object({ configDir: ProfileDirectorySchema }).nullish(),
-    }),
-  ),
-});
 const LoginSchema = z.object({
   oauthAccount: z.object({ accountUuid: z.string().min(1).nullish() }).nullish(),
 });
-const implicit = { source: 'default', name: 'default', configDir: null } as const;
 
 export function claudeProfileId(binding: ClaudeProfileBinding): string {
   return binding.configDir === null ? 'default' : `claude-${digestOf(binding.configDir)}`;
@@ -46,7 +38,8 @@ function readOptionalJson(path: string): unknown {
   try {
     contents = readFileSync(path, 'utf8');
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      return undefined;
     throw new Error(`Cannot read ${path}`, { cause: error });
   }
   try {
@@ -54,46 +47,6 @@ function readOptionalJson(path: string): unknown {
   } catch (error) {
     throw new Error(`Invalid JSON in ${path}`, { cause: error });
   }
-}
-
-function machineProfiles(m: ProfileHost): ClaudeProfileBinding[] {
-  return Object.entries(m.claudeProfiles ?? {}).map(([name, configDir]) => ({
-    name,
-    configDir,
-    source: 'machine',
-  }));
-}
-
-function importedProfiles(registryPath: string): ClaudeProfileBinding[] {
-  const data = readOptionalJson(registryPath);
-  if (data === undefined) return [];
-  const registry = RegistrySchema.safeParse(data);
-  if (!registry.success)
-    throw new Error(`Invalid claude-multiprofile registry in ${registryPath}`, {
-      cause: registry.error,
-    });
-  return registry.data.profiles.flatMap(({ name, code }) =>
-    code
-      ? [{ name, source: 'claude-multiprofile' as const, configDir: code.configDir, registryPath }]
-      : [],
-  );
-}
-
-/** Only the installed manager's local registry is consumed, never a launcher or alias. */
-export function namedClaudeProfiles(m: ProfileHost): ClaudeProfileBinding[] {
-  const xdg = process.env.XDG_CONFIG_HOME;
-  const root = xdg && isAbsolute(xdg) ? xdg : join(HOME, '.config');
-  const profiles = [
-    implicit,
-    ...machineProfiles(m),
-    ...importedProfiles(join(root, 'claude-multiprofile', 'profiles.json')),
-  ];
-  const names = new Set<string>();
-  for (const { name } of profiles) {
-    if (names.has(name)) throw new Error(`Ambiguous Claude profile name: ${name}`);
-    names.add(name);
-  }
-  return profiles;
 }
 
 function physicalDirectory(path: string): string {
@@ -104,6 +57,14 @@ function physicalDirectory(path: string): string {
     throw new Error(`Claude profile directory unavailable: ${path}`, { cause: error });
   }
   throw new Error(`Claude profile path is not a directory: ${path}`);
+}
+
+function samePhysicalDirectory(path: string, directory: string): boolean {
+  try {
+    return realpathSync(path) === realpathSync(directory);
+  } catch {
+    return path === directory;
+  }
 }
 
 function accountDigest(dir: string | null): string | undefined {
@@ -117,6 +78,34 @@ function accountDigest(dir: string | null): string | undefined {
   return id ? createHash('sha256').update(id).digest('hex') : undefined;
 }
 
+/** Bind a directory and the account signed in there, as a session keeps them. */
+export function bindClaudeProfile(
+  profile: Pick<ClaudeProfileEntry, 'name' | 'directory'>,
+): ClaudeProfileBinding {
+  const binding: ClaudeProfileBinding =
+    profile.directory === null
+      ? { source: 'default', name: STOCK_PROFILE, configDir: null }
+      : {
+          source: 'machine',
+          name: profile.name,
+          configDir: physicalDirectory(profile.directory),
+        };
+  const digest = accountDigest(binding.configDir);
+  return digest === undefined ? binding : { ...binding, accountDigest: digest };
+}
+
+/** The profile of the machine with this name; `default` is the login Claude uses by itself, whatever
+ *  the machine calls it. */
+export function findClaudeProfile(
+  m: ProfileHost,
+  name: string,
+): ClaudeProfileEntry | undefined {
+  const profiles = claudeProfileEntries(m);
+  return name === STOCK_PROFILE
+    ? profiles[0]
+    : profiles.find((profile) => profile.name === name);
+}
+
 /** Resolve once at admission. A restart uses the saved location and identity. */
 export function selectClaudeProfile(
   m: ProfileHost,
@@ -125,52 +114,39 @@ export function selectClaudeProfile(
 ): ClaudeProfileBinding {
   if (agent !== 'claude')
     throw new Error('Named profiles are available for Claude and Antigravity only');
-  const declared =
-    name === implicit.name ? implicit : namedClaudeProfiles(m).find((p) => p.name === name);
+  const declared = findClaudeProfile(m, name);
   if (!declared) throw new Error(`Unknown Claude profile: ${name}`);
-  const binding =
-    declared.source === 'default'
-      ? declared
-      : { ...declared, configDir: physicalDirectory(declared.configDir) };
-  const digest = accountDigest(binding.configDir);
-  return digest === undefined ? binding : { ...binding, accountDigest: digest };
+  return bindClaudeProfile(declared);
 }
 
-/** A renamed label can keep the same directory. A reassigned label must never retarget a conversation. */
+/** A profile can be renamed; its directory cannot leave the list, and its account cannot change. */
 export function verifyClaudeProfile(m: ProfileHost, binding: ClaudeProfileBinding): void {
-  if (binding.source !== 'default') {
-    // A daemon can have a different XDG_CONFIG_HOME from the terminal that registered the session.
-    const profiles =
-      binding.source === 'machine' ? machineProfiles(m) : importedProfiles(binding.registryPath);
-    if (profiles.filter((p) => p.name === binding.name).length > 1)
-      throw new Error(`Ambiguous Claude profile name: ${binding.name}`);
-    const original = profiles.find((p) => p.name === binding.name);
-    if (original !== undefined) {
-      if (
-        original.configDir === null ||
-        physicalDirectory(original.configDir) !== binding.configDir
-      )
-        throw new Error(`Claude profile ${binding.name} now points to a different directory`);
-    } else {
-      const renamed = profiles.some((p) => {
-        if (!p.configDir) return false;
-        try {
-          return realpathSync(p.configDir) === binding.configDir;
-        } catch {
-          return false;
-        }
-      });
-      if (!renamed)
-        throw new Error(
-          `Claude profile ${binding.name} is no longer registered at its pinned directory`,
-        );
-    }
+  if (binding.configDir !== null) {
+    const listed = claudeProfileEntries(m).some(
+      ({ directory }) =>
+        directory !== null && samePhysicalDirectory(directory, binding.configDir),
+    );
+    if (!listed)
+      throw new Error(
+        `No Claude profile of this machine has the directory this session was registered with (${binding.name})`,
+      );
+    physicalDirectory(binding.configDir);
   }
   if (
     binding.accountDigest !== undefined &&
     accountDigest(binding.configDir) !== binding.accountDigest
   )
-    throw new Error(`Claude profile ${binding.name} no longer identifies the pinned account`);
+    throw new Error(
+      `Claude profile ${binding.name} no longer identifies the pinned account`,
+    );
+}
+
+/** What the env file of a session declares, by variable; empty when it declares no file. */
+export function declaredEnv(
+  session: Pick<Session, 'dir' | 'envFile'>,
+): Readonly<Record<string, string>> {
+  const path = envFilePath(session);
+  return path === null ? {} : readEnvFile(path, { ...processEnv, HOME });
 }
 
 export function verifySessionProfile(
@@ -178,28 +154,47 @@ export function verifySessionProfile(
   session: Pick<Session, 'agent' | 'dir' | 'envFile' | 'profile'>,
 ): void {
   const binding = session.profile;
-  if (!binding) return;
   if (session.agent === 'antigravity') {
+    if (!binding) return;
     if (!isAntigravityProfileBinding(binding))
       throw new Error('Antigravity session requires an Antigravity profile binding');
     verifyAntigravityProfile(m, binding);
     return;
   }
-  if (session.agent !== 'claude' || !isClaudeProfileBinding(binding))
+  if (session.agent !== 'claude') {
+    if (!binding) return;
     throw new Error('Named profiles are available for Claude and Antigravity only');
-  verifyClaudeProfile(m, binding);
-  const path = envFilePath(session);
-  if (!path) return;
-  const declared = readEnvFile(path, { ...Bun.env, HOME });
+  }
+  if (binding && !isClaudeProfileBinding(binding))
+    throw new Error('Claude session requires a Claude profile binding');
+  if (binding) verifyClaudeProfile(m, binding);
+  const declared = declaredEnv(session);
+  const dir = declared.CLAUDE_CONFIG_DIR?.trim();
+  if (!binding) {
+    if (dir)
+      throw new Error(
+        `The env file sets CLAUDE_CONFIG_DIR, which is chosen by a profile: add the directory with 'stitchmux profiles add' and create the session with --profile`,
+      );
+    return;
+  }
   if (declared.HOME && physicalDirectory(declared.HOME) !== physicalDirectory(HOME))
-    throw new Error(`Claude profile ${binding.name} conflicts with HOME in the declared env file`);
-  const conflict = CLAUDE_PROFILE_AUTH_ENV.find((key) => declared[key]?.trim());
+    throw new Error(
+      `Claude profile ${binding.name} conflicts with HOME in the declared env file`,
+    );
+  // Without a pinned account the profile is a directory alone, and what a session signs in with is
+  // its own.
+  const conflict =
+    binding.accountDigest === undefined
+      ? undefined
+      : CLAUDE_PROFILE_AUTH_ENV.find((key) => declared[key]?.trim());
   if (conflict)
     throw new Error(
       `Claude profile ${binding.name} conflicts with ${conflict} in the declared env file`,
     );
-  const dir = declared.CLAUDE_CONFIG_DIR?.trim();
-  if (dir && (binding.configDir === null || physicalDirectory(dir) !== binding.configDir))
+  if (
+    dir &&
+    (binding.configDir === null || !samePhysicalDirectory(dir, binding.configDir))
+  )
     throw new Error(
       `Claude profile ${binding.name} conflicts with CLAUDE_CONFIG_DIR in the declared env file`,
     );

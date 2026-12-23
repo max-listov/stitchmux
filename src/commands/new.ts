@@ -7,12 +7,14 @@ import { AgentKindSchema, SESSION_NAME_RE } from '../chat/identitySchema.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { routeFor } from '../fleet/address.ts';
 import { forwardIfRemote } from '../fleet/forward.ts';
-import { hasNativeRuntime } from '../runtime/modes.ts';
+import { hasNativeRuntime, RUNTIME_MODES } from '../runtime/modes.ts';
 import { createManagedSession } from '../session/create.ts';
 import { readLifecycleBlockForSession } from '../session/lifecycleBlocks.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import { capturePaneScreen } from '../tmux/tmux.ts';
+import { errnoCode } from '../util/errno.ts';
 import { log } from '../util/log.ts';
+import { isOneOf } from '../util/oneOf.ts';
 import { usageLine } from './help.ts';
 import { cmdWait } from './wait.ts';
 
@@ -38,7 +40,8 @@ export interface NewCommandOpts {
  *  native runtime bootstrap (`codexCorrelationTimeoutMs` + preflight + RTT). */
 export function remoteNewTimeoutMs(timeoutSec?: number): number {
   return (
-    (Math.max(timeoutSec ?? READY_TIMEOUT_SEC, READY_TIMEOUT_SEC) + REMOTE_TIMEOUT_MARGIN_SEC) *
+    (Math.max(timeoutSec ?? READY_TIMEOUT_SEC, READY_TIMEOUT_SEC) +
+      REMOTE_TIMEOUT_MARGIN_SEC) *
     1_000
   );
 }
@@ -61,10 +64,6 @@ export function buildRemoteNewArgs(
     ...(opts.timeoutSec === undefined ? [] : [`--timeout=${opts.timeoutSec}`]),
     ...(flags.length > 0 ? ['--', ...flags] : []),
   ];
-}
-
-function errorCodeOf(error: unknown): string | null {
-  return error !== null && typeof error === 'object' && 'code' in error ? String(error.code) : null;
 }
 
 /**
@@ -121,7 +120,7 @@ export async function cmdNew(
   try {
     isDir = statSync(abs).isDirectory();
   } catch (error) {
-    const code = errorCodeOf(error);
+    const code = errnoCode(error);
     if (code === 'ENOENT') {
       console.error(`dir not found on ${m.rcPrefix}: ${abs}`);
     } else if (code === 'ENOTDIR') {
@@ -142,13 +141,16 @@ export async function cmdNew(
     // has chat enabled. Just DATA (a module key + a bool), resolved to live code at launch.
     const router = opts.router === true;
     const agent = AgentKindSchema.parse(opts.agent ?? 'claude');
+    const { runtime } = opts;
+    if (runtime !== undefined && !isOneOf(RUNTIME_MODES, runtime))
+      throw new Error(`${agent} has no ${runtime} runtime`);
     const session = await createManagedSession(m, {
       name: sessionName,
       dir: abs,
       agent,
       flags,
       router,
-      ...(opts.runtime === undefined ? {} : { runtime: opts.runtime }),
+      ...(runtime === undefined ? {} : { runtime }),
       ...(opts.envFile === undefined ? {} : { envFile: opts.envFile }),
       ...(opts.profile === undefined
         ? {}
@@ -159,9 +161,16 @@ export async function cmdNew(
                 : selectClaudeProfile(m, agent, opts.profile),
           }),
     });
-    log.info({ msg: 'session registered', name: sessionName, dir: abs, uuid: session.uuid });
+    log.info({
+      msg: 'session registered',
+      name: sessionName,
+      dir: abs,
+      uuid: session.uuid,
+    });
     const display =
-      session.profile === undefined ? session : { ...session, profile: session.profile.name };
+      session.profile === undefined
+        ? session
+        : { ...session, profile: session.profile.name };
     console.log(`added: ${JSON.stringify(display)}`);
     // Registered and started is not ready: a fresh interactive Claude asks whether it may trust the
     // folder before it can take a message. The creator asked for a session to work with, so the

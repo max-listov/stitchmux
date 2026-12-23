@@ -10,14 +10,16 @@ import { openCustomEngine } from '../src/agent/custom/engine.ts';
 import { prepareCustomHost } from '../src/agent/custom/host.ts';
 import { resolveControlLaunchRecipe } from '../src/config/launchRecipes.ts';
 
-import { customFixture as fixture, textStream, usage } from './custom-fixture.ts';
+import { customFixture, textStream, usage } from './custom-fixture.ts';
 
 test('Custom host recipe stays private and changing its definition fails closed', async () => {
-  const { m, s, host } = await fixture();
+  const { m, s, host } = await customFixture();
   expect(host.config.defaultModel.model).toBe('fixture/model');
   expect(JSON.stringify(s.launchRecipe)).not.toContain('secret-like');
   expect(JSON.stringify(s.launchRecipe)).not.toContain('declared.env');
-  expect(() => resolveControlLaunchRecipe(m, s.dir, s.launchRecipe, [])).toThrow('unavailable');
+  expect(() => resolveControlLaunchRecipe(m, s.dir, s.launchRecipe, [])).toThrow(
+    'unavailable',
+  );
   const recipe = m.launchRecipes.coding;
   if (!recipe?.custom) throw new Error('fixture missing');
   recipe.custom.tools = [];
@@ -25,7 +27,7 @@ test('Custom host recipe stays private and changing its definition fails closed'
 });
 
 test('Custom composition resolves the accepted model and continues a signed approval after reopen', async () => {
-  const { root, s, host } = await fixture();
+  const { root, s, host } = await customFixture();
   const model = new MockLanguageModelV4({
     doStream: [
       {
@@ -35,9 +37,17 @@ test('Custom composition resolves the accepted model and continues a signed appr
               type: 'tool-call',
               toolCallId: 'write-one',
               toolName: 'write_file',
-              input: JSON.stringify({ path: 'effect.txt', content: 'once', overwrite: false }),
+              input: JSON.stringify({
+                path: 'effect.txt',
+                content: 'once',
+                overwrite: false,
+              }),
             },
-            { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
+            {
+              type: 'finish',
+              finishReason: { unified: 'tool-calls', raw: undefined },
+              usage,
+            },
           ],
         }),
       },
@@ -90,7 +100,9 @@ test('Custom composition resolves the accepted model and continues a signed appr
     expect((await continuation.admission).runId).not.toBe(admission.runId);
     expect((await continuation.result).reason).toBe('success');
     expect(await readFile(join(root, 'effect.txt'), 'utf8')).toBe('once');
-    expect(await owner.harness.recover({ resolveContext: () => owner.context })).toEqual([]);
+    expect(await owner.harness.recover({ resolveContext: () => owner.context })).toEqual(
+      [],
+    );
     expect(model.doStreamCalls).toHaveLength(2);
   } finally {
     await owner.close();
@@ -98,18 +110,20 @@ test('Custom composition resolves the accepted model and continues a signed appr
 });
 
 test('Custom output references are bounded and scoped to one registration', async () => {
-  const { root } = await fixture();
+  const { root } = await customFixture();
   const a = customArtifactStore(join(root, 'a'));
   const b = customArtifactStore(join(root, 'b'));
   const { reference } = await a.write({
     mediaType: 'text/plain',
     data: Buffer.from('fixture-output'),
   });
-  expect(Buffer.from((await a.read({ reference, offset: 0, maxBytes: 7 })).data).toString()).toBe(
-    'fixture',
-  );
+  expect(
+    Buffer.from((await a.read({ reference, offset: 0, maxBytes: 7 })).data).toString(),
+  ).toBe('fixture');
   await expect(b.read({ reference, offset: 0, maxBytes: 7 })).rejects.toThrow();
-  await expect(a.read({ reference: '../escape', offset: 0, maxBytes: 7 })).rejects.toThrow();
+  await expect(
+    a.read({ reference: '../escape', offset: 0, maxBytes: 7 }),
+  ).rejects.toThrow();
   await expect(a.read({ reference, offset: 0, maxBytes: 65537 })).rejects.toThrow();
   await expect(
     a.write({ mediaType: 'text/plain', data: new Uint8Array(1024 * 1024 + 1) }),

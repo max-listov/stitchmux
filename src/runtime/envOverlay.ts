@@ -54,7 +54,9 @@ export function envOverlayPath(
 /** Deterministic SHA-256 digest of a normalized environment overlay for idempotency checks without storing secrets. */
 export function envOverlayFingerprint(entries: SessionEnvironmentInput): string {
   const normalized = SessionEnvironmentSchema.parse(entries);
-  const sorted = [...normalized].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const sorted = [...normalized].sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+  );
   return createHash('sha256').update(stableJson(sorted)).digest('hex');
 }
 
@@ -186,7 +188,8 @@ export function clearStaleEnvOverlay(
     EnvOverlayFileSchema,
     ENV_OVERLAY_MAX_BYTES,
     (row) =>
-      row.registrationGeneration !== undefined && row.registrationGeneration !== currentGeneration,
+      row.registrationGeneration !== undefined &&
+      row.registrationGeneration !== currentGeneration,
   ).removed;
 }
 

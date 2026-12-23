@@ -55,8 +55,8 @@ export function fixture(leaseMs = 60_000) {
 }
 
 export async function ownedFixture(leaseMs?: number) {
-  const f = fixture(leaseMs),
-    authority = await openApplicationAuthority(f.m, f.principal, f.input);
+  const f = fixture(leaseMs);
+  const authority = await openApplicationAuthority(f.m, f.principal, f.input);
   const delegation = resolveDelegation(
     f.m,
     'codex',
@@ -92,8 +92,8 @@ export async function ownedFixture(leaseMs?: number) {
     if (child.exitCode === null) child.kill('SIGTERM');
     await child.exited;
   });
-  const reader = child.stdout.getReader(),
-    first = await reader.read();
+  const reader = child.stdout.getReader();
+  const first = await reader.read();
   reader.releaseLock();
   if (first.done) throw Error('owned fixture failed');
   const identity: { pid: number; providerPid: number } = JSON.parse(

@@ -22,6 +22,7 @@ import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { appendSession } from '../src/session/registry.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
+import { present, standIn } from './helpers/present.ts';
 import { makeChatMessage, makePeer } from './helpers.ts';
 
 async function waitForCondition(check: () => boolean, timeoutMs = 4_000): Promise<void> {
@@ -61,14 +62,22 @@ test('message.pending returns undelivered uncancelled letters in delivery order 
     const session: Session = {
       ...f.session,
       registrationGeneration: crypto.randomUUID(),
-      nativeSession: { runtime: 'antigravity', id: crypto.randomUUID(), version: '1.5.27' },
+      nativeSession: {
+        runtime: 'antigravity',
+        id: crypto.randomUUID(),
+        version: '1.5.27',
+      },
     };
     const otherSession: Session = {
       ...f.session,
       name: 'other-session',
       uuid: crypto.randomUUID(),
       registrationGeneration: crypto.randomUUID(),
-      nativeSession: { runtime: 'antigravity', id: crypto.randomUUID(), version: '1.5.27' },
+      nativeSession: {
+        runtime: 'antigravity',
+        id: crypto.randomUUID(),
+        version: '1.5.27',
+      },
     };
     await appendSession(m, session);
     await appendSession(m, otherSession);
@@ -191,16 +200,22 @@ test('message.pending returns undelivered uncancelled letters in delivery order 
 
     // Negative control: peer letter with cancellable: false refuses cancel with not-yours,
     // while service caller's own letter cancels with outcome: cancelled.
-    expect(await cancelControlMessage(m, { messageId: idImmediatePeer }, svcDeclared)).toEqual({
+    expect(
+      await cancelControlMessage(m, { messageId: idImmediatePeer }, svcDeclared),
+    ).toEqual({
       messageId: idImmediatePeer,
       outcome: 'not-yours',
     });
-    expect(await cancelControlMessage(m, { messageId: idDeferred }, svcDeclared)).toEqual({
-      messageId: idDeferred,
-      outcome: 'cancelled',
-    });
+    expect(await cancelControlMessage(m, { messageId: idDeferred }, svcDeclared)).toEqual(
+      {
+        messageId: idDeferred,
+        outcome: 'cancelled',
+      },
+    );
     expect(
-      readControlPendingMessages(m, { target }, svcDeclared, now).items.map((i) => i.messageId),
+      readControlPendingMessages(m, { target }, svcDeclared, now).items.map(
+        (i) => i.messageId,
+      ),
     ).toEqual([idImmediatePeer, idFutureSoon, idFutureLate]);
 
     // Negative control: unknown target refuses with NOT_FOUND.
@@ -267,7 +282,9 @@ test('Antigravity interrupt + defer:false prioritizes B ahead of queued defer:tr
     ],
     startTurn: async ({ turnId, input }) => {
       const promptText = input
-        .filter((part): part is Extract<typeof part, { type: 'text' }> => part.type === 'text')
+        .filter(
+          (part): part is Extract<typeof part, { type: 'text' }> => part.type === 'text',
+        )
         .map((part) => part.text)
         .join('\n');
       startedPrompts.push(promptText);
@@ -317,11 +334,10 @@ test('Antigravity interrupt + defer:false prioritizes B ahead of queued defer:tr
     },
   });
 
-  const driverFactory = (() =>
-    ({
+  const driverFactory = () =>
+    standIn<AcpDriver>({
       open: async () => stubSession,
-      close: async () => undefined,
-    }) as unknown as AcpDriver) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
+    });
 
   const owner = new AntigravityOwner(m, session, async () => undefined, driverFactory);
   const publisher = new ControlPublisher(m);
@@ -336,9 +352,16 @@ test('Antigravity interrupt + defer:false prioritizes B ahead of queued defer:tr
   try {
     await owner.open(AbortSignal.timeout(5_000));
     const target = managedPeer(m.rcPrefix, session);
-    const generation = session.registrationGeneration as string;
+    const generation = present(
+      session.registrationGeneration,
+      'session.registrationGeneration',
+    );
     const svc = servicePrincipal(m.rcPrefix, 'local');
-    const origin = { applicationId: 'base', channelId: 'composer', actor: 'human' as const };
+    const origin = {
+      applicationId: 'base',
+      channelId: 'composer',
+      actor: 'human' as const,
+    };
 
     // 1. Start Turn 1 (long-running).
     const firstId = crypto.randomUUID();
@@ -434,7 +457,7 @@ test('Antigravity interrupt + defer:false prioritizes B ahead of queued defer:tr
     const msgBNowId = crypto.randomUUID();
     const wakesBefore = deliveryWakes;
     const interruptPromise = operations.interrupt(
-      { target, generation, turnId: activeTurnId as string },
+      { target, generation, turnId: present(activeTurnId, 'activeTurnId') },
       AbortSignal.timeout(5_000),
     );
     const sendNowPromise = operations.message(
@@ -458,14 +481,20 @@ test('Antigravity interrupt + defer:false prioritizes B ahead of queued defer:tr
     const tickDriver = (async () => {
       for (let i = 0; i < 40; i++) {
         await owner.tick();
-        if (interruptCalls > 0 && readManagedRuntimeStatus(m, session).snapshot?.state === 'idle') {
+        if (
+          interruptCalls > 0 &&
+          readManagedRuntimeStatus(m, session).snapshot?.state === 'idle'
+        ) {
           break;
         }
         await Bun.sleep(20);
       }
     })();
 
-    const [interruptRes, sendNowRes] = await Promise.all([interruptPromise, sendNowPromise]);
+    const [interruptRes, sendNowRes] = await Promise.all([
+      interruptPromise,
+      sendNowPromise,
+    ]);
     await tickDriver;
     expect(interruptRes.accepted).toBe(true);
     expect(sendNowRes.accepted).toBe(true);
@@ -478,10 +507,15 @@ test('Antigravity interrupt + defer:false prioritizes B ahead of queued defer:tr
       svc,
       AbortSignal.timeout(5_000),
     );
-    expect(pendingPriority.items.map((i) => i.body)).toEqual(['B urgent now', 'queued A']);
+    expect(pendingPriority.items.map((i) => i.body)).toEqual([
+      'B urgent now',
+      'queued A',
+    ]);
 
     // 5. Turn 1 is now idle -> next delivery dispatches B urgent now FIRST, NOT queued A!
-    await waitForCondition(() => readManagedRuntimeStatus(m, session).snapshot?.state === 'idle');
+    await waitForCondition(
+      () => readManagedRuntimeStatus(m, session).snapshot?.state === 'idle',
+    );
     expect(
       await deliverNativeRuntimePending(
         m,

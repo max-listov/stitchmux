@@ -32,7 +32,8 @@ export async function completeNativeHistory(
     }
     pages.push(page.entries);
     if (page.completeness === 'complete') {
-      if (page.nextCursor !== null) throw new Error('native history has contradictory bounds');
+      if (page.nextCursor !== null)
+        throw new Error('native history has contradictory bounds');
       return pages.reverse().flat();
     }
     if (page.nextCursor === null || cursors.has(page.nextCursor))

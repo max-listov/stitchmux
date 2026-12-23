@@ -59,8 +59,13 @@ export async function withPinnedAttachments<T>(
           'attachment-pin-conflict',
         );
       } else {
-        assertAttachment(tx.store.pins.length < ATTACHMENT_LIMITS.pins, 'attachment-pin-quota');
-        const rows = parsed.map((ref) => readableAttachment(tx, session, target, principal, ref));
+        assertAttachment(
+          tx.store.pins.length < ATTACHMENT_LIMITS.pins,
+          'attachment-pin-quota',
+        );
+        const rows = parsed.map((ref) =>
+          readableAttachment(tx, session, target, principal, ref),
+        );
         for (const [index, row] of rows.entries()) {
           const ref = parsed[index];
           assertAttachment(ref !== undefined, 'attachment-reference-index');
@@ -142,17 +147,20 @@ export async function inheritAttachmentPins(
     m,
     'fork-retention',
     async (tx) => {
-      const sourceTarget = managedPeer(m.rcPrefix, source),
-        destinationTarget = managedPeer(m.rcPrefix, destination);
+      const sourceTarget = managedPeer(m.rcPrefix, source);
+      const destinationTarget = managedPeer(m.rcPrefix, destination);
       const currentSource = attachmentSession(m, sourceTarget, false);
       const currentDestination = attachmentSession(m, destinationTarget, false);
       const original = tx.store.pins.filter(
         (pin) =>
-          pin.registration === registration(currentSource) && sameTarget(pin.target, sourceTarget),
+          pin.registration === registration(currentSource) &&
+          sameTarget(pin.target, sourceTarget),
       );
       for (const pin of original) {
         const existing = tx.store.pins.find(
-          (item) => item.messageId === pin.messageId && sameTarget(item.target, destinationTarget),
+          (item) =>
+            item.messageId === pin.messageId &&
+            sameTarget(item.target, destinationTarget),
         );
         if (existing) {
           assertAttachment(
@@ -163,9 +171,18 @@ export async function inheritAttachmentPins(
           );
           continue;
         }
-        assertAttachment(tx.store.pins.length < ATTACHMENT_LIMITS.pins, 'attachment-pin-quota');
+        assertAttachment(
+          tx.store.pins.length < ATTACHMENT_LIMITS.pins,
+          'attachment-pin-quota',
+        );
         for (const ref of pin.references) {
-          const row = readableAttachment(tx, currentSource, sourceTarget, pin.principal, ref);
+          const row = readableAttachment(
+            tx,
+            currentSource,
+            sourceTarget,
+            pin.principal,
+            ref,
+          );
           verifiedReference(row, ref);
           assertAttachment(row.phase === 'retained', 'fork-pin-not-retained');
         }

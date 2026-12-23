@@ -1,6 +1,7 @@
 import { closeSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import type { ExecutorDelta } from 'stitchkit/agent-executor';
-import { isRecord, str } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
+import { str } from '../transcript/normalize.ts';
 import { extractAcpToolMeta } from './acpMeta.ts';
 import { antigravityManagedPath, readManagedFileUtf8 } from './managedPath.ts';
 import { decodeAntigravityArgs } from './plan.ts';
@@ -14,14 +15,14 @@ const MAX_INBOX_FILE_BYTES = 64 * 1024;
 const HIGH_PRIORITY_MESSAGE = 'MESSAGE_PRIORITY_HIGH';
 
 /** Tools that are unconditionally asynchronous at call time (`schedule`). */
-export const BACKGROUND_CAPABLE_TOOLS = new Set(['schedule']);
+const BACKGROUND_CAPABLE_TOOLS = new Set(['schedule']);
 
 /**
  * Whether an ACP `tool-call` is immediately asynchronous at call time (`schedule` or a daemon
  * `run_command` with `IsDaemon: true`). Ordinary `run_command` starts as foreground and leaves
  * `openForegroundTools` only once `transcript.jsonl` confirms `Tool is running as a background task`.
  */
-export function isImmediatelyBackgroundTool(
+function isImmediatelyBackgroundTool(
   delta: Pick<Extract<ExecutorDelta, { type: 'tool-call' }>, 'toolName' | 'input'>,
 ): boolean {
   if (BACKGROUND_CAPABLE_TOOLS.has(delta.toolName)) return true;
@@ -36,7 +37,7 @@ export function isImmediatelyBackgroundTool(
 }
 
 /** Whether an ACP `tool-call` delta already carries a terminal status (`completed` / `failed`). */
-export function isTerminalToolCall(
+function isTerminalToolCall(
   delta: Pick<Extract<ExecutorDelta, { type: 'tool-call' }>, 'provider'>,
 ): boolean {
   const status = extractAcpToolMeta(delta.provider)?.status?.toLowerCase();
@@ -200,7 +201,10 @@ function parseReadReceipts(raw: string): Set<string> | null {
  * refuses symlinks via `antigravityManagedPath` and `O_NOFOLLOW`, and fails open (`false`) when
  * the inbox directory is absent, unreadable, over cap, or carries malformed `read.json`.
  */
-export function hasPendingAntigravityReply(dataDir: string, conversationId: string): boolean {
+export function hasPendingAntigravityReply(
+  dataDir: string,
+  conversationId: string,
+): boolean {
   const normalizedId = conversationId.trim().toLowerCase();
   if (!ANTIGRAVITY_UUID_RE.test(normalizedId)) return false;
   const inboxSegments = ['brain', normalizedId, '.system_generated', 'messages'] as const;
@@ -215,12 +219,18 @@ export function hasPendingAntigravityReply(dataDir: string, conversationId: stri
   }
   if (entries.length === 0 || entries.length > MAX_INBOX_DIRECTORY_FILES) return false;
 
-  const messageNames = entries.filter((name) => name.endsWith('.json') && name !== 'read.json');
+  const messageNames = entries.filter(
+    (name) => name.endsWith('.json') && name !== 'read.json',
+  );
   if (messageNames.length === 0) return false;
 
   let readIds = new Set<string>();
   if (entries.includes('read.json')) {
-    const readJsonPath = antigravityManagedPath(dataDir, [...inboxSegments, 'read.json'], 'file');
+    const readJsonPath = antigravityManagedPath(
+      dataDir,
+      [...inboxSegments, 'read.json'],
+      'file',
+    );
     if (readJsonPath === null) return false;
     const rawReceipts = readManagedFileUtf8(readJsonPath, MAX_INBOX_FILE_BYTES);
     if (rawReceipts === null) return false;
@@ -232,7 +242,8 @@ export function hasPendingAntigravityReply(dataDir: string, conversationId: stri
   const unreadNames = messageNames.filter(
     (name) => !readIds.has(name.slice(0, -5)) && !readIds.has(name),
   );
-  if (unreadNames.length === 0 || unreadNames.length > MAX_INBOX_MESSAGE_FILES) return false;
+  if (unreadNames.length === 0 || unreadNames.length > MAX_INBOX_MESSAGE_FILES)
+    return false;
 
   for (const name of unreadNames) {
     const filePath = antigravityManagedPath(dataDir, [...inboxSegments, name], 'file');

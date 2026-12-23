@@ -1,24 +1,34 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { finalizeAttachmentUpload } from '../src/attachments/finalize.ts';
 import { ATTACHMENT_LIMITS } from '../src/attachments/reference.ts';
 import { AttachmentChunkSchema } from '../src/attachments/schema.ts';
 import {
   appendAttachmentChunk,
   beginAttachmentUpload,
   cancelAttachmentUpload,
-  finalizeAttachmentUpload,
   readAttachmentChunk,
 } from '../src/attachments/service.ts';
-import { attachmentFixture, digest, imageBytes, upload } from './attachments-fixture.test.ts';
+import {
+  attachmentFixture,
+  digest,
+  imageBytes,
+  upload,
+} from './attachments-fixture.test.ts';
 
 test('PNG and JPEG transfers decode in an owner subprocess and return path-free immutable receipts', async () => {
   for (const format of ['png', 'jpeg']) {
     if (format !== 'png' && format !== 'jpeg') throw new Error('fixture format');
-    const f = await attachmentFixture(),
-      bytes = imageBytes(format);
+    const f = await attachmentFixture();
+    const bytes = imageBytes(format);
     const ref = await upload(f, bytes, format === 'png' ? 'image/png' : 'image/jpeg');
-    expect(ref).toMatchObject({ bytes: bytes.length, digest: digest(bytes), width: 4, height: 3 });
+    expect(ref).toMatchObject({
+      bytes: bytes.length,
+      digest: digest(bytes),
+      width: 4,
+      height: 3,
+    });
     expect(JSON.stringify(ref)).not.toContain(f.root);
     expect(JSON.stringify(ref)).not.toContain(bytes.toString('base64'));
     expect(
@@ -41,8 +51,8 @@ test('PNG and JPEG transfers decode in an owner subprocess and return path-free 
 });
 
 test('chunk replay is idempotent while gaps, overlapping bytes and changed content fail closed', async () => {
-  const f = await attachmentFixture(),
-    bytes = imageBytes();
+  const f = await attachmentFixture();
+  const bytes = imageBytes();
   const input = {
     target: f.target,
     uploadId: crypto.randomUUID(),
@@ -71,7 +81,9 @@ test('chunk replay is idempotent while gaps, overlapping bytes and changed conte
     data: bytes.subarray(0, 20).toString('base64'),
   };
   const first = await appendAttachmentChunk(f.machine, f.principal, part, f.signal);
-  expect(await appendAttachmentChunk(f.machine, f.principal, part, f.signal)).toEqual(first);
+  expect(await appendAttachmentChunk(f.machine, f.principal, part, f.signal)).toEqual(
+    first,
+  );
   await expect(
     appendAttachmentChunk(f.machine, f.principal, { ...part, offset: 21 }, f.signal),
   ).rejects.toMatchObject({ code: 'ATTACHMENT_UNAVAILABLE' });
@@ -96,17 +108,17 @@ test('chunk replay is idempotent while gaps, overlapping bytes and changed conte
     { ...part, offset: 20, data: bytes.subarray(20).toString('base64') },
     f.signal,
   );
-  expect((await finalizeAttachmentUpload(f.machine, f.principal, selector, f.signal)).digest).toBe(
-    digest(bytes),
-  );
+  expect(
+    (await finalizeAttachmentUpload(f.machine, f.principal, selector, f.signal)).digest,
+  ).toBe(digest(bytes));
 });
 
 test('a screenshot larger than the control envelope transfers and previews in bounded chunks', async () => {
-  const f = await attachmentFixture(),
-    bytes = imageBytes('png', 320, 240, true);
+  const f = await attachmentFixture();
+  const bytes = imageBytes('png', 320, 240, true);
   expect(bytes.length).toBeGreaterThan(64 * 1024);
-  const ref = await upload(f, bytes),
-    collected: Buffer[] = [];
+  const ref = await upload(f, bytes);
+  const collected: Buffer[] = [];
   let offset = 0;
   do {
     const read = await readAttachmentChunk(
@@ -131,9 +143,9 @@ test('a screenshot larger than the control envelope transfers and previews in bo
 });
 
 test('cancel removes only the selected unretained image and keeps failure diagnostics private', async () => {
-  const f = await attachmentFixture(),
-    first = await upload(f),
-    second = await upload(f);
+  const f = await attachmentFixture();
+  const first = await upload(f);
+  const second = await upload(f);
   expect(
     await cancelAttachmentUpload(
       f.machine,
@@ -171,7 +183,7 @@ test('cancel removes only the selected unretained image and keeps failure diagno
       )
     ).complete,
   ).toBe(true);
-  expect(readFileSync(join(f.root, 'attachments', 'last-failure.json'), 'utf8')).toContain(
-    'attachment-scope',
-  );
+  expect(
+    readFileSync(join(f.root, 'attachments', 'last-failure.json'), 'utf8'),
+  ).toContain('attachment-scope');
 });

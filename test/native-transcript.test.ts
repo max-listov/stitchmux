@@ -9,7 +9,10 @@ import type { NativeHistoryEntry } from '../src/context/schema.ts';
 import { readNativeHistory } from '../src/context/service.ts';
 import { contextPath } from '../src/context/store.ts';
 import { transcriptJson } from '../src/context/transcriptJson.ts';
-import { nativeTranscriptWindow, readTranscriptWindow } from '../src/context/transcriptWindow.ts';
+import {
+  nativeTranscriptWindow,
+  readTranscriptWindow,
+} from '../src/context/transcriptWindow.ts';
 import { ControlTranscriptReadSchema } from '../src/control/schema/native.ts';
 import { readControlTranscript } from '../src/control/transcript.ts';
 import { ManagedRuntimeStatusWriter, managedRuntimeRoot } from '../src/runtime/status.ts';
@@ -102,7 +105,9 @@ test('a textless native part is dropped without shifting the absolute seq', () =
 });
 
 test('a complete short native conversation reports its own start', () => {
-  const read = nativeTranscriptWindow('custom', [entry('user', 'i1', 'hi')], { tail: 50 });
+  const read = nativeTranscriptWindow('custom', [entry('user', 'i1', 'hi')], {
+    tail: 50,
+  });
   expect(read.reachedStart).toBe(true);
   expect(read.firstLine).toBe(1);
   expect(read.messages).toHaveLength(1);
@@ -153,7 +158,12 @@ test('a codex app-server session keeps its real rollout file, not the native fee
     mode: 0o600,
   });
   const m = makeMachine({ stateDir: join(root, 'state'), codexSessionsDir: storage });
-  const session = makeSession({ name: 'codex-a', agent: 'codex', runtime: 'app-server', uuid });
+  const session = makeSession({
+    name: 'codex-a',
+    agent: 'codex',
+    runtime: 'app-server',
+    uuid,
+  });
   try {
     const read = await readTranscriptWindow(m, session, { tail: 10 });
     expect(read.source).toBe('file');
@@ -221,7 +231,10 @@ test('an openCode transcript read pages the native feed and orders it chronologi
         return boundedHistoryPage(
           f.m,
           f.session,
-          [entry('user', 'i3', 'second question'), entry('assistant', 'i4', 'second answer')],
+          [
+            entry('user', 'i3', 'second question'),
+            entry('assistant', 'i4', 'second answer'),
+          ],
           'older-page',
           'more',
         );
@@ -268,7 +281,9 @@ test('control and CLI builder keep the appended native item after eighteen mailb
   const api: NativeContextApi = {
     history: async (query) => {
       const end =
-        query.cursor === undefined ? size : Number(historyCursor(f.m, f.session, query.cursor));
+        query.cursor === undefined
+          ? size
+          : Number(historyCursor(f.m, f.session, query.cursor));
       const start = Math.max(0, end - 64);
       return boundedHistoryPage(
         f.m,

@@ -10,8 +10,15 @@ import { collectRows, toListItem } from '../src/inventory/rows.ts';
 import { projectMonitoringRow } from '../src/monitoring/project.ts';
 import { MonitoringPublisher } from '../src/monitoring/publish.ts';
 import { readMonitoringStatus } from '../src/monitoring/read.ts';
-import { MonitoringRowReadSchema, MonitoringRowSchema } from '../src/monitoring/schema.ts';
-import { metricsPath, readMetricsFile, writeMetricsFile } from '../src/session/metricsFile.ts';
+import {
+  MonitoringRowReadSchema,
+  MonitoringRowSchema,
+} from '../src/monitoring/schema.ts';
+import {
+  metricsPath,
+  readMetricsFile,
+  writeMetricsFile,
+} from '../src/session/metricsFile.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
 import { clearStatus } from '../src/session/status.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
@@ -104,7 +111,7 @@ describe('session model fallback from status-line metrics and typed modelReason'
       const metrics = extractMetrics(
         JSON.stringify({
           model: { id: tc.id, display_name: tc.display },
-          context_window: { used_percentage: 0, context_window_size: 1_000_000 },
+          context_window: { current_usage: null, context_window_size: 1_000_000 },
         }),
         fiveDaysAgoSec * 1000 + 2_000,
       );
@@ -120,7 +127,11 @@ describe('session model fallback from status-line metrics and typed modelReason'
       expect(item.model).toBe(tc.display);
       expect(item.modelReason).toBeNull();
 
-      const { direct, fromSnapshot } = await publishedMonitoringRowFor(m, s, fiveDaysAgoSec);
+      const { direct, fromSnapshot } = await publishedMonitoringRowFor(
+        m,
+        s,
+        fiveDaysAgoSec,
+      );
       expect(direct.model).toBe(tc.id);
       expect(direct.modelReason).toBeNull();
       expect(fromSnapshot.model).toBe(tc.id);
@@ -148,7 +159,7 @@ describe('session model fallback from status-line metrics and typed modelReason'
     );
     await writeMetricsFile(s.name, {
       ts: startedSec * 1000 + 1_000,
-      pct: 10,
+      usedTokens: 100_000,
       contextSizeTokens: 1_000_000,
       model: 'Fable 5.2',
       modelId: 'claude-fable-5-2',
@@ -168,13 +179,61 @@ describe('session model fallback from status-line metrics and typed modelReason'
     expect(fromSnapshot.modelReason).toBeNull();
   });
 
+  test('a model and effort chosen between turns are known before the next answer', async () => {
+    const { m, dir } = fixture();
+    const answeredMs = Date.now() - 20_000;
+    const startedSec = Math.floor(answeredMs / 1000) - 30;
+    const s = trackSession({ dir, agent: 'claude' });
+    const history = histFile(s.dir, s.uuid, m.projectsDir);
+    mkdirSync(dirname(history), { recursive: true });
+    writeFileSync(
+      history,
+      `${JSON.stringify({
+        type: 'assistant',
+        timestamp: new Date(answeredMs).toISOString(),
+        message: {
+          role: 'assistant',
+          model: 'claude-opus-5-5',
+          content: [{ type: 'text', text: 'hello' }],
+        },
+      })}\n`,
+    );
+    const drawn = extractMetrics(
+      JSON.stringify({
+        model: { id: 'claude-haiku-5-5', display_name: 'Haiku 5.5' },
+        effort: { level: 'low' },
+      }),
+      answeredMs + 5_000,
+    );
+    if (drawn === null) throw new Error('expected metrics');
+    await writeMetricsFile(s.name, drawn);
+
+    const { item } = await listRowFor(m, s, startedSec);
+    expect(item).toMatchObject({
+      modelId: 'claude-haiku-5-5',
+      model: 'Haiku 5.5',
+      effort: 'low',
+    });
+    const { fromSnapshot } = await publishedMonitoringRowFor(m, s, startedSec);
+    expect(fromSnapshot.model).toBe('claude-haiku-5-5');
+
+    // Drawn by the process before this one: it says nothing of the session that runs now.
+    const { item: restarted } = await listRowFor(m, s, Math.floor(Date.now() / 1000) - 5);
+    expect(restarted.modelId).toBe('claude-opus-5-5');
+    expect(restarted).not.toHaveProperty('effort');
+  });
+
   test('regression: legacy .metrics.json without modelId still populates model (Opus 5.5, Fable 5.2, and raw id) with modelReason null', async () => {
     const { m, dir } = fixture();
     const startedSec = Math.floor(Date.now() / 1000) - 10;
     const legacyCases = [
       { rawModel: 'Opus 5.5', expectedList: 'Opus 5.5', expectedMon: 'Opus 5.5' },
       { rawModel: 'Fable 5.2', expectedList: 'Fable 5.2', expectedMon: 'Fable 5.2' },
-      { rawModel: 'claude-fable-5-2', expectedList: 'Fable 5.2', expectedMon: 'claude-fable-5-2' },
+      {
+        rawModel: 'claude-fable-5-2',
+        expectedList: 'Fable 5.2',
+        expectedMon: 'claude-fable-5-2',
+      },
     ] as const;
 
     for (const tc of legacyCases) {
@@ -186,7 +245,7 @@ describe('session model fallback from status-line metrics and typed modelReason'
         file,
         JSON.stringify({
           ts: startedSec * 1000 + 500,
-          pct: 0,
+          usedTokens: null,
           contextSizeTokens: 1_000_000,
           model: tc.rawModel,
           costUsd: null,
@@ -195,7 +254,10 @@ describe('session model fallback from status-line metrics and typed modelReason'
           rateLimits: null,
         }),
       );
-      expect(readMetricsFile(s.name)).toMatchObject({ model: tc.rawModel, modelId: null });
+      expect(readMetricsFile(s.name)).toMatchObject({
+        model: tc.rawModel,
+        modelId: null,
+      });
 
       const { item } = await listRowFor(m, s, startedSec);
       expect(item.modelId).toBeNull();
@@ -213,7 +275,7 @@ describe('session model fallback from status-line metrics and typed modelReason'
     const s = trackSession({ dir, agent: 'claude' });
     await writeMetricsFile(s.name, {
       ts: Date.now(),
-      pct: 5,
+      usedTokens: 50_000,
       contextSizeTokens: 1_000_000,
       model: 'Opus 5.5',
       modelId: 'claude-opus-5-5',
@@ -282,7 +344,7 @@ describe('session model fallback from status-line metrics and typed modelReason'
     const stale = trackSession({ dir, agent: 'claude' });
     await writeMetricsFile(stale.name, {
       ts: (startedSec - 60) * 1000,
-      pct: 10,
+      usedTokens: 100_000,
       contextSizeTokens: 1_000_000,
       model: 'Opus 5.5',
       modelId: 'claude-opus-5-5',
@@ -309,7 +371,7 @@ describe('session model fallback from status-line metrics and typed modelReason'
     const claudeEmptyMetrics = trackSession({ dir, agent: 'claude' });
     await writeMetricsFile(claudeEmptyMetrics.name, {
       ts: startedSec * 1000 + 1_000,
-      pct: 0,
+      usedTokens: null,
       contextSizeTokens: 1_000_000,
       model: null,
       modelId: null,
@@ -345,4 +407,51 @@ describe('session model fallback from status-line metrics and typed modelReason'
     expect(MonitoringRowSchema.safeParse(legacyRow).success).toBe(false);
     expect(MonitoringRowReadSchema.parse(legacyRow).modelReason).toBeUndefined();
   });
+});
+
+/** Claude's own status line counts its percentage of the window it compacts at, not of this one. */
+const NARROW_PANE = '  Opus 5.6 · 470.0k/1.0M 47%  sess\n❯\n? for shortcuts';
+
+test('context is the tokens of the last response of the whole window, not the percentage on screen', async () => {
+  const { m, dir } = fixture();
+  const s = trackSession({ dir, agent: 'claude' });
+  const started = Math.floor(Date.now() / 1000) - 60;
+  const history = histFile(s.dir, s.uuid, m.projectsDir);
+  mkdirSync(dirname(history), { recursive: true });
+  const usage = {
+    input_tokens: 2,
+    cache_creation_input_tokens: 48_279,
+    cache_read_input_tokens: 139_719,
+  };
+  writeFileSync(
+    history,
+    `${JSON.stringify({
+      type: 'assistant',
+      timestamp: new Date().toISOString(),
+      message: { role: 'assistant', model: 'claude-opus-5-6', content: [], usage },
+    })}\n`,
+  );
+  // Before the status line has reported: tokens of the transcript, the limit on the screen.
+  const measured = { usedTokens: 188_000, limitTokens: 1_000_000, percent: 19 };
+  expect((await listRowFor(m, s, started, NARROW_PANE)).item.context).toMatchObject(
+    measured,
+  );
+  const { direct } = await publishedMonitoringRowFor(m, s, started, NARROW_PANE);
+  expect(direct.contextPercent).toBe(19);
+
+  const reported = extractMetrics(
+    JSON.stringify({
+      model: { id: 'claude-opus-5-6' },
+      context_window: {
+        current_usage: { ...usage, input_tokens: 12_002 },
+        used_percentage: 50,
+        context_window_size: 1_000_000,
+      },
+    }),
+    Date.now(),
+  );
+  if (reported === null) throw new Error('expected metrics');
+  await writeMetricsFile(s.name, reported);
+  const { row } = await listRowFor(m, s, started, NARROW_PANE);
+  expect(row.contextLabel).toBe('200k/1.0M 20%');
 });

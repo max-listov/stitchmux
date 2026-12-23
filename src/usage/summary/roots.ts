@@ -3,7 +3,8 @@ import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { namedAntigravityProfiles } from '../../agent/antigravity/namedProfiles.ts';
 import { antigravityDataDir } from '../../agent/antigravity/preflight.ts';
-import { namedClaudeProfiles } from '../../agent/claude/namedProfiles.ts';
+import { claudeProfileEntries } from '../../config/claudeProfileSchema.ts';
+import { processEnv } from '../../env.ts';
 import type { MachineConfig } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
 import type { UsageProvider, UsageSourceReason } from '../summarySchema.ts';
@@ -65,7 +66,13 @@ function inspectRoot(
     provider,
     rootPath: canonicalPath,
     profileLabel,
-    fingerprint: sha256Hex(['stitchmux-usage-source-v1', machine, provider, canonicalPath, devId]),
+    fingerprint: sha256Hex([
+      'stitchmux-usage-source-v1',
+      machine,
+      provider,
+      canonicalPath,
+      devId,
+    ]),
     physicalSourceId,
     exists,
     reason,
@@ -75,7 +82,7 @@ function inspectRoot(
 function defaultHostAmbientAllowed(m: MachineConfig, override?: boolean): boolean {
   if (override !== undefined) return override;
   if (m.pluginMode) return false;
-  if (process.env.STITCHMUX_TEST_HOME !== undefined) return false;
+  if (processEnv.STITCHMUX_TEST_HOME !== undefined) return false;
   return true;
 }
 
@@ -88,7 +95,7 @@ function resolveOpenCodeDirs(
     return [{ dir: m.opencodeDataDir, profileLabel: 'default' }];
   }
   if (!ambientAllowed) return [];
-  const envDirs = process.env.OPENCODE_DATA_DIR?.split(',')
+  const envDirs = processEnv.OPENCODE_DATA_DIR?.split(',')
     .map((v) => v.trim())
     .filter((v) => v.length > 0 && isAbsolute(v));
   if (envDirs && envDirs.length > 0) {
@@ -97,7 +104,7 @@ function resolveOpenCodeDirs(
       profileLabel: i === 0 ? 'default' : `env-${i + 1}`,
     }));
   }
-  const xdg = process.env.XDG_DATA_HOME?.trim();
+  const xdg = processEnv.XDG_DATA_HOME?.trim();
   const base = xdg && isAbsolute(xdg) ? xdg : join(home, '.local', 'share');
   return [{ dir: join(base, 'opencode'), profileLabel: 'default' }];
 }
@@ -111,7 +118,7 @@ function resolveAntigravityConversationDir(rootDir: string): string {
  * by canonical `realpath`.
  *
  * Isolation invariant: when running under `STITCHMUX_TEST_HOME` or `pluginMode`, ambient `HOME`,
- * `XDG_*`, `claude-multiprofile`, and sibling `~/.gemini/*` paths are never probed; only paths
+ * `XDG_*`, and sibling `~/.gemini/*` paths are never probed; only paths
  * declared on `MachineConfig` are inspected.
  */
 export function discoverUsageRoots(
@@ -140,31 +147,14 @@ export function discoverUsageRoots(
     out.push(spec);
   };
 
-  // 1. Claude Code: always use m.projectsDir for default; add named profiles.
+  // 1. Claude Code: the login Claude uses by itself writes to m.projectsDir, a profile to its own.
   if (wanted === null || wanted.has('claude')) {
-    add('claude', m.projectsDir, 'default');
-    const profiles = ambient
-      ? (() => {
-          try {
-            return namedClaudeProfiles(m);
-          } catch {
-            return Object.entries(m.claudeProfiles ?? {}).map(([name, configDir]) => ({
-              name,
-              configDir,
-              source: 'machine' as const,
-            }));
-          }
-        })()
-      : Object.entries(m.claudeProfiles ?? {}).map(([name, configDir]) => ({
-          name,
-          configDir,
-          source: 'machine' as const,
-        }));
-    for (const profile of profiles) {
-      if (profile.configDir !== null) {
-        add('claude', join(profile.configDir, 'projects'), profile.name);
-      }
-    }
+    for (const { name, directory } of claudeProfileEntries(m))
+      add(
+        'claude',
+        directory === null ? m.projectsDir : join(directory, 'projects'),
+        name,
+      );
   }
 
   // 2. Codex: configured sessions dir + sibling archived_sessions (authorized under `default`).
@@ -183,13 +173,18 @@ export function discoverUsageRoots(
 
   // 3. Antigravity: configured dataDir + named profiles + standard siblings in host mode.
   if (wanted === null || wanted.has('antigravity')) {
-    const primaryDataDir = m.antigravityDataDir ?? (ambient ? antigravityDataDir(m, home) : null);
+    const primaryDataDir =
+      m.antigravityDataDir ?? (ambient ? antigravityDataDir(m, home) : null);
     if (primaryDataDir !== null) {
       add('antigravity', resolveAntigravityConversationDir(primaryDataDir), 'default');
     }
     for (const profile of namedAntigravityProfiles(m)) {
       if (profile.dataDir !== null) {
-        add('antigravity', resolveAntigravityConversationDir(profile.dataDir), profile.name);
+        add(
+          'antigravity',
+          resolveAntigravityConversationDir(profile.dataDir),
+          profile.name,
+        );
       }
     }
     // Only probe sibling ~/.gemini/* installs when running in host mode without explicit override.

@@ -34,7 +34,8 @@ export async function reservePendingSession(
     for (const targetId of candidateThreadIds) {
       const existingSession = sessions.find(
         (item) =>
-          item.uuid.toLowerCase() === targetId || item.nativeSession?.id.toLowerCase() === targetId,
+          item.uuid.toLowerCase() === targetId ||
+          item.nativeSession?.id.toLowerCase() === targetId,
       );
       if (existingSession) {
         throw new Error(
@@ -77,7 +78,10 @@ export async function markPendingBlocked(
   });
 }
 
-export async function removePendingSession(m: MachineConfig, generation: string): Promise<void> {
+export async function removePendingSession(
+  m: MachineConfig,
+  generation: string,
+): Promise<void> {
   await withSessionRegistryLock(m, async () => {
     await recoverPromotionsUnlocked(m);
     const current = loadPendingRows(m);
@@ -102,7 +106,9 @@ export async function promotePendingSession(
       (item) => item.generation === generation && item.status === 'pending',
     );
     if (!target)
-      throw new Error('pending launch was removed, replaced, or blocked before promotion');
+      throw new Error(
+        'pending launch was removed, replaced, or blocked before promotion',
+      );
     const sessions = loadSessions(m);
     if (findSession(sessions, target.session.name))
       throw new Error('session name was claimed before promotion');
@@ -127,15 +133,24 @@ export async function promotePendingSession(
       )
         throw new Error('native conversation is already registered');
     }
-    const fields = { ...target.session, ...(nativeSession === undefined ? {} : { nativeSession }) };
-    const ready = SessionSchema.parse({ ...fields, uuid, registrationGeneration: generation });
+    const fields = {
+      ...target.session,
+      ...(nativeSession === undefined ? {} : { nativeSession }),
+    };
+    const ready = SessionSchema.parse({
+      ...fields,
+      uuid,
+      registrationGeneration: generation,
+    });
     clearStaleRegistrationState(m, ready);
     // Journal first: every read treats `promoted` as ready, and the next locked mutation completes
     // either interrupted write boundary idempotently.
     await writePendingRows(
       m,
       pending.map((item) =>
-        item.generation === generation ? promotedPending({ ...item, session: fields }, uuid) : item,
+        item.generation === generation
+          ? promotedPending({ ...item, session: fields }, uuid)
+          : item,
       ),
     );
     await writeSessionsUnlocked(m, [...sessions, ready]);

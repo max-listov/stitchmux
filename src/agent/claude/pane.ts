@@ -1,7 +1,7 @@
 import { parseContext } from '../../context/fill.ts';
 import { stripAnsi, typedText } from '../../util/ansi.ts';
 import type { ChatPaneInspection, PaneScan } from '../index.ts';
-import { atInteractiveMenu as atMenu, detectPrompt as detectPromptImpl } from './prompts.ts';
+import { atInteractiveMenu, detectPrompt } from './prompts.ts';
 
 // Scrape model / context-fill / working-idle from what claude renders in the pane (the
 // model banner + statusline + the working spinner). Pure: rendered text → status. The
@@ -74,12 +74,12 @@ function composerDrawn(lines: readonly string[]): boolean {
 }
 
 export function scanPane(paneText: string): PaneScan {
-  const lines = paneText.split('\n').slice(-30);
+  const lines = paneText.trimEnd().split('\n').slice(-30);
   const tail = lines.join('\n');
   const contextLabel = tail.match(CONTEXT_RE)?.[0] ?? null;
   // A menu blocks the pane, so the session is not idle no matter how still it looks. Reporting the
   // prompt here is what stops `list` from calling a session waiting on a human "idle".
-  const prompt = detectPromptImpl(paneText);
+  const prompt = detectPrompt(paneText);
   return {
     ready: composerDrawn(lines) || READY_MARKERS.some((re) => re.test(tail)),
     // The star spinner has blank animation frames, so its absence in one capture proves nothing
@@ -94,13 +94,12 @@ export function scanPane(paneText: string): PaneScan {
 // Blocking selection menus — WHICH one is up (./prompts.ts) and the key that answers it
 // (./menuStep.ts) — rather than one hard-coded case here. Re-exported so the provider contract
 // and the chat-delivery guard keep their existing names.
-export { atInteractiveMenu, detectPrompt } from './prompts.ts';
 
 /** Safe to inject an inter-agent chat message into this pane right now? The only unsafe state is
  *  a selection menu (would pick an option). WORKING is safe — Claude QUEUES typed input and runs
  *  it at the next turn boundary (proven live), so a busy agent is never interrupted, just queued. */
 export function chatDeliverable(paneText: string): boolean {
-  return !atMenu(paneText);
+  return !atInteractiveMenu(paneText);
 }
 
 // The composer sits in a framed box at the BOTTOM of the pane:
@@ -124,8 +123,8 @@ const COMPOSER_TAIL_LINES = 12;
  * session's mail indefinitely while `inbox` insisted "a human is typing in that pane right now" —
  * with nobody there. Measured on a live pane, the difference is unambiguous:
  *
- *   typed:      `❯ настоящий ввод`                     (no attributes)
- *   suggested:  `❯ \x1b[2mдоделай sp-blocks\x1b[0m`     (SGR 2 — dim)
+ *   typed:      `❯ real input`                           (no attributes)
+ *   suggested:  `❯ \x1b[2mfinish sp-blocks\x1b[0m`      (SGR 2 — dim)
  *
  * So the composer must be read WITH its attributes, and dim runs dropped before asking whether
  * anything is there. Dropping runs rather than testing "is the whole line dim" is what makes the
@@ -134,7 +133,8 @@ const COMPOSER_TAIL_LINES = 12;
  */
 
 export function inputBusy(styledPaneText: string): boolean {
-  const tail = styledPaneText.split('\n').slice(-COMPOSER_TAIL_LINES);
+  // Under a short conversation the pane is blank: count from the last line that is drawn.
+  const tail = styledPaneText.trimEnd().split('\n').slice(-COMPOSER_TAIL_LINES);
   for (let i = tail.length - 1; i >= 0; i--) {
     const line = tail[i];
     if (line === undefined || !line.includes('❯')) continue;
@@ -147,10 +147,11 @@ export function inputBusy(styledPaneText: string): boolean {
 
 export function inspectChatPane(styledPaneText: string): ChatPaneInspection {
   const paneText = stripAnsi(styledPaneText);
-  if (atMenu(paneText)) {
+  if (atInteractiveMenu(paneText)) {
     return {
       state: 'menu',
-      reason: 'recipient is at a selection menu — injecting would pick an option it never chose',
+      reason:
+        'recipient is at a selection menu — injecting would pick an option it never chose',
     };
   }
   if (inputBusy(styledPaneText)) {
@@ -168,3 +169,20 @@ export function inspectChatPane(styledPaneText: string): ChatPaneInspection {
     };
   return { state: 'deliverable', reason: 'ready' };
 }
+
+/** The queue is drawn right above the composer; further up the same words are conversation. */
+const QUEUE_TAIL_LINES = 14;
+
+/**
+ * Text typed into a running turn stands in Claude Code's own queue, under the line
+ * "Queued · ctrl+x ctrl+s to send now". It is read when the running tool ends, which for a long
+ * command is a long time. The chord (its action `sendNow`, Claude Code 2.1.275) has it read at once: a
+ * running command goes on in the background. With nothing queued it does nothing.
+ */
+export const sendQueued = {
+  waiting: (paneText: string): boolean =>
+    /\bto send now\b/.test(
+      stripAnsi(paneText).trimEnd().split('\n').slice(-QUEUE_TAIL_LINES).join('\n'),
+    ),
+  keys: ['C-x', 'C-s'],
+} as const;

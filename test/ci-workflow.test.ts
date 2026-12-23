@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { validateTimingsFile } from '../scripts/ci-proof.ts';
 import { parseTestTimingsMap } from '../scripts/testShares.ts';
 
@@ -31,7 +39,10 @@ describe('test timings sanitization and validation', () => {
 
     const dir = mkdtempSync(join(tmpdir(), 'stitchmux-timings-test-'));
     tempDirs.push(dir);
-    expect(validateTimingsFile(join(dir, 'missing.json'))).toEqual({ valid: false, entries: 0 });
+    expect(validateTimingsFile(join(dir, 'missing.json'))).toEqual({
+      valid: false,
+      entries: 0,
+    });
     const empty = join(dir, 'empty.json');
     writeFileSync(empty, '{}');
     expect(validateTimingsFile(empty)).toEqual({ valid: false, entries: 0 });
@@ -41,27 +52,37 @@ describe('test timings sanitization and validation', () => {
   });
 });
 
+const WorkflowSchema = z.object({
+  jobs: z.record(
+    z.string(),
+    z.looseObject({
+      needs: z.union([z.string(), z.array(z.string())]).optional(),
+      if: z.string().optional(),
+      environment: z.string().optional(),
+      permissions: z.record(z.string(), z.string()).optional(),
+      outputs: z.record(z.string(), z.string()).optional(),
+      steps: z
+        .array(
+          z.looseObject({
+            uses: z.string().optional(),
+            run: z.string().optional(),
+            'continue-on-error': z.boolean().optional(),
+            with: z
+              .record(z.string(), z.union([z.string(), z.boolean(), z.number()]))
+              .optional(),
+          }),
+        )
+        .optional(),
+    }),
+  ),
+});
+
 describe('.github/workflows/ci.yml structure and trust boundaries', () => {
   test('enforces parallel smoke, exact-SHA reuse, timings caching, and cache-free privileged release jobs', () => {
     const workflowPath = join(import.meta.dir, '..', '.github', 'workflows', 'ci.yml');
-    const parsed = Bun.YAML.parse(readFileSync(workflowPath, 'utf8')) as {
-      jobs: Record<
-        string,
-        {
-          needs?: string | string[];
-          if?: string;
-          environment?: string;
-          permissions?: Record<string, string>;
-          outputs?: Record<string, string>;
-          steps?: Array<{
-            uses?: string;
-            run?: string;
-            'continue-on-error'?: boolean;
-            with?: Record<string, string | boolean | number>;
-          }>;
-        }
-      >;
-    };
+    const parsed = WorkflowSchema.parse(
+      Bun.YAML.parse(readFileSync(workflowPath, 'utf8')),
+    );
 
     const { plan, ci, smoke, release } = parsed.jobs;
     const darwin = parsed.jobs['darwin-native'];
@@ -79,7 +100,9 @@ describe('.github/workflows/ci.yml structure and trust boundaries', () => {
     expect(plan?.permissions).toEqual({ contents: 'read', actions: 'read' });
     expect(plan?.outputs?.run_checks).toContain('run_checks');
     expect(plan?.outputs?.reused_run_id).toContain('reused_run_id');
-    const promoteTimings = plan?.steps?.find((s) => s.uses?.startsWith('actions/cache/save@'));
+    const promoteTimings = plan?.steps?.find((s) =>
+      s.uses?.startsWith('actions/cache/save@'),
+    );
     expect(promoteTimings).toBeDefined();
     expect(promoteTimings?.['continue-on-error']).toBe(true);
 
@@ -91,7 +114,9 @@ describe('.github/workflows/ci.yml structure and trust boundaries', () => {
       expect(job?.if).toBe("needs.plan.outputs.run_checks == 'true'");
       expect(
         job?.steps?.some(
-          (s) => s.uses?.startsWith('actions/cache@') && s.with?.path === '~/.bun/install/cache',
+          (s) =>
+            s.uses?.startsWith('actions/cache@') &&
+            s.with?.path === '~/.bun/install/cache',
         ),
       ).toBe(true);
     }
@@ -99,7 +124,9 @@ describe('.github/workflows/ci.yml structure and trust boundaries', () => {
     // `ci` caches `.cache/test-timings.json` with a per-run key + prefix restore-keys and uploads it
     // with `overwrite: true` and `continue-on-error: true` so full reruns never collide.
     const timingsCache = ci?.steps?.find(
-      (s) => s.uses?.startsWith('actions/cache@') && s.with?.path === '.cache/test-timings.json',
+      (s) =>
+        s.uses?.startsWith('actions/cache@') &&
+        s.with?.path === '.cache/test-timings.json',
     );
     expect(timingsCache?.with?.key).toContain('github.run_id');
     expect(String(timingsCache?.with?.['restore-keys'] ?? '')).toContain('test-timings-');
@@ -133,9 +160,83 @@ describe('.github/workflows/ci.yml structure and trust boundaries', () => {
 
     // Privileged signing / OIDC / activation jobs never restore mutable Actions caches.
     for (const privileged of [release, publishSdk, activate]) {
-      expect(privileged?.steps?.some((s) => s.uses?.startsWith('actions/cache'))).toBe(false);
+      expect(privileged?.steps?.some((s) => s.uses?.startsWith('actions/cache'))).toBe(
+        false,
+      );
     }
     expect(publishSdk?.environment).toBe('npm-production');
     expect(publishSdk?.permissions?.['id-token']).toBe('write');
+  });
+
+  test('a draft is published only whole, of this commit and with the bundle its signed list names', async () => {
+    const parsed = WorkflowSchema.parse(
+      Bun.YAML.parse(
+        readFileSync(
+          join(import.meta.dir, '..', '.github', 'workflows', 'ci.yml'),
+          'utf8',
+        ),
+      ),
+    );
+    const script = parsed.jobs.activate?.steps?.find((step) => step.run)?.run ?? '';
+    const dir = mkdtempSync(join(tmpdir(), 'stitchmux-activate-'));
+    tempDirs.push(dir);
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    // `gh` answers with the draft of the case, and leaves a mark when the release is opened.
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh
+case "$2" in
+  download) printf '%s  stitchmux.js\\n' "${'b'.repeat(64)}" > "$RUNNER_TEMP/SHA256SUMS" ;;
+  view) cat "$RUNNER_TEMP/draft.json" ;;
+  edit) echo "$@" > "$RUNNER_TEMP/opened" ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const sdk = 'c'.repeat(64);
+    const draft = {
+      isDraft: true,
+      targetCommitish: 'a'.repeat(40),
+      assets: [
+        { name: 'stitchmux-client-1.2.3.tgz', digest: `sha256:${sdk}` },
+        { name: 'stitchmux.js', digest: `sha256:${'b'.repeat(64)}` },
+        { name: 'manifest.json', digest: '' },
+        { name: 'SHA256SUMS.sig', digest: '' },
+        { name: 'install.sh', digest: '' },
+      ],
+    };
+    const opens = async (state: typeof draft): Promise<boolean> => {
+      rmSync(join(dir, 'opened'), { force: true });
+      writeFileSync(join(dir, 'draft.json'), JSON.stringify(state));
+      const run = Bun.spawn(['bash', '-e', '-c', script], {
+        stdout: 'ignore',
+        stderr: 'ignore',
+        env: {
+          PATH: `${bin}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`,
+          RUNNER_TEMP: dir,
+          GITHUB_REF_NAME: 'v1.2.3',
+          GITHUB_REPOSITORY: 'owner/name',
+          GITHUB_SHA: 'a'.repeat(40),
+          EXPECTED_SHA256: sdk,
+        },
+      });
+      const passed = (await run.exited) === 0;
+      expect(existsSync(join(dir, 'opened'))).toBe(passed);
+      return passed;
+    };
+    expect(await opens(draft)).toBe(true);
+    expect(await opens({ ...draft, isDraft: false })).toBe(false);
+    expect(await opens({ ...draft, targetCommitish: 'd'.repeat(40) })).toBe(false);
+    for (const { name } of draft.assets) {
+      const without = draft.assets.filter((asset) => asset.name !== name);
+      expect(await opens({ ...draft, assets: without })).toBe(false);
+    }
+    const foreign = draft.assets.map((asset) =>
+      asset.name === 'stitchmux.js'
+        ? { ...asset, digest: `sha256:${'e'.repeat(64)}` }
+        : asset,
+    );
+    expect(await opens({ ...draft, assets: foreign })).toBe(false);
   });
 });

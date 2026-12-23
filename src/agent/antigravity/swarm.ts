@@ -4,7 +4,8 @@ import {
   RuntimeSubagentSchema,
   type RuntimeSubagentState,
 } from '../../runtime/projectionSchema.ts';
-import { isRecord, str } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
+import { str } from '../transcript/normalize.ts';
 import { antigravityManagedPath, readManagedFileUtf8 } from './managedPath.ts';
 import { ANTIGRAVITY_UUID_RE, MAX_SUBAGENTS } from './subagentDb.ts';
 
@@ -23,7 +24,9 @@ const TERMINAL_IDLE_PHASES = new Set([
 ]);
 
 /** Map one raw Antigravity swarm roster entry onto StitchMux's `RuntimeSubagentState`. */
-export function mapSwarmMemberState(entry: Record<string, unknown>): RuntimeSubagentState {
+export function mapSwarmMemberState(
+  entry: Record<string, unknown>,
+): RuntimeSubagentState {
   const killed = entry.killed === true;
   const desired = (str(entry.desired_state) ?? '').trim().toUpperCase();
   const phase = (str(entry.phase) ?? '').trim().toUpperCase();
@@ -57,7 +60,10 @@ export function mapSwarmMemberState(entry: Record<string, unknown>): RuntimeSuba
  * Resolve the managed path to a parent conversation's native swarm roster (`members.json`).
  * Returns `null` when the parent ID is invalid, the file is absent, or any segment is a symlink.
  */
-export function swarmMembersPath(dataDir: string, parentConversationId: string): string | null {
+export function swarmMembersPath(
+  dataDir: string,
+  parentConversationId: string,
+): string | null {
   const normalizedParent = parentConversationId.trim().toLowerCase();
   if (!ANTIGRAVITY_UUID_RE.test(normalizedParent)) return null;
   return antigravityManagedPath(
@@ -112,7 +118,11 @@ export function readAntigravitySwarmMembers(
     if (!isRecord(value)) continue;
 
     const convId = str(value.conversation_id)?.trim().toLowerCase() ?? '';
-    if (!ANTIGRAVITY_UUID_RE.test(convId) || convId === normalizedParent || seen.has(convId)) {
+    if (
+      !ANTIGRAVITY_UUID_RE.test(convId) ||
+      convId === normalizedParent ||
+      seen.has(convId)
+    ) {
       continue;
     }
 

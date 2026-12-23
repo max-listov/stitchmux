@@ -85,8 +85,8 @@ export function observeCodexContent(
   } else if (event.method === 'item/started' || event.method === 'item/completed') {
     const data = Item.parse(event.params);
     if (data.threadId !== threadId) return;
-    const complete = event.method === 'item/completed',
-      item = data.item;
+    const complete = event.method === 'item/completed';
+    const item = data.item;
     if ((item.type === 'agentMessage' || item.type === 'plan') && item.text !== undefined)
       buffer.text('assistant', data.turnId, item.id, item.text, 'replace', complete);
     else if (item.type === 'reasoning' && item.summary !== undefined) {
@@ -142,5 +142,6 @@ export function observeCodexRequest(
   request: CodexRpcRequest,
 ): void {
   const pending = projectNativeRequest(request, threadId);
-  if (pending) buffer.lifecycle('request', null, pending.requestId, 'requested', pending.kind);
+  if (pending)
+    buffer.lifecycle('request', null, pending.requestId, 'requested', pending.kind);
 }

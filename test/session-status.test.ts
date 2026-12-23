@@ -1,15 +1,17 @@
 import { afterAll, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { metricsPath } from '../src/session/metricsFile.ts';
+import {
+  metricsPath,
+  readMetricsFile,
+  writeMetricsFile,
+} from '../src/session/metricsFile.ts';
 import {
   clearStatus,
   readLifecycle,
-  readMetrics,
   resolveLiveState,
   SUPERVISOR_CLOSED_EVENT,
   writeLifecycle,
-  writeMetrics,
 } from '../src/session/status.ts';
 
 const lifecycle = (state: 'working' | 'idle', event: string) => ({ state, event, ts: 1 });
@@ -20,13 +22,17 @@ afterAll(() => clearStatus(NAME));
 
 test('lifecycle roundtrip (single-writer file, zod-validated on read)', async () => {
   await writeLifecycle(NAME, { state: 'working', ts: 1, event: 'UserPromptSubmit' });
-  expect(readLifecycle(NAME)).toEqual({ state: 'working', ts: 1, event: 'UserPromptSubmit' });
+  expect(readLifecycle(NAME)).toEqual({
+    state: 'working',
+    ts: 1,
+    event: 'UserPromptSubmit',
+  });
 });
 
 test('metrics roundtrip persists modelId and reads legacy files without modelId', async () => {
-  await writeMetrics(NAME, {
+  await writeMetricsFile(NAME, {
     ts: 2,
-    pct: 12,
+    usedTokens: 120_000,
     contextSizeTokens: 1_000_000,
     model: 'Fable 5.2',
     modelId: 'claude-fable-5-2',
@@ -35,8 +41,8 @@ test('metrics roundtrip persists modelId and reads legacy files without modelId'
     rendersSince: 7,
     rateLimits: null,
   });
-  expect(readMetrics(NAME)).toMatchObject({
-    pct: 12,
+  expect(readMetricsFile(NAME)).toMatchObject({
+    usedTokens: 120_000,
     model: 'Fable 5.2',
     modelId: 'claude-fable-5-2',
   });
@@ -48,7 +54,7 @@ test('metrics roundtrip persists modelId and reads legacy files without modelId'
     path,
     JSON.stringify({
       ts: 3,
-      pct: 5,
+      usedTokens: 50_000,
       contextSizeTokens: 1_000_000,
       model: 'Opus 5.5',
       costUsd: null,
@@ -57,9 +63,9 @@ test('metrics roundtrip persists modelId and reads legacy files without modelId'
       rateLimits: null,
     }),
   );
-  expect(readMetrics(NAME)).toMatchObject({
+  expect(readMetricsFile(NAME)).toMatchObject({
     ts: 3,
-    pct: 5,
+    usedTokens: 50_000,
     model: 'Opus 5.5',
     modelId: null,
   });
@@ -67,7 +73,10 @@ test('metrics roundtrip persists modelId and reads legacy files without modelId'
 
 test('resolveLiveState requires positive or bounded evidence for each transition', () => {
   expect(
-    resolveLiveState('working', lifecycle('idle', 'Stop'), { settled: true, why: 'turn-ended' }),
+    resolveLiveState('working', lifecycle('idle', 'Stop'), {
+      settled: true,
+      why: 'turn-ended',
+    }),
   ).toBe('working');
   expect(
     resolveLiveState('idle', lifecycle('working', 'UserPromptSubmit'), {
@@ -110,11 +119,9 @@ test('bounded pane evidence bridges a blank frame without lifecycle identity', (
   const frames = ['working', 'indeterminate', 'working'] as const;
   const evidence = { settled: false, why: 'quiet-unproven' } as const;
   for (const status of [lifecycle('idle', SUPERVISOR_CLOSED_EVENT), null] as const) {
-    expect(frames.map((paneState) => resolveLiveState(paneState, status, evidence))).toEqual([
-      'working',
-      'working',
-      'working',
-    ]);
+    expect(
+      frames.map((paneState) => resolveLiveState(paneState, status, evidence)),
+    ).toEqual(['working', 'working', 'working']);
   }
 });
 
@@ -122,7 +129,11 @@ test('anonymous work expires instead of becoming permanently working', () => {
   const settled = { settled: true, why: 'idle-after-interrupt' } as const;
   expect(resolveLiveState('indeterminate', null, settled)).toBe('idle');
   expect(
-    resolveLiveState('indeterminate', lifecycle('idle', SUPERVISOR_CLOSED_EVENT), settled),
+    resolveLiveState(
+      'indeterminate',
+      lifecycle('idle', SUPERVISOR_CLOSED_EVENT),
+      settled,
+    ),
   ).toBe('idle');
   expect(
     resolveLiveState('indeterminate', lifecycle('idle', 'SessionStart'), {
@@ -134,14 +145,14 @@ test('anonymous work expires instead of becoming permanently working', () => {
 
 test('missing / malformed file → null (safeParse guards, never throws)', () => {
   expect(readLifecycle('zz-nonexistent-xyz')).toBeNull();
-  expect(readMetrics('zz-nonexistent-xyz')).toBeNull();
+  expect(readMetricsFile('zz-nonexistent-xyz')).toBeNull();
 });
 
 test('clearStatus drops BOTH files (stopped session shows no stale state)', async () => {
   await writeLifecycle(NAME, { state: 'idle', ts: 3, event: 'Stop' });
-  await writeMetrics(NAME, {
+  await writeMetricsFile(NAME, {
     ts: 3,
-    pct: null,
+    usedTokens: null,
     contextSizeTokens: null,
     model: null,
     costUsd: null,
@@ -151,5 +162,5 @@ test('clearStatus drops BOTH files (stopped session shows no stale state)', asyn
   });
   clearStatus(NAME);
   expect(readLifecycle(NAME)).toBeNull();
-  expect(readMetrics(NAME)).toBeNull();
+  expect(readMetricsFile(NAME)).toBeNull();
 });

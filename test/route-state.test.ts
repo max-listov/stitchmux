@@ -23,11 +23,15 @@ test('a held fallback is news once, a changed reason is news again, and so is co
   expect(await fallbackIsNew(m, 'host-b', 'private transport unavailable')).toBe(false);
 
   // A different reason is a different condition, and the reader needs to see it.
-  expect(await fallbackIsNew(m, 'host-b', 'local remote adapter is unavailable')).toBe(true);
+  expect(await fallbackIsNew(m, 'host-b', 'local remote adapter is unavailable')).toBe(
+    true,
+  );
 
   // Peers are independent: one route being down says nothing about another.
   expect(await fallbackIsNew(m, 'host-c', 'private transport unavailable')).toBe(true);
-  expect(await fallbackIsNew(m, 'host-b', 'local remote adapter is unavailable')).toBe(false);
+  expect(await fallbackIsNew(m, 'host-b', 'local remote adapter is unavailable')).toBe(
+    false,
+  );
 
   // Recovery is news exactly once — and the log never said it at all before.
   expect(await routeRecovered(m, 'host-b')).toBe(true);

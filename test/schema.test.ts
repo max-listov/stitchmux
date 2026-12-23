@@ -5,7 +5,12 @@ import { SessionSchema } from '../src/session/schema.ts';
 const UUID = '11111111-1111-4111-8111-111111111111';
 
 test('SessionSchema applies defaults', () => {
-  const s = SessionSchema.parse({ name: 'cc-x', dir: '/home/user', uuid: UUID, agent: 'claude' });
+  const s = SessionSchema.parse({
+    name: 'cc-x',
+    dir: '/home/user',
+    uuid: UUID,
+    agent: 'claude',
+  });
   expect(s.flags).toEqual([]);
   expect(s.archived).toBe(false);
   expect(s.resumeText).toBe('continue');

@@ -35,6 +35,10 @@ export type LogMachine = z.infer<typeof LogMachineSchema>;
 export const LogPayloadSchema = z.object({
   machines: z.array(LogMachineSchema).default([]),
   rows: z.array(LogRowSchema).default([]),
+  /** Where the asked machine's log was when it was read: a follower goes on from here. */
+  cursor: z.string().optional(),
+  /** Older letters may be left: a page ends at its `limit` or at what one answer carries. */
+  more: z.boolean().optional(),
 });
 export type LogPayload = z.infer<typeof LogPayloadSchema>;
 /**

@@ -7,7 +7,6 @@ import {
 import type { CommunicationAuthorization } from '../chat/communicationAuthorizationSchema.ts';
 import { buildEnvelope } from '../chat/compose.ts';
 import {
-  externalNameOf,
   isExternalToken,
   lookupExternal,
   outstandingExternal,
@@ -52,7 +51,8 @@ export async function cmdRelay(args: string[]): Promise<number> {
   const authorizationPath = flags.str('communication-authorization');
   if (authorizationPath !== undefined) {
     try {
-      communicationAuthorization = await readCommunicationAuthorization(authorizationPath);
+      communicationAuthorization =
+        await readCommunicationAuthorization(authorizationPath);
     } catch {
       console.error(
         `relay: invalid communication authorization file. ${COMMUNICATION_AUTHORIZATION_HELP}`,
@@ -113,7 +113,11 @@ export async function cmdRelay(args: string[]): Promise<number> {
   let communicationReceipt: ReturnType<typeof requireOriginatingBasis>;
   if (target.kind === 'managed') {
     try {
-      requireCommunicationAuthorization(from, principalOrigin(from), communicationAuthorization);
+      requireCommunicationAuthorization(
+        from,
+        principalOrigin(from),
+        communicationAuthorization,
+      );
     } catch {
       console.error(`relay: ${COMMUNICATION_AUTHORIZATION_HELP}`);
       return 1;
@@ -175,5 +179,3 @@ export function outstandingLines(m: ReturnType<typeof loadMachineConfig>): strin
     `  record an answer: stitchmux relay owner/<name> "<what they said>"`,
   ];
 }
-
-export { externalNameOf };

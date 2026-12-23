@@ -13,7 +13,10 @@ import { makeMachine, makeSession } from './helpers.ts';
 
 function machineWith(sessions: Session[], withCredential: string[]) {
   const m = makeMachine({ stateDir: mkdtempSync(join(tmpdir(), 'stitchmux-muted-')) });
-  writeFileSync(sessionsPath(m), `${sessions.map((s) => JSON.stringify(s)).join('\n')}\n`);
+  writeFileSync(
+    sessionsPath(m),
+    `${sessions.map((s) => JSON.stringify(s)).join('\n')}\n`,
+  );
   for (const name of withCredential) {
     const p = chatAuthPath(m, name);
     mkdirSync(join(p, '..'), { recursive: true });
@@ -28,7 +31,10 @@ test('a chat-enabled session without the capability is named', () => {
 });
 
 test('a session that HAS the capability is not named', () => {
-  const m = machineWith([makeSession({ name: 'agent-a', chatEnabled: true })], ['agent-a']);
+  const m = machineWith(
+    [makeSession({ name: 'agent-a', chatEnabled: true })],
+    ['agent-a'],
+  );
   expect(mutedChatSessions(m)).toEqual([]);
 });
 
@@ -39,6 +45,9 @@ test('a session with chat OFF is not named — it was never meant to send', () =
 });
 
 test('an archived session is not named — it is parked, not broken', () => {
-  const m = machineWith([makeSession({ name: 'agent-a', chatEnabled: true, archived: true })], []);
+  const m = machineWith(
+    [makeSession({ name: 'agent-a', chatEnabled: true, archived: true })],
+    [],
+  );
   expect(mutedChatSessions(m)).toEqual([]);
 });

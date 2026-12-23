@@ -5,7 +5,11 @@ import { type ChatHoldKind, holdKindOf } from '../../../chat/holdKind.ts';
 import { nativeDeliveryHold } from '../../../chat/settlement.ts';
 import { contextMutationPending } from '../../../context/store.ts';
 import { tryNativeAdmission } from '../../../runtime/admission.ts';
-import { type RuntimeInput, readRuntimeInput, writeRuntimeInput } from '../../../runtime/input.ts';
+import {
+  type RuntimeInput,
+  readRuntimeInput,
+  writeRuntimeInput,
+} from '../../../runtime/input.ts';
 import {
   isCancellableTurn,
   readRuntimeInterrupt,
@@ -44,7 +48,10 @@ export type OwnedCodexInputClient = Pick<
   | 'startTurn'
 >;
 
-export type OwnedCodexInterruptClient = Pick<CodexSession, 'readThread' | 'interruptTurn'>;
+export type OwnedCodexInterruptClient = Pick<
+  CodexSession,
+  'readThread' | 'interruptTurn'
+>;
 
 /**
  * The owned-Codex owner's side of the session mailboxes: it starts the turn the daemon queued, and
@@ -91,7 +98,8 @@ export async function applyOwnedCodexInput(
       // The failure is this letter's hold, where a sender looking at it will read it; the journal
       // keeps whatever phase it reached, and the next tick settles it from there.
       const input = readRuntimeInput(m, session);
-      if (input !== null) await deps.hold(session.name, input.messageId, nativeDeliveryHold(error));
+      if (input !== null)
+        await deps.hold(session.name, input.messageId, nativeDeliveryHold(error));
       throw error;
     }
   });
@@ -118,14 +126,22 @@ async function applyLocked(
       clientId: input.messageId,
     });
     if (receipt !== null)
-      await writeRuntimeInput(m, session, { ...input, phase: 'accepted', turnId: receipt.id });
+      await writeRuntimeInput(m, session, {
+        ...input,
+        phase: 'accepted',
+        turnId: receipt.id,
+      });
     return false;
   }
   const hold = (reason: string, kind: ChatHoldKind = 'other') =>
     deps.hold(session.name, input.messageId, reason, kind);
   const observed = snapshot();
   if (contextMutationPending(m, session)) return false;
-  if (!observed.connected || observed.state !== 'idle' || observed.turn?.status === 'inProgress')
+  if (
+    !observed.connected ||
+    observed.state !== 'idle' ||
+    observed.turn?.status === 'inProgress'
+  )
     return false;
   const hasTerminal = !usesDirectSessionHost(m, session);
   if (hasTerminal && (await deps.typing(m, session.name, 3))) {
@@ -147,7 +163,8 @@ async function applyLocked(
       }
     }
     const context =
-      session.launchRecipe?.collaborationMode === undefined && input.turnOptions === undefined
+      session.launchRecipe?.collaborationMode === undefined &&
+      input.turnOptions === undefined
         ? { thread: await readCodexAppThread(executor, session.uuid) }
         : await resumeCodexAppThreadContext(executor, session.uuid);
     const reason = appThreadHoldReason(context.thread);
@@ -200,7 +217,12 @@ async function applyLocked(
       turnInput.push({ type: 'localImage', path });
     // The message id is the provider's client id for this turn: it is what finds the turn again
     // when this response is lost.
-    const turnId = await startOwnedCodexTurn(executor, input.messageId, turnInput, policy);
+    const turnId = await startOwnedCodexTurn(
+      executor,
+      input.messageId,
+      turnInput,
+      policy,
+    );
     await writeRuntimeInput(m, session, { ...input, phase: 'accepted', turnId });
     deps.clearHold(session.name);
     log.info({
@@ -249,7 +271,8 @@ export async function applyOwnedCodexInterrupt(
   const command = readRuntimeInterrupt(m, session);
   if (command?.phase !== 'queued') return;
   const valid = () => isCancellableTurn(snapshot(), command.generation, command.turnId);
-  const reject = () => writeRuntimeInterrupt(m, session, { ...command, phase: 'rejected' });
+  const reject = () =>
+    writeRuntimeInterrupt(m, session, { ...command, phase: 'rejected' });
   if (!valid()) return reject();
   const thread = await readCodexAppThread(executor, session.uuid);
   if (

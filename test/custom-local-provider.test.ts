@@ -4,7 +4,7 @@ import { CustomLaunchConfigSchema } from '../src/agent/custom/config.ts';
 import { isLocalAddress, parseLocalEndpoint } from '../src/agent/custom/endpoint.ts';
 import { customModel, customProviderLabel } from '../src/agent/custom/host.ts';
 import { ControlModelsReadSchema } from '../src/control/schema/model.ts';
-import { customFixture as fixture } from './custom-fixture.ts';
+import { customFixture } from './custom-fixture.ts';
 
 const LOCAL_MODEL = { provider: 'local', model: 'local/fixture' } as const;
 
@@ -13,10 +13,14 @@ const localFixture = (
   endpoint = 'http://127.0.0.1:1234/v1',
   credentialEnv?: string,
   models = [
-    { selection: { ...LOCAL_MODEL }, contextWindow: 8192, capabilities: ['tools' as const] },
+    {
+      selection: { ...LOCAL_MODEL },
+      contextWindow: 8192,
+      capabilities: ['tools' as const],
+    },
   ],
 ) =>
-  fixture(async (_root, config) => {
+  customFixture(async (_root, config) => {
     config.provider = {
       kind: 'local',
       endpoint,
@@ -30,9 +34,22 @@ test('locality is decided from the address, so a public endpoint cannot be calle
   // The catalog publishes the word `local` as the provenance of an answer. If any URL could carry
   // that word, the one thing the kind asserts — the prompt did not leave the host or its network —
   // would be unverifiable exactly when it matters.
-  for (const host of ['localhost', '127.0.0.1', '10.1.2.3', '192.168.1.10', '172.16.0.1', '[::1]'])
+  for (const host of [
+    'localhost',
+    '127.0.0.1',
+    '10.1.2.3',
+    '192.168.1.10',
+    '172.16.0.1',
+    '[::1]',
+  ])
     expect(isLocalAddress(host)).toBe(true);
-  for (const host of ['api.example.com', '8.8.8.8', '172.32.0.1', '11.0.0.1', '[2606:4700::1]'])
+  for (const host of [
+    'api.example.com',
+    '8.8.8.8',
+    '172.32.0.1',
+    '11.0.0.1',
+    '[2606:4700::1]',
+  ])
     expect(isLocalAddress(host)).toBe(false);
 });
 
@@ -54,19 +71,24 @@ test('each endpoint refusal names its own reason', () => {
   expect(parseLocalEndpoint('http://127.0.0.1/v1?key=secret')).toEqual({
     refused: 'query-or-fragment',
   });
-  expect(parseLocalEndpoint('https://api.example.com/v1')).toEqual({ refused: 'not-local' });
+  expect(parseLocalEndpoint('https://api.example.com/v1')).toEqual({
+    refused: 'not-local',
+  });
   const accepted = parseLocalEndpoint('http://127.0.0.1:1234/v1');
   expect('url' in accepted && accepted.url.port).toBe('1234');
 });
 
 test('the host config accepts a local provider and still accepts the aggregator unchanged', async () => {
   const { host } = await localFixture();
-  expect(host.config.provider).toEqual({ kind: 'local', endpoint: 'http://127.0.0.1:1234/v1' });
+  expect(host.config.provider).toEqual({
+    kind: 'local',
+    endpoint: 'http://127.0.0.1:1234/v1',
+  });
   // Absence of a declared credential env is the local case, not a missing value.
   expect(host.credential).toBeUndefined();
   expect(host.approvalSecret.length).toBeGreaterThanOrEqual(32);
 
-  const { host: aggregator } = await fixture();
+  const { host: aggregator } = await customFixture();
   expect(aggregator.config.provider).toEqual({
     kind: 'openrouter',
     credentialEnv: 'FIXTURE_PROVIDER_KEY',
@@ -77,9 +99,9 @@ test('the host config accepts a local provider and still accepts the aggregator 
 test('a local provider may declare a credential, and then it is required like any other', async () => {
   const { host } = await localFixture('http://127.0.0.1:1234/v1', 'FIXTURE_PROVIDER_KEY');
   expect(host.credential).toBe('secret-like-provider-fixture');
-  await expect(localFixture('http://127.0.0.1:1234/v1', 'FIXTURE_ABSENT_KEY')).rejects.toThrow(
-    'unavailable',
-  );
+  await expect(
+    localFixture('http://127.0.0.1:1234/v1', 'FIXTURE_ABSENT_KEY'),
+  ).rejects.toThrow('unavailable');
 });
 
 test('a non-local endpoint is refused by configuration, before any host is prepared', async () => {
@@ -96,7 +118,11 @@ test('a model must declare the provider that will serve it', () => {
     CustomLaunchConfigSchema.safeParse({
       provider: { kind: 'local', endpoint: 'http://127.0.0.1:1234/v1' },
       models: [
-        { selection: { provider, model: 'local/fixture' }, contextWindow: 8192, capabilities: [] },
+        {
+          selection: { provider, model: 'local/fixture' },
+          contextWindow: 8192,
+          capabilities: [],
+        },
       ],
       defaultModel: { provider, model: 'local/fixture' },
       trustedRoots: [],
@@ -132,23 +158,29 @@ test('the catalog reports the local provider as the source, for the page and for
 
 test('an unsupported selection is refused before anything is submitted to a provider', async () => {
   const { host } = await localFixture();
-  expect(customModel(host.config, { ...LOCAL_MODEL })).toMatchObject({ contextWindow: 8192 });
+  expect(customModel(host.config, { ...LOCAL_MODEL })).toMatchObject({
+    contextWindow: 8192,
+  });
   // Same model name, different provider: this is the reroute the runtime must not perform silently.
   // The refusal names the pair it refused, so the two cases below are told apart by reading it —
   // a message that said only "unavailable" left the caller guessing which half was wrong.
   expect(() =>
     customModel(host.config, { provider: 'openrouter', model: 'local/fixture' }),
   ).toThrow('Model openrouter/local/fixture is not one this host declares');
-  expect(() => customModel(host.config, { provider: 'local', model: 'local/absent' })).toThrow(
-    'Model local/local/absent is not one this host declares',
-  );
+  expect(() =>
+    customModel(host.config, { provider: 'local', model: 'local/absent' }),
+  ).toThrow('Model local/local/absent is not one this host declares');
 });
 
 test('a host may name the server behind the local kind, and it travels beside the locality fact', async () => {
   // `local` says the address was checked; it cannot say which engine answered, so a host running two
   // reports the same provenance for both. The label carries that half without weakening the other.
-  const { m, host } = await fixture(async (_root, config) => {
-    config.provider = { kind: 'local', endpoint: 'http://127.0.0.1:1234/v1', label: 'lm-studio' };
+  const { m, host } = await customFixture(async (_root, config) => {
+    config.provider = {
+      kind: 'local',
+      endpoint: 'http://127.0.0.1:1234/v1',
+      label: 'lm-studio',
+    };
     config.models = [
       { selection: { ...LOCAL_MODEL }, contextWindow: 8192, capabilities: ['tools'] },
     ];
@@ -163,7 +195,9 @@ test('a host may name the server behind the local kind, and it travels beside th
   expect(catalog.source.providerLabel).toBe('lm-studio');
   // Still not part of identity: selection matches on provider and model, and the label is neither.
   expect(catalog.data[0]?.provider).toBe('local');
-  expect(customModel(host.config, { ...LOCAL_MODEL })).toMatchObject({ contextWindow: 8192 });
+  expect(customModel(host.config, { ...LOCAL_MODEL })).toMatchObject({
+    contextWindow: 8192,
+  });
   expect(JSON.stringify(catalog)).not.toContain('127.0.0.1');
 });
 
@@ -180,10 +214,14 @@ test('a host that names nothing keeps exactly the previous answer', async () => 
 test('the aggregator has no server label to give', async () => {
   // The label belongs to the local kind, where "which server" is a real question. An aggregator is
   // already named by its kind, so inventing a second name there would be noise, not provenance.
-  const { host } = await fixture();
+  const { host } = await customFixture();
   expect(customProviderLabel(host.config)).toBeNull();
   const parsed = CustomLaunchConfigSchema.safeParse({
-    provider: { kind: 'openrouter', credentialEnv: 'FIXTURE_PROVIDER_KEY', label: 'anything' },
+    provider: {
+      kind: 'openrouter',
+      credentialEnv: 'FIXTURE_PROVIDER_KEY',
+      label: 'anything',
+    },
     models: [
       {
         selection: { provider: 'openrouter', model: 'a/b' },

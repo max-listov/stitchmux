@@ -8,7 +8,10 @@ import {
   ownedCodexClientArgv,
   ownedCodexFlags,
 } from '../src/agent/codex/owned/launch.ts';
-import { ownedCodexSocket, ownedCodexStatusPath } from '../src/agent/codex/owned/paths.ts';
+import {
+  ownedCodexSocket,
+  ownedCodexStatusPath,
+} from '../src/agent/codex/owned/paths.ts';
 import { OwnedCodexProjection } from '../src/agent/codex/owned/projection.ts';
 import type { OwnedCodexRead } from '../src/agent/codex/owned/schema.ts';
 import {
@@ -26,7 +29,10 @@ import { makeMachine, makeSession, shortTempDir, UUID } from './helpers.ts';
 const session = makeSession({ agent: 'codex', runtime: 'app-server' });
 const machine = makeMachine({ codexBin: '/bin/codex', rcPrefix: 'host-a' });
 const state = (projection: OwnedCodexProjection, status: unknown, now = Date.now()) =>
-  projection.event({ method: 'thread/status/changed', params: { threadId: UUID, status } }, now);
+  projection.event(
+    { method: 'thread/status/changed', params: { threadId: UUID, status } },
+    now,
+  );
 const turn = (
   projection: OwnedCodexProjection,
   method: 'turn/started' | 'turn/completed',
@@ -37,7 +43,11 @@ const turn = (
 
 test('native state keeps provider flags and unknown distinct from connectivity', () => {
   const p = new OwnedCodexProjection(machine, session, process.pid);
-  expect(p.snapshot()).toMatchObject({ connected: false, state: 'unknown', reason: 'starting' });
+  expect(p.snapshot()).toMatchObject({
+    connected: false,
+    state: 'unknown',
+    reason: 'starting',
+  });
   for (const [native, expected] of [
     [{ type: 'active', activeFlags: [] }, 'working'],
     [{ type: 'active', activeFlags: ['waitingOnApproval'] }, 'waiting-approval'],
@@ -143,14 +153,18 @@ test('resident events are bounded and readers detect cursor gaps and generation 
   });
   expect(first.reset).toBe('initial');
   for (let i = 0; i < 200; i++) state(p, { type: i % 2 === 0 ? 'systemError' : 'idle' });
-  const read: OwnedCodexRead & { snapshot: ReturnType<OwnedCodexProjection['snapshot']> } = {
+  const read: OwnedCodexRead & {
+    snapshot: ReturnType<OwnedCodexProjection['snapshot']>;
+  } = {
     protocol: 1,
     status: 'live',
     reason: null,
     snapshot: p.snapshot(),
   };
   expect(read.snapshot.events).toHaveLength(NATIVE_RUNTIME_MAX_EVENTS);
-  expect(Buffer.byteLength(JSON.stringify(read.snapshot))).toBeLessThan(NATIVE_RUNTIME_MAX_BYTES);
+  expect(Buffer.byteLength(JSON.stringify(read.snapshot))).toBeLessThan(
+    NATIVE_RUNTIME_MAX_BYTES,
+  );
   expect(codexRuntimeUpdates(read, first.cursor ?? undefined).reset).toBe('gap');
   expect(codexRuntimeUpdates(read, { generation: randomUUID(), sequence: 1 }).reset).toBe(
     'generation',
@@ -166,16 +180,22 @@ test('resident events are bounded and readers detect cursor gaps and generation 
 test('reader never exposes expired, dead, wrong identity or disconnected positive state', () => {
   const p = new OwnedCodexProjection(machine, session, process.pid);
   state(p, { type: 'idle' }, 10_000);
-  const identity = { machine: machine.rcPrefix, session: session.name, threadId: session.uuid };
+  const identity = {
+    machine: machine.rcPrefix,
+    session: session.name,
+    threadId: session.uuid,
+  };
   const bytes = JSON.stringify(p.snapshot());
   expect(validateOwnedCodex(bytes, identity, 10_001).status).toBe('live');
-  expect(validateOwnedCodex(bytes, identity, 10_000 + NATIVE_RUNTIME_TTL_MS)).toMatchObject({
+  expect(
+    validateOwnedCodex(bytes, identity, 10_000 + NATIVE_RUNTIME_TTL_MS),
+  ).toMatchObject({
     status: 'stale',
     snapshot: null,
   });
-  expect(validateOwnedCodex(bytes, { ...identity, threadId: randomUUID() }, 10_001).reason).toBe(
-    'identity-mismatch',
-  );
+  expect(
+    validateOwnedCodex(bytes, { ...identity, threadId: randomUUID() }, 10_001).reason,
+  ).toBe('identity-mismatch');
   expect(validateOwnedCodex(bytes, identity, 9_999).reason).toBe('clock-skew');
   expect(
     validateOwnedCodex(
@@ -185,7 +205,9 @@ test('reader never exposes expired, dead, wrong identity or disconnected positiv
     ).reason,
   ).toBe('producer-stopped');
   p.unavailable('lost', 10_001);
-  expect(validateOwnedCodex(JSON.stringify(p.snapshot()), identity, 10_001)).toMatchObject({
+  expect(
+    validateOwnedCodex(JSON.stringify(p.snapshot()), identity, 10_001),
+  ).toMatchObject({
     status: 'unavailable',
     snapshot: null,
   });
@@ -200,7 +222,11 @@ test('a stopped Codex session keeps the account it ran on, as every other runtim
     subscription: 'plus',
     provider: 'openai',
   };
-  const identity = { machine: machine.rcPrefix, session: session.name, threadId: session.uuid };
+  const identity = {
+    machine: machine.rcPrefix,
+    session: session.name,
+    threadId: session.uuid,
+  };
   const bytes = JSON.stringify({ ...p.snapshot(), account });
   // Stale: the state is dropped, the identity stays.
   const stale = validateOwnedCodex(bytes, identity, 10_000 + NATIVE_RUNTIME_TTL_MS);
@@ -245,7 +271,9 @@ test('native launch keeps endpoint and UUID under owner control and disables onl
     `unix://${ownedCodexSocket(machine, session.name)}`,
   ]);
   expect(ownedCodexClientArgv(session, machine)).toContain(session.uuid);
-  expect(ownedCodexClientArgv(session, machine)).toContain('check_for_update_on_startup=false');
+  expect(ownedCodexClientArgv(session, machine)).toContain(
+    'check_for_update_on_startup=false',
+  );
   expect(() => ownedCodexFlags(['--remote', 'unix:///tmp/other'])).toThrow();
   expect(() => ownedCodexFlags(['--resume', UUID])).toThrow();
   expect(() => ownedCodexFlags(['--model'])).toThrow();
@@ -264,7 +292,9 @@ test('a rejected projection write cannot strand the next valid publication', asy
   const p = new OwnedCodexProjection(m, session, process.pid);
   state(p, { type: 'idle' });
   const writer = new OwnedCodexStatusWriter(m, session.name);
-  await expect(writer.write({ ...p.snapshot(), version: 'x'.repeat(65) })).rejects.toThrow();
+  await expect(
+    writer.write({ ...p.snapshot(), version: 'x'.repeat(65) }),
+  ).rejects.toThrow();
   await writer.write(p.snapshot());
   expect(readOwnedCodexStatus(m, session).snapshot?.state).toBe('idle');
 });

@@ -13,7 +13,7 @@ export type PublicationFinding = { line: number; rule: string };
  * without this repository containing it as a literal.
  */
 const companion = (): RegExp => {
-  const self = 'ccmu' + 'x';
+  const self = 'stitch' + 'mux';
   // The owner segment is what separates a repository address from a file path: `bin/stitchmux-dev` is
   // the launcher on disk and belongs here, `<owner>/stitchmux-dev` is the companion and does not. The
   // owner is this project's own, already public in the install URL.
@@ -31,7 +31,8 @@ const companion = (): RegExp => {
  * ordinary colons: an address handed to a `stitchmux` command, and one written as code. What each
  * anchor does NOT see is recorded in the tests beside it, measured rather than assumed.
  */
-const COMMAND_ADDRESS = /\bstitchmux\s+[a-z][\w-]*\s+`?([a-z0-9][\w-]*):([a-z0-9][\w.-]*)`?/i;
+const COMMAND_ADDRESS =
+  /\bstitchmux\s+[a-z][\w-]*\s+`?([a-z0-9][\w-]*):([a-z0-9][\w.-]*)`?/i;
 const CODE_ADDRESS = /`([a-z0-9][\w-]*):([a-z0-9][\w.-]*)`/i;
 
 /**
@@ -62,22 +63,49 @@ const fleetAddress = (line: string): boolean => {
   return false;
 };
 
-/** Structural checks supplement review; arbitrary private prose cannot be inferred reliably. */
+/**
+ * `~/home/<name>/`: one person's own arrangement of a home directory. DevKit's `owner-leaks` reads
+ * absolute home paths of every system and passes over a path that starts with `~`.
+ */
+const HOME_LAYOUT = /~\/home\/[\w.-]+\//;
+
+/**
+ * This repository is written in English: its documents, comments, texts and sample data. A test that
+ * has to recognise Cyrillic writes it as `\u` escapes.
+ */
+const CYRILLIC = /[\u0400-\u052F]/;
+
+/** The one rule that holds for every kind of file, source included. */
+export function scanLanguage(text: string): PublicationFinding[] {
+  return text
+    .split('\n')
+    .flatMap((line, index) =>
+      CYRILLIC.test(line) ? [{ line: index + 1, rule: 'not-english' }] : [],
+    );
+}
+
+/**
+ * The rules this project needs beside DevKit's `owner-leaks`, which `check-publication.ts` runs with
+ * them. Structural checks supplement review; arbitrary private prose cannot be inferred reliably.
+ */
 export function scanPublicationText(text: string): PublicationFinding[] {
-  const findings: PublicationFinding[] = [];
+  const findings = scanLanguage(text);
   const forbiddenCompanion = companion();
   for (const [index, line] of text.split('\n').entries()) {
-    const homePaths = line.matchAll(/(?:\/Users\/|\/home\/|~\/home\/)([A-Za-z0-9._-]+)\//g);
-    if ([...homePaths].some((match) => match[1] !== 'u'))
-      findings.push({ line: index + 1, rule: 'private-home-path' });
+    if (HOME_LAYOUT.test(line))
+      findings.push({ line: index + 1, rule: 'private-home-layout' });
     // `participants` is the private backlog's executor journal (harness, model, session); a public
     // document reached it once by being written with a task's frontmatter.
     if (
-      /^\s*(responsible|target-repo|return-to|return-thread|source-thread-id)\s*:/i.test(line) ||
+      /^\s*(responsible|target-repo|return-to|return-thread|source-thread-id)\s*:/i.test(
+        line,
+      ) ||
       /^participants\s*:/i.test(line)
     )
       findings.push({ line: index + 1, rule: 'operational-coordination-field' });
-    if (/\b[A-Z][A-Z0-9]{1,15}-(?:DEV|PROD|MBP(?:-[A-Z0-9]+)?|LAPTOP|DESKTOP)\b/.test(line))
+    if (
+      /\b[A-Z][A-Z0-9]{1,15}-(?:DEV|PROD|MBP(?:-[A-Z0-9]+)?|LAPTOP|DESKTOP)\b/.test(line)
+    )
       findings.push({ line: index + 1, rule: 'deployment-machine-label' });
     if (
       /\b(?:return|report|reply|send)\b.*\b(?:thread|session|task)\b/i.test(line) &&

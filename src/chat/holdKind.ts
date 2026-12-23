@@ -2,7 +2,13 @@ import { z } from 'zod';
 
 /** Structural state of an interactive agent pane, classified by the provider's pane inspector. */
 export type ChatPaneState =
-  'deliverable' | 'working' | 'queued-input' | 'menu' | 'input-busy' | 'not-drawn' | 'unknown';
+  | 'deliverable'
+  | 'working'
+  | 'queued-input'
+  | 'menu'
+  | 'input-busy'
+  | 'not-drawn'
+  | 'unknown';
 
 /**
  * Why delivery is held, as a value a consumer can branch on.

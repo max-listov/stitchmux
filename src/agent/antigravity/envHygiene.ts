@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { processEnv } from '../../env.ts';
 import { PLATFORM } from '../../util/home.ts';
 
 /**
@@ -6,7 +7,7 @@ import { PLATFORM } from '../../util/home.ts';
  * Google/Gemini/Chrome settings never silently override profile auth, project routing, or
  * auto-update behavior. Explicit per-session env overlays applied afterwards remain honored.
  */
-export const ANTIGRAVITY_STRIPPED_ENV_KEYS = [
+const ANTIGRAVITY_STRIPPED_ENV_KEYS = [
   'GEMINI_API_KEY',
   'GOOGLE_API_KEY',
   'GOOGLE_APPLICATION_CREDENTIALS',
@@ -57,7 +58,7 @@ const LINUX_CA_BUNDLE_PATHS = [
  * in `env`. Returns `null` on non-Linux hosts or when TLS roots are already configured.
  */
 export function resolveAntigravityLinuxCaBundle(
-  env: Readonly<Record<string, string | undefined>> = process.env,
+  env: Readonly<Record<string, string | undefined>> = processEnv,
   platform: NodeJS.Platform = PLATFORM,
   fileExists: (path: string) => boolean = existsSync,
 ): string | null {
@@ -86,7 +87,7 @@ export function antigravityManagedExtraEnv(opts: {
   if (opts.forceFileStorage === true) {
     extra.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
   }
-  const ambient = opts.ambient ?? process.env;
+  const ambient = opts.ambient ?? processEnv;
   const platform = opts.platform ?? PLATFORM;
   if (platform === 'linux') {
     const sslCertFile = ambient.SSL_CERT_FILE;
@@ -125,12 +126,13 @@ export function buildAntigravityProcessEnv(
     readonly fileExists?: ((path: string) => boolean) | undefined;
   } = {},
 ): Record<string, string | undefined> {
-  const base = opts.baseEnv ?? process.env;
+  const base = opts.baseEnv ?? processEnv;
   const out: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(base)) {
     if (value === undefined) continue;
     if (isAntigravityStrippedEnvKey(key)) continue;
-    if (opts.stripDisplay === true && (key === 'DISPLAY' || key === 'WAYLAND_DISPLAY')) continue;
+    if (opts.stripDisplay === true && (key === 'DISPLAY' || key === 'WAYLAND_DISPLAY'))
+      continue;
     out[key] = value;
   }
   Object.assign(

@@ -35,7 +35,11 @@ async function bundle(root: string) {
 const STARTUP_MS = 20_000;
 const REAP_MS = 5000;
 
-async function until(check: () => boolean | Promise<boolean>, label: string, boundMs: number) {
+async function until(
+  check: () => boolean | Promise<boolean>,
+  label: string,
+  boundMs: number,
+) {
   const deadline = Date.now() + boundMs;
   while (Date.now() < deadline) {
     if (await check()) return;
@@ -48,7 +52,8 @@ function killFixture(pid: number) {
   try {
     process.kill(pid, 'SIGKILL');
   } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+    if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH'))
+      throw error;
   }
 }
 
@@ -87,13 +92,17 @@ test('the release bundle serves the host model catalog through its guarded metad
   const log = new Response(daemon.stderr).text();
   try {
     const deadline = Date.now() + 5000;
-    while (!existsSync(controlSocket(machine)) && Date.now() < deadline) await Bun.sleep(20);
+    while (!existsSync(controlSocket(machine)) && Date.now() < deadline)
+      await Bun.sleep(20);
     expect(existsSync(controlSocket(machine))).toBe(true);
-    const cli = Bun.spawn([process.execPath, output, 'control', 'models', '--runtime', 'codex'], {
-      env,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
+    const cli = Bun.spawn(
+      [process.execPath, output, 'control', 'models', '--runtime', 'codex'],
+      {
+        env,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    );
     const [code, stdout, stderr] = await Promise.all([
       cli.exited,
       new Response(cli.stdout).text(),
@@ -119,7 +128,10 @@ for (const phase of ['before-listen', 'after-initialize', 'hanging-rpc']) {
     const root = mkdtempSync(join(tmpdir(), 'stitchmux-catalog-bundle-kill-'));
     const output = await bundle(root);
     const bin = join(root, 'codex');
-    const target = readFileSync(join(import.meta.dir, 'fixtures/catalog-owner-server.ts'), 'utf8');
+    const target = readFileSync(
+      join(import.meta.dir, 'fixtures/catalog-owner-server.ts'),
+      'utf8',
+    );
     writeFileSync(
       bin,
       phase === 'before-listen'
@@ -194,7 +206,8 @@ for (const phase of ['before-listen', 'after-initialize', 'hanging-rpc']) {
         async () => {
           const results = await Promise.all(
             tracked.map(async ({ pid, observation }) => {
-              if (observation.state !== 'observed') throw new Error('Missing fixture identity');
+              if (observation.state !== 'observed')
+                throw new Error('Missing fixture identity');
               return probeProcessOwner(pid, observation.instance);
             }),
           );
@@ -203,10 +216,11 @@ for (const phase of ['before-listen', 'after-initialize', 'hanging-rpc']) {
         'guard, provider and descendant death',
         REAP_MS,
       );
-      if (neighborIdentity.state !== 'observed') throw new Error('Missing neighbor identity');
-      expect((await probeProcessOwner(neighbor.pid, neighborIdentity.instance)).identity).toBe(
-        'matched',
-      );
+      if (neighborIdentity.state !== 'observed')
+        throw new Error('Missing neighbor identity');
+      expect(
+        (await probeProcessOwner(neighbor.pid, neighborIdentity.instance)).identity,
+      ).toBe('matched');
     } finally {
       owner.kill('SIGKILL');
       neighbor.kill('SIGKILL');

@@ -23,7 +23,8 @@ writeFileSync(`${configPath}`, `${JSON.stringify(makeMachine({ stateDir: root })
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const env: Record<string, string> = {};
-for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+for (const [key, value] of Object.entries(process.env))
+  if (value !== undefined) env[key] = value;
 env.STITCHMUX_CONFIG = configPath;
 env.STITCHMUX_STATE_DIR = root;
 env.STITCHMUX_CACHE_DIR = join(root, 'cache');

@@ -1,9 +1,10 @@
+import { processEnv } from '../env.ts';
 import type { MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
 import { tmuxArgv } from './argv.ts';
 
 export function insideTmux(): boolean {
-  return process.env.TMUX !== undefined && process.env.TMUX !== '';
+  return processEnv.TMUX !== undefined && processEnv.TMUX !== '';
 }
 
 /**
@@ -42,13 +43,15 @@ export function cleanTerminalForAttach(): void {
  *  the sole owner of the terminal. Inherited fd 0/1/2 (not /dev/tty — VS Code's pty has no
  *  usable controlling terminal, so `open /dev/tty` fails there). */
 export function attachTmux(m: MachineConfig, name: string): number {
-  const args = insideTmux() ? ['switch-client', '-t', `=${name}`] : ['attach', '-t', `=${name}`];
+  const args = insideTmux()
+    ? ['switch-client', '-t', `=${name}`]
+    : ['attach', '-t', `=${name}`];
   log.info({
     msg: 'attach',
     name,
     mode: args[0],
     tty: process.stdout.isTTY,
-    term: process.env.TERM,
+    term: processEnv.TERM,
   });
   const r = Bun.spawnSync(tmuxArgv(m, ...args), {
     stdin: 'inherit',
@@ -60,5 +63,5 @@ export function attachTmux(m: MachineConfig, name: string): number {
   if (r.exitCode !== 0 && err !== '') {
     process.stderr.write(`${err}\n`);
   }
-  return r.exitCode;
+  return r.exitCode ?? 1; // null = the client was ended by a signal: not a clean detach
 }

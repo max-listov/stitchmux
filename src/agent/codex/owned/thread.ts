@@ -8,7 +8,7 @@ import type {
 import { z } from 'zod';
 import { admitNativeFork, type NativeForkIntent } from '../../../context/fork.ts';
 import { assertDelegatedCodexAcknowledgement } from '../../../delegation/codex.ts';
-import { delegationRefused } from '../../../delegation/resolve.ts';
+import { delegationRefused } from '../../../delegation/refusal.ts';
 import { policySkillInputs } from '../../../policy/codex.ts';
 import { verifyApplicationPolicy } from '../../../policy/resolve.ts';
 import { buildCodexMcpOverlay, readMcpOverlay } from '../../../runtime/mcpOverlay.ts';
@@ -48,7 +48,9 @@ const NativeModelListPageSchema = z.object({
       id: z.string(),
       model: z.string().optional(),
       defaultReasoningEffort: z.string().nullable().optional(),
-      supportedReasoningEfforts: z.array(z.looseObject({ reasoningEffort: z.string() })).optional(),
+      supportedReasoningEfforts: z
+        .array(z.looseObject({ reasoningEffort: z.string() }))
+        .optional(),
     }),
   ),
   nextCursor: z.string().nullable(),
@@ -99,12 +101,15 @@ async function resolveModelDefaultEffort(
             !supported.some((item) => item.reasoningEffort === hostEffort)
           ) {
             const fallback = supported[0]?.reasoningEffort;
-            return typeof fallback === 'string' && fallback.length > 0 ? fallback : undefined;
+            return typeof fallback === 'string' && fallback.length > 0
+              ? fallback
+              : undefined;
           }
           return undefined;
         }
         if (supported === undefined) return undefined;
-        if (supported.some((item) => item.reasoningEffort === hostEffort)) return undefined;
+        if (supported.some((item) => item.reasoningEffort === hostEffort))
+          return undefined;
         const fallback = matched.defaultReasoningEffort ?? supported[0]?.reasoningEffort;
         return typeof fallback === 'string' && fallback.length > 0 ? fallback : undefined;
       }
@@ -156,8 +161,11 @@ export async function openOwnedThread(
   const desiredOptions = currentSelection?.options ?? fork?.source.selection;
   const selectedModel = desiredOptions?.model ?? initial.modelSelection;
   const selectedEffort =
-    desiredOptions?.runtime === 'codex' ? desiredOptions.effort : initial.modelSelection?.effort;
-  const preferModelDefault = desiredOptions === undefined && initial.modelSelection !== undefined;
+    desiredOptions?.runtime === 'codex'
+      ? desiredOptions.effort
+      : initial.modelSelection?.effort;
+  const preferModelDefault =
+    desiredOptions === undefined && initial.modelSelection !== undefined;
   let resolvedEffort: string | undefined = selectedEffort;
   const developerInstructions = ownedCodexDeveloperInstructions(initial, m);
 
@@ -181,7 +189,8 @@ export async function openOwnedThread(
       }
       if (initial.delegation !== undefined) {
         const access = initial.delegation.policy.access;
-        if (access === 'full-access') delegationRefused('Unconfined delegation is unsupported');
+        if (access === 'full-access')
+          delegationRefused('Unconfined delegation is unsupported');
         const nativeConfig = NativeConfigReadSchema.parse(
           await controls.readConfig({ includeLayers: false, cwd }),
         );
@@ -201,7 +210,10 @@ export async function openOwnedThread(
           ]),
         );
         const disabledPlugins: Record<string, JsonRpcValue> = Object.fromEntries(
-          Object.keys(nativeConfig.config.plugins ?? {}).map((name) => [name, { enabled: false }]),
+          Object.keys(nativeConfig.config.plugins ?? {}).map((name) => [
+            name,
+            { enabled: false },
+          ]),
         );
         const overrides: CodexThreadPolicyOverrides = {
           approvalPolicy: 'never',
@@ -210,7 +222,9 @@ export async function openOwnedThread(
           config: {
             mcp_servers: disabledServers,
             plugins: disabledPlugins,
-            ...(threadEffort === undefined ? {} : { model_reasoning_effort: threadEffort }),
+            ...(threadEffort === undefined
+              ? {}
+              : { model_reasoning_effort: threadEffort }),
             'sandbox_workspace_write.writable_roots': [initial.dir],
             'sandbox_workspace_write.exclude_tmpdir_env_var': true,
             'sandbox_workspace_write.exclude_slash_tmp': true,
@@ -229,8 +243,12 @@ export async function openOwnedThread(
       // config.toml) instead of overwriting them with driver defaults, and merge per-session MCP.
       const overlay = readMcpOverlay(m, initial);
       const overlayMcp =
-        overlay !== null && overlay.length > 0 ? buildCodexMcpOverlay(overlay).mcpServers : null;
-      const read = await controls.readConfig({ includeLayers: false, cwd }).catch(() => null);
+        overlay !== null && overlay.length > 0
+          ? buildCodexMcpOverlay(overlay).mcpServers
+          : null;
+      const read = await controls
+        .readConfig({ includeLayers: false, cwd })
+        .catch(() => null);
       const parsed = read === null ? null : NativeConfigReadSchema.safeParse(read);
       const approval = parsed?.success
         ? ApprovalPolicySchema.safeParse(parsed.data.config.approval_policy)
@@ -359,7 +377,9 @@ export async function startOwnedCodexTurn(
   policy?: CodexAppTurnPolicy,
 ): Promise<string> {
   policy?.beforeStart?.();
-  const turn = await session.startTurn(buildCodexExecutorTurnInput(messageId, input, policy));
+  const turn = await session.startTurn(
+    buildCodexExecutorTurnInput(messageId, input, policy),
+  );
   return turn.nativeTurnId;
 }
 

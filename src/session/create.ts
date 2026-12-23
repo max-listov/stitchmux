@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
+import type { ProcessSandboxProbeResult } from 'stitchkit/agent-runtime/sandbox';
 import { verifySessionProfile } from '../agent/claude/namedProfiles.ts';
 import { customModel, prepareCustomHost } from '../agent/custom/host.ts';
 import { getProvider } from '../agent/index.ts';
@@ -9,8 +10,8 @@ import { refusals } from '../control/schema/refusals.ts';
 import { verifyDelegatedSession } from '../delegation/resolve.ts';
 import type { Delegation } from '../delegation/schema.ts';
 import { policyUnavailable } from '../policy/errors.ts';
+import type { ApplicationPolicyMetadata } from '../policy/reference.ts';
 import { verifyApplicationPolicy } from '../policy/resolve.ts';
-import type { ApplicationPolicyMetadata } from '../policy/schema.ts';
 import { runtimeAvailability } from '../runtime/availability.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
 import { assertInferenceFreeCreate } from '../runtime/creation.ts';
@@ -23,7 +24,6 @@ import {
 } from '../runtime/modes.ts';
 import {
   assertSandboxProbeAvailable,
-  type ProcessSandboxProbeResult,
   probeHostProcessSandbox,
 } from '../runtime/processSandbox.ts';
 import type {
@@ -40,8 +40,15 @@ import type {
 } from '../types.ts';
 import { stopSessionHostIfGeneration } from './host.ts';
 import { usesDirectHost } from './hostKind.ts';
-import { clearLifecycleBlockIfGeneration, readLifecycleBlock } from './lifecycleBlocks.ts';
-import { loadPendingSessions, removePendingSession, reservePendingSession } from './pending.ts';
+import {
+  clearLifecycleBlockIfGeneration,
+  readLifecycleBlock,
+} from './lifecycleBlocks.ts';
+import {
+  loadPendingSessions,
+  removePendingSession,
+  reservePendingSession,
+} from './pending.ts';
 import { clearProvisionalSessionOverlays } from './registrationState.ts';
 import {
   appendSession,
@@ -60,7 +67,7 @@ export type CreateManagedInput = {
   agent: AgentKind;
   flags: string[];
   router: boolean;
-  runtime?: string;
+  runtime?: RuntimeMode;
   registrationGeneration?: string;
   chatEnabled?: boolean;
   /** Declared at creation so the session's very FIRST launch already runs the recipe it will keep —
@@ -98,7 +105,7 @@ export type NativeBootstrapOperation =
  * second way is how the two came to disagree.
  */
 function storedRuntime(input: CreateManagedInput): RuntimeMode | undefined {
-  if (input.runtime !== undefined) return input.runtime as RuntimeMode;
+  if (input.runtime !== undefined) return input.runtime;
   const declared = runtimeModes[input.agent];
   return declared.interactive === null ? declared.native : undefined;
 }
@@ -112,20 +119,28 @@ function sessionFields(input: CreateManagedInput): Omit<Session, 'uuid'> {
     flags: input.flags,
     runtime: storedRuntime(input),
     ...(input.delegation === undefined ? {} : { delegation: input.delegation }),
-    ...(input.initialization === undefined ? {} : { initialization: input.initialization }),
+    ...(input.initialization === undefined
+      ? {}
+      : { initialization: input.initialization }),
     ...(input.router ? { promptModules: ['router'], chatEnabled: true } : {}),
     ...(input.chatEnabled === undefined ? {} : { chatEnabled: input.chatEnabled }),
     ...(input.envFile === undefined ? {} : { envFile: input.envFile }),
     ...(input.profile === undefined ? {} : { profile: input.profile }),
     ...(input.launchRecipe === undefined ? {} : { launchRecipe: input.launchRecipe }),
-    ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-    ...(input.fileCheckpoints === undefined ? {} : { fileCheckpoints: input.fileCheckpoints }),
+    ...(input.modelSelection === undefined
+      ? {}
+      : { modelSelection: input.modelSelection }),
+    ...(input.fileCheckpoints === undefined
+      ? {}
+      : { fileCheckpoints: input.fileCheckpoints }),
     ...(input.appNamespace === undefined ? {} : { appNamespace: input.appNamespace }),
     ...(input.sandbox === undefined ? {} : { sandbox: input.sandbox }),
     ...(input.sandboxUnixSockets === undefined
       ? {}
       : { sandboxUnixSockets: input.sandboxUnixSockets }),
-    ...(input.resourceLimits === undefined ? {} : { resourceLimits: input.resourceLimits }),
+    ...(input.resourceLimits === undefined
+      ? {}
+      : { resourceLimits: input.resourceLimits }),
     ...(input.applicationPolicy === undefined
       ? {}
       : { applicationPolicy: input.applicationPolicy }),
@@ -143,7 +158,10 @@ function verifyCreatePolicy(m: MachineConfig, input: CreateManagedInput): void {
   verifyApplicationPolicy(m, input.agent, input.applicationPolicy);
 }
 
-async function createClaude(m: MachineConfig, input: CreateManagedInput): Promise<Session> {
+async function createClaude(
+  m: MachineConfig,
+  input: CreateManagedInput,
+): Promise<Session> {
   const session = SessionSchema.parse({
     ...sessionFields(input),
     uuid: randomUUID(),
@@ -201,7 +219,8 @@ async function rollbackPending(
     uuid: pending.generation,
     registrationGeneration: pending.generation,
   });
-  const fork = pending.operation.kind === 'fork' ? readNativeForkIntent(m, provisional) : null;
+  const fork =
+    pending.operation.kind === 'fork' ? readNativeForkIntent(m, provisional) : null;
   // Provider fork has no idempotency key. Preserve its reserved registration after uncertain admission.
   if (fork !== null && fork.state !== 'reserved') throw err;
   await stopSessionHostIfGeneration(m, pending.session.name, pending.generation);
@@ -223,7 +242,8 @@ async function preflightCreateSandboxAndInference(
     input.sandbox !== undefined ||
     (input.agent === 'antigravity' && input.delegation !== undefined);
   const probeSandbox =
-    needsSandbox || (input.agent === 'antigravity' && input.initialization === 'no-inference');
+    needsSandbox ||
+    (input.agent === 'antigravity' && input.initialization === 'no-inference');
   const verdict = probeSandbox
     ? (preflightedSandbox ?? (await probeHostProcessSandbox(m)))
     : undefined;
@@ -262,7 +282,12 @@ export async function createNativeBootstrap(
   if (!opts.preflighted) {
     verifySessionProfile(m, mergedInput);
     const runtime = storedRuntime(mergedInput);
-    await preflightCreateSandboxAndInference(m, mergedInput, runtime, opts.preflightedSandbox);
+    await preflightCreateSandboxAndInference(
+      m,
+      mergedInput,
+      runtime,
+      opts.preflightedSandbox,
+    );
     opts.signal?.throwIfAborted();
     verifyCreatePolicy(m, mergedInput);
     verifyDelegatedSession(
@@ -326,8 +351,13 @@ export async function createNativeBootstrap(
     const ready = findSession(loadSessions(m), pending.session.name);
     if (ready?.registrationGeneration === generation) return ready;
     if (ready)
-      return rollbackPending(m, pending, 'Session name was claimed by another create transaction');
-    if (opts.signal?.aborted) return rollbackPending(m, pending, abortErrorFrom(opts.signal));
+      return rollbackPending(
+        m,
+        pending,
+        'Session name was claimed by another create transaction',
+      );
+    if (opts.signal?.aborted)
+      return rollbackPending(m, pending, abortErrorFrom(opts.signal));
     const current = loadPendingSessions(m).find((item) => item.generation === generation);
     if (!current) {
       const rebound = findSession(loadSessions(m), pending.session.name);
@@ -352,7 +382,8 @@ export async function createNativeBootstrap(
   }
   const lateReady = findSession(loadSessions(m), pending.session.name);
   if (lateReady?.registrationGeneration === generation) return lateReady;
-  if (opts.signal?.aborted) return rollbackPending(m, pending, abortErrorFrom(opts.signal));
+  if (opts.signal?.aborted)
+    return rollbackPending(m, pending, abortErrorFrom(opts.signal));
   return rollbackPending(m, pending, `Native ${operation.kind} correlation timed out`);
 }
 
@@ -427,7 +458,10 @@ export async function createManagedSession(
     }),
   );
   const fields = sessionFields(input);
-  if (fields.sandbox !== undefined && (!hasNativeRuntime(fields) || fields.agent === 'custom')) {
+  if (
+    fields.sandbox !== undefined &&
+    (!hasNativeRuntime(fields) || fields.agent === 'custom')
+  ) {
     throw refusals.errors.PRECONDITION_FAILED({
       message:
         fields.agent === 'custom'
@@ -441,7 +475,8 @@ export async function createManagedSession(
   // `runtimeAvailability` answers, and it distinguishes "not enabled" from "not installed".
   if (
     fields.runtime !== undefined &&
-    (await runtimeAvailability(m, fields.agent, fields.runtime)).reason === 'runtime-not-enabled'
+    (await runtimeAvailability(m, fields.agent, fields.runtime)).reason ===
+      'runtime-not-enabled'
   )
     throw refusals.errors.PRECONDITION_FAILED({
       message: 'The native Claude runtime is not enabled on this host',

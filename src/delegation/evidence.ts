@@ -6,7 +6,10 @@ import { atomicWrite } from '../util/atomic.ts';
 import { verifyDelegatedSession } from './resolve.ts';
 import { DelegationEvidenceSchema } from './schema.ts';
 
-export async function recordDelegationApplied(m: MachineConfig, session: Session): Promise<void> {
+export async function recordDelegationApplied(
+  m: MachineConfig,
+  session: Session,
+): Promise<void> {
   if (session.delegation === undefined) return;
   verifyDelegatedSession(session);
   const root = managedRuntimeRoot(m, session);

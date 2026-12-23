@@ -19,22 +19,23 @@ if (!Bun.argv.includes('--run')) {
   );
   process.exit(2);
 }
-const source = Bun.argv.includes('--source'),
-  machine = loadMachineConfig();
-const root = mkdtempSync('/tmp/stitchmux-resident-e2e-'),
-  ipc = { ...machine, stateDir: root };
-const external = new ExternalStatusPublisher(machine.rcPrefix),
-  observer = new ExternalStatusObserver(machine, external);
+const source = Bun.argv.includes('--source');
+const machine = loadMachineConfig();
+const root = mkdtempSync('/tmp/stitchmux-resident-e2e-');
+const ipc = { ...machine, stateDir: root };
+const external = new ExternalStatusPublisher(machine.rcPrefix);
+const observer = new ExternalStatusObserver(machine, external);
 const managed = new ControlPublisher(ipc);
 const owned = source
   ? createControlServer(ipc, managed, undefined, () => ipc, external)
   : undefined;
 const client = createControlClient(source ? { socket: controlSocket(ipc) } : {});
 const probes = externalProbeThreads(machine, root);
-const threads: string[] = [],
-  turns = new Map<string, string>();
+const threads: string[] = [];
+const turns = new Map<string, string>();
 const abort = new AbortController();
-let timer: ReturnType<typeof setInterval> | undefined, streamTask: Promise<void> | undefined;
+let timer: ReturnType<typeof setInterval> | undefined;
+let streamTask: Promise<void> | undefined;
 let cleanupFailed = false;
 const observed = new Map<string, Set<string>>();
 let frames = 0;
@@ -46,7 +47,8 @@ async function matches(states: string[]): Promise<void> {
     if (
       threads.every(
         (id, n) =>
-          snapshot.sessions.find((s) => s.identity.threadId === id)?.turnState.state === states[n],
+          snapshot.sessions.find((s) => s.identity.threadId === id)?.turnState.state ===
+          states[n],
       )
     )
       return;
@@ -114,14 +116,20 @@ try {
     const snapshot = await reconnect['external.list']();
     if (
       !threads.every((id) =>
-        snapshot.sessions.some((s) => s.identity.threadId === id && s.turnState.state === 'idle'),
+        snapshot.sessions.some(
+          (s) => s.identity.threadId === id && s.turnState.state === 'idle',
+        ),
       )
     )
       throw new Error('reconnect lost native idle identity');
   } finally {
     await reconnect.close();
   }
-  if (!threads.every((id) => observed.get(id)?.has('working') && observed.get(id)?.has('idle')))
+  if (
+    !threads.every(
+      (id) => observed.get(id)?.has('working') && observed.get(id)?.has('idle'),
+    )
+  )
     throw new Error('stream missed test transitions');
   if (source && observer.metrics().notifications === 0)
     throw new Error('native notifications were not delivered');
@@ -159,7 +167,9 @@ try {
       await probes
         .get(threadId)
         .interruptTurn({ threadId, turnId })
-        .catch(() => {});
+        .catch(() => {
+          // the turn may have ended already
+        });
     await probes
       .get(threadId)
       .archiveThread({ threadId })

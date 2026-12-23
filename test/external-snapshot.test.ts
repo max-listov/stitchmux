@@ -2,8 +2,8 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { appendFile, mkdtemp, open, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  EXTERNAL_CONTENT_LIMITS,
   type ExternalContentTarget,
-  EXTERNAL_CONTENT_LIMITS as limits,
 } from '../src/external/contentSchema.ts';
 import {
   buildContentSnapshot,
@@ -35,7 +35,8 @@ async function source(text: string) {
     path,
     target,
     signal,
-    build: async () => buildContentSnapshot(file, await file.stat(), path, root, target, signal),
+    build: async () =>
+      buildContentSnapshot(file, await file.stat(), path, root, target, signal),
   };
 }
 const message = (text: string) =>
@@ -54,7 +55,9 @@ test('warm pages read no history bytes; changed source verifies only the fixed p
   try {
     const snapshot = await p.build();
     if (!snapshot) throw Error('snapshot absent');
-    const chunks = Math.ceil(Buffer.byteLength(text) / limits.chunkBytes);
+    const chunks = Math.ceil(
+      Buffer.byteLength(text) / EXTERNAL_CONTENT_LIMITS.chunkBytes,
+    );
     expect(reads).toHaveBeenCalledTimes(chunks);
     reads.mockClear();
     expect(await validateContentSnapshot(snapshot, p.file, p.path, p.signal)).toBe(true);
@@ -118,18 +121,22 @@ test('a 1.61 GB tool-heavy source reads only a bounded immutable tail', async ()
   try {
     const snapshot = await p.build();
     if (!snapshot) throw Error('snapshot absent');
-    expect(snapshot.start).toBe(size - limits.sourceBytes);
+    expect(snapshot.start).toBe(size - EXTERNAL_CONTENT_LIMITS.sourceBytes);
     expect(snapshot.entries.map((entry) => entry.text)).toEqual(['older', 'newer']);
-    expect(reads.mock.calls.every((args) => Number(Array.from(args).at(3)) >= snapshot.start)).toBe(
-      true,
+    expect(
+      reads.mock.calls.every((args) => Number(Array.from(args).at(3)) >= snapshot.start),
+    ).toBe(true);
+    expect(reads.mock.calls.length).toBe(
+      Math.ceil(EXTERNAL_CONTENT_LIMITS.sourceBytes / EXTERNAL_CONTENT_LIMITS.chunkBytes),
     );
-    expect(reads.mock.calls.length).toBe(Math.ceil(limits.sourceBytes / limits.chunkBytes));
     reads.mockClear();
     expect(await validateContentSnapshot(snapshot, p.file, p.path, p.signal)).toBe(true);
     expect(reads).not.toHaveBeenCalled();
     await appendFile(p.path, message('appended'));
     expect(await validateContentSnapshot(snapshot, p.file, p.path, p.signal)).toBe(true);
-    expect(reads.mock.calls.length).toBe(Math.ceil(limits.sourceBytes / limits.chunkBytes));
+    expect(reads.mock.calls.length).toBe(
+      Math.ceil(EXTERNAL_CONTENT_LIMITS.sourceBytes / EXTERNAL_CONTENT_LIMITS.chunkBytes),
+    );
     expect(snapshot.entries.map((entry) => entry.text)).toEqual(['older', 'newer']);
     await p.file.write('X', size - 20);
     expect(await validateContentSnapshot(snapshot, p.file, p.path, p.signal)).toBe(false);
@@ -139,7 +146,9 @@ test('a 1.61 GB tool-heavy source reads only a bounded immutable tail', async ()
     await writeFile(p.path, tail);
     const replacement = await open(p.path, 'r');
     try {
-      expect(await validateContentSnapshot(snapshot, replacement, p.path, p.signal)).toBe(false);
+      expect(await validateContentSnapshot(snapshot, replacement, p.path, p.signal)).toBe(
+        false,
+      );
     } finally {
       await replacement.close();
     }
@@ -149,7 +158,10 @@ test('a 1.61 GB tool-heavy source reads only a bounded immutable tail', async ()
 });
 
 test('a window boundary inside an oversized native record never projects a fragment', async () => {
-  const p = await source(message('excluded'.repeat(limits.sourceBytes / 8)) + message('retained'));
+  const p = await source(
+    message('excluded'.repeat(EXTERNAL_CONTENT_LIMITS.sourceBytes / 8)) +
+      message('retained'),
+  );
   const snapshot = await p.build();
   expect(snapshot?.entries.map((entry) => entry.text)).toEqual(['retained']);
   expect(snapshot?.omitted).toBe(1);
@@ -162,7 +174,7 @@ test('a window that starts exactly on a valid record inside a longer line still 
   const retained = message('retained');
   const fillerLine = (bytes: number) =>
     `${JSON.stringify({ type: 'tool', data: 'x'.repeat(bytes - 26) })}\n`;
-  let remaining = limits.sourceBytes - fragment.length - retained.length;
+  let remaining = EXTERNAL_CONTENT_LIMITS.sourceBytes - fragment.length - retained.length;
   const filler: string[] = [];
   const step = 200 * 1024;
   while (remaining > 0) {
@@ -195,10 +207,11 @@ test('cancellation during a scan releases its reader slot', async () => {
 
 test('UTF-8 crossing a scan chunk and incomplete tails keep exact authored text', async () => {
   const prefix = JSON.stringify({ type: 'tool', data: '' });
-  const noise =
-    JSON.stringify({ type: 'tool', data: 'x'.repeat(limits.chunkBytes - prefix.length - 40) }) +
-    '\n';
-  const visible = 'я🙂'.repeat(100);
+  const noise = `${JSON.stringify({
+    type: 'tool',
+    data: 'x'.repeat(EXTERNAL_CONTENT_LIMITS.chunkBytes - prefix.length - 40),
+  })}\n`;
+  const visible = 'é🙂'.repeat(100);
   const p = await source(`${noise}${message(visible)}{"unfinished":`);
   const snapshot = await p.build();
   expect(snapshot?.entries.map((e) => e.text)).toEqual([visible]);

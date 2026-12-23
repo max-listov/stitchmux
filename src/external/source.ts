@@ -4,10 +4,8 @@ import {
   antigravityProfileDataDir,
   namedAntigravityProfiles,
 } from '../agent/antigravity/namedProfiles.ts';
-import {
-  antigravitySummariesDbPath,
-  isManagedAntigravityDescendant,
-} from '../agent/antigravity/subagents.ts';
+import { antigravitySummariesDbPath } from '../agent/antigravity/subagentDb.ts';
+import { isManagedAntigravityDescendant } from '../agent/antigravity/subagents.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import { loadSessions } from '../session/registry.ts';
 import type { MachineConfig } from '../types.ts';
@@ -31,13 +29,18 @@ export type ExternalSource = {
 };
 
 /** Every external read refuses before it looks: another host, a disabled policy, a managed identity. */
-export function authorizeExternalRead(m: MachineConfig, target: ExternalContentTarget): void {
+export function authorizeExternalRead(
+  m: MachineConfig,
+  target: ExternalContentTarget,
+): void {
   if (target.machine !== m.rcPrefix)
     throw refusals.errors.IDENTITY_MISMATCH({
       message: 'External identity does not belong to this host',
     });
   if (!m.externalInventory)
-    throw refusals.errors.PERMISSION_DENIED({ message: 'External content access is disabled' });
+    throw refusals.errors.PERMISSION_DENIED({
+      message: 'External content access is disabled',
+    });
   const needle = target.threadId.toLowerCase();
   const sessions = loadSessions(m);
   if (
@@ -58,7 +61,8 @@ export function authorizeExternalRead(m: MachineConfig, target: ExternalContentT
       const parentIds = new Set<string>();
       for (const s of managedAntigravity) {
         parentIds.add(s.uuid.toLowerCase());
-        if (s.nativeSession !== undefined) parentIds.add(s.nativeSession.id.toLowerCase());
+        if (s.nativeSession !== undefined)
+          parentIds.add(s.nativeSession.id.toLowerCase());
       }
       for (const binding of namedAntigravityProfiles(m)) {
         const dataDir = antigravityProfileDataDir(m, binding);
@@ -97,7 +101,9 @@ export async function openExternalSource(
   const located = await locateExternalStorage(root, target, signal);
   if (located === null) return 'absent';
   const opened = await openExternalPath(root, located.path, target);
-  return opened === 'changed' ? opened : { ...opened, earlierFiles: located.earlierFiles };
+  return opened === 'changed'
+    ? opened
+    : { ...opened, earlierFiles: located.earlierFiles };
 }
 
 /** Open one located file of the thread: contained in the root, no link, the same user's, and its
@@ -109,11 +115,16 @@ export async function openExternalPath(
   compressed = false,
 ): Promise<ExternalSource | 'changed'> {
   await validateExternalPath(root, path);
-  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  const file = await open(
+    path,
+    constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+  );
   try {
     const stat = await file.stat();
     if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o022) !== 0)
-      throw refusals.errors.PERMISSION_DENIED({ message: 'External storage is not accessible' });
+      throw refusals.errors.PERMISSION_DENIED({
+        message: 'External storage is not accessible',
+      });
     if (fileIdentity(await lstat(path), path) !== fileIdentity(stat, path)) {
       await file.close();
       return 'changed';

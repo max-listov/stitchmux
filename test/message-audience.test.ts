@@ -34,12 +34,22 @@ test('suppressed history, human input and peer traffic advance without a send; l
   appendMessage(m, old);
   appendMessage(
     m,
-    buildEnvelope(servicePrincipal('host-a', 'declared-service'), makePeer(), 'human conversation'),
+    buildEnvelope(
+      servicePrincipal('host-a', 'declared-service'),
+      makePeer(),
+      'human conversation',
+    ),
   );
-  appendMessage(m, buildEnvelope(makePeer(), makePeer({ session: 'other' }), 'peer coordination'));
+  appendMessage(
+    m,
+    buildEnvelope(makePeer(), makePeer({ session: 'other' }), 'peer coordination'),
+  );
   appendMessage(m, buildEnvelope(makePeer(), makeOwner(), 'explicit notice'));
   appendMessage(m, buildEnvelope(makePeer(), makeOwner(), 'explicit notice'));
-  appendMessage(m, buildEnvelope(makePeer(), externalTarget('specialist'), 'courier request'));
+  appendMessage(
+    m,
+    buildEnvelope(makePeer(), externalTarget('specialist'), 'courier request'),
+  );
   await saveCursors(m, { ...loadCursors(m), telegram: 0 });
   const sent: string[] = [];
   await mirrorPending(m, async (_tg, text) => {
@@ -91,13 +101,20 @@ test('transport retry cannot change provenance or audience, but identical bodies
   const message = buildEnvelope(makePeer(), makePeer(), 'same body');
   expect(await appendMessageOnce(m, message)).toBe(true);
   expect(await appendMessageOnce(m, message)).toBe(false);
-  await expect(appendMessageOnce(m, { ...message, notification: 'owner' })).rejects.toMatchObject({
+  await expect(
+    appendMessageOnce(m, { ...message, notification: 'owner' }),
+  ).rejects.toMatchObject({
     code: 'IDEMPOTENCY_CONFLICT',
   });
   await expect(
     appendMessageOnce(m, {
       ...message,
-      origin: { ingress: 'cli', actor: 'unknown', assurance: 'unknown', application: null },
+      origin: {
+        ingress: 'cli',
+        actor: 'unknown',
+        assurance: 'unknown',
+        application: null,
+      },
     }),
   ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
   expect(await appendMessageOnce(m, { ...message, id: crypto.randomUUID() })).toBe(true);
@@ -125,7 +142,9 @@ test('history normalization is read-only; snapshot, sent copies and resume retai
   const first = rowsAfter(m, ZERO_CURSOR);
   const rows = first.frames.filter((frame) => frame.kind === 'row');
   expect(rows.at(-1)?.row).toEqual(rowFromLedgerRecord(m.rcPrefix, message));
-  expect(rowsAfter(m, first.cursor).frames.filter((frame) => frame.kind === 'row')).toHaveLength(0);
+  expect(
+    rowsAfter(m, first.cursor).frames.filter((frame) => frame.kind === 'row'),
+  ).toHaveLength(0);
   const sent = rowFromOutbound(m.rcPrefix, {
     kind: 'msg',
     envelope: message,

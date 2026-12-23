@@ -1,11 +1,18 @@
 import type { CodexControlConnection } from 'stitchkit/agent-executor/codex';
 import { CODEX_THREAD_SOURCE_KINDS } from 'stitchkit/agent-executor/codex';
 import { z } from 'zod';
-import { codexFailureKindOf, connectCodexAppServerControl } from '../agent/codex/owned/rpc.ts';
+import {
+  codexFailureKindOf,
+  connectCodexAppServerControl,
+} from '../agent/codex/owned/rpc.ts';
 import type { ExternalSession, MachineConfig } from '../types.ts';
 import { supportsNativeStatus } from './nativeList.ts';
 import { readNativeTurns, withNativeTurn } from './nativeTurn.ts';
-import { type ConnectionReason, type ExternalTurnState, unknownTurnState } from './turnSchema.ts';
+import {
+  type ConnectionReason,
+  type ExternalTurnState,
+  unknownTurnState,
+} from './turnSchema.ts';
 
 export const TURN_OBSERVATION_TTL_MS = 5_000;
 export const TURN_OBSERVATION_DEADLINE_MS = 2_000;
@@ -35,7 +42,8 @@ export function nativeTurnState(status: unknown, now: number): ExternalTurnState
   let result = unknownTurnState('codex-app-server', 'unsupported-status');
   if (parsed.success) {
     const value = parsed.data;
-    if (value.type === 'notLoaded') result = unknownTurnState('codex-app-server', 'not-loaded');
+    if (value.type === 'notLoaded')
+      result = unknownTurnState('codex-app-server', 'not-loaded');
     else if (value.type === 'systemError')
       result = unknownTurnState('codex-app-server', 'system-error');
     else {
@@ -93,7 +101,10 @@ export async function observeExternalTurns(
   let missing = unknownTurnState('codex-app-server', 'not-reported');
   let controls: ExternalTurnControlClient | undefined;
   try {
-    controls = await connect(machine, { signal: abort.signal, maxFrameBytes: 2 * 1024 * 1024 });
+    controls = await connect(machine, {
+      signal: abort.signal,
+      maxFrameBytes: 2 * 1024 * 1024,
+    });
     // Older servers may silently ignore unknown request fields. Never risk their JSONL
     // repair fallback: this floor was verified against the installed provider protocol.
     if (!supportsNativeStatus(controls.userAgent)) {
@@ -121,7 +132,8 @@ export async function observeExternalTurns(
       abort.signal.throwIfAborted();
       const now = Date.now();
       for (const thread of page.data) {
-        if (wanted.has(thread.id)) observed.set(thread.id, nativeTurnState(thread.status, now));
+        if (wanted.has(thread.id))
+          observed.set(thread.id, nativeTurnState(thread.status, now));
       }
       if (page.nextCursor === null) {
         missing = unknownTurnState('codex-app-server', 'not-reported');
@@ -140,7 +152,8 @@ export async function observeExternalTurns(
         .map(([id]) => id),
       abort.signal,
     );
-    for (const [id, state] of observed) observed.set(id, withNativeTurn(state, turns.get(id)));
+    for (const [id, state] of observed)
+      observed.set(id, withNativeTurn(state, turns.get(id)));
   } catch (error) {
     observed.clear();
     missing = abort.signal.aborted
@@ -148,7 +161,9 @@ export async function observeExternalTurns(
       : unknownTurnState('codex-app-server', reasonFor(error), 'unavailable');
   } finally {
     clearTimeout(timer);
-    await controls?.close().catch(() => {});
+    await controls?.close().catch(() => {
+      // the connection is finished with; one that is already closed changes nothing
+    });
   }
   return sessions.map((row) => ({
     ...row,

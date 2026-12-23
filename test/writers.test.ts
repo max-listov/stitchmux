@@ -17,18 +17,19 @@ const PROCS: PsProc[] = [
   {
     pid: 13456,
     ppid: 95593,
-    command: `/Applications/Claude.app/Contents/Helpers/disclaimer /Users/u/Library/Application Support/Claude/claude-code/2.1.165/claude.app/Contents/MacOS/claude --output-format stream-json --resume ${UUID}`,
+    command: `/Applications/Claude.app/Contents/Helpers/disclaimer /Users/user/Library/Application Support/Claude/claude-code/2.1.165/claude.app/Contents/MacOS/claude --output-format stream-json --resume ${UUID}`,
   },
   {
     pid: 13457,
     ppid: 13456,
-    command: `/Users/u/Library/Application Support/Claude/claude-code/2.1.165/claude.app/Contents/MacOS/claude --output-format stream-json --resume ${UUID}`,
+    command: `/Users/user/Library/Application Support/Claude/claude-code/2.1.165/claude.app/Contents/MacOS/claude --output-format stream-json --resume ${UUID}`,
   },
-  { pid: 89360, ppid: 89342, command: `/Users/u/.local/bin/claude --resume ${UUID}` },
+  { pid: 89360, ppid: 89342, command: `/Users/user/.local/bin/claude --resume ${UUID}` },
   {
     pid: 1683,
     ppid: 1626,
-    command: '/Users/u/.local/bin/claude --resume 99999999-9999-4999-8999-999999999999',
+    command:
+      '/Users/user/.local/bin/claude --resume 99999999-9999-4999-8999-999999999999',
   },
   { pid: 100, ppid: 1, command: '/usr/sbin/somethingelse' },
 ];
@@ -44,14 +45,17 @@ test('classifyWriters: dedups the desktop launcher, classifies desktop vs cli, i
 
 test("classifyWriters: a writer that is MY ancestor is 'self'", () => {
   // self chain: my bash (555) ← claude cli writer (89360)
-  const procs: PsProc[] = [...PROCS, { pid: 555, ppid: 89360, command: '/bin/zsh -c something' }];
+  const procs: PsProc[] = [
+    ...PROCS,
+    { pid: 555, ppid: 89360, command: '/bin/zsh -c something' },
+  ];
   const w = classifyWriters(procs, UUID, 555);
   expect(w.find((x) => x.pid === 89360)?.kind).toBe('self');
 });
 
 test('classifyWriters: matches --session-id too (first boot, no history yet)', () => {
   const procs: PsProc[] = [
-    { pid: 7, ppid: 1, command: `/Users/u/.local/bin/claude --session-id ${UUID}` },
+    { pid: 7, ppid: 1, command: `/Users/user/.local/bin/claude --session-id ${UUID}` },
   ];
   expect(classifyWriters(procs, UUID, 99999).length).toBe(1);
 });
@@ -77,16 +81,25 @@ test('externalResumingUuids: pane-internal processes never surface as external',
     {
       pid: 1301,
       ppid: 1300,
-      command: '/Users/u/.bun/bin/bun /Users/u/.cache/stitchmux/app/stitchmux.js _run alpha',
+      command:
+        '/Users/user/.bun/bin/bun /Users/user/.cache/stitchmux/app/stitchmux.js _run alpha',
     },
-    { pid: 1342, ppid: 1301, command: `/Users/u/.local/bin/claude --resume ${OLD} -n prod-alpha` },
-    { pid: 99421, ppid: 1342, command: '/Users/u/.local/bin/claude daemon run --origin transient' },
+    {
+      pid: 1342,
+      ppid: 1301,
+      command: `/Users/user/.local/bin/claude --resume ${OLD} -n prod-alpha`,
+    },
+    {
+      pid: 99421,
+      ppid: 1342,
+      command: '/Users/user/.local/bin/claude daemon run --origin transient',
+    },
     {
       pid: 99437,
       ppid: 99421,
-      command: `/Users/u/.local/bin/claude --bg-pty-host /tmp/cc/pty.sock -- x --session-id ${FORK}`,
+      command: `/Users/user/.local/bin/claude --bg-pty-host /tmp/cc/pty.sock -- x --session-id ${FORK}`,
     },
-    { pid: 500, ppid: 1, command: `/Users/u/.local/bin/claude --resume ${OUTSIDE}` },
+    { pid: 500, ppid: 1, command: `/Users/user/.local/bin/claude --resume ${OUTSIDE}` },
   ];
   const live = externalResumingUuids(procs);
   expect(live.has(OLD)).toBe(false); // stale pane argv — not an external session
@@ -108,7 +121,7 @@ test('addEnvSelf: marks the env-matched conversation as self (plain-`claude` hos
 });
 
 test('parsePs handles padded columns and skips garbage', () => {
-  const out = `  123     1 /usr/bin/foo --bar\n 9999  123 /bin/baz\nnot a process line\n`;
+  const out = '  123     1 /usr/bin/foo --bar\n 9999  123 /bin/baz\nnot a process line\n';
   const procs = parsePs(out);
   expect(procs.length).toBe(2);
   expect(procs[0]).toEqual({ pid: 123, ppid: 1, command: '/usr/bin/foo --bar' });

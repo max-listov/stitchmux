@@ -4,7 +4,10 @@ import { dirname, join } from 'node:path';
 import type { ExecutorDelta } from 'stitchkit/agent-executor';
 import type { AcpDriver } from 'stitchkit/agent-executor/acp';
 import { createStubAcpSession } from 'stitchkit/agent-executor/testing';
-import { AntigravityOwner, extractAcpAvailableCommands } from '../src/agent/antigravity/owner.ts';
+import {
+  AntigravityOwner,
+  extractAcpAvailableCommands,
+} from '../src/agent/antigravity/owner.ts';
 import { AntigravityProjection } from '../src/agent/antigravity/projection.ts';
 import {
   antigravityTranscriptPath,
@@ -29,11 +32,15 @@ import { compactControlContext } from '../src/control/context.ts';
 import { acceptControlMessage } from '../src/control/message.ts';
 import { runtimeCapabilities } from '../src/runtime/capabilities.ts';
 import { readRuntimeInput } from '../src/runtime/input.ts';
-import { ManagedRuntimeStatusWriter, readManagedRuntimeStatus } from '../src/runtime/status.ts';
+import {
+  ManagedRuntimeStatusWriter,
+  readManagedRuntimeStatus,
+} from '../src/runtime/status.ts';
 import { managedRuntimeView } from '../src/runtime/view.ts';
 import { appendSession } from '../src/session/registry.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
+import { present, standIn } from './helpers/present.ts';
 
 async function writeLiveStatus(
   m: MachineConfig,
@@ -41,7 +48,13 @@ async function writeLiveStatus(
   generation: string,
 ): Promise<void> {
   const buffer = new ContentBuffer(m, session, generation);
-  const projection = new AntigravityProjection(m, session, buffer, generation, process.pid);
+  const projection = new AntigravityProjection(
+    m,
+    session,
+    buffer,
+    generation,
+    process.pid,
+  );
   projection.ready();
   const writer = new ManagedRuntimeStatusWriter(m, session);
   await writer.write(projection.snapshot());
@@ -55,10 +68,11 @@ test('Antigravity capabilities advertise commandCatalog and compaction for nativ
   const delegatedCaps = runtimeCapabilities({
     agent: 'antigravity',
     runtime: 'native',
-    delegation: {
+    delegation: standIn<NonNullable<Session['delegation']>>({
       requestId: crypto.randomUUID(),
       policyDigest: 'a'.repeat(64),
-    } as unknown as Session['delegation'],
+      applicationAuthority: undefined,
+    }),
   });
   expect(delegatedCaps.commandCatalog).toBe(false);
   expect(delegatedCaps.compaction).toBe(false);
@@ -76,8 +90,18 @@ test('extractAcpAvailableCommands normalizes available_commands_update and feeds
       ],
     });
     expect(parsed).toEqual([
-      { name: 'plan', description: 'Plan carefully before coding', argumentHint: '', aliases: [] },
-      { name: 'goal', description: 'Run until finished', argumentHint: '<goal>', aliases: [] },
+      {
+        name: 'plan',
+        description: 'Plan carefully before coding',
+        argumentHint: '',
+        aliases: [],
+      },
+      {
+        name: 'goal',
+        description: 'Run until finished',
+        argumentHint: '<goal>',
+        aliases: [],
+      },
     ]);
     expect(
       extractAcpAvailableCommands({ sessionUpdate: 'usage_update', used: 10, size: 100 }),
@@ -91,13 +115,16 @@ test('extractAcpAvailableCommands normalizes available_commands_update and feeds
         version: '1.5.18',
       },
     };
-    const generation = session.registrationGeneration as string;
+    const generation = present(
+      session.registrationGeneration,
+      'session.registrationGeneration',
+    );
     await appendSession(f.m, session);
     await writeLiveStatus(f.m, session, generation);
     await writeClaudeCommands(f.m, session, parsed ?? []);
 
     const target = managedPeer(f.m.rcPrefix, session);
-    const listed = readControlCommands(f.m, target);
+    const listed = await readControlCommands(f.m, target);
     expect(listed.data.map((c) => c.name)).toEqual(['plan', 'goal']);
 
     const opId = crypto.randomUUID();
@@ -133,12 +160,15 @@ test('Antigravity compaction reads CHECKPOINT markers and refuses empty conversa
       ...f.session,
       nativeSession: { runtime: 'antigravity' as const, id: nativeId, version: '1.5.18' },
     };
-    const generation = session.registrationGeneration as string;
+    const generation = present(
+      session.registrationGeneration,
+      'session.registrationGeneration',
+    );
     await appendSession(f.m, session);
     await writeLiveStatus(f.m, session, generation);
     const transcriptPath = antigravityTranscriptPath(session, f.m);
     expect(transcriptPath).not.toBeNull();
-    mkdirSync(join(transcriptPath as string, '..'), { recursive: true });
+    mkdirSync(join(present(transcriptPath, 'transcriptPath'), '..'), { recursive: true });
     const target = managedPeer(f.m.rcPrefix, session);
 
     expect(antigravityCheckpointMarker(undefined)).toBeNull();
@@ -183,7 +213,7 @@ test('Antigravity compaction reads CHECKPOINT markers and refuses empty conversa
 
     // Positive control: transcript with PLANNER_RESPONSE allows compact and tracks CHECKPOINT markers.
     writeFileSync(
-      transcriptPath as string,
+      present(transcriptPath, 'transcriptPath'),
       `${JSON.stringify({ step_index: 0, type: 'USER_INPUT', status: 'DONE', content: 'hi' })}\n${JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', status: 'DONE', content: 'ok' })}\n`,
     );
     expect(antigravityHasCompactionHistory(transcriptPath)).toBe(true);
@@ -191,10 +221,12 @@ test('Antigravity compaction reads CHECKPOINT markers and refuses empty conversa
     expect(compactCalls).toBe(1);
 
     writeFileSync(
-      transcriptPath as string,
+      present(transcriptPath, 'transcriptPath'),
       `${JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', status: 'DONE' })}\n${JSON.stringify({ step_index: 3, type: 'CHECKPOINT', status: 'DONE', created_at: '2026-11-29T15:14:42Z' })}\n`,
     );
-    expect(await api.compactionMarker(AbortSignal.timeout(1_000))).toBe('3:2026-11-29T15:14:42Z');
+    expect(await api.compactionMarker(AbortSignal.timeout(1_000))).toBe(
+      '3:2026-11-29T15:14:42Z',
+    );
   } finally {
     rmSync(f.dir, { recursive: true, force: true });
   }
@@ -208,8 +240,10 @@ test('parseAntigravityTranscript and antigravityContextApi.history preserve CHEC
       ...f.session,
       nativeSession: { runtime: 'antigravity' as const, id: nativeId, version: '1.5.27' },
     };
-    const transcriptPath = antigravityTranscriptPath(session, f.m);
-    if (!transcriptPath) throw new Error('expected transcriptPath');
+    const transcriptPath = present(
+      antigravityTranscriptPath(session, f.m),
+      'a transcript path',
+    );
     mkdirSync(dirname(transcriptPath), { recursive: true });
     const lines = [
       JSON.stringify({
@@ -283,13 +317,13 @@ test('parseAntigravityTranscript and antigravityContextApi.history preserve CHEC
     const page = await api.history({ limit: 20 }, AbortSignal.timeout(2_000));
     expect(page.entries).toHaveLength(3);
     expect(page.entries[1]).toMatchObject({
-      turnId: 'agy-11',
+      turnId: 'agy-turn-10',
       kind: 'other',
       status: 'completed',
       text: '# Resuming from a compaction\n\nSummary of prior turns.',
     });
     expect(page.entries[2]).toMatchObject({
-      turnId: 'agy-12',
+      turnId: 'agy-turn-10',
       kind: 'other',
       status: 'inProgress',
       text: null,
@@ -329,9 +363,10 @@ test('AntigravityOwner.compactTurn releases admission lock immediately, publishe
     nativeSession: { runtime: 'antigravity', id: threadId, version: '1.5.27' },
   };
   await appendSession(m, session);
-  const rawTranscriptPath = antigravityTranscriptPath(session, m);
-  if (!rawTranscriptPath) throw new Error('expected transcriptPath');
-  const transcriptPath = rawTranscriptPath;
+  const transcriptPath = present(
+    antigravityTranscriptPath(session, m),
+    'a transcript path',
+  );
   mkdirSync(dirname(transcriptPath), { recursive: true });
   writeFileSync(
     transcriptPath,
@@ -354,7 +389,9 @@ test('AntigravityOwner.compactTurn releases admission lock immediately, publishe
     ],
     startTurn: async ({ turnId, input }) => {
       const promptText = input
-        .filter((part): part is Extract<typeof part, { type: 'text' }> => part.type === 'text')
+        .filter(
+          (part): part is Extract<typeof part, { type: 'text' }> => part.type === 'text',
+        )
         .map((part) => part.text)
         .join('\n');
       startedPrompts.push(promptText);
@@ -412,17 +449,19 @@ test('AntigravityOwner.compactTurn releases admission lock immediately, publishe
     },
   });
 
-  const driverFactory = (() =>
-    ({
+  const driverFactory = () =>
+    standIn<AcpDriver>({
       open: async () => stubSession,
-      close: async () => undefined,
-    }) as unknown as AcpDriver) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
+    });
 
   const owner = new AntigravityOwner(m, session, async () => undefined, driverFactory);
   try {
     await owner.open(AbortSignal.timeout(5_000));
     const target = managedPeer(m.rcPrefix, session);
-    const generation = session.registrationGeneration as string;
+    const generation = present(
+      session.registrationGeneration,
+      'session.registrationGeneration',
+    );
     const beforeContent = readContent(m, session);
     const beforeCursor = { generation, sequence: beforeContent.sequence };
 
@@ -437,7 +476,9 @@ test('AntigravityOwner.compactTurn releases admission lock immediately, publishe
     // Wait until compactTurn has started and released admission into `running` + live `compacting`.
     await waitForCondition(() => {
       const snap = readManagedRuntimeStatus(m, session).snapshot;
-      const op = readContextJournal(m, session).operations.find((row) => row.operationId === opId);
+      const op = readContextJournal(m, session).operations.find(
+        (row) => row.operationId === opId,
+      );
       return snap?.state === 'compacting' && op?.state === 'running';
     });
 
@@ -447,7 +488,11 @@ test('AntigravityOwner.compactTurn releases admission lock immediately, publishe
     expect(managedRuntimeView(m, session)?.state).toBe('compacting');
 
     const principal = servicePrincipal(m.rcPrefix, 'local');
-    const origin = { applicationId: 'sample-ui', channelId: 'composer', actor: 'human' as const };
+    const origin = {
+      applicationId: 'sample-ui',
+      channelId: 'composer',
+      actor: 'human' as const,
+    };
 
     // Negative control: immediate (defer: false) message.send still refuses with 409 CONTEXT_BUSY.
     await expect(
@@ -503,7 +548,9 @@ test('AntigravityOwner.compactTurn releases admission lock immediately, publishe
     compactGate.resolve();
     await waitForCondition(() => {
       const snap = readManagedRuntimeStatus(m, session).snapshot;
-      const op = readContextJournal(m, session).operations.find((row) => row.operationId === opId);
+      const op = readContextJournal(m, session).operations.find(
+        (row) => row.operationId === opId,
+      );
       return snap?.state === 'idle' && op?.state === 'completed';
     });
     expect(contextMutationPending(m, session)).toBe(false);
@@ -538,11 +585,13 @@ test('AntigravityOwner.compactTurn failure settles context operation as rejected
     nativeSession: { runtime: 'antigravity', id: threadId, version: '1.5.27' },
   };
   await appendSession(f.m, session);
-  const rawTranscriptPath = antigravityTranscriptPath(session, f.m);
-  if (!rawTranscriptPath) throw new Error('expected transcriptPath');
-  mkdirSync(dirname(rawTranscriptPath), { recursive: true });
+  const transcriptPath = present(
+    antigravityTranscriptPath(session, f.m),
+    'a transcript path',
+  );
+  mkdirSync(dirname(transcriptPath), { recursive: true });
   writeFileSync(
-    rawTranscriptPath,
+    transcriptPath,
     `${JSON.stringify({ step_index: 0, type: 'USER_INPUT', status: 'DONE', content: 'hello' })}\n${JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', status: 'DONE', content: 'hi' })}\n`,
   );
 
@@ -579,17 +628,19 @@ test('AntigravityOwner.compactTurn failure settles context operation as rejected
     },
   });
 
-  const driverFactory = (() =>
-    ({
+  const driverFactory = () =>
+    standIn<AcpDriver>({
       open: async () => stubSession,
-      close: async () => undefined,
-    }) as unknown as AcpDriver) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
+    });
 
   const owner = new AntigravityOwner(f.m, session, async () => undefined, driverFactory);
   try {
     await owner.open(AbortSignal.timeout(5_000));
     const target = managedPeer(f.m.rcPrefix, session);
-    const generation = session.registrationGeneration as string;
+    const generation = present(
+      session.registrationGeneration,
+      'session.registrationGeneration',
+    );
     const opId = crypto.randomUUID();
     await compactControlContext(
       f.m,

@@ -30,9 +30,11 @@ export function missingConversation(
   const found = search?.found ?? null;
   const seen = conversationSeen(s.name, s.uuid);
   const searchComplete = search === undefined || search.failures.length === 0;
-  if (conversationVerdict({ present, found, seen, searchComplete }) === 'start') return null;
+  if (conversationVerdict({ present, found, seen, searchComplete }) === 'start')
+    return null;
   const where = found === null ? '' : ` — it is at ${found}`;
-  const scope = search === undefined ? '' : ` Searched projects roots: ${search.roots.join(', ')}.`;
+  const scope =
+    search === undefined ? '' : ` Searched projects roots: ${search.roots.join(', ')}.`;
   const failures = searchComplete
     ? ''
     : ` Search incomplete: ${search?.failures.map((f) => `${f.path}: ${f.reason}`).join('; ')}.`;

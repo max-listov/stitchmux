@@ -11,7 +11,6 @@ import { verifyApplicationPolicy } from '../policy/resolve.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
 import { requireLiveNativeRuntime } from '../runtime/inactiveRefusal.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
-
 import {
   initialTurnOptions,
   readSelection,
@@ -31,6 +30,7 @@ import {
 import { privateRuntimeDirectory } from '../runtime/store.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { withLock } from '../util/lock.ts';
+import { effortAccepted } from './effort.ts';
 import { readControlModels } from './models.ts';
 import { type ControlModel, ControlModelsReadSchema } from './schema/model.ts';
 import { refusals } from './schema/refusals.ts';
@@ -44,7 +44,7 @@ import { controlTarget } from './target.ts';
 /** Which catalog validates a selection: the live session's own, or its runtime's host catalog. */
 type CatalogSource = 'session' | 'host';
 
-export function exactNativeTarget(
+function exactNativeTarget(
   m: MachineConfig,
   input: z.output<typeof SelectionReadSchema>,
 ): Session {
@@ -108,21 +108,6 @@ export async function currentSelection(
   return { revision: 0, options: initialTurnOptions(s, model) };
 }
 
-/**
- * Whether the catalog row offers the requested effort.
- *
- * Keyed on the field, not on a runtime: written as a `runtime === 'codex'` branch it let every
- * native Claude turn past, including a level on a model whose own row offers none. A row that lists
- * no efforts accepts no effort — that is what a model without the parameter reports.
- */
-export function effortAccepted(
-  row: { supportedReasoningEfforts?: readonly { reasoningEffort: string }[] | undefined },
-  effort: string | undefined,
-): boolean {
-  if (effort === undefined) return true;
-  return row.supportedReasoningEfforts?.some((item) => item.reasoningEffort === effort) === true;
-}
-
 export async function validateTurnOptions(
   m: MachineConfig,
   s: Session,
@@ -132,13 +117,18 @@ export async function validateTurnOptions(
   source: CatalogSource = 'session',
 ): Promise<void> {
   if (options.runtime !== s.agent)
-    throw refusals.errors.UNSUPPORTED({ message: 'Selection runtime differs from its session' });
+    throw refusals.errors.UNSUPPORTED({
+      message: 'Selection runtime differs from its session',
+    });
   if (options.runtime === 'opencode' && s.applicationPolicy !== undefined) {
     const policy = verifyApplicationPolicy(m, 'opencode', s.applicationPolicy);
     if (policy.runtime !== 'opencode')
       policyUnavailable(policy.metadata.id, 'opencode-policy-required');
     if (options.agent !== undefined && options.agent !== policy.agent.name)
-      policyUnavailable(policy.metadata.id, 'native-agent-selection-conflicts-with-policy');
+      policyUnavailable(
+        policy.metadata.id,
+        'native-agent-selection-conflicts-with-policy',
+      );
   }
   const models = await catalog(m, s, signal, source);
   const row = models.find(
@@ -155,7 +145,9 @@ export async function validateTurnOptions(
       message: `Model ${label} is absent from this runtime's catalog`,
     });
   if (images && !row.inputModalities.includes('image'))
-    throw refusals.errors.UNSUPPORTED({ message: `Model ${label} does not accept image input` });
+    throw refusals.errors.UNSUPPORTED({
+      message: `Model ${label} does not accept image input`,
+    });
   if (!effortAccepted(row, 'effort' in options ? options.effort : undefined))
     throw refusals.errors.UNSUPPORTED({
       message: `Model ${label} does not offer the requested effort`,
@@ -213,7 +205,10 @@ export async function updateControlSelection(
     // up to its request timeout). Read under the owner lock, it made an owner starting meanwhile —
     // a heal, `start` — wait longer than the owner waits for its lock and fail as a runtime error.
     // A retry of an applied change replays its receipt and needs no catalog.
-    if (selectionReceipt(m, session, input.operationId, selectionFingerprint(input)) === null)
+    if (
+      selectionReceipt(m, session, input.operationId, selectionFingerprint(input)) ===
+      null
+    )
       await validateTurnOptions(m, session, input.options, signal, false, 'host');
     return withOwnerAbsent(m, session, signal, () =>
       applySelectionUpdate(m, input, signal, 'stopped'),

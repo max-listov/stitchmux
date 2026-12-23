@@ -1,11 +1,9 @@
+import { isRecord } from '../../util/record.ts';
+
 // Shared primitives for reading UNTYPED external transcript JSON (Claude / Codex own
 // their shapes). Every field is reached through type-guards — no `as`, no casts.
 
 export const DEFAULT_TEXT_LIMIT = 6000;
-
-export function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null;
-}
 
 export function str(v: unknown): string | null {
   return typeof v === 'string' ? v : null;

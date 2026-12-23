@@ -44,22 +44,26 @@ test('callback CPU is counted once across overlapping async scopes and synchrono
     for (const scope of result.scopes) {
       expect(scope.active).toBe(0);
       expect(scope.runs).toBe(1);
-      expect((scope.cpu?.userUs ?? 0) + (scope.cpu?.systemUs ?? 0)).toBeGreaterThan(3_000);
+      expect((scope.cpu?.userUs ?? 0) + (scope.cpu?.systemUs ?? 0)).toBeGreaterThan(
+        3_000,
+      );
     }
     expect(profile.stallWork().recent?.name).toBeString();
     // Negative control: work outside a measured operation stays explicitly unattributed.
     const before = result.unattributed.userUs + result.unattributed.systemUs;
     busy(20);
     const after = profile.snapshot();
-    expect(after.unattributed.userUs + after.unattributed.systemUs - before).toBeGreaterThan(8_000);
+    expect(
+      after.unattributed.userUs + after.unattributed.systemUs - before,
+    ).toBeGreaterThan(8_000);
     expect(() =>
       profile.run('control/refused', () => {
         throw new Error('refused');
       }),
     ).toThrow('refused');
-    expect(profile.snapshot().scopes.find((row) => row.name === 'control/refused')?.failures).toBe(
-      1,
-    );
+    expect(
+      profile.snapshot().scopes.find((row) => row.name === 'control/refused')?.failures,
+    ).toBe(1);
   } finally {
     profile.close();
   }
@@ -82,7 +86,8 @@ test('a real stalled timer retains the blocking operation even after a fast pass
     await Bun.sleep(20);
     expect(blocker).toBe('schedule/blocker');
     expect(
-      profile.snapshot().scopes.find((row) => row.name === 'schedule/blocker')?.durationMs,
+      profile.snapshot().scopes.find((row) => row.name === 'schedule/blocker')
+        ?.durationMs,
     ).toBeGreaterThanOrEqual(80);
   } finally {
     stop();
@@ -117,8 +122,12 @@ test('CPU tracing can change epochs during pending work without charging the ret
   await pending;
   expect(profile.snapshot().scopes).toEqual([]);
   profile.run('control/current', () => busy(10));
-  const current = profile.snapshot().scopes.find((scope) => scope.name === 'control/current');
-  expect((current?.cpu?.userUs ?? 0) + (current?.cpu?.systemUs ?? 0)).toBeGreaterThan(1000);
+  const current = profile
+    .snapshot()
+    .scopes.find((scope) => scope.name === 'control/current');
+  expect((current?.cpu?.userUs ?? 0) + (current?.cpu?.systemUs ?? 0)).toBeGreaterThan(
+    1000,
+  );
   profile.start(false);
   profile.run('schedule/default', () => busy(1));
   const result = profile.snapshot();
@@ -133,7 +142,10 @@ test('an open wait is not charged the CPU that other code burns while it waits',
   const profile = new DaemonPerformance();
   profile.start();
   let release = () => {};
-  const waiting = profile.run('control/wait', () => new Promise<void>((done) => (release = done)));
+  const waiting = profile.run(
+    'control/wait',
+    () => new Promise<void>((done) => (release = done)),
+  );
   // Unmeasured work — a timer, transport, GC — runs while the wait is the only open operation.
   await new Promise<void>((done) =>
     setTimeout(() => {
@@ -162,20 +174,27 @@ test('names past the bound share one bucket instead of failing the work, enabled
 // CPUUsage exposes two independently charged channels. The epoch contract is total CPU,
 // including hosts where the scheduler charges almost all of the interval to system work.
 test('a system-dominated CPU interval is charged to the current tracing epoch', () => {
-  let user = 0,
-    system = 0;
+  let user = 0;
+  let system = 0;
   const usage = spyOn(process, 'cpuUsage').mockImplementation((previous) => {
     user += 10;
     system += 2000;
-    return { user: user - (previous?.user ?? 0), system: system - (previous?.system ?? 0) };
+    return {
+      user: user - (previous?.user ?? 0),
+      system: system - (previous?.system ?? 0),
+    };
   });
   const profile = new DaemonPerformance();
   try {
     profile.start(true);
     profile.run('control/current', () => 1);
-    const current = profile.snapshot().scopes.find((scope) => scope.name === 'control/current');
+    const current = profile
+      .snapshot()
+      .scopes.find((scope) => scope.name === 'control/current');
     expect(current?.cpu?.userUs).toBeLessThan(1000);
-    expect((current?.cpu?.userUs ?? 0) + (current?.cpu?.systemUs ?? 0)).toBeGreaterThan(1000);
+    expect((current?.cpu?.userUs ?? 0) + (current?.cpu?.systemUs ?? 0)).toBeGreaterThan(
+      1000,
+    );
   } finally {
     profile.close();
     usage.mockRestore();

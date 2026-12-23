@@ -1,6 +1,9 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { AgentModelDriverFactory, AgentUsage } from 'stitchkit/agent-runtime';
-import { type FromAiSdkModelOptions, fromAiSdkModel } from 'stitchkit/agent-runtime/ai-sdk';
+import {
+  type FromAiSdkModelOptions,
+  fromAiSdkModel,
+} from 'stitchkit/agent-runtime/ai-sdk';
 import { openRouterProvider } from 'stitchkit/agent-runtime/openrouter';
 import type { PreparedCustomHost } from './host.ts';
 
@@ -48,7 +51,9 @@ export function normalizeLocalUsage({
 }
 
 /** Compose the adapter this host's provider configuration names. */
-export function customLanguageModelProvider(host: PreparedCustomHost): AgentModelDriverFactory {
+export function customLanguageModelProvider(
+  host: PreparedCustomHost,
+): AgentModelDriverFactory {
   const { provider } = host.config;
   if (provider.kind === 'openrouter') {
     if (host.credential === undefined)
@@ -62,6 +67,8 @@ export function customLanguageModelProvider(host: PreparedCustomHost): AgentMode
   });
   return {
     create: (modelId) =>
-      fromAiSdkModel(compatible.chatModel(modelId), { normalizeUsage: normalizeLocalUsage }),
+      fromAiSdkModel(compatible.chatModel(modelId), {
+        normalizeUsage: normalizeLocalUsage,
+      }),
   };
 }

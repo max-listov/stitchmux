@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { OwnedCodexProjection } from '../src/agent/codex/owned/projection.ts';
 import { OwnedCodexStatusWriter } from '../src/agent/codex/owned/status.ts';
 import { stableJson } from '../src/agent/launch/launchInputs.ts';
@@ -9,22 +10,20 @@ import { buildEnvelope } from '../src/chat/compose.ts';
 import { cliPrincipal, managedPeer } from '../src/chat/identity.ts';
 import { appendMessageOnce } from '../src/chat/ledger.ts';
 import { controlContract } from '../src/control/schema/contract.ts';
-import { cancelDelegation, delegationStopped } from '../src/delegation/cancel.ts';
+import { cancelDelegation } from '../src/delegation/cancel.ts';
 import { type DelegatedPolicy, DelegationSchema } from '../src/delegation/schema.ts';
+import { delegationStopped } from '../src/delegation/stopRecord.ts';
 import { processSnapshotAsync } from '../src/external/processes.ts';
 import { withNativeAdmission } from '../src/runtime/admission.ts';
 import { seedNativeSelection } from '../src/runtime/selection.ts';
+import { managedRuntimeRoot } from '../src/runtime/status.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
-import {
-  processesReleased,
-  sleepSession,
-  sleepSessionByName,
-  wakeSession,
-  wakeSleepingSession,
-} from '../src/session/sleep/operations.ts';
+import { sleepSession, sleepSessionByName } from '../src/session/sleep/operations.ts';
 import { idleProof } from '../src/session/sleep/proof.ts';
+import { processesReleased } from '../src/session/sleep/release.ts';
 import { SleepReceiptSchema } from '../src/session/sleep/schema.ts';
 import { readSleep, sleepBlocksStart, writeSleep } from '../src/session/sleep/store.ts';
+import { wakeSession, wakeSleepingSession } from '../src/session/sleep/wake.ts';
 import { writeWakeOperations } from '../src/session/sleep/wakeStore.ts';
 import { tmuxArgv } from '../src/tmux/argv.ts';
 import codexFrames from './fixtures/codex-pane/v0.159.1.json';
@@ -88,7 +87,11 @@ async function fixture(deadlineMs?: number) {
   const inputPath = join(root, 'input.json');
   writeFileSync(inputPath, JSON.stringify({ m, s }), { mode: 0o600 });
   const child = Bun.spawn(
-    [process.execPath, new URL('./fixtures/sleepOwner.ts', import.meta.url).pathname, inputPath],
+    [
+      process.execPath,
+      new URL('./fixtures/sleepOwner.ts', import.meta.url).pathname,
+      inputPath,
+    ],
     { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit' },
   );
   const resource = { root, child, stop: () => {} };
@@ -134,7 +137,10 @@ async function fixture(deadlineMs?: number) {
     });
   };
   const renewal = setInterval(() => {
-    if (!('expiresAt' in last)) publish(last).catch(() => {});
+    if (!('expiresAt' in last))
+      publish(last).catch(() => {
+        // the next renewal publishes again
+      });
   }, 1000);
   resource.stop = () => clearInterval(renewal);
   const status = (patch: Status) => {
@@ -148,12 +154,23 @@ test('idle proof measures exact producer and changes revision when new input is 
   const f = await fixture();
   const before = await idleProof(f.m, f.s);
   expect(before.eligible).toBe(true);
-  expect(before).toMatchObject({ run: 'idle', queue: 0, approvals: 0, children: 0, background: 0 });
-  const message = buildEnvelope(cliPrincipal('host-a'), managedPeer('host-a', f.s), 'queued work', {
-    defer: false,
-    notBefore: null,
-    task: null,
+  expect(before).toMatchObject({
+    run: 'idle',
+    queue: 0,
+    approvals: 0,
+    children: 0,
+    background: 0,
   });
+  const message = buildEnvelope(
+    cliPrincipal('host-a'),
+    managedPeer('host-a', f.s),
+    'queued work',
+    {
+      defer: false,
+      notBefore: null,
+      task: null,
+    },
+  );
   await appendMessageOnce(f.m, message, new AbortController().signal);
   const after = await idleProof(f.m, f.s);
   expect(after.revision).not.toBe(before.revision);
@@ -201,8 +218,14 @@ test('approval, stale state, owned child and unsupported providers refuse sleep 
   await writeSessionsUnlocked(f.m, [f.s, child]);
   expect((await idleProof(f.m, f.s)).reason).toBe('owned-children');
   expect(
-    (await idleProof(f.m, { ...f.s, agent: 'opencode', runtime: 'native', delegation: undefined }))
-      .reason,
+    (
+      await idleProof(f.m, {
+        ...f.s,
+        agent: 'opencode',
+        runtime: 'native',
+        delegation: undefined,
+      })
+    ).reason,
   ).toBe('unsupported');
 });
 test('sleep intent persists across fresh readers and processReleased checks process incarnation', async () => {
@@ -246,7 +269,11 @@ test('sleep CAS is consumed by its actual owner and retry reuses the durable rel
   expect(retry.duplicate).toBe(true);
   expect(readSleep(f.m, f.s)?.phase).toBe('sleeping');
   await expect(
-    sleepSession(f.m, { ...input, revision: '0'.repeat(64) }, new AbortController().signal),
+    sleepSession(
+      f.m,
+      { ...input, revision: '0'.repeat(64) },
+      new AbortController().signal,
+    ),
   ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
 });
 
@@ -290,11 +317,11 @@ test('cancelled sleeping child stays stopped and cancellation retries confirm th
 test('a completed wake operation cannot wake a subsequent sleep', async () => {
   const f = await fixture();
   const proof = await idleProof(f.m, f.s);
-  const target = managedPeer('host-a', f.s),
-    registrationGeneration = f.s.registrationGeneration ?? '';
-  const firstSleep = crypto.randomUUID(),
-    wakeId = crypto.randomUUID(),
-    secondSleep = crypto.randomUUID();
+  const target = managedPeer('host-a', f.s);
+  const registrationGeneration = f.s.registrationGeneration ?? '';
+  const firstSleep = crypto.randomUUID();
+  const wakeId = crypto.randomUUID();
+  const secondSleep = crypto.randomUUID();
   const result = SleepReceiptSchema.parse({
     target,
     registrationGeneration,
@@ -304,7 +331,9 @@ test('a completed wake operation cannot wake a subsequent sleep', async () => {
     nativeId: f.s.uuid,
     duplicate: false,
   });
-  writeWakeOperations(f.m, f.s, [{ operationId: wakeId, sleepOperationId: firstSleep, result }]);
+  writeWakeOperations(f.m, f.s, [
+    { operationId: wakeId, sleepOperationId: firstSleep, result },
+  ]);
   await writeSleep(f.m, f.s, {
     target,
     registrationGeneration,
@@ -326,8 +355,8 @@ test('a completed wake operation cannot wake a subsequent sleep', async () => {
 
 test('a pending wake refuses a superseding sleep before starting its executor', async () => {
   const f = await fixture();
-  const target = managedPeer('host-a', f.s),
-    registrationGeneration = f.s.registrationGeneration ?? '';
+  const target = managedPeer('host-a', f.s);
+  const registrationGeneration = f.s.registrationGeneration ?? '';
   const currentSleep = crypto.randomUUID();
   await writeSleep(f.m, f.s, {
     target,
@@ -349,8 +378,9 @@ test('a pending wake refuses a superseding sleep before starting its executor', 
 test('a corrupt journal is refused while an absent journal is only missing', async () => {
   const f = await fixture();
   expect(readSleep(f.m, f.s)).toBeNull();
-  const { managedRuntimeRoot } = await import('../src/runtime/status.ts');
-  writeFileSync(join(managedRuntimeRoot(f.m, f.s), 'sleep.json'), '{invalid', { mode: 0o600 });
+  writeFileSync(join(managedRuntimeRoot(f.m, f.s), 'sleep.json'), '{invalid', {
+    mode: 0o600,
+  });
   expect(() => readSleep(f.m, f.s)).toThrow('Private journal is unreadable');
 });
 
@@ -383,8 +413,13 @@ test('an unsupported provider returns unsupported without changing its lifecycle
 /** A private tmux server whose session `name` shows `frame`, as the Codex terminal client would. */
 function codexTerminal(m: ReturnType<typeof makeMachine>, name: string, frame: string) {
   const tmuxBin = Bun.which('tmux');
-  if (tmuxBin === null) throw Error('tmux is required for the native Codex terminal tests');
-  const tm = { ...m, tmuxBin, tmuxSocket: `stitchmux-sleep-${process.pid}-${crypto.randomUUID()}` };
+  if (tmuxBin === null)
+    throw Error('tmux is required for the native Codex terminal tests');
+  const tm = {
+    ...m,
+    tmuxBin,
+    tmuxSocket: `stitchmux-sleep-${process.pid}-${crypto.randomUUID()}`,
+  };
   const file = join(realpathSync(mkdtempSync('/tmp/stitchmux-codex-frame-')), 'frame');
   writeFileSync(file, frame);
   Bun.spawnSync(
@@ -409,7 +444,8 @@ test('a non-delegated native codex session without a readable terminal is not pr
   const ordinary = { ...f.s, delegation: undefined };
   await writeSessionsUnlocked(f.m, [ordinary]);
   const tmuxBin = Bun.which('tmux');
-  if (tmuxBin === null) throw Error('tmux is required for the native Codex terminal tests');
+  if (tmuxBin === null)
+    throw Error('tmux is required for the native Codex terminal tests');
   const noServer = { ...f.m, tmuxBin, tmuxSocket: `stitchmux-sleep-none-${process.pid}` };
   const proof = await idleProof(noServer, ordinary);
   expect(proof).toMatchObject({ eligible: false, reason: 'terminal-unavailable' });
@@ -503,12 +539,14 @@ test('an acknowledged cold start returns pending within its bounded wait and kee
   });
   await Bun.sleep(50);
   const began = performance.now();
-  await expect(wakeSession(m, input, new AbortController().signal)).rejects.toMatchObject({
-    code: 'WAKE_PENDING',
-    message: expect.stringMatching(
-      /did not become ready within 1\.1s: waiting for the session lock/,
-    ),
-  });
+  await expect(wakeSession(m, input, new AbortController().signal)).rejects.toMatchObject(
+    {
+      code: 'WAKE_PENDING',
+      message: expect.stringMatching(
+        /did not become ready within 1\.1s: waiting for the session lock/,
+      ),
+    },
+  );
   expect(performance.now() - began).toBeLessThan(1400);
   await hold;
   expect(readSleep(m, f.s)?.operationId).toBe(row.operationId);
@@ -534,7 +572,9 @@ test('sleep re-reads the process table under its lock instead of trusting a call
   const line = await reader.read();
   reader.releaseLock();
   if (line.done) throw Error('owner fixture exited before starting work');
-  const { workPid } = JSON.parse(new TextDecoder().decode(line.value)) as { workPid: number };
+  const { workPid } = z
+    .looseObject({ workPid: z.number() })
+    .parse(JSON.parse(new TextDecoder().decode(line.value)));
   expect((await idleProof(f.m, f.s)).reason).toBe('background-processes');
 
   await expect(sleepSessionByName(f.m, f.s.name, { rows: stale })).rejects.toMatchObject({

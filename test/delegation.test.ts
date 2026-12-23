@@ -8,7 +8,6 @@ import { stableJson } from '../src/agent/launch/launchInputs.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { createControlSession } from '../src/control/lifecycle.ts';
 import type { ControlCreate } from '../src/control/schema/session.ts';
-import { delegationStopped, stopDelegationRequest } from '../src/delegation/cancel.ts';
 import { delegatedClaudeOptions } from '../src/delegation/claude.ts';
 import {
   assertDelegatedCodexAcknowledgement,
@@ -16,6 +15,10 @@ import {
 } from '../src/delegation/codex.ts';
 import { narrowPolicy, resolveDelegation } from '../src/delegation/resolve.ts';
 import { type DelegatedPolicy, DelegationSchema } from '../src/delegation/schema.ts';
+import {
+  delegationStopped,
+  stopDelegationRequest,
+} from '../src/delegation/stopRecord.ts';
 import type { CreateManagedInput } from '../src/session/create.ts';
 import { loadSessions, writeSessionsUnlocked } from '../src/session/registry.ts';
 import { makeMachine, makeSession } from './helpers.ts';
@@ -60,7 +63,10 @@ test('authority is exact, narrowing refuses writes and workspace escape before e
       policy: f.policy,
     }).policy,
   ).toEqual(f.policy);
-  for (const access of ['workspace-write', 'full-access'] satisfies DelegatedPolicy['access'][])
+  for (const access of [
+    'workspace-write',
+    'full-access',
+  ] satisfies DelegatedPolicy['access'][])
     expect(() =>
       resolveDelegation(f.m, 'codex', 'app-server', f.root, crypto.randomUUID(), {
         parent: f.reference,
@@ -96,7 +102,10 @@ test('authority is exact, narrowing refuses writes and workspace escape before e
         name: 'child',
         workspace: f.root,
         requestId: crypto.randomUUID(),
-        delegation: { parent: f.reference, policy: { ...f.policy, access: 'workspace-write' } },
+        delegation: {
+          parent: f.reference,
+          policy: { ...f.policy, access: 'workspace-write' },
+        },
       },
       new AbortController().signal,
       async () => {
@@ -116,7 +125,12 @@ test('native acknowledgement must match the actual sandbox, not the requested la
     requestId: crypto.randomUUID(),
     policyDigest: createHash('sha256').update(stableJson(f.policy)).digest('hex'),
   });
-  const s = makeSession({ agent: 'codex', runtime: 'app-server', dir: f.root, delegation });
+  const s = makeSession({
+    agent: 'codex',
+    runtime: 'app-server',
+    dir: f.root,
+    delegation,
+  });
   expect(delegatedCodexPolicy(s)).toEqual({
     approvalPolicy: 'never',
     cwd: f.root,
@@ -204,8 +218,18 @@ test('accepted delegation and request correlation survive identical retries; cha
     await writeSessionsUnlocked(f.m, [f.parent, child]);
     return child;
   };
-  const first = await createControlSession(f.m, request, new AbortController().signal, create);
-  const retry = await createControlSession(f.m, request, new AbortController().signal, create);
+  const first = await createControlSession(
+    f.m,
+    request,
+    new AbortController().signal,
+    create,
+  );
+  const retry = await createControlSession(
+    f.m,
+    request,
+    new AbortController().signal,
+    create,
+  );
   expect(calls).toBe(1);
   expect(retry.duplicate).toBe(true);
   expect(retry.target).toEqual(first.target);
@@ -250,7 +274,12 @@ test('expired host authority and inherited deadlines refuse admission before any
     requestId: crypto.randomUUID(),
     policyDigest: createHash('sha256').update(stableJson(f.policy)).digest('hex'),
   });
-  const s = makeSession({ agent: 'codex', runtime: 'app-server', dir: f.root, delegation });
+  const s = makeSession({
+    agent: 'codex',
+    runtime: 'app-server',
+    dir: f.root,
+    delegation,
+  });
   stopDelegationRequest(f.m, delegation.requestId, crypto.randomUUID(), 'create-aborted');
   expect(delegationStopped(f.m, s)).toBe(true);
   let calls = 0;
@@ -294,7 +323,12 @@ test('workspace-write pins the runtime workspace independently of legacy additio
     requestId: crypto.randomUUID(),
     policyDigest: createHash('sha256').update(stableJson(policy)).digest('hex'),
   });
-  const s = makeSession({ agent: 'codex', runtime: 'app-server', dir: f.root, delegation });
+  const s = makeSession({
+    agent: 'codex',
+    runtime: 'app-server',
+    dir: f.root,
+    delegation,
+  });
   const acknowledgement = {
     approvalPolicy: 'never',
     cwd: f.root,
@@ -308,7 +342,10 @@ test('workspace-write pins the runtime workspace independently of legacy additio
     },
   };
   expect(() => assertDelegatedCodexAcknowledgement(s, acknowledgement)).not.toThrow();
-  expect(delegatedCodexPolicy(s)).toMatchObject({ cwd: f.root, runtimeWorkspaceRoots: [f.root] });
+  expect(delegatedCodexPolicy(s)).toMatchObject({
+    cwd: f.root,
+    runtimeWorkspaceRoots: [f.root],
+  });
   expect(ownedCodexThreadParams(s, f.m)).toMatchObject({
     cwd: f.root,
     runtimeWorkspaceRoots: [f.root],
@@ -319,8 +356,14 @@ test('workspace-write pins the runtime workspace independently of legacy additio
     { ...acknowledgement, runtimeWorkspaceRoots: [f.root, '/'] },
     { ...acknowledgement, sandbox: { ...acknowledgement.sandbox, writableRoots: ['/'] } },
     { ...acknowledgement, sandbox: { ...acknowledgement.sandbox, networkAccess: true } },
-    { ...acknowledgement, sandbox: { ...acknowledgement.sandbox, excludeSlashTmp: false } },
-    { ...acknowledgement, sandbox: { ...acknowledgement.sandbox, excludeTmpdirEnvVar: false } },
+    {
+      ...acknowledgement,
+      sandbox: { ...acknowledgement.sandbox, excludeSlashTmp: false },
+    },
+    {
+      ...acknowledgement,
+      sandbox: { ...acknowledgement.sandbox, excludeTmpdirEnvVar: false },
+    },
   ])
     expect(() => assertDelegatedCodexAcknowledgement(s, changed)).toThrow('Provider');
 });

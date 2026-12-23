@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { AgentKindSchema, RC_PREFIX_RE, SESSION_NAME_RE } from '../chat/identitySchema.ts';
+import {
+  AgentKindSchema,
+  RC_PREFIX_RE,
+  SESSION_NAME_RE,
+} from '../chat/identitySchema.ts';
 
 /*
  * The session event feed and the inventory it carries. Every persisted or remote shape has one
@@ -76,7 +80,7 @@ export const InventoryRowSchema = z
 export type InventoryRow = z.infer<typeof InventoryRowSchema>;
 
 /** Where an inventory stands: the daemon run that owns it and how many changes it has made. */
-export const InventoryRevisionSchema = z.object({
+const InventoryRevisionSchema = z.object({
   generation: z.uuid(),
   sequence: z.number().int().nonnegative(),
 });

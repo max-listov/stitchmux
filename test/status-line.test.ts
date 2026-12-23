@@ -17,17 +17,28 @@ test("extractMetrics reads Claude's OWN context fields (no regex over rendered t
   const m = extractMetrics(
     L({
       model: { display_name: 'Opus 5' },
-      context_window: { used_percentage: 12, context_window_size: 1_000_000 },
+      // The percentage is of the window Claude compacts at, 400k here, and is not read.
+      context_window: {
+        current_usage: {
+          input_tokens: 2,
+          cache_creation_input_tokens: 19_998,
+          cache_read_input_tokens: 100_000,
+          output_tokens: 900,
+        },
+        used_percentage: 30,
+        context_window_size: 1_000_000,
+      },
       cost: { total_cost_usd: 1.24 },
     }),
     7,
   );
   expect(m).toEqual({
     ts: 7,
-    pct: 12,
+    usedTokens: 120_000,
     contextSizeTokens: 1_000_000,
     model: 'Opus 5',
     modelId: null,
+    effort: null,
     costUsd: 1.24,
     renders: 1,
     rendersSince: 7,
@@ -35,17 +46,21 @@ test("extractMetrics reads Claude's OWN context fields (no regex over rendered t
   });
 });
 
-test('extractMetrics tolerates trivial/missing usage — null pct, never invented', () => {
+test('extractMetrics tolerates trivial/missing usage — null tokens, never invented', () => {
   const m = extractMetrics(
-    L({ model: { id: 'claude-opus-5' }, context_window: { context_window_size: 1_000_000 } }),
+    L({
+      model: { id: 'claude-opus-5' },
+      context_window: { context_window_size: 1_000_000 },
+    }),
     7,
   );
   expect(m).toEqual({
     ts: 7,
-    pct: null,
+    usedTokens: null,
     contextSizeTokens: 1_000_000,
     model: 'claude-opus-5',
     modelId: 'claude-opus-5',
+    effort: null,
     costUsd: null,
     renders: 1,
     rendersSince: 7,
@@ -58,22 +73,26 @@ test('extractMetrics persists modelId beside display_name and normalizes blank s
   const fable = extractMetrics(
     L({
       model: { id: 'claude-fable-5-2', display_name: 'Fable 5.2' },
-      context_window: { used_percentage: 0, context_window_size: 1_000_000 },
+      context_window: { current_usage: null, context_window_size: 1_000_000 },
     }),
     42,
   );
   expect(fable).toEqual({
     ts: 42,
-    pct: 0,
+    usedTokens: null,
     contextSizeTokens: 1_000_000,
     model: 'Fable 5.2',
     modelId: 'claude-fable-5-2',
+    effort: null,
     costUsd: null,
     renders: 1,
     rendersSince: 42,
     rateLimits: null,
   });
-  const blankId = extractMetrics(L({ model: { id: '   ', display_name: 'Opus 5.5' } }), 42);
+  const blankId = extractMetrics(
+    L({ model: { id: '   ', display_name: 'Opus 5.5' } }),
+    42,
+  );
   expect(blankId?.model).toBe('Opus 5.5');
   expect(blankId?.modelId).toBeNull();
   const blankDisplay = extractMetrics(
@@ -105,7 +124,10 @@ test('originalCommand: project settings.local.json overrides settings.json (Clau
   const home = mkdtempSync(join(tmpdir(), 'sl-h3-'));
   const proj = mkdtempSync(join(tmpdir(), 'sl-p3-'));
   mkdirSync(join(proj, '.claude'), { recursive: true });
-  writeFileSync(join(proj, '.claude', 'settings.json'), L({ statusLine: { command: 'BASE' } }));
+  writeFileSync(
+    join(proj, '.claude', 'settings.json'),
+    L({ statusLine: { command: 'BASE' } }),
+  );
   writeFileSync(
     join(proj, '.claude', 'settings.local.json'),
     L({ statusLine: { command: 'LOCAL' } }),
@@ -137,7 +159,7 @@ test('minimalStatusline: a useful default (model + context%) when the user has n
   expect(
     minimalStatusline({
       ts: 1,
-      pct: 12,
+      usedTokens: 120_000,
       contextSizeTokens: 1_000_000,
       model: 'Opus 5',
       costUsd: 0,
@@ -149,7 +171,7 @@ test('minimalStatusline: a useful default (model + context%) when the user has n
   expect(
     minimalStatusline({
       ts: 1,
-      pct: null,
+      usedTokens: null,
       contextSizeTokens: null,
       model: 'Opus 5',
       costUsd: null,
@@ -161,7 +183,7 @@ test('minimalStatusline: a useful default (model + context%) when the user has n
   expect(
     minimalStatusline({
       ts: 1,
-      pct: null,
+      usedTokens: null,
       contextSizeTokens: null,
       model: 'Mythos 6',
       modelId: 'claude-mythos-6',
@@ -174,7 +196,7 @@ test('minimalStatusline: a useful default (model + context%) when the user has n
   expect(
     minimalStatusline({
       ts: 1,
-      pct: null,
+      usedTokens: null,
       contextSizeTokens: null,
       model: null,
       costUsd: null,
@@ -187,7 +209,7 @@ test('minimalStatusline: a useful default (model + context%) when the user has n
 
 const metrics = (ts: number, renders = 1, rendersSince = ts) => ({
   ts,
-  pct: null,
+  usedTokens: null,
   contextSizeTokens: null,
   model: null,
   costUsd: null,
@@ -241,7 +263,10 @@ test('carryLimits does not forge fresh timestamps on repeated, idle, or expired 
     const parsed = extractMetrics(
       L({
         model: { display_name: 'Opus 5' },
-        context_window: { used_percentage: 20, context_window_size: 1_000_000 },
+        context_window: {
+          current_usage: { input_tokens: 200_000 },
+          context_window_size: 1_000_000,
+        },
         cost: { total_cost_usd: 1.5 },
         rate_limits: {
           five_hour: { used_percentage: 40, resets_at: futureFive },
@@ -255,10 +280,13 @@ test('carryLimits does not forge fresh timestamps on repeated, idle, or expired 
     return parsed;
   };
 
-  // Negative control 1: idle/cleared render (`pct: null, costUsd: 0`) never injects stale rate_limits.
+  // Negative control 1: idle/cleared render (`usedTokens: null, costUsd: 0`) never injects stale rate_limits.
   const coldIdle = countRender(
     null,
-    mk({ context_window: { context_window_size: 1_000_000 }, cost: { total_cost_usd: 0 } }, baseTs),
+    mk(
+      { context_window: { context_window_size: 1_000_000 }, cost: { total_cost_usd: 0 } },
+      baseTs,
+    ),
   );
   expect(coldIdle.rateLimits).toBeNull();
 
@@ -286,7 +314,12 @@ test('carryLimits does not forge fresh timestamps on repeated, idle, or expired 
   const redrawLater = countRender(
     active,
     mk(
-      { context_window: { used_percentage: 45, context_window_size: 1_000_000 } },
+      {
+        context_window: {
+          current_usage: { input_tokens: 450_000 },
+          context_window_size: 1_000_000,
+        },
+      },
       baseTs + 120_000,
     ),
   );
@@ -335,7 +368,10 @@ test('carryLimits does not forge fresh timestamps on repeated, idle, or expired 
     mk(
       {
         rate_limits: {
-          five_hour: { used_percentage: 40, resets_at: Math.floor((baseTs - 30_000) / 1000) },
+          five_hour: {
+            used_percentage: 40,
+            resets_at: Math.floor((baseTs - 30_000) / 1000),
+          },
           seven_day: { used_percentage: 34, resets_at: futureSeven },
         },
       },
@@ -349,7 +385,10 @@ test('carryLimits does not forge fresh timestamps on repeated, idle, or expired 
     mk(
       {
         rate_limits: {
-          five_hour: { used_percentage: 40, resets_at: Math.floor((baseTs - 61_000) / 1000) },
+          five_hour: {
+            used_percentage: 40,
+            resets_at: Math.floor((baseTs - 61_000) / 1000),
+          },
           seven_day: { used_percentage: 34, resets_at: futureSeven },
         },
       },

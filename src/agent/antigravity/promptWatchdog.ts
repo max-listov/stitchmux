@@ -41,7 +41,8 @@ export class AntigravityPromptWatchdog {
   private lastSliceAt = 0;
 
   constructor(options: AntigravityPromptWatchdogOptions = {}) {
-    this.inactivityTimeoutMs = options.inactivityTimeoutMs ?? DEFAULT_PROMPT_INACTIVITY_TIMEOUT_MS;
+    this.inactivityTimeoutMs =
+      options.inactivityTimeoutMs ?? DEFAULT_PROMPT_INACTIVITY_TIMEOUT_MS;
     this.sliceMs = options.sliceMs ?? DEFAULT_PROMPT_WATCHDOG_SLICE_MS;
     this.sleepSlackMs = options.sleepSlackMs ?? DEFAULT_PROMPT_WATCHDOG_SLEEP_SLACK_MS;
     this.clock = options.now ?? Date.now;
@@ -72,7 +73,10 @@ export class AntigravityPromptWatchdog {
     this.lastSliceAt = 0;
   }
 
-  evaluate(input: { readonly now?: number; readonly paused: boolean }): PromptWatchdogEvaluation {
+  evaluate(input: {
+    readonly now?: number;
+    readonly paused: boolean;
+  }): PromptWatchdogEvaluation {
     if (this.activeTurnId === null) return { status: 'disarmed' };
     const now = input.now ?? this.clock();
     const turnId = this.activeTurnId;

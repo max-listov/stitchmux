@@ -1,6 +1,13 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -92,7 +99,9 @@ export function spawnFiniteWorkload(config: FiniteWorkloads, input: FiniteWorklo
             cancelled && signal === 'SIGKILL'
               ? 'workload-cancel-timeout'
               : 'workload-outcome-unavailable',
-          detail: launchError?.message ?? (error instanceof Error ? error.message : String(error)),
+          detail:
+            launchError?.message ??
+            (error instanceof Error ? error.message : String(error)),
         };
       }
       clearTimeout(deadline);
@@ -145,7 +154,10 @@ export function spawnFiniteWorkload(config: FiniteWorkloads, input: FiniteWorklo
  * environment, chat credential included; the launcher removes nothing it did not create, and the
  * owner that would have removed it is gone. Own directories only, and only past any deadline.
  */
-export function sweepFiniteWorkloadDirectories(maxAgeMs: number, nowMs = Date.now()): number {
+export function sweepFiniteWorkloadDirectories(
+  maxAgeMs: number,
+  nowMs = Date.now(),
+): number {
   const root = tmpdir();
   const uid = process.getuid?.();
   let removed = 0;
@@ -154,7 +166,8 @@ export function sweepFiniteWorkloadDirectories(maxAgeMs: number, nowMs = Date.no
     const path = join(root, name);
     try {
       const stat = statSync(path);
-      if (!stat.isDirectory() || stat.uid !== uid || nowMs - stat.mtimeMs < maxAgeMs) continue;
+      if (!stat.isDirectory() || stat.uid !== uid || nowMs - stat.mtimeMs < maxAgeMs)
+        continue;
       rmSync(path, { recursive: true, force: true });
       removed++;
     } catch {

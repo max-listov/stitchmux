@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { AgentKindSchema, RC_PREFIX_RE, SESSION_NAME_RE } from '../chat/identitySchema.ts';
+import {
+  AgentKindSchema,
+  RC_PREFIX_RE,
+  SESSION_NAME_RE,
+} from '../chat/identitySchema.ts';
+import { ProjectPresentationSchema } from './presentationSchema.ts';
 
 /*
  * Who a session IS, for a program that only saw one of its names: the title of a window, the id a
@@ -16,6 +21,14 @@ export const DeclaredProjectSchema = z
   .min(1)
   .describe(
     'The project the repository of `dir` belongs to, as repositories declare it in `.passport.json`: the `identity.project` of the checkout itself, or of a checkout in the same parent directory whose `source.repositoryId` names this repository; for a directory that holds checkouts, the one project all of them resolve to. The key exactly as written (a slug such as `acme-api`, without a slash, the same for every repository of one product). Absent when nothing declares one or the declarations disagree; never derived from the name of a repository or of a directory.',
+  );
+
+/** The name people know that project by. */
+export const ProductNameSchema = z
+  .string()
+  .min(1)
+  .describe(
+    'The name of the product behind `project`, as people write it: the `identity.productName` a checkout of the project declares in `.passport.json`, the checkout of `dir` first. Absent when none declares one; `project` is the key to compare by.',
   );
 
 /** One conversation a session has lived in. A session keeps its name while the provider moves it to
@@ -42,9 +55,11 @@ export const SessionIdentitySchema = z.object({
   title: z.string().min(1),
   /** The registered working directory, on the session's own machine. */
   dir: z.string().startsWith('/'),
-  /** `owner/name` of that directory's `origin`, or null when it has none. */
+  /** `owner/name` of that directory's checkout: as it declares itself, else of its `origin`; null when
+   *  neither names one. */
   repository: z.string().nullable(),
   project: DeclaredProjectSchema.optional(),
+  productName: ProductNameSchema.optional(),
   checkouts: z
     .array(
       z.object({
@@ -63,6 +78,7 @@ export const SessionIdentitySchema = z.object({
     .describe(
       "The checkouts of the session's project on its machine: those in one directory — beside the session's own checkout, or inside the folder it was opened on — that resolve to the same `project`. Where a product's private working half is, it holds the task queue and the working rules. Present with `project`.",
     ),
+  presentation: ProjectPresentationSchema.optional(),
   archived: z.boolean(),
   /** Whether the agent is running, as the machine's daemon last observed; null without a daemon. */
   running: z.boolean().nullable(),
@@ -111,7 +127,11 @@ export type StrayConversation = z.infer<typeof StrayConversationSchema>;
 
 export const WhoisMachineSchema = z.union([
   z.object({ machine: z.string().min(1), status: z.literal('asked') }),
-  z.object({ machine: z.string().min(1), status: z.literal('unavailable'), error: z.string() }),
+  z.object({
+    machine: z.string().min(1),
+    status: z.literal('unavailable'),
+    error: z.string(),
+  }),
 ]);
 export type WhoisMachine = z.infer<typeof WhoisMachineSchema>;
 
@@ -119,7 +139,10 @@ export type WhoisMachine = z.infer<typeof WhoisMachineSchema>;
 export const WhoisBySchema = z.enum(['address', 'title', 'conversation']);
 export type WhoisBy = z.infer<typeof WhoisBySchema>;
 
-export const WhoisCandidateSchema = z.object({ by: WhoisBySchema, session: SessionIdentitySchema });
+export const WhoisCandidateSchema = z.object({
+  by: WhoisBySchema,
+  session: SessionIdentitySchema,
+});
 export type WhoisCandidate = z.infer<typeof WhoisCandidateSchema>;
 
 /**

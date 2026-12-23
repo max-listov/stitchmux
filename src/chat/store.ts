@@ -27,11 +27,6 @@ import { isConditional, letterState } from './settlement.ts';
  *  delivery only ever targets real sessions. */
 export const OWNER = 'owner';
 
-/** Reserved SENDER = the command-line operator (a human or Claude driving `stitchmux msg` from a shell) —
- *  NOT a managed session, NOT the owner. It's the default `from` for a command-line send, so those
- *  read as `cli → …` (and never masquerade as the owner). Not a delivery target. */
-export const CLI = 'cli';
-
 /**
  * Inter-agent chat storage — an append-only ledger (source of truth) + a small cursors file. Both
  * live in the instance's state directory, so a config built for a test gives that test its own
@@ -63,11 +58,15 @@ export function chatPaths(m: MachineConfig): { ledger: string; cursors: string }
  * waiting, and the ack row records how it ended.
  */
 export function deliverableTargets(m: MachineConfig): ReadonlySet<string> {
-  return new Set(loadSessions(m).map((session) => chatTargetKey(managedPeer(m.rcPrefix, session))));
+  return new Set(
+    loadSessions(m).map((session) => chatTargetKey(managedPeer(m.rcPrefix, session))),
+  );
 }
 
 function undeliverable(msg: ChatMessage, live: ReadonlySet<string> | undefined): boolean {
-  return live !== undefined && msg.to.kind === 'managed' && !live.has(chatTargetKey(msg.to));
+  return (
+    live !== undefined && msg.to.kind === 'managed' && !live.has(chatTargetKey(msg.to))
+  );
 }
 
 /** `from` matches the sender's SESSION, not the life of it that sent the letter: see `sameSender`.
@@ -78,7 +77,12 @@ function undeliverable(msg: ChatMessage, live: ReadonlySet<string> | undefined):
 export function pendingConditional(
   ledger: readonly LedgerSlot[],
   acks: ReadonlyMap<string, AckOutcome>,
-  filter: { from?: ChatPrincipal; to?: ChatTarget; task?: string; live?: ReadonlySet<string> },
+  filter: {
+    from?: ChatPrincipal;
+    to?: ChatTarget;
+    task?: string;
+    live?: ReadonlySet<string>;
+  },
 ): ChatMessage[] {
   return ledger.filter((msg, index): msg is ChatMessage => {
     if (msg === null) return false; // a record this build cannot read is not a message it can cancel
@@ -178,7 +182,8 @@ export function nextForRecipient(
   const key = managedPeerKey(recipient);
   for (let idx = Math.max(0, from); idx < ledger.length; idx++) {
     const msg = ledger[idx];
-    if (msg && msg.to.kind === 'managed' && managedPeerKey(msg.to) === key) return { msg, idx };
+    if (msg && msg.to.kind === 'managed' && managedPeerKey(msg.to) === key)
+      return { msg, idx };
   }
   return null;
 }

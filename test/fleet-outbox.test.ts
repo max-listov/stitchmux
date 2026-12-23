@@ -8,7 +8,12 @@ import { chatPaths } from '../src/chat/store.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import { outboxPath, sessionsPath } from '../src/config/paths.ts';
 import type { Outbound } from '../src/fleet/outbox.ts';
-import { appendOutbound, loadOutbox, outboundId, outboundTimestamp } from '../src/fleet/outbox.ts';
+import {
+  appendOutbound,
+  loadOutbox,
+  outboundId,
+  outboundTimestamp,
+} from '../src/fleet/outbox.ts';
 import type { ChatMessage, ManagedPeer } from '../src/types.ts';
 
 function tempConfig() {

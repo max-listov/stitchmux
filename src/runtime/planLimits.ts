@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
-import * as executor from 'stitchkit/agent-executor';
+import {
+  type PlanLimits as ExecutorPlanLimits,
+  planLimitsDue as executorPlanLimitsDue,
+  planWindowDurationMins,
+} from 'stitchkit/agent-executor';
 import { codexPlanLimits as readCodexPlanLimits } from 'stitchkit/agent-executor/codex';
 import type { PlanLimits, PlanWindow } from './planLimitsSchema.ts';
 import type { RateLimitsReport } from './rateLimitsReport.ts';
@@ -38,8 +42,11 @@ export function planWindowExpired(window: PlanWindow, now: number): boolean {
  * `unpublished` is not due — the runtime does not report the fact, and asking again cannot change
  * that. `no-plan-limit` is not due either: a session with no plan window does not grow one.
  */
-export function planLimitsDue(limits: PlanLimits | null | undefined, now: number): boolean {
-  return executor.planLimitsDue({
+export function planLimitsDue(
+  limits: PlanLimits | null | undefined,
+  now: number,
+): boolean {
+  return executorPlanLimitsDue({
     now: new Date(now),
     maxAgeMs: PLAN_LIMITS_MAX_AGE_MS,
     limits:
@@ -151,7 +158,7 @@ export function unpublishedPlanLimits(
 
 /** Project the executor's measured answer into the on-disk StitchMux format. */
 export function projectExecutorPlanLimits(
-  limits: executor.PlanLimits,
+  limits: ExecutorPlanLimits,
   source: PlanLimits['source'] = 'native',
 ): PlanLimits {
   const keys = new Set<string>();
@@ -199,7 +206,11 @@ export function mergeRateLimitEvent(
   info: { rateLimitType?: string; utilization?: number; resetsAt?: number },
   now: number,
 ): PlanLimits | undefined {
-  const window = readWindow(info.rateLimitType ?? 'unknown', info.utilization, info.resetsAt);
+  const window = readWindow(
+    info.rateLimitType ?? 'unknown',
+    info.utilization,
+    info.resetsAt,
+  );
   if (!window) return current;
   const base = current ?? { answer: 'known' as const, plan: null, windows: [] };
   return {
@@ -230,9 +241,11 @@ export function codexPlanLimits(
  */
 export function planWindowMinutes(window: PlanWindow): number | null {
   return (
-    executor.planWindowDurationMins({
+    planWindowDurationMins({
       name: window.key,
-      ...(window.windowMinutes === null ? {} : { windowDurationMins: window.windowMinutes }),
+      ...(window.windowMinutes === null
+        ? {}
+        : { windowDurationMins: window.windowMinutes }),
     }) ?? null
   );
 }
@@ -275,7 +288,8 @@ export function formatPlanLimits(limits: PlanLimits | null, now: number): string
   // percentage carries no date on it, and a bar drawn from a ninety-minute-old sample looks exactly
   // like one drawn a second ago.
   const age = now - Date.parse(limits.observedAt);
-  const stale = age >= planLimitsStaleAfterMs(limits.source) ? `${ago(age, 'measured')} · ` : '';
+  const stale =
+    age >= planLimitsStaleAfterMs(limits.source) ? `${ago(age, 'measured')} · ` : '';
   const via = limits.source === 'native' ? '' : ` (via ${limits.source})`;
   return (
     stale +
@@ -288,7 +302,9 @@ export function formatPlanLimits(limits: PlanLimits | null, now: number): string
         if (planWindowExpired(window, now))
           return `${planWindowLabel(window)} ${ago(now - Date.parse(window.resetsAt ?? ''), 'window ended')}, not re-read`;
         const resets =
-          window.resetsAt === null ? '' : ` ↻${humanizeUntil(Date.parse(window.resetsAt) - now)}`;
+          window.resetsAt === null
+            ? ''
+            : ` ↻${humanizeUntil(Date.parse(window.resetsAt) - now)}`;
         return `${planWindowLabel(window)} ${Math.round(window.percent)}%${resets}`;
       })
       .join(' · ') +

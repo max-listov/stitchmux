@@ -1,6 +1,14 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { appendFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -8,8 +16,11 @@ import {
   EMPTY_STATS,
   indexTranscript,
   SCAN_CHUNK,
+  StoredIndexSchema,
   transcriptIndexPath,
 } from '../src/agent/transcript/transcriptIndex.ts';
+import { CACHE_DIR } from '../src/config/paths.ts';
+import { UsageStore } from '../src/usage/store.ts';
 
 /**
  * Every read here must give exactly what a full read of the same file would.
@@ -181,11 +192,6 @@ test('a reader that loses the index lock still sees the lines appended since the
 });
 
 test('an unchanged parser reuses its index without a history scan, under its own revision name', async () => {
-  const { createHash } = await import('node:crypto');
-  const { statSync } = await import('node:fs');
-  const { CACHE_DIR } = await import('../src/config/paths.ts');
-  const { StoredIndexSchema } = await import('../src/agent/transcript/transcriptIndex.ts');
-  const { UsageStore } = await import('../src/usage/store.ts');
   withFile(numbered(4_000), (path) => {
     const legacy = join(
       CACHE_DIR,

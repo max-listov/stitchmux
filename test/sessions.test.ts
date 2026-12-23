@@ -43,7 +43,9 @@ test('removeSession filters exact name only — never a longer sibling', async (
 test('duplicate append throws a clear message', async () => {
   const m = makeMachine({ stateDir: tmpStateDir() });
   await appendSession(m, makeSession({ name: 'cc-x' }));
-  await expect(appendSession(m, makeSession({ name: 'cc-x' }))).rejects.toThrow('already in');
+  await expect(appendSession(m, makeSession({ name: 'cc-x' }))).rejects.toThrow(
+    'already in',
+  );
 });
 
 test('loadSessions re-reads fresh — no caching (the daemon bugfix)', async () => {

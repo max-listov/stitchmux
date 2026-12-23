@@ -8,7 +8,6 @@ import {
   applyTranscriptUnsupported,
   createInitialNativeClientState,
 } from '../src/tui/native/state.ts';
-import { buildTimelineEntries } from '../src/tui/native/timeline.ts';
 import {
   MSG_UUID_1,
   makeAssistantMsg,
@@ -20,6 +19,7 @@ import {
   makeTranscriptMsg,
   NOW,
   REG_1,
+  shownEntries,
   TARGET,
 } from './helpers/nativeClientStateFixture.ts';
 
@@ -27,7 +27,10 @@ describe('transcript & live reconciliation (src/tui/native/state.ts)', () => {
   test('omittedPending > 0 retains existing pending list and increments pendingRefreshNonce on every frame', () => {
     let state = createInitialNativeClientState({ target: TARGET, isRemote: false });
     const req1 = makePendingApproval('req-1');
-    state = applyNativeSnapshot(state, makeSnapshot({ pending: [req1], omittedPending: 0 }));
+    state = applyNativeSnapshot(
+      state,
+      makeSnapshot({ pending: [req1], omittedPending: 0 }),
+    );
     expect(state.pending).toHaveLength(1);
     expect(state.pendingRefreshNonce).toBe(0);
 
@@ -101,9 +104,9 @@ describe('transcript & live reconciliation (src/tui/native/state.ts)', () => {
         ],
       }),
     );
-    expect(state.liveItems.size).toBe(0);
+    expect(state.live.items.size).toBe(0);
     expect(state.needsTranscriptRefresh).toBe(false);
-    const entriesA = buildTimelineEntries(state);
+    const entriesA = shownEntries(state);
     expect(entriesA.filter((e) => e.kind === 'assistant')).toHaveLength(1);
     expect(entriesA.filter((e) => e.kind === 'reasoning')).toHaveLength(0);
   });
@@ -129,13 +132,13 @@ describe('transcript & live reconciliation (src/tui/native/state.ts)', () => {
         ],
       }),
     );
-    expect(stateB.liveItems.size).toBe(1);
+    expect(stateB.live.items.size).toBe(1);
     stateB = applyTranscriptResult(
       stateB,
       makeTranscript([makeAssistantMsg('a1', 'Final answer!')], null),
     );
-    expect(stateB.liveItems.size).toBe(0);
-    expect(buildTimelineEntries(stateB).filter((e) => e.kind === 'assistant')).toHaveLength(1);
+    expect(stateB.live.items.size).toBe(0);
+    expect(shownEntries(stateB).filter((e) => e.kind === 'assistant')).toHaveLength(1);
   });
 
   test('idle attach Case C: newer reply in baseline not yet flushed to transcript stays visible until transcript catches up', () => {
@@ -166,7 +169,7 @@ describe('transcript & live reconciliation (src/tui/native/state.ts)', () => {
     );
     expect(stateC.needsTranscriptRefresh).toBe(true);
     expect(
-      buildTimelineEntries(stateC)
+      shownEntries(stateC)
         .filter((e) => e.kind === 'assistant')
         .map((e) => e.text),
     ).toEqual(['Old answer', 'Brand new answer']);
@@ -200,7 +203,7 @@ describe('transcript & live reconciliation (src/tui/native/state.ts)', () => {
       makeTranscript([makeAssistantMsg('a1', 'Old answer')], 1),
     );
     expect(
-      buildTimelineEntries(stateD)
+      shownEntries(stateD)
         .filter((e) => e.kind === 'assistant')
         .map((e) => e.text),
     ).toEqual(['Old answer', 'Brand new answer']);
@@ -208,16 +211,19 @@ describe('transcript & live reconciliation (src/tui/native/state.ts)', () => {
     stateD = applyTranscriptResult(
       stateD,
       makeTranscript(
-        [makeAssistantMsg('a1', 'Old answer'), makeAssistantMsg('a2', 'Brand new answer')],
+        [
+          makeAssistantMsg('a1', 'Old answer'),
+          makeAssistantMsg('a2', 'Brand new answer'),
+        ],
         2,
       ),
     );
     expect(
-      buildTimelineEntries(stateD)
+      shownEntries(stateD)
         .filter((e) => e.kind === 'assistant')
         .map((e) => e.text),
     ).toEqual(['Old answer', 'Brand new answer']);
-    expect(stateD.liveItems.size).toBe(0);
+    expect(stateD.live.items.size).toBe(0);
   });
 
   test('idle attach Case E (Multi-block turn): deduplicates preamble without dropping unmatched final reply', () => {
@@ -251,12 +257,16 @@ describe('transcript & live reconciliation (src/tui/native/state.ts)', () => {
             text: 'Final answer',
             complete: true,
           }),
-          makeTerminalRecord({ sequence: 12, turnId: 'turn-multi', itemId: 'term-multi' }),
+          makeTerminalRecord({
+            sequence: 12,
+            turnId: 'turn-multi',
+            itemId: 'term-multi',
+          }),
         ],
       }),
     );
     expect(
-      buildTimelineEntries(stateE)
+      shownEntries(stateE)
         .filter((e) => e.kind === 'assistant')
         .map((e) => e.text),
     ).toEqual(['Let me check', 'Final answer']);
@@ -306,9 +316,9 @@ describe('transcript & live reconciliation (src/tui/native/state.ts)', () => {
         ],
       }),
     );
-    expect(stateF.liveItems.size).toBe(0);
+    expect(stateF.live.items.size).toBe(0);
     expect(
-      buildTimelineEntries(stateF)
+      shownEntries(stateF)
         .filter((e) => e.kind === 'assistant')
         .map((e) => e.text),
     ).toEqual(['Turn 1 ok', 'Turn 2 ok']);
@@ -375,14 +385,19 @@ describe('transcript & live reconciliation (src/tui/native/state.ts)', () => {
 
     const unsupported = applyTranscriptUnsupported(state);
     expect(unsupported.transcriptSupported).toBe(false);
-    expect(unsupported.liveItems.size).toBe(3);
+    expect(unsupported.live.items.size).toBe(3);
 
     const framedUser = `[application input via stitchmux/cli@host-a · application: stitchmux-terminal · channel: attach · attributed author: human (application-attested) · id: ${MSG_UUID_1}] Hello`;
     const reconciled = applyTranscriptResult(
       state,
       makeTranscript(
         [
-          makeTranscriptMsg({ id: 'm1', role: 'user', kind: 'message', text: framedUser }),
+          makeTranscriptMsg({
+            id: 'm1',
+            role: 'user',
+            kind: 'message',
+            text: framedUser,
+          }),
           makeTranscriptMsg({
             id: 'm2',
             role: 'assistant',
@@ -399,8 +414,8 @@ describe('transcript & live reconciliation (src/tui/native/state.ts)', () => {
     );
 
     expect(reconciled.optimisticMessages).toEqual([]);
-    expect(reconciled.liveItems.size).toBe(0);
-    const entries = buildTimelineEntries(reconciled);
+    expect(reconciled.live.items.size).toBe(0);
+    const entries = shownEntries(reconciled);
     expect(entries.filter((e) => e.kind === 'user')).toHaveLength(1);
     expect(entries.filter((e) => e.kind === 'tool')).toHaveLength(1);
     expect(entries.filter((e) => e.kind === 'assistant')).toHaveLength(1);
@@ -448,7 +463,7 @@ describe('transcript & live reconciliation (src/tui/native/state.ts)', () => {
         2,
       ),
     );
-    const notices = buildTimelineEntries(state).filter((e) => e.kind === 'notice');
+    const notices = shownEntries(state).filter((e) => e.kind === 'notice');
     expect(notices).toHaveLength(1);
     expect(notices[0]).toMatchObject({
       kind: 'notice',
@@ -485,10 +500,13 @@ describe('transcript & live reconciliation (src/tui/native/state.ts)', () => {
         3,
       ),
     );
-    expect([...state.liveItems.values()].some((it) => it.turnId === 'turn-ok')).toBe(false);
+    expect([...state.live.items.values()].some((it) => it.turnId === 'turn-ok')).toBe(
+      false,
+    );
     expect(
-      [...state.liveItems.values()].some(
-        (it) => it.turnId === 'turn-fail' && it.kind === 'terminal' && it.status === 'failed',
+      [...state.live.items.values()].some(
+        (it) =>
+          it.turnId === 'turn-fail' && it.kind === 'terminal' && it.status === 'failed',
       ),
     ).toBe(true);
   });

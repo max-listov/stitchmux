@@ -70,16 +70,23 @@ test('App identity equality ignores title changes and pins machine + UUID', () =
   const a = makeAppPeer({ name: 'Before' });
   const renamed = makeAppPeer({ name: 'After' });
   expect(chatPrincipalKey(a)).toBe(chatPrincipalKey(renamed));
-  expect(chatPrincipalKey(makeAppPeer({ machine: 'host-b' }))).not.toBe(chatPrincipalKey(a));
+  expect(chatPrincipalKey(makeAppPeer({ machine: 'host-b' }))).not.toBe(
+    chatPrincipalKey(a),
+  );
   expect(principalLabel(a)).toContain(`codex-app@host-a:Before#${UUID}`);
   expect(codexAppAddress(UUID)).toBe(`app/${UUID}`);
 });
 
 test('App sender keeps a readable mirror label and an exact pinned reply command', () => {
-  const msg = makeChatMessage({ from: makeAppPeer(), to: makePeer({ session: 'worker' }) });
+  const msg = makeChatMessage({
+    from: makeAppPeer(),
+    to: makePeer({ session: 'worker' }),
+  });
   expect(humanLabel(msg.from)).toBe('host-a:App task');
   expect(formatForTg(msg)).toContain('[host-a:App task → host-a:worker]');
-  expect(formatChatInjection(msg, { cli: 'stitchmux', reply: { replyable: true } })).toContain(
+  expect(
+    formatChatInjection(msg, { cli: 'stitchmux', reply: { replyable: true } }),
+  ).toContain(
     `reply: stitchmux msg host-a:app/${UUID} --to-agent codex --to-thread ${UUID}`,
   );
 });
@@ -208,7 +215,9 @@ test('a provider refusal is a hold with its own sentence, whichever call it come
       async () =>
         createStubCodexControlConnection({
           readThread: async () => ({
-            thread: thread(refusing === 'thread/resume' ? { status: { type: 'notLoaded' } } : {}),
+            thread: thread(
+              refusing === 'thread/resume' ? { status: { type: 'notLoaded' } } : {},
+            ),
           }),
           resumeThread: async () => {
             throw failure;
@@ -221,7 +230,9 @@ test('a provider refusal is a hold with its own sentence, whichever call it come
   // The thread reports idle while another App client holds its writer, so this is the only place
   // that truth arrives. Read as an exception it becomes a warning on every delivery pass, for as
   // long as the other client keeps working.
-  const refused = await call(new JsonRpcError(-32000, 'thread 0000 already has an active writer'));
+  const refused = await call(
+    new JsonRpcError(-32000, 'thread 0000 already has an active writer'),
+  );
   expect(refused).toEqual({
     delivered: false,
     reason: 'App Server RPC failed: thread 0000 already has an active writer',

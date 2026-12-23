@@ -2,7 +2,10 @@ import type { AgentMessage, AgentRuntimeEvent } from 'stitchkit/agent-runtime';
 import type { ContentBuffer } from '../../content/buffer.ts';
 import { customToolObservation } from './toolObservation.ts';
 
-export function customMessageContent(content: ContentBuffer, message: AgentMessage): void {
+export function customMessageContent(
+  content: ContentBuffer,
+  message: AgentMessage,
+): void {
   if (!message.runId) return;
   if (message.role === 'assistant') {
     for (const [partType, kind, suffix] of [
@@ -11,7 +14,9 @@ export function customMessageContent(content: ContentBuffer, message: AgentMessa
     ] as const) {
       const text = message.parts
         .flatMap((p) =>
-          (p.type === 'text' || p.type === 'reasoning') && p.type === partType ? [p.text] : [],
+          (p.type === 'text' || p.type === 'reasoning') && p.type === partType
+            ? [p.text]
+            : [],
         )
         .join('');
       if (text || partType === 'text')

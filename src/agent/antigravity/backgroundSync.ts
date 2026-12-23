@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readTailLines } from '../../util/readLines.ts';
-import { isRecord, num, str } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
+import { num, str } from '../transcript/normalize.ts';
 import {
   extractAntigravityBackgroundTaskInfo,
   extractAntigravityFinishedTaskIds,
@@ -100,12 +101,15 @@ function scanTranscriptTail(
         if (!isRecord(call)) continue;
         const name = str(call.name) ?? str(call.tool_name);
         if (!name) continue;
-        const callId = str(call.id) ?? str(call.tool_call_id) ?? str(call.call_id) ?? null;
+        const callId =
+          str(call.id) ?? str(call.tool_call_id) ?? str(call.call_id) ?? null;
         const rawArgs = call.arguments ?? call.args ?? call.input;
-        const decoded = rawArgs === undefined ? undefined : decodeAntigravityArgs(rawArgs);
+        const decoded =
+          rawArgs === undefined ? undefined : decodeAntigravityArgs(rawArgs);
         const rec = isRecord(decoded) ? decoded : null;
         const command = rec
-          ? (str(rec.CommandLine ?? rec.commandLine ?? rec.command)?.slice(0, 1_024) ?? null)
+          ? (str(rec.CommandLine ?? rec.commandLine ?? rec.command)?.slice(0, 1_024) ??
+            null)
           : null;
         pending.push({
           plannerStep: stepIndex,
@@ -176,7 +180,8 @@ function matchInFlightCommand(
   }
   if (transition.canonicalArgs !== null) {
     const byArgs = remaining.find(
-      (cmd) => cmd.canonicalInput !== null && cmd.canonicalInput === transition.canonicalArgs,
+      (cmd) =>
+        cmd.canonicalInput !== null && cmd.canonicalInput === transition.canonicalArgs,
     );
     if (byArgs !== undefined) return byArgs;
   }
@@ -231,9 +236,13 @@ export class AntigravityBackgroundTranscriptSync {
     if (!input.force && stamp === this.lastScannedStamp) return empty;
     this.lastScannedStamp = stamp;
 
-    const { transitions, finishes } = scanTranscriptTail(input.transcriptPath, input.ownSessionId);
+    const { transitions, finishes } = scanTranscriptTail(
+      input.transcriptPath,
+      input.ownSessionId,
+    );
     const remaining = [...input.pendingCommands];
-    const promoted: Array<{ callId: string; taskId: string; outputPath: string | null }> = [];
+    const promoted: Array<{ callId: string; taskId: string; outputPath: string | null }> =
+      [];
     for (const transition of transitions) {
       if (
         transition.genericStepIndex <= this.baselineStepIndex ||

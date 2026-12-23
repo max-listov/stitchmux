@@ -26,16 +26,20 @@ import {
   ApplicationAuthorityRecordSchema,
   ApplicationDelegationGrantSchema,
 } from '../src/delegation/applicationSchema.ts';
-import { DelegationAuthoritySchema } from '../src/delegation/schema.ts';
+import { DelegationRequestSchema } from '../src/delegation/schema.ts';
 import {
   ExternalStatusFrameSchema,
   ExternalStatusRenewalSchema,
 } from '../src/external/residentFrames.ts';
 import { MaterializedPolicySchema } from '../src/policy/schema.ts';
-import { RuntimeCapabilitiesSchema, runtimeCapabilities } from '../src/runtime/capabilities.ts';
+import {
+  RuntimeCapabilitiesSchema,
+  runtimeCapabilities,
+} from '../src/runtime/capabilities.ts';
 import { AcceptedTurnOptionsSchema } from '../src/runtime/selectionSchema.ts';
 import { SleepRecordSchema } from '../src/session/sleep/schema.ts';
 import { SteeringJournalSchema } from '../src/steering/schema.ts';
+import { record, standIn } from './helpers/present.ts';
 
 type AnyZod = { _zod?: { def?: Record<string, unknown> } };
 
@@ -46,7 +50,7 @@ function walkZodObjects(
   onObject: (def: Record<string, unknown>, path: string, schema: unknown) => void,
 ): void {
   if (!schema || typeof schema !== 'object') return;
-  const def = (schema as AnyZod)._zod?.def;
+  const def = standIn<AnyZod>(schema)._zod?.def;
   if (!def || typeof def !== 'object') return;
   if (def.type === 'object') {
     onObject(def, path, schema);
@@ -54,7 +58,7 @@ function walkZodObjects(
   if (seen.has(schema)) return;
   seen.add(schema);
   if (def.shape && typeof def.shape === 'object') {
-    for (const [k, v] of Object.entries(def.shape as Record<string, unknown>)) {
+    for (const [k, v] of Object.entries(record(def.shape))) {
       walkZodObjects(v, `${path}.${k}`, seen, onObject);
     }
   }
@@ -79,7 +83,14 @@ function walkZodObjects(
 }
 
 function isStrictObject(def: Record<string, unknown>): boolean {
-  const catchall = def.catchall as AnyZod | undefined;
+  const catchall = z
+    .looseObject({
+      _zod: z
+        .looseObject({ def: z.record(z.string(), z.unknown()).optional() })
+        .optional(),
+    })
+    .optional()
+    .parse(def.catchall);
   return catchall?._zod?.def?.type === 'never';
 }
 
@@ -102,11 +113,13 @@ describe('Control contract forward-tolerance vs strict input/disk boundary', () 
   test('zero .strict() object schemas appear in any wire output, stream item, or standalone client frame', () => {
     const strictOutputs: string[] = [];
     let visitedObjects = 0;
-    const contracts = { controlContract, controlHostContract, controlEventsContract } as const;
+    const contracts = {
+      controlContract,
+      controlHostContract,
+      controlEventsContract,
+    } as const;
     for (const [name, contract] of Object.entries(contracts)) {
-      for (const [opName, ep] of Object.entries(
-        contract.endpoints as Record<string, { output?: unknown; stream?: { item?: unknown } }>,
-      )) {
+      for (const [opName, ep] of Object.entries(contract.endpoints)) {
         if (ep.output) {
           walkZodObjects(ep.output, `${name}.${opName}.out`, new Set(), (def, path) => {
             visitedObjects += 1;
@@ -114,10 +127,15 @@ describe('Control contract forward-tolerance vs strict input/disk boundary', () 
           });
         }
         if (ep.stream?.item) {
-          walkZodObjects(ep.stream.item, `${name}.${opName}.stream`, new Set(), (def, path) => {
-            visitedObjects += 1;
-            if (isStrictObject(def)) strictOutputs.push(path);
-          });
+          walkZodObjects(
+            ep.stream.item,
+            `${name}.${opName}.stream`,
+            new Set(),
+            (def, path) => {
+              visitedObjects += 1;
+              if (isStrictObject(def)) strictOutputs.push(path);
+            },
+          );
         }
       }
     }
@@ -139,11 +157,13 @@ describe('Control contract forward-tolerance vs strict input/disk boundary', () 
   test('every request input object schema across all three control contracts remains .strict()', () => {
     const nonStrictInputs: string[] = [];
     let visitedInputs = 0;
-    const contracts = { controlContract, controlHostContract, controlEventsContract } as const;
+    const contracts = {
+      controlContract,
+      controlHostContract,
+      controlEventsContract,
+    } as const;
     for (const [name, contract] of Object.entries(contracts)) {
-      for (const [opName, ep] of Object.entries(
-        contract.endpoints as Record<string, { input?: unknown }>,
-      )) {
+      for (const [opName, ep] of Object.entries(contract.endpoints)) {
         if (ep.input) {
           walkZodObjects(ep.input, `${name}.${opName}.in`, new Set(), (def, path) => {
             visitedInputs += 1;
@@ -165,7 +185,7 @@ describe('Control contract forward-tolerance vs strict input/disk boundary', () 
       ['AcceptedTurnOptionsSchema', AcceptedTurnOptionsSchema],
       ['ApplicationAuthorityRecordSchema', ApplicationAuthorityRecordSchema],
       ['ApplicationDelegationGrantSchema', ApplicationDelegationGrantSchema],
-      ['DelegationAuthoritySchema', DelegationAuthoritySchema],
+      ['DelegationRequestSchema', DelegationRequestSchema],
       ['MessageApplicationsSchema', MessageApplicationsSchema],
       ['MaterializedPolicySchema', MaterializedPolicySchema],
       ['CreateRowSchema', CreateRowSchema],
@@ -580,16 +600,20 @@ describe('N-1 client reads daemon N responses with additive fields', () => {
 
     // Negative controls: invalid imageMaxBytes values must still be rejected.
     expect(
-      RuntimeCapabilitiesSchema.safeParse({ ...legacyCapabilities, imageMaxBytes: 0 }).success,
+      RuntimeCapabilitiesSchema.safeParse({ ...legacyCapabilities, imageMaxBytes: 0 })
+        .success,
     ).toBe(false);
     expect(
-      RuntimeCapabilitiesSchema.safeParse({ ...legacyCapabilities, imageMaxBytes: -1 }).success,
+      RuntimeCapabilitiesSchema.safeParse({ ...legacyCapabilities, imageMaxBytes: -1 })
+        .success,
     ).toBe(false);
     expect(
-      RuntimeCapabilitiesSchema.safeParse({ ...legacyCapabilities, imageMaxBytes: 1.5 }).success,
+      RuntimeCapabilitiesSchema.safeParse({ ...legacyCapabilities, imageMaxBytes: 1.5 })
+        .success,
     ).toBe(false);
     expect(
-      RuntimeCapabilitiesSchema.safeParse({ ...legacyCapabilities, imageMaxBytes: '5mb' }).success,
+      RuntimeCapabilitiesSchema.safeParse({ ...legacyCapabilities, imageMaxBytes: '5mb' })
+        .success,
     ).toBe(false);
   });
 });

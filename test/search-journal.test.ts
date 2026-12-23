@@ -1,7 +1,14 @@
 import { expect, test } from 'bun:test';
-import { appendFileSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { parseSearchReport, reportLines } from '../src/commands/searchReport.ts';
 import { searchJournalPath } from '../src/config/paths.ts';
 import type { CorpusSearchJson } from '../src/context/corpusSearchSchema.ts';
@@ -17,6 +24,7 @@ import {
 } from '../src/context/searchJournal.ts';
 import { searchReport } from '../src/context/searchReport.ts';
 import type { PeerRunner } from '../src/fleet/askPeer.ts';
+import { present } from './helpers/present.ts';
 import { makeMachine } from './helpers.ts';
 
 /**
@@ -50,7 +58,9 @@ const searched = (machine: string, total: number) => ({
   total,
 });
 
-const stateRoot = () => ({ stateDir: mkdtempSync(join(tmpdir(), 'stitchmux-search-journal-')) });
+const stateRoot = () => ({
+  stateDir: mkdtempSync(join(tmpdir(), 'stitchmux-search-journal-')),
+});
 
 const line = (
   at: string,
@@ -76,7 +86,10 @@ const line = (
 test('the caller is the session the environment names, or nobody', () => {
   const thread = '11111111-1111-4111-8111-111111111111';
   expect(
-    commandCaller('host-a', { STITCHMUX_SESSION: 'agent-a', CLAUDE_CODE_SESSION_ID: thread }),
+    commandCaller('host-a', {
+      STITCHMUX_SESSION: 'agent-a',
+      CLAUDE_CODE_SESSION_ID: thread,
+    }),
   ).toBe('host-a:agent-a');
   expect(commandCaller('host-a', { CLAUDE_CODE_SESSION_ID: thread })).toBe(
     `external:claude:host-a#${thread}`,
@@ -107,9 +120,9 @@ test('a line says what was asked and how it went, and the mode names the questio
       now: 0,
     }).mode;
   expect(mode(QUERY, true)).toBe('map');
-  expect(mode({ ...QUERY, pattern: null, since: '2026-11-12T00:00:00.000Z' }, false)).toBe(
-    'outline',
-  );
+  expect(
+    mode({ ...QUERY, pattern: null, since: '2026-11-12T00:00:00.000Z' }, false),
+  ).toBe('outline');
   expect(mode({ ...QUERY, receipts: true }, false)).toBe('receipts');
 });
 
@@ -119,7 +132,10 @@ test('the journal is read for a period across rotations, and a line it cannot re
   writeFileSync(`${path}.1`, `${JSON.stringify(line('2026-11-01T08:00:00.000Z'))}\n`);
   journalSearch(m, line('2026-11-10T08:00:00.000Z'));
   appendFileSync(path, 'not json\n');
-  appendFileSync(path, `${JSON.stringify({ at: '2026-11-11T08:00:00.000Z', via: 'cli' })}\n`);
+  appendFileSync(
+    path,
+    `${JSON.stringify({ at: '2026-11-11T08:00:00.000Z', via: 'cli' })}\n`,
+  );
   journalSearch(m, line('2026-11-12T08:00:00.000Z', { caller: 'host-a:agent-b' }));
   const all = readSearchJournal(m, 0, null);
   expect(all.entries.map((entry) => entry.at)).toEqual([
@@ -186,7 +202,75 @@ test('a search asked here is written; one another machine asked for is not', asy
     .trim()
     .split('\n');
   expect(lines).toHaveLength(1);
-  const entry = JSON.parse(lines[0] as string) as SearchJournalEntry;
+  const entry = z
+    .looseObject({
+      at: z.string(),
+      via: z.union([z.literal('cli'), z.literal('control')]),
+      caller: z.string().nullable(),
+      dir: z.string().nullable(),
+      mode: z.union([
+        z.literal('lines'),
+        z.literal('map'),
+        z.literal('outline'),
+        z.literal('receipts'),
+      ]),
+      query: z.looseObject({
+        pattern: z.string().nullable(),
+        flags: z.string(),
+        roles: z
+          .array(
+            z.union([
+              z.literal('user'),
+              z.literal('assistant'),
+              z.literal('tool'),
+              z.literal('system'),
+              z.literal('unknown'),
+            ]),
+          )
+          .nullable(),
+        kinds: z.array(
+          z.union([
+            z.literal('message'),
+            z.literal('unknown'),
+            z.literal('tool_call'),
+            z.literal('tool_result'),
+            z.literal('thinking'),
+            z.literal('image'),
+            z.literal('event'),
+          ]),
+        ),
+        providers: z.array(z.union([z.literal('claude'), z.literal('codex')])).nullable(),
+        project: z.string().nullable(),
+        since: z.string().nullable(),
+        until: z.string().nullable(),
+        limit: z.number(),
+        full: z.boolean(),
+        receipts: z.boolean().optional(),
+      }),
+      machines: z.array(
+        z.union([
+          z.looseObject({
+            machine: z.string(),
+            status: z.literal('searched'),
+            elapsedMs: z.number(),
+            conversations: z.number(),
+            files: z.number(),
+            bytes: z.number(),
+            skippedFiles: z.number(),
+            unreadableFiles: z.number(),
+            total: z.number(),
+          }),
+          z.looseObject({
+            machine: z.string(),
+            status: z.literal('unavailable'),
+            error: z.string(),
+          }),
+        ]),
+      ),
+      total: z.number(),
+      elapsedMs: z.number(),
+    })
+    .parse(JSON.parse(present(lines[0], 'lines[0]')));
   expect([entry.via, entry.caller, entry.dir, entry.query.pattern, entry.total]).toEqual([
     'cli',
     'host-a:agent-a',
@@ -206,7 +290,13 @@ test('a fleet search tells each machine it asks whose search it is', async () =>
   const asked: string[][] = [];
   const runPeer: PeerRunner = async (_m, _machine, _alias, argv) => {
     asked.push(argv);
-    return { code: 1, stdout: '', stderr: '', transportFailed: true, delivery: 'not-sent' };
+    return {
+      code: 1,
+      stdout: '',
+      stderr: '',
+      transportFailed: true,
+      delivery: 'not-sent',
+    };
   };
   await searchFleet(
     m,
@@ -262,11 +352,14 @@ test('a control search is written when its last frame says what was searched, an
   }
   const recorded: SearchFrame[] = [];
   const passed: SearchFrame[] = [];
-  for await (const frame of journaledFrames(stream([mark, end]), (last) => recorded.push(last)))
+  for await (const frame of journaledFrames(stream([mark, end]), (last) =>
+    recorded.push(last),
+  ))
     passed.push(frame);
   expect([passed, recorded]).toEqual([[mark, end], [end]]);
   const left: SearchFrame[] = [];
-  for await (const _ of journaledFrames(stream([mark]), (last) => left.push(last))) void _;
+  for await (const _ of journaledFrames(stream([mark]), (last) => left.push(last)))
+    void _;
   expect(left).toEqual([]);
 });
 
@@ -362,7 +455,9 @@ test('a report reads only what a report is about', () => {
     machines: [],
     newest: 5,
   });
-  expect(() => parseSearchReport(['--report', 'rollback'], now)).toThrow('takes no PATTERN');
+  expect(() => parseSearchReport(['--report', 'rollback'], now)).toThrow(
+    'takes no PATTERN',
+  );
   expect(() => parseSearchReport(['--report', '--role', 'user'], now)).toThrow(
     '--role is about a search',
   );

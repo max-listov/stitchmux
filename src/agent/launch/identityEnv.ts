@@ -18,7 +18,11 @@ import type { MachineConfig, Session } from '../../types.ts';
  */
 export const SESSION_ENV = 'STITCHMUX_SESSION';
 export const ADDRESS_ENV = 'STITCHMUX_ADDRESS';
-export const IDENTITY_ENV_KEYS: readonly string[] = [CHAT_CREDENTIAL_ENV, SESSION_ENV, ADDRESS_ENV];
+export const IDENTITY_ENV_KEYS: readonly string[] = [
+  CHAT_CREDENTIAL_ENV,
+  SESSION_ENV,
+  ADDRESS_ENV,
+];
 
 type Env = Record<string, string | undefined>;
 
@@ -43,7 +47,11 @@ export function pinIdentity<E extends Env>(
 }
 
 /** The identity of a runtime that is starting now: the pin and a freshly rotated capability. */
-export function grantIdentity<E extends Env>(env: E, m: MachineConfig, session: Session): E {
+export function grantIdentity<E extends Env>(
+  env: E,
+  m: MachineConfig,
+  session: Session,
+): E {
   pinIdentity(env, m, session);
   Object.assign(env, { [CHAT_CREDENTIAL_ENV]: rotateChatCredential(m, session) });
   return env;

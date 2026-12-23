@@ -15,7 +15,9 @@ describe('openCodeTurnError', () => {
         data: { message: 'Rate limited', statusCode: 429, isRetryable: true },
       }).code,
     ).toBe('rate_limit');
-    expect(openCodeTurnError({ name: 'UnknownError', data: { message: 'boom' } })).toEqual({
+    expect(
+      openCodeTurnError({ name: 'UnknownError', data: { message: 'boom' } }),
+    ).toEqual({
       code: 'runtime_error',
       message: 'UnknownError: boom',
     });
@@ -28,9 +30,9 @@ describe('openCodeTurnError', () => {
     });
     const leaked = openCodeTurnError({
       name: 'UnknownError',
-      data: { message: 'failed reading /Users/u/secret/key.txt\n    at stack frame' },
+      data: { message: 'failed reading /Users/user/secret/key.txt\n    at stack frame' },
     });
-    expect(leaked.message).not.toContain('/Users/u');
+    expect(leaked.message).not.toContain('/Users/user');
     expect(leaked.message).not.toContain('stack frame');
   });
 });

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { z } from 'zod';
 import {
   AntigravityBackgroundTracker,
   detectAntigravityQuotaError,
@@ -46,7 +47,11 @@ test('AntigravityProjection tracks IsDaemon, non-daemon async commands, schedule
       itemId: 'daemon-1',
       callId: 'daemon-1',
       toolName: 'run_command',
-      input: { CommandLine: 'python3 -m http.server 8346', IsDaemon: true, WaitMsBeforeAsync: 500 },
+      input: {
+        CommandLine: 'python3 -m http.server 8346',
+        IsDaemon: true,
+        WaitMsBeforeAsync: 500,
+      },
       raw,
     });
     proj.applyDelta({
@@ -121,10 +126,12 @@ test('AntigravityProjection tracks IsDaemon, non-daemon async commands, schedule
       raw,
     });
     expect(proj.snapshot().backgroundTasks).toHaveLength(2);
-    expect(proj.snapshot().backgroundTasks?.find((t) => t.callId === 'daemon-1')?.state).toBe(
-      'running',
-    );
-    expect(proj.snapshot().backgroundTasks?.find((t) => t.callId === 'async-1')).toMatchObject({
+    expect(
+      proj.snapshot().backgroundTasks?.find((t) => t.callId === 'daemon-1')?.state,
+    ).toBe('running');
+    expect(
+      proj.snapshot().backgroundTasks?.find((t) => t.callId === 'async-1'),
+    ).toMatchObject({
       callId: 'async-1',
       command: 'sleep 12; echo bg-finished',
       isDaemon: false,
@@ -142,7 +149,9 @@ test('AntigravityProjection tracks IsDaemon, non-daemon async commands, schedule
       outcome: 'success',
       raw,
     });
-    expect(proj.snapshot().backgroundTasks?.find((t) => t.callId === 'async-1')).toMatchObject({
+    expect(
+      proj.snapshot().backgroundTasks?.find((t) => t.callId === 'async-1'),
+    ).toMatchObject({
       state: 'exited',
       exitCode: 0,
       outputPreview: 'bg-finished',
@@ -202,9 +211,9 @@ test('AntigravityProjection tracks IsDaemon, non-daemon async commands, schedule
       text: 'All your subagents and background tasks have been stopped.',
       raw,
     });
-    expect(proj.snapshot().backgroundTasks?.find((t) => t.callId === 'daemon-1')?.state).toBe(
-      'stopped',
-    );
+    expect(
+      proj.snapshot().backgroundTasks?.find((t) => t.callId === 'daemon-1')?.state,
+    ).toBe('stopped');
 
     // 6. Quota error classifier positive + negative controls
     expect(
@@ -239,7 +248,9 @@ test('AntigravityProjection tracks IsDaemon, non-daemon async commands, schedule
       ),
     ).toBe(true);
     expect(tracker.backgroundTasks[0]?.pid).toBe(42424);
-    expect(tracker.reconcileProcesses([], Date.parse('2026-11-29T09:00:05.000Z'))).toBe(true);
+    expect(tracker.reconcileProcesses([], Date.parse('2026-11-29T09:00:05.000Z'))).toBe(
+      true,
+    );
     expect(tracker.backgroundTasks[0]?.state).toBe('exited');
     expect(tracker.backgroundTasks[0]?.endedAt).toBe('2026-11-29T09:00:05.000Z');
 
@@ -279,7 +290,9 @@ test('AntigravityProjection tracks IsDaemon, non-daemon async commands, schedule
       nativeSelection: null,
       backgroundTasks: oversizedTasks,
     });
-    const parsedFrame = JSON.parse(frame.data) as { backgroundTasks?: unknown[] };
+    const parsedFrame = z
+      .looseObject({ backgroundTasks: z.array(z.unknown()).optional() })
+      .parse(JSON.parse(frame.data));
     expect((parsedFrame.backgroundTasks ?? []).length).toBeLessThan(32);
   } finally {
     rmSync(f.dir, { recursive: true, force: true });
@@ -464,14 +477,16 @@ test('AntigravityOwner surfaces quota failure, post-settle autonomous turn, back
       await Bun.sleep(25);
     }
     const postNative = readControlNative(f.m, target, null);
-    expect(postNative.backgroundTasks?.find((t) => t.callId === 'bg-sleep-1')).toMatchObject({
+    expect(
+      postNative.backgroundTasks?.find((t) => t.callId === 'bg-sleep-1'),
+    ).toMatchObject({
       state: 'exited',
       exitCode: 0,
       outputPreview: 'bg-done',
     });
-    expect(postNative.scheduledWaits?.find((w) => w.callId === 'sched-post-1')?.state).toBe(
-      'fired',
-    );
+    expect(
+      postNative.scheduledWaits?.find((w) => w.callId === 'sched-post-1')?.state,
+    ).toBe('fired');
     const finalPostSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
     expect(finalPostSnap?.turn).toMatchObject({
       autonomous: true,
@@ -494,9 +509,9 @@ test('AntigravityOwner surfaces quota failure, post-settle autonomous turn, back
       await Bun.sleep(25);
     }
     const beforeStop = readControlNative(f.m, target, null);
-    expect(beforeStop.backgroundTasks?.find((t) => t.callId === 'daemon-live-1')?.state).toBe(
-      'running',
-    );
+    expect(
+      beforeStop.backgroundTasks?.find((t) => t.callId === 'daemon-live-1')?.state,
+    ).toBe('running');
     const textRecord = beforeStop.baseline.find(
       (r) => r.kind === 'assistant' && r.turnId === daemonTurn,
     );
@@ -528,9 +543,9 @@ test('AntigravityOwner surfaces quota failure, post-settle autonomous turn, back
     // Owner tick observes background-stop hint and marks task stopped
     await owner.tick();
     const afterStop = readControlNative(f.m, target, null);
-    expect(afterStop.backgroundTasks?.find((t) => t.callId === 'daemon-live-1')?.state).toBe(
-      'stopped',
-    );
+    expect(
+      afterStop.backgroundTasks?.find((t) => t.callId === 'daemon-live-1')?.state,
+    ).toBe('stopped');
 
     // Verify stopSession cleans up any surviving background process cleanly
     const stopOutcome = await stopSession(f.m, admitted.name);

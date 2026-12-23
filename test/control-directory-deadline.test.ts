@@ -8,9 +8,15 @@ import { createControlOperations } from '../src/control/operations.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
 import { ExternalStatusPublisher } from '../src/external/residentPublisher.ts';
 import { HOME } from '../src/util/home.ts';
+import { instance } from './helpers/present.ts';
 import { makeMachine } from './helpers.ts';
 
-const listing = (path: string) => ({ path, cursor: null, limit: 16, includeHidden: false });
+const listing = (path: string) => ({
+  path,
+  cursor: null,
+  limit: 16,
+  includeHidden: false,
+});
 
 /** A listing blocked in the kernel, as `opendir` is while macOS waits on its permission dialog. */
 function blockedListing() {
@@ -55,7 +61,9 @@ test('a listing blocked in the kernel ends its call and frees its read slot', as
     );
     // Four blocked listings: as many as there are read slots.
     const calls = ['a', 'b', 'c', 'd'].map((name) =>
-      control.operations.directories(listing(join(root, name))).catch((error: unknown) => error),
+      control.operations
+        .directories(listing(join(root, name)))
+        .catch((error: unknown) => error),
     );
     const refusals = await Promise.all(calls);
     for (const refusal of refusals)
@@ -65,10 +73,14 @@ test('a listing blocked in the kernel ends its call and frees its read slot', as
       'admitted',
     );
     // A blocked path, or a fifth one past the bound, is refused without a new system call.
-    await expect(control.operations.directories(listing(join(root, 'a')))).rejects.toMatchObject({
+    await expect(
+      control.operations.directories(listing(join(root, 'a'))),
+    ).rejects.toMatchObject({
       code: 'DIRECTORY_UNRESPONSIVE',
     });
-    await expect(control.operations.directories(listing(join(root, 'e')))).rejects.toMatchObject({
+    await expect(
+      control.operations.directories(listing(join(root, 'e'))),
+    ).rejects.toMatchObject({
       code: 'DIRECTORY_UNRESPONSIVE',
     });
     expect(blocked.started).toHaveLength(4);
@@ -105,8 +117,8 @@ test('the refusal says which folder is waiting on macOS permission and which is 
       20,
     ).catch((error: unknown) => error);
     expect(elsewhere).toMatchObject({ code: 'DIRECTORY_UNRESPONSIVE' });
-    expect((elsewhere as Error).message).toContain('slow or unreachable');
-    expect((downloads as Error).message).toContain(
+    expect(instance(elsewhere, Error).message).toContain('slow or unreachable');
+    expect(instance(downloads, Error).message).toContain(
       process.platform === 'darwin' ? 'macOS' : 'slow or unreachable',
     );
   } finally {

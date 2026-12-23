@@ -1,10 +1,17 @@
 import { z } from 'zod';
-import { machineConfigPath, resolveMonitoringLocation } from '../../../config/location.ts';
+import {
+  machineConfigPath,
+  resolveMonitoringLocation,
+} from '../../../config/location.ts';
 import { MonitoringFileError, readBoundedFile } from '../../../monitoring/nativeFile.ts';
 import { NATIVE_RUNTIME_MAX_BYTES } from '../../../runtime/projectionSchema.ts';
 import { ownedCodexStatusPath } from './paths.ts';
 import type { OwnedCodexRead } from './schema.ts';
-import { unavailableOwnedCodex, validateOwnedCodex, validateOwnedCodexLiveness } from './status.ts';
+import {
+  unavailableOwnedCodex,
+  validateOwnedCodex,
+  validateOwnedCodexLiveness,
+} from './status.ts';
 
 export const OwnedCodexReadOptionsSchema = z
   .object({
@@ -17,7 +24,10 @@ export const OwnedCodexReadOptionsSchema = z
 export type OwnedCodexReadOptions = z.infer<typeof OwnedCodexReadOptionsSchema>;
 
 type Waiter = (result: OwnedCodexRead) => void;
-const reads = new Map<string, { waiters: Set<Waiter>; active: Promise<OwnedCodexRead> }>();
+const reads = new Map<
+  string,
+  { waiters: Set<Waiter>; active: Promise<OwnedCodexRead> }
+>();
 let pending = 0;
 
 async function readConfig(path: string): Promise<string> {
@@ -50,7 +60,9 @@ async function readOnce(session: string, threadId: string): Promise<OwnedCodexRe
     }
     return validateOwnedCodex(bytes, { machine: location.rcPrefix, session, threadId });
   } catch (error) {
-    return unavailableOwnedCodex(error instanceof MonitoringFileError ? error.reason : 'invalid');
+    return unavailableOwnedCodex(
+      error instanceof MonitoringFileError ? error.reason : 'invalid',
+    );
   }
 }
 
@@ -60,7 +72,8 @@ export function readCodexRuntime(input: OwnedCodexReadOptions): Promise<OwnedCod
   if (!parsed.success) return Promise.resolve(unavailableOwnedCodex('invalid'));
   const options = parsed.data;
   if (options.signal?.aborted) return Promise.resolve(unavailableOwnedCodex('cancelled'));
-  if (pending >= 128 || reads.size >= 128) return Promise.resolve(unavailableOwnedCodex('busy'));
+  if (pending >= 128 || reads.size >= 128)
+    return Promise.resolve(unavailableOwnedCodex('busy'));
   const key = JSON.stringify([machineConfigPath(), options.session, options.threadId]);
   const timeoutMs = options.timeoutMs ?? 250;
   const deadline = performance.now() + timeoutMs;

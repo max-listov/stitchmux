@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { present } from './helpers/present.ts';
 
 /**
  * `src/commands/` reads command lines and prints answers; nothing else depends on it.
@@ -19,8 +20,9 @@ test('only the CLI entry and the commands themselves import from src/commands', 
     const path = join(src, file);
     if (path.startsWith(`${commands}/`) || file === 'cli.ts') continue;
     for (const [, spec] of readFileSync(path, 'utf8').matchAll(/from '(\.[^']+)'/g)) {
-      const target = resolve(dirname(path), spec as string);
-      if (target.startsWith(`${commands}/`)) offenders.push(`${file} → ${relative(src, target)}`);
+      const target = resolve(dirname(path), present(spec, 'spec'));
+      if (target.startsWith(`${commands}/`))
+        offenders.push(`${file} → ${relative(src, target)}`);
     }
   }
   expect(offenders).toEqual([]);

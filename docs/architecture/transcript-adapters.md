@@ -1,57 +1,76 @@
 ---
-title: Транскрипт-адаптеры (мульти-агент)
-description: Как stitchmux читает историю сессии разных агентских CLI (Claude Code, Codex) через единый контракт
+title: Transcript adapters (multi-agent)
+description: How stitchmux reads the session history of different agent CLIs (Claude Code, Codex) through a single contract
 type: architecture
 status: active
 created: 2026-06-09
 updated: 2026-11-11 09:42 +07:00
 ---
 
-# Транскрипт-адаптеры
+# Transcript adapters
 
-`stats.usage` читает [канонический usage ledger](usage.md), как CLI/control и расход субагентов.
-Usage display-блоков не суммируется: native message identity и cumulative semantics обрабатывает
-один reducer. Index/checkpoint и usage contributions публикуются атомарно в SQLite cache.
+`stats.usage` reads the [canonical usage ledger](usage.md), like the CLI/control and subagent usage.
+The usage of display blocks is not summed: the native message identity and the cumulative semantics are handled by
+one reducer. The index/checkpoint and the usage contributions are published atomically in the SQLite cache.
 
-stitchmux агент-агностичен: сессию может бэкать разный агентский CLI. Их форматы истории
-**структурно разные**, поэтому чтение идёт через **адаптер на формат + единый контракт**
-`TranscriptMessage` (Zod, `agent/transcript/messageSchema.ts`). Никакого union-парсера с if-ветками.
+stitchmux is agent-agnostic: a session may be backed by different agent CLIs. Their history formats are
+**structurally different**, so reading goes through an **adapter per format + a single contract**
+`TranscriptMessage` (Zod, `agent/transcript/messageSchema.ts`). No union parser with if branches.
 
-## Контракт
+## Contract
 
 `TranscriptMessage`: `{ id, seq, createdAt, role, kind, text, title, toolName, toolCallId, status, rawType }`.
 - `role`: user · assistant · tool · system · unknown
 - `kind`: message · tool_call · tool_result · thinking · event · unknown
 
-Это же сообщение переиспользуется как `lastMessage` в `list --json` («где остановилось»).
+The same message is reused as `lastMessage` in `list --json` ("where it left off").
 
-### Картинки в Claude JSONL
+### Pictures
 
-Поле `image` описывает самостоятельную картинку; optional `resultImages` описывает картинки
-результата инструмента на той же `TranscriptImageSchema` (`address`, `mediaType`, `bytes`,
-`digest`, `unavailable`). Без таких картинок ключ отсутствует. Байты в сообщения не включаются;
-`resultText` сохраняет текстовые маркеры `[image]`.
+The `image` field describes a standalone image; the optional `resultImages` describes the images of
+a tool result on the same `TranscriptImageSchema` (`address`, `mediaType`, `bytes`,
+`digest`, `unavailable`). Without such images the key is absent. The bytes are not included in messages;
+`resultText` keeps the `[image]` text markers.
 
-Адаптер собирает дескрипторы из исходного `tool_result.content` до clipping текста и связывает
-их с `tool_call` по `tool_use_id`. Если вызов за границей окна, дескрипторы остаются на
-самостоятельном `tool_result`. Картинки не добавляют пользовательских сообщений и не меняют
-счётчики usage/stats. Control transcript и CLI JSON используют тот же контракт.
+Claude Code and Codex keep pictures in their transcripts. The adapter collects the descriptors from the
+original result before text clipping and links them to the `tool_call` by the id of the call. If the call is beyond the window boundary, the descriptors stay
+on the standalone `tool_result`. Images add no user messages and do not change the
+usage/stats counters. The control transcript and the CLI JSON use the same contract.
 
-`stitchmux transcript <target> --image <address>` выдаёт одну картинку как data URL. Адрес обычной
-картинки — `<entry-uuid>#<outer>`; адрес картинки результата — `<entry-uuid>#<outer>/<inner>`.
-Оба индекса — позиции исходных блоков, включая текст: `outer` в `message.content`, `inner`
-в `tool_result.content`. Адрес не зависит от пагинации или лимита текста; потребитель передаёт
-его обратно целиком. Путь к локальному файлу или внешний URL в адресе не допускается.
+### Files a call changed
 
-`src/agent/claude/images.ts` владеет адресацией, описанием и чтением. Источник base64 ограничен
-8 MiB декодированных байт; размер учитывает padding, digest — SHA-256 encoded content.
-Неизвестный источник — `unsupported-source`, повреждённые данные/адрес или отсутствующая
-запись — `malformed`, превышение лимита — `too-large`. URL-source не скачивается.
-Descriptor и reader применяют одинаковые проверки. Выдача CLI ждёт завершения записи в stdout,
-чтобы pipe получил целый data URL. Offset/stats index не хранит сообщения; добавление
-дескрипторов не требует смены parser revision или массовой перестройки индексов.
+The optional `changes` of a `tool_call` is a list of `{ path, change, added, removed }`, where `change` is
+`created`, `edited` or `deleted`. The source is only the runtime's own records, the words of the command are not
+parsed (`src/agent/transcript/changedFiles.ts`):
 
-## Интерфейс provider (`src/agent/index.ts`)
+- Claude Code: an edit's `structuredPatch` and a shell command's `bashEditDiff`, so an edit through
+  `python` or `perl` is visible too. The first files of a large edit have a diff, for the rest
+  `added` and `removed` are `null` — the runtime did not count them.
+- Codex: completed `FileChange` items; they go into the rollout between the call and its output and
+  belong to the last unclosed call.
+
+The runtime wrote nothing — `changes` is taken from the edit itself if its tool names the file
+(`namedChange` in `step.ts`); otherwise there is no key. A call beyond the window boundary leaves `changes` on the `tool_result`.
+
+`transcript.image` returns one picture by its address, on any machine of the fleet, as `mediaType`, `digest`
+and `base64`; `stitchmux transcript <target> --image <address>` prints it as a data URL. An address is
+`<record>#<block>`, or `<record>#<block>/<part>` for a picture inside a Claude Code result; the numbers are
+positions of the original blocks, including text. The record is an entry's `uuid` for Claude Code, and the
+id of a message or of a call for Codex, whose `ImageView` events name only files that may be gone. The
+address does not depend on pagination or the text limit; the consumer passes it back whole. A local file
+path or an external URL is not allowed in the address.
+
+`src/agent/transcript/pictures.ts` owns addressing and description, `images.ts` of each adapter where the
+bytes are, and `src/context/transcriptImage.ts` finds the record without reading the rest of the file as
+text. The base64 source is limited to
+8 MiB of decoded bytes; the size accounts for padding, the digest is the SHA-256 of the encoded content.
+An unknown source is `unsupported-source`, corrupted data/address or a missing
+entry is `malformed`, exceeding the limit is `too-large`. A URL source is not downloaded.
+The descriptor and the reader apply the same checks. The CLI output waits for the write to stdout to finish,
+so that the pipe receives a whole data URL. The offset/stats index does not store messages; adding
+descriptors does not require a parser revision change or a mass rebuild of indexes.
+
+## The provider interface (`src/agent/index.ts`)
 
 ```ts
 interface AgentProvider {
@@ -65,425 +84,445 @@ interface AgentProvider {
   scanPane(paneText): PaneScan;
 }
 ```
-Выбор provider — по `Session.agent` (`getProvider`/`providerFor`). IO + tail/cursor-окно живут в
-`src/agent/transcript/transcriptRead.ts` (`readTranscriptFile`); managed lookup и previews остаются в
-`src/agent/index.ts` (`readTranscript` / `lastTranscriptMessage` / `sessionUsedTokens`). Format
-adapters остаются чистыми трансформами. `detect(lines)` — сниффер формата по содержимому для
-неизвестного исторического файла.
+The provider is chosen by `Session.agent` (`getProvider`/`providerFor`). IO + the tail/cursor window live in
+`src/agent/transcript/transcriptRead.ts` (`readTranscriptFile`); the managed lookup and previews stay in
+`src/agent/index.ts` (`readTranscript` / `lastTranscriptMessage` / `sessionUsedTokens`). The format
+adapters stay pure transforms. `detect(lines)` is a format sniffer by content for an
+unknown historical file.
 
-Окно строк у всех адаптеров обходит `transcriptEntries` (`src/agent/transcript/lines.ts`):
-абсолютный номер строки — курсор (`transcript --cursor` возвращает его же), пустые, недописанные
-и не-объектные строки пропускаются. Адаптер решает только, что значит запись.
+The line window of all adapters goes through `transcriptEntries` (`src/agent/transcript/lines.ts`):
+the absolute line number is the cursor (`transcript --cursor` returns the same), empty, unfinished
+and non-object lines are skipped. The adapter decides only what an entry means.
 
-Раскладка `src/agent/`: `<provider>/` — адаптеры провайдеров; `transcript/` — чтение, индекс,
-сниффер формата, нормализация и сводки инструментов; `launch/` — входы запуска, stamp, окружение
-сессии (`providerLaunchEnv`) и ssh-агент; `prompt/` — managed prompt и его модули; `index.ts` —
-реестр провайдеров; у Codex процесс-владелец App Server — отдельная папка `codex/owned/`.
-Файлы статуса сессии живут в `src/session/` (`status.ts`, `metricsFile.ts`), подпись модели — в
+The layout of `src/agent/`: `<provider>/` — the provider adapters; `transcript/` — reading, the index,
+the format sniffer, normalization and tool summaries; `launch/` — launch inputs, the stamp, the session
+environment (`providerLaunchEnv`) and the ssh agent; `prompt/` — the managed prompt and its modules; `index.ts` —
+the provider registry; for Codex the App Server owner process has a separate folder `codex/owned/`.
+The session status files live in `src/session/` (`status.ts`, `metricsFile.ts`), the model label in
 `src/inventory/` (`modelName.ts`, `vendor.ts`).
 
 ## Exact external selection
 
-`stitchmux transcript 'external:<provider>:<machine>#<UUID>' --json` принимает точный key
-из inventory для Codex и Claude. Встроенная machine выбирает existing fleet transport,
-provider выбирает штатный parser. Это storage selector, не managed session alias и не
-новый write address. Remote hop сохраняет key целиком; cwd/path не принимаются от caller.
+`stitchmux transcript 'external:<provider>:<machine>#<UUID>' --json` accepts the exact key
+from the inventory for Codex and Claude. The built-in machine selects the existing fleet transport,
+the provider selects the regular parser. This is a storage selector, not a managed session alias and not a
+new write address. The remote hop keeps the key whole; cwd/path are not accepted from the caller.
 
-`stitchmux transcript app/<UUID> --json --tail 3` и форма с префиксом машины
-`<machine>:app/<UUID>` читают persisted Codex JSONL без adopt, fork, запуска provider или записи
-managed registry. Имя задачи и cwd не участвуют в lookup. Как и явный CLI `external`, чтение
-не требует включения автоматического fleet scanning через `externalInventory`. Доступ задаётся
-host account и разрешённым remote CLI transport; managed UUID требует managed address.
-Service API `external.history` сохраняет собственный access policy и не расширяется этой командой.
+`stitchmux transcript app/<UUID> --json --tail 3` and the form with a machine prefix
+`<machine>:app/<UUID>` read the persisted Codex JSONL without adopt, fork, starting the provider or writing the
+managed registry. The task name and cwd do not take part in the lookup. Like the explicit CLI `external`, the read
+does not require enabling automatic fleet scanning through `externalInventory`. Access is set by the
+host account and the allowed remote CLI transport; a managed UUID requires a managed address.
+The service API `external.history` keeps its own access policy and is not widened by this command.
 
-`src/external/storage.ts` владеет общим с external-content lookup: configured root,
-не более 8192 entries и восьми уровней, exact UUID filename и совпадающая metadata identity.
-Codex проверяет первую `session_meta`; Claude — bounded metadata с `sessionId`.
-Claude registry UUID и native continuation ID исключены из external read одинаково.
-Требуются same-user regular file и отсутствие group/world write; symlink не обходится.
-`src/external/transcript.ts` подключает подтверждённый файл к общему line reader.
+`src/external/storage.ts` owns what is shared with the external-content lookup: the configured root,
+no more than 8192 entries and eight levels, the exact UUID filename and a matching metadata identity.
+Codex checks the first `session_meta`; Claude — bounded metadata with `sessionId`.
+The Claude registry UUID and the native continuation ID are excluded from the external read equally.
+A same-user regular file and the absence of group/world write are required; a symlink is not bypassed.
+`src/external/transcript.ts` connects the confirmed file to the shared line reader.
 
-Tail и backward limit ограничены 1000 строками. `seq` и `--cursor` — абсолютные номера
-завершённых JSONL-строк; `--before LINE --limit N` читает предыдущее окно. Незавершённая последняя
-строка появится только после newline. Первый запрос индексирует файл потоково, последующие
-индексируют append; forward cursor сохраняет существующее значение «всё после LINE».
+The tail and backward limits are capped at 1000 lines. `seq` and `--cursor` are absolute numbers
+of completed JSONL lines; `--before LINE --limit N` reads the previous window. An unfinished last
+line appears only after a newline. The first request indexes the file in a streaming fashion, subsequent ones
+index the append; the forward cursor keeps the existing meaning "everything after LINE".
 
-Индекс строк выбирается по явному provider и лежит в `<cache>/stitchmux/transcript-index/`: revision 1
-— `<sha256(path)>.sqlite`, revision n — `<sha256(path)>-v<n>.sqlite`. Claude и Codex на revision 2:
-парсер Claude не считает сообщениями копии запросов к модели (`api-request-blob`), парсер Codex
-читает custom tool calls. Счётчики `stats` — нарастающий итог по файлу, поэтому уже посчитанное
-исправляет только пересборка: смена revision даёт индексу новое имя, и файл читается целиком один
-раз при первом обращении; usage-факты строятся заново в том же новом хранилище, старое никто не
-читает. Namespace и сохранённая revision
-меняются только при изменении семантики соответствующего парсера; metadata проверяет revision
-вместе с provider. Готовые offsets/statistics неизменившегося парсера переиспользуются без
-повторного чтения истории. Путь транскрипта записан в метаданных (`source`). Демон раз в сутки (первый раз — через минуту после старта)
-убирает кэш (`pruneTranscriptIndexes`): индекс, чей записанный транскрипт исчез; индекс, построенный
-ушедшей parser revision; индекс, который 14 дней никто не продвигал; файлы прежнего JSON-формата. Индекс открывается ради `source` только
-после суток покоя: закрытие последнего соединения с базой в WAL-режиме может снять её журнал из-под
-пишущего. Проход уступает цикл каждые 100 индексов. Удалённый индекс, чей транскрипт ещё читают,
-перестраивается при следующем чтении — это цена прохода по файлу, не потеря данных.
-`--last-message` возвращает последний assistant text из bounded окна; external `--image`
-явно не поддерживается. Это полный transcript projection, не authored-text external.history API
-с его отдельным revision-pinned byte cursor.
+The line index is chosen by the explicit provider and lies in `<cache>/stitchmux/transcript-index/`: revision 1
+is `<sha256(path)>.sqlite`, revision n is `<sha256(path)>-v<n>.sqlite`. Claude and Codex are on revision 2:
+the Claude parser does not count copies of model requests (`api-request-blob`) as messages, the Codex parser
+reads custom tool calls. The `stats` counters are a running total over the file, so what is already counted
+is corrected only by a rebuild: a revision change gives the index a new name, and the file is read whole once
+at the first access; the usage facts are rebuilt in the same new storage, nobody
+reads the old one. The namespace and the stored revision
+change only when the semantics of the corresponding parser change; the metadata checks the revision
+together with the provider. Ready offsets/statistics of an unchanged parser are reused without
+re-reading the history. The transcript path is recorded in the metadata (`source`). Once a day (the first time a minute after start) the daemon
+prunes the cache (`pruneTranscriptIndexes`): an index whose recorded transcript is gone; an index built by
+a departed parser revision; an index that nobody has advanced for 14 days; files of the former JSON format. An index is opened for its `source` only
+after a day of rest: closing the last connection to a database in WAL mode can remove its journal from under
+a writer. The pass yields the loop every 100 indexes. A deleted index whose transcript is still being read
+is rebuilt on the next read — this is the cost of a pass over the file, not a loss of data.
+`--last-message` returns the last assistant text from the bounded window; external `--image`
+is explicitly unsupported. This is a full transcript projection, not the authored-text external.history API
+with its separate revision-pinned byte cursor.
 
-Роль `user` означает native роль записи, а не криптографическое доказательство, что
-текст напечатал человек: caller проверяет происхождение разрешения отдельно. Отсутствующая
-native отметка времени остаётся null; время чтения не подставляется вместо неё.
+The `user` role means the native role of the entry, not a cryptographic proof that a person
+typed the text: the caller checks the origin of the permission separately. A missing
+native timestamp stays null; the read time is not substituted for it.
 
-Stored transcript: `source.available=true`, `kind=codex-jsonl|claude-jsonl`, exit 0; пустое успешно прочитанное
-окно остаётся доступным. Missing: `source.available=false`, error `transcript file not found`.
-Unreadable, invalid metadata, ambiguous identity или смена файла: false и `transcript file unreadable`.
-В обоих отказах JSON содержит пустые messages и null cursor, exit 1; неизвестные cwd/path — пустые
-строки. Неверный UUID и managed identity дают явный CLI refusal. Для external `session.rc`
-содержит переданный inventory key либо exact `<machine>:app/<UUID>`; managed RC labels не меняются.
-Неподдержанный provider возвращает `external transcript provider is unsupported`, exit 1.
+Stored transcript: `source.available=true`, `kind=codex-jsonl|claude-jsonl`, exit 0; an empty successfully read
+window stays available. Missing: `source.available=false`, error `transcript file not found`.
+Unreadable, invalid metadata, ambiguous identity or a file change: false and `transcript file unreadable`.
+In both refusals the JSON contains empty messages and a null cursor, exit 1; unknown cwd/path are empty
+strings. An invalid UUID and a managed identity give an explicit CLI refusal. For external, `session.rc`
+contains the passed inventory key or the exact `<machine>:app/<UUID>`; managed RC labels do not change.
+An unsupported provider returns `external transcript provider is unsupported`, exit 1.
 
 ## Custom tools Codex
 
-Codex adapter сохраняет `custom_tool_call` с текстовым `input` и объединяет
-`custom_tool_call_output` по native `call_id`, как обычные function calls. Structured output
-преобразуется в текстовые блоки; нетекстовые части получают явные маркеры. Native error
-остаётся ошибкой, а вызов без результата остаётся незавершённым. При чтении разных окон
-результат связывается через общий fold, без выдуманной завершённости.
+The Codex adapter keeps `custom_tool_call` with a text `input` and merges
+`custom_tool_call_output` by the native `call_id`, like ordinary function calls. Structured output
+is converted into text blocks; non-text parts get explicit markers. A native error
+stays an error, and a call without a result stays unfinished. When different windows are read,
+the result is linked through a shared fold, with no invented completeness.
 
-`text-limit` ограничивает каждую возвращаемую текстовую запись. Полнота последовательности
-не обещает неограниченный текст, скрытое reasoning или бинарные image payloads. Derived index
-имеет schema version 2 и отдельное имя файла: reader другой версии не получает несовместимый
-cache. Невалидный или прежний индекс перестраивается из неизменённого provider transcript.
-`test/codex-custom-transcript.test.ts` проверяет calls, ошибки, результаты в разных окнах,
-malformed записи и пересборку индекса.
+`text-limit` limits every returned text entry. The completeness of the sequence
+does not promise unlimited text, hidden reasoning or binary image payloads. The derived index
+has schema version 2 and a separate file name: a reader of another version does not get an incompatible
+cache. An invalid or former index is rebuilt from the unchanged provider transcript.
+`test/codex-custom-transcript.test.ts` checks calls, errors, results in different windows,
+malformed entries and the index rebuild.
 
-## Нативные рантаймы без файла транскрипта
+## Native runtimes without a transcript file
 
-Часть нативных рантаймов не пишет jsonl: openCode и custom хранят переписку в собственной
-структурированной истории. Для них `stitchmux transcript` и control `transcript.read` отвечают из
-того же feed, что и `history.read`, а не ищут несуществующий файл. Признак ветки — источник, а не
-режим: `providerFor(session).historyFile(session, m) === null`. Это НЕ `hasNativeRuntime`:
-codex app-server нативен, но его rollout-файл настоящий, и уводить его на feed значило бы
-обменять рабочий транскрипт на частичный.
+Some native runtimes do not write jsonl: openCode and custom keep the conversation in their own
+structured history. For them `stitchmux transcript` and the control `transcript.read` answer from
+the same feed as `history.read`, and do not look for a non-existent file. The branch's criterion is the source, not the
+mode: `providerFor(session).historyFile(session, m) === null`. This is NOT `hasNativeRuntime`:
+the codex app-server is native, but its rollout file is real, and moving it to the feed would mean
+trading a working transcript for a partial one.
 
-Окно собирает `src/context/transcriptWindow.ts`. Рантайм листает историю назад (первая страница —
-самые новые записи, курсор ведёт к более старым), поэтому читатель забирает страницы до
-`completeness: complete` и разворачивает их порядок: получается вся переписка по возрастанию.
-Над ней применяется та же арифметика `tail`/`cursor`/`before`/`limit`, что и над строками файла,
-и `seq` — абсолютный номер записи, так что курсор потребителя сохраняет смысл. `mtimeMs` равен
-`null` (у feed нет времени файла), `source.kind` — `<agent>-native`.
-`src/context/nativeTranscriptHistory.ts` принимает только полную цепочку: без пропущенных
-entries, повторных item IDs/cursors, смены native identity/revision и противоречивых границ.
-Без начала беседы абсолютная нумерация невозможна: неполный суффикс не получает seq/cursor.
-Чтение ограничено общим deadline 5 секунд, 65 536 entries и 32 MiB сериализованных entries.
-Превышение бюджета, `unknown` или неполная цепочка дают `source.available=false`, не успешное
-пустое окно. Внешняя отмена действует и при ожидании mailbox-lock. При большой истории,
-не помещающейся в эти бюджеты, для постраничного чтения предназначен `history.read`.
+The window is assembled by `src/context/transcriptWindow.ts`. The runtime pages the history backwards (the first page is
+the newest entries, the cursor leads to older ones), so the reader takes pages until
+`completeness: complete` and reverses their order: the whole conversation ascending results.
+The same `tail`/`cursor`/`before`/`limit` arithmetic as over the lines of a file is applied over it,
+and `seq` is the absolute number of the entry, so the consumer's cursor keeps its meaning. `mtimeMs` is
+`null` (the feed has no file time), `source.kind` is `<agent>-native`.
+`src/context/nativeTranscriptHistory.ts` accepts only a complete chain: without skipped
+entries, repeated item IDs/cursors, a change of native identity/revision and contradictory boundaries.
+Without the beginning of the conversation absolute numbering is impossible: an incomplete suffix gets no seq/cursor.
+The read is limited by a shared 5-second deadline, 65,536 entries and 32 MiB of serialized entries.
+Exceeding the budget, `unknown` or an incomplete chain give `source.available=false`, not a successful
+empty window. An external cancellation acts also while waiting for the mailbox lock. For a large history
+that does not fit these budgets, `history.read` is intended for paged reading.
 
-OpenCode native pagination (`src/context/opencodeHistory.ts`) ограничивает число **parts**, а
-не только сообщений. Страница возвращает новейшие parts; cursor сохраняет opaque upstream
-cursor и пары native message/part IDs для оставшегося префикса. Продолжение читает эти ID через
-тот же authenticated SDK, не перечитывает изменившуюся голову списка и не хранит копии текста.
-Чтение оставшегося суффикса имеет concurrency не выше восьми. Удалённый anchor отвергается;
-generation/revision проверяет общий history cursor. Текстовые и image-бюджеты feed сохраняются:
-полнота последовательности entries не означает неограниченный объём текста каждой записи.
+OpenCode native pagination (`src/context/opencodeHistory.ts`) limits the number of **parts**, and
+not only messages. A page returns the newest parts; the cursor keeps the opaque upstream
+cursor and the pairs of native message/part IDs for the remaining prefix. The continuation reads these IDs through
+the same authenticated SDK, does not re-read the changed head of the list and does not store copies of the text.
+Reading the remaining suffix has a concurrency of no more than eight. A deleted anchor is rejected;
+the generation/revision is checked by the shared history cursor. The feed's text and image budgets are kept:
+the completeness of the sequence of entries does not mean an unlimited volume of text in each entry.
 
-Claude в нативном режиме остаётся файловым: рантайм пишет собственный jsonl рядом со своими
-`projects`, и его читает тот же claude-парсер по `nativeTranscriptPath`, с абсолютными строками.
-Он не проходит через feed. Неподдержанный `--agent` (субагент) для не-Claude нативного рантайма
-даёт `unavailable` со словами «this runtime keeps no agent transcripts»; у Claude нативного
-субагентский файл лежит рядом с основным и читается тем же путём.
+Claude in native mode stays file-based: the runtime writes its own jsonl next to its
+`projects`, and the same claude parser reads it by `nativeTranscriptPath`, with absolute lines.
+It does not go through the feed. An unsupported `--agent` (a subagent) for a non-Claude native runtime
+gives `unavailable` with the words "this runtime keeps no agent transcripts"; for Claude native
+the subagent file lies next to the main one and is read by the same path.
 
-Отсутствие живого владельца — это «не знаю», а не «пусто»: если feed недоступен, ответ
-`available: false` с названной причиной, а не пустая успешная лента.
+The absence of a live owner is "I don't know", not "empty": if the feed is unavailable, the answer is
+`available: false` with a named reason, and not an empty successful stream.
 
-## Поиск по истории (`transcript --grep`)
+## History search (`transcript --grep`)
 
-`stitchmux transcript <addr> --grep PATTERN` ищет по **всей** истории сессии тем же адресом, что и
-остальные чтения: managed, `machine:session`, App thread и `external:…`. Реализация —
-`src/context/transcriptSearch.ts` (поиск) и `src/commands/transcriptSearch.ts` (CLI, вывод).
+`stitchmux transcript <addr> --grep PATTERN` searches the **whole** history of a session by the same address as
+the other reads: managed, `machine:session`, App thread and `external:…`. The implementation is
+`src/context/transcriptSearch.ts` (the search) and `src/commands/transcriptSearch.ts` (CLI, output).
 
-Поиск не открывает хранилище сам: он читает через тот же window reader, что `--json`, окнами
-`--before/--limit`. Поэтому file-backed, нативный и внешний рантаймы дают один и тот же ответ о
-содержимом, а `seq` совпадения — это абсолютная строка, которую принимают `--before` и `--cursor`.
+The search does not open the storage itself: it reads through the same window reader as `--json`, in windows
+`--before/--limit`. So file-backed, native and external runtimes give the same answer about the
+content, and a match's `seq` is the absolute line that `--before` and `--cursor` accept.
 
-- **Что ищется.** Текст сообщения (`text`), аргументы инструмента (`input`) и его сложенный
-  результат (`output`). Аргументы раскодируются из JSON: строковые значения ищутся как написаны,
-  без `\n` и удвоенных `\`. id, uuid, пути, timestamp и прочая служебная часть записи не
-  ищутся.
-- **Диапазон.** По умолчанию — вся история. `--cursor`, `--before`, явный `--tail` сужают его.
-  Ответ всегда называет просмотренный диапазон и число сообщений, включая явный ноль: «не нашёл»
-  нельзя спутать с «не смотрел».
-- **Совпадения.** По умолчанию до 50, `--limit` до 1000; оставляются **новейшие**, итог считает
-  все и говорит, как дойти до более старых (`--before <SEQ самого старого показанного>`).
-- **Шаблон.** Регулярное выражение JavaScript; `-F` — литерал. Регистр smart-case: без заглавной
-  буквы — без учёта регистра (escape вроде `\S` заглавной не считается); `-i`/`-s` задают явно.
-  Пустой, некорректный или совпадающий с пустой строкой шаблон отклоняется до чтения.
-- **Фильтры.** `--role` и `--kind` принимают значения контракта через запятую; неизвестное
-  значение отклоняется со списком допустимых.
-- **Вывод.** Таблица `SEQ AGE ROLE KIND FIELD MATCH` с выдержкой вокруг первого совпадения
-  (`(+N)` — ещё совпадения в том же сообщении); на TTY совпадение подсвечено. `--json` — та же
-  шапка `session/source`, что у окна, плюс `query`, `scanned`, `total`, `truncated`, `matches`
-  с `excerpt: {before, match, after}`. Exit 0 — найдено, 1 — не найдено или не прочитано
-  (строка говорит, что именно).
+- **What is searched.** The message text (`text`), the tool arguments (`input`) and its folded
+  result (`output`). The arguments are decoded from JSON: string values are searched as written,
+  without `\n` and doubled `\`. The id, uuid, paths, timestamps and the other service part of the entry are not
+  searched.
+- **Range.** By default — the whole history. `--cursor`, `--before` and an explicit `--tail` narrow it.
+  The answer always names the range that was viewed and the number of messages, including an explicit zero: "found nothing"
+  cannot be confused with "did not look".
+- **Matches.** Up to 50 by default, `--limit` up to 1000; the **newest** are kept, the total counts
+  all and says how to reach the older ones (`--before <SEQ of the oldest shown>`).
+- **Pattern.** A JavaScript regular expression; `-F` is a literal. The case is smart-case: with no capital
+  letter — case-insensitive (an escape like `\S` does not count as a capital); `-i`/`-s` set it explicitly.
+  An empty, invalid or empty-string-matching pattern is rejected before reading.
+- **Filters.** `--role` and `--kind` accept the contract's values separated by commas; an unknown
+  value is rejected with a list of the allowed ones.
+- **Output.** A table `SEQ AGE ROLE KIND FIELD MATCH` with an excerpt around the first match
+  (`(+N)` — more matches in the same message); on a TTY the match is highlighted. `--json` is the same
+  `session/source` header as the window's, plus `query`, `scanned`, `total`, `truncated`, `matches`
+  with `excerpt: {before, match, after}`. Exit 0 — found, 1 — not found or not read
+  (the line says which).
 
-Файл читается пачками по ~32 МБ исходных байт (250–4000 строк), со сборкой мусора между ними:
-размер строки у Claude (~2 КБ) и Codex (~26 КБ) отличается на порядок, и число строк как единица
-давало либо медленный поиск, либо пик в 1,6 ГБ. Замер на всей истории: 94 МБ Claude — 0,4 с и
-217 МБ пика; 774 МБ Codex — 0,9 с и 571 МБ. Результат инструмента, попавший в следующую пачку
-после своего вызова, не складывается в вызов, а находится как отдельный `tool_result` на своей
-строке — текст и номер строки при этом верны. Нативный рантайм без индекса строк читается одним
-окном.
+The file is read in batches of ~32 MB of source bytes (250–4000 lines), with garbage collection between them:
+the line size of Claude (~2 KB) and Codex (~26 KB) differs by an order of magnitude, and the number of lines as the unit
+gave either a slow search or a peak of 1.6 GB. Measured on the whole history: 94 MB of Claude — 0.4 s and
+a 217 MB peak; 774 MB of Codex — 0.9 s and 571 MB. A tool result that landed in the next batch
+after its call is not folded into the call, but is found as a separate `tool_result` on its own
+line — the text and the line number are correct. A native runtime without a line index is read as one
+window.
 
-## Поиск по всем разговорам (`search`)
+## Search across all conversations (`search`)
 
-`stitchmux search` отвечает на вопрос, в котором ещё нет сессии: где это обсуждали, как это чинили,
-что вчера решили. Он читает **хранилище**, а не список сессий, поэтому видит разговоры, чья сессия
-удалена, заменена форком или никогда не была managed. Реализация — `src/context/storedConversations.ts`
-(перечень), `src/context/corpusSearch.ts` (чтение и совпадения), `src/context/corpusShards.ts`
-(раскладка по процессам), `src/commands/search.ts` (CLI, флот, вывод), `src/context/searchJournal.ts`
-(журнал поисков); wire-форма —
+`stitchmux search` answers a question in which there is no session yet: where this was discussed, how it was fixed,
+what was decided yesterday. It reads the **storage**, not the list of sessions, so it sees conversations whose session
+was deleted, replaced by a fork or never was managed. The implementation is `src/context/storedConversations.ts`
+(the enumeration), `src/context/corpusSearch.ts` (reading and matches), `src/context/corpusShards.ts`
+(the layout across processes), `src/commands/search.ts` (CLI, fleet, output), `src/context/searchJournal.ts`
+(the search journal); the wire form is
 `src/context/corpusSearchSchema.ts`.
 
-**Перечень разговоров машины.** Claude: каждый `<uuid>.jsonl` во всех известных profile roots
-(`knownProjectsDirs`). Codex: каждый `rollout-*.jsonl[.zst]` в `sessions` и соседнем
-`archived_sessions`, сгруппированные по треду. Транскрипты порождённых агентов (файлы рядом с
-сессией Claude) разговорами не считаются: это работа инструмента, она читается через `--agent`
-родителя.
+**The machine's list of conversations.** Claude: every `<uuid>.jsonl` in all known profile roots
+(`knownProjectsDirs`). Codex: every `rollout-*.jsonl[.zst]` in `sessions` and the neighbouring
+`archived_sessions`, grouped by thread. Transcripts of spawned agents (the files next to a
+Claude session) do not count as conversations: this is the tool's work, it is read through the parent's `--agent`.
 
-**Адрес.** Тот, который принимает `stitchmux transcript`: `<машина>:<имя>` для файла, который managed-
-сессия читает сейчас, и `external:<provider>:<машина>#<uuid>` для всего остального. Поле `lines`
-говорит, открывает ли адрес найденную строку: ранний или сжатый файл Codex и второй файл Claude
-под id, которым владеет сессия, ищутся, но построчно не читаются — в выводе `SEQ` у них `-`.
-Внешний читатель ищет id Claude во всех известных profile roots, начиная с корня машины.
+**Address.** The one that `stitchmux transcript` accepts: `<machine>:<name>` for the file that a managed
+session reads now, and `external:<provider>:<machine>#<uuid>` for everything else. The `lines` field
+says whether the address opens the found line: an early or compressed Codex file and a second Claude file
+under an id owned by a session are searched, but not read line by line — in the output their `SEQ` is `-`.
+The external reader looks for a Claude id in all known profile roots, starting with the machine's root.
 
-**Три вопроса одной командой.**
+**Three questions with one command.**
 
-- `search PATTERN` — строки: совпадения, сгруппированные под адресом разговора, с `SEQ`, возрастом,
-  ролью и выдержкой. Остаются новейшие `--limit` (50), итог считает все.
-- `search PATTERN --map` — где жила тема: строка на разговор со счётчиками (все, пользователя,
-  агента), первым днём, возрастом последнего совпадения и новейшей строкой. Считаются все
-  совпадения, а не только поместившиеся в `--limit`: тема, о которой говорили месяцами, даёт тысячи
-  строк, и новейшие пятьдесят все из этой недели.
-- `search --project X` или `search --since WHEN` без шаблона — конспект: каждое сообщение
-  пользователя и последний ответ агента на него, по порядку. Промежуточные реплики агента между
-  вызовами инструментов в конспект не входят.
+- `search PATTERN` — lines: the matches grouped under the conversation's address, with `SEQ`, age,
+  role and an excerpt. The newest `--limit` (50) are kept, the total counts all.
+- `search PATTERN --map` — where a topic lived: a row per conversation with counters (all, the user's,
+  the agent's), the first day, the age of the last match and the newest line. All matches are counted,
+  not only those that fit in `--limit`: a topic discussed for months gives thousands of
+  lines, and the newest fifty are all from this week.
+- `search --project X` or `search --since WHEN` without a pattern — an outline: each user
+  message and the agent's last answer to it, in order. The agent's intermediate lines between
+  tool calls are not part of the outline.
 
-**Что считается сказанным.** По умолчанию ищется вид `message` у ролей `user` и `assistant`:
-по объёму разговор — это вывод инструментов, и найденная там фраза редко тот разговор, который
-ищут. Текст, который harness вставил на сторону пользователя (reminder, вывод hook, уведомление о
-фоновой задаче, сводка после сжатия контекста, `environment_context` и инструкции Codex), поиск
-относит к роли `system`: это говорит harness, а не человек. `--kind` и `--role` выбирают иначе;
-названный `--kind` снимает предположение о роли, потому что роль результата инструмента — `tool`.
+**What counts as said.** By default the `message` kind of the `user` and `assistant` roles is searched:
+by volume a conversation is tool output, and a phrase found there is rarely the conversation that is
+being looked for. Text that the harness inserted on the user's side (a reminder, hook output, a notification about a
+background task, the summary after context compaction, `environment_context` and Codex instructions) the search
+assigns to the `system` role: this is said by the harness, not by a person. `--kind` and `--role` choose otherwise;
+a named `--kind` removes the assumption about the role, because the role of a tool result is `tool`.
 
-**Фильтры.** `--project` — часть рабочего каталога, имени сессии или проекта, который объявляет
-репозиторий каталога, без учёта регистра;
-`--since`/`--until` — `today`, `yesterday`, `7d`/`12h`/`2w`, день или timestamp (день — весь день
-в поясе машины); `--provider`; `--machine`/`--local`. Файл, в котором по времени последней записи
-не может быть сообщения из диапазона, и файл Codex, начатый позже конца диапазона, не читаются и
-считаются в `skippedFiles`. Сообщение без времени ни в один диапазон дат не входит.
+**Filters.** `--project` — a part of the working directory, the session name or the project declared by the
+directory's repository, case-insensitive;
+`--since`/`--until` — `today`, `yesterday`, `7d`/`12h`/`2w`, a day or a timestamp (a day is the whole day
+in the machine's timezone); `--provider`; `--machine`/`--local`. A file in which, by the time of its last record,
+there cannot be a message from the range, and a Codex file that started after the end of the range, are not read and are
+counted in `skippedFiles`. A message without a time falls into no date range.
 
-**Чтение.** Каждый файл читается потоком один раз, тем же парсером провайдера и тем же
-`matchMessage`, что у `transcript --grep`; строки нумеруются так же, как в индексе транскрипта,
-поэтому `SEQ` принимает `--before`. Индекса и фоновой работы между поисками нет. Парсеру не
-передаётся путь источника: с ним он открывает транскрипт каждого порождённого агента ради описания
-вызова, и это одно увеличивало чтение 5,8 ГБ с 10 до 46 с. Строки режутся по байту перевода строки:
-строка Codex доходит до 26 МБ и приходит кусками, склейка её как текста стоила квадрата длины
-(150 с на 2 ГБ при 7 с распаковки).
+**Reading.** Each file is read as a stream once, by the same provider parser and the same
+`matchMessage` as `transcript --grep`; the lines are numbered as in the transcript index,
+so `SEQ` is accepted by `--before`. There is no index and no background work between searches. The source path is not
+passed to the parser: with it, the parser opens the transcript of every spawned agent to describe
+the call, and that alone increased reading 5.8 GB from 10 to 46 s. Lines are cut at the newline byte:
+a Codex line reaches 26 MB and arrives in pieces, gluing it as text cost the square of the length
+(150 s on 2 GB with 7 s of decompression).
 
-**Процессы.** Чтение разговора — это декодирование и JSON-разбор на одном ядре. Разговоры
-независимы, поэтому раздаются по размеру нескольким копиям программы (`_search-shard`, до 6, одна
-на 512 МБ, одно ядро остаётся машине); каждая возвращает свои новейшие совпадения. Доля, чей
-процесс не ответил, читается в основном процессе — непрочитанной она не остаётся. Замер на 14,8 ГБ
-(269 разговоров, 271 файл): один процесс — 41–74 с в зависимости от загрузки машины, шесть —
-10–13 с; поиск за сутки по одному проекту — меньше секунды.
+**Processes.** Reading a conversation is decoding and JSON parsing on one core. Conversations are
+independent, so they are distributed by size among several copies of the program (`_search-shard`, up to 6, one
+per 512 MB, one core is left to the machine); each returns its newest matches. A share whose
+process did not answer is read in the main process — it does not stay unread. Measured on 14.8 GB
+(269 conversations, 271 files): one process — 41–74 s depending on the machine's load, six —
+10–13 s; a search over a day for one project takes under a second.
 
-**Чей разговор и весь текст.** Каждое совпадение и каждый разговор в `--json` несут `repository`
-(`owner/name` из `origin` рабочего каталога, пока каталог остаётся checkout), `project` — проект,
-который этот репозиторий называет своим в `.passport.json` (поля нет, если объявления нет), и
-`ofSession` — сессию,
-которой разговор принадлежит или принадлежал: читающую его сейчас либо ту, под чьим заголовком
-открывается файл, оставленный ею при `/clear`, форке или сжатии. Правила принадлежности — в
-[идентичности сессии](session-identity.md). `--full` кладёт в `text` весь текст сообщения вместо
-выдержки; без него `text` равен `null`. Вывод для человека `--full` не принимает: строка на
-совпадение целое сообщение не вмещает. `search --schema` печатает JSON Schema ответа (`answer`) и
-отчёта о поисках (`report`).
+**Whose conversation, and the whole text.** Each match and each conversation in `--json` carries `repository`
+(`owner/name` from the `origin` of the working directory, while the directory remains a checkout), `project` — the project
+that this repository calls its own in `.passport.json` (no field if there is no declaration), and
+`ofSession` — the session
+that the conversation belongs or belonged to: the one reading it now or the one under whose title
+the file it left at `/clear`, a fork or compaction is opened. The ownership rules are in
+[session identity](session-identity.md). `--full` puts the whole message text into `text` instead of an
+excerpt; without it `text` is `null`. `--full` is not accepted for human output: a line per
+match cannot hold a whole message. `search --schema` prints the JSON Schema of the answer (`answer`) and
+of the search report (`report`).
 
-**Квитанции по метке.** `search PATTERN --receipts` отвечает, куда попало каждое разное значение,
-найденное шаблоном: ключ совпадения возвращает тот же сопоставитель, что ищет строки, сбор идёт в
-том же проходе, доли и машины сливаются одной функцией (`mergeReceipts`). Форма и правила — в
-[идентичности сессии](session-identity.md#куда-попало-сообщение-с-меткой). В шаблоне `^` и `$` —
-края строки сообщения, а не всего сообщения: сообщение многострочно, и поиск ведёт себя как
-построчный — и здесь, и в `transcript --grep`.
+**Receipts by mark.** `search PATTERN --receipts` answers where each distinct value
+found by the pattern landed: the match key is returned by the same matcher that searches lines, the collection goes in the
+same pass, shares and machines are merged by one function (`mergeReceipts`). The form and the rules are in
+[session identity](session-identity.md#where-a-labelled-message-landed). In the pattern `^` and `$` are
+the edges of a line of the message, not of the whole message: a message is multi-line, and the search behaves as
+line-by-line — both here and in `transcript --grep`.
 
-**Флот.** Каждая машина ищет в своём хранилище: команда выполняет поиск здесь и просит остальные
-машины выполнить его же с `--local --json`, передавая скомпилированный шаблон и абсолютные времена.
-Разговоры между машинами не ходят, только совпадения. Машина, которая не ответила или не знает
-команду, названа строкой `NOT SEARCHED` с причиной; её молчание — не «совпадений нет». Exit 0 —
-найдено, 1 — не найдено, 2 — не найдено, и при этом какая-то машина не была просмотрена.
-Опрашиваемой машине передаётся `--asked-by <машина>`: так она знает, что поиск принадлежит
-спросившей, и не записывает его в свой журнал.
+**Fleet.** Each machine searches its own storage: the command performs the search here and asks the other
+machines to perform the same with `--local --json`, passing the compiled pattern and absolute times.
+Conversations do not travel between machines, only matches. A machine that did not answer or does not know the
+command is named by a `NOT SEARCHED` line with the reason; its silence is not "no matches". Exit 0 —
+found, 1 — not found, 2 — not found, and some machine was not searched.
+The machine being asked is passed `--asked-by <machine>`: so it knows that the search belongs to the
+asker, and does not record it in its journal.
 
-**Журнал поисков.** Каждый поиск оставляет одну строку в `<state>/search-journal.jsonl` той машины,
-где его задали (`src/context/searchJournal.ts`): когда, как спросили (`cli` или `control`), кто —
-managed-сессия по `STITCHMUX_SESSION` (`<машина>:<имя>`), разговор Claude или Codex по адресу, который
-открывает `transcript`, principal вызова control API, или `null`, когда вызывающего ничто не
-назвало, — каталог команды, режим (`lines`, `map`, `outline`, `receipts`), вопрос в той же форме,
-что `query` ответа, ответ каждой машины, сколько нашлось и сколько длилось. Окружение — слово
-вызывающего о себе, а не доказательство. Команда пишет строку после ответа; control API — в демоне,
-когда поток дошёл до последнего кадра; поток, который читатель оставил раньше, ответа не получил и
-строки не оставляет. Машина, опрошенная от имени другой (`--asked-by`), не пишет ничего, поэтому
-журналы флота складываются без повторов. Файл ротируется по 8 МБ, хранятся два прежних поколения;
-строка, которую журнал не принял, называется в логе stitchmux, а поиск своего ответа не теряет.
+**The search journal.** Each search leaves one line in `<state>/search-journal.jsonl` of the machine
+where it was asked (`src/context/searchJournal.ts`): when, how it was asked (`cli` or `control`), who —
+the managed session by `STITCHMUX_SESSION` (`<machine>:<name>`), the Claude or Codex conversation by the address that
+`transcript` opens, the control API call's principal, or `null` when nothing named the
+caller, — the command's directory, the mode (`lines`, `map`, `outline`, `receipts`), the question in the same form
+as the answer's `query`, each machine's answer, how many were found and how long it took. The environment is the
+caller's word about itself, not a proof. The command writes the line after the answer; the control API — in the daemon,
+when the stream reached the last frame; a stream that the reader left earlier received no answer and
+leaves no line. A machine asked on behalf of another (`--asked-by`) writes nothing, so
+the fleet's journals add up without repeats. The file rotates at 8 MB, two previous generations are kept;
+a line that the journal did not accept is named in the stitchmux log, and the search does not lose its answer.
 
-**Отчёт.** `search --report` (`src/context/searchReport.ts`, вывод — `src/commands/searchReport.ts`)
-читает журналы всех машин флота за период (`--since`, по умолчанию 7 дней; `--until`): каждая машина
-читает свой, остальные спрашиваются той же командой с `--local --json`. Вывод: число поисков по
-режимам, доля пустых и доля с непросмотренной машиной, время (медиана и p95 по ближайшему рангу,
-максимум), таблица вызывающих и новейшие `--limit` (20) поисков. Нечитаемые строки журнала
-считаются и называются; машина, чей журнал не прочитан, названа строкой `NOT READ`, и exit тогда 2.
-`--json` отдаёт строки журналов с машиной каждой.
+**Report.** `search --report` (`src/context/searchReport.ts`, the output is `src/commands/searchReport.ts`)
+reads the journals of all the fleet's machines for a period (`--since`, 7 days by default; `--until`): each machine
+reads its own, the others are asked by the same command with `--local --json`. The output: the number of searches by
+mode, the share of empty ones and the share with an unsearched machine, the time (median and nearest-rank p95,
+maximum), a table of callers and the newest `--limit` (20) searches. Unreadable journal lines
+are counted and named; a machine whose journal was not read is named by a `NOT READ` line, and the exit is then 2.
+`--json` returns the journal lines with each one's machine.
 
-## Файлы одного треда Codex
+## Files of one Codex thread
 
-Codex держит один тред в нескольких файлах, когда он длинный: Desktop делит его на
-`rollout-<time>-<id>.jsonl` и последующие `rollout-<time>-<id>_<segment>.jsonl`, а законченные или
-давно не тронутые файлы сжимает в `.jsonl.zst` (CLI делает это и с целыми простаивающими тредами).
-В каждом файле первая запись — `session_meta` треда. Разбор имён один:
+Codex keeps one thread in several files when it is long: Desktop splits it into
+`rollout-<time>-<id>.jsonl` and subsequent `rollout-<time>-<id>_<segment>.jsonl`, and finished or
+long untouched files it compresses into `.jsonl.zst` (the CLI does this to whole idle threads too).
+In each file the first record is the thread's `session_meta`. There is one name parser:
 `src/agent/codex/rolloutFiles.ts` (`parseRolloutName`, `codexRolloutFiles`, `currentRolloutFile`).
 
-- `historyFile` Codex — текущий файл: самый новый несжатый. Его читают transcript, статус и расход.
-  Более ранние файлы в окно не входят; transcript JSON сообщает их число в `window.earlierFiles`,
-  и `reachedStart` относится только к прочитанному файлу.
-- Есть ли беседа, решает `codexHistoryPresent`: любой файл треда, в том числе сжатый. Супервизор
-  (`src/commands/run.ts`) и native-запуск больше не блокируют сессию как «missing rollout», если
-  Codex сжал её журнал; resume сжатого треда делает сам Codex.
-- Обнаружение внешних тредов показывает тред один раз, по текущему файлу.
+- Codex's `historyFile` is the current file: the newest uncompressed one. Transcript, status and usage read it.
+  Earlier files are not part of the window; the transcript JSON reports their number in `window.earlierFiles`,
+  and `reachedStart` refers only to the file that was read.
+- Whether there is a conversation is decided by `codexHistoryPresent`: any file of the thread, including a compressed one. The supervisor
+  (`src/commands/run.ts`) and the native launch no longer block the session as "missing rollout" if
+  Codex compressed its journal; the resume of a compressed thread is done by Codex itself.
+- External thread discovery shows a thread once, by its current file.
 
-## Форматы (выверено на реальных файлах)
+## Formats (verified on real files)
 
 | | Claude Code | Codex |
 |---|---|---|
-| Файл | `~/.claude/projects/<enc-cwd>/<uuid>.jsonl` | `~/.codex/sessions/Y/M/D/rollout-*-<id>.jsonl`; длинный тред — ещё `rollout-*-<id>_<segment>.jsonl`, готовые файлы бывают `.jsonl.zst` |
-| Обёртка | `.type` = роль; `.message.content[]` | `.type=response_item`; `.payload` |
+| File | `~/.claude/projects/<enc-cwd>/<uuid>.jsonl` | `~/.codex/sessions/Y/M/D/rollout-*-<id>.jsonl`; a long thread also has `rollout-*-<id>_<segment>.jsonl`, finished files may be `.jsonl.zst` |
+| Wrapper | `.type` = role; `.message.content[]` | `.type=response_item`; `.payload` |
 | text | `{type:text\|thinking, …}` | `{type:input_text\|output_text}` |
-| tool call | inline `{type:tool_use, name, id, input}` | top-level `{function_call, name, arguments(JSON-строка), call_id}` |
+| tool call | inline `{type:tool_use, name, id, input}` | top-level `{function_call, name, arguments(JSON string), call_id}` |
 | tool result | user `{type:tool_result, tool_use_id, content}` | `{function_call_output, call_id, output}` |
-| reasoning | `{type:thinking, thinking}` (текст есть) | `{reasoning, encrypted_content, summary[]}` → текст сводки, при `summary: []` — `text: null` |
-| токены | `.message.usage` | отдельный `event_msg/token_count → info.*_token_usage` |
-| роли | user/assistant | user/assistant/**developer**(→system) |
+| reasoning | `{type:thinking, thinking}` (the text is there) | `{reasoning, encrypted_content, summary[]}` → the summary text, with `summary: []` — `text: null` |
+| tokens | `.message.usage` | a separate `event_msg/token_count → info.*_token_usage` |
+| roles | user/assistant | user/assistant/**developer**(→system) |
 
-У Claude две записи читаются не как обёртка «роль + `message`». `type: attachment` с
-`attachment.type: queued_command` — то, что поставлено в очередь, пока шёл ход: сообщение человека
-(`humanTurn: true`) или слово самого рантайма (уведомление о завершении фоновой задачи); текст или
-блоки лежат в `attachment.prompt`, время — в `timestamp`, и читается это как сообщение пользователя.
-`type: api-request-blob` — копия отправленного модели по хэшу, без времени: всё, что в ней есть, уже
-записано своими датированными записями, поэтому сообщением разговора она не считается.
+For Claude two records are not read as a "role + `message`" wrapper. `type: attachment` with
+`attachment.type: queued_command` is what was queued while a turn was in progress: a person's message
+(`humanTurn: true`) or the runtime's own word (a notification about a finished background task); the text or
+blocks are in `attachment.prompt`, the time in `timestamp`, and it is read as a user message.
+`type: api-request-blob` is a copy of what was sent to the model, by hash, without a time: everything in it is already
+recorded by its own dated entries, so it does not count as a message of the conversation.
 
-Отсутствие сводки — признак в данных, а не строка. У зашифрованного размышления `text` равен `null`
-при `rawType: 'reasoning'`; заглушки в тексте нет. Строка-заглушка заставляла бы потребителя узнавать
-её сверкой по тексту, и эта сверка неверна в обе стороны: настоящая сводка, случайно так
-написанная, была бы проглочена, а смена формулировки у нас молча превратила бы все заглушки в
-содержимое. Поток содержимого control-service тем же правилом живёт с самого начала — он публикует
-`reasoning-summary` только когда сводка есть.
+The absence of a summary is a sign in the data, not a string. For encrypted reasoning `text` is `null`
+with `rawType: 'reasoning'`; there is no placeholder in the text. A placeholder string would make the consumer recognize
+it by comparing the text, and this comparison is wrong in both directions: a real summary that happened to be
+written that way would be swallowed, and a change of our wording would silently turn all placeholders into
+content. The control-service content stream has lived by the same rule from the start — it publishes
+`reasoning-summary` only when there is a summary.
 
-## Субагенты Claude и время конца вызова
+## Claude subagents and the end time of a call
 
-Claude Code запускает субагентов инструментом `Agent`. В файле сессии это выглядит так: `tool_use`
-с `subagent_type`/`description`/`prompt`, через доли секунды `tool_result` «Async agent launched
-successfully» — а на самой записи результата, в `toolUseResult`, лежит `agentId`, `status:
-async_launched`, `resolvedModel`. Субагент пишет свой транскрипт в
-`<uuid>/subagents/agent-<id>.jsonl` рядом с файлом сессии (плюс `agent-<id>.meta.json`), а закончив,
-рантайм вставляет в основную ленту `user`-сообщение `<task-notification>` с `<tool-use-id>`,
-`<status>` и `<result>` — итоговым текстом субагента.
+Claude Code starts subagents with the `Agent` tool. In the session file this looks as follows: a `tool_use`
+with `subagent_type`/`description`/`prompt`, a fraction of a second later a `tool_result` "Async agent launched
+successfully" — and on the result record itself, in `toolUseResult`, lie `agentId`, `status:
+async_launched`, `resolvedModel`. The subagent writes its transcript to
+`<uuid>/subagents/agent-<id>.jsonl` next to the session file (plus `agent-<id>.meta.json`), and when it finishes,
+the runtime inserts into the main feed a `user` message `<task-notification>` with `<tool-use-id>`,
+`<status>` and `<result>` — the subagent's final text.
 
-Адаптер (`src/agent/claude/transcript.ts`, `src/agent/claude/subagent.ts`) делает из этого одну
-запись:
+The adapter (`src/agent/claude/transcript.ts`, `src/agent/claude/subagent.ts`) makes one
+entry of this:
 
-- у вызова `Agent` есть `agent`: id, тип, описание, модель, `state` (`running` | `finished`),
-  начало и конец, число вызовов инструментов и суммарный расход из файла субагента, `available`
-  (файл был на месте). Расход считается по одному разу на API-сообщение: блоки одного ответа делят
-  `message.id`, и без этого двухблочный ответ стоил бы вдвое;
-- асинхронный вызов остаётся `done: false`, пока субагент работает. Конец решают два свидетеля, в
-  порядке силы: уведомление в окне (называет вызов и статус) либо файл субагента, кончающийся его
-  собственным текстом без вызова после (`idle`). Квитанция о запуске сама по себе конца не
-  доказывает. `result` — «N tool calls», `resultText` — отчёт субагента;
-- уведомление сохраняет вид `message`/`user`, но получает `title: task-notification` и
-  `toolCallId` своего вызова — связь читается из полного текста ДО клипа, поэтому обрезка длинного
-  отчёта её не рвёт;
-- у каждого свёрнутого вызова (Claude и Codex) есть `doneAt` — время записи его `tool_result`.
-  Без этого потребитель, считающий хронологию, знал начало вызова и не знал конца.
+- an `Agent` call has an `agent`: id, type, description, model, `state` (`running` | `finished`),
+  start and end, the number of tool calls and the total usage from the subagent's file, `available`
+  (the file was in place). Usage is counted once per API message: the blocks of one reply share
+  `message.id`, and without this a two-block reply would cost double;
+- an asynchronous call stays `done: false` while the subagent works. The end is decided by two witnesses, in
+  order of strength: a notification in the window (it names the call and the status) or the subagent's file ending with its
+  own text with no call after it (`idle`). The launch receipt by itself does not prove
+  the end. `result` is "N tool calls", `resultText` is the subagent's report;
+- the notification keeps the `message`/`user` kind, but gets `title: task-notification` and the
+  `toolCallId` of its call — the link is read from the full text BEFORE the clip, so truncating a long
+  report does not break it;
+- every folded call (Claude and Codex) has a `doneAt` — the write time of its `tool_result`.
+  Without it a consumer computing a chronology knew the start of a call and did not know its end.
 
-Файл субагента читается тем же парсером: `stitchmux transcript <session> --agent <id>` и
-`transcript.read { agent }` подставляют `subagents/agent-<id>.jsonl` вместо файла сессии; для
-Codex ответ — `unavailable` со словами «this runtime keeps no agent transcripts». Факты субагента
-кэшируются по mtime (`MtimeCache`): законченный файл больше не меняется, а спрашивают его на каждом
-окне, содержащем вызов.
+The subagent's file is read by the same parser: `stitchmux transcript <session> --agent <id>` and
+`transcript.read { agent }` substitute `subagents/agent-<id>.jsonl` for the session file; for
+Codex the answer is `unavailable` with the words "this runtime keeps no agent transcripts". The subagent's facts are
+cached by mtime (`MtimeCache`): a finished file no longer changes, but it is asked for in every
+window containing the call.
 
-`--text-limit CHARS` (контроль: `textLimit` до 65 536) поднимает предел текста записи: клип по
-умолчанию (6000) размечен под листинг, а не под отчёт, и потребителю, разбирающему уведомление или
-показывающему длинный ответ целиком, нужен текст без обрыва.
+`--text-limit CHARS` (control: `textLimit` up to 65,536) raises the entry's text limit: the default
+clip (6000) is sized for a listing, not for a report, and a consumer parsing a notification or
+showing a long reply whole needs the text without a cut.
 
-## Чтение untyped-границы без `as`
+## Reading the untyped boundary without `as`
 
-Raw JSONL — внешняя нетипизированная граница (формат принадлежит агенту). Читается
-через type-guards в `normalize.ts` (`isRecord`/`str`/`rec`/`num`/`flattenContent`) — это
-разрешённое исключение «изолированный адаптер над untyped external», ноль `as`/кастов.
+Raw JSONL is an external untyped boundary (the format belongs to the agent). It is read
+through the type guards in `normalize.ts` (`isRecord`/`str`/`rec`/`num`/`flattenContent`) — this is
+the allowed exception "an isolated adapter over an untyped external", zero `as`/casts.
 
-## Добавить новый агент
+## Adding a new agent
 
-1. `src/agent/<agent>/` — реализовать `AgentProvider`.
-2. Зарегистрировать provider в `src/agent/index.ts`.
-3. Добавить значение в `AgentKindSchema` (`chat/identitySchema.ts`).
-Ядро (`list`, `transcript`, TUI) не меняется — оно работает с контрактом.
+1. `src/agent/<agent>/` — implement `AgentProvider`.
+2. Register the provider in `src/agent/index.ts`.
+3. Add a value to `AgentKindSchema` (`chat/identitySchema.ts`).
+The core (`list`, `transcript`, TUI) does not change — it works with the contract.
 
 ## Codex lifecycle boundary
 
-Codex provider реализует transactional first-rollout binding, resume, transcript, tokens и model
-parsing. Pending generation живёт отдельно от ready Session и привязывается по exact persisted
-launch marker; cwd/mtime никогда не выбирают rollout. Production boundary остаётся обычным
-per-session Codex TUI под tmux; внешний App
-Server не становится вторым driver или transcript source. Решение и probes:
+The Codex provider implements transactional first-rollout binding, resume, transcript, tokens and model
+parsing. The pending generation lives separately from the ready Session and is bound by the exact persisted
+launch marker; cwd/mtime never select a rollout. The production boundary remains the ordinary
+per-session Codex TUI under tmux; an external App
+Server does not become a second driver or transcript source. The decision and probes:
 `docs/decisions/2026-08-10-codex-process-tui-driver.md`.
 
-## Кто отправил сообщение
+## What a message means
 
-Всё, что входит в разговор извне модели, провайдер записывает сообщением пользователя: набранное
-человеком, письмо другой сессии, возврат хука, уведомление о фоновой задаче. Потребителю, который
-действует по словам человека, нужно знать, что из этого отправил человек, и ответить может только
-владелец истории: письма лежат в ledger stitchmux, набранное им самим — в его журнале, а формы записей
-харнеса читает его же разборщик. Реализация: `src/context/messageSender.ts`,
+The meaning of a message is added once by the owning daemon, for all readers (`src/context/describeMessage.ts`).
+A consumer's own list of tags, tool names or command forms is a defect of this place.
+
+- `parts` (`src/agent/transcript/messageParts.ts`): what the person said, what they pasted and what the
+  runtime inserted, in order. A tag counts only at the start of a line or right after another tag: one quoted
+  inside a phrase stays the phrase's text. An insertion is closed by its own id. `isHarnessText` reads the same tables.
+- `step` (`src/agent/transcript/step.ts`): what the call does, the same for all runtimes, and on what.
+- `letters` (`src/chat/transcriptLetters.ts`): letters sent by a command. They are taken from the ledger and
+  the outbox of this machine by sender, time and id. While the command is running or if it crashed before writing, the addressee and the text
+  are read from the command itself, and `state` is `sending` or `failed`. The same field is carried by a call in the live stream.
+- `turnId` (`src/agent/transcript/turns.ts`): the turn the message belongs to, with the same id as in the
+  live stream and in `nativeHistory`. The transcript names a turn once, at its start, while the read window usually
+  starts later, so the turn is searched upward from the window, and what is found is remembered. What starts a turn is decided by
+  one runtime rule (`src/agent/{claude,codex,antigravity}/turns.ts`): the stored history
+  is built by it too. A letter attached to a running turn is known from the steer journal. A turn longer than
+  20,480 lines above the window is not searched: `turnId` is then `null`.
+- `model`, `provider`: who answered, if the runtime recorded it.
+
+There is no key when there is nothing to say: plain text has no `parts`.
+
+## Who sent a message
+
+Everything that enters a conversation from outside the model, the provider records as a user message: what was typed by
+a person, a letter from another session, a hook return, a notification about a background task. A consumer that
+acts on a person's words needs to know which of these a person sent, and only the owner of the history can answer: letters
+lie in the stitchmux ledger, what it typed itself — in its journal, and the harness's record forms
+are read by its own parser. The implementation: `src/context/messageSender.ts`,
 `src/context/exactMessage.ts`, `src/session/sentKeys.ts`.
 
-`transcript --json` и `transcript --grep --json` несут у каждого сообщения пользователя управляемой
-сессии поле `sender` — вердикт и причину:
+`transcript --json` and `transcript --grep --json` carry on every user message of a managed
+session the `sender` field — a verdict and a reason:
 
-| вердикт | что значит | по чему судится |
+| verdict | what it means | judged by |
 |---|---|---|
-| `person` | введено в клиенте провайдера: набрано, вставлено, продиктовано, отправлено во время идущего хода | ни одно из условий ниже |
-| `session-letter` | письмо другой сессии, доставленное stitchmux | конверт `[chat from …` (в том числе внутри возврата Stop-хука) и его `id` есть в ledger этой машины |
-| `routed-input` | ввод через router или приложение; автор — не подтверждённый человек | конверт `[input via …` / `[application input via …` и его `id` есть в ledger |
-| `harness` | говорит харнес: возврат хука, уведомление о задаче, напоминание, вывод локальной команды | формы записей харнеса |
-| `stitchmux-keys` | набрано в панель командой `stitchmux send` | отпечаток текста есть в журнале набранного для этой сессии, не раньше десяти минут до записи сообщения |
-| `unverifiable` | читается как письмо или маршрутизированный ввод, но в ledger такого сообщения нет — либо текст прочитан обрезанным | — |
+| `person` | entered in the provider's client: typed, pasted, dictated, sent during a running turn | none of the conditions below |
+| `session-letter` | a letter of another session, delivered by stitchmux | the envelope `[chat from …` (including inside a Stop-hook return) and its `id` is in this machine's ledger |
+| `routed-input` | input through a router or an application; the author is not a confirmed person | the envelope `[input via …` / `[application input via …` and its `id` is in the ledger |
+| `harness` | the harness speaks: a hook return, a task notification, a reminder, local command output | the harness's record forms |
+| `stitchmux-keys` | typed into the pane by the `stitchmux send` command | the text's fingerprint is in the typed journal for this session, no earlier than ten minutes before the message was recorded |
+| `unverifiable` | reads as a letter or routed input, but there is no such message in the ledger — or the text was read truncated | — |
 
-Вердикт — о том, кто отправил, а не кто написал слова: вставленный текст отправил тот, кто вставил.
+The verdict is about who sent, not who wrote the words: pasted text was sent by whoever pasted it.
 
-`stitchmux send` набирает текст клавишами, и в истории он неотличим от набранного человеком. Поэтому
-каждая отправка оставляет строку в `sent-keys.jsonl` каталога состояния: сессия, отпечаток текста,
-время и кто запускал команду. Текст не хранится — он уже лежит в разговоре. Граница названа в самой
-причине вердикта `person`: клавиши, посланные в панель мимо stitchmux, нигде не записаны и читаются так же.
+`stitchmux send` types text by keys, and in the history it is indistinguishable from what a person typed. So
+every send leaves a line in the state directory's `sent-keys.jsonl`: the session, the text fingerprint,
+the time and who ran the command. The text is not stored — it already lies in the conversation. The boundary is named in the
+reason of the `person` verdict itself: keys sent into the pane bypassing stitchmux are recorded nowhere and read the same way.
 
-Обрезанный текст потерял то, что различает отправителей, — id письма и отпечаток набранного, — поэтому
-человеком он не называется никогда: вердикт `unverifiable`, а целое сообщение читается по id.
+A truncated text has lost what distinguishes the senders — the letter's id and the typed fingerprint — so
+it is never called a person: the verdict is `unverifiable`, and the whole message is read by id.
 
-### Одно сообщение целиком
+### One message whole
 
-Сообщение цитируется другим системам своим `id`: id записи провайдера и часть записи,
-`<запись>:<часть>`. Агент видит в собственной истории id записи, поэтому `transcript <сессия>
---message ID` принимает и его, и полный id. Ответ — `target`, `messageId`, `outcome`, `observedAt`
-и `message` (`id`, `seq`, `recordedAt`, `text` целиком, `sender`). Исходы: `resolved`; `not-found`;
-`not-user-input` — id называет ответ агента или вызов инструмента; `ambiguous` — в записи несколько
-сообщений пользователя, нужен полный id; `too-large` — текст больше 256 КиБ и обрезанным не
-отдаётся; `unsupported` — у рантайма нет файла истории; `unavailable`. Читаются только строки
-файла, в которых встречается id записи. В таблице `--grep` колонка `ID` стоит рядом с `SEQ`.
+A message is quoted to other systems by its `id`: the provider record's id and a part of the record,
+`<record>:<part>`. The agent sees the record's id in its own history, so `transcript <session>
+--message ID` accepts both it and the full id. The answer is `target`, `messageId`, `outcome`, `observedAt`
+and `message` (`id`, `seq`, `recordedAt`, `text` whole, `sender`). The outcomes: `resolved`; `not-found`;
+`not-user-input` — the id names an agent's reply or a tool call; `ambiguous` — the record has several
+user messages, the full id is needed; `too-large` — the text is larger than 256 KiB and is not
+returned truncated; `unsupported` — the runtime has no history file; `unavailable`. Only the lines
+of the file in which the record's id occurs are read. In the `--grep` table the `ID` column stands next to `SEQ`.
 
-Для нити вне stitchmux тот же вопрос отвечает операция control-службы `external.message`.
-
+For a thread outside stitchmux the same question is answered by the control service's `external.message` operation.

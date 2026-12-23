@@ -1,4 +1,3 @@
-import '../src/agent/index.ts';
 import { expect, test } from 'bun:test';
 import { completeNativeHistory } from '../src/context/nativeTranscriptHistory.ts';
 import type { NativeHistoryEntry, NativeHistoryPage } from '../src/context/schema.ts';
@@ -15,7 +14,10 @@ const entry = (i: number): NativeHistoryEntry => ({
   status: 'completed',
   tool: null,
 });
-const page = (entries: NativeHistoryEntry[], nextCursor: string | null): NativeHistoryPage => ({
+const page = (
+  entries: NativeHistoryEntry[],
+  nextCursor: string | null,
+): NativeHistoryPage => ({
   runtime: 'opencode',
   nativeId: 'ses_history',
   revision: 0,
@@ -52,7 +54,11 @@ test('more than sixteen pages retain absolute positions across append and backwa
     cursor: first.totalLines,
   });
   expect(appended.messages.map((item) => [item.id, item.seq])).toEqual([['i1101', 1101]]);
-  const older = nativeTranscriptWindow('opencode', entries, { tail: 2, before: 77, limit: 2 });
+  const older = nativeTranscriptWindow('opencode', entries, {
+    tail: 2,
+    before: 77,
+    limit: 2,
+  });
   expect(older.messages.map((item) => item.id)).toEqual(['i75', 'i76']);
 });
 
@@ -77,7 +83,10 @@ test('identity drift and overlapping entries fail instead of shifting positions'
   await expect(
     completeNativeHistory(
       async (cursor) => ({
-        ...page([entry(cursor === undefined ? 2 : 1)], cursor === undefined ? 'older' : null),
+        ...page(
+          [entry(cursor === undefined ? 2 : 1)],
+          cursor === undefined ? 'older' : null,
+        ),
         revision: cursor === undefined ? 0 : 1,
       }),
       AbortSignal.timeout(1000),
@@ -92,9 +101,9 @@ test('identity drift and overlapping entries fail instead of shifting positions'
 });
 
 test('bounded memory and cancellation reject without publishing a suffix', async () => {
-  await expect(completeNativeHistory(feed(65_537), AbortSignal.timeout(5_000))).rejects.toThrow(
-    'exceeds transcript budget',
-  );
+  await expect(
+    completeNativeHistory(feed(65_537), AbortSignal.timeout(5_000)),
+  ).rejects.toThrow('exceeds transcript budget');
   const controller = new AbortController();
   let reads = 0;
   await expect(

@@ -1,7 +1,10 @@
 import { statSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { z } from 'zod';
-import { TranscriptKindSchema, TranscriptRoleSchema } from '../agent/transcript/messageSchema.ts';
+import {
+  TranscriptKindSchema,
+  TranscriptRoleSchema,
+} from '../agent/transcript/messageSchema.ts';
 import { SELF_ARGV } from '../util/env.ts';
 import { run } from '../util/spawn.ts';
 import {
@@ -15,7 +18,6 @@ import {
 import {
   ConversationHitsSchema,
   CorpusMatchSchema,
-  type MachineCoverage,
   MachineCoverageSchema,
   ReceiptsSchema,
 } from './corpusSearchSchema.ts';
@@ -72,7 +74,7 @@ export const ShardRequestSchema = z.object({
 });
 export type ShardRequest = z.infer<typeof ShardRequestSchema>;
 
-export const ShardAnswerSchema = z.object({
+const ShardAnswerSchema = z.object({
   coverage: MachineCoverageSchema,
   conversations: z.array(ConversationHitsSchema),
   matches: z.array(CorpusMatchSchema),
@@ -104,17 +106,24 @@ function bytesOf(conversation: StoredConversation): number {
 }
 
 /** Largest first, each to whichever share is lightest so far: the shares finish close together. */
-export function dealOut<T>(items: readonly { item: T; bytes: number }[], shares: number): T[][] {
-  const out = Array.from({ length: shares }, () => ({ bytes: 0, items: [] as T[] }));
+const emptyShare = <T>(): { bytes: number; items: T[] } => ({ bytes: 0, items: [] });
+
+export function dealOut<T>(
+  items: readonly { item: T; bytes: number }[],
+  shares: number,
+): T[][] {
+  const out = Array.from({ length: shares }, () => emptyShare<T>());
   for (const { item, bytes } of [...items].sort((a, b) => b.bytes - a.bytes)) {
-    const lightest = out.reduce((best, share) => (share.bytes < best.bytes ? share : best));
+    const lightest = out.reduce((best, share) =>
+      share.bytes < best.bytes ? share : best,
+    );
     lightest.items.push(item);
     lightest.bytes += bytes;
   }
   return out.map((share) => share.items).filter((share) => share.length > 0);
 }
 
-export function shardQuery(query: CorpusQuery): ShardRequest['query'] {
+function shardQuery(query: CorpusQuery): ShardRequest['query'] {
   return {
     source: query.pattern?.source ?? null,
     flags: query.pattern?.flags ?? '',
@@ -183,7 +192,9 @@ export async function searchMachine(
   const wanted =
     query.providers === undefined
       ? conversations
-      : conversations.filter((conversation) => query.providers?.has(conversation.provider));
+      : conversations.filter((conversation) =>
+          query.providers?.has(conversation.provider),
+        );
   const sized = wanted.map((item) => ({ item, bytes: bytesOf(item) }));
   const count = shares ?? shardCount(sized.reduce((sum, entry) => sum + entry.bytes, 0));
   if (count <= 1) return searchStored(machine, query, conversations, senders);
@@ -191,7 +202,8 @@ export async function searchMachine(
     dealOut(sized, count).map((share) => shard(machine, query, share, senders)),
   );
   const [first, ...rest] = parts.map((part) => part.coverage);
-  const coverage = { ...(first as MachineCoverage) };
+  if (first === undefined) return searchStored(machine, query, conversations, senders);
+  const coverage = { ...first };
   for (const part of rest) {
     coverage.conversations += part.conversations;
     coverage.files += part.files;

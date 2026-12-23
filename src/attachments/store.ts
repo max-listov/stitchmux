@@ -24,7 +24,9 @@ const STORE_BYTES = 4 * 1024 * 1024;
 function load(root: string): AttachmentStore {
   const path = join(root, 'index.json');
   if (!lstatExists(path)) return { version: 1, records: [], pins: [], cancelled: [] };
-  return AttachmentStoreSchema.parse(JSON.parse(readPrivate(path, STORE_BYTES).toString('utf8')));
+  return AttachmentStoreSchema.parse(
+    JSON.parse(readPrivate(path, STORE_BYTES).toString('utf8')),
+  );
 }
 
 function reapExpired(tx: AttachmentTransaction, now: number): void {
@@ -32,7 +34,8 @@ function reapExpired(tx: AttachmentTransaction, now: number): void {
     tx.store.pins.flatMap((pin) => pin.references.map((reference) => reference.id)),
   );
   const expired = tx.store.records.filter(
-    (row) => row.phase !== 'retained' && row.expiresAt <= now && !protectedIds.has(row.id),
+    (row) =>
+      row.phase !== 'retained' && row.expiresAt <= now && !protectedIds.has(row.id),
   );
   const cancelled = tx.store.cancelled.filter((row) => row.expiresAt > now);
   if (!expired.length && cancelled.length === tx.store.cancelled.length) return;
@@ -53,7 +56,11 @@ function recordFailure(root: string, operation: string, error: unknown): void {
           ? error.name
           : 'unknown';
   // Bounded owner-only evidence; no caller content, decoder output, filenames or exception text.
-  writePrivateJson(root, 'last-failure.json', { at: new Date().toISOString(), operation, reason });
+  writePrivateJson(root, 'last-failure.json', {
+    at: new Date().toISOString(),
+    operation,
+    reason,
+  });
 }
 
 /** Lock order is session registry → attachment store. Accepted pins are never time-expired. */
@@ -100,7 +107,8 @@ export async function withAttachmentStore<T>(
       }
     }
     if (signal?.aborted) throw signal.reason;
-    if (error instanceof AttachmentFault && error.refusal !== undefined) throw error.refusal;
+    if (error instanceof AttachmentFault && error.refusal !== undefined)
+      throw error.refusal;
     throw attachmentRefusal();
   }
 }

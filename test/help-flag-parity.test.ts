@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { COMMANDS } from '../src/commands/help.ts';
+import { present } from './helpers/present.ts';
 
 /**
  * What help says a command accepts is exactly what the command accepts.
@@ -16,7 +17,9 @@ const RAW = new Set(['control', 'send', 'tui']);
 
 const mentioned = (args: string): Set<string> =>
   new Set(
-    [...args.matchAll(/(?<![\w-])(--[a-z][a-z-]*|-[A-Za-z])(?![\w-])/g)].map((m) => m[1] as string),
+    [...args.matchAll(/(?<![\w-])(--[a-z][a-z-]*|-[A-Za-z])(?![\w-])/g)].map((m) =>
+      present(m[1], 'm[1]'),
+    ),
   );
 
 test('every documented flag is read, and every read flag is documented', () => {
@@ -33,7 +36,8 @@ test('every documented flag is read, and every read flag is documented', () => {
       ),
     );
     for (const flag of documented)
-      if (!read.has(flag)) drift.push(`${command.verb}: help mentions ${flag}, nothing reads it`);
+      if (!read.has(flag))
+        drift.push(`${command.verb}: help mentions ${flag}, nothing reads it`);
     for (const flag of read)
       if (!documented.has(flag))
         drift.push(`${command.verb}: reads ${flag}, help never mentions it`);

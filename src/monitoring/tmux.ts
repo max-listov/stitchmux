@@ -1,4 +1,5 @@
-import { listDirectSupervisors } from '../session/host.ts';
+import { processEnv } from '../env.ts';
+import { listDirectSupervisors } from '../session/directHost.ts';
 import { hasTmuxHost } from '../session/hostKind.ts';
 import { agentPaneTarget, rememberAgentPane } from '../tmux/agentPane.ts';
 import { tmuxArgv } from '../tmux/argv.ts';
@@ -26,7 +27,10 @@ const inventoryKey = (m: MachineConfig) =>
   JSON.stringify([m.stateDir, m.tmuxSocket, m.tmuxBin, m.pluginMode]);
 
 /** Process roots from the last inventory, or `null` when there is none fresh enough to trust. */
-export function observedProcessRoots(m: MachineConfig, nowMs = Date.now()): number[] | null {
+export function observedProcessRoots(
+  m: MachineConfig,
+  nowMs = Date.now(),
+): number[] | null {
   const inventory = inventories.get(inventoryKey(m));
   if (!inventory || nowMs - inventory.at > INVENTORY_FRESH_MS) return null;
   if (process.platform !== 'linux') return [...inventory.roots];
@@ -38,7 +42,10 @@ export function observedProcessRoots(m: MachineConfig, nowMs = Date.now()): numb
  * The OOM pass reads these every two seconds, and observation lags exactly when the host is loaded —
  * the moment the OOM pass exists for. Falling back to "no roots" protected only the daemon, silently.
  */
-export async function processRoots(m: MachineConfig, nowMs = Date.now()): Promise<number[]> {
+export async function processRoots(
+  m: MachineConfig,
+  nowMs = Date.now(),
+): Promise<number[]> {
   const roots = observedProcessRoots(m, nowMs);
   if (roots !== null) return roots;
   await observedSessionInventory(m);
@@ -63,7 +70,10 @@ export function observedSessionPanePids(
 }
 
 /** capture-pane -S -30 includes the visible pane plus up to thirty scrollback lines. */
-export function observedPeerPanes(m: MachineConfig, panes: ReadonlyMap<string, string | null>) {
+export function observedPeerPanes(
+  m: MachineConfig,
+  panes: ReadonlyMap<string, string | null>,
+) {
   const limits = inventories.get(inventoryKey(m))?.peerLineLimits;
   return new Map(
     [...panes].map(([name, text]) => {
@@ -72,7 +82,10 @@ export function observedPeerPanes(m: MachineConfig, panes: ReadonlyMap<string, s
       if (limit === undefined) throw new Error('agent pane height unavailable');
       const lines = text.split('\n');
       if (lines.at(-1) === '') lines.pop();
-      return [name, `${lines.slice(-limit).join('\n')}\n`] satisfies [string, string | null];
+      return [name, `${lines.slice(-limit).join('\n')}\n`] satisfies [
+        string,
+        string | null,
+      ];
     }),
   );
 }
@@ -90,7 +103,7 @@ producerMetrics.register('observation', () => ({ execCount, childCpuUs }));
  */
 // Read per call, not at import: a value captured when the module loads cannot be overridden by
 // anything that happens afterwards, which would make the override above true only in the comment.
-const deadlineMs = (): number => Number(process.env.STITCHMUX_OBSERVE_DEADLINE_MS ?? 1000);
+const deadlineMs = (): number => Number(processEnv.STITCHMUX_OBSERVE_DEADLINE_MS ?? 1000);
 async function invoke(
   argv: string[],
   maxOutput = MAX_OUTPUT,
@@ -135,7 +148,9 @@ async function invoke(
   }
 }
 
-export async function observedSessionInventory(m: MachineConfig): Promise<Map<string, number>> {
+export async function observedSessionInventory(
+  m: MachineConfig,
+): Promise<Map<string, number>> {
   const direct = await listDirectSupervisors(m);
   let startedAt = new Map<string, number>();
   let roots = new Set<number>();
@@ -200,7 +215,10 @@ export async function observedSessionInventory(m: MachineConfig): Promise<Map<st
   return startedAt;
 }
 
-export async function observedPane(m: MachineConfig, name: string): Promise<string | null> {
+export async function observedPane(
+  m: MachineConfig,
+  name: string,
+): Promise<string | null> {
   if (!hasTmuxHost(m)) return null;
   const result = await invoke(
     tmuxArgv(m, 'capture-pane', '-t', await agentPaneTarget(m, name), '-p', '-S', '-40'),
@@ -256,7 +274,8 @@ export async function observedPanes(
       for (const name of chunk) panes.set(name, null);
       continue;
     }
-    for (const name of chunk) panes.set(name, await observedPane(m, name).catch(() => null));
+    for (const name of chunk)
+      panes.set(name, await observedPane(m, name).catch(() => null));
   }
   return panes;
 }

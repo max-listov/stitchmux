@@ -20,8 +20,11 @@ import {
   uploadImage,
 } from './native-image-steering-fixture.ts';
 
-const telegram = process.argv.includes('--telegram') ? loadMachineConfig().telegram : undefined;
-if (process.argv.includes('--telegram')) check(telegram, 'No existing owner notification sink');
+const telegram = process.argv.includes('--telegram')
+  ? loadMachineConfig().telegram
+  : undefined;
+if (process.argv.includes('--telegram'))
+  check(telegram, 'No existing owner notification sink');
 const cli = process.argv[2];
 const p = await nativeImageProbe({
   ...(cli && !cli.startsWith('--') ? { cli } : {}),
@@ -42,8 +45,9 @@ const p = await nativeImageProbe({
 try {
   const models = await modelCatalog(p, 'codex');
   const model =
-    models.find((row) => row.id === 'gpt-5.6-luna' && row.inputModalities.includes('image')) ??
-    models.find((row) => row.inputModalities.includes('image'));
+    models.find(
+      (row) => row.id === 'gpt-5.6-luna' && row.inputModalities.includes('image'),
+    ) ?? models.find((row) => row.inputModalities.includes('image'));
   check(model, 'No native image model');
   const created = await p.service['session.create']({
     requestId: crypto.randomUUID(),
@@ -56,9 +60,12 @@ try {
   });
   await until('native idle positive baseline', async () => {
     try {
-      return (await p.service['session.get']({ target: created.target })).state === 'idle';
+      return (
+        (await p.service['session.get']({ target: created.target })).state === 'idle'
+      );
     } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'UNAVAILABLE') return false;
+      if (error instanceof Error && 'code' in error && error.code === 'UNAVAILABLE')
+        return false;
       throw error;
     }
   });
@@ -81,11 +88,19 @@ try {
   const origin = input.origin;
   check(origin, 'Missing attribution');
   await refusal(
-    () => p.service['message.send']({ ...input, origin: { ...origin, applicationId: 'forged' } }),
+    () =>
+      p.service['message.send']({
+        ...input,
+        origin: { ...origin, applicationId: 'forged' },
+      }),
     'ORIGIN_REFUSED',
   );
   await refusal(
-    () => p.service['message.send']({ ...input, registrationGeneration: crypto.randomUUID() }),
+    () =>
+      p.service['message.send']({
+        ...input,
+        registrationGeneration: crypto.randomUUID(),
+      }),
     'IDENTITY_MISMATCH',
   );
   check(loadLedger(p.machine).length === 0, 'Refusal appended input');
@@ -112,7 +127,8 @@ try {
   try {
     const first = await stream.next();
     check(
-      !first.done && first.value.registrationGeneration === created.registrationGeneration,
+      !first.done &&
+        first.value.registrationGeneration === created.registrationGeneration,
       'Open-stream positive baseline missing',
     );
     const stopped = await p.restartDaemon();
@@ -124,7 +140,9 @@ try {
         outcome: z.literal('clean'),
         cleanupComplete: z.literal(true),
         pendingOperations: z.literal(0),
-        resources: z.array(z.object({ state: z.literal('closed'), failures: z.array(z.never()) })),
+        resources: z.array(
+          z.object({ state: z.literal('closed'), failures: z.array(z.never()) }),
+        ),
         durationMs: z.number(),
       }),
     });
@@ -185,7 +203,10 @@ try {
     await nativeClient.close();
   }
   // Accepted input and retained image survive replacement at any pickup phase.
-  check((await p.service['message.send'](input)).duplicate, 'Restart changed accepted identity');
+  check(
+    (await p.service['message.send'](input)).duplicate,
+    'Restart changed accepted identity',
+  );
   const selector = {
     target: created.target,
     registrationGeneration: created.registrationGeneration,
@@ -203,7 +224,9 @@ try {
     registrationGeneration: created.registrationGeneration,
     limit: 32,
   });
-  const entries = history.entries.filter((row) => row.turnId === operation.evidence?.turnId);
+  const entries = history.entries.filter(
+    (row) => row.turnId === operation.evidence?.turnId,
+  );
   check(
     entries.some(
       (row) =>
@@ -220,7 +243,8 @@ try {
   check(/red/i.test(answer) && /blue/i.test(answer), 'Image input was not consumed');
   check(
     entries.some(
-      (row) => row.kind === 'user' && row.images.some((ref) => ref.digest === image.digest),
+      (row) =>
+        row.kind === 'user' && row.images.some((ref) => ref.digest === image.digest),
     ),
     'Native image missing',
   );
@@ -233,17 +257,23 @@ try {
     formatChatInjection(accepted).startsWith('[application input via stitchmux/service'),
     'False native framing',
   );
-  const privateLog = () => readFileSync(join(p.machine.stateDir, 'stitchmux.log'), 'utf8');
+  const privateLog = () =>
+    readFileSync(join(p.machine.stateDir, 'stitchmux.log'), 'utf8');
   if (telegram) {
     await until(
       'suppressed input observed',
       async () => loadCursors(p.machine).telegram === ledger.length,
     );
     check(
-      privateLog().includes(`"messageId":"${input.messageId}","reason":"conversation-audience"`),
+      privateLog().includes(
+        `"messageId":"${input.messageId}","reason":"conversation-audience"`,
+      ),
       'Missing suppression evidence',
     );
-    check(!privateLog().includes('telegram mirror delivered'), 'Conversation echoed to Telegram');
+    check(
+      !privateLog().includes('telegram mirror delivered'),
+      'Conversation echoed to Telegram',
+    );
     const courier = Bun.spawn(
       [
         process.execPath,
@@ -251,7 +281,7 @@ try {
         p.cli,
         'msg',
         'owner',
-        'StitchMux: проверка уведомлений пройдена. Ввод человека и межагентский чат больше не зеркалятся автоматически; это одно явное уведомление владельцу.',
+        'StitchMux: the notification check passed. Human input and inter-agent chat are no longer mirrored automatically; this is one explicit notification to the owner.',
       ],
       {
         env: p.env,
@@ -270,7 +300,9 @@ try {
       'Explicit operator notice identity lost',
     );
     await until('explicit owner notice delivered', async () =>
-      privateLog().includes(`"msg":"telegram mirror delivered","messageId":"${notice.id}"`),
+      privateLog().includes(
+        `"msg":"telegram mirror delivered","messageId":"${notice.id}"`,
+      ),
     );
     report('telegram-live', {
       inputSuppressed: true,

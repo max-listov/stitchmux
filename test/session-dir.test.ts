@@ -2,13 +2,16 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { getProvider } from '../src/agent/index.ts';
 import { staleReasons } from '../src/agent/launch/launchStamp.ts';
+import { conversationCarry } from '../src/commands/dir.ts';
 import {
   findSession,
   loadSessions,
   setSessionDir,
   writeSessionsUnlocked,
 } from '../src/session/registry.ts';
+import { present } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 /**
@@ -28,7 +31,10 @@ afterEach(() => {
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'stitchmux-session-dir-'));
   roots.push(root);
-  const m = makeMachine({ stateDir: join(root, 'state'), projectsDir: join(root, 'projects') });
+  const m = makeMachine({
+    stateDir: join(root, 'state'),
+    projectsDir: join(root, 'projects'),
+  });
   const before = join(root, 'project');
   const after = join(root, 'project', 'src');
   mkdirSync(after, { recursive: true });
@@ -69,7 +75,9 @@ test('a moved session reads as needing a restart, and one that never moved does 
     dir: '/work/project',
     ts: 0,
   };
-  expect(staleReasons(launched, { ...launched, dir: '/work/project/src' })).toContain('dir');
+  expect(staleReasons(launched, { ...launched, dir: '/work/project/src' })).toContain(
+    'dir',
+  );
   expect(staleReasons(launched, { ...launched })).not.toContain('dir');
   // A stamp written before this field says nothing about it: unknown is never stale.
   expect(
@@ -78,15 +86,14 @@ test('a moved session reads as needing a restart, and one that never moved does 
 });
 
 test('the conversation moves with the directory, and never lands on another one', async () => {
-  const { conversationCarry } = await import('../src/commands/dir.ts');
   const { m, before, after } = fixture();
   const s = makeSession({
     name: 'agent-a',
     dir: before,
     uuid: '44444444-4444-4444-8444-444444444444',
   });
-  const provider = (await import('../src/agent/index.ts')).getProvider('claude');
-  const from = provider.historyFile(s, m) as string;
+  const provider = getProvider('claude');
+  const from = present(provider.historyFile(s, m), 'provider.historyFile(s, m)');
   mkdirSync(dirname(from), { recursive: true });
   writeFileSync(from, '{"type":"user"}\n');
   const carry = conversationCarry(provider, s, { ...s, dir: after }, m);
@@ -97,17 +104,16 @@ test('the conversation moves with the directory, and never lands on another one'
   expect(carry?.blocked).toBeNull();
   // A conversation already at the destination is somebody's — choosing between two is not a
   // decision a directory change gets to make.
-  mkdirSync(dirname(carry?.to as string), { recursive: true });
-  writeFileSync(carry?.to as string, '{"type":"user"}\n');
+  mkdirSync(dirname(present(carry?.to, 'carry?.to')), { recursive: true });
+  writeFileSync(present(carry?.to, 'carry?.to'), '{"type":"user"}\n');
   expect(conversationCarry(provider, s, { ...s, dir: after }, m)?.blocked).toContain(
     'already exists',
   );
 });
 
 test('a session that never spoke has nothing to carry', async () => {
-  const { conversationCarry } = await import('../src/commands/dir.ts');
   const { m, before, after } = fixture();
   const s = makeSession({ name: 'agent-b', dir: before });
-  const provider = (await import('../src/agent/index.ts')).getProvider('claude');
+  const provider = getProvider('claude');
   expect(conversationCarry(provider, s, { ...s, dir: after }, m)?.moved).toBe(false);
 });

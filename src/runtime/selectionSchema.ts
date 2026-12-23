@@ -46,8 +46,10 @@ export const NativeModelSelectionOutputSchema = z.object(nativeModelSelectionFie
  * publishes. What stays unsaid is everything behind it — recipe, endpoint, credential — which this
  * echo never touches.
  */
-export const modelSelectionLabel = (selection: { provider: string; model: string }): string =>
-  `${selection.provider}/${selection.model}`;
+export const modelSelectionLabel = (selection: {
+  provider: string;
+  model: string;
+}): string => `${selection.provider}/${selection.model}`;
 
 function nativeTurnOptionsBranches(modelSchema: typeof NativeModelSelectionOutputSchema) {
   return [
@@ -99,7 +101,7 @@ export const NativeTurnOptionsSchema = z.discriminatedUnion('runtime', [
 ]);
 
 const outputBranches = nativeTurnOptionsBranches(NativeModelSelectionOutputSchema);
-export const NativeTurnOptionsOutputSchema = z.discriminatedUnion('runtime', [
+const NativeTurnOptionsOutputSchema = z.discriminatedUnion('runtime', [
   outputBranches[0],
   outputBranches[1],
   outputBranches[2],

@@ -8,7 +8,10 @@ import { z } from 'zod';
 import { OwnedCodexConnection } from '../src/agent/codex/owned/connection.ts';
 import { supportsOwnedCodexVersion } from '../src/agent/codex/owned/launch.ts';
 import { ownedCodexSocket } from '../src/agent/codex/owned/paths.ts';
-import { OwnedCodexStatusWriter, readOwnedCodexStatus } from '../src/agent/codex/owned/status.ts';
+import {
+  OwnedCodexStatusWriter,
+  readOwnedCodexStatus,
+} from '../src/agent/codex/owned/status.ts';
 import { readContent } from '../src/content/read.ts';
 import { ContentWriter } from '../src/content/store.ts';
 import { readEvents } from '../src/events/feed.ts';
@@ -52,9 +55,9 @@ function fixture(
   const path = ownedCodexSocket(m, s.name);
   privateRuntimeDirectory(dirname(path));
   let client: ServerWebSocket<unknown> | null = null;
-  let admissionRace = true,
-    readRace = true,
-    wrongIdentity = false;
+  let admissionRace = true;
+  let readRace = true;
+  let wrongIdentity = false;
   let native: unknown = { type: 'idle' };
   const requests: string[] = [];
   const turnMessageIds: string[] = [];
@@ -83,10 +86,15 @@ function fixture(
           return;
         }
         const message = z
-          .object({ id: z.number().optional(), method: z.string(), params: z.unknown().optional() })
+          .object({
+            id: z.number().optional(),
+            method: z.string(),
+            params: z.unknown().optional(),
+          })
           .parse(decoded);
         requests.push(message.method);
-        const respond = (result: unknown) => ws.send(JSON.stringify({ id: message.id, result }));
+        const respond = (result: unknown) =>
+          ws.send(JSON.stringify({ id: message.id, result }));
         if (message.method === 'initialize') {
           expect(message.params).toMatchObject({
             capabilities: {
@@ -125,7 +133,8 @@ function fixture(
         if (message.method === 'turn/start') {
           turnParams.push(message.params);
           turnMessageIds.push(
-            z.object({ clientUserMessageId: z.string() }).parse(message.params).clientUserMessageId,
+            z.object({ clientUserMessageId: z.string() }).parse(message.params)
+              .clientUserMessageId,
           );
           respond({ turn: { id: 'real-turn' } });
         }
@@ -175,11 +184,20 @@ function fixture(
           respond({
             data: supportsCollaboration
               ? [{ name: 'Plan', mode: 'plan', model: null, reasoning_effort: 'medium' }]
-              : [{ name: 'Default', mode: 'default', model: null, reasoning_effort: null }],
+              : [
+                  {
+                    name: 'Default',
+                    mode: 'default',
+                    model: null,
+                    reasoning_effort: null,
+                  },
+                ],
           });
         if (message.method === 'thread/turns/list')
           respond({
-            data: [{ id: 'turn-a', status: 'inProgress', items: [], itemsView: 'summary' }],
+            data: [
+              { id: 'turn-a', status: 'inProgress', items: [], itemsView: 'summary' },
+            ],
             nextCursor: null,
           });
       },
@@ -219,21 +237,20 @@ test('fresh and resumed status publication always follows a readable exact conte
     const connection = new OwnedCodexConnection(f.m, f.s, process.pid);
     const observations: boolean[] = [];
     const write = OwnedCodexStatusWriter.prototype.write;
-    const spy = spyOn(OwnedCodexStatusWriter.prototype, 'write').mockImplementation(function (
-      this: OwnedCodexStatusWriter,
-      snapshot,
-    ) {
-      try {
-        const content = readContent(f.m, f.s);
-        observations.push(
-          content.generation === snapshot.generation &&
-            content.target.threadId === snapshot.threadId,
-        );
-      } catch {
-        observations.push(false);
-      }
-      return write.call(this, snapshot);
-    });
+    const spy = spyOn(OwnedCodexStatusWriter.prototype, 'write').mockImplementation(
+      function (this: OwnedCodexStatusWriter, snapshot) {
+        try {
+          const content = readContent(f.m, f.s);
+          observations.push(
+            content.generation === snapshot.generation &&
+              content.target.threadId === snapshot.threadId,
+          );
+        } catch {
+          observations.push(false);
+        }
+        return write.call(this, snapshot);
+      },
+    );
     try {
       await connection.open(new AbortController().signal);
       await connection.admit(fresh, new AbortController().signal);
@@ -269,12 +286,14 @@ test('initial content publication failure cannot advertise Codex readiness', asy
 });
 
 test('fresh admission materializes history with a read, without sending a turn', async () => {
-  const f = fixture('delayed'),
-    connection = new OwnedCodexConnection(f.m, f.s, process.pid);
+  const f = fixture('delayed');
+  const connection = new OwnedCodexConnection(f.m, f.s, process.pid);
   try {
     await connection.open(new AbortController().signal);
     await connection.admit(true, new AbortController().signal);
-    expect(f.requests.indexOf('thread/start')).toBeLessThan(f.requests.indexOf('thread/read'));
+    expect(f.requests.indexOf('thread/start')).toBeLessThan(
+      f.requests.indexOf('thread/read'),
+    );
     expect(f.requests).not.toContain('turn/start');
     expect(f.turnMessageIds).toEqual([]);
     expect(f.requests).not.toContain('thread/turns/list');
@@ -285,12 +304,14 @@ test('fresh admission materializes history with a read, without sending a turn',
 });
 
 test('fresh managed admission validates the owner collaboration policy without model input', async () => {
-  const f = fixture('delayed', true),
-    connection = new OwnedCodexConnection(f.m, f.s, process.pid);
+  const f = fixture('delayed', true);
+  const connection = new OwnedCodexConnection(f.m, f.s, process.pid);
   try {
     await connection.open(new AbortController().signal);
     await connection.admit(true, new AbortController().signal);
-    expect(f.requests.filter((method) => method === 'collaborationMode/list')).toHaveLength(1);
+    expect(
+      f.requests.filter((method) => method === 'collaborationMode/list'),
+    ).toHaveLength(1);
     expect(f.turnParams).toHaveLength(0);
   } finally {
     await connection.close('stopped');
@@ -299,12 +320,14 @@ test('fresh managed admission validates the owner collaboration policy without m
 });
 
 test('fresh managed admission refuses an unsupported collaboration policy before its first turn', async () => {
-  const f = fixture('delayed', true),
-    connection = new OwnedCodexConnection(f.m, f.s, process.pid);
+  const f = fixture('delayed', true);
+  const connection = new OwnedCodexConnection(f.m, f.s, process.pid);
   try {
     f.refuseCollaboration();
     await connection.open(new AbortController().signal);
-    await expect(connection.admit(true, new AbortController().signal)).rejects.toMatchObject({
+    await expect(
+      connection.admit(true, new AbortController().signal),
+    ).rejects.toMatchObject({
       code: 'COLLABORATION_MODE_UNAVAILABLE',
       message: 'Managed collaboration policy is unavailable',
     });
@@ -318,8 +341,8 @@ test('fresh managed admission refuses an unsupported collaboration policy before
 
 for (const publication of ['empty', 'malformed'] satisfies Array<'empty' | 'malformed'>) {
   test(`fresh admission fails boundedly when rollout metadata stays ${publication}`, async () => {
-    const f = fixture(publication),
-      connection = new OwnedCodexConnection(f.m, f.s, process.pid);
+    const f = fixture(publication);
+    const connection = new OwnedCodexConnection(f.m, f.s, process.pid);
     try {
       await connection.open(new AbortController().signal);
       await expect(connection.admit(true, new AbortController().signal)).rejects.toThrow(
@@ -371,7 +394,9 @@ test('native subscription precedes snapshots, reconnect changes generation and r
     expect(resumed.snapshot?.generation).not.toBe(baseline.snapshot?.generation);
     expect(resumed.snapshot?.state).toBe('idle');
     await first.close('late-retired-close');
-    expect(readOwnedCodexStatus(f.m, f.s).snapshot?.generation).toBe(resumed.snapshot?.generation);
+    expect(readOwnedCodexStatus(f.m, f.s).snapshot?.generation).toBe(
+      resumed.snapshot?.generation,
+    );
     expect(f.requests.filter((method) => method === 'thread/resume')).toHaveLength(2);
     expect(f.requests).not.toContain('thread/start');
     expect(f.requests).not.toContain('turn/start');
@@ -384,8 +409,8 @@ test('native subscription precedes snapshots, reconnect changes generation and r
 });
 
 test('mismatched native resume and malformed active flags never admit an idle replacement', async () => {
-  const f = fixture(),
-    connection = new OwnedCodexConnection(f.m, f.s, process.pid);
+  const f = fixture();
+  const connection = new OwnedCodexConnection(f.m, f.s, process.pid);
   try {
     await connection.open(new AbortController().signal);
     f.mismatch();
@@ -398,8 +423,8 @@ test('mismatched native resume and malformed active flags never admit an idle re
     await connection.close('stopped');
     f.close();
   }
-  const malformed = fixture(),
-    second = new OwnedCodexConnection(malformed.m, malformed.s, process.pid);
+  const malformed = fixture();
+  const second = new OwnedCodexConnection(malformed.m, malformed.s, process.pid);
   try {
     malformed.setNative({ type: 'active' });
     await second.open(new AbortController().signal);
@@ -430,8 +455,8 @@ test('native version floor excludes older/unknown/floor prerelease binaries', ()
 });
 
 test('approval and input responses stay on the owning RPC connection and reject stale projection generations', async () => {
-  const f = fixture(),
-    connection = new OwnedCodexConnection(f.m, f.s, process.pid);
+  const f = fixture();
+  const connection = new OwnedCodexConnection(f.m, f.s, process.pid);
   try {
     await connection.open(new AbortController().signal);
     await connection.admit(false, new AbortController().signal);
@@ -470,7 +495,10 @@ test('approval and input responses stay on the owning RPC connection and reject 
     });
     await connection.applyControlResponse();
     for (let i = 0; i < 100 && f.responses.length === 0; i++) await Bun.sleep(5);
-    expect(f.responses.at(-1)).toEqual({ id: 'approval-1', result: { decision: 'accept' } });
+    expect(f.responses.at(-1)).toEqual({
+      id: 'approval-1',
+      result: { decision: 'accept' },
+    });
     expect(readNativeReceipt(f.m, f.s.name)).toMatchObject({
       outcome: 'submitted',
       requestId: 's:approval-1',

@@ -1,14 +1,8 @@
 import stringWidth from 'string-width';
-import type { AgentKind } from '../types.ts';
 
-// Shared TUI primitives — used by BOTH the inline and fullscreen views, so the look
-// stays identical and nothing is duplicated.
+// Text as a terminal shows it: its width, its wrapping, and what is safe to draw at all.
 
 export const SPIN = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'] as const;
-
-export function pad(s: string, n: number): string {
-  return s.length >= n ? s.slice(0, n) : s + ' '.repeat(n - s.length);
-}
 
 // ── display width (terminal columns), not JS string length ────────────────────────────
 // Wide glyphs (emoji 🟢, CJK) take 2 columns. Clamping by .length under-counts them, so a
@@ -16,8 +10,10 @@ export function pad(s: string, n: number): string {
 // these for anything rendered inside a bordered/width-constrained box.
 
 export function dispWidth(s: string): number {
-  return stringWidth(s);
+  // Plain ASCII is one column a character, and is almost everything there is to measure.
+  return PLAIN_ASCII.test(s) ? s.length : stringWidth(s);
 }
+const PLAIN_ASCII = /^[\x20-\x7e]*$/;
 
 /** Longest prefix of `s` that fits in `max` display columns. */
 export function sliceToWidth(s: string, max: number): string {
@@ -25,7 +21,7 @@ export function sliceToWidth(s: string, max: number): string {
   let w = 0;
   let out = '';
   for (const ch of s) {
-    const cw = stringWidth(ch);
+    const cw = dispWidth(ch);
     if (w + cw > max) break;
     w += cw;
     out += ch;
@@ -35,7 +31,7 @@ export function sliceToWidth(s: string, max: number): string {
 
 /** Truncate to `max` display columns, appending an ellipsis when it doesn't fit. */
 export function clipWidth(s: string, max: number): string {
-  if (stringWidth(s) <= max) return s;
+  if (dispWidth(s) <= max) return s;
   return `${sliceToWidth(s, Math.max(0, max - 1))}…`;
 }
 
@@ -49,7 +45,7 @@ export function wrapText(s: string, width: number): string[] {
     let curW = 0;
     for (const token of para.split(/(\s+)/)) {
       if (token === '') continue;
-      const tw = stringWidth(token);
+      const tw = dispWidth(token);
       if (curW + tw <= w) {
         cur += token;
         curW += tw;
@@ -67,13 +63,13 @@ export function wrapText(s: string, width: number): string[] {
         curW = 0;
       }
       let rest = token;
-      while (stringWidth(rest) > w) {
+      while (dispWidth(rest) > w) {
         const head = sliceToWidth(rest, w);
         lines.push(head);
         rest = rest.slice(head.length);
       }
       cur = rest;
-      curW = stringWidth(rest);
+      curW = dispWidth(rest);
     }
     lines.push(cur);
   }
@@ -81,8 +77,8 @@ export function wrapText(s: string, width: number): string[] {
 }
 
 /** Age of a timestamp for display: "now" (<60s), then "5m ago" / "3h ago" / "2d ago".
- *  Minute granularity past the first tier — the label changes at most once a minute, so
- *  memoized cards don't re-render on every poll tick just to repaint the same age. */
+ *  Minute granularity past the first tier: a label that changes once a minute does not redraw
+ *  its row on every poll. */
 export function fmtAge(ms: number): string {
   const s = Math.floor((Date.now() - ms) / 1000);
   if (s < 60) return 'now';
@@ -118,9 +114,4 @@ export function sanitize(s: string): string {
       .replace(/\p{Extended_Pictographic}/gu, '•') // fold emoji → safe single-width marker
       .replace(/[A-Za-z0-9+=_-]{56,}/g, '[…]')
   ); // collapse blobs — NOT paths (no '/' in class)
-}
-
-/** Provider badge colour: claude=cyan, codex=yellow. */
-export function provColor(agent: AgentKind): 'cyan' | 'yellow' {
-  return agent === 'codex' ? 'yellow' : 'cyan';
 }

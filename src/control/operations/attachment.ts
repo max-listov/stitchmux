@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { finalizeAttachmentUpload } from '../../attachments/finalize.ts';
 import { ATTACHMENT_FINALIZE_TIMEOUT_MS } from '../../attachments/reference.ts';
 import type {
   AttachmentBeginSchema,
@@ -10,7 +11,6 @@ import {
   appendAttachmentChunk,
   beginAttachmentUpload,
   cancelAttachmentUpload,
-  finalizeAttachmentUpload,
   readAttachmentChunk,
 } from '../../attachments/service.ts';
 import type { ChatPrincipal } from '../../types.ts';
@@ -53,7 +53,8 @@ export function attachmentOperations(context: OperationContext) {
       mutations
         .run(
           input.target.session,
-          ({ signal: admitted }) => finalizeAttachmentUpload(m, principal, input, admitted),
+          ({ signal: admitted }) =>
+            finalizeAttachmentUpload(m, principal, input, admitted),
           { ...(signal ? { signal } : {}), timeoutMs: ATTACHMENT_FINALIZE_TIMEOUT_MS },
         )
         .catch(controlRefusal),

@@ -7,7 +7,7 @@ import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
 import { loadSessions } from '../src/session/registry.ts';
-import { hasSession } from '../src/tmux/tmux.ts';
+import { hasTmuxSession } from '../src/tmux/tmux.ts';
 
 const config = process.argv[2];
 if (!config || !basename(dirname(config)).startsWith('stitchmux-owned-probe-')) {
@@ -29,7 +29,11 @@ const name = `control-${requestId.slice(0, 8)}`;
 function check(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
 }
-async function until(label: string, predicate: () => boolean | Promise<boolean>, timeout = 60_000) {
+async function until(
+  label: string,
+  predicate: () => boolean | Promise<boolean>,
+  timeout = 60_000,
+) {
   const deadline = Date.now() + timeout;
   while (!(await predicate())) {
     check(Date.now() < deadline, `Timeout: ${label}`);
@@ -42,13 +46,25 @@ try {
     requestId,
     name,
     workspace: root,
-    flags: ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request', '--no-alt-screen'],
+    flags: [
+      '--sandbox',
+      'workspace-write',
+      '--ask-for-approval',
+      'on-request',
+      '--no-alt-screen',
+    ],
   });
   const retry = await client['session.create']({
     requestId,
     name,
     workspace: root,
-    flags: ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request', '--no-alt-screen'],
+    flags: [
+      '--sandbox',
+      'workspace-write',
+      '--ask-for-approval',
+      'on-request',
+      '--no-alt-screen',
+    ],
   });
   check(
     !first.duplicate &&
@@ -81,7 +97,11 @@ try {
   );
   const archivedAgain = await client['session.archive']({ target: first.target });
   check(archivedAgain.duplicate, 'Archive retry was not idempotent');
-  await until('archived tmux stopped', async () => !(await hasSession(m, name)), 10_000);
+  await until(
+    'archived tmux stopped',
+    async () => !(await hasTmuxSession(m, name)),
+    10_000,
+  );
   const retained = loadSessions(m).find((row) => row.name === name);
   check(
     retained?.archived && retained.uuid === session.uuid,

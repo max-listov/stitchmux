@@ -1,7 +1,11 @@
 import { z } from 'zod';
+import { TranscriptImageSchema } from '../../agent/transcript/messageSchema.ts';
 import { DeliveryHoldSchema } from '../../chat/holdKind.ts';
 import { ManagedPeerOutputSchema } from '../../chat/identitySchema.ts';
-import { LaunchRecipeMetadataSchema, NativeSessionSchema } from '../../config/launchSchema.ts';
+import {
+  LaunchRecipeMetadataSchema,
+  NativeSessionSchema,
+} from '../../config/launchSchema.ts';
 import {
   CONTENT_MAX_RECORDS,
   ContentCursorSchema,
@@ -68,10 +72,35 @@ export const ControlTranscriptReadSchema = ControlTargetSchema.extend({
   /** Read the transcript of a child agent this session spawned (Claude hex id or Antigravity UUID). */
   agent: z
     .string()
-    .regex(/^(?:[0-9a-f]{1,64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/)
+    .regex(
+      /^(?:[0-9a-f]{1,64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
+    )
     .nullable()
     .default(null),
 }).strict();
+export type ControlTranscriptRead = z.input<typeof ControlTranscriptReadSchema>;
+/** Whose stored conversation to follow, and how much of its recent end to begin with. */
+export const ControlTranscriptWatchSchema = ControlTranscriptReadSchema.pick({
+  target: true,
+  tail: true,
+  textLimit: true,
+  agent: true,
+});
+/** The bytes of a picture that a message, or the result of a call, names by its `address`. */
+export const TranscriptImageReadSchema = ControlTranscriptReadSchema.pick({
+  target: true,
+  agent: true,
+}).extend({ address: TranscriptImageSchema.shape.address });
+export type TranscriptImageRead = z.input<typeof TranscriptImageReadSchema>;
+export const TranscriptImageResultSchema = z.object({
+  address: TranscriptImageSchema.shape.address,
+  mediaType: TranscriptImageSchema.shape.mediaType,
+  /** The digest the message gave: of the encoded picture. */
+  digest: z.string().length(64),
+  base64: z.base64(),
+});
+export type TranscriptImageResult = z.infer<typeof TranscriptImageResultSchema>;
+export type ControlTranscriptWatch = z.output<typeof ControlTranscriptWatchSchema>;
 export const RecordedTurnModelSchema = z.object({
   turnId: z.string().min(1).max(256),
   model: z.string().min(1).max(256),
@@ -80,7 +109,12 @@ export const RecordedTurnModelSchema = z.object({
 export const RecordedNativeHistorySchema = z.object({
   records: z.array(ContentRecordSchema).max(CONTENT_MAX_RECORDS),
   bindings: z
-    .array(z.object({ messageId: z.string().min(1).max(128), turnId: z.string().min(1).max(128) }))
+    .array(
+      z.object({
+        messageId: z.string().min(1).max(128),
+        turnId: z.string().min(1).max(128),
+      }),
+    )
     .max(CONTENT_MAX_RECORDS),
   omitted: z.int().nonnegative(),
   turnModels: z.array(RecordedTurnModelSchema).max(CONTENT_MAX_RECORDS).optional(),
@@ -102,9 +136,8 @@ export const ControlTranscriptResultSchema = z.object({
   target: ManagedPeerOutputSchema,
 });
 
-export const ControlNativeCursorSchema = ContentCursorSchema;
 export const ControlNativeReadSchema = ControlTargetSchema.extend({
-  cursor: ControlNativeCursorSchema.nullable().default(null),
+  cursor: ContentCursorSchema.nullable().default(null),
 }).strict();
 export const ControlNativeSnapshotSchema = z.object({
   ...ContentReadSchema.shape,
@@ -151,7 +184,10 @@ export const ControlNativeResponseSchema = ControlTargetSchema.extend({
   generation: z.uuid(),
   requestId: z.string().min(1).max(256),
   kind: z.enum(['approval', 'input']),
-  decision: z.enum(['accept', 'acceptForSession', 'decline', 'cancel']).nullable().default(null),
+  decision: z
+    .enum(['accept', 'acceptForSession', 'decline', 'cancel'])
+    .nullable()
+    .default(null),
   answers: z
     .record(z.string().min(1).max(256), z.array(z.string().max(4_096)).min(1).max(32))
     .nullable()
@@ -163,4 +199,6 @@ export const ControlNativeResponseReceiptSchema = z.object({
   requestId: z.string(),
   outcome: z.enum(['submitted', 'uncertain']),
 });
-export type ControlNativeResponseReceipt = z.infer<typeof ControlNativeResponseReceiptSchema>;
+export type ControlNativeResponseReceipt = z.infer<
+  typeof ControlNativeResponseReceiptSchema
+>;

@@ -5,9 +5,10 @@ import { dirname, join } from 'node:path';
 import type { AgentEngineTurn } from 'stitchkit/agent-executor';
 import type { ClaudeSdkSteerTurnInput } from 'stitchkit/agent-executor/claude-sdk';
 import { createStubClaudeSdkSession } from 'stitchkit/agent-executor/testing/claude-sdk';
+import { z } from 'zod';
 import { applySteer, type Mailboxes } from '../src/agent/claude/native/mailboxes.ts';
 import { ClaudeNativeOwner } from '../src/agent/claude/native/owner.ts';
-import { NativeProjection } from '../src/agent/claude/native/projection.ts';
+import { ClaudeNativeProjection } from '../src/agent/claude/native/projection.ts';
 import {
   buildClaudeSavedHistory,
   readClaudeSavedHistory,
@@ -17,7 +18,10 @@ import { nativeTranscriptPath } from '../src/context/claude.ts';
 import { RecordedNativeHistorySchema } from '../src/control/schema/native.ts';
 import { runtimeCapabilities } from '../src/runtime/capabilities.ts';
 import { RuntimeInputSchema, writeRuntimeInput } from '../src/runtime/input.ts';
-import type { ManagedRuntimeRead, ManagedRuntimeSnapshot } from '../src/runtime/schema.ts';
+import type {
+  ManagedRuntimeRead,
+  ManagedRuntimeSnapshot,
+} from '../src/runtime/schema.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { readRuntimeSteer, writeRuntimeSteer } from '../src/runtime/steer.ts';
 import { nativeRuntimeWake } from '../src/runtime/wake.ts';
@@ -28,17 +32,20 @@ import { readNativeSteering, steerNativeTurn } from '../src/steering/service.ts'
 import { readSteeringJournal, writeSteeringJournal } from '../src/steering/store.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { imageBytes, pin, upload } from './attachments-fixture.test.ts';
-import { makeMachine, makeSession } from './helpers.ts';
+import { inProfile, makeMachine, makeSession } from './helpers.ts';
 
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-  const globals = globalThis as Record<string, unknown>;
-  delete globals.__claudeSteerObserved;
-  delete globals.__claudeSteerRelease;
+  globalThis.__claudeSteerObserved = undefined;
+  globalThis.__claudeSteerRelease = undefined;
 });
 
-async function waitFor(check: () => boolean, label: string, timeoutMs = 4_000): Promise<void> {
+async function waitFor(
+  check: () => boolean,
+  label: string,
+  timeoutMs = 4_000,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (check()) return;
@@ -54,8 +61,6 @@ function claudeFixture() {
   mkdirSync(workDir, { recursive: true });
   const claudeHome = join(root, 'claude-home');
   mkdirSync(join(claudeHome, 'projects'), { recursive: true });
-  const envFile = join(root, 'claude.env');
-  writeFileSync(envFile, `CLAUDE_CONFIG_DIR=${claudeHome}\n`);
   const generation = crypto.randomUUID();
   const threadId = crypto.randomUUID();
   const session = makeSession({
@@ -64,7 +69,7 @@ function claudeFixture() {
     dir: workDir,
     agent: 'claude',
     runtime: 'native',
-    envFile,
+    profile: inProfile(claudeHome),
     registrationGeneration: generation,
     nativeSession: { runtime: 'claude', id: threadId, version: '0.3.346' },
   });
@@ -72,12 +77,24 @@ function claudeFixture() {
     stateDir: join(root, 'state'),
     rcPrefix: 'host-a',
     projectsDir: join(root, 'default-claude', 'projects'),
+    claudeProfiles: { team: claudeHome },
   });
   mkdirSync(m.stateDir, { recursive: true, mode: 0o700 });
   const principal = servicePrincipal('host-a', 'local');
   const target = managedPeer(m.rcPrefix, session);
   const signal = new AbortController().signal;
-  return { root, workDir, claudeHome, generation, threadId, session, m, principal, target, signal };
+  return {
+    root,
+    workDir,
+    claudeHome,
+    generation,
+    threadId,
+    session,
+    m,
+    principal,
+    target,
+    signal,
+  };
 }
 
 function makeLiveRead(
@@ -87,7 +104,7 @@ function makeLiveRead(
   turnId: string,
   turnStatus: 'inProgress' | 'completed' | 'interrupted' | 'failed',
 ): ManagedRuntimeRead {
-  const projection = new NativeProjection();
+  const projection = new ClaudeNativeProjection();
   projection.connected = true;
   projection.beginTurn(turnId, new Date().toISOString());
   if (turnStatus === 'completed') {
@@ -172,8 +189,12 @@ function makeFakeActiveTurn(): AgentEngineTurn {
 }
 
 test('runtimeCapabilities advertises turnSteering for native Claude, false for TUI and application-delegated Claude', () => {
-  expect(runtimeCapabilities({ agent: 'claude', runtime: 'native' }).turnSteering).toBe(true);
-  expect(runtimeCapabilities({ agent: 'claude', runtime: 'tui' }).turnSteering).toBe(false);
+  expect(runtimeCapabilities({ agent: 'claude', runtime: 'native' }).turnSteering).toBe(
+    true,
+  );
+  expect(runtimeCapabilities({ agent: 'claude', runtime: 'tui' }).turnSteering).toBe(
+    false,
+  );
   expect(runtimeCapabilities({ agent: 'claude' }).turnSteering).toBe(false);
 
   const policy = {
@@ -233,7 +254,7 @@ test('applySteer dispatches text + image parts with clientId=operationId, preser
   const opId = crypto.randomUUID();
   await pin(attFixture, opId, [steerRef], async () => undefined);
 
-  const projection = new NativeProjection();
+  const projection = new ClaudeNativeProjection();
   projection.connected = true;
   projection.beginTurn('msg_turn_1', new Date().toISOString());
 
@@ -408,7 +429,8 @@ test('probeClaudeSteeringTurn proves recorded via findTranscriptInput across que
   const transcriptPath = nativeTranscriptPath(f.session, f.m);
   mkdirSync(dirname(transcriptPath), { recursive: true });
   const turnId = 'msg_turn_probe';
-  const liveWorking = () => makeLiveRead(f.m, f.session, f.generation, turnId, 'inProgress');
+  const liveWorking = () =>
+    makeLiveRead(f.m, f.session, f.generation, turnId, 'inProgress');
   const liveDone = () => makeLiveRead(f.m, f.session, f.generation, turnId, 'completed');
   const offline = (): ManagedRuntimeRead => ({
     protocol: 1,
@@ -454,7 +476,10 @@ test('probeClaudeSteeringTurn proves recorded via findTranscriptInput across que
       JSON.stringify({
         type: 'assistant',
         uuid: opAssistantOnly,
-        message: { role: 'assistant', content: [{ type: 'text', text: 'assistant reply' }] },
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'assistant reply' }],
+        },
       }),
     ].join('\n')}\n`,
   );
@@ -719,7 +744,12 @@ test('ClaudeNativeOwner + steerNativeTurn deliver mid-turn steer with image via 
     let receipt2: Awaited<ReturnType<typeof steerNativeTurn>>;
     const op2 = crypto.randomUUID();
     try {
-      receipt1 = await steerNativeTurn(m, f.principal, steerInput, AbortSignal.timeout(5_000));
+      receipt1 = await steerNativeTurn(
+        m,
+        f.principal,
+        steerInput,
+        AbortSignal.timeout(5_000),
+      );
       expect(steerWoke).toBe(true);
       expect(receipt1).toMatchObject({
         state: 'submitted',
@@ -731,29 +761,43 @@ test('ClaudeNativeOwner + steerNativeTurn deliver mid-turn steer with image via 
       });
 
       // Verify exact SDKUserMessage sent on the open prompt stream (UUID clientId, priority next, text + base64 image).
-      const observed = (globalThis as Record<string, unknown>).__claudeSteerObserved as Array<{
-        type: string;
-        uuid: string;
-        priority?: string;
-        message: { content: unknown };
-      }>;
-      expect(observed).toHaveLength(2);
-      expect(observed[0]?.uuid).toBe(firstMsgId);
-      expect(observed[1]).toMatchObject({
+      const observed = () =>
+        z
+          .array(
+            z.looseObject({
+              type: z.string(),
+              uuid: z.string(),
+              priority: z.string().optional(),
+              message: z.looseObject({ content: z.unknown() }),
+            }),
+          )
+          .parse(globalThis.__claudeSteerObserved);
+      expect(observed()).toHaveLength(2);
+      expect(observed()[0]?.uuid).toBe(firstMsgId);
+      expect(observed()[1]).toMatchObject({
         type: 'user',
         uuid: op1,
         priority: 'next',
       });
-      const steerContent = observed[1]?.message.content as Array<{ type: string; text?: string }>;
+      const steerContent = z
+        .array(z.looseObject({ type: z.string(), text: z.string().optional() }))
+        .parse(observed()[1]?.message.content);
       expect(
-        steerContent.some((block) => block.type === 'text' && block.text === 'switch to plan B'),
+        steerContent.some(
+          (block) => block.type === 'text' && block.text === 'switch to plan B',
+        ),
       ).toBe(true);
       expect(steerContent.some((block) => block.type === 'image')).toBe(true);
 
       // Idempotent retry does not send a duplicate SDKUserMessage.
-      const retry = await steerNativeTurn(m, f.principal, steerInput, AbortSignal.timeout(5_000));
+      const retry = await steerNativeTurn(
+        m,
+        f.principal,
+        steerInput,
+        AbortSignal.timeout(5_000),
+      );
       expect(retry).toEqual(receipt1);
-      expect(observed).toHaveLength(2);
+      expect(observed()).toHaveLength(2);
 
       // Submit a second steer that will NOT land in the transcript before the turn completes.
       receipt2 = await steerNativeTurn(
@@ -771,10 +815,12 @@ test('ClaudeNativeOwner + steerNativeTurn deliver mid-turn steer with image via 
         AbortSignal.timeout(5_000),
       );
       expect(receipt2.state).toBe('submitted');
-      expect(observed).toHaveLength(3);
+      expect(observed()).toHaveLength(3);
     } finally {
       wakeAbort.abort();
-      await pump.catch(() => {});
+      await pump.catch(() => {
+        // the pump was aborted on purpose
+      });
     }
 
     // Write only op1 (as queued_command attachment) into the Claude JSONL transcript.
@@ -815,8 +861,8 @@ test('ClaudeNativeOwner + steerNativeTurn deliver mid-turn steer with image via 
     expect(checked1.operation?.recordedAt).not.toBeNull();
 
     // Release the active turn without recording op2 -> op2 proves turnSettled: true, recorded: false.
-    const release = (globalThis as Record<string, unknown>).__claudeSteerRelease as () => void;
-    release();
+    const release = globalThis.__claudeSteerRelease;
+    release?.();
     await waitFor(() => {
       const current = readManagedRuntimeStatus(m, f.session).snapshot;
       return current?.turn?.status === 'completed';
@@ -864,7 +910,12 @@ test('Claude savedHistory binds queued_command source_uuid and steered mergedSen
         model: 'claude-sonnet-4-6',
         usage: { input_tokens: 100, output_tokens: 20 },
         content: [
-          { type: 'tool_use', id: 'toolu_1', name: 'Read', input: { file_path: '/tmp/a' } },
+          {
+            type: 'tool_use',
+            id: 'toolu_1',
+            name: 'Read',
+            input: { file_path: '/tmp/a' },
+          },
         ],
       },
     }),
@@ -908,7 +959,9 @@ test('Claude savedHistory binds queued_command source_uuid and steered mergedSen
   ];
 
   // Even without steering.json, queued_command binds steer:<source_uuid> to currentTurnId.
-  const withoutJournal = RecordedNativeHistorySchema.parse(buildClaudeSavedHistory(lines));
+  const withoutJournal = RecordedNativeHistorySchema.parse(
+    buildClaudeSavedHistory(lines),
+  );
   expect(withoutJournal.bindings).toContainEqual({
     messageId: `steer:${steerFolded}`,
     turnId: turn1Uuid,
@@ -930,7 +983,9 @@ test('Claude savedHistory binds queued_command source_uuid and steered mergedSen
     ],
   });
 
-  const replayed = RecordedNativeHistorySchema.parse(await readClaudeSavedHistory(f.m, f.session));
+  const replayed = RecordedNativeHistorySchema.parse(
+    await readClaudeSavedHistory(f.m, f.session),
+  );
   expect(replayed.bindings).toEqual([
     { messageId: turn1Uuid, turnId: turn1Uuid },
     { messageId: `steer:${steerFolded}`, turnId: turn1Uuid },

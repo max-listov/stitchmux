@@ -1,19 +1,56 @@
 import { expect, test } from 'bun:test';
-import { parse } from '../src/agent/claude/transcript.ts';
-import { toolCategory, toolDisplayName, toolLabel } from '../src/agent/transcript/toolMeta.ts';
+import { parseClaudeTranscript } from '../src/agent/claude/transcript.ts';
+import { stepKind, stepOf } from '../src/agent/transcript/step.ts';
+import { toolDisplayName, toolLabel } from '../src/agent/transcript/toolMeta.ts';
 import { countLines, resultSummary } from '../src/agent/transcript/toolSummary.ts';
 
-test('toolCategory buckets the common tools', () => {
-  expect(toolCategory('Read')).toBe('read');
-  expect(toolCategory('Grep')).toBe('read');
-  expect(toolCategory('Edit')).toBe('edit');
-  expect(toolCategory('Write')).toBe('write');
-  expect(toolCategory('Bash')).toBe('run');
-  expect(toolCategory('WebSearch')).toBe('search');
-  expect(toolCategory('mcp__firecrawl__firecrawl_search')).toBe('mcp');
-  expect(toolCategory('Agent')).toBe('agent');
-  expect(toolCategory('AskUserQuestion')).toBe('ask');
-  expect(toolCategory('SomethingElse')).toBe('tool');
+test('stepKind names what a tool does, whichever runtime made the call', () => {
+  const kinds = (names: string[]) => [...new Set(names.map(stepKind))];
+  expect(
+    kinds(['Bash', 'exec_command', 'run_command', 'commandExecution', 'Monitor']),
+  ).toEqual(['command']);
+  expect(
+    kinds([
+      'Edit',
+      'Write',
+      'apply_patch',
+      'fileChange',
+      'write_to_file',
+      'replace_file_content',
+    ]),
+  ).toEqual(['edit']);
+  expect(kinds(['Read', 'view_file', 'view_image', 'imageView'])).toEqual(['read']);
+  expect(
+    kinds(['Grep', 'Glob', 'LS', 'grep_search', 'find_by_name', 'list_dir']),
+  ).toEqual(['search']);
+  expect(
+    kinds(['WebSearch', 'WebFetch', 'webSearch', 'search_web', 'read_url_content']),
+  ).toEqual(['web']);
+  expect(kinds(['Agent', 'Task', 'SendMessage', 'collabAgentToolCall'])).toEqual([
+    'agent',
+  ]);
+  expect(kinds(['TodoWrite', 'TaskUpdate', 'update_plan', 'ExitPlanMode'])).toEqual([
+    'plan',
+  ]);
+  expect(kinds(['AskUserQuestion', 'request_user_input'])).toEqual(['question']);
+  expect(stepKind('mcp__firecrawl__firecrawl_search')).toBe('server');
+  expect(kinds(['SomethingElse', 'Skill', 'CronCreate'])).toEqual(['other']);
+});
+
+test('stepOf names the file or the server, and nothing it does not know', () => {
+  const input = JSON.stringify({ file_path: '/code/a "b".ts', old_string: 'x' }, null, 2);
+  expect(stepOf('Edit', input)).toEqual({ kind: 'edit', subject: '/code/a "b".ts' });
+  // Cut to the display limit, the input is no longer JSON; its first line still is what it was.
+  expect(stepOf('Write', `${input.slice(0, 40)}…`).subject).toBe('/code/a "b".ts');
+  expect(stepOf('fileChange', null, '/code/b.ts').subject).toBe('/code/b.ts');
+  expect(stepOf('apply_patch', null, '*** Begin Patch').subject).toBeNull();
+  expect(stepOf('mcp__linear__list_issues', '{}')).toEqual({
+    kind: 'server',
+    subject: 'linear',
+  });
+  expect(
+    stepOf('Bash', JSON.stringify({ command: 'cat a', path: '/x' }, null, 2)).subject,
+  ).toBe(null);
 });
 
 test('toolDisplayName strips mcp prefix + tidies known names', () => {
@@ -30,9 +67,9 @@ test('toolLabel inflects verb tense for verb-categories, keeps identity for othe
 });
 
 test('resultSummary: edit diff, write/read/run line counts, error short-circuit', () => {
-  expect(resultSummary('Edit', { old_string: 'a\nb\nc', new_string: 'x' }, 'ok', false)).toBe(
-    '+1 −3',
-  );
+  expect(
+    resultSummary('Edit', { old_string: 'a\nb\nc', new_string: 'x' }, 'ok', false),
+  ).toBe('+1 −3');
   expect(
     resultSummary(
       'MultiEdit',
@@ -46,7 +83,9 @@ test('resultSummary: edit diff, write/read/run line counts, error short-circuit'
       false,
     ),
   ).toBe('+3 −3');
-  expect(resultSummary('Write', { content: 'l1\nl2\nl3' }, '', false)).toBe('wrote 3 lines');
+  expect(resultSummary('Write', { content: 'l1\nl2\nl3' }, '', false)).toBe(
+    'wrote 3 lines',
+  );
   expect(resultSummary('Read', null, '1\n2\n3\n4\n5', false)).toBe('5 lines');
   expect(resultSummary('Bash', null, 'only one line', false)).toBe('1 line');
   expect(resultSummary('Bash', null, '', false)).toBe('ok');
@@ -97,7 +136,7 @@ test('parse folds tool_result into its tool_call (one card, no stray result)', (
       },
     }),
   ];
-  const msgs = parse(lines, 1);
+  const msgs = parseClaudeTranscript(lines, 1);
   const calls = msgs.filter((m) => m.kind === 'tool_call');
   const strays = msgs.filter((m) => m.kind === 'tool_result');
   expect(calls.length).toBe(1);
@@ -130,7 +169,7 @@ test("parse leaves a tool_call PENDING when its result hasn't arrived yet", () =
       },
     }),
   ];
-  const call = parse(lines, 1).find((m) => m.kind === 'tool_call');
+  const call = parseClaudeTranscript(lines, 1).find((m) => m.kind === 'tool_call');
   expect(call?.done).toBe(false);
   expect(call?.result).toBe(null);
   expect(call?.input).toContain('"command": "sleep 5"'); // input present even while pending
@@ -168,7 +207,7 @@ test('transcript composition — the counts stats sums (folded result is not a m
     }),
     asst('a2', [{ type: 'text', text: 'done' }]),
   ];
-  const msgs = parse(lines, 1);
+  const msgs = parseClaudeTranscript(lines, 1);
   const count = (pred: (m: (typeof msgs)[number]) => boolean) => msgs.filter(pred).length;
   expect(count((m) => m.kind === 'tool_call')).toBe(1);
   expect(count((m) => m.kind === 'thinking')).toBe(1);
@@ -187,7 +226,7 @@ test('parse honors endLine — bounded window for backward pagination', () => {
     });
   const lines = [line('u1', 'one'), line('u2', 'two'), line('u3', 'three')];
   const texts = (start: number, endLine?: number) =>
-    parse(lines, start, undefined, endLine).map((m) => m.text);
+    parseClaudeTranscript(lines, start, undefined, endLine).map((m) => m.text);
   expect(texts(1)).toEqual(['one', 'two', 'three']); // no bound → through end
   expect(texts(1, 2)).toEqual(['one', 'two']); // upper bound drops line 3
   expect(texts(2, 2)).toEqual(['two']); // a single-line older page [2..2]

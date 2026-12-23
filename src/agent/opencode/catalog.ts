@@ -17,7 +17,11 @@ import { readPrivateJson } from '../../runtime/store.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { atomicWrite } from '../../util/atomic.ts';
 import { HOME } from '../../util/home.ts';
-import { type OpenCodeClient, type OpenCodeServerOptions, startOpenCodeServer } from './server.ts';
+import {
+  type OpenCodeClient,
+  type OpenCodeServerOptions,
+  startOpenCodeServer,
+} from './server.ts';
 import { OpenCodeVersionError, openCodeVersionRefusal } from './version.ts';
 
 const ModelSchema = z.object({
@@ -50,13 +54,16 @@ const PreparedCatalogSchema = z
     agents: z.array(z.string().min(1).max(128)).max(128),
   })
   .strict();
-const path = (m: MachineConfig, s: Session) => join(managedRuntimeRoot(m, s), 'models.json');
+const path = (m: MachineConfig, s: Session) =>
+  join(managedRuntimeRoot(m, s), 'models.json');
 
-export async function nativeOpenCodeModels(
+async function nativeOpenCodeModels(
   client: OpenCodeClient,
   signal: AbortSignal,
 ): Promise<ControlModel[]> {
-  const catalog = CatalogSchema.parse((await client.config.providers(undefined, { signal })).data);
+  const catalog = CatalogSchema.parse(
+    (await client.config.providers(undefined, { signal })).data,
+  );
   return ModelsSchema.parse(
     catalog.providers
       .flatMap((provider) =>
@@ -118,7 +125,9 @@ function runtimeGate(runtime: { status: string; reason: string | null }): string
   return `runtime ${runtime.status}${runtime.reason === null ? '' : ` (${runtime.reason})`}`;
 }
 function catalogUnavailable(gate: string): never {
-  throw refusals.errors.UNAVAILABLE({ message: `Native runtime catalog is unavailable: ${gate}` });
+  throw refusals.errors.UNAVAILABLE({
+    message: `Native runtime catalog is unavailable: ${gate}`,
+  });
 }
 async function hostCatalog(
   m: MachineConfig,
@@ -155,7 +164,9 @@ export async function validateOpenCodeSelection(
   if (
     !models.some(
       (model) =>
-        model.provider === selection.provider && model.id === selection.model && !model.hidden,
+        model.provider === selection.provider &&
+        model.id === selection.model &&
+        !model.hidden,
     )
   )
     throw refusals.errors.MODEL_UNAVAILABLE({

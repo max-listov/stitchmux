@@ -31,7 +31,9 @@ test("a transport failure keeps the transport's detail; unreadable output is not
       answer({ code: 255, transportFailed: true, failureDetail: 'peer offline' }),
     ).error,
   ).toBe('peer offline');
-  expect(peerListMachine('host-b', 'host-b', answer({ stdout: 'not json' }))).toMatchObject({
+  expect(
+    peerListMachine('host-b', 'host-b', answer({ stdout: 'not json' })),
+  ).toMatchObject({
     ok: false,
     error: 'unreadable list output (older stitchmux?)',
   });
@@ -59,9 +61,9 @@ test("a remote stitchmux's JSON error line gives its first line as the cause", (
 });
 
 test('plain stderr gives its first non-empty line', () => {
-  expect(remoteFailureCause('\n  bash: stitchmux: command not found\nsecond line\n')).toBe(
-    'bash: stitchmux: command not found',
-  );
+  expect(
+    remoteFailureCause('\n  bash: stitchmux: command not found\nsecond line\n'),
+  ).toBe('bash: stitchmux: command not found');
 });
 
 test('nothing on stderr is no cause, not an empty one', () => {

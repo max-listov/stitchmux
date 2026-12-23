@@ -37,7 +37,9 @@ const identity = (stat: Awaited<ReturnType<typeof lstat>>): string =>
 // clock, so an entry added within the same tick as the previous change leaves the stat unchanged.
 const version = (stat: string, names: [string, Entry['kind']][]): string =>
   createHash('sha256')
-    .update(JSON.stringify([stat, names.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))]))
+    .update(
+      JSON.stringify([stat, names.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))]),
+    )
     .digest('hex');
 
 async function directoryStat(path: string) {
@@ -46,9 +48,13 @@ async function directoryStat(path: string) {
     current = join(current, part);
     const stat = await lstat(current);
     if (stat.isSymbolicLink())
-      throw refusals.errors.SYMLINK_REFUSED({ message: 'Directory symlinks are not followed' });
+      throw refusals.errors.SYMLINK_REFUSED({
+        message: 'Directory symlinks are not followed',
+      });
     if (!stat.isDirectory())
-      throw refusals.errors.NOT_A_DIRECTORY({ message: 'Requested entry is not a directory' });
+      throw refusals.errors.NOT_A_DIRECTORY({
+        message: 'Requested entry is not a directory',
+      });
   }
   return lstat(path);
 }
@@ -92,15 +98,21 @@ async function assertNoSymlinkBelowRoot(
     const stat = await lstat(current);
     if (enteredRoot) {
       if (stat.isSymbolicLink())
-        throw refusals.errors.SYMLINK_REFUSED({ message: 'Directory symlinks are not followed' });
+        throw refusals.errors.SYMLINK_REFUSED({
+          message: 'Directory symlinks are not followed',
+        });
       if (!stat.isDirectory())
-        throw refusals.errors.NOT_A_DIRECTORY({ message: 'Requested entry is not a directory' });
+        throw refusals.errors.NOT_A_DIRECTORY({
+          message: 'Requested entry is not a directory',
+        });
     } else if (matchedRoots.has(await realpath(current))) {
       enteredRoot = true;
     }
   }
   if (!enteredRoot)
-    throw refusals.errors.SYMLINK_REFUSED({ message: 'Directory symlinks are not followed' });
+    throw refusals.errors.SYMLINK_REFUSED({
+      message: 'Directory symlinks are not followed',
+    });
 }
 
 async function canonicalDirectoryForGrant(
@@ -123,7 +135,9 @@ async function canonicalDirectoryForGrant(
   const inAllowed = (candidate: string) =>
     allowedRoots.some((root) => isWithinWorkspaceRoot(candidate, root));
   const outside = () =>
-    refusals.errors.FORBIDDEN({ message: 'Workspace is outside the App Grant allowedWorkspaces' });
+    refusals.errors.FORBIDDEN({
+      message: 'Workspace is outside the App Grant allowedWorkspaces',
+    });
   if (allowedRoots.length === 0) throw outside();
 
   let resolved: string;
@@ -182,7 +196,9 @@ export async function readControlDirectory(
     for await (const item of directory) {
       signal.throwIfAborted();
       if (++scanned > 20_000)
-        throw refusals.errors.DIRECTORY_TOO_LARGE({ message: 'Directory exceeds listing budget' });
+        throw refusals.errors.DIRECTORY_TOO_LARGE({
+          message: 'Directory exceeds listing budget',
+        });
       const kind = item.isSymbolicLink()
         ? 'symlink'
         : item.isDirectory()
@@ -206,7 +222,9 @@ export async function readControlDirectory(
           cursor.kind !== expectedKind ||
           cursor.version !== stamp))
     )
-      throw refusals.errors.STALE_CURSOR({ message: 'Directory changed; restart listing' });
+      throw refusals.errors.STALE_CURSOR({
+        message: 'Directory changed; restart listing',
+      });
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     const page: ControlDirectoryResult['entries'] = [];
     let bytes = 0;
@@ -250,11 +268,17 @@ export async function readControlDirectory(
 }
 
 /** What the caller is told for a filesystem error, by its code; never the error's own text. */
-export function directoryRefusal(error: unknown, platform: NodeJS.Platform = process.platform) {
+export function directoryRefusal(
+  error: unknown,
+  platform: NodeJS.Platform = process.platform,
+) {
   const code = error instanceof Error && 'code' in error ? error.code : null;
-  if (code === 'ENOENT') return refusals.errors.NOT_FOUND({ message: 'Directory was not found' });
+  if (code === 'ENOENT')
+    return refusals.errors.NOT_FOUND({ message: 'Directory was not found' });
   if (code === 'ENOTDIR')
-    return refusals.errors.NOT_A_DIRECTORY({ message: 'Requested entry is not a directory' });
+    return refusals.errors.NOT_A_DIRECTORY({
+      message: 'Requested entry is not a directory',
+    });
   if (code === 'EACCES' || code === 'EPERM')
     return refusals.errors.PERMISSION_DENIED({
       // macOS answers a folder it has not allowed this app to read with EPERM, not EACCES.

@@ -20,7 +20,9 @@ export function externalCapabilities(
     );
   if (evidence === 'unknown') reasons.push('writer ownership could not be verified');
   if (evidence === 'observed' && !terminateAndAdopt) {
-    reasons.push('the live writer is shared, managed, self-owned, or has unknown ancestry');
+    reasons.push(
+      'the live writer is shared, managed, self-owned, or has unknown ancestry',
+    );
   }
   if (evidence === 'none-observed') {
     reasons.push('no writer was observed; adoption must still revalidate atomically');
@@ -51,7 +53,11 @@ export function antigravityExternalCapabilities(
     runtime.startTime !== null &&
     runtime.processGroup !== null;
   const attemptAdopt =
-    storage === 'stored' && evidence === 'none-observed' && !isSubagent && hasDir && !ambiguous;
+    storage === 'stored' &&
+    evidence === 'none-observed' &&
+    !isSubagent &&
+    hasDir &&
+    !ambiguous;
   const terminateAndAdopt =
     storage === 'stored' &&
     evidence === 'observed' &&

@@ -20,9 +20,13 @@ export const CODEX_LAUNCH_MARKER_ENV = 'CODEX_INTERNAL_ORIGINATOR_OVERRIDE';
 
 export function preflight(m: MachineConfig): void {
   if (!m.codexBin)
-    throw new Error('codexBin not configured — set it in machine.json for agent=codex sessions');
+    throw new Error(
+      'codexBin not configured — set it in machine.json for agent=codex sessions',
+    );
   if (!m.codexHome)
-    throw new Error('codexHome not configured — set it in machine.json for agent=codex sessions');
+    throw new Error(
+      'codexHome not configured — set it in machine.json for agent=codex sessions',
+    );
   if (!m.codexSessionsDir)
     throw new Error(
       'codexSessionsDir not configured — set it in machine.json for agent=codex sessions',
@@ -43,7 +47,7 @@ export function preflight(m: MachineConfig): void {
  *
  * There is no `-n`/RC equivalent for Codex (no claude.ai Remote Control), so RC naming is Claude-only.
  */
-export function buildArgv(
+export function buildCodexArgv(
   s: Session,
   m: MachineConfig,
   cli: string,
@@ -52,7 +56,9 @@ export function buildArgv(
   if (isOwnedCodex(s)) return ownedCodexArgv(s, m, cli);
   const bin = m.codexBin;
   if (!bin)
-    throw new Error('codexBin not configured — set it in machine.json for agent=codex sessions');
+    throw new Error(
+      'codexBin not configured — set it in machine.json for agent=codex sessions',
+    );
   const flags = UID === 0 ? stripDangerous(s.flags) : s.flags; // root guard (servers)
   if (historyPresent) {
     return [bin, 'resume', s.uuid, ...flags, ...m.extraFlags];
@@ -77,10 +83,16 @@ function managedFlags(s: Session, m: MachineConfig): string[] {
 
 /** Bootstrap argv for adopting an existing Codex identity. No prompt is appended: adoption owns
  * lifecycle only and must not manufacture a hidden user turn in the source conversation. */
-export function buildAdoptArgv(s: Session, m: MachineConfig, sourceThreadId: string): string[] {
+export function buildAdoptArgv(
+  s: Session,
+  m: MachineConfig,
+  sourceThreadId: string,
+): string[] {
   const bin = m.codexBin;
   if (!bin)
-    throw new Error('codexBin not configured — set it in machine.json for agent=codex sessions');
+    throw new Error(
+      'codexBin not configured — set it in machine.json for agent=codex sessions',
+    );
   return [bin, 'resume', sourceThreadId, ...managedFlags(s, m)];
 }
 
@@ -95,7 +107,9 @@ export function buildForkArgv(
 ): string[] {
   const bin = m.codexBin;
   if (!bin)
-    throw new Error('codexBin not configured — set it in machine.json for agent=codex sessions');
+    throw new Error(
+      'codexBin not configured — set it in machine.json for agent=codex sessions',
+    );
   const prompt = `${buildPrompt(s.name, cli, s.agent, 'stitchmux', false, [], m.ownerLang, m.rcPrefix, { host: m })}\n\nstitchmux launch correlation: ${launchMarker}`;
   return [bin, 'fork', sourceThreadId, ...managedFlags(s, m), prompt];
 }
@@ -105,17 +119,21 @@ export function buildForkArgv(
 function stripDangerous(flags: string[]): string[] {
   return flags.filter(
     (f) =>
-      f !== '--dangerously-bypass-approvals-and-sandbox' && f !== '--dangerously-bypass-hook-trust',
+      f !== '--dangerously-bypass-approvals-and-sandbox' &&
+      f !== '--dangerously-bypass-hook-trust',
   );
 }
 
 /** The same keys as every managed provider: the identity pin and the chat capability. */
-export function launchEnvKeys(_m: MachineConfig): readonly string[] {
+export function codexLaunchEnvKeys(_m: MachineConfig): readonly string[] {
   return IDENTITY_ENV_KEYS;
 }
 
 /** Environment for the spawned codex: the provider launch environment and its resolved home. */
-export function launchEnv(m: MachineConfig, session: Session): Record<string, string> {
+export function codexLaunchEnv(
+  m: MachineConfig,
+  session: Session,
+): Record<string, string> {
   // Same recipe as every other provider — the env layer is core-owned precisely so two agents cannot
   // end up with two different answers to "what is this session's environment".
   const env = providerLaunchEnv(

@@ -1,6 +1,9 @@
 import { join } from 'node:path';
 import { NATIVE_BACKEND_DIR } from '../config/paths.ts';
-import { NATIVE_BACKEND_ARTIFACT, type NativeBackendArtifact } from './nativeBackendArtifact.ts';
+import {
+  NATIVE_BACKEND_ARTIFACT,
+  type NativeBackendArtifact,
+} from './nativeBackendArtifact.ts';
 import { convergePackagedFile, type PackagedInstall } from './packagedFile.ts';
 
 /**

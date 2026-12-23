@@ -53,7 +53,9 @@ test('a genuinely new session finds nothing — no false alarm on a first launch
   // The other half: this must stay silent for the case it is not about, or every new session would
   // be blocked from ever starting.
   const s = makeSession({ dir: '/w/fresh', uuid: UUID });
-  expect(findHistoryElsewhere(s, makeMachine({ projectsDir: projects() })).found).toBeNull();
+  expect(
+    findHistoryElsewhere(s, makeMachine({ projectsDir: projects() })).found,
+  ).toBeNull();
 });
 
 test('a missing projects root is recorded as searched, not a failed read', () => {
@@ -92,5 +94,7 @@ test('the expected path is not elsewhere when the projects root has a trailing s
   const root = projects();
   const s = makeSession({ dir: '/w/here', uuid: UUID });
   put(root, '-w-here', UUID, 10);
-  expect(findHistoryElsewhere(s, makeMachine({ projectsDir: `${root}/` })).found).toBeNull();
+  expect(
+    findHistoryElsewhere(s, makeMachine({ projectsDir: `${root}/` })).found,
+  ).toBeNull();
 });

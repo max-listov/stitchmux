@@ -8,6 +8,7 @@ import { createControlSession } from '../src/control/lifecycle.ts';
 import { assertInferenceFreeCreate } from '../src/runtime/creation.ts';
 import type { CreateManagedInput } from '../src/session/create.ts';
 import { loadSessions, writeSessionsUnlocked } from '../src/session/registry.ts';
+import { offTheWire } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 const roots: string[] = [];
@@ -58,7 +59,11 @@ async function fixture() {
     const session = makeSession({
       ...fields,
       uuid: fields.registrationGeneration,
-      nativeSession: { runtime: 'claude', id: fields.registrationGeneration, version: 'fixture' },
+      nativeSession: {
+        runtime: 'claude',
+        id: fields.registrationGeneration,
+        version: 'fixture',
+      },
     });
     await writeSessionsUnlocked(m, [parent, session]);
     return session;
@@ -68,8 +73,18 @@ async function fixture() {
 
 test('lost create ACK retries retain exact identity, delegation and initialization after durable reload', async () => {
   const f = await fixture();
-  const first = await createControlSession(f.m, f.input, AbortSignal.timeout(5000), f.create);
-  const retry = await createControlSession(f.m, f.input, AbortSignal.timeout(5000), f.create);
+  const first = await createControlSession(
+    f.m,
+    f.input,
+    AbortSignal.timeout(5000),
+    f.create,
+  );
+  const retry = await createControlSession(
+    f.m,
+    f.input,
+    AbortSignal.timeout(5000),
+    f.create,
+  );
   expect(retry).toMatchObject({
     target: first.target,
     nativeSession: first.nativeSession,
@@ -86,11 +101,19 @@ test('lost create ACK retries retain exact identity, delegation and initializati
     { initialization: 'allow-inference' },
     { modelSelection: { provider: 'claude', model: 'sonnet' } },
     {
-      delegation: { ...f.input.delegation, deadlineAt: new Date(Date.now() + 10000).toISOString() },
+      delegation: {
+        ...f.input.delegation,
+        deadlineAt: new Date(Date.now() + 10000).toISOString(),
+      },
     },
   ] satisfies Partial<Parameters<typeof createControlSession>[1]>[]) {
     await expect(
-      createControlSession(f.m, { ...f.input, ...changed }, AbortSignal.timeout(5000), f.create),
+      createControlSession(
+        f.m,
+        { ...f.input, ...changed },
+        AbortSignal.timeout(5000),
+        f.create,
+      ),
     ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
   }
   expect(f.calls()).toBe(1);
@@ -123,13 +146,18 @@ test('provider boundary requires explicit selection and delegation, and isolates
       }),
     ).toThrow('explicit provider/model');
   }
-  const result = await createControlSession(f.m, f.input, AbortSignal.timeout(5000), f.create);
+  const result = await createControlSession(
+    f.m,
+    f.input,
+    AbortSignal.timeout(5000),
+    f.create,
+  );
   const child = loadSessions(f.m).find((s) => s.name === result.target.session);
   if (!child) throw new Error('missing child');
   const config = claudeSdkDriverConfig({
     m: f.m,
     session: child,
-    sdk: { query: (() => ({}) as never) as never },
+    sdk: { query: () => offTheWire({}) },
   });
   expect(config.model).toBe('haiku');
   expect(child.nativeSession?.id).toBe(result.nativeSession?.id);

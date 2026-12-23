@@ -75,6 +75,9 @@ test('a stopped publisher says it stopped, to the readers it still has', async (
   expect((await stream.next()).value?.status).toBe('live');
   publisher.close();
   // The last thing a reader is told is why it stops, not the last observation before it did.
-  expect(publisher.read()).toMatchObject({ status: 'unavailable', reason: 'daemon-stopped' });
+  expect(publisher.read()).toMatchObject({
+    status: 'unavailable',
+    reason: 'daemon-stopped',
+  });
   controller.abort();
 });

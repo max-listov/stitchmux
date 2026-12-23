@@ -46,7 +46,9 @@ const fmt = (tokens: number): string =>
  * The same shape every other session reports, so a consumer never branches on runtime to read
  * context fill. A session that has taken no turn reports nothing, which is not the same as zero.
  */
-export function nativeContextInfo(snapshot: NativeSnapshot | null | undefined): ContextInfo {
+export function nativeContextInfo(
+  snapshot: NativeSnapshot | null | undefined,
+): ContextInfo {
   const usage = snapshot?.contextUsage;
   if (!usage)
     return {

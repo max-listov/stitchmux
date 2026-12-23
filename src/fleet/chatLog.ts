@@ -1,9 +1,18 @@
 import { z } from 'zod';
+import { loadAcks } from '../chat/ackLog.ts';
 import type { LogMachine, LogPayload, LogRow } from '../chat/feedSchema.ts';
 import { LogPayloadSchema, LogRowSchema } from '../chat/feedSchema.ts';
-import { localRows, mergeFleetLog } from '../chat/fleetLog.ts';
+import {
+  type LogSelection,
+  localRows,
+  mergeFleetLog,
+  newestWithin,
+  selectRows,
+} from '../chat/fleetLog.ts';
 import { loadLedger } from '../chat/ledger.ts';
+import { endCursor, formatCursor } from '../chat/logFeed.ts';
 import type { MachineConfig } from '../types.ts';
+import { isRecord } from '../util/record.ts';
 import { loadOutboxAcked } from './flush.ts';
 import { loadOutbox } from './outbox.ts';
 import { loadPeerHeld, PackedSchema, unpack } from './peerDelta.ts';
@@ -50,7 +59,7 @@ export function unreadableReason(stdout: string, stderr: string): string {
  *  Asked through `runPeer`, so a machine reachable only over the remote transport is asked at all. Reading the
  *  ssh map directly meant a remote-only peer was not unreachable in the view — it was ABSENT from it,
  *  which reads as a machine where nothing has ever happened. */
-async function remoteLogs(m: MachineConfig, limit: number): Promise<Source[]> {
+async function remoteLogs(m: MachineConfig, selection: LogSelection): Promise<Source[]> {
   const others = peersOf(m).filter((p) => p.machine !== m.rcPrefix);
   return Promise.all(
     others.map(async ({ machine, alias }): Promise<Source> => {
@@ -61,14 +70,26 @@ async function remoteLogs(m: MachineConfig, limit: number): Promise<Source[]> {
       // Asked by change, like the fleet's session list: a row this reader holds comes back as its
       // digest, and a log thirty letters deep is otherwise re-sent whole on every read.
       const held = loadPeerHeld(machine, 'chat-log');
+      // What is held is the newest page. An older one neither uses it nor takes its place.
+      const isRecent = !selection.until && !selection.between?.length;
       const r = await runPeer(
         m,
         machine,
         alias,
-        ['stitchmux', '_peer-read', 'chat-log', '-n', String(limit), ...held.knownArgs],
+        [
+          'stitchmux',
+          '_peer-read',
+          'chat-log',
+          '-n',
+          String(selection.limit),
+          ...(selection.until ? ['--until', selection.until] : []),
+          ...(selection.between ?? []).flatMap((address) => ['--between', address]),
+          ...(isRecent ? held.knownArgs : []),
+        ],
         { timeoutMs: 20_000 },
       );
-      if (r.transportFailed) return fail(r.failureDetail ?? 'unreachable (no transit right now)');
+      if (r.transportFailed)
+        return fail(r.failureDetail ?? 'unreachable (no transit right now)');
       if (r.code !== 0)
         return fail(
           `remote stitchmux failed (exit ${r.code}): ${remoteFailureCause(r.stderr) ?? 'no reason reported'}`,
@@ -78,13 +99,15 @@ async function remoteLogs(m: MachineConfig, limit: number): Promise<Source[]> {
         const received = envelope === undefined ? null : unpack(envelope.rows, held.rows);
         if (envelope === undefined || received === null)
           return fail(unreadableReason(r.stdout, r.stderr));
-        held.save([envelope.rows]);
+        if (isRecent) held.save([envelope.rows]);
         // Row-by-row, so ONE malformed line from a peer costs that line and not the peer's whole
         // history — the same leniency the local ledger loader already applies to its own file.
         // Trust OUR label for the machine, not the peer's self-report: the merged view exists to be
         // copied into an address, and the address that works is the one from this machine's map.
         const rows = received.flatMap((row) => {
-          const parsedRow = LogRowSchema.safeParse({ ...(row as object), machine }).data;
+          const parsedRow = isRecord(row)
+            ? LogRowSchema.safeParse({ ...row, machine }).data
+            : undefined;
           return parsedRow === undefined ? [] : [parsedRow];
         });
         return { machine: { machine, ok: true, error: null }, rows };
@@ -103,17 +126,38 @@ async function remoteLogs(m: MachineConfig, limit: number): Promise<Source[]> {
  */
 export async function chatLogAnswer(
   m: MachineConfig,
-  options: { limit: number; fleet: boolean },
+  /** `maxBytes`: what the answer may carry; the oldest rows are left for the next page. */
+  options: LogSelection & { fleet: boolean; maxBytes?: number },
 ): Promise<LogPayload> {
+  // Taken before the rows: what is written between the two is then followed, not missed.
+  const cursor = formatCursor(endCursor(m));
   const self: Source = {
     machine: { machine: m.rcPrefix, ok: true, error: null },
-    rows: localRows(m.rcPrefix, loadLedger(m), loadOutbox(m), loadOutboxAcked(m)),
+    rows: selectRows(
+      localRows(
+        m.rcPrefix,
+        loadLedger(m),
+        loadOutbox(m),
+        loadOutboxAcked(m),
+        loadAcks(m),
+      ),
+      options,
+    ),
   };
-  const sources = options.fleet ? [self, ...(await remoteLogs(m, options.limit))] : [self];
+  const sources = options.fleet ? [self, ...(await remoteLogs(m, options))] : [self];
+  const merged = mergeFleetLog(sources, options.limit);
+  const rows =
+    options.maxBytes === undefined ? merged : newestWithin(merged, options.maxBytes);
+  const read = sources.reduce((sum, source) => sum + source.rows.length, 0);
   // Emitted THROUGH the schema, so the shape a peer parses and the shape that is printed are one
   // definition rather than two that can drift.
   return LogPayloadSchema.parse({
     machines: sources.map((source) => source.machine),
-    rows: mergeFleetLog(sources, options.limit),
+    rows,
+    cursor,
+    more:
+      rows.length < read ||
+      (options.limit > 0 &&
+        sources.some((source) => source.rows.length >= options.limit)),
   });
 }

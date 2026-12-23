@@ -1,4 +1,5 @@
 import { loadMachineConfig, rcName } from '../config/machine.ts';
+import { fleetAccounts } from '../fleet/accounts.ts';
 import { listAnswer } from '../fleet/peerRead.ts';
 import {
   collectRows,
@@ -34,16 +35,17 @@ function printTable(m: MachineConfig, rows: ListRow[]): void {
   console.log(lines[0]);
   rows.forEach((r, index) => {
     console.log(lines[index + 1]);
-    if (r.session.profile) {
-      const label = r.session.agent === 'antigravity' ? 'Antigravity' : 'Claude';
-      console.log(`  ${label} profile: ${r.session.profile.name}`);
+    if (r.profileName !== null && r.profileName !== 'default') {
+      const label = r.profileView?.label ?? null;
+      console.log(`  profile: ${r.profileName}${label === null ? '' : ` (${label})`}`);
     }
     if (r.lifecycleError !== null) console.log(`  blocked: ${r.lifecycleError}`);
     // A declared env file that is not on disk. The session still starts — that was the deliberate
     // choice, since a supervisor whose sessions refuse to boot is worse than one variable short — so
     // this line is the only place a person finds out before wondering why a variable is empty.
     const env = envFileEntry(r.session);
-    if (env !== null && !env.present) console.log(`  env file declared but missing: ${env.path}`);
+    if (env !== null && !env.present)
+      console.log(`  env file declared but missing: ${env.path}`);
   });
 }
 
@@ -73,9 +75,12 @@ export async function cmdList(args: string[] = []): Promise<number> {
   // Printed after the table rather than as a column: the plan window belongs to the account, so it
   // is one fact about several rows, and a per-row column would repeat one budget as many.
   for (const line of accountLines(
-    [{ machine: m.rcPrefix, sessions: shown.map(fleetRowSlice) } as never],
-    Date.now(),
-    machineProfiles(m, loadSessions(m)),
+    fleetAccounts(
+      [{ machine: m.rcPrefix, sessions: shown.map(fleetRowSlice) }],
+      Date.now(),
+      machineProfiles(m, loadSessions(m)),
+      m.planPrices,
+    ),
   ))
     console.log(line);
   return 0;

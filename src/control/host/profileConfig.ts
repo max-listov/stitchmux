@@ -8,13 +8,17 @@ import {
   statSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import type { z } from 'zod';
 import {
   antigravityProfileDataDir,
   namedAntigravityProfiles,
 } from '../../agent/antigravity/namedProfiles.ts';
-import { ANTIGRAVITY_MIN_VERSION, antigravityDataDir } from '../../agent/antigravity/preflight.ts';
-import { namedClaudeProfiles } from '../../agent/claude/namedProfiles.ts';
+import {
+  ANTIGRAVITY_MIN_VERSION,
+  antigravityDataDir,
+} from '../../agent/antigravity/preflight.ts';
 import { classifyOpenCodeVersion } from '../../agent/opencode/version.ts';
+import { claudeProfileEntries } from '../../config/claudeProfileSchema.ts';
 import { machineConfigPath } from '../../config/location.ts';
 import { MachineConfigSchema } from '../../config/machineSchema.ts';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
@@ -22,10 +26,15 @@ import type { MachineConfig } from '../../types.ts';
 import { atomicWrite } from '../../util/atomic.ts';
 import { HOME } from '../../util/home.ts';
 import { LOCK_TIMEOUT_MS, withLock } from '../../util/lock.ts';
+import { isJsonObject } from '../../util/record.ts';
 import { compareSemver } from '../../util/version.ts';
 import { refusals } from '../schema/refusals.ts';
 import { probeProviderBinaryVersion } from './doctor.ts';
 import {
+  type AccountPriceInput,
+  AccountPriceInputSchema,
+  type AccountPriceResult,
+  AccountPriceResultSchema,
   type HostProviderBinaryName,
   type ProfileSetProviderBinInput,
   ProfileSetProviderBinInputSchema,
@@ -35,7 +44,8 @@ import {
 
 const MachinePatchSchema = MachineConfigSchema.partial();
 
-type ProviderBinConfigKey = 'claudeBin' | 'codexBin' | 'antigravityBin' | 'opencodeBin' | 'tmuxBin';
+type ProviderBinConfigKey =
+  'claudeBin' | 'codexBin' | 'antigravityBin' | 'opencodeBin' | 'tmuxBin';
 
 const PROVIDER_CONFIG_KEYS: Record<HostProviderBinaryName, ProviderBinConfigKey> = {
   claude: 'claudeBin',
@@ -62,8 +72,8 @@ export function existingProfileDirectories(m: MachineConfig): Set<string> {
     canonicalProfilePath(antigravityDataDir(m)),
     canonicalProfilePath(join(HOME, '.gemini', 'antigravity-cli')),
   ]);
-  for (const p of namedClaudeProfiles(m)) {
-    if (p.configDir !== null) dirs.add(canonicalProfilePath(p.configDir));
+  for (const { directory } of claudeProfileEntries(m)) {
+    if (directory !== null) dirs.add(canonicalProfilePath(directory));
   }
   for (const p of namedAntigravityProfiles(m)) {
     dirs.add(canonicalProfilePath(antigravityProfileDataDir(m, p)));
@@ -71,12 +81,12 @@ export function existingProfileDirectories(m: MachineConfig): Set<string> {
   return dirs;
 }
 
-function readMachineConfigOverlay(): Partial<MachineConfig> | null {
+function readMachineConfigOverlay(): z.output<typeof MachinePatchSchema> | null {
   const path = machineConfigPath();
   if (!existsSync(path)) return null;
   try {
     const parsed = MachinePatchSchema.safeParse(JSON.parse(readFileSync(path, 'utf8')));
-    return parsed.success ? (parsed.data as Partial<MachineConfig>) : null;
+    return parsed.data ?? null;
   } catch {
     return null;
   }
@@ -98,10 +108,15 @@ export function effectiveMachineConfig(
     ...base,
     ...(overlay.claudeBin !== undefined ? { claudeBin: overlay.claudeBin } : {}),
     ...(overlay.codexBin !== undefined ? { codexBin: overlay.codexBin } : {}),
-    ...(overlay.antigravityBin !== undefined ? { antigravityBin: overlay.antigravityBin } : {}),
+    ...(overlay.antigravityBin !== undefined
+      ? { antigravityBin: overlay.antigravityBin }
+      : {}),
     ...(overlay.opencodeBin !== undefined ? { opencodeBin: overlay.opencodeBin } : {}),
     ...(overlay.tmuxBin !== undefined ? { tmuxBin: overlay.tmuxBin } : {}),
-    ...(overlay.claudeProfiles !== undefined ? { claudeProfiles: overlay.claudeProfiles } : {}),
+    ...(overlay.claudeProfiles !== undefined
+      ? { claudeProfiles: overlay.claudeProfiles }
+      : {}),
+    ...(overlay.planPrices !== undefined ? { planPrices: overlay.planPrices } : {}),
     ...(overlay.antigravityProfiles !== undefined
       ? { antigravityProfiles: overlay.antigravityProfiles }
       : {}),
@@ -128,11 +143,11 @@ export async function updateMachineConfigFile(
       let current: Record<string, unknown> = {};
       if (existsSync(configFile)) {
         try {
-          const parsed = JSON.parse(readFileSync(configFile, 'utf8')) as unknown;
-          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+          const parsed: unknown = JSON.parse(readFileSync(configFile, 'utf8'));
+          if (!isJsonObject(parsed)) {
             throw new Error('machine.json must be a JSON object');
           }
-          current = { ...(parsed as Record<string, unknown>) };
+          current = { ...parsed };
         } catch (error) {
           throw refusals.errors.CORRUPT_STATE({
             message: `Cannot read machine config: ${error instanceof Error ? error.message : 'invalid JSON'}`,
@@ -154,6 +169,30 @@ export async function updateMachineConfigFile(
     LOCK_TIMEOUT_MS,
     signal,
   );
+}
+
+/** Say what an account's subscription costs a month, or forget what was said (`null`). */
+export async function setAccountPrice(
+  m: Pick<MachineConfig, 'stateDir'>,
+  rawInput: AccountPriceInput,
+  signal?: AbortSignal,
+): Promise<AccountPriceResult> {
+  const { account, monthlyUsd } = AccountPriceInputSchema.parse(rawInput);
+  await updateMachineConfigFile(
+    m,
+    (draft) => {
+      const prices = MachinePatchSchema.shape.planPrices.safeParse(draft.planPrices);
+      if (!prices.success)
+        throw refusals.errors.CORRUPT_STATE({
+          message: 'planPrices in machine.json is invalid',
+        });
+      const { [account]: _before, ...others } = prices.data ?? {};
+      draft.planPrices =
+        monthlyUsd === null ? others : { ...others, [account]: monthlyUsd };
+    },
+    signal,
+  );
+  return AccountPriceResultSchema.parse({ account, monthlyUsd });
 }
 
 /** Safely validate and persist a provider binary path into `machine.json` without manual editing. */

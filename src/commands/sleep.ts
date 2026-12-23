@@ -1,5 +1,4 @@
 import { createServiceFetch, createWireClient } from '@stitchwire/client';
-import type { ClientFetch } from 'stitchkit/http';
 import type { z } from 'zod';
 import { managedPeer } from '../chat/identity.ts';
 import { loadMachineConfig } from '../config/machine.ts';
@@ -13,14 +12,11 @@ import { hasNativeRuntime, hasNoComposer } from '../runtime/modes.ts';
 import { tmuxAttachRefusal } from '../session/host.ts';
 import { hasTmuxHost } from '../session/hostKind.ts';
 import { findSession, loadSessions, setSessionPinned } from '../session/registry.ts';
-import {
-  sleepSessionByName,
-  WAKE_COMMAND_TIMEOUT_MS,
-  wakeBeforeAttach,
-  wakeSessionByName,
-} from '../session/sleep/operations.ts';
+import { sleepSessionByName } from '../session/sleep/operations.ts';
+import { wakeBeforeAttach, wakeSessionByName } from '../session/sleep/wake.ts';
+import { WAKE_COMMAND_TIMEOUT_MS } from '../session/sleep/wakeBudget.ts';
 import { attachTmux, cleanTerminalForAttach } from '../tmux/attach.ts';
-import { hasSession } from '../tmux/tmux.ts';
+import { hasTmuxSession } from '../tmux/tmux.ts';
 import { runNativeClient } from '../tui/native/run.tsx';
 import type { DetailMode } from '../tui/native/types.ts';
 import type { MachineConfig } from '../types.ts';
@@ -29,7 +25,7 @@ import { refusesSelf } from './guard.ts';
 
 export async function cmdSleep(args: string[]): Promise<number> {
   const flags = parseFlags('sleep', args, [1, 1]);
-  const target = flags.positionals[0] as string;
+  const target = flags.required(0);
   const force = flags.bool('force');
   const fwd = await forwardIfRemote(target, 'sleep', force ? ['--force'] : [], {
     timeoutMs: 60_000,
@@ -55,8 +51,10 @@ export async function cmdSleep(args: string[]): Promise<number> {
 
 export async function cmdWake(args: string[]): Promise<number> {
   const flags = parseFlags('wake', args, [1, 1]);
-  const target = flags.positionals[0] as string;
-  const fwd = await forwardIfRemote(target, 'wake', [], { timeoutMs: WAKE_COMMAND_TIMEOUT_MS });
+  const target = flags.required(0);
+  const fwd = await forwardIfRemote(target, 'wake', [], {
+    timeoutMs: WAKE_COMMAND_TIMEOUT_MS,
+  });
   if (fwd.done) return fwd.code;
   const { session: name, m } = fwd;
   try {
@@ -64,7 +62,9 @@ export async function cmdWake(args: string[]): Promise<number> {
     console.log(woke ? `woke ${name}` : `${name} is already awake`);
     return 0;
   } catch (error) {
-    console.error(`cannot wake ${name}: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(
+      `cannot wake ${name}: ${error instanceof Error ? error.message : String(error)}`,
+    );
     return 1;
   }
 }
@@ -72,7 +72,7 @@ export async function cmdWake(args: string[]): Promise<number> {
 export async function cmdPin(args: string[], pinned: boolean): Promise<number> {
   const verb = pinned ? 'pin' : 'unpin';
   const flags = parseFlags(verb, args, [1, 1]);
-  const target = flags.positionals[0] as string;
+  const target = flags.required(0);
   const fwd = await forwardIfRemote(target, verb, [], { timeoutMs: 30_000 });
   if (fwd.done) return fwd.code;
   const { session: name, m } = fwd;
@@ -110,7 +110,7 @@ async function fetchRemoteSnapshot(
         to: machine,
         baseUrl: 'http://stitchmux.local',
         descriptor: wireControlDescriptor,
-      }) as unknown as ClientFetch,
+      }),
       { timeoutMs: 15_000 },
     );
     return await client['session.list']();
@@ -161,7 +161,9 @@ async function attachRemoteNative(
   const row = snapshot.sessions.find((item) => item.identity.session === sessionName);
   if (!row) {
     const omittedHint =
-      snapshot.omitted > 0 ? ` (${snapshot.omitted} sessions omitted by remote snapshot)` : '';
+      snapshot.omitted > 0
+        ? ` (${snapshot.omitted} sessions omitted by remote snapshot)`
+        : '';
     console.error(`unknown session: ${targetLabel}${omittedHint}`);
     return 1;
   }
@@ -186,7 +188,7 @@ async function attachRemoteNative(
 
 export async function cmdAttach(args: string[], deps: AttachDeps = {}): Promise<number> {
   const flags = parseFlags('attach', args, [1, 1]);
-  const target = flags.positionals[0] as string;
+  const target = flags.required(0);
   const noWake = flags.bool('no-wake');
   const verbose = flags.bool('verbose');
   const compact = flags.bool('compact');
@@ -196,14 +198,26 @@ export async function cmdAttach(args: string[], deps: AttachDeps = {}): Promise<
   }
   const m = loadMachineConfig();
   const autoWake = noWake ? false : m.terminalClient.autoWake;
-  const detail: DetailMode = verbose ? 'verbose' : compact ? 'compact' : m.terminalClient.detail;
+  const detail: DetailMode = verbose
+    ? 'verbose'
+    : compact
+      ? 'compact'
+      : m.terminalClient.detail;
   const route = routeFor(target, m);
   if (route.kind === 'error') {
     console.error(route.message);
     return 1;
   }
   if (route.kind === 'remote') {
-    return attachRemoteNative(m, route.machine, route.session, target, autoWake, detail, deps);
+    return attachRemoteNative(
+      m,
+      route.machine,
+      route.session,
+      target,
+      autoWake,
+      detail,
+      deps,
+    );
   }
   const name = route.session;
   const session = findSession(loadSessions(m), name);
@@ -250,7 +264,7 @@ export async function cmdAttach(args: string[], deps: AttachDeps = {}): Promise<
       return 1;
     }
   }
-  if (!hasTmuxHost(m) || !(await hasSession(m, name))) {
+  if (!hasTmuxHost(m) || !(await hasTmuxSession(m, name))) {
     console.error(`${name} has no live tmux session`);
     return 1;
   }

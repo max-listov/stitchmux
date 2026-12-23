@@ -9,24 +9,25 @@ import { loadLedger } from '../src/chat/ledger.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { processEnv } from '../src/env.ts';
 import { readMonitoringStatus } from '../src/monitoring/read.ts';
 import { loadSessions } from '../src/session/registry.ts';
-import { killSession, newSession } from '../src/tmux/tmux.ts';
+import { killTmuxSession, newTmuxSession } from '../src/tmux/tmux.ts';
 import { shellJoin } from '../src/util/shellQuote.ts';
 import {
   acceptanceAuthorizationPath,
   readAcceptanceCommunicationAuthorization,
 } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import { hasExited } from './process-state.ts';
+
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
 
 const config = process.argv[2];
 if (!config || !basename(dirname(config)).startsWith('stitchmux-owned-probe-'))
   throw new Error('Pass an isolated owned-runtime probe config');
-const root = dirname(config),
-  cli = process.argv[3] ?? join(process.cwd(), 'src/cli.ts');
+const root = dirname(config);
+const cli = process.argv[3] ?? join(process.cwd(), 'src/cli.ts');
 const m = MachineConfigSchema.parse(JSON.parse(readFileSync(config, 'utf8')));
 if (
   m.stateDir !== join(root, 'state') ||
@@ -36,19 +37,19 @@ if (
 )
   throw new Error('Probe is not isolated');
 const sessions = loadSessions(m);
-const a = sessions.find((s) => s.name === 'agent-a'),
-  b = sessions.find((s) => s.name === 'agent-b');
+const a = sessions.find((s) => s.name === 'agent-a');
+const b = sessions.find((s) => s.name === 'agent-b');
 if (!a || !b || a.runtime !== 'app-server' || b.runtime !== 'app-server')
   throw new Error('Run the two-session native launcher first');
-const targetA = managedPeer(m.rcPrefix, a),
-  targetB = managedPeer(m.rcPrefix, b);
+const targetA = managedPeer(m.rcPrefix, a);
+const targetB = managedPeer(m.rcPrefix, b);
 const env: Record<string, string> = {
   STITCHMUX_CONFIG: config,
   STITCHMUX_STATE_DIR: m.stateDir,
   STITCHMUX_DATA_DIR: join(root, 'data'),
   STITCHMUX_CACHE_DIR: join(root, 'cache'),
 };
-for (const [key, value] of Object.entries(process.env))
+for (const [key, value] of Object.entries(processEnv))
   if (value !== undefined && env[key] === undefined) env[key] = value;
 for (const key of [
   'STITCHMUX_SESSION',
@@ -119,10 +120,12 @@ async function roundTrip(label: string) {
     const messages = loadLedger(m).filter((item) => item?.body.includes(token));
     return (
       messages.some(
-        (item) => item && samePrincipal(item.from, targetA) && sameTarget(item.to, targetB),
+        (item) =>
+          item && samePrincipal(item.from, targetA) && sameTarget(item.to, targetB),
       ) &&
       messages.some(
-        (item) => item && samePrincipal(item.from, targetB) && sameTarget(item.to, targetA),
+        (item) =>
+          item && samePrincipal(item.from, targetB) && sameTarget(item.to, targetA),
       )
     );
   });
@@ -177,7 +180,8 @@ try {
       defer: true,
     });
     check(
-      (await client['session.wait']({ target: targetA, timeoutMs: 1000 })).outcome === 'timeout',
+      (await client['session.wait']({ target: targetA, timeoutMs: 1000 })).outcome ===
+        'timeout',
       'Busy wait settled before deferred delivery',
     );
     check(
@@ -188,8 +192,12 @@ try {
     const deferredRpc = await connectOwnedCodex(m, a);
     try {
       check(
-        (await findCodexTurnByClientId(deferredRpc, { threadId: a.uuid, clientId: deferredId }))
-          ?.status === 'completed',
+        (
+          await findCodexTurnByClientId(deferredRpc, {
+            threadId: a.uuid,
+            clientId: deferredId,
+          })
+        )?.status === 'completed',
         'Deferred control message has no completed native receipt',
       );
     } finally {
@@ -231,8 +239,8 @@ try {
     const rpc = await connectOwnedCodex(m, a);
     try {
       check(
-        (await findCodexTurnByClientId(rpc, { threadId: a.uuid, clientId: recoveryId }))?.status ===
-          'completed',
+        (await findCodexTurnByClientId(rpc, { threadId: a.uuid, clientId: recoveryId }))
+          ?.status === 'completed',
         'Recovery has no completed native receipt',
       );
     } finally {
@@ -262,12 +270,14 @@ try {
     check(
       after.every(
         (s, i) =>
-          s && s.providerPid === before[i]?.providerPid && s.threadId === before[i]?.threadId,
+          s &&
+          s.providerPid === before[i]?.providerPid &&
+          s.threadId === before[i]?.threadId,
       ),
       'Daemon shutdown changed a provider identity or PID',
     );
-    await killSession(m, 'probe-daemon');
-    await newSession(
+    await killTmuxSession(m, 'probe-daemon');
+    await newTmuxSession(
       m,
       'probe-daemon',
       root,
@@ -293,7 +303,9 @@ try {
     );
     await replacement.return?.();
     progress('daemon-restart-preserves-writers', {
-      before: before.map((s) => s && { threadId: s.threadId, providerPid: s.providerPid }),
+      before: before.map(
+        (s) => s && { threadId: s.threadId, providerPid: s.providerPid },
+      ),
       after: after.map((s) => s && { threadId: s.threadId, providerPid: s.providerPid }),
     });
     await client['session.start']({ target: targetA }); // existing runtime: idempotent, no second writer
@@ -306,7 +318,10 @@ try {
       seen.has('agent-a:working:live') && seen.has('agent-a:idle:live'),
       'Live stream missed the state transition',
     );
-    progress('control-native-complete', { identities: [targetA, targetB], observed: [...seen] });
+    progress('control-native-complete', {
+      identities: [targetA, targetB],
+      observed: [...seen],
+    });
   } finally {
     abort.abort();
     await client.close();

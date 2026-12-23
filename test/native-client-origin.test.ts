@@ -20,7 +20,11 @@ import { ManagedRuntimeStatusWriter } from '../src/runtime/status.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
 import type { ChatPrincipal } from '../src/types.ts';
 import { communicationAuthorization } from './communication-fixture.ts';
-import { createBackendTestScope, TERMINAL_ATTR } from './helpers/nativeClientBackendFixture.ts';
+import {
+  createBackendTestScope,
+  TERMINAL_ATTR,
+} from './helpers/nativeClientBackendFixture.ts';
+import { present } from './helpers/present.ts';
 import { makeAppPeer, makeCli, makeMachine, makePeer, makeSession } from './helpers.ts';
 
 const { mkRoot } = createBackendTestScope();
@@ -53,7 +57,9 @@ describe('1. Built-in local terminal human origin', () => {
       revision: 'builtin',
     });
     expect(admitted.application?.digest).toMatch(/^[a-f0-9]{64}$/);
-    expect(() => requireCommunicationAuthorization(localService, admitted, null)).not.toThrow();
+    expect(() =>
+      requireCommunicationAuthorization(localService, admitted, null),
+    ).not.toThrow();
 
     // ownerNotifications: false blocks notification: 'owner'
     expect(() => admitMessageOrigin(m, localService, TERMINAL_ATTR, 'owner')).toThrow(
@@ -62,7 +68,12 @@ describe('1. Built-in local terminal human origin', () => {
 
     // Foreign / forged principal.machine blocked by callers: [machine.rcPrefix]
     expect(() =>
-      admitMessageOrigin(m, servicePrincipal('host-b', 'local'), TERMINAL_ATTR, 'conversation'),
+      admitMessageOrigin(
+        m,
+        servicePrincipal('host-b', 'local'),
+        TERMINAL_ATTR,
+        'conversation',
+      ),
     ).toThrow('Message origin or audience is not authorized');
 
     // Non-local-service principals are all refused with ORIGIN_REFUSED
@@ -123,9 +134,9 @@ describe('1. Built-in local terminal human origin', () => {
 
     // Unattributed service/local still requires communicationAuthorization
     const unattributed = admitMessageOrigin(m, localService, undefined, 'conversation');
-    expect(() => requireCommunicationAuthorization(localService, unattributed, null)).toThrow(
-      'communicationAuthorization is required',
-    );
+    expect(() =>
+      requireCommunicationAuthorization(localService, unattributed, null),
+    ).toThrow('communicationAuthorization is required');
   });
 
   test('explicit machine config overrides built-in stitchmux-terminal binding', () => {
@@ -186,7 +197,9 @@ describe('1. Built-in local terminal human origin', () => {
           ownerNotifications: false,
         },
       },
-      applicationDelegationAuthorities: [{ binding, policy, leaseMs: 60_000, lifetimeMs: 300_000 }],
+      applicationDelegationAuthorities: [
+        { binding, policy, leaseMs: 60_000, lifetimeMs: 300_000 },
+      ],
     });
     const principal = servicePrincipal('host-a', 'local');
     const authority = await openApplicationAuthority(m, principal, {
@@ -272,7 +285,10 @@ describe('1. Built-in local terminal human origin', () => {
           version: '1.5.27',
         },
       };
-      const generation = session.registrationGeneration as string;
+      const generation = present(
+        session.registrationGeneration,
+        'session.registrationGeneration',
+      );
       const projection = new AntigravityProjection(
         m,
         session,
@@ -332,7 +348,8 @@ describe('1. Built-in local terminal human origin', () => {
       application: { applicationId: 'trusted-ui', channelId: 'composer', actor: 'human' },
     });
     expect(
-      loadLedger(m).find((row) => row?.id === rawMsgId)?.origin?.application?.applicationId,
+      loadLedger(m).find((row) => row?.id === rawMsgId)?.origin?.application
+        ?.applicationId,
     ).toBe('trusted-ui');
     expect(
       await deliverNativeRuntimePending(
@@ -344,7 +361,9 @@ describe('1. Built-in local terminal human origin', () => {
         false,
       ),
     ).toBe(1);
-    expect(readRuntimeInput(m, rawSession)?.text).toBe('Plain human request from trusted UI');
+    expect(readRuntimeInput(m, rawSession)?.text).toBe(
+      'Plain human request from trusted UI',
+    );
 
     // Negative control: default binding without rawHumanPrompt: true still delivers framed prompt.
     const framedMsgId = crypto.randomUUID();

@@ -5,9 +5,9 @@ import { historyImageReferences } from '../src/context/history.ts';
 import { attachmentFixture, pin, upload } from './attachments-fixture.test.ts';
 
 test('native history image order is independent of earlier pin order and preserves repeats', async () => {
-  const f = await attachmentFixture(),
-    first = await upload(f),
-    second = await upload(f);
+  const f = await attachmentFixture();
+  const first = await upload(f);
+  const second = await upload(f);
   const message = crypto.randomUUID();
   await pin(f, message, [first, second], async () => true);
   const resolved = await resolveMessageAttachments(

@@ -28,7 +28,8 @@ export function openCodeToolObservation(
   part: z.infer<typeof OpenCodeToolFieldsSchema>,
 ): ToolObservation {
   const state = part.state;
-  const lifecycle = state?.status === 'error' ? 'completed' : (state?.status ?? 'unknown');
+  const lifecycle =
+    state?.status === 'error' ? 'completed' : (state?.status ?? 'unknown');
   const terminal = lifecycle === 'completed';
   // OpenCode 1.x names its shell tool `bash`, 2.x `shell`; both report the exit status in metadata.
   const shell = part.tool === 'bash' || part.tool === 'shell';

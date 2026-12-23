@@ -30,19 +30,24 @@ const JournalSchema = z
 export type ContextJournal = z.infer<typeof JournalSchema>;
 export const contextPath = (m: MachineConfig, s: Session, file: string) =>
   join(managedRuntimeRoot(m, s), file);
-export const nativeId = (s: Session) => (s.agent === 'codex' ? s.uuid : s.nativeSession?.id);
+export const nativeId = (s: Session) =>
+  s.agent === 'codex' ? s.uuid : s.nativeSession?.id;
 export function readContextJournal(m: MachineConfig, s: Session): ContextJournal {
   const path = contextPath(m, s, 'context.json');
   const value = readPrivateJson(path, JournalSchema);
   if (value === null && existsSync(path))
-    throw refusals.errors.CONTEXT_UNAVAILABLE({ message: 'Native context state is unavailable' });
+    throw refusals.errors.CONTEXT_UNAVAILABLE({
+      message: 'Native context state is unavailable',
+    });
   if (!s.registrationGeneration || !nativeId(s))
     throw refusals.errors.CONTEXT_UNAVAILABLE({
       message: 'Native context identity is unavailable',
     });
   if (value !== null) {
     if (value.registration !== s.registrationGeneration || value.nativeId !== nativeId(s))
-      throw refusals.errors.IDENTITY_MISMATCH({ message: 'Native context identity changed' });
+      throw refusals.errors.IDENTITY_MISMATCH({
+        message: 'Native context identity changed',
+      });
     return value;
   }
   return JournalSchema.parse({
@@ -76,7 +81,9 @@ export async function withContextJournal<T>(
 }
 export function assertNoContextMutation(m: MachineConfig, s: Session): void {
   if (contextMutationPending(m, s))
-    throw refusals.errors.CONTEXT_BUSY({ message: 'A native context operation is unresolved' });
+    throw refusals.errors.CONTEXT_BUSY({
+      message: 'A native context operation is unresolved',
+    });
 }
 export function contextMutationPending(m: MachineConfig, s: Session): boolean {
   return readContextJournal(m, s).operations.some(

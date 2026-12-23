@@ -14,7 +14,8 @@ import { type Peer, remoteFailureCause, runPeer } from './transport.ts';
 export type PeerRunner = typeof runPeer;
 
 export type Asked<T> =
-  { machine: string; ok: true; answer: T } | { machine: string; ok: false; error: string };
+  | { machine: string; ok: true; answer: T }
+  | { machine: string; ok: false; error: string };
 
 export const NOT_IN_FLEET = 'not a machine of this fleet (see stitchmux fleet)';
 
@@ -58,4 +59,5 @@ export async function askPeer<T>(
 }
 
 /** The answer came, but names a machine other than the one asked: it is not that machine's. */
-export const FROM_ANOTHER_MACHINE = 'the answer came from a different machine than the one asked';
+export const FROM_ANOTHER_MACHINE =
+  'the answer came from a different machine than the one asked';

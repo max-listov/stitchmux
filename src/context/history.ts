@@ -25,11 +25,17 @@ const CursorSchema = z
     cursor: z.string().min(1).max(8_192),
   })
   .strict();
-export function historyCursor(m: MachineConfig, s: Session, cursor?: string): string | undefined {
+export function historyCursor(
+  m: MachineConfig,
+  s: Session,
+  cursor?: string,
+): string | undefined {
   if (cursor === undefined) return undefined;
   let parsed: z.infer<typeof CursorSchema>;
   try {
-    parsed = CursorSchema.parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
+    parsed = CursorSchema.parse(
+      JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')),
+    );
   } catch {
     throw refusals.errors.HISTORY_CURSOR({ message: 'Native history cursor is invalid' });
   }
@@ -78,7 +84,9 @@ export async function historyImageReferences(
       const target = managedPeer(m.rcPrefix, s);
       const reachable = tx.store.pins
         .filter(
-          (pin) => pin.registration === s.registrationGeneration && sameTarget(pin.target, target),
+          (pin) =>
+            pin.registration === s.registrationGeneration &&
+            sameTarget(pin.target, target),
         )
         .flatMap((pin) => pin.references);
       const byPointer = new Map<string, AttachmentReference>();
@@ -112,7 +120,10 @@ export async function historyImageReferences(
     signal,
   );
 }
-export function boundedText(text: string, max: number): { text: string; omitted: number } {
+export function boundedText(
+  text: string,
+  max: number,
+): { text: string; omitted: number } {
   const bytes = Buffer.from(text);
   if (bytes.length <= max) return { text, omitted: 0 };
   let end = max;
@@ -127,8 +138,8 @@ export function boundedHistoryPage(
   completeness: NativeHistoryPage['completeness'],
   omittedItems = 0,
 ): NativeHistoryPage {
-  let remaining = HISTORY_LIMITS.textBytes,
-    omittedBytes = 0;
+  let remaining = HISTORY_LIMITS.textBytes;
+  let omittedBytes = 0;
   const bounded = entries.slice(0, HISTORY_LIMITS.entries).map((entry) => {
     const value =
       entry.text === null

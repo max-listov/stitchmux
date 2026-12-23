@@ -98,7 +98,7 @@ export function normalizeAntigravityRateModel(model: string): string | null {
   return mapped === model ? null : mapped;
 }
 
-export function normalizeModelText(raw: string): string {
+function normalizeModelText(raw: string): string {
   if (!raw) return '';
   const normalized = raw
     .toLowerCase()
@@ -159,7 +159,8 @@ export function decodeProtoFields(bytes: Uint8Array, depth = 0): ProtoFields {
       value = v >= SIGNED_INT64_MIN || v > MAX_SAFE_BIGINT ? 0 : Number(v);
     } else if (wireType === 1 || wireType === 5 || wireType === 2) {
       const rawLen = wireType === 2 ? readVarint() : wireType === 1 ? 8n : 4n;
-      if (rawLen < 0n || rawLen > MAX_SAFE_BIGINT) throw new Error('Invalid protobuf length');
+      if (rawLen < 0n || rawLen > MAX_SAFE_BIGINT)
+        throw new Error('Invalid protobuf length');
       const len = Number(rawLen);
       if (len > bytes.length - offset) throw new Error('Truncated protobuf field');
       if (wireType === 2) value = bytes.subarray(offset, offset + len);
@@ -182,12 +183,16 @@ export const protoNumber = (fields: ProtoFields, key: number): number => {
   return typeof entry === 'number' && Number.isFinite(entry) && entry >= 0 ? entry : 0;
 };
 
-export const protoBytes = (fields: ProtoFields, key: number): Uint8Array | undefined => {
+const protoBytes = (fields: ProtoFields, key: number): Uint8Array | undefined => {
   const entry = fields.get(key)?.[0];
   return entry instanceof Uint8Array ? entry : undefined;
 };
 
-export const protoNested = (fields: ProtoFields, key: number, depth: number): ProtoFields => {
+export const protoNested = (
+  fields: ProtoFields,
+  key: number,
+  depth: number,
+): ProtoFields => {
   const raw = protoBytes(fields, key);
   return raw === undefined ? new Map() : decodeProtoFields(raw, depth + 1);
 };
@@ -216,7 +221,10 @@ export interface DecodedAntigravityEntry {
   usages: ProtoFields[];
 }
 
-export function decodeMetadataBlob(raw: Uint8Array, isStep: boolean): DecodedAntigravityEntry {
+export function decodeMetadataBlob(
+  raw: Uint8Array,
+  isStep: boolean,
+): DecodedAntigravityEntry {
   const root = decodeProtoFields(raw, 0);
   if (!isStep && protoBytes(root, 1) === undefined) {
     throw new Error('Missing Antigravity generation metadata');
@@ -241,10 +249,12 @@ export function decodeMetadataBlob(raw: Uint8Array, isStep: boolean): DecodedAnt
   const concrete = names.find(isConcreteModel);
   const usable = names.find((n) => n.length > 0 && !/^model[_-]/.test(n));
   const modelId =
-    protoNumber(modelHolder, isStep ? 1 : 3) || (primaryUsage ? protoNumber(primaryUsage, 1) : 0);
+    protoNumber(modelHolder, isStep ? 1 : 3) ||
+    (primaryUsage ? protoNumber(primaryUsage, 1) : 0);
 
   const timestampMs = isStep
-    ? (protoTimestampMs(protoNested(data, 8, 1)) ?? protoTimestampMs(protoNested(data, 1, 1)))
+    ? (protoTimestampMs(protoNested(data, 8, 1)) ??
+      protoTimestampMs(protoNested(data, 1, 1)))
     : protoTimestampMs(protoNested(protoNested(data, 9, 1), 4, 2));
 
   return {
@@ -255,7 +265,11 @@ export function decodeMetadataBlob(raw: Uint8Array, isStep: boolean): DecodedAnt
   };
 }
 
-export function rememberModel(models: Map<number, string | null>, id: number, model: string): void {
+export function rememberModel(
+  models: Map<number, string | null>,
+  id: number,
+  model: string,
+): void {
   if (id <= 0 || !isConcreteModel(model)) return;
   const prev = models.get(id);
   if (prev === undefined) {

@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BoundedAdmissionRefusalError, createBoundedAdmission } from 'stitchkit/application';
+import {
+  BoundedAdmissionRefusalError,
+  createBoundedAdmission,
+} from 'stitchkit/application';
 import { withWaitingQueue } from '../src/control/operations/waitingAdmission.ts';
 import { createControlOperations } from '../src/control/operations.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
@@ -18,9 +21,12 @@ function gate() {
 }
 
 function reads(maxWaiting = 64) {
-  return withWaitingQueue(createBoundedAdmission({ policy: { global: { maxConcurrent: 4 } } }), {
-    maxWaiting,
-  });
+  return withWaitingQueue(
+    createBoundedAdmission({ policy: { global: { maxConcurrent: 4 } } }),
+    {
+      maxWaiting,
+    },
+  );
 }
 
 describe('reads wait for a slot instead of being refused', () => {
@@ -50,7 +56,9 @@ describe('reads wait for a slot instead of being refused', () => {
   test('waiting reads are served in arrival order', async () => {
     const admission = reads();
     const release = gate();
-    const held = Array.from({ length: 4 }, () => admission.run(undefined, () => release.opened));
+    const held = Array.from({ length: 4 }, () =>
+      admission.run(undefined, () => release.opened),
+    );
     const order: number[] = [];
     const waiting = Array.from({ length: 6 }, (_, i) =>
       admission.run(
@@ -70,9 +78,13 @@ describe('reads wait for a slot instead of being refused', () => {
   test('a read is refused for capacity when the queue is full or its budget runs out', async () => {
     const admission = reads(1);
     const release = gate();
-    const held = Array.from({ length: 4 }, () => admission.run(undefined, () => release.opened));
+    const held = Array.from({ length: 4 }, () =>
+      admission.run(undefined, () => release.opened),
+    );
     const queued = admission.run(undefined, () => 'queued', { timeoutMs: 5_000 });
-    const overflow = await admission.run(undefined, () => 'overflow').catch((error) => error);
+    const overflow = await admission
+      .run(undefined, () => 'overflow')
+      .catch((error) => error);
     expect(overflow).toBeInstanceOf(BoundedAdmissionRefusalError);
     expect(overflow.reason).toBe('global-concurrency');
 
@@ -119,7 +131,9 @@ describe('reads wait for a slot instead of being refused', () => {
         new ExternalStatusPublisher(m.rcPrefix),
       );
       const release = gate();
-      const held = Array.from({ length: 4 }, () => reads.run(undefined, () => release.opened));
+      const held = Array.from({ length: 4 }, () =>
+        reads.run(undefined, () => release.opened),
+      );
       const fifth = reads.run(undefined, () => 'fifth', { timeoutMs: 5_000 });
       await Bun.sleep(10);
       release.open();

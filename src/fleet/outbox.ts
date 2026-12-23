@@ -3,7 +3,7 @@ import { targetLabel } from '../chat/identity.ts';
 import { ChatMessageSchema } from '../chat/messageSchema.ts';
 import { outboxPath } from '../config/paths.ts';
 import type { MachineConfig } from '../types.ts';
-import { appendJsonl, readJsonl } from '../util/jsonl.ts';
+import { appendJsonl, jsonlReader } from '../util/jsonl.ts';
 import { log } from '../util/log.ts';
 
 /**
@@ -56,18 +56,20 @@ export function appendOutbound(m: MachineConfig, rec: Outbound): void {
     // that we asked, so a lost one is exactly the blindness the outbox exists to end.
     const target = rec.envelope.to;
     const to =
-      target.kind === 'managed' ? `${target.machine}:${target.session}` : targetLabel(target);
+      target.kind === 'managed'
+        ? `${target.machine}:${target.session}`
+        : targetLabel(target);
     log.warn({ msg: 'outbox: failed to record an outgoing message', to, err: String(e) });
   }
 }
 
 export function loadOutbox(m: MachineConfig): Outbound[] {
-  return readJsonl(outboxPath(m), OUTBOX);
+  return readOutboxRows(outboxPath(m));
 }
 
 /** A malformed line costs that line, never the file: the outbox is a record of attempts. */
-const OUTBOX = {
+const readOutboxRows = jsonlReader({
   label: 'outbox',
   badLine: 'skip',
   decode: (raw: unknown): Outbound | undefined => OutboundSchema.safeParse(raw).data,
-} as const;
+});

@@ -4,13 +4,22 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import type { BunPlugin } from 'bun';
 import type { CustomPackage } from '../src/agent/custom/package.ts';
-import { nativeCompanion, requireUniversalNativePackaging } from './native-companion.ts';
+import {
+  nativeCompanion,
+  nativePlugins,
+  requireUniversalNativePackaging,
+} from './native-companion.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
+const sha = (bytes: Uint8Array | string) =>
+  createHash('sha256').update(bytes).digest('hex');
 function entry(bytes: Uint8Array) {
   return { sha256: sha(bytes), data: gzipSync(bytes, { level: 9 }).toString('base64') };
 }
+
+/** Left alone, the bundler writes its own guess, "development", in place of the variable, and a
+ *  session is then launched by the env files of a mode nobody has set. */
+export const REAL_NODE_ENV = { 'process.env.NODE_ENV': 'process.env.NODE_ENV' };
 
 /** Compile the owned driver once, preserving the upstream native package layout inside it.
  * The outer release remains one checksum-verified artifact, including rollback and offline use. */
@@ -20,9 +29,10 @@ export async function customBundlePlugin(): Promise<BunPlugin> {
     entrypoints: [join(ROOT, 'src/agent/custom/process.ts')],
     target: 'bun',
     minify: true,
+    define: REAL_NODE_ENV,
     naming: { entry: 'dist/runtime.js' },
     splitting: false,
-    plugins: [native.plugin],
+    plugins: nativePlugins(native),
   });
   if (!result.success || result.outputs.length !== 1)
     throw new Error(`Custom bundle failed: ${result.logs.join('\n')}`);

@@ -1,7 +1,7 @@
 import { loadCursors } from '../chat/cursors.ts';
 import { managedPeerKey } from '../chat/identity.ts';
 import { blockingInbound } from '../chat/inboundHold.ts';
-import { nativePickupSettled } from '../chat/nativeRuntime.ts';
+import { nativePickupSettled } from '../chat/pickupSettled.ts';
 import { readRuntimeInput } from '../runtime/input.ts';
 import { requestRuntimeInterrupt } from '../runtime/interrupt.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
@@ -41,16 +41,20 @@ export async function waitControlSession(
 ) {
   const session = controlTarget(m, target);
   if (!hasNativeRuntime(session))
-    throw refusals.errors.UNSUPPORTED({ message: 'Resident wait requires a native runtime' });
+    throw refusals.errors.UNSUPPORTED({
+      message: 'Resident wait requires a native runtime',
+    });
   const timeout = AbortSignal.timeout(timeoutMs);
   const startedAt = Date.now();
   const combined = AbortSignal.any([signal, timeout]);
   let state =
-    publisher.read().sessions.find((row) => row.identity.session === target.session) ?? null;
+    publisher.read().sessions.find((row) => row.identity.session === target.session) ??
+    null;
   for await (const snapshot of publisher.subscribe(combined)) {
     signal.throwIfAborted();
     controlTarget(m, target);
-    state = snapshot.sessions.find((row) => row.identity.session === target.session) ?? null;
+    state =
+      snapshot.sessions.find((row) => row.identity.session === target.session) ?? null;
     if (
       state?.identity.threadId !== target.threadId ||
       state.availability !== 'live' ||

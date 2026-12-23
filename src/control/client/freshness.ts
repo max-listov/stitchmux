@@ -47,9 +47,9 @@ function clampRoundTripMs(roundTripMs: number): number {
  * present and falls back to `Date.now()`. Never accesses `process`.
  */
 export function defaultMonotonicNow(): number {
-  const perf = (globalThis as { performance?: { now?: () => number } }).performance;
-  if (perf && typeof perf.now === 'function') {
-    const value = perf.now();
+  const { performance: clock }: { performance?: { now?: () => number } } = globalThis;
+  if (typeof clock?.now === 'function') {
+    const value = clock.now();
     if (Number.isFinite(value)) return value;
   }
   return Date.now();
@@ -139,7 +139,11 @@ export function projectValidUntil(
   const localMonoNowMs = options?.localMonoNowMs ?? defaultMonotonicNow();
   const maxSampleAgeMs = options?.maxSampleAgeMs ?? EXTERNAL_CLOCK_MAX_AGE_MS;
   const safetyMarginMs = options?.safetyMarginMs ?? 0;
-  if (!Number.isFinite(localWallNowMs) || !Number.isFinite(safetyMarginMs) || safetyMarginMs < 0) {
+  if (
+    !Number.isFinite(localWallNowMs) ||
+    !Number.isFinite(safetyMarginMs) ||
+    safetyMarginMs < 0
+  ) {
     return null;
   }
 
@@ -153,7 +157,8 @@ export function projectValidUntil(
 
   if (options?.producerObservedAt !== undefined && options.producerObservedAt !== null) {
     const observedAtMs = parseTimestampMs(options.producerObservedAt);
-    if (!Number.isFinite(observedAtMs) || observedAtMs > estimatedProducerNow) return null;
+    if (!Number.isFinite(observedAtMs) || observedAtMs > estimatedProducerNow)
+      return null;
   }
 
   const remainingMs = expiresAtMs - estimatedProducerNow - safetyMarginMs;

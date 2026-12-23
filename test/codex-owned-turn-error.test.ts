@@ -37,9 +37,12 @@ test('a failed Codex turn carries its reason on the turn, its native terminal an
     p.event(event);
     observeCodexContent(buffer, UUID, event);
   };
-  const terminal = () => p.snapshot().nativeItems.findLast((item) => item.kind === 'terminal');
+  const terminal = () =>
+    p.snapshot().nativeItems.findLast((item) => item.kind === 'terminal');
   const record = (turnId: string) =>
-    buffer.snapshot().records.findLast((row) => row.kind === 'terminal' && row.turnId === turnId);
+    buffer
+      .snapshot()
+      .records.findLast((row) => row.kind === 'terminal' && row.turnId === turnId);
   const expected = { code: 'rate_limit' as const, message: USAGE_LIMIT.message };
 
   observe({
@@ -49,8 +52,16 @@ test('a failed Codex turn carries its reason on the turn, its native terminal an
   observe(completed('a', 'failed', USAGE_LIMIT));
   expect(p.snapshot()).toMatchObject({ state: 'unknown', reason: 'turn-failed' });
   expect(p.snapshot().turn?.error).toEqual(expected);
-  expect(terminal()).toMatchObject({ status: 'failed', text: expected.message, error: expected });
-  expect(record('a')).toMatchObject({ status: 'failed', text: expected.message, error: expected });
+  expect(terminal()).toMatchObject({
+    status: 'failed',
+    text: expected.message,
+    error: expected,
+  });
+  expect(record('a')).toMatchObject({
+    status: 'failed',
+    text: expected.message,
+    error: expected,
+  });
 
   // The next turn starts without the previous one's reason.
   observe({
@@ -81,7 +92,10 @@ test('a failed Codex turn carries its reason on the turn, its native terminal an
     params: { threadId: UUID, turn: { id: 'd', status: 'inProgress' } },
   });
   observe(completed('d', 'failed'));
-  expect(p.snapshot().turn?.error).toEqual({ code: 'runtime_error', message: 'Turn failed' });
+  expect(p.snapshot().turn?.error).toEqual({
+    code: 'runtime_error',
+    message: 'Turn failed',
+  });
 });
 
 test('a Codex turn error is classified by what Codex says it is, and is public-safe', () => {
@@ -91,21 +105,29 @@ test('a Codex turn error is classified by what Codex says it is, and is public-s
   expect(classify('rateLimitExceeded')).toBe('rate_limit');
   expect(classify('organizationSpendLimitExceeded')).toBe('rate_limit');
   expect(classify('unauthorized')).toBe('auth_required');
-  expect(classify({ httpConnectionFailed: { httpStatusCode: 401 } })).toBe('auth_required');
-  expect(classify({ responseTooManyFailedAttempts: { httpStatusCode: 429 } })).toBe('rate_limit');
-  expect(classify({ responseStreamDisconnected: { httpStatusCode: 502 } })).toBe('runtime_error');
+  expect(classify({ httpConnectionFailed: { httpStatusCode: 401 } })).toBe(
+    'auth_required',
+  );
+  expect(classify({ responseTooManyFailedAttempts: { httpStatusCode: 429 } })).toBe(
+    'rate_limit',
+  );
+  expect(classify({ responseStreamDisconnected: { httpStatusCode: 502 } })).toBe(
+    'runtime_error',
+  );
   expect(classify('sandboxError')).toBe('runtime_error');
   expect(classify(null)).toBe('runtime_error');
   expect(classify(undefined)).toBe('runtime_error');
 
   const error = codexTurnError({
-    message: `token sk-proj-${'a'.repeat(40)} rejected for /Users/u/project/file.ts\nstack line`,
+    message: `token sk-proj-${'a'.repeat(40)} rejected for /Users/user/project/file.ts\nstack line`,
     codexErrorInfo: 'unauthorized',
   });
   expect(error.message).not.toContain('sk-proj-');
-  expect(error.message).not.toContain('/Users/u/');
+  expect(error.message).not.toContain('/Users/user/');
   expect(error.message).not.toContain('stack line');
   const long = codexTurnError({ message: 'x'.repeat(5_000) });
-  expect(Buffer.byteLength(long.message)).toBeLessThanOrEqual(NATIVE_TURN_ERROR_MAX_BYTES);
+  expect(Buffer.byteLength(long.message)).toBeLessThanOrEqual(
+    NATIVE_TURN_ERROR_MAX_BYTES,
+  );
   expect(NativeTurnErrorSchema.parse(long)).toEqual(long);
 });

@@ -48,7 +48,11 @@ function fixture() {
 test('non-Git workspace create and normalized retry preserve one exact registration', async () => {
   const f = fixture();
   expect(existsSync(join(f.workspace, '.git'))).toBe(false);
-  const input = { requestId: crypto.randomUUID(), name: 'worker-a', workspace: f.workspace };
+  const input = {
+    requestId: crypto.randomUUID(),
+    name: 'worker-a',
+    workspace: f.workspace,
+  };
   const first = await f.start(input);
   const retry = await f.start({ ...input, workspace: `${f.workspace}/.` });
   expect(first.workspace).toBe(f.workspace);
@@ -94,6 +98,8 @@ test('create refuses product or repository membership claims rather than interpr
   };
   expect(ControlCreateSchema.safeParse(input).success).toBe(true);
   for (const field of ['projectId', 'repositoryId', 'checkoutId', 'harnessWorkspaceId']) {
-    expect(ControlCreateSchema.safeParse({ ...input, [field]: 'example-id' }).success).toBe(false);
+    expect(
+      ControlCreateSchema.safeParse({ ...input, [field]: 'example-id' }).success,
+    ).toBe(false);
   }
 });

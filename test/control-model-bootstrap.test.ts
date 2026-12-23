@@ -19,7 +19,11 @@ function fixture() {
   const bin = join(root, 'codex');
   copyFileSync(join(import.meta.dir, 'fixtures/catalog-server.ts'), bin);
   chmodSync(bin, 0o700);
-  const machine = makeMachine({ codexBin: bin, codexHome: root, stateDir: join(root, 'state') });
+  const machine = makeMachine({
+    codexBin: bin,
+    codexHome: root,
+    stateDir: join(root, 'state'),
+  });
   return { root, machine };
 }
 

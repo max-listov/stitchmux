@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { eventsEnabledFor } from '../config/events.ts';
 import { loadMachineConfig } from '../config/machine.ts';
+import { processEnv } from '../env.ts';
 import type { EmitInput } from '../events/feed.ts';
 import { appendEvent } from '../events/feed.ts';
 import { markConversationSeen } from '../session/conversationSeen.ts';
@@ -20,6 +21,7 @@ import {
  *   UserPromptSubmit → working   (a turn just started)
  *   Stop             → idle      (turn ended voluntarily)
  *   SessionStart     → idle      (fresh launch/resume — no turn running)
+ *   SessionStart after a compaction → nothing: it happens inside a turn, which goes on
  *
  * `Stop` fires only on a VOLUNTARY ending, so this hook cannot be the only thing that closes a turn:
  * an interrupted one, or one whose hook did not run, would leave `working` behind forever. The
@@ -33,6 +35,8 @@ import {
  */
 const PayloadSchema = z.object({
   hook_event_name: z.string().optional(),
+  /** Of `SessionStart`: startup, resume, clear, compact or fork. */
+  source: z.string().optional(),
   permission_mode: z.string().optional(),
   effort: z.string().optional(),
   transcript_path: z.string().optional(),
@@ -71,6 +75,9 @@ export function parseLifecycle(raw: string, now: number): LifecycleStatus | null
   const p = PayloadSchema.safeParse(parsed).data;
   if (p === undefined || p.hook_event_name === undefined) return null;
   const event = p.hook_event_name;
+  // Claude Code compacts in the middle of a turn. Read as a fresh start, it dropped when the turn
+  // began, and its end was then announced without a duration.
+  if (event === 'SessionStart' && p.source === 'compact') return null;
   const state = EVENT_STATE[event];
   if (state === undefined) return null; // event we don't map → leave status untouched
   return {
@@ -139,7 +146,7 @@ export function lifecycleToWrite(
 export async function cmdHookStatus(): Promise<number> {
   try {
     const raw = await Bun.stdin.text().catch(() => '');
-    const self = process.env.STITCHMUX_SESSION;
+    const self = processEnv.STITCHMUX_SESSION;
     if (self === undefined || self === '') return 0;
     const status = parseLifecycle(raw, Date.now());
     if (status === null) return 0;

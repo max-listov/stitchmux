@@ -13,11 +13,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Options, Query, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { createClaudeSdkDriver } from 'stitchkit/agent-executor/claude-sdk';
-import { claudeExecutorProfile, claudeSdkDriverConfig } from '../src/agent/claude/native/driver.ts';
+import {
+  claudeExecutorProfile,
+  claudeSdkDriverConfig,
+} from '../src/agent/claude/native/driver.ts';
 import { loadCreateReceipts } from '../src/control/createReceipts.ts';
 import { issueAppGrant } from '../src/control/grants/store.ts';
 import { createControlSession } from '../src/control/lifecycle.ts';
-import { controlSocket, prepareControlDirectory } from '../src/control/transport/socketPath.ts';
+import {
+  controlSocket,
+  prepareControlDirectory,
+} from '../src/control/transport/socketPath.ts';
 import {
   assertHostProcessSandboxAvailable,
   buildSessionProcessSandboxSpec,
@@ -31,7 +37,8 @@ import {
   SandboxUnixSocketSchema,
 } from '../src/runtime/sandboxSchema.ts';
 import { launchInBoundary } from '../src/session/boundary.ts';
-import { loadSessions } from '../src/session/registry.ts';
+import { appendSession, loadSessions } from '../src/session/registry.ts';
+import { record, standIn } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 async function runWrappedScript(
@@ -150,7 +157,7 @@ test('workspace-strict OS sandbox allows workspace IO while blocking sibling spa
     );
 
     expect(probe.exitCode).toBe(0);
-    const parsed = JSON.parse(probe.stdout.trim()) as Record<string, unknown>;
+    const parsed = record(JSON.parse(probe.stdout.trim()));
     expect(parsed.workspaceRead).toBe('written-in-space-a');
     expect(readFileSync(join(spaceA, 'ok.txt'), 'utf8')).toBe('written-in-space-a');
     expect(parsed.spaceBRead).toBeUndefined();
@@ -197,7 +204,11 @@ test('unavailable OS sandbox fails closed with SANDBOX_UNAVAILABLE before creati
     });
 
     // wrapCommand never silently falls back.
-    const session = makeSession({ name: 'strict-1', dir: workspace, sandbox: 'workspace-strict' });
+    const session = makeSession({
+      name: 'strict-1',
+      dir: workspace,
+      sandbox: 'workspace-strict',
+    });
     const sandbox = createSessionProcessSandbox(m, session, {
       profile: 'workspace-strict',
       executable: process.execPath,
@@ -245,7 +256,10 @@ test('unavailable OS sandbox fails closed with SANDBOX_UNAVAILABLE before creati
       resourceLimits: { memoryMaxMb: 512, cpuQuotaPercent: 100 },
     });
     expect(issued.grant.sandbox).toBe('workspace-strict');
-    expect(issued.grant.resourceLimits).toEqual({ memoryMaxMb: 512, cpuQuotaPercent: 100 });
+    expect(issued.grant.resourceLimits).toEqual({
+      memoryMaxMb: 512,
+      cpuQuotaPercent: 100,
+    });
 
     await expect(
       createControlSession(
@@ -373,7 +387,6 @@ test('App Grant sandbox and resourceLimits propagate onto created session and re
           sandbox: input.sandbox,
           resourceLimits: input.resourceLimits,
         });
-        const { appendSession } = await import('../src/session/registry.ts');
         await appendSession(m, created);
         return created;
       },
@@ -382,7 +395,10 @@ test('App Grant sandbox and resourceLimits propagate onto created session and re
       principal,
     );
     expect(received[0]?.sandbox).toBe('workspace-strict');
-    expect(received[0]?.resourceLimits).toEqual({ memoryMaxMb: 2048, cpuQuotaPercent: 200 });
+    expect(received[0]?.resourceLimits).toEqual({
+      memoryMaxMb: 2048,
+      cpuQuotaPercent: 200,
+    });
     expect(receipt.sandbox).toBe('workspace-strict');
     expect(receipt.resourceLimits).toEqual({ memoryMaxMb: 2048, cpuQuotaPercent: 200 });
   } finally {
@@ -420,7 +436,9 @@ test('Claude SDK driver runs child inside OS sandbox via native wrapCommand and 
   if (!verdict.available) {
     throw new Error(`Expected OS process sandbox on this host, got: ${verdict.reason}`);
   }
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'stitchmux-claude-sandbox-wrap-')));
+  const root = realpathSync(
+    mkdtempSync(join(tmpdir(), 'stitchmux-claude-sandbox-wrap-')),
+  );
   const workspace = join(root, 'workspace');
   const stateDir = join(root, 'state');
   mkdirSync(workspace, { recursive: true });
@@ -442,7 +460,12 @@ test('Claude SDK driver runs child inside OS sandbox via native wrapCommand and 
       executable: process.execPath,
     });
     const fakeSdk = {
-      query: ({ options }: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) => {
+      query: ({
+        options,
+      }: {
+        prompt: AsyncIterable<SDKUserMessage>;
+        options?: Options;
+      }) => {
         const spawner = options?.spawnClaudeCodeProcess;
         if (!spawner) {
           throw new Error(
@@ -502,7 +525,7 @@ test('Claude SDK driver runs child inside OS sandbox via native wrapCommand and 
             };
           },
         };
-        return query as unknown as Query;
+        return standIn<Query>(query);
       },
     };
     const driver = createClaudeSdkDriver(
@@ -544,16 +567,25 @@ test('sandbox helpers enforce strict intersection, env-key isolation, and unix-s
     ),
   ).toEqual({ memoryMaxMb: 1024, cpuQuotaPercent: 100, runtimeMaxSeconds: 600 });
 
-  expect(SandboxUnixSocketSchema.safeParse({ hostPath: '/tmp/../etc/passwd' }).success).toBe(false);
-  expect(SandboxUnixSocketSchema.safeParse({ hostPath: '/tmp/a\nb.sock' }).success).toBe(false);
-  expect(SandboxUnixSocketSchema.safeParse({ hostPath: '/tmp/mcp.sock' }).success).toBe(true);
+  expect(
+    SandboxUnixSocketSchema.safeParse({ hostPath: '/tmp/../etc/passwd' }).success,
+  ).toBe(false);
+  expect(SandboxUnixSocketSchema.safeParse({ hostPath: '/tmp/a\nb.sock' }).success).toBe(
+    false,
+  );
+  expect(SandboxUnixSocketSchema.safeParse({ hostPath: '/tmp/mcp.sock' }).success).toBe(
+    true,
+  );
 
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'stitchmux-sandbox-guards-')));
   const workspace = join(root, 'workspace');
   const stateDir = join(root, 'state');
   mkdirSync(workspace, { recursive: true });
   mkdirSync(stateDir, { recursive: true });
-  writeFileSync(join(workspace, '.env.declared'), 'ALLOWED_KEY=1\nSTITCHMUX_STATE_DIR=/bad\n');
+  writeFileSync(
+    join(workspace, '.env.declared'),
+    'ALLOWED_KEY=1\nSTITCHMUX_STATE_DIR=/bad\n',
+  );
   const m = makeMachine({ stateDir });
   const session = makeSession({
     name: 'guard-test',

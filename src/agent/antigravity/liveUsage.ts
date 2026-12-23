@@ -1,6 +1,7 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
 import type { NativeUsage } from '../../runtime/projectionSchema.ts';
-import { isRecord, str } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
+import { str } from '../transcript/normalize.ts';
 
 const MAX_READ_BYTES = 4 * 1024 * 1024;
 
@@ -11,7 +12,9 @@ export interface LiveTurnUsageSnapshot {
 }
 
 function nonNegInt(value: unknown): number | null {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+    ? value
+    : null;
 }
 
 function fileSizeOf(path: string | null): number {
@@ -146,8 +149,10 @@ export class LiveTurnUsageTracker {
       const cacheReadTokens = nonNegInt(entry.cache_read_tokens);
       const outputTokens = nonNegInt(entry.output_tokens);
       const cacheWriteTokens =
-        nonNegInt(entry.cache_write_tokens) ?? nonNegInt(entry.cache_creation_input_tokens);
-      const reasoningTokens = nonNegInt(entry.thought_tokens) ?? nonNegInt(entry.reasoning_tokens);
+        nonNegInt(entry.cache_write_tokens) ??
+        nonNegInt(entry.cache_creation_input_tokens);
+      const reasoningTokens =
+        nonNegInt(entry.thought_tokens) ?? nonNegInt(entry.reasoning_tokens);
 
       if (inputTokens !== null) {
         this.hasInput = true;

@@ -1,7 +1,8 @@
 import { lstatSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
+import { isRecord } from '../../util/record.ts';
 import type { TranscriptCompaction } from '../transcript/messageSchema.ts';
-import { isRecord, str } from '../transcript/normalize.ts';
+import { str } from '../transcript/normalize.ts';
 import { antigravityManagedPath, readManagedFileUtf8 } from './managedPath.ts';
 
 const MAX_PRIOR_SCAN_BYTES = 32 * 1024 * 1024;
@@ -48,7 +49,7 @@ function resolveSafeTranscriptPath(transcriptPath: string | undefined): string |
  * `CHECKPOINT` entry's `step_index`. Returns `{ observed: false }` when the transcript file is
  * absent, unreadable, symlinked, or exceeds the bounded scan budget so callers never guess.
  */
-export function findPriorCheckpointBeforeLine(
+function findPriorCheckpointBeforeLine(
   transcriptPath: string | undefined,
   beforeLine: number,
 ): PriorCheckpointLookup {
@@ -80,7 +81,7 @@ export function findPriorCheckpointBeforeLine(
 }
 
 /** Total prompt context tokens (`input_tokens + cache_read_tokens`), or `null` when both absent. */
-export function contextTokensFromRaw(entry: Record<string, unknown>): number | null {
+function contextTokensFromRaw(entry: Record<string, unknown>): number | null {
   const input = optionalNumber(entry.input_tokens);
   const cacheRead = optionalNumber(entry.cache_read_tokens);
   if (input === null && cacheRead === null) return null;
@@ -89,7 +90,7 @@ export function contextTokensFromRaw(entry: Record<string, unknown>): number | n
 }
 
 /** Compaction summary output tokens (`output_tokens`), or `null` when absent. */
-export function summaryTokensFromRaw(entry: Record<string, unknown>): number | null {
+function summaryTokensFromRaw(entry: Record<string, unknown>): number | null {
   const out = optionalNumber(entry.output_tokens);
   return out !== null && out >= 0 ? Math.trunc(out) : null;
 }
@@ -147,7 +148,8 @@ export class AntigravityCompactionTracker {
         : { state: 'unknown' };
     }
 
-    const validStep = rawStepIndex !== null && rawStepIndex >= 0 ? Math.trunc(rawStepIndex) : null;
+    const validStep =
+      rawStepIndex !== null && rawStepIndex >= 0 ? Math.trunc(rawStepIndex) : null;
     let stepsSummarized: number | null = null;
     if (validStep !== null && this.priorBoundary.state === 'known') {
       stepsSummarized =
@@ -157,7 +159,9 @@ export class AntigravityCompactionTracker {
     }
 
     this.priorBoundary =
-      validStep !== null ? { state: 'known', stepIndex: validStep } : { state: 'unknown' };
+      validStep !== null
+        ? { state: 'known', stepIndex: validStep }
+        : { state: 'unknown' };
 
     const compaction: TranscriptCompaction = {
       stepsSummarized,
@@ -195,7 +199,9 @@ export class AntigravityCompactionTracker {
         plannerMs !== null &&
         plannerMs >= this.pending.createdAtMs
       ) {
-        this.pending.compaction.durationMs = Math.trunc(plannerMs - this.pending.createdAtMs);
+        this.pending.compaction.durationMs = Math.trunc(
+          plannerMs - this.pending.createdAtMs,
+        );
       }
       this.pending.immediateContinuation = false;
     }

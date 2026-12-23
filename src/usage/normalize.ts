@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import { rec, str } from '../agent/transcript/normalize.ts';
-import { emptyUsage, type UsageFact, UsageFactSchema, type UsageMetrics } from './schema.ts';
+import {
+  emptyUsage,
+  type UsageFact,
+  UsageFactSchema,
+  type UsageMetrics,
+} from './schema.ts';
 
 export function token(value: unknown): number | null {
   if (value === undefined || value === null) return null;
@@ -13,7 +18,7 @@ export function eventTime(value: unknown): string | null {
   if (!text || !Number.isFinite(Date.parse(text))) return null;
   return new Date(text).toISOString();
 }
-export function claudeMetrics(value: unknown): UsageMetrics {
+function claudeMetrics(value: unknown): UsageMetrics {
   const u = rec(value);
   return {
     ...emptyUsage(),
@@ -24,7 +29,7 @@ export function claudeMetrics(value: unknown): UsageMetrics {
     cacheCreationTokens: token(u?.cache_creation_input_tokens),
   };
 }
-export function codexMetrics(value: unknown): UsageMetrics {
+function codexMetrics(value: unknown): UsageMetrics {
   const u = rec(value);
   return {
     inputTokens: token(u?.input_tokens),
@@ -46,7 +51,8 @@ export function parseUsageRecord(
   observedAt: string,
 ): UsageFact | null {
   const payload = rec(entry.payload);
-  if (runtime === 'codex' && entry.type === 'turn_context') context.model = str(payload?.model);
+  if (runtime === 'codex' && entry.type === 'turn_context')
+    context.model = str(payload?.model);
   if (runtime === 'codex' && entry.type === 'session_meta') {
     const id = str(payload?.id);
     if (id) context.epoch = id;
@@ -69,13 +75,19 @@ export function parseUsageRecord(
       mode: 'replacement',
       epoch: context.epoch,
       inputIncludesCache: false,
-      outputIncludesReasoning: rec(rec(message.usage)?.output_tokens_details) ? true : null,
+      outputIncludesReasoning: rec(rec(message.usage)?.output_tokens_details)
+        ? true
+        : null,
       metrics: claudeMetrics(message.usage),
       cost: null,
       identity: native ? 'native' : 'record',
     });
   }
-  if (runtime === 'codex' && entry.type === 'event_msg' && payload?.type === 'token_count') {
+  if (
+    runtime === 'codex' &&
+    entry.type === 'event_msg' &&
+    payload?.type === 'token_count'
+  ) {
     const info = rec(payload.info);
     if (!rec(info?.total_token_usage)) return null;
     // A replay of the same provider event is not another charge. No text enters the identity.

@@ -5,13 +5,18 @@ import { scanPublicationText } from './publication-privacy.ts';
 export const CLIENT_NAME = '@stitchmux/client';
 export const NPM_REGISTRY = 'https://registry.npmjs.org';
 const clientFiles =
-  /^package\/(?:package\.json|README\.md|LICENSE|native-stream\.json|dist\/(?:chunks\/[\w-]+-[a-z0-9]+\.js|src\/(?:(?:client|client-socket|monitoring-reader)\.js|(?:[\w-]+\/)*[\w-]+\.d\.ts)))$/;
+  /^package\/(?:package\.json|README\.md|LICENSE|native-stream\.json|dist\/(?:chunks\/[\w-]+-[a-z0-9]+\.js|src\/(?:(?:client|client-socket|monitoring-reader|product)\.js|(?:[\w-]+\/)*[\w-]+\.d\.ts)))$/;
 const clientManifest = z.looseObject({
   name: z.literal(CLIENT_NAME),
   version: z.string(),
   type: z.literal('module'),
-  repository: z.object({ url: z.literal('git+https://github.com/max-listov/stitchmux.git') }),
-  publishConfig: z.object({ access: z.literal('public'), registry: z.literal(NPM_REGISTRY) }),
+  repository: z.object({
+    url: z.literal('git+https://github.com/max-listov/stitchmux.git'),
+  }),
+  publishConfig: z.object({
+    access: z.literal('public'),
+    registry: z.literal(NPM_REGISTRY),
+  }),
 });
 
 export async function inspectClientArchive(path: string, version: string) {
@@ -20,9 +25,11 @@ export async function inspectClientArchive(path: string, version: string) {
   const packed = files.get('package/package.json');
   if (!packed) throw new Error('Missing client package manifest');
   const manifest = clientManifest.parse(await packed.json());
-  if (manifest.version !== version) throw new Error('Client archive version differs from release');
+  if (manifest.version !== version)
+    throw new Error('Client archive version differs from release');
   for (const [name, file] of files) {
-    if (!clientFiles.test(name)) throw new Error(`Unexpected client archive member: ${name}`);
+    if (!clientFiles.test(name))
+      throw new Error(`Unexpected client archive member: ${name}`);
     const body = await file.text();
     if (
       scanPublicationText(body).length ||

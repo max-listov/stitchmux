@@ -42,7 +42,16 @@ export async function readSessionUsage(
   try {
     const sessions = isCodexAppToken(token) ? [] : (inventory ?? loadSessions(m));
     const result = UsageSummarySchema.parse(
-      await readLocalUsage(m, route.session, exact, query, advance, sessions, signal, sliceBytes),
+      await readLocalUsage(
+        m,
+        route.session,
+        exact,
+        query,
+        advance,
+        sessions,
+        signal,
+        sliceBytes,
+      ),
     );
     result.timezone = query.timezone;
     if (isCodexAppToken(token)) result.identity.nativeSessionId = codexAppThreadId(token);
@@ -51,7 +60,8 @@ export async function readSessionUsage(
       if (session)
         result.identity = {
           sessionId: session.uuid,
-          nativeSessionId: route.session.split('#')[1] ?? session.nativeSession?.id ?? session.uuid,
+          nativeSessionId:
+            route.session.split('#')[1] ?? session.nativeSession?.id ?? session.uuid,
         };
     }
     if (Buffer.byteLength(JSON.stringify(result)) > USAGE_MAX_BYTES - 4096)
@@ -64,7 +74,12 @@ export async function readSessionUsage(
   } catch (error) {
     signal?.throwIfAborted();
     log.warn({ msg: 'session usage unavailable', err: String(error) });
-    const result = unavailableUsage(exact, 'unknown', 'unreadable', 'accounting-unavailable');
+    const result = unavailableUsage(
+      exact,
+      'unknown',
+      'unreadable',
+      'accounting-unavailable',
+    );
     result.state = 'failed';
     result.timezone = query.timezone;
     return result;
@@ -84,7 +99,8 @@ async function readLocalUsage(
   const child = token.match(/^(.+)#([0-9a-f]{1,64})$/);
   const name = child?.[1] ?? token;
   if (isCodexAppToken(name)) {
-    if (child) return unavailableUsage(exact, 'codex', 'unsupported', 'child-history-unsupported');
+    if (child)
+      return unavailableUsage(exact, 'codex', 'unsupported', 'child-history-unsupported');
     const result = await readExternalUsage(
       m,
       codexAppThreadId(name),
@@ -99,14 +115,31 @@ async function readLocalUsage(
   const session = findSession(sessions, name);
   if (!session) return unavailableUsage(exact, 'unknown', 'missing', 'session-missing');
   if (child && session.agent !== 'claude')
-    return unavailableUsage(exact, session.agent, 'unsupported', 'child-history-unsupported');
+    return unavailableUsage(
+      exact,
+      session.agent,
+      'unsupported',
+      'child-history-unsupported',
+    );
   const path = providerFor(session).historyFile(session, m);
   if (path) {
     if (child?.[2]) {
       const childPath = session.agent === 'claude' ? subagentFile(path, child[2]) : null;
       if (!childPath)
-        return unavailableUsage(exact, session.agent, 'unsupported', 'child-history-unsupported');
-      const summary = readUsageFile(exact, childPath, session.agent, query, advance, sliceBytes);
+        return unavailableUsage(
+          exact,
+          session.agent,
+          'unsupported',
+          'child-history-unsupported',
+        );
+      const summary = readUsageFile(
+        exact,
+        childPath,
+        session.agent,
+        query,
+        advance,
+        sliceBytes,
+      );
       return summary;
     }
     const summary = readUsageFile(exact, path, session.agent, query, advance, sliceBytes);
@@ -126,7 +159,10 @@ async function readLocalUsage(
     if (session.agent === 'claude' && existsSync(live)) {
       const store = new UsageStore(live);
       try {
-        const aggregate = aggregateUsage(store, { ...query, cursor: query.pipelineCursor });
+        const aggregate = aggregateUsage(store, {
+          ...query,
+          cursor: query.pipelineCursor,
+        });
         for (const row of [aggregate.self, aggregate.unattributed, ...aggregate.buckets])
           partialUsage(row);
         summary.reportedPipeline = {
@@ -157,7 +193,11 @@ async function readLocalUsage(
   if (!existsSync(database)) return summary;
   const store = new UsageStore(database);
   try {
-    const { ambiguous: _ambiguous, building, ...aggregate } = aggregateUsage(store, query);
+    const {
+      ambiguous: _ambiguous,
+      building,
+      ...aggregate
+    } = aggregateUsage(store, query);
     for (const row of [aggregate.self, aggregate.unattributed, ...aggregate.buckets])
       partialUsage(row);
     return { ...summary, ...aggregate, state: building ? 'building' : summary.state };
@@ -175,11 +215,15 @@ export async function listSessionUsage(
   signal?: AbortSignal,
 ) {
   const sessions = loadSessions(m);
-  const nativeIds = new Set(sessions.filter((s) => s.agent === 'codex').map((s) => s.uuid));
+  const nativeIds = new Set(
+    sessions.filter((s) => s.agent === 'codex').map((s) => s.uuid),
+  );
   const addresses = [
     ...new Set([
       ...sessions.map((s) => selfAddress(m, s.name)),
-      ...external.filter((id) => !nativeIds.has(id)).map((id) => `${m.rcPrefix}:app/${id}`),
+      ...external
+        .filter((id) => !nativeIds.has(id))
+        .map((id) => `${m.rcPrefix}:app/${id}`),
     ]),
   ].sort();
   const revision = createHash('sha256').update(JSON.stringify(addresses)).digest('hex');
@@ -201,6 +245,8 @@ export async function listSessionUsage(
     data,
     reset: offset === null,
     nextCursor:
-      start + data.length < addresses.length ? nextPage(start + data.length, key, revision) : null,
+      start + data.length < addresses.length
+        ? nextPage(start + data.length, key, revision)
+        : null,
   };
 }

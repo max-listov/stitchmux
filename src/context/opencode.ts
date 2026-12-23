@@ -19,14 +19,19 @@ export function openCodeContextApi(
   const reader = openCodeHistoryReader(client, sessionID);
   return {
     async history(query, signal) {
-      const page = await reader.parts(query.limit, signal, historyCursor(m, s, query.cursor));
+      const page = await reader.parts(
+        query.limit,
+        signal,
+        historyCursor(m, s, query.cursor),
+      );
       const entries: NativeHistoryEntry[] = [];
       for (const { info, parts } of page.items) {
-        if (info.sessionID !== sessionID) throw new Error('Native history identity mismatch');
+        if (info.sessionID !== sessionID)
+          throw new Error('Native history identity mismatch');
         for (const part of parts) {
           const tool = part.type === 'tool' ? openCodeToolObservation(part) : null;
-          let kind: NativeHistoryEntry['kind'] = 'other',
-            text: string | null = null;
+          let kind: NativeHistoryEntry['kind'] = 'other';
+          let text: string | null = null;
           // Native synthetic context and compaction summaries can contain private tool inputs.
           // Keep their existence/omission explicit without rewriting authored conversation text.
           const internal = part.synthetic === true || info.summary === true;
@@ -51,11 +56,18 @@ export function openCodeContextApi(
             itemId: part.id,
             kind,
             text,
-            omittedBytes: internal && part.type === 'text' ? Buffer.byteLength(part.text ?? '') : 0,
+            omittedBytes:
+              internal && part.type === 'text' ? Buffer.byteLength(part.text ?? '') : 0,
             images,
             omittedImages: part.type === 'file' && images.length === 0 ? 1 : 0,
             status,
             tool,
+            ...(info.role === 'assistant' && info.modelID !== undefined
+              ? { model: info.modelID }
+              : {}),
+            ...(info.role === 'assistant' && info.providerID !== undefined
+              ? { provider: info.providerID }
+              : {}),
           });
         }
       }
@@ -83,7 +95,8 @@ export function openCodeContextApi(
     },
     async compact(signal) {
       const selection = readSelection(m, s)?.options;
-      if (selection?.runtime !== 'opencode') throw new Error('Native context model is unavailable');
+      if (selection?.runtime !== 'opencode')
+        throw new Error('Native context model is unavailable');
       await client.session.summarize(
         {
           sessionID,

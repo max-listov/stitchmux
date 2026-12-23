@@ -1,6 +1,9 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { NATIVE_RUNTIME_MAX_BYTES } from '../../../runtime/projectionSchema.ts';
-import { RuntimeStatusWriter, validateRuntimeLiveness } from '../../../runtime/statusFile.ts';
+import {
+  RuntimeStatusWriter,
+  validateRuntimeLiveness,
+} from '../../../runtime/statusFile.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { readAt } from '../../../util/readAt.ts';
 import { ownedCodexStatusPath } from './paths.ts';
@@ -70,7 +73,10 @@ export function readOwnedCodexStatus(
     );
   } catch (error) {
     const missing =
-      error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT';
+      error !== null &&
+      typeof error === 'object' &&
+      'code' in error &&
+      error.code === 'ENOENT';
     return unavailableOwnedCodex(missing ? 'missing' : 'unavailable');
   } finally {
     if (fd !== undefined) closeSync(fd);

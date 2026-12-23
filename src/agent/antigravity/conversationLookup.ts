@@ -74,7 +74,9 @@ export function listAntigravityAncestorIds(
     }
     return out;
   });
-  return ancestors === null ? { status: 'unreadable', ids: [] } : { status: 'ok', ids: ancestors };
+  return ancestors === null
+    ? { status: 'unreadable', ids: [] }
+    : { status: 'ok', ids: ancestors };
 }
 
 /** Collapse a conversation or subagent UUID to its root conversation UUID via SQLite lineage. */
@@ -97,7 +99,9 @@ export function resolveAntigravityRootIds(
 ): AntigravityRootIdsResult {
   const unique = [
     ...new Set(
-      threadIds.map((id) => id.trim().toLowerCase()).filter((id) => ANTIGRAVITY_UUID_RE.test(id)),
+      threadIds
+        .map((id) => id.trim().toLowerCase())
+        .filter((id) => ANTIGRAVITY_UUID_RE.test(id)),
     ),
   ];
   if (unique.length === 0) return { status: 'ok', roots: new Map() };

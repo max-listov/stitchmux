@@ -30,7 +30,8 @@ export async function validateCreateModelSelection(
   m: MachineConfig,
   options: CreateModelPreflightOptions,
 ): Promise<void> {
-  const { runtime, workspace, modelSelection, resolved, profile, environment, signal } = options;
+  const { runtime, workspace, modelSelection, resolved, profile, environment, signal } =
+    options;
   if (runtime === 'opencode') {
     await validateOpenCodeSelection(m, workspace, modelSelection, signal, {
       ...(environment === undefined || environment.length === 0

@@ -15,6 +15,7 @@ import { isReservedEnvKey, readEnvFile } from '../agent/launch/sessionEnv.ts';
 import { CACHE_DIR, xdgRoot } from '../config/paths.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import { controlSocket } from '../control/transport/socketPath.ts';
+import { processEnv } from '../env.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { HOME } from '../util/home.ts';
 import { readEnvOverlayKeysSafe } from './envOverlay.ts';
@@ -39,7 +40,13 @@ export function declaredSessionEnvKeys(
   m: Pick<MachineConfig, 'stateDir' | 'launchRecipes'>,
   session: Pick<
     Session,
-    'dir' | 'envFile' | 'launchRecipe' | 'name' | 'uuid' | 'registrationGeneration' | 'delegation'
+    | 'dir'
+    | 'envFile'
+    | 'launchRecipe'
+    | 'name'
+    | 'uuid'
+    | 'registrationGeneration'
+    | 'delegation'
   >,
 ): string[] {
   const keys = new Set<string>(SESSION_IDENTITY_ENV_KEYS);
@@ -50,7 +57,9 @@ export function declaredSessionEnvKeys(
     }
   }
   const recipe =
-    session.launchRecipe === undefined ? undefined : m.launchRecipes?.[session.launchRecipe.id];
+    session.launchRecipe === undefined
+      ? undefined
+      : m.launchRecipes?.[session.launchRecipe.id];
   if (recipe !== undefined) {
     for (const key of recipe.environment) keys.add(key);
   }
@@ -106,7 +115,9 @@ function canonicalOrResolved(path: string): string {
 }
 
 function isUnderSystemPrefix(path: string): boolean {
-  return SYSTEM_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+  return SYSTEM_PREFIXES.some(
+    (prefix) => path === prefix || path.startsWith(`${prefix}/`),
+  );
 }
 
 /**
@@ -121,10 +132,16 @@ function executableReadOnlyRoots(executable: string | undefined): string[] {
     '/',
     resolvedHome,
     canonicalOrResolved(join(resolvedHome, '.local')),
-    canonicalOrResolved(xdgRoot(process.env.XDG_DATA_HOME, join(resolvedHome, '.local', 'share'))),
-    canonicalOrResolved(xdgRoot(process.env.XDG_STATE_HOME, join(resolvedHome, '.local', 'state'))),
-    canonicalOrResolved(xdgRoot(process.env.XDG_CONFIG_HOME, join(resolvedHome, '.config'))),
-    canonicalOrResolved(xdgRoot(process.env.XDG_CACHE_HOME, join(resolvedHome, '.cache'))),
+    canonicalOrResolved(
+      xdgRoot(processEnv.XDG_DATA_HOME, join(resolvedHome, '.local', 'share')),
+    ),
+    canonicalOrResolved(
+      xdgRoot(processEnv.XDG_STATE_HOME, join(resolvedHome, '.local', 'state')),
+    ),
+    canonicalOrResolved(
+      xdgRoot(processEnv.XDG_CONFIG_HOME, join(resolvedHome, '.config')),
+    ),
+    canonicalOrResolved(xdgRoot(processEnv.XDG_CACHE_HOME, join(resolvedHome, '.cache'))),
   ]);
   for (const candidate of [resolve(executable), canonicalOrResolved(executable)]) {
     if (isUnderSystemPrefix(candidate)) continue;
@@ -133,7 +150,11 @@ function executableReadOnlyRoots(executable: string | undefined): string[] {
     // Include one parent up for self-contained `<tool-root>/bin/<exe>` layouts (e.g. `~/.bun/bin/bun`),
     // but never promote `~/.local/bin` to `~/.local` or any shared XDG base directory.
     const parent = dirname(dir);
-    if (!forbiddenParents.has(parent) && !isUnderSystemPrefix(parent) && dir.endsWith('/bin')) {
+    if (
+      !forbiddenParents.has(parent) &&
+      !isUnderSystemPrefix(parent) &&
+      dir.endsWith('/bin')
+    ) {
       roots.add(parent);
     } else {
       roots.add(dir);
@@ -142,18 +163,18 @@ function executableReadOnlyRoots(executable: string | undefined): string[] {
   return [...roots];
 }
 
-export function sandboxProbeOptionsFromMachine(
+function sandboxProbeOptionsFromMachine(
   m?: Pick<MachineConfig, 'bwrapBin' | 'sandboxExecBin'>,
   overrides: ProcessSandboxProbeOptions = {},
 ): ProcessSandboxProbeOptions {
   return {
     ...(m?.bwrapBin === undefined ? {} : { bwrapExecutable: m.bwrapBin }),
-    ...(m?.sandboxExecBin === undefined ? {} : { sandboxExecExecutable: m.sandboxExecBin }),
+    ...(m?.sandboxExecBin === undefined
+      ? {}
+      : { sandboxExecExecutable: m.sandboxExecBin }),
     ...overrides,
   };
 }
-
-export type { ProcessSandboxProbeResult };
 
 /** Throw typed `SANDBOX_UNAVAILABLE` when a host sandbox probe reported unavailability. */
 export function assertSandboxProbeAvailable(
@@ -208,35 +229,49 @@ export function buildSessionProcessSandboxSpec(
       ? canonicalOrResolved(options.homeDir)
       : undefined;
   const writableDirs = [
-    ...new Set((options.writableDirs ?? []).filter((p) => p.length > 0).map(canonicalOrResolved)),
+    ...new Set(
+      (options.writableDirs ?? []).filter((p) => p.length > 0).map(canonicalOrResolved),
+    ),
   ];
   const readOnlyPaths = [
     ...new Set([
       ...executableReadOnlyRoots(options.executable),
       ...executableReadOnlyRoots(process.execPath),
-      ...(options.readOnlyPaths ?? []).filter((p) => p.length > 0).map(canonicalOrResolved),
+      ...(options.readOnlyPaths ?? [])
+        .filter((p) => p.length > 0)
+        .map(canonicalOrResolved),
     ]),
   ];
 
   const stateRoot = canonicalOrResolved(m.stateDir);
-  const denySet = new Set<string>([controlSocket(m), join(stateRoot, 'control'), stateRoot]);
+  const denySet = new Set<string>([
+    controlSocket(m),
+    join(stateRoot, 'control'),
+    stateRoot,
+  ]);
   for (const denied of options.extraDenyPaths ?? []) {
     if (denied.length > 0) denySet.add(canonicalOrResolved(denied));
   }
 
-  const unixSockets = [...(session.sandboxUnixSockets ?? []), ...(options.unixSockets ?? [])];
+  const unixSockets = [
+    ...(session.sandboxUnixSockets ?? []),
+    ...(options.unixSockets ?? []),
+  ];
   for (const sock of unixSockets) {
     const resolvedHost = canonicalOrResolved(sock.hostPath);
     if (resolvedHost === stateRoot || resolvedHost.startsWith(`${stateRoot}/`)) {
       throw refusals.errors.INVALID_INPUT({
-        message: 'Sandbox Unix socket allowlist cannot expose paths inside StitchMux stateDir',
+        message:
+          'Sandbox Unix socket allowlist cannot expose paths inside StitchMux stateDir',
       });
     }
   }
   const envAllowlist = [
     ...new Set([
       ...BASE_SANDBOX_ENV_ALLOWLIST,
-      ...(options.extraEnvKeys ?? []).filter((key) => key.length > 0 && !/[=\0\r\n]/.test(key)),
+      ...(options.extraEnvKeys ?? []).filter(
+        (key) => key.length > 0 && !/[=\0\r\n]/.test(key),
+      ),
     ]),
   ];
 
@@ -252,7 +287,9 @@ export function buildSessionProcessSandboxSpec(
     envAllowlist,
     privateTmpDir: canonicalOrResolved(privateTmpDir),
     ...(m.bwrapBin === undefined ? {} : { bwrapExecutable: m.bwrapBin }),
-    ...(m.sandboxExecBin === undefined ? {} : { sandboxExecExecutable: m.sandboxExecBin }),
+    ...(m.sandboxExecBin === undefined
+      ? {}
+      : { sandboxExecExecutable: m.sandboxExecBin }),
   };
 }
 
@@ -274,7 +311,9 @@ export function createSessionProcessSandbox(
     profile: inner.profile,
     backend: inner.backend,
     probe: inner.probe,
-    wrapCommand: async (command: ProcessSandboxCommandSpec): Promise<ProcessSandboxCommandSpec> => {
+    wrapCommand: async (
+      command: ProcessSandboxCommandSpec,
+    ): Promise<ProcessSandboxCommandSpec> => {
       try {
         return await inner.wrapCommand(command);
       } catch (error) {

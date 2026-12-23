@@ -4,10 +4,8 @@ import { dirname, join, resolve } from 'node:path';
 import type { ControlCreateReceipt } from '../src/control/schema/session.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
 import { atomicWrite } from '../src/util/atomic.ts';
+import { loadOnDemand } from '../src/util/loadOnDemand.ts';
 import { readAcceptanceCommunicationAuthorization } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import {
   check,
   modelCatalog,
@@ -17,11 +15,15 @@ import {
   until,
 } from './native-image-steering-fixture.ts';
 
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
+
 const modulePath = process.argv[3];
+// load-on-demand: the module to qualify is named on the command line.
 const makeClient: typeof createInjectedControlClient =
   modulePath === undefined
     ? createInjectedControlClient
-    : (await import(resolve(modulePath))).createInjectedControlClient;
+    : (await loadOnDemand(() => import(resolve(modulePath)))).createInjectedControlClient;
 const cli = process.argv[2];
 const p = await nativeImageProbe({ ...(cli === undefined ? {} : { cli }), makeClient });
 
@@ -101,7 +103,10 @@ async function cancel(receipt: ControlCreateReceipt, body: string, file?: string
         scope.session.patterns[0] === pattern,
       'Session grant scope differs',
     );
-    check(!JSON.stringify(native).includes('SCOPE_SECRET_FIXTURE'), 'Private tool input leaked');
+    check(
+      !JSON.stringify(native).includes('SCOPE_SECRET_FIXTURE'),
+      'Private tool input leaked',
+    );
   } else check(request.kind === 'input', 'Expected native input request');
   const input = { target, generation: native.generation, turnId: request.turnId };
   await refusal(
@@ -154,14 +159,19 @@ try {
     const model =
       runtime === 'codex'
         ? models.find((row) => row.model === 'gpt-5.6-luna')
-        : models.find((row) => row.provider === 'openrouter' && row.id === 'z-ai/glm-5.3-flash');
+        : models.find(
+            (row) => row.provider === 'openrouter' && row.id === 'z-ai/glm-5.3-flash',
+          );
     check(model, 'Native fixture model unavailable');
     const receipt = await p.service['session.create']({
       runtime,
       requestId: crypto.randomUUID(),
       name: `approval-${runtime}`,
       workspace: join(p.root, runtime),
-      modelSelection: { provider: model.provider ?? 'openai', model: model.model ?? model.id },
+      modelSelection: {
+        provider: model.provider ?? 'openai',
+        model: model.model ?? model.id,
+      },
       ...(runtime === 'codex' ? { launchRecipe: { id: 'native', revision: '1' } } : {}),
     });
     if (runtime === 'opencode') {
@@ -200,7 +210,11 @@ try {
         receipt.target.threadId,
       'Cancellation changed managed identity',
     );
-    report('cancellation-recovered', { runtime, sameIdentity: true, completedNextTurn: true });
+    report('cancellation-recovered', {
+      runtime,
+      sameIdentity: true,
+      completedNextTurn: true,
+    });
   }
   report('approval-complete', {
     runtimes: 2,

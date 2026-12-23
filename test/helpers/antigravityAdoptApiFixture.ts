@@ -8,6 +8,7 @@ import { unknownTurnState } from '../../src/external/turnSchema.ts';
 import { MonitoringSnapshotSchema } from '../../src/monitoring/schema.ts';
 import type { ExternalSession, MachineConfig, Session } from '../../src/types.ts';
 import { VERSION } from '../../src/util/version.ts';
+import { makeMachine } from '../helpers.ts';
 
 export function makeApiTestEnv() {
   const root = mkdtempSync(join(tmpdir(), 'stitchmux-ag-adopt-api-'));
@@ -19,13 +20,13 @@ export function makeApiTestEnv() {
   mkdirSync(outsideDir, { recursive: true });
   const escapeLink = join(allowedDir, 'escape-link');
   symlinkSync(outsideDir, escapeLink);
-  const m = {
+  const m = makeMachine({
     rcPrefix: 'host-a',
     stateDir,
     chatEnabled: false,
     externalInventory: false,
     fleet: {},
-  } as unknown as MachineConfig;
+  });
   return {
     allowedDir,
     outsideDir,
@@ -41,13 +42,13 @@ export function makeCliTestEnv(chatEnabled = false) {
   const workspaceDir = join(root, 'workspace');
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   mkdirSync(workspaceDir, { recursive: true });
-  const m = {
+  const m = makeMachine({
     rcPrefix: 'host-a',
     stateDir,
     chatEnabled,
     externalInventory: false,
     fleet: {},
-  } as unknown as MachineConfig;
+  });
   return {
     root,
     stateDir,
@@ -68,13 +69,17 @@ export function makeExternal(overrides: Partial<ExternalSession> = {}): External
     host,
     threadId,
     ...(overrides.profile === undefined ? {} : { profile: overrides.profile }),
-    dir: overrides.dir === undefined ? '/Users/u/work/demo' : overrides.dir,
-    path: overrides.path === undefined ? '/Users/u/.gemini/ag/transcript.jsonl' : overrides.path,
+    dir: overrides.dir === undefined ? '/Users/user/work/demo' : overrides.dir,
+    path:
+      overrides.path === undefined
+        ? '/Users/user/.gemini/ag/transcript.jsonl'
+        : overrides.path,
     origin: overrides.origin ?? 'cli',
     storage: overrides.storage ?? 'stored',
     writerEvidence: overrides.writerEvidence ?? 'none-observed',
     writerRuntime: overrides.writerRuntime ?? null,
-    turnState: overrides.turnState ?? unknownTurnState('unsupported', 'unsupported-provider'),
+    turnState:
+      overrides.turnState ?? unknownTurnState('unsupported', 'unsupported-provider'),
     capabilities: overrides.capabilities ?? {
       inspect: true,
       attemptAdopt: true,
@@ -83,7 +88,8 @@ export function makeExternal(overrides: Partial<ExternalSession> = {}): External
       releaseAtSource: false,
       reasons: [],
     },
-    lastActivityMs: overrides.lastActivityMs === undefined ? Date.now() : overrides.lastActivityMs,
+    lastActivityMs:
+      overrides.lastActivityMs === undefined ? Date.now() : overrides.lastActivityMs,
     lastModel: overrides.lastModel ?? null,
     usedTokens: overrides.usedTokens ?? null,
     lastMessage: overrides.lastMessage ?? null,
@@ -91,7 +97,10 @@ export function makeExternal(overrides: Partial<ExternalSession> = {}): External
   };
 }
 
-export function makeAntigravityProfile(name: string, dataDir?: string): Session['profile'] {
+export function makeAntigravityProfile(
+  name: string,
+  dataDir?: string,
+): Session['profile'] {
   if (name === 'default') {
     return {
       agent: 'antigravity',
@@ -105,7 +114,7 @@ export function makeAntigravityProfile(name: string, dataDir?: string): Session[
     agent: 'antigravity',
     source: 'machine',
     name,
-    dataDir: dataDir ?? `/Users/u/.gemini/profiles/${name}`,
+    dataDir: dataDir ?? `/Users/user/.gemini/profiles/${name}`,
     storage: 'file',
   };
 }
@@ -129,13 +138,20 @@ export function makeAntigravitySession(
     promptModules: [],
     chatEnabled: overrides.chatEnabled ?? true,
     ...(overrides.profile === undefined ? {} : { profile: overrides.profile }),
-    ...(overrides.appNamespace === undefined ? {} : { appNamespace: overrides.appNamespace }),
+    ...(overrides.appNamespace === undefined
+      ? {}
+      : { appNamespace: overrides.appNamespace }),
     ...(overrides.sandbox === undefined ? {} : { sandbox: overrides.sandbox }),
-    ...(overrides.resourceLimits === undefined ? {} : { resourceLimits: overrides.resourceLimits }),
+    ...(overrides.resourceLimits === undefined
+      ? {}
+      : { resourceLimits: overrides.resourceLimits }),
   };
 }
 
-export function makeClaudeSession(dir: string, overrides: Partial<Session> = {}): Session {
+export function makeClaudeSession(
+  dir: string,
+  overrides: Partial<Session> = {},
+): Session {
   return {
     name: overrides.name ?? 'agent-a',
     dir,
@@ -150,7 +166,10 @@ export function makeClaudeSession(dir: string, overrides: Partial<Session> = {})
   };
 }
 
-export async function expectRefusal(fn: () => Promise<unknown>, code: string): Promise<AppError> {
+export async function expectRefusal(
+  fn: () => Promise<unknown>,
+  code: string,
+): Promise<AppError> {
   try {
     await fn();
   } catch (error) {

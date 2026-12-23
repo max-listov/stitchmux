@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { validateOpenCodeSelection } from '../src/agent/opencode/catalog.ts';
 import { OpenCodeProjection } from '../src/agent/opencode/projection.ts';
 import {
@@ -32,6 +33,7 @@ import { ManagedRuntimeStatusWriter } from '../src/runtime/status.ts';
 import { clearRemovedRegistrationState } from '../src/session/registrationState.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
 import { HOME } from '../src/util/home.ts';
+import { present } from './helpers/present.ts';
 import { makeMachine, makeSession, shortTempDir } from './helpers.ts';
 
 /**
@@ -204,8 +206,11 @@ function buildFakeOpenCode(dir: string): string {
 async function serverPortOf(
   server: Awaited<ReturnType<typeof startOpenCodeServer>>,
 ): Promise<string> {
-  const cfg = (await server.client.config.get()).data as { probeBaseUrl?: string };
-  if (!cfg?.probeBaseUrl) throw new Error('missing probeBaseUrl from fake OpenCode server');
+  const cfg = z
+    .looseObject({ probeBaseUrl: z.string().optional() })
+    .parse((await server.client.config.get()).data);
+  if (!cfg?.probeBaseUrl)
+    throw new Error('missing probeBaseUrl from fake OpenCode server');
   return cfg.probeBaseUrl;
 }
 
@@ -220,13 +225,20 @@ test('workspace-strict isolates OpenCode XDG dirs across sessions, blocks host a
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
   const fakeEtcConfigPath = join(fakeEtcOpencode, 'opencode.json');
-  writeFileSync(fakeEtcConfigPath, JSON.stringify({ provider: { proxy: { ok: true } } }), {
-    mode: 0o644,
-  });
+  writeFileSync(
+    fakeEtcConfigPath,
+    JSON.stringify({ provider: { proxy: { ok: true } } }),
+    {
+      mode: 0o644,
+    },
+  );
   const fakeBin = buildFakeOpenCode(toolBinDir);
 
   // Seed host OpenCode config + auth.json inside the test's isolated HOME/XDG dirs.
-  const hostConfigOpenCode = join(process.env.XDG_CONFIG_HOME ?? join(HOME, '.config'), 'opencode');
+  const hostConfigOpenCode = join(
+    process.env.XDG_CONFIG_HOME ?? join(HOME, '.config'),
+    'opencode',
+  );
   const hostDataOpenCode = join(
     process.env.XDG_DATA_HOME ?? join(HOME, '.local', 'share'),
     'opencode',
@@ -293,15 +305,17 @@ test('workspace-strict isolates OpenCode XDG dirs across sessions, blocks host a
       systemConfigDir: fakeEtcOpencode,
     });
     const urlA = await serverPortOf(serverA);
-    const envA = (await (await fetch(`${urlA}/probe/env`)).json()) as {
-      home: string;
-      xdgData: string;
-      xdgConfig: string;
-      opencodeDataDir: string | null;
-      opencodeConfig: string | null;
-      opencodeConfigDir: string | null;
-      loadedPlugins: string[];
-    };
+    const envA = z
+      .looseObject({
+        home: z.string(),
+        xdgData: z.string(),
+        xdgConfig: z.string(),
+        opencodeDataDir: z.string().nullable(),
+        opencodeConfig: z.string().nullable(),
+        opencodeConfigDir: z.string().nullable(),
+        loadedPlugins: z.array(z.string()),
+      })
+      .parse(await (await fetch(`${urlA}/probe/env`)).json());
     const rootA = openCodeSandboxHomeRoot(sessionA);
     expect(envA.home.endsWith(sessionA.uuid)).toBe(true);
     expect(envA.xdgConfig).toBe(join(rootA, 'config'));
@@ -312,17 +326,28 @@ test('workspace-strict isolates OpenCode XDG dirs across sessions, blocks host a
     expect(statSync(rootA).mode & 0o077).toBe(0);
 
     // 0. System `/etc/opencode` (injected via systemConfigDir) is readable and NOT writable inside sandbox.
-    const etcReadA = (await (
-      await fetch(`${urlA}/probe/read-path?path=${encodeURIComponent(fakeEtcConfigPath)}`)
-    ).json()) as { readable: boolean; content?: string };
+    const etcReadA = z
+      .looseObject({ readable: z.boolean(), content: z.string().optional() })
+      .parse(
+        await (
+          await fetch(
+            `${urlA}/probe/read-path?path=${encodeURIComponent(fakeEtcConfigPath)}`,
+          )
+        ).json(),
+      );
     expect(etcReadA.readable).toBe(true);
     expect(etcReadA.content).toContain('"proxy"');
-    const etcWriteA = (await (
-      await fetch(`${urlA}/probe/write-path`, {
-        method: 'POST',
-        body: JSON.stringify({ path: join(fakeEtcOpencode, 'tamper.json'), content: 'nope' }),
-      })
-    ).json()) as { writable: boolean };
+    const etcWriteA = z.looseObject({ writable: z.boolean() }).parse(
+      await (
+        await fetch(`${urlA}/probe/write-path`, {
+          method: 'POST',
+          body: JSON.stringify({
+            path: join(fakeEtcOpencode, 'tamper.json'),
+            content: 'nope',
+          }),
+        })
+      ).json(),
+    );
     expect(etcWriteA.writable).toBe(false);
     expect(existsSync(join(fakeEtcOpencode, 'tamper.json'))).toBe(false);
 
@@ -340,44 +365,65 @@ test('workspace-strict isolates OpenCode XDG dirs across sessions, blocks host a
     expect(existsSync(join(hostConfigOpenCode, 'plugins', 'injected.js'))).toBe(false);
 
     // 2. Session A cannot read host `auth.json`.
-    const authReadA = (await (
-      await fetch(`${urlA}/probe/read-path?path=${encodeURIComponent(hostAuthPath)}`)
-    ).json()) as { readable: boolean; content?: string; code?: string };
+    const authReadA = z
+      .looseObject({
+        readable: z.boolean(),
+        content: z.string().optional(),
+        code: z.string().optional(),
+      })
+      .parse(
+        await (
+          await fetch(`${urlA}/probe/read-path?path=${encodeURIComponent(hostAuthPath)}`)
+        ).json(),
+      );
     expect(authReadA.readable).toBe(false);
     expect(authReadA.content).toBeUndefined();
 
     // 3. Session A executes a turn and persists history in its own `$XDG_DATA_HOME/opencode/opencode.db`.
-    const turnA = (await (
-      await fetch(`${urlA}/probe/turn`, {
-        method: 'POST',
-        body: JSON.stringify({ prompt: 'hello-isolated' }),
+    const turnA = z
+      .looseObject({
+        history: z.array(z.looseObject({ prompt: z.string(), reply: z.string() })),
       })
-    ).json()) as { history: Array<{ prompt: string; reply: string }> };
-    expect(turnA.history).toEqual([{ prompt: 'hello-isolated', reply: 'ack:hello-isolated' }]);
+      .parse(
+        await (
+          await fetch(`${urlA}/probe/turn`, {
+            method: 'POST',
+            body: JSON.stringify({ prompt: 'hello-isolated' }),
+          })
+        ).json(),
+      );
+    expect(turnA.history).toEqual([
+      { prompt: 'hello-isolated', reply: 'ack:hello-isolated' },
+    ]);
 
     // 4. Session B starts AFTER session A wrote its config & plugin — sees neither file nor plugin.
     serverB = await startOpenCodeServer(m, sessionB, abort.signal, sessionB);
     const urlB = await serverPortOf(serverB);
-    const envB = (await (await fetch(`${urlB}/probe/env`)).json()) as {
-      xdgConfig: string;
-      loadedPlugins: string[];
-    };
+    const envB = z
+      .looseObject({ xdgConfig: z.string(), loadedPlugins: z.array(z.string()) })
+      .parse(await (await fetch(`${urlB}/probe/env`)).json());
     expect(envB.xdgConfig).toBe(join(openCodeSandboxHomeRoot(sessionB), 'config'));
     expect(envB.loadedPlugins).toEqual([]);
 
-    const noteReadB = (await (
-      await fetch(`${urlB}/probe/read-config?relPath=session-note.txt`)
-    ).json()) as { found: boolean };
+    const noteReadB = z
+      .looseObject({ found: z.boolean() })
+      .parse(
+        await (await fetch(`${urlB}/probe/read-config?relPath=session-note.txt`)).json(),
+      );
     expect(noteReadB.found).toBe(false);
 
-    const authReadB = (await (
-      await fetch(`${urlB}/probe/read-path?path=${encodeURIComponent(hostAuthPath)}`)
-    ).json()) as { readable: boolean };
+    const authReadB = z
+      .looseObject({ readable: z.boolean() })
+      .parse(
+        await (
+          await fetch(`${urlB}/probe/read-path?path=${encodeURIComponent(hostAuthPath)}`)
+        ).json(),
+      );
     expect(authReadB.readable).toBe(false);
 
-    const historyB = (await (await fetch(`${urlB}/probe/history`)).json()) as {
-      history: unknown[];
-    };
+    const historyB = z
+      .looseObject({ history: z.array(z.unknown()) })
+      .parse(await (await fetch(`${urlB}/probe/history`)).json());
     expect(historyB.history).toEqual([]);
 
     // 5. Stop -> restart cycle for session A: stopping and restarting preserves history & its own plugin
@@ -387,14 +433,18 @@ test('workspace-strict isolates OpenCode XDG dirs across sessions, blocks host a
     serverA = null;
     serverA2 = await startOpenCodeServer(m, sessionA, abort.signal, sessionA);
     const urlA2 = await serverPortOf(serverA2);
-    const envA2 = (await (await fetch(`${urlA2}/probe/env`)).json()) as {
-      loadedPlugins: string[];
-    };
+    const envA2 = z
+      .looseObject({ loadedPlugins: z.array(z.string()) })
+      .parse(await (await fetch(`${urlA2}/probe/env`)).json());
     expect(envA2.loadedPlugins).toEqual([pluginMarker]);
-    const historyA2 = (await (await fetch(`${urlA2}/probe/history`)).json()) as {
-      history: Array<{ prompt: string; reply: string }>;
-    };
-    expect(historyA2.history).toEqual([{ prompt: 'hello-isolated', reply: 'ack:hello-isolated' }]);
+    const historyA2 = z
+      .looseObject({
+        history: z.array(z.looseObject({ prompt: z.string(), reply: z.string() })),
+      })
+      .parse(await (await fetch(`${urlA2}/probe/history`)).json());
+    expect(historyA2.history).toEqual([
+      { prompt: 'hello-isolated', reply: 'ack:hello-isolated' },
+    ]);
 
     // 5b. Preflight `validateOpenCodeSelection` under `workspace-strict` runs INSIDE the OS sandbox:
     //     cannot read host auth.json, uses ephemeral isolated home (cleaned on exit), and honors `extraEnv`.
@@ -524,14 +574,14 @@ test('OpenCode sandbox spec mounts system /etc/opencode read-only, keeps ~/.open
         XDG_CACHE_HOME: '/host/custom-cache',
         XDG_STATE_HOME: '/host/custom-state',
       },
-      '/Users/u',
+      '/Users/user',
     );
     expect(denies).toContain('/host/custom-config/opencode');
     expect(denies).toContain('/host/custom-data/opencode');
-    expect(denies).toContain('/Users/u/.config/opencode');
-    expect(denies).toContain('/Users/u/.local/share/opencode');
+    expect(denies).toContain('/Users/user/.config/opencode');
+    expect(denies).toContain('/Users/user/.local/share/opencode');
     // Critical: `~/.opencode` must NEVER be denied or `~/.opencode/bin/opencode` gets masked on Linux bwrap.
-    expect(denies).not.toContain('/Users/u/.opencode');
+    expect(denies).not.toContain('/Users/user/.opencode');
 
     const spec = buildSessionProcessSandboxSpec(m, s, {
       profile: 'workspace-strict',
@@ -568,7 +618,10 @@ test('OpenCode sandbox spec mounts system /etc/opencode read-only, keeps ~/.open
         {
           requestId: crypto.randomUUID(),
           target: managedPeer(m.rcPrefix, s),
-          registrationGeneration: s.registrationGeneration as string,
+          registrationGeneration: present(
+            s.registrationGeneration,
+            's.registrationGeneration',
+          ),
           generation: snap.generation,
           name: 'oc-fork-dest',
         },
@@ -583,7 +636,7 @@ test('OpenCode sandbox spec mounts system /etc/opencode read-only, keeps ~/.open
 });
 
 test('hostOpenCodeDenyPaths includes explicit OPENCODE_* and machine opencodeDataDir, excludes ~/.opencode and protected roots', () => {
-  const fakeHome = '/Users/u';
+  const fakeHome = '/Users/user';
   const denies = hostOpenCodeDenyPaths(
     {
       XDG_CONFIG_HOME: '/custom/cfg',
@@ -596,23 +649,23 @@ test('hostOpenCodeDenyPaths includes explicit OPENCODE_* and machine opencodeDat
     ['/tmp/session-workspace', '/tmp/sandbox-home'],
   );
   expect(denies).toContain('/custom/cfg/opencode');
-  expect(denies).toContain('/Users/u/.config/opencode');
+  expect(denies).toContain('/Users/user/.config/opencode');
   expect(denies).toContain('/srv/opencode-data');
   expect(denies).toContain('/srv/opencode-cfg');
   expect(denies).toContain('/srv/opencode-cfg/opencode.json');
   expect(denies).toContain('/var/lib/opencode-machine-data');
-  expect(denies).not.toContain('/Users/u/.opencode');
+  expect(denies).not.toContain('/Users/user/.opencode');
 
   // If a host env points OPENCODE_DATA_DIR at `$HOME/.opencode` or at a parent of workspace, it is excluded.
   const guarded = hostOpenCodeDenyPaths(
     {
-      OPENCODE_DATA_DIR: '/Users/u/.opencode',
+      OPENCODE_DATA_DIR: '/Users/user/.opencode',
       OPENCODE_CONFIG_DIR: '/tmp',
     },
     fakeHome,
     undefined,
     ['/tmp/session-workspace'],
   );
-  expect(guarded).not.toContain('/Users/u/.opencode');
+  expect(guarded).not.toContain('/Users/user/.opencode');
   expect(guarded).not.toContain('/tmp');
 });

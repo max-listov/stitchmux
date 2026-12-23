@@ -4,15 +4,16 @@ import { removeRegisteredSession } from '../session/lifecycle.ts';
 import { lingeringNotice } from '../tmux/tmux.ts';
 import { refusesSelf } from './guard.ts';
 
-export async function cmdRm(name: string | undefined, force = false): Promise<number> {
-  if (!name) {
-    console.log('usage: stitchmux rm <name>   ·   <machine>:<name> for another fleet machine');
+export async function cmdRm(address: string | undefined, force = false): Promise<number> {
+  if (!address) {
+    console.log(
+      'usage: stitchmux rm <name>   ·   <machine>:<name> for another fleet machine',
+    );
     return 1;
   }
-  const fwd = await forwardIfRemote(name, 'rm', force ? ['--force'] : []);
+  const fwd = await forwardIfRemote(address, 'rm', force ? ['--force'] : []);
   if (fwd.done) return fwd.code;
-  const { session, m } = fwd;
-  name = session;
+  const { session: name, m } = fwd;
   if (refusesSelf('rm', name, force)) return 1;
   const removed = await removeRegisteredSession(m, name);
   if (removed === null) {

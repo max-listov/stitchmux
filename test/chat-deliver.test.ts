@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from 'bun:test';
 import { CodexUnixSocketError } from 'stitchkit/agent-executor/codex';
-import { atInteractiveMenu, chatDeliverable } from '../src/agent/claude/pane.ts';
+import { chatDeliverable } from '../src/agent/claude/pane.ts';
+import { atInteractiveMenu } from '../src/agent/claude/prompts.ts';
 import {
   appFailureDetails,
   holdChanged,
@@ -28,7 +29,11 @@ test('a held App delivery exposes the connector cause and transport remedy in it
       'unavailable — barrier retained',
       'warn',
       appFailureDetails(
-        new CodexUnixSocketError('endpoint-not-listening', '/tmp/test.sock', 'connection refused'),
+        new CodexUnixSocketError(
+          'endpoint-not-listening',
+          '/tmp/test.sock',
+          'connection refused',
+        ),
       ),
     );
     expect(records).toHaveLength(1);

@@ -54,10 +54,12 @@ async function readOnce(): Promise<MonitoringRead> {
 }
 
 /** Supported resident read door. No path/refresh/command options and no subprocesses. */
-export function readMonitoringStatus(options: MonitoringReadOptions = {}): Promise<MonitoringRead> {
-  const parsed = ReadOptionsSchema.safeParse(options);
+export function readMonitoringStatus(
+  request: MonitoringReadOptions = {},
+): Promise<MonitoringRead> {
+  const parsed = ReadOptionsSchema.safeParse(request);
   if (!parsed.success) return Promise.resolve(unavailable('invalid'));
-  options = parsed.data;
+  const options = parsed.data;
   const timeoutMs = options.timeoutMs ?? MONITORING_DEFAULT_TIMEOUT_MS;
   if (options.signal?.aborted) return Promise.resolve(unavailable('cancelled'));
   if (pending.size >= MONITORING_MAX_READERS) return Promise.resolve(unavailable('busy'));

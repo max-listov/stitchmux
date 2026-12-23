@@ -1,17 +1,17 @@
 ---
-title: Инкрементальный учёт расхода сессий
-description: Native usage, SQLite checkpoints, bounded запросы и явная полнота измерений без выгрузки переписки.
+title: Incremental session usage accounting
+description: Native usage, SQLite checkpoints, bounded queries and explicit measurement completeness without exporting the conversation.
 status: active
 created: 2026-09-09 15:37 +07:00
-updated: 2026-12-07 06:28 +04:00
+updated: 2026-12-23 14:50 +04:00
 type: architecture
 ---
 
-# Контракт
+# Contract
 
-`usage.read` (`POST /control/usage`) принимает `address` и `query`.
-`usage.list` (`POST /control/usage/list`) — `query`, machine-page `cursor` и `limit`.
-Обе операции доступны через canonical control contract, Unix/injected client, contract CLI и MCP.
+`usage.read` (`POST /control/usage`) takes `address` and `query`.
+`usage.list` (`POST /control/usage/list`) takes `query`, a machine-page `cursor` and `limit`.
+Both operations are available through the canonical control contract, the Unix/injected client, the contract CLI and MCP.
 
 ```sh
 stitchmux usage host-a:agent-a --json
@@ -20,266 +20,325 @@ stitchmux usage host-a:agent-a#abc123 --json
 stitchmux usage --fleet --since 2026-01-01T00:00:00Z --until 2026-02-01T00:00:00Z --timezone Europe/Berlin --json
 ```
 
-Query: полуоткрытый UTC-интервал `[since, until)`, IANA `timezone` (default `UTC`, отражён в
-ответе), `cursor`, `pipelineCursor`, `limit` 1–100. Интервал с двумя границами — до 366 дней.
-Неизвестное event time и opening balance входят в `unattributed`, не приписываются дню и
-исключены из interval self. Без интервала unattributed уже включён в lifetime self.
+Query: a half-open UTC interval `[since, until)`, an IANA `timezone` (default `UTC`, reflected in
+the response), `cursor`, `pipelineCursor`, `limit` 1–100. An interval with both bounds is up to 366 days.
+Unknown event time and the opening balance go into `unattributed`, are not attributed to a day and are
+excluded from the interval self. Without an interval, unattributed is already included in the lifetime self.
 
-Bucket cursor привязан к источнику, query и revision. Append/correction дают старому cursor
-`reset=true` и первую страницу. `reportedPipeline` имеет отдельный cursor (`--pipeline-cursor`).
-Machine-list cursor закрепляет состав адресов, **не** одновременный снимок их расходов:
-каждая строка несёт собственную revision и observation time.
+The bucket cursor is bound to the source, the query and the revision. An append/correction gives the old cursor
+`reset=true` and the first page. `reportedPipeline` has a separate cursor (`--pipeline-cursor`).
+The machine-list cursor pins the composition of addresses, **not** a simultaneous snapshot of their usage:
+each row carries its own revision and observation time.
 
-CLI без адреса читает локальную страницу. `--fleet` делает один запрос на машину, не процесс
-на каждую сессию; недоступные узлы остаются отдельными unavailable rows. Machine cursors
-продолжаются запросами к соответствующим машинам, не общим `--fleet --cursor`.
-Exit 0 — доступные готовые полные данные; 2 — partial/building/stale/unsupported;
-1 — отказ запроса или accounting failure. Выдача всегда JSON.
+The CLI without an address reads the local page. `--fleet` makes one request per machine, not a process
+per session; unavailable nodes remain separate unavailable rows. Machine cursors
+are continued by requests to the corresponding machines, not by a common `--fleet --cursor`.
+Exit 0 — available, ready, complete data; 2 — partial/building/stale/unsupported;
+1 — a request refusal or an accounting failure. The output is always JSON.
 
-# Смысл данных
+# Meaning of the data
 
-`identity` разделяет managed session UUID и native session ID; external не притворяется managed.
-`sourceEventRange.first/last` — крайние известные timestamps всего проиндексированного источника,
-не гарантия непрерывного покрытия и не границы query. Null означает отсутствие event time.
+`identity` separates the managed session UUID from the native session ID; external does not pretend to be managed.
+`sourceEventRange.first/last` are the extreme known timestamps of the whole indexed source,
+not a guarantee of continuous coverage and not the query's bounds. Null means there is no event time.
 
-`self.values`: независимые nullable input/output/cache-read/cache-creation/reasoning/total.
-Missing не равен измеренному нулю. `measured` и `fieldCoverage` описывают каждое поле;
-`observations` — contributions, не пользовательские ходы. Unsupported поле может быть unknown
-при полном покрытии доступных полей; пропущенное измерение доступного поля означает partial.
-Cache/reasoning не прибавляются к total автоматически. Bucket несёт nullable
-`inputIncludesCache`/`outputIncludesReasoning`, модель/provider и доступную provenance.
-Costs группируются по currency/provenance, не конвертируются и не выдаются за счёт провайдера.
+`self.values`: independent nullable input/output/cache-read/cache-creation/reasoning/total.
+Missing is not equal to a measured zero. `measured` and `fieldCoverage` describe each field;
+`observations` are contributions, not user turns. An unsupported field may be unknown
+with full coverage of the available fields; a missing measurement of an available field means partial.
+Cache/reasoning are not added to total automatically. A bucket carries nullable
+`inputIncludesCache`/`outputIncludesReasoning`, the model/provider and the available provenance.
+Costs are grouped by currency/provenance, are not converted and are not passed off as a provider's bill.
 
-| Источник | Identity / reducer | Покрытие |
+| Source | Identity / reducer | Coverage |
 | --- | --- | --- |
-| Claude JSONL | Message ID, entry UUID при отсутствии native ID; replacement | Native history. Content blocks не умножают расход. Input исключает cache; доступные thinking details включены в output. |
-| Codex JSONL | Raw `token_count.info.total_token_usage`, cumulative в session epoch | Native history независимо от display messages. Первый counter — opening balance, последующие — дельты. |
-| OpenCode | Native assistant message ID, replacement до terminal filtering | Observed live, включая tool-call/compaction steps; полный historical backfill не утверждается. |
-| Custom | Native conversation/run ID, terminal run metrics | Observed live; cacheWrite и cost provenance сохранены, replay gap не становится full. |
-| Claude SDK | Query epoch + result UUID + model, cumulative | Отдельный query-pipeline-inclusive: main/Task/sidechain/compaction, не transcript self. |
+| Claude JSONL | Message ID, entry UUID when there is no native ID; replacement | Native history. Content blocks do not multiply usage. Input excludes cache; the available thinking details are included in output. |
+| Codex JSONL | Raw `token_count.info.total_token_usage`, cumulative within a session epoch | Native history independent of display messages. The first counter is the opening balance, subsequent ones are deltas. |
+| OpenCode | Native assistant message ID, replacement before terminal filtering | Observed live, including tool-call/compaction steps; a full historical backfill is not claimed. |
+| Custom | Native conversation/run ID, terminal run metrics | Observed live; cacheWrite and cost provenance are preserved, a replay gap does not become full. |
+| Claude SDK | Query epoch + result UUID + model, cumulative | A separate query-pipeline-inclusive: main/Task/sidechain/compaction, not the transcript self. |
 
-Уменьшившийся cumulative counter без native epoch boundary — ambiguous/partial, не выдуманный
-reset. Известные неотрицательные вклады сохраняются; partial итог не точная сумма и не
-гарантированная нижняя граница. Missing baseline поля относит появившееся значение к unattributed.
-SDK epochs создаются при `query()`; result без event timestamp не приписывается времени получения.
-SDK cost — estimate. Доступные canonicalModel/provider/costBasis/thinking/webSearchRequests/
-contextWindow/maxOutputTokens сохраняются в metadata buckets; это факты источника, не суммы
-context windows или web-search counters между buckets.
+A decreased cumulative counter without a native epoch boundary is ambiguous/partial, not an invented
+reset. Known non-negative contributions are kept; a partial total is not an exact sum and not a
+guaranteed lower bound. A missing field baseline attributes the value that appeared to unattributed.
+SDK epochs are created at `query()`; a result without an event timestamp is not attributed to the receipt time.
+SDK cost is an estimate. The available canonicalModel/provider/costBasis/thinking/webSearchRequests/
+contextWindow/maxOutputTokens are kept in the metadata buckets; these are facts of the source, not sums
+of context windows or web-search counters across buckets.
 
-Claude child читается по `<managed-address>#<agent-id>`. `delegated.addresses` ограничен 100,
-полнота дерева не утверждается. Child self и SDK pipeline не прибавляются к parent.
-`additivity=session-only`: fork/cross-machine copies не имеют доказанной глобальной charge identity.
-Fleet поэтому отдаёт `total=null`, `totalReason=cross-session-lineage-unproven`, а не двойной расход.
-Managed Codex identity исключается из external списка той же машины.
+A Claude child is read by `<managed-address>#<agent-id>`. `delegated.addresses` is limited to 100,
+the completeness of the tree is not claimed. Child self and the SDK pipeline are not added to the parent.
+`additivity=session-only`: fork/cross-machine copies have no proven global charge identity.
+The fleet therefore returns `total=null`, `totalReason=cross-session-lineage-unproven`, not a double count.
+A managed Codex identity is excluded from the external list of the same machine.
 
-# Хранение, границы и отказы
+# Storage, limits and refusals
 
-Один UsageFact reducer обслуживает CLI/control/transcript stats/subagent usage. JSONL checkpoint,
-facts и contributions коммитятся одной SQLite transaction в derivable cache. Checkpoint хранит
-newline/read offsets, pending UTF-8 bytes, inode/head digest/mtime, malformed count и время
-индексирования. Truncation/replacement/runtime change инвалидируют derived index; JSON index
-не читается как compatibility-источник. Native transcript не изменяется.
+One UsageFact reducer serves the CLI/control/transcript stats/subagent usage. The JSONL checkpoint,
+facts and contributions are committed in one SQLite transaction in a derivable cache. The checkpoint stores
+newline/read offsets, pending UTF-8 bytes, inode/head digest/mtime, the malformed count and the indexing
+time. Truncation/replacement/runtime change invalidate the derived index; the JSON index
+is not read as a compatibility source. The native transcript is not modified.
 
-Live-only ledger находится в `stateDir/usage`, вне cache и rotating diagnostics. Replay по
-identity не меняет его. Correction атомарно заменяет вклад и затронутые buckets; cumulative
-correction обновляет также следующую дельту. SQLite сериализует writers.
+The live-only ledger lives in `stateDir/usage`, outside the cache and rotating diagnostics. A replay by
+identity does not change it. A correction atomically replaces the contribution and the affected buckets; a cumulative
+correction also updates the next delta. SQLite serializes writers.
 
-Хранилище работает в WAL: читатель не ждёт writer'а ни в очереди за write lock, ни пока тот
-коммитит или держит сброшенную на диск транзакцию. Rollback journal в эти моменты не даёт даже
-shared lock, и простой `SELECT` читателя отказывал после busy timeout. Режим хранится в файле и
-ставится при открытии, если его ещё нет; переключение, которому мешает чужое открытое соединение,
-повторяется при следующем открытии. Файлы `-wal` и `-shm` лежат рядом с индексом в каталоге кэша.
+The storage runs in WAL: a reader does not wait for a writer, neither in the queue for the write lock nor while it
+commits or holds a transaction flushed to disk. A rollback journal does not give even a
+shared lock at those moments, and the reader's plain `SELECT` failed after the busy timeout. The mode is stored in the file and
+is set on open if it is not there yet; a switch that another process's open connection prevents
+is repeated on the next open. The `-wal` and `-shm` files lie next to the index in the cache directory.
 
-Открытие хранилища — чтение: схема и начальная строка `revision` пишутся только когда их нет в
-`sqlite_master`, поэтому читатель не встаёт в очередь за процессом, который продвигает тот же
-индекс. Из двух процессов, продвигающих индекс одного transcript, write lock получает один;
-второй после busy timeout (1 с) берёт последний закоммиченный индекс — он верен до своего offset —
-и дочитывает остаток файла в памяти, ничего не записывая: окно `tail` включает строки, дописанные
-после последнего коммита, а факты расхода за этот остаток записывает процесс, держащий lock.
-Индекс, который уже не совпадает с файлом, и любая другая ошибка SQLite остаются отказом.
+Opening the storage is a read: the schema and the initial `revision` row are written only when they are not in
+`sqlite_master`, so a reader does not queue behind a process that is advancing the same
+index. Of two processes advancing the index of one transcript, one gets the write lock;
+the second, after the busy timeout (1 s), takes the last committed index — it is correct up to its offset —
+and reads the rest of the file in memory, writing nothing: the `tail` window includes the lines appended
+after the last commit, while the usage facts for that remainder are written by the process holding the lock.
+An index that no longer matches the file, and any other SQLite error, remain a refusal.
 
-Чтение расхода тоже пишет: кэш запроса (итоги и buckets) достраивается в той же транзакции записи.
-Если write lock держит другой процесс дольше busy timeout, чтение отвечает только чтением из
-закоммиченного — последний сохранённый кэш запроса, `building`, если он был неполным, а без кэша
-пустой `building` — и оставляет достройку следующему чтению, получившему lock. Кэш делает ответ
-дешёвым, но ответом не является, поэтому занятый lock не превращает расход в `accounting-unavailable`.
+A usage read writes too: the query cache (totals and buckets) is completed in the same write transaction.
+If another process holds the write lock longer than the busy timeout, the read answers with only a read from
+the committed state — the last saved query cache, `building` if it was incomplete, and with no cache
+an empty `building` — and leaves the completion to the next read that gets the lock. The cache makes an answer
+cheap but is not the answer, so a busy lock does not turn usage into `accounting-unavailable`.
 
-Daemon выполняет bounded порции до 4 МиБ каждые 100 мс, skip overlap,
-shutdown/cancel через application lifecycle. Три тика из четырёх отданы round-robin очереди
-явных address + normalized query; четвёртый — фоновому обходу managed/external inventory.
-Без очереди все тики доступны inventory. Один проход передаёт свой свежий registry snapshot
-в подготовку и identity projection; `usage.list` использует один snapshot на страницу.
-Читатель не запускает полный scan истории.
+The daemon performs bounded portions of up to 4 MiB every 100 ms, skips overlap,
+shutdown/cancel through the application lifecycle. Three ticks out of four are given to a round-robin queue of
+explicit address + normalized query; the fourth to the background walk of the managed/external inventory.
+Without a queue all ticks are available to the inventory. One pass hands its fresh registry snapshot
+to the preparation and the identity projection; `usage.list` uses one snapshot per page.
+A reader does not start a full history scan.
 
-Для managed и external history inventory хранит только fingerprint успешно подготовленного источника,
-без SQLite handles и без готовых ответов. На каждом посещении адреса проверяются source path,
-inode/size/mtime/ctime/ownership, session/config, child inventory и main/WAL/SHM metadata
-индекса и live ledger. Неизменившийся готовый источник не запускает индексирование,
-aggregate queries и сборку response. Новые и изменённые источники используют прежние bounded
-порции; незавершённый query cache продолжает catch-up. Полностью прочитанный source с partial
-record ждёт изменения файла; его readiness остаётся `building`. Ошибка не запоминается как
-готовность. Изменение source во время подготовки требует нового прохода. Удалённые адреса
-убираются из fingerprint inventory. Fingerprint живёт в экземпляре schedule; новый экземпляр
-начинает без него.
+For managed and external history the inventory stores only the fingerprint of a successfully prepared source,
+without SQLite handles and without ready responses. On every visit to an address the source path,
+inode/size/mtime/ctime/ownership, session/config, child inventory and the main/WAL/SHM metadata of the
+index and the live ledger are checked. An unchanged ready source does not trigger indexing,
+aggregate queries or response assembly. New and changed sources use the same bounded
+portions; an unfinished query cache continues catch-up. A fully read source with a partial
+record waits for a file change; its readiness stays `building`. An error is not remembered as
+readiness. A source change during preparation requires a new pass. Deleted addresses
+are removed from the fingerprint inventory. The fingerprint lives in the schedule instance; a new instance
+starts without it.
 
-Архив входит в тот же round-robin: cold source подготавливается, затем проверяется metadata
-без непрерывного открытия SQLite. Явный `usage.read`, новая временная query и requested queue
-проходят обычную подготовку независимо от fingerprint inventory. Для external source каждый
-проход выполняет canonical lookup с проверкой configured roots, permissions, ownership, symlink
-и thread identity. Fingerprint сокращает только подготовку usage; запомненный path не заменяет
-проверку доступа. Если `inspectExternal` уже установил, что внешний источник отсутствует или
-нечитаем, фоновый тик не запускает повторный `readSessionUsage`. Сжатое `.jsonl.zst`-хранилище
-Codex считается штатным состоянием и логируется на уровне `debug`, а предупреждения о прочих
-нечитаемых внешних источниках дедуплицируются по `(stateDir, provider, threadId)` до смены
-состояния или причины. Изменения другого writer видны
-при следующем посещении адреса; частота schedule и правило трёх requested тиков из четырёх
-сохраняются.
-Head-проверка при индексировании читает дополнительно до 4096 байт. Незавершённая строка
-переносится между порциями; record свыше 16 МиБ пропускается с malformed evidence.
-Transcript сохраняет полное initial indexing и прежние absolute-line cursors.
+The archive enters the same round-robin: a cold source is prepared, then its metadata is checked
+without keeping SQLite continuously open. An explicit `usage.read`, a new temporary query and a requested queue
+go through the ordinary preparation regardless of the fingerprint inventory. For an external source every
+pass performs a canonical lookup checking the configured roots, permissions, ownership, symlink
+and thread identity. The fingerprint shortens only the usage preparation; a remembered path does not replace
+the access check. If `inspectExternal` has already established that the external source is missing or
+unreadable, the background tick does not start a repeated `readSessionUsage`. Codex's compressed `.jsonl.zst` storage
+is considered a normal state and is logged at `debug` level, while warnings about other
+unreadable external sources are deduplicated by `(stateDir, provider, threadId)` until the state or the reason
+changes. Changes by another writer are visible
+on the next visit to the address; the schedule's frequency and the rule of three requested ticks out of four
+are preserved.
+The head check during indexing additionally reads up to 4096 bytes. An unfinished line
+is carried between portions; a record over 16 MiB is skipped with malformed evidence.
+The transcript keeps the full initial indexing and the previous absolute-line cursors.
 
-Новый временной query строится порциями до 500 contributions и регистрируется в фоновой очереди:
-одного обращения достаточно для завершения в работающем daemon. `building` возвращает
-`retryAfterMs=1000`. До 32 prepared queries на ledger; незавершённые query не вытесняются новыми.
-Warm read берёт totals и свою страницу,
-не парсит history и не записывает агрегаты. Correction не пересчитывает весь ledger или все дни.
-Bucket page: до 100 строк и 64 КиБ. Summary/machine page: до 256 КиБ. Control reads: concurrency 4,
-admission 6 секунд, contract 7 секунд; cancellation проходит до external lookup.
-Очередь ограничена 512 query. Она живёт в daemon; после его рестарта чтение заново регистрирует
-незавершённый запрос, а persistent checkpoints и query caches сохраняют прогресс.
+A new temporary query is built in portions of up to 500 contributions and is registered in the background queue:
+one request is enough to complete it in a running daemon. `building` returns
+`retryAfterMs=1000`. Up to 32 prepared queries per ledger; unfinished queries are not evicted by new ones.
+A warm read takes the totals and its page,
+does not parse history and does not write aggregates. A correction does not recompute the whole ledger or all days.
+Bucket page: up to 100 rows and 64 KiB. Summary/machine page: up to 256 KiB. Control reads: concurrency 4,
+admission 6 seconds, contract 7 seconds; cancellation passes through to the external lookup.
+The queue is limited to 512 queries. It lives in the daemon; after its restart a read registers
+the unfinished request again, while the persistent checkpoints and query caches preserve progress.
 
-Для окна с `until` `sourceCoverage` фиксирует byte-boundary наблюдаемого источника.
-`basis=source-snapshot`, `targetBytes`, `throughBytes`, `complete` описывают ровно прочитанное
-покрытие. После достижения boundary и построения query ответ становится `ready`, даже если
-источник продолжает расти. Это полнота snapshot, а не гарантия отсутствия будущих correction
-records: event timestamps не обязаны возрастать. Дальнейшее индексирование исправляет totals
-и revision по поздним данным. Замена файла инвалидирует boundary. Пустое готовое окно отвечает
-`reason=no-usage-observations`; `null` метрики не превращаются в нули.
+For a window with `until`, `sourceCoverage` fixes the byte boundary of the observed source.
+`basis=source-snapshot`, `targetBytes`, `throughBytes`, `complete` describe exactly the coverage that was
+read. After the boundary is reached and the query is built, the response becomes `ready`, even if
+the source keeps growing. This is the completeness of a snapshot, not a guarantee that no correction
+records will come in the future: event timestamps need not increase. Further indexing corrects totals
+and the revision for late data. Replacing the file invalidates the boundary. An empty ready window answers
+`reason=no-usage-observations`; `null` metrics do not turn into zeros.
 
-`source` (readable/missing/unreadable/unsupported) независим от `state`
-(building/ready/stale/failed). Malformed/index lag/replay gap/backfill absence не выглядят full.
-`observedAt` — время индексирования, не mtime. Vanished external сохраняет только ранее
-проверенный identity/cache как stale/partial. Persistence failure — accounting-unavailable
-и полная причина во внутреннем логе. Ошибочные provider counts не превращаются в нули.
+`source` (readable/missing/unreadable/unsupported) is independent of `state`
+(building/ready/stale/failed). Malformed/index lag/replay gap/backfill absence do not look full.
+`observedAt` is the indexing time, not the mtime. A vanished external keeps only the previously
+checked identity/cache as stale/partial. A persistence failure is accounting-unavailable
+and the full reason goes to the internal log. Erroneous provider counts do not turn into zeros.
 
-External использует configured roots, metadata UUID, ownership/permissions/symlink/identity
-проверки. Unchanged metadata cache требует той же identity/size/mtime/ctime. Caller path не принимается.
-В ответе нет messages, prompt, tool arguments, credentials, storage paths или исходных ошибок.
+External uses the configured roots, the metadata UUID, ownership/permissions/symlink/identity
+checks. An unchanged metadata cache requires the same identity/size/mtime/ctime. The caller's path is not accepted.
+The response contains no messages, prompt, tool arguments, credentials, storage paths or original errors.
 
-# Проверка
+# Verification
 
 `test/usage*.test.ts`: normalization/correction, timestamps, byte pages, restart/rollback,
-invalidation, live metadata, daemon fairness/shutdown, настоящий Unix/CLI/remote-prefix путь.
-`test/usage-preparation.test.ts` проверяет fingerprint invalidation, correction, partial source,
-cold query catch-up, live ledger и SQLite contention. `test/daemon-idle-usage.test.ts` запускает
-полный изолированный daemon: подготовленные managed archive и external thread не открываются
-повторно, requested window
-достраивается и поздняя correction видна через настоящий Unix control client. Возврат
-безусловной подготовки опровергается изменением ctime соответствующего индекса.
-`test/usage-external-preparation.test.ts` проверяет append/archive, permissions, managed ownership,
-symlink и замену identity с восстановленным mtime. Ошибка создания `UsageStore` закрывает
-уже открытое SQLite соединение; счётчики store отражают opens, active и peak handles.
-`bun scripts/daemon-idle-bench.ts <seconds> <output.json>` измеряет CPU/memory полного application
-с 29 managed sessions (18 running, 11 archived), 9 внешними synthetic Codex threads,
-отдельными tmux/config/state/cache/provider roots и 15-секундным cold окном. Native provider
-заменён read-only synthetic App Server без inference. Worker находится в `daemonIdleWorker.ts`
-и входит в TypeScript gate; `--baseline=<bundle>` использует заранее собранный worker.
-`--only=<schedule-id>` — отдельный диагностический режим: после общего прогрева остаётся один
-schedule, остальные callbacks перестают выполняться; 3,5 секунды даются на их завершение.
-Режим `--only=none` измеряет остаточную стоимость application. Эти CPU/I/O числа относятся
-к изоляции schedule, а не к его точной доле в одновременно работающем полном daemon.
-Обычный полный benchmark сохраняет все schedules. Duration проверяется монотонными часами
-и не заканчивается раньше указанного steady-state интервала.
-Mac workload не измеряет Linux OOM pass. `--attribution` отдельно включает detailed CPU windows;
-обычный замер сохраняет выключенный tracing. Worker sampling profiling запускается отдельно
-через `--profile`; его расходы нельзя смешивать с результатом обычного benchmark.
-Packed client gate включает typed usage call. `bun scripts/measure-usage.ts` измеряет синтетическую
-историю: max/P95 backfill/warm, append, reply bytes и sampled RSS, без доступа к native runtime.
+invalidation, live metadata, daemon fairness/shutdown, a real Unix/CLI/remote-prefix path.
+`test/usage-preparation.test.ts` checks fingerprint invalidation, correction, a partial source,
+cold query catch-up, the live ledger and SQLite contention. `test/daemon-idle-usage.test.ts` starts
+a full isolated daemon: the prepared managed archive and external thread are not opened
+again, a requested window
+is completed and a late correction is visible through a real Unix control client. A return to
+unconditional preparation is refuted by changing the ctime of the corresponding index.
+`test/usage-external-preparation.test.ts` checks append/archive, permissions, managed ownership,
+symlink and an identity replacement with a restored mtime. An error creating `UsageStore` closes
+an already opened SQLite connection; the store counters reflect opens, active and peak handles.
+`bun scripts/daemon-idle-bench.ts <seconds> <output.json>` measures the CPU/memory of the full application
+with 29 managed sessions (18 running, 11 archived), 9 external synthetic Codex threads,
+separate tmux/config/state/cache/provider roots and a 15-second cold window. The native provider
+is replaced by a read-only synthetic App Server without inference. The worker is in `daemonIdleWorker.ts`
+and is part of the TypeScript gate; `--baseline=<bundle>` uses a prebuilt worker.
+`--only=<schedule-id>` is a separate diagnostic mode: after the common warm-up one
+schedule remains, the other callbacks stop running; 3.5 seconds are given for them to finish.
+The `--only=none` mode measures the application's residual cost. These CPU/I/O numbers refer
+to the isolation of a schedule, not to its exact share in a simultaneously running full daemon.
+The ordinary full benchmark keeps all schedules. The duration is checked by a monotonic clock
+and does not end earlier than the specified steady-state interval.
+The Mac workload does not measure a Linux OOM pass. `--attribution` separately enables detailed CPU windows;
+an ordinary measurement keeps tracing off. Worker sampling profiling is started separately
+through `--profile`; its costs must not be mixed with the result of an ordinary benchmark.
+The packed client gate includes a typed usage call. `bun scripts/measure-usage.ts` measures a synthetic
+history: max/P95 backfill/warm, append, reply bytes and sampled RSS, without access to a native runtime.
 
 
-Registry и machine config проверяют disk revision при каждом обращении. Версия файла включает
-наносекундные mtime/ctime, dev/inode, size, mode и uid; configured symlink проверяется по target.
-Неизменившийся файл не разбирается повторно. Ready registry и pending journal имеют отдельные
-snapshot readers, поэтому порядок journal → ready при promotion сохраняется. Каждый reader
-держит один parsed snapshot и возвращает собственные объекты caller. Ошибка нового разбора
-не отдаёт прежний snapshot. Machine binary detection и env overrides выполняются при каждом
-вызове; результаты целиком не кешируются. `test/file-snapshot.test.ts` проверяет отдельного
-writer, mutation caller, atomic replacement, restored mtime, symlink target, malformed config
-и promoted journal. Метрики files разделяют revision checks и повторные loads.
+The registry and machine config check the disk revision on every access. The file version includes
+nanosecond mtime/ctime, dev/inode, size, mode and uid; a configured symlink is checked by its target.
+An unchanged file is not parsed again. The ready registry and the pending journal have separate
+snapshot readers, so the journal → ready order on promotion is preserved. Each reader
+holds one parsed snapshot and returns its own objects to the caller. An error in a new parse
+does not hand out the previous snapshot. Machine binary detection and env overrides are performed on every
+call; the results are not cached as a whole. `test/file-snapshot.test.ts` checks a separate
+writer, caller mutation, atomic replacement, a restored mtime, a symlink target, a malformed config
+and a promoted journal. The file metrics separate revision checks from repeated loads.
 
-# Machine-level сводка (`usage.summary`)
+# Machine-level summary (`usage.summary`)
 
-Для fleet-аналитики и локальных дашбордов (расход машины целиком, включая неуправляемые и внешние
-сессии всех пяти провайдеров) в `controlContract` добавлена отдельная операция `usage.summary`
-(`POST /control/usage/summary`, timeout 20 с, `CLI` `stitchmux usage --summary`, `MCP` `usage_summary`).
+For fleet analytics and local dashboards (the usage of a whole machine, including unmanaged and external
+sessions of all five providers), a separate `usage.summary` operation was added to `controlContract`
+(`POST /control/usage/summary`, timeout 20 s, `CLI` `stitchmux usage --summary`, `MCP` `usage_summary`).
 
 ```sh
 stitchmux usage --summary --since 2026-12-01T00:00:00Z --until 2026-12-07T00:00:00Z --resolution day --json
 stitchmux usage --summary --resolution hour --provider claude --provider codex --await-refresh --json
 ```
 
-## Провайдеры и нормализация
+## Providers and normalization
 
-| Провайдер | Источники | Ключевые инварианты |
+| Provider | Sources | Key invariants |
 | --- | --- | --- |
-| `claude` | `~/.claude/projects` + настроенные `claudeProfiles` (`claude-multiprofile/profiles.json`) | Потоковый байтовый JSONL (`iterateStreamLines` строго по `0x0A`, с сохранением RFC 8259 `U+2028`/`U+2029` и O(1)-сливом строк свыше 16 MiB); 6 каналов токенов (`cacheCreation1hTokens <= cacheCreationTokens`, `reasoningTokens <= outputTokens`); `speed`, `costUSD`, вложенные `advisor_message` iterations; `<synthetic>` исключён; дубли streaming-снимков сливаются per-channel `max`. |
-| `codex` | `codexSessionsDir` и `archived_sessions` (`.jsonl` и `.jsonl.zst`) | Потоковая декомпрессия `createZstdDecompress()` + байтовый `iterateStreamLines` (строго по `0x0A`, RFC 8259 `U+2028`/`U+2029` и O(1)-лимит на строки >16 MiB); приоритет `token_usage_record` (`codex:resp:<id>`) с rebase `lastCumulative` без 2× дубля с `token_count`; `uncachedInputTokens = input - cached - cacheWrite`; `service_tier` → `speed`; подавление burst-копий при fork (<1 с); non-usage compaction lines >16 MiB пропускаются без ложного `malformed`. |
-| `antigravity` | `antigravityDataDir/conversations/*.db` + sibling-профили | Read-only SQLite; BigInt protobuf-декодер с sentinel guard (`>= 2^63`); асинхронная пагинация `gen_metadata` (16) и `steps` (`idx, metadata`, без `step_payload`, 256); таблица `ANTIGRAVITY_MODEL_IDS` + канонизация `rememberModel` + итеративное снятие составных суффиксов (`-xhigh`, `-minimal`, `-tiered` и др.) в `normalizeAntigravityRateModel`; Union-Find дедупликация шагов/ретраев. |
-| `opencode` | `opencodeDataDir` (`opencode*.db` + `storage/message/**/*.json`) | Чтение обеих схем (`session_message` v2 `type IN ('assistant', 'compaction')` и `message` v1 без перезаписи v2) + рекурсивный legacy JSON + фильтрация `session_v2` fork boundaries; `outputTokens = output + reasoning`; SQLite `json_object(...)` проекция и инкрементальный скан по `(dev:ino, rowid, time_created)` с идемпотентным учётом malformed IDs. |
-| `custom` | `stateDir/usage/*.sqlite` (`contributions`) | Строго `fact.runtime === 'custom'` (через `UsageFactSchema`), USD-only `reportedCostUsd`, записи без timestamp сохраняются в `unattributed`. |
+| `claude` | `~/.claude/projects` + the directories of the configured `claudeProfiles` | Streaming byte-level JSONL (`iterateStreamLines` strictly on `0x0A`, preserving RFC 8259 `U+2028`/`U+2029` and an O(1) drain of lines over 16 MiB); 6 token channels (`cacheCreation1hTokens <= cacheCreationTokens`, `reasoningTokens <= outputTokens`); `speed`, `costUSD`, nested `advisor_message` iterations; `<synthetic>` is excluded; duplicate streaming snapshots are merged by a per-channel `max`. |
+| `codex` | `codexSessionsDir` and `archived_sessions` (`.jsonl` and `.jsonl.zst`) | Streaming decompression with `createZstdDecompress()` + byte-level `iterateStreamLines` (strictly on `0x0A`, RFC 8259 `U+2028`/`U+2029` and an O(1) limit for lines >16 MiB); priority of `token_usage_record` (`codex:resp:<id>`) with a rebase of `lastCumulative`, without a 2× double count against `token_count`; `uncachedInputTokens = input - cached - cacheWrite`; `service_tier` → `speed`; suppression of burst copies on a fork (<1 s); non-usage compaction lines >16 MiB are skipped without a false `malformed`. |
+| `antigravity` | `antigravityDataDir/conversations/*.db` + sibling profiles | Read-only SQLite; a BigInt protobuf decoder with a sentinel guard (`>= 2^63`); asynchronous pagination of `gen_metadata` (16) and `steps` (`idx, metadata`, without `step_payload`, 256); the `ANTIGRAVITY_MODEL_IDS` table + `rememberModel` canonicalization + iterative stripping of compound suffixes (`-xhigh`, `-minimal`, `-tiered` and others) in `normalizeAntigravityRateModel`; Union-Find deduplication of steps/retries. |
+| `opencode` | `opencodeDataDir` (`opencode*.db` + `storage/message/**/*.json`) | Reading both schemas (`session_message` v2 `type IN ('assistant', 'compaction')` and `message` v1 without overwriting v2) + a recursive legacy JSON + filtering of `session_v2` fork boundaries; `outputTokens = output + reasoning`; a SQLite `json_object(...)` projection and an incremental scan by `(dev:ino, rowid, time_created)` with idempotent accounting of malformed IDs. |
+| `custom` | `stateDir/usage/*.sqlite` (`contributions`) | Strictly `fact.runtime === 'custom'` (via `UsageFactSchema`), USD-only `reportedCostUsd`, records without a timestamp are kept in `unattributed`. |
 
-## Схема, бюджет и приватность
+## Schema, budget and privacy
 
-- **Browser-safe схемы** (`src/usage/summarySchema.ts`, реэкспорт из `@stitchmux/client`):
+- **Browser-safe schemas** (`src/usage/summarySchema.ts`, re-exported from `@stitchmux/client`):
   `MachineUsageSummaryInputSchema`, `MachineUsageSummarySchema`, `MachineUsageBucketSchema`,
   `MachineUsageTokenTotalsSchema`, `classifyPromptTier`, `promptTokensOf`, `totalTokensOf`,
   `USAGE_SUMMARY_MAX_BYTES` (768 KiB).
-- **Ключ бакета:** `(sourceFingerprint, day, hourStart, provider, model, rateModel, speed,
-  promptTier, costBasis)`. `day` считается в запрошенной IANA timezone с DST-safe 15-минутным
-  кэшем; `hourStart` — строгий UTC-час (`YYYY-MM-DDTHH:00:00.000Z`) при `resolution: 'hour'` и
-  `null` при `resolution: 'day'` (проверено `.refine()` на `MachineUsageSummarySchema`).
-- **Pricing-ready поля:** `promptTier` (`base`, `above_128k`, `above_200k`, `above_272k`,
-  `above_1000k`), `costBasis` (`provider-reported` | `unreported`), `rateModel`, `speed`,
-  `cacheCreation1hTokens` и `reasoningTokens` (оба — строгие подмножества `cacheCreationTokens` и
-  `outputTokens` соответственно) позволяют внешнему pricing engine считать стоимость без двойного
-  учёта и без скачивания сырых записей.
-- **Точные сессии и непрозрачные идентификаторы:** `distinctSessions` считается точно на уровнях
-  source, provider и machine (сумма `buckets[].sessions` не равна числу сессий из-за multi-day и
-  multi-model сессий). `source.fingerprint` (SHA-256 от `machine + provider + canonicalPath + dev`)
-  идентифицирует корень машины; `source.physicalSourceId` (SHA-256 от host-local `provider + dev + ino`)
-  детектирует физические алиасы директорий **в пределах одного хоста**. Сырые пути ОС и тексты
-  ошибок ОС в ответ не попадают (`reason` — закрытый enum).
-- **Бюджет ответа:** `768 KiB` fail-closed суммарно на `buckets` и `unattributed`. При превышении
-  бюджета лишние элементы отбрасываются с явными флагами `truncated: true` и `omittedBuckets > 0`.
+- **Bucket key:** `(sourceFingerprint, day, hourStart, provider, model, rateModel, speed,
+  promptTier, costBasis)`. `day` is computed in the requested IANA timezone with a DST-safe 15-minute
+  cache; `hourStart` is a strict UTC hour (`YYYY-MM-DDTHH:00:00.000Z`) with `resolution: 'hour'` and
+  `null` with `resolution: 'day'` (checked by `.refine()` on `MachineUsageSummarySchema`).
+- **Money:** `costUsd`, `cost` by kind of token and `cacheSavedUsd` of each bucket, reckoned as the next
+  section says. `costBasis` (`provider-reported` | `unreported`) tells money an agent reported from money
+  priced here; `cacheCreation1hTokens` and `reasoningTokens` are strict subsets of `cacheCreationTokens`
+  and `outputTokens`. `promptTier` groups requests by length and is not what prices them.
+- **Exact sessions and opaque identifiers:** `distinctSessions` is counted exactly at the
+  source, provider and machine levels (the sum of `buckets[].sessions` does not equal the number of sessions because of multi-day and
+  multi-model sessions). `source.fingerprint` (SHA-256 of `machine + provider + canonicalPath + dev`)
+  identifies the machine's root; `source.physicalSourceId` (SHA-256 of the host-local `provider + dev + ino`)
+  detects physical directory aliases **within a single host**. Raw OS paths and OS
+  error texts do not get into the response (`reason` is a closed enum).
+- **Response budget:** `768 KiB` fail-closed in total across `buckets` and `unattributed`. When the
+  budget is exceeded, the excess elements are dropped with the explicit flags `truncated: true` and `omittedBuckets > 0`.
 
-## Read-only SQLite, кэш и concurrency
+## What it costs
 
-- **`src/util/sqliteReadOnly.ts`:** общий read-only helper (синхронный и `withReadOnlySqliteAsync`,
-  используется и в `antigravity/subagentDb.ts`). Отклоняет symlinks (`lstatSync` + `O_NOFOLLOW`),
-  проверяет 16-байтный SQLite magic и 20-байтный header до открытия live-файла: для WAL без `-shm`
-  с пустым/отсутствующим `-wal` открывает `pathToFileURL(resolve(dbPath))?mode=ro&immutable=1` с
-  явными флагами `SQLITE_OPEN_READONLY | SQLITE_OPEN_URI` (без потолка размера и без копирования
-  на Linux и macOS; in-memory downgrade до 64 MiB остаётся последним fallback), при непустом
-  `-wal` без `-shm` копирует `.db` + `.db-wal` (до 128 MiB) в приватный `0o700` temp-каталог
-  (`0o600` на копиях, защищено от read-only `0o400` источников и checkpoint-гонки `-wal`). Превышение
-  лимитов размера пробрасывается как `reason: 'too-large'` в `UsageSourceReasonSchema` без
-  схлопывания в `'unreadable'`. Живые `.db`, `-wal`, отсутствующие sidecars и mtime каталогов не
-  изменяются; для активных WAL БД с уже существующим `-shm` используется стандартное read-only
-  отображение существующего `-shm`.
-- **Кэш (`src/usage/summary/cache.ts`):** реляционный SQLite/WAL (`files` + `records`) под
-  `CACHE_DIR/usage-summary/<sha256(stateDir)>.sqlite`, создаётся с правами `0o600` при рождении
-  в цепочке каталогов `0o700` через `writeFileAtomicSync({ replace: false, mode: 0o600 })`.
-- **On-demand single-flight (`src/usage/summary/service.ts` + `walkAndRefresh.ts`):** фонового
-  опроса в idle нет. Операция `usage.summary` работает вне пула `reads` (чтобы сканирование дисков
-  не вытесняло быстрые `session.*` / `usage.read` запросы). На каждый root поддерживается один
-  inflight refresh; `awaitRefresh: false` (default) отдаёт кэш сразу с `provisional: true`,
-  `retryAfterMs: 1000` (фоновые ошибки перехватываются без unhandled rejections), а
-  `awaitRefresh: true` ждёт в пределах 12-секундного бюджета и перепроверяет присоединившиеся
-  вызовы. На остановке демона все сканы прерываются через service-owned `AbortController`, кэши
-  закрываются после завершения активных проходов, а запросы получают типизированный отказ
+`costUsd` is what the requests of a bucket cost at the API prices their makers publish. It is not a
+bill: work under a subscription costs what the subscription costs, and the two are compared below.
+
+- **Each request is priced on its own** (`src/usage/pricing/rates.ts`), before it is added to a bucket.
+  A long prompt costs more from another length for each model (100,000 tokens for one, 272,000 for
+  another, never for a third), and the whole request is then priced higher. The sum of a day cannot
+  tell which requests those were, so a consumer must not price the totals again.
+- **Kinds of tokens:** input, cache read, cache writes for five minutes and for an hour, output.
+  Reasoning is inside the output. Fast mode takes the price the table names for it, otherwise twice
+  the standard one; a speed nobody publishes a price of has none.
+- **A cost the agent reported is kept as it is**, without `cost` by kind: that money is paid by the token.
+- **Unknown is `null`, never zero.** One request without a known price leaves its bucket without one.
+- **`cacheSavedUsd`** is the same tokens at the price of plain input, less what the cache cost. It is
+  below zero where a cache was written and not read.
+- **The price table** (`src/usage/pricing/prices.ts`) is the public one of LiteLLM (MIT licence), cut to the
+  makers' own rows; a reseller's price of the same model is not used. A copy travels with the build
+  (`bun scripts/model-prices.ts` writes it, its licence beside it), so a machine without a network prices too. When usage is
+  asked for and the table is older than a day, it is read again behind the answer and kept in
+  `CACHE_DIR/model-prices.json`; nothing is read while nobody asks, and a failed reading is tried again
+  after fifteen minutes. `refreshModelPrices: false` in `machine.json` keeps to the copy of the build.
+  `prices` of the answer names the source (`live` or `bundled`) and the moment the table was read.
+- **Another machine** is asked with `machine` (`--machine`): the daemon passes the question to that
+  machine's own daemon, and one that cannot answer is refused by name. An App Grant reads its own
+  machine only. A machine on an older build answers without `prices` and `costUsd`.
+
+### What a subscription costs
+
+An account carries `monthlyUsd`, `monthlyUsdSource` and `monthlyUsdOptions` (`src/fleet/planPrices.ts`). A
+plan sold at one price has it (`list`). The providers tell plans of one name apart, and so does the
+price: `pro`, `prolite` and `promax` of ChatGPT are all sold as Pro, and the tier `id` of Google says which
+AI Ultra it is (`src/agent/antigravity/catalog.ts` adds `5x` or `20x` to its name). A name that still stands for
+several prices is not guessed at: the options are listed, and a person says which one it is with `stitchmux accounts --price ACCOUNT=USD`, with
+`account.price` of the control API or in the macOS app. That is kept in `planPrices` of `machine.json`
+on the machine where it was said (`set`), and `ACCOUNT=list` forgets it.
+
+A login is joined to its account by machine and profile: `sources[].profileLabel` of the summary is
+`profiles[].name` of the account, and Codex's `archived` belongs to `default`.
+
+### The pace of the last hour (`usage.pace`)
+
+`POST /control/usage/pace`, `stitchmux usage --pace [--machine NAME] --json`, tool `usage_pace`. It answers for
+the last sixty minutes with the sum of each minute, oldest first, and with who spent it, the most
+expensive first: a managed session by its name, and one row of `session: null` for each provider's
+conversations that belong to no session. Prices, unknown prices, `machine` and the rule for grants are
+those of `usage.summary` (`src/usage/paceSchema.ts`, `src/usage/summary/pace.ts`). Only journals changed
+within the hour are read, up to what the agents wrote at that moment; `refreshing` says that some
+history was not read in time. A request is counted in the minute its answer was written down.
+
+## Read-only SQLite, cache and concurrency
+
+- **`src/util/sqliteReadOnly.ts`:** the shared read-only helper (synchronous and `withReadOnlySqliteAsync`,
+  also used in `antigravity/subagentDb.ts`). It rejects symlinks (`lstatSync` + `O_NOFOLLOW`),
+  checks the 16-byte SQLite magic and the 20-byte header before opening the live file: for WAL without `-shm`
+  with an empty/missing `-wal` it opens `pathToFileURL(resolve(dbPath))?mode=ro&immutable=1` with
+  the explicit flags `SQLITE_OPEN_READONLY | SQLITE_OPEN_URI` (with no size ceiling and without copying
+  on Linux and macOS; the in-memory downgrade up to 64 MiB remains the last fallback), with a non-empty
+  `-wal` without `-shm` it copies `.db` + `.db-wal` (up to 128 MiB) to a private `0o700` temp directory
+  (`0o600` on the copies, protected from read-only `0o400` sources and from the `-wal` checkpoint race). Exceeding the
+  size limits is propagated as `reason: 'too-large'` in `UsageSourceReasonSchema` without
+  collapsing into `'unreadable'`. The live `.db`, `-wal`, missing sidecars and the directories' mtime are not
+  modified; for active WAL databases with an already existing `-shm` the standard read-only
+  mapping of the existing `-shm` is used.
+- **Cache (`src/usage/summary/cache.ts`):** a relational SQLite/WAL (`files` + `records`) under
+  `CACHE_DIR/usage-summary/<sha256(stateDir)>.sqlite`, created with `0o600` permissions at birth
+  in a chain of `0o700` directories via `writeFileAtomicSync({ replace: false, mode: 0o600 })`.
+- **On-demand single-flight (`src/usage/summary/service.ts` + `walkAndRefresh.ts`):** there is no background
+  polling at idle. The `usage.summary` operation runs outside the `reads` pool (so that disk scans
+  do not displace quick `session.*` / `usage.read` requests). One inflight refresh is maintained per root;
+  `awaitRefresh: false` (default) returns the cache at once with `provisional: true`,
+  `retryAfterMs: 1000` (background errors are intercepted without unhandled rejections), while
+  `awaitRefresh: true` waits within a 12-second budget and re-checks the calls that
+  joined. On daemon stop all scans are aborted through a service-owned `AbortController`, the caches
+  are closed after the active passes finish, and requests get a typed refusal
   `CANCELLED` / `UNAVAILABLE`.
-- **Границы доступа и изоляция:** `usage.summary` отсутствует в `DEFAULT_APP_GRANT_OPERATIONS`
-  (default-deny); для App Grant требуются явная операция `usage.summary` и `scope: 'all'`, а корни
-  провайдеров фильтруются по `grant.profiles` (Codex `archived_sessions` авторизуется как профиль
-  `default`). При `STITCHMUX_TEST_HOME` и `pluginMode: true` discovery корней fail-closed не
-  выходит в ambient `HOME` / `XDG_*` оператора.
+- **A journal is read on from where the last reading ended** (`src/usage/summary/appended.ts`). Claude and Codex
+  append to files of hundreds of megabytes, and a page that shows today asks every few seconds. The
+  cache keeps a cursor for each journal: the identity of the file, the offset after its last whole line
+  with a hash of the bytes before it, and what the parser had learnt by then. A file that was replaced, cut
+  or rewritten there does not match and is read whole. A last line without its end is counted and read
+  again when it is whole. New records join the kept ones by the rule that joins duplicates everywhere, so an
+  answer written in two halves is one request. Compressed journals are read whole.
+- **Adding up gives way:** records are read in pages, each a finished statement, and between two of them the
+  daemon answers others (`cache.recordPages`, `aggregateMachineUsage`). Ninety days with several hundred
+  thousand requests are over a second of work, and held the daemon for all of it.
+- **Access boundaries and isolation:** `usage.summary` is absent from `DEFAULT_APP_GRANT_OPERATIONS`
+  (default-deny); an App Grant needs the explicit operation `usage.summary` and `scope: 'all'`, and the provider
+  roots are filtered by `grant.profiles` (Codex `archived_sessions` is authorized as the profile
+  `default`). With `STITCHMUX_TEST_HOME` and `pluginMode: true` root discovery fails closed and does not
+  go into the operator's ambient `HOME` / `XDG_*`.

@@ -6,6 +6,169 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
+Meet the first StitchMux app for macOS: every agent session in the menu bar and in a window. The terminal gets a new dashboard too.
+
+### ⚠️ Breaking changes
+
+**Who must act:** anyone who updates a machine from 0.110 or older, starts the screen with `-f` or `--fullscreen`, runs `install.sh` from a script, reads `status --brief`, imports a cursor schema of `@stitchmux/client`, or keeps a Claude profile in an env file or in `claude-multiprofile`.
+
+- Bring a machine on 0.110 or older over with `install.sh` once: a release no longer carries the `release.json` those versions update from ([installation.md](docs/architecture/installation.md)).
+  - From then on `stitchmux update` and the daemon follow releases as before, and `machine.json` needs no change.
+  - An application that carries StitchMux reads `manifest.json` and `SHA256SUMS` instead.
+- Set a new machine up with `stitchmux install` after `install.sh`, which only installs ([installation.md](docs/architecture/installation.md)).
+  - `--rc-prefix` is gone from both, and so are `STITCHMUX_RC_PREFIX`, `STITCHMUX_REPO` and `STITCHMUX_ALLOW_LOCAL_URL` of the installer. The name is the one word after `stitchmux install`.
+  - The JSON line has `action`, `fromVersion` and `toVersion` in place of `changed`, `previousVersion` and `installedVersion`.
+- Import `ContentCursorSchema` instead of `ControlNativeCursorSchema` and `ControlTargetSchema` instead of `ControlMessagePendingReadSchema` from `@stitchmux/client`: each was a second name of the same schema.
+- Expect only the operations that name `MCP` when you mount a contract of `@stitchmux/client` as tools: the ones that named no surface were tools too, and are now offered over HTTP alone.
+- Read `running`, `stopped` or `unconfigured` in `daemonState` of `stitchmux status --brief --json`, where it was the word of the service manager.
+- Keep the Claude profiles of a machine in one list, `claudeProfiles` of `machine.json`, and choose one with `--profile` ([launch-recipe.md](docs/architecture/launch-recipe.md)).
+  - `CLAUDE_CONFIG_DIR` in an env file no longer chooses a profile and is refused without one, and the `claude-multiprofile` registry is no longer read.
+  - Both are brought over once, when the daemon starts: every session keeps its directory, its login and its conversation.
+  - `source` of a profile is now only `default` or `machine`; the other values come from machines not updated yet.
+- Remove `-f` and `--fullscreen`: there is one screen, and it always takes the whole terminal. Run `stitchmux`.
+
+### Highlights
+
+![The menu bar panel and the list of all sessions](docs/assets/app-opened.webp?raw=true)
+
+- Install the first native macOS app of StitchMux with `stitchmux app install`: every session in the menu bar and in a window, with conversations up to their first message, approvals, letters, accounts and all session actions ([desktop-app.md](docs/architecture/desktop-app.md)).
+  - It is compiled on your Mac from sources the release carries and needs macOS 14.4 and the Command Line Tools with Swift 6.
+  - Sessions open side by side in columns and stacked panes, each with its own composer.
+  - A click in the list of all sessions opens the conversation at its right, under its own name in the title bar, and a double click opens it whole.
+  - Steps of an agent are gathered into one line with the lines added and removed, long messages fold, and a finished turn lists the files it changed.
+  - The menu bar panel shows the plan limits of every account in use as a row of rings, who waits for you, and for each session how full its context is and how long it works or stands idle, grouped by project, profile, agent or machine.
+  - A permission a terminal session of Claude asks for is shown with its command, reason and time left, and answered with a button.
+  - One click on `+` beside a project starts one more session there, in the same folder and on the same account; New Session in the panel needs a profile and a project.
+  - Letters are listed by correspondence, with the project and the agent of each side; the letters between two sessions read like a conversation, back to the first one.
+  - Messages that wait for a session are named: how many, from whom and until when, with their words at a click.
+  - What runs while no turn does is shown over the composer: commands in the background, and named runs with their progress, their place in line or the step they failed at. A press on a line shows every step and the command. Such a session counts as working.
+  - A letter in a conversation is headed by the face of the project, the agent and the name of who wrote it.
+  - `/` lists the commands of a session, in a terminal session of Claude too.
+  - Dictated messages show their Gecko Voice recording and pictures when the `gv` command is installed.
+  - A new session is set up by the icons of agents and profiles, with the limits of each plan and when they start again.
+  - The day of what is read floats over the messages while one scrolls.
+  - Usage shows what the work of every machine costs at API prices, by agent, model, day and kind of token, over up to 90 days, and how many times over each subscription paid for itself.
+    - The sum is counted up as the agents work, and a dial shows how fast the last hour went and which sessions spent it.
+    - The price of a plan is changed with a pencil, there or on Accounts.
+
+- Keep a conversation current with `openConversation` in `@stitchmux/client`: stored messages, what a native runtime is saying now and messages just sent, as one list of entries for a browser or Bun ([README.md](docs/client/README.md)).
+  - `Arrangement` folds consecutive steps into one line and ends a finished turn with its files; `summaryOf` and `wordsOf` put a line into English.
+  - The feed reopens after a break and keeps the pages read before it.
+  - Each entry names its turn and its sender as data, an answer its model, and a failed turn its error code.
+  - What is being said and what is stored are one entry, whichever arrives first.
+
+### Added
+
+- Take back a letter that still waits on another machine with `stitchmux msg cancel <task>`, and one that went without a condition too ([peer-routing.md](docs/architecture/peer-routing.md)).
+  - The answer says of each letter whether it was taken back or why not; one already read stays read.
+- Have a letter that already waits read now with `stitchmux msg now <task|letter id>`: the same letter, on this machine or another ([peer-routing.md](docs/architecture/peer-routing.md)).
+  - The session that sent it and the person at the machine may do it; the macOS app has a button beside the letter.
+  - `message.now` is the same in the control API, and `message.pending` says of each letter whether it can be hurried.
+- Install without a network from a folder with the files of a release: `install.sh --from <folder>` ([installation.md](docs/architecture/installation.md)).
+- Bring StitchWire with `stitchmux install` to a machine that has none, and name the machine after its host unless a name is given.
+- Describe StitchMux to an application that installs it with `@stitchmux/client/product`, and tell it the version of the running daemon in `status --brief --json`.
+- Follow the stored conversation of a session on any machine with the `watchTranscript` stream: its recent end, then each message that is new or says something else now, with the totals of the whole conversation ([control-plane.md](docs/architecture/control-plane.md)).
+- Give each session the face its project declares: `presentation` in `identity.list`, and its picture by digest from `project.picture`, on any machine ([session-identity.md](docs/architecture/session-identity.md)).
+  - `productName` is the name of the product as people write it, beside the key in `project`.
+  - `external.list` carries `project`, `productName` and `presentation` for Codex App threads, and `project.picture` takes a thread's address.
+  - The macOS app shows it in the session list, the panel and the inspector.
+- Say what a message means in `transcript.read` and `transcript --json` ([transcript-adapters.md](docs/architecture/transcript-adapters.md)).
+  - `parts` separates what a person said, what they pasted and what a runtime wrote.
+  - `step` names what a tool call does, whatever runtime made it, and is in the native stream too.
+  - `letters` lists the messages a command sent to other sessions and what became of them, and is in the native stream too.
+  - `turnId` is the turn of a message by the id the native stream gives it, and `model` the one that answered.
+  - `answerId` joins the blocks of one answer of Claude, whose `usage` stands on each of them.
+  - Files edited by Antigravity have their lines counted.
+- Tell what runs for a session outside its turn with `ongoing` in `list --json`, `fleet --json` and the control API: commands, watches, agents and workflows left in the background, named DevKit runs with their progress, and the release it conducts with every stage of its plan ([session-events.md](docs/architecture/session-events.md)).
+- List the slash commands of a terminal session of Claude with `command.list`.
+- Change the model and effort of a terminal session of Claude with `terminal.model`, and from the composer of the macOS app ([control-plane.md](docs/architecture/control-plane.md)).
+  - It is set for that session only, between its turns; the default of new sessions stays as it is. `model.list` of the session names what it can be set to.
+  - `list --json` tells the `effort` such a session is set to, and a model chosen between turns is shown before the next answer.
+- Give a Claude profile a name and a label, the login Claude uses by itself included: `stitchmux profiles add`, `profiles update`, `profile.update` in the control API and Rename in the macOS app.
+  - A renamed profile keeps its sessions and the permissions given on it, and `default` still means that login.
+  - Without a label it is shown by its account: `profileLabel` in `list --json` and `fleet --json`, `label` in `profile.list`.
+- Price usage: `usage.summary` gives each bucket its cost at published API prices, by kind of token, and what the cache saved ([usage.md](docs/architecture/usage.md)).
+  - Every request is priced on its own, so long prompts, fast mode and cache writes of either length cost what they do; a model without a known price has none instead of zero.
+  - The price table comes with the build and is read again once a day while usage is asked for; `refreshModelPrices: false` in `machine.json` turns that off.
+  - `machine` and `--machine` ask another machine of the fleet.
+- See what the last hour cost, by the minute and by session, with `stitchmux usage --pace` or `usage.pace` ([usage.md](docs/architecture/usage.md)).
+- Say what a subscription costs a month where its plan is sold at several prices, with `stitchmux accounts --price` or `account.price`; `monthlyUsd` of an account gives it back.
+- Show since when a subscription runs and, while the date is ahead, until when it is paid, in `accounts` and in the macOS app.
+- Read a picture of a conversation by its address with `transcript.image`, on any machine ([transcript-adapters.md](docs/architecture/transcript-adapters.md)).
+  - Codex conversations have their pictures too: those a call looked at and those attached to a message.
+- Read older letters with `until` in `chat.log`, and the letters of one session or between two with `between`; `cursor` in the answer is where `watchChatLog` goes on ([control-plane.md](docs/architecture/control-plane.md)).
+- Manage sessions of other machines through the local control API: most session operations are forwarded to the machine that owns the session ([delegation-and-sleep.md](docs/architecture/delegation-and-sleep.md)).
+- Report the files a tool call changed, with lines added and removed, as `changes` in `transcript.read` and `transcript --json`; a Claude Code shell command that edited files and a Codex patch are included ([transcript-adapters.md](docs/architecture/transcript-adapters.md)).
+- Group sessions by project, profile, harness or state with `1`–`5`; groups fold and show how many of their sessions work, wait, idle or sleep ([tui-and-dev-flow.md](docs/architecture/tui-and-dev-flow.md)).
+- Search with `/` across name, project, profile, harness, model and state, where words narrow together: `docs @2 sleeping`.
+- Wake a sleeping session from the screen: Enter wakes and opens it, `w` wakes it and stays in the list, `z` puts an idle one to sleep.
+- Pin and unpin with `p`, and hide archived sessions until `h`.
+- Show the account, its plan limits, the context fill and the conversation of the selected session in an inspector beside the table.
+- Read a conversation up to its first message: older pages load as you scroll, `Home` goes to the beginning and `End` back.
+- Mark every session with its harness, in the vendor's colour, and every model with its maker.
+- Show in the state column and the inspector what a session waits for after its turn: `run 78%`, `in line #2` or `background`.
+- Remember the grouping and the inspector between runs.
+
+### Changed
+
+- Hold an unattended update from the moment this machine first saw the release, for `autoUpdateSettleSeconds`.
+- Trust a second release key beside the one that signs, so machines keep updating if the first is ever lost ([installation.md](docs/architecture/installation.md)).
+- Refuse a flag given twice to `stitchmux control grant`, where the last one won, and show the usage line with a refusal.
+- Refuse a second installation while one runs, whether it is `install.sh`, `stitchmux update` or the daemon, and end `stitchmux update` when the new daemon answers.
+- Answer a letter, or write again about the same `--task`, without an authorization file: StitchMux finds the letter it continues, and only the first letter to a session about a task says what permits it ([communication-authorization.md](docs/communication-authorization.md)).
+  - A `peer-letter` basis opens a letter to any session the handed-on work needs, on the user's words quoted in that letter.
+  - A correspondence goes on after either session of this machine has moved to a new conversation.
+- Name a session's `repository` as its checkout declares it in `.passport.json`, and by `origin` when it declares none ([session-identity.md](docs/architecture/session-identity.md)).
+- Show the octopus of the StitchMux mark as the icon of the signed macOS launcher; an installed launcher keeps its icon until it is rebuilt.
+- Return to the screen with the reason when a session does not open, instead of leaving it for the shell.
+- Scroll a conversation by rows, so every line of an answer longer than the pane can be read.
+- Draw a conversation the same way in the dashboard and in the client of sessions without a terminal.
+- Keep the list on screen while a session wakes, and open the session only if you are still waiting for it; Esc stays in the list.
+- Come back from a session to the row you left, on a list that is already filled in.
+- Lower the cost of an open screen at rest: unchanged statuses, letter counts and Codex history paths are no longer read again on every poll.
+  - The released program draws with the production build of React, and a row is laid out again only when it changes.
+
+### Fixed
+
+- Find a letter waiting on another machine with `stitchmux msg pending <task>`, which answered that nothing was waiting.
+- Say of a letter in `chat.log` that it was withdrawn, or that its session was removed before it was read; it looked like a letter that had arrived.
+- Let a letter sent with `--interrupt` into the running turn. In a terminal session of Claude Code it stood in the queue of the program until the running command ended, and a session without a terminal held it until the turn was over.
+- Deliver a letter that breaks in ahead of older letters that wait for the turn to end.
+- Show a refusal of the Claude API in a terminal session as an error instead of an answer of the model.
+- Answer `chat.log` when its letters are larger than one answer carries, instead of failing with an unknown error.
+  - The oldest letters of the page are left for the next one, and `more` says whether older ones may exist.
+- Follow the letters of a machine with `watchChatLog` from the beginning: a log longer than 4,096 letters ended the stream before its first frame.
+  - While somebody follows, the daemon no longer reads the whole log again every two seconds.
+- Read a growing journal of Claude or Codex on from where the last reading ended, so asking for today's usage again takes a tenth of a second instead of two or three.
+- Keep the daemon answering while it adds up a long usage history: ninety days of a busy machine held it for most of a second.
+- Read the permission a terminal session of Claude Code asks for, which was "a choice we don't recognise" that nothing could answer.
+  - `terminal.prompt` returns the question, the visible part of the command, the answers and the seconds until Claude refuses by itself; `terminal.respond` answers it.
+  - A menu that is still not read comes with the text of the screen.
+- Show the real context of a Claude Code session: its tokens of the model's whole window. Claude Code now counts the percentage it reports of the window it compacts at, so a session of 188k tokens was listed as 470k.
+- Tell the end of a terminal Claude turn from what its process says of itself, where silence was waited for: one second in place of six, and three in place of sixty after an interruption ([session-events.md](docs/architecture/session-events.md)).
+  - `list`, `wait`, letters and sleep use it, and nothing is typed over a dialog that is not recognised on the screen.
+- Keep the screen answering keys while sessions outside stitchmux are scanned, which took it for seconds at a time.
+  - The scan runs in a process of its own, 15 seconds after the last one ended, and a failed one is reported in the header.
+- Keep external sessions listed while a search or a prompt is open.
+- Apply keys pressed faster than the screen is drawn one after another, so that Down and Enter open the session the cursor has reached.
+- Keep lines of a long answer from being drawn over each other in the conversation pane.
+- Exit `attach` with a failure code when a signal ended the tmux client.
+- Name the profile of a session the same way everywhere: one that reached it through an env file was listed without a `profile` and shown as the default one.
+- Say that a context is empty or has just been compacted, as `context.fresh` in `list --json` and in a word on the screens; both looked like an unknown one, and a compacted conversation without a status line showed the size it had before.
+- Give the turn of a native Claude Code session one id: the live stream named it otherwise than the stored conversation.
+- Run with `NODE_ENV=test`: the command refused to start when the tests of another project called it.
+- Read the summary of a compacted conversation as one note, whatever it quotes, and what Codex is told besides the conversation as notes too.
+- Read the real `NODE_ENV` when deciding which env files of a directory a session is kept from; the released program had "development" written in its place.
+- Hold the line being read in place while messages arrive below it or load above it.
+- Keep the start and the duration of a Claude Code turn when its context is compacted midway.
+- Put a question of a native Claude Code session to the person with its options; it was shown as a permission, and allowing it told the agent that nothing was chosen.
+- Stop showing the picture sizes and skill texts Claude Code records as messages of the user.
+- Call the top of a conversation its beginning only when the first message has been read.
+- Finish waking a session whose conversation was replaced meanwhile, instead of refusing with "Sleep changed before wake acknowledgement".
+- Follow a conversation started with `/clear` before anything is written in it.
+- Name the application that sent words into a running turn with `turn.steer`; they were read as input nobody could verify.
+- Recognise letters and messages that Claude Code records as one paste; they were read as records of the harness, without a sender.
+
 ## [0.110.0] — 2026-12-21
 
 Add cross-runtime context handoff, steer recording proof, zero-turn Codex sessions, sandboxed image delivery, and Claude login alerts.

@@ -68,12 +68,13 @@ export class ExternalStatusPublisher extends SnapshotPublisher<ExternalStatusSna
   publish(rows: ExternalStatusRow[], truncated: boolean, observedAt: number): void {
     if (this.readers.closed) return;
     const sessions: ExternalStatusRow[] = [];
-    let bytes = 4096,
-      omitted = 0;
+    let bytes = 4096;
+    let omitted = 0;
     // Preserve observed active/idle threads before unknown history when the byte bound is reached.
     const ordered = [...rows].sort(
       (a, b) =>
-        Number(b.turnState.evidence === 'observed') - Number(a.turnState.evidence === 'observed'),
+        Number(b.turnState.evidence === 'observed') -
+        Number(a.turnState.evidence === 'observed'),
     );
     for (const row of ordered) {
       const size = Buffer.byteLength(JSON.stringify(row)) + 1;
@@ -105,7 +106,11 @@ export class ExternalStatusPublisher extends SnapshotPublisher<ExternalStatusSna
     // nothing to report. A CHANGE of status or reason still goes out immediately.
     if (this.readers.closed) return;
     if (this.snapshot.status === 'unavailable' && this.snapshot.reason === reason) return;
-    this.snapshot = currentExternalStatus({ ...this.snapshot, status: 'unavailable', reason });
+    this.snapshot = currentExternalStatus({
+      ...this.snapshot,
+      status: 'unavailable',
+      reason,
+    });
     this.snapshot.sequence++;
     this.notify();
   }
@@ -116,7 +121,10 @@ export class ExternalStatusPublisher extends SnapshotPublisher<ExternalStatusSna
 
   expire(): void {
     const state = this.read();
-    const key = JSON.stringify([state.status, state.sessions.map((row) => row.turnState.evidence)]);
+    const key = JSON.stringify([
+      state.status,
+      state.sessions.map((row) => row.turnState.evidence),
+    ]);
     if (key === this.freshness || this.readers.closed) return;
     this.freshness = key;
     this.snapshot.sequence++;

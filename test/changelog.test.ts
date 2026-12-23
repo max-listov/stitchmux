@@ -19,7 +19,8 @@ const versionOf = (heading: string) => {
   return match === null ? null : [Number(match[1]), Number(match[2]), Number(match[3])];
 };
 const newer = (a: number[], b: number[]) => {
-  for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  for (let i = 0; i < 3; i++)
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
   return false;
 };
 
@@ -93,6 +94,8 @@ const tags = Bun.spawnSync(['git', 'tag', '--list', 'v*'], { cwd: ROOT })
 
 // A checkout without tags (a shallow CI clone) has nothing to compare against.
 test.skipIf(tags.length === 0)('every release tag has its own section', () => {
-  const sections = new Set(headings.map((heading) => heading.match(/^\[([^\]]+)\]/)?.[1]));
+  const sections = new Set(
+    headings.map((heading) => heading.match(/^\[([^\]]+)\]/)?.[1]),
+  );
   expect(tags.filter((tag) => !sections.has(tag.slice(1)))).toEqual([]);
 });

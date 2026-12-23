@@ -9,14 +9,16 @@ import {
   resolveCommand,
 } from '../src/agent/claude/native/commands.ts';
 import { applyMode, type Mailboxes } from '../src/agent/claude/native/mailboxes.ts';
-import { NativeProjection } from '../src/agent/claude/native/projection.ts';
+import { ClaudeNativeProjection } from '../src/agent/claude/native/projection.ts';
 import { runtimeCapabilities } from '../src/runtime/capabilities.ts';
 import {
+  type RuntimeModeRequest,
   readRuntimeMode,
   shouldRestoreMode,
   writeRuntimeMode,
 } from '../src/runtime/sessionMode.ts';
 import { managedRuntimeRoot } from '../src/runtime/status.ts';
+import { standIn } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 test('Claude publishes the effective mode and retains the SDK acknowledgement for hosts without a payload', async () => {
@@ -25,7 +27,7 @@ test('Claude publishes the effective mode and retains the SDK acknowledgement fo
     const m = makeMachine({ stateDir: root });
     const generation = crypto.randomUUID();
     const session = makeSession({ registrationGeneration: generation });
-    const projection = new NativeProjection();
+    const projection = new ClaudeNativeProjection();
     const failures: unknown[] = [];
     const report = async (error: unknown) => {
       failures.push(error);
@@ -58,7 +60,9 @@ test('Claude publishes the effective mode and retains the SDK acknowledgement fo
     });
     expect(await request()).toBe('failed');
     expect(projection.permissionMode).toBe('acceptEdits');
-    box.sdkSession = createStubClaudeSdkSession({ setPermissionMode: async () => undefined });
+    box.sdkSession = createStubClaudeSdkSession({
+      setPermissionMode: async () => undefined,
+    });
     expect(await request()).toBe('complete');
     expect(projection.permissionMode).toBe('plan');
     box.sdkSession = null;
@@ -90,7 +94,10 @@ test('a command keeps the runtime name, without the slash it is written with', (
 });
 
 test('an alias resolves to its command, and an unknown name resolves to nothing', () => {
-  const commands = claudeCommands([{ name: 'usage', aliases: ['cost'] }, { name: 'compact' }]);
+  const commands = claudeCommands([
+    { name: 'usage', aliases: ['cost'] },
+    { name: 'compact' },
+  ]);
   expect(resolveCommand(commands, 'cost')?.name).toBe('usage');
   expect(resolveCommand(commands, '/compact')?.name).toBe('compact');
   // Refusing here is the point: a command the runtime never named would be delivered as ordinary
@@ -100,7 +107,8 @@ test('an alias resolves to its command, and an unknown name resolves to nothing'
 
 test('the delivered text is the command, and arguments are appended as typed', () => {
   const command = claudeCommands([{ name: 'compact' }])[0];
-  if (command === undefined) throw new Error('the catalog dropped the command it was given');
+  if (command === undefined)
+    throw new Error('the catalog dropped the command it was given');
   expect(commandText(command, undefined)).toBe('/compact');
   expect(commandText(command, '  keep the plan  ')).toBe('/compact keep the plan');
   // Empty arguments are not an empty argument: a trailing space would change what the runtime parses.
@@ -120,14 +128,14 @@ test('a mode a session was given is restored on restart, and only that one', () 
   const generation = '33333333-3333-4333-8333-333333333333';
   const other = '44444444-4444-4444-8444-444444444444';
   const request = (over: Record<string, unknown> = {}) =>
-    ({
+    standIn<RuntimeModeRequest>({
       operationId: '55555555-5555-4555-8555-555555555555',
       generation,
       mode: 'plan',
       phase: 'complete',
       reason: null,
       ...over,
-    }) as never;
+    });
   // The restart dropped it silently before — and the drop went the dangerous way, from a mode that
   // asks before writing to one that asks less.
   expect(shouldRestoreMode(request(), generation)).toBe(true);

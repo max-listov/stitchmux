@@ -12,6 +12,7 @@ import {
   projectExecutorPlanLimits,
 } from '../src/runtime/planLimits.ts';
 import type { PlanLimits } from '../src/runtime/planLimitsSchema.ts';
+import { present } from './helpers/present.ts';
 
 const NOW = Date.parse('2026-09-01T10:00:00.000Z');
 
@@ -31,7 +32,11 @@ const CLAUDE_LIVE = {
     extra_usage: { is_enabled: false, used_credits: null },
     limits: [{ kind: 'session', percent: 77 }],
     model_scoped: [
-      { display_name: 'Fable', utilization: 49, resets_at: '2026-09-07T09:59:59.848435+00:00' },
+      {
+        display_name: 'Fable',
+        utilization: 49,
+        resets_at: '2026-09-07T09:59:59.848435+00:00',
+      },
     ],
   },
 };
@@ -75,7 +80,11 @@ test('scoped Claude windows retain the model, unnamed zero, distinct long keys a
     {
       rate_limits: {
         model_scoped: [
-          { display_name: 'Fable', utilization: 49, resets_at: '2026-09-07T17:59:59+08:00' },
+          {
+            display_name: 'Fable',
+            utilization: 49,
+            resets_at: '2026-09-07T17:59:59+08:00',
+          },
           { utilization: 0 },
           { utilization: null },
           { display_name: `${shared}A`, utilization: 1 },
@@ -93,10 +102,15 @@ test('scoped Claude windows retain the model, unnamed zero, distinct long keys a
     label: 'Fable',
     resetsAt: '2026-09-07T09:59:59.000Z',
   });
-  expect(limits.windows[1]).toMatchObject({ key: 'model_scoped:unknown', scope: null, percent: 0 });
+  expect(limits.windows[1]).toMatchObject({
+    key: 'model_scoped:unknown',
+    scope: null,
+    percent: 0,
+  });
   expect(new Set(limits.windows.map((w) => w.key)).size).toBe(5);
   expect(
-    claudePlanLimits({ rate_limits_available: false, subscription_type: 'max' }, NOW).answer,
+    claudePlanLimits({ rate_limits_available: false, subscription_type: 'max' }, NOW)
+      .answer,
   ).toBe('unpublished');
 });
 
@@ -104,9 +118,9 @@ test('Codex nested and flat limits preserve the account plan and deduplicate the
   const primary = { limitId: 'codex', planType: 'pro', primary: CODEX_LIVE.primary };
   const byId = { codex: primary, ...CODEX_LIVE.rateLimitsByLimitId };
   const expected = codexPlanLimits({ ...primary, rateLimitsByLimitId: byId }, NOW);
-  expect(codexPlanLimits({ rateLimits: primary, rateLimitsByLimitId: byId }, NOW)).toEqual(
-    expected,
-  );
+  expect(
+    codexPlanLimits({ rateLimits: primary, rateLimitsByLimitId: byId }, NOW),
+  ).toEqual(expected);
   expect(expected.plan).toBe('pro');
   expect(expected.windows.map((w) => [w.key, w.percent])).toEqual([
     ['codex:10080m', 91],
@@ -114,7 +128,8 @@ test('Codex nested and flat limits preserve the account plan and deduplicate the
     ['codex_model:10080m', 3],
   ]);
   expect(
-    codexPlanLimits({ rateLimits: primary, rateLimitsByLimitId: { codex: primary } }, NOW).windows,
+    codexPlanLimits({ rateLimits: primary, rateLimitsByLimitId: { codex: primary } }, NOW)
+      .windows,
   ).toHaveLength(1);
 });
 
@@ -148,7 +163,9 @@ test('no plan limit is its own answer, never an empty window list', () => {
   expect(limits.answer).toBe('no-plan-limit');
   expect(formatPlanLimits(limits, NOW)).toBe('no plan limit');
   // A build whose runtime does not publish the fact says so, and says something different.
-  expect(formatPlanLimits(claudePlanLimits(undefined, NOW), NOW)).toBe('limits unpublished');
+  expect(formatPlanLimits(claudePlanLimits(undefined, NOW), NOW)).toBe(
+    'limits unpublished',
+  );
   expect(formatPlanLimits(null, NOW)).toBe('limits not read');
 });
 
@@ -158,10 +175,12 @@ test('a Codex read states the duration, and the position never implies one', () 
   const primary = limits.windows.find((window) => window.key === 'codex:10080m');
   expect(primary?.percent).toBe(91);
   // 10080 minutes is a week. Rendering `primary` as "5h" would have been an invention.
-  expect(planWindowLabel(primary as never)).toBe('7d');
+  expect(planWindowLabel(present(primary, 'a window'))).toBe('7d');
   // Per-model buckets keep the id the server named them with, so two accounts never collide.
   expect(limits.windows.map((window) => window.key)).toContain('codex_model:300m');
-  expect(limits.windows.find((window) => window.key === 'codex_model:10080m')?.percent).toBe(3);
+  expect(
+    limits.windows.find((window) => window.key === 'codex_model:10080m')?.percent,
+  ).toBe(3);
 });
 
 test('the account read answers with an envelope, and its per-model windows are not dropped', () => {
@@ -205,12 +224,16 @@ test('a pushed event updates one window and leaves the rest of the read standing
 });
 
 test('a window named by its model is read by that name, not by the key beside it', () => {
-  const [scoped] = claudePlanLimits(CLAUDE_LIVE, NOW).windows.filter((w) => w.scope === 'Fable');
+  const [scoped] = claudePlanLimits(CLAUDE_LIVE, NOW).windows.filter(
+    (w) => w.scope === 'Fable',
+  );
   // `model scoped:Fable Fable` said one thing twice and read as two windows.
-  expect(planWindowLabel(scoped as never)).toBe('Fable');
+  expect(planWindowLabel(present(scoped, 'a window'))).toBe('Fable');
   // Codex names a per-model bucket instead of scoping it; the name is used the same way.
-  const codex = codexPlanLimits(CODEX_LIVE, NOW).windows.find((w) => w.key === 'codex_model:300m');
-  expect(planWindowLabel(codex as never)).toBe('5h A scoped model');
+  const codex = codexPlanLimits(CODEX_LIVE, NOW).windows.find(
+    (w) => w.key === 'codex_model:300m',
+  );
+  expect(planWindowLabel(present(codex, 'a window'))).toBe('5h A scoped model');
 });
 
 test('the fullest window is read first, because it is the one that stops the work', () => {
@@ -241,13 +264,15 @@ const sample = (overrides: Partial<PlanLimits> = {}): PlanLimits => ({
 
 test('a window is over when its own reset has passed, not when a turn ends', () => {
   const limits = sample();
-  const window = limits.windows[0] as NonNullable<(typeof limits.windows)[0]>;
+  const window = present(limits.windows[0], 'limits.windows[0]');
   expect(planWindowExpired(window, NOW)).toBe(false);
   expect(planWindowExpired(window, NOW + 61_000)).toBe(true);
   // The measured case: a sample taken half a second ago whose window has already ended. Age alone
   // calls it fresh, which is how 100 % stood for ninety minutes past a reset.
   const justTaken = sample({ observedAt: new Date(NOW + 60_500).toISOString() });
-  expect(NOW + 61_000 - Date.parse(justTaken.observedAt)).toBeLessThan(PLAN_LIMITS_MAX_AGE_MS);
+  expect(NOW + 61_000 - Date.parse(justTaken.observedAt)).toBeLessThan(
+    PLAN_LIMITS_MAX_AGE_MS,
+  );
   expect(planLimitsDue(justTaken, NOW + 61_000)).toBe(true);
 });
 
@@ -257,19 +282,23 @@ test('an old sample is due, and an answer that cannot change is not', () => {
   expect(planLimitsDue(null, NOW)).toBe(true);
   // Asking again cannot turn "this runtime does not report the fact" into a number, and a session
   // with no plan window does not grow one. Polling either would be a round trip per tick forever.
-  expect(planLimitsDue(sample({ answer: 'unpublished', windows: [] }), NOW + 86_400_000)).toBe(
-    false,
-  );
-  expect(planLimitsDue(sample({ answer: 'no-plan-limit', windows: [] }), NOW + 86_400_000)).toBe(
-    false,
-  );
+  expect(
+    planLimitsDue(sample({ answer: 'unpublished', windows: [] }), NOW + 86_400_000),
+  ).toBe(false);
+  expect(
+    planLimitsDue(sample({ answer: 'no-plan-limit', windows: [] }), NOW + 86_400_000),
+  ).toBe(false);
   const failed = planLimitsReadFailed(null, NOW, 'unavailable');
   expect(planLimitsDue(failed, NOW + 1_000)).toBe(false);
   expect(planLimitsDue(failed, NOW + PLAN_LIMITS_MAX_AGE_MS)).toBe(true);
 });
 
 test('a failed read keeps the measurement and says the read failed', () => {
-  const failed = planLimitsReadFailed(sample(), NOW + 1_000, 'Error: usage read timed out');
+  const failed = planLimitsReadFailed(
+    sample(),
+    NOW + 1_000,
+    'Error: usage read timed out',
+  );
   // The number is not replaced by a zero — nobody measured a zero.
   expect(failed.windows[0]?.percent).toBe(100);
   expect(failed.observedAt).toBe(sample().observedAt);

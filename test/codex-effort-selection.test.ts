@@ -86,9 +86,14 @@ async function createFixture(opts: MockOptions = {}) {
       },
       message(ws, raw) {
         const msg = z
-          .object({ id: z.number().optional(), method: z.string(), params: z.unknown().optional() })
+          .object({
+            id: z.number().optional(),
+            method: z.string(),
+            params: z.unknown().optional(),
+          })
           .parse(JSON.parse(String(raw)));
-        const respond = (result: unknown) => ws.send(JSON.stringify({ id: msg.id, result }));
+        const respond = (result: unknown) =>
+          ws.send(JSON.stringify({ id: msg.id, result }));
         if (msg.method === 'initialize') {
           respond({ userAgent: 'codex/0.174.0' });
           return;
@@ -123,10 +128,12 @@ async function createFixture(opts: MockOptions = {}) {
               ...(row.supportedReasoningEfforts === undefined
                 ? {}
                 : {
-                    supportedReasoningEfforts: row.supportedReasoningEfforts.map((item) => ({
-                      reasoningEffort: item.reasoningEffort,
-                      description: item.description ?? '',
-                    })),
+                    supportedReasoningEfforts: row.supportedReasoningEfforts.map(
+                      (item) => ({
+                        reasoningEffort: item.reasoningEffort,
+                        description: item.description ?? '',
+                      }),
+                    ),
                   }),
             })),
             nextCursor: null,
@@ -139,7 +146,9 @@ async function createFixture(opts: MockOptions = {}) {
         }
         if (msg.method === 'collaborationMode/list') {
           respond({
-            data: [{ name: 'Default', mode: 'default', model: null, reasoning_effort: null }],
+            data: [
+              { name: 'Default', mode: 'default', model: null, reasoning_effort: null },
+            ],
           });
           return;
         }
@@ -153,7 +162,13 @@ async function createFixture(opts: MockOptions = {}) {
             rollout,
             `${JSON.stringify({ type: 'session_meta', payload: { id: s.uuid, originator: 'test' } })}\n`,
           );
-          const params = msg.params as { model?: string; modelProvider?: string } | undefined;
+          const params = z
+            .looseObject({
+              model: z.string().optional(),
+              modelProvider: z.string().optional(),
+            })
+            .optional()
+            .parse(msg.params);
           respond({
             thread: {
               id: s.uuid,
@@ -178,7 +193,13 @@ async function createFixture(opts: MockOptions = {}) {
         }
         if (msg.method === 'thread/resume' || msg.method === 'thread/read') {
           if (msg.method === 'thread/resume') threadResumeParams.push(msg.params);
-          const params = msg.params as { model?: string; modelProvider?: string } | undefined;
+          const params = z
+            .looseObject({
+              model: z.string().optional(),
+              modelProvider: z.string().optional(),
+            })
+            .optional()
+            .parse(msg.params);
           respond({
             thread: {
               id: s.uuid,
@@ -244,7 +265,9 @@ test('Codex session.create with explicit effort preserves requested effort over 
     },
   });
   // Add an MCP overlay to prove `model_reasoning_effort` merges cleanly without clobbering `mcp_servers`.
-  await writeMcpOverlay(f.m, f.s, [{ name: 'local', command: 'echo', args: ['ok'], env: [] }]);
+  await writeMcpOverlay(f.m, f.s, [
+    { name: 'local', command: 'echo', args: ['ok'], env: [] },
+  ]);
   const conn = new OwnedCodexConnection(f.m, f.s, process.pid);
   try {
     await conn.open(new AbortController().signal);
@@ -346,7 +369,9 @@ test('Codex delegated session forwards model_reasoning_effort alongside delegati
     await conn.close('stopped');
     try {
       child.kill();
-    } catch {}
+    } catch {
+      // it may have exited already
+    }
     f.close();
   }
 });
@@ -404,7 +429,9 @@ test('Codex session.create with explicit model and omitted effort seeds model de
       {
         listSkills: async () => ({ data: [] }),
         listCollaborationModes: async () => ({
-          data: [{ name: 'Default', mode: 'default', model: null, reasoning_effort: null }],
+          data: [
+            { name: 'Default', mode: 'default', model: null, reasoning_effort: null },
+          ],
         }),
       },
       f.m,
@@ -473,7 +500,9 @@ test('Codex session.create with explicit model and omitted effort still prefers 
 });
 
 test('Codex delegated session with explicit model and omitted effort seeds model defaultReasoningEffort', async () => {
-  const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'stitchmux-effort-deleg-def-')));
+  const workspace = realpathSync(
+    mkdtempSync(join(tmpdir(), 'stitchmux-effort-deleg-def-')),
+  );
   const policy = {
     access: 'read-only' as const,
     readScope: 'host' as const,
@@ -513,7 +542,9 @@ test('Codex delegated session with explicit model and omitted effort seeds model
     await conn.close('stopped');
     try {
       child.kill();
-    } catch {}
+    } catch {
+      // it may have exited already
+    }
     f.close();
   }
 });
@@ -567,9 +598,15 @@ test('createControlSession names duplicate session conflicts when visible and hi
   await expect(
     createControlSession(
       m,
-      { requestId: reqVisible, name: existing.name, workspace, runtime: 'codex', flags: [] },
+      {
+        requestId: reqVisible,
+        name: existing.name,
+        workspace,
+        runtime: 'codex',
+        flags: [],
+      },
       new AbortController().signal,
-      failDuplicateCreate as never,
+      failDuplicateCreate,
       async () => undefined,
       undefined,
       visiblePrincipal,
@@ -583,9 +620,15 @@ test('createControlSession names duplicate session conflicts when visible and hi
   await expect(
     createControlSession(
       m,
-      { requestId: reqVisible, name: existing.name, workspace, runtime: 'codex', flags: [] },
+      {
+        requestId: reqVisible,
+        name: existing.name,
+        workspace,
+        runtime: 'codex',
+        flags: [],
+      },
       new AbortController().signal,
-      failDuplicateCreate as never,
+      failDuplicateCreate,
       async () => undefined,
       undefined,
       visiblePrincipal,
@@ -607,7 +650,7 @@ test('createControlSession names duplicate session conflicts when visible and hi
         flags: [],
       },
       new AbortController().signal,
-      failDuplicateCreate as never,
+      failDuplicateCreate,
       async () => undefined,
       undefined,
       otherPrincipal,
@@ -658,7 +701,10 @@ test('Codex restart after selection.set cleared effort does not fall back to cre
   try {
     await conn.open(new AbortController().signal);
     await conn.admit(false, new AbortController().signal);
-    const resume = f.threadResumeParams[0] as { config?: Record<string, unknown> } | undefined;
+    const resume = z
+      .looseObject({ config: z.record(z.string(), z.unknown()).optional() })
+      .optional()
+      .parse(f.threadResumeParams[0]);
     expect(resume?.config?.model_reasoning_effort).toBeUndefined();
     expect(readSelection(f.m, f.s)?.options).toEqual({
       runtime: 'codex',
@@ -716,7 +762,9 @@ test('Codex fork preserves source selection effort over host ultra default even 
 });
 
 test('prepareManagedCodexTurn preserves preset effort and blocks host context.reasoningEffort leak when explicit selection or session.modelSelection omits effort', async () => {
-  const m = makeMachine({ stateDir: mkdtempSync(join(tmpdir(), 'stitchmux-turn-policy-')) });
+  const m = makeMachine({
+    stateDir: mkdtempSync(join(tmpdir(), 'stitchmux-turn-policy-')),
+  });
   const baseContext = {
     thread: {
       id: crypto.randomUUID(),
@@ -746,7 +794,11 @@ test('prepareManagedCodexTurn preserves preset effort and blocks host context.re
     m,
     makeSession({ agent: 'codex', runtime: 'app-server' }),
     baseContext,
-    { runtime: 'codex', model: { provider: 'openai', model: 'model-a' }, mode: 'default' },
+    {
+      runtime: 'codex',
+      model: { provider: 'openai', model: 'model-a' },
+      mode: 'default',
+    },
   );
   expect(explicitNoEffort?.collaborationMode?.settings.reasoning_effort).toBeNull();
 
@@ -885,9 +937,15 @@ test('forkControlSession preserves source selection effort in validated modelSel
   );
   expect(result.target.session).toBe('codex-fork-dest');
   expect(validated).toEqual([{ provider: 'openai', model: 'model-a', effort: 'low' }]);
-  expect(createdSelections).toEqual([{ provider: 'openai', model: 'model-a', effort: 'low' }]);
+  expect(createdSelections).toEqual([
+    { provider: 'openai', model: 'model-a', effort: 'low' },
+  ]);
   const receipt = loadCreateReceipts(m).find((row) => row.requestId === requestId);
-  expect(receipt?.modelSelection).toEqual({ provider: 'openai', model: 'model-a', effort: 'low' });
+  expect(receipt?.modelSelection).toEqual({
+    provider: 'openai',
+    model: 'model-a',
+    effort: 'low',
+  });
 
   // Negative control: source selection WITHOUT `effort` produces a fork modelSelection omitting `effort`.
   clearSelectionState(m, source);
@@ -927,7 +985,12 @@ test('forkControlSession preserves source selection effort in validated modelSel
       validated.push(selection);
     },
   );
-  const receiptNoEffort = loadCreateReceipts(m).find((row) => row.requestId === reqNoEffort);
-  expect(receiptNoEffort?.modelSelection).toEqual({ provider: 'openai', model: 'model-a' });
+  const receiptNoEffort = loadCreateReceipts(m).find(
+    (row) => row.requestId === reqNoEffort,
+  );
+  expect(receiptNoEffort?.modelSelection).toEqual({
+    provider: 'openai',
+    model: 'model-a',
+  });
   expect('effort' in (receiptNoEffort?.modelSelection ?? {})).toBe(false);
 });

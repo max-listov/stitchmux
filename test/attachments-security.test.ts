@@ -22,14 +22,24 @@ import {
 import { withAttachmentStore } from '../src/attachments/store.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
-import { attachmentFixture, digest, imageBytes, upload } from './attachments-fixture.test.ts';
+import {
+  attachmentFixture,
+  digest,
+  imageBytes,
+  upload,
+} from './attachments-fixture.test.ts';
 
 test('unknown principal, wrong target and mismatched immutable reference cannot preview', async () => {
-  const f = await attachmentFixture(),
-    reference = await upload(f);
+  const f = await attachmentFixture();
+  const reference = await upload(f);
   const input = { target: f.target, reference, offset: 0 };
   await expect(
-    readAttachmentChunk(f.machine, { ...f.principal, machine: 'host-c' }, input, f.signal),
+    readAttachmentChunk(
+      f.machine,
+      { ...f.principal, machine: 'host-c' },
+      input,
+      f.signal,
+    ),
   ).rejects.toMatchObject({ code: 'ATTACHMENT_UNAVAILABLE' });
   await expect(
     readAttachmentChunk(
@@ -59,10 +69,10 @@ test('unknown principal, wrong target and mismatched immutable reference cannot 
 });
 
 test('symlinked blobs and store roots refuse without reading or changing the link target', async () => {
-  const f = await attachmentFixture(),
-    reference = await upload(f);
-  const path = attachmentPath(join(f.root, 'attachments'), reference),
-    outside = join(f.root, 'outside.txt');
+  const f = await attachmentFixture();
+  const reference = await upload(f);
+  const path = attachmentPath(join(f.root, 'attachments'), reference);
+  const outside = join(f.root, 'outside.txt');
   const secret = 'private-fixture-content-not-for-response';
   writeFileSync(outside, secret, { mode: 0o600 });
   unlinkSync(path);
@@ -98,8 +108,8 @@ test('symlinked blobs and store roots refuse without reading or changing the lin
 });
 
 test('expired unretained images are reaped, but expired bytes never become usable', async () => {
-  const f = await attachmentFixture(),
-    reference = await upload(f);
+  const f = await attachmentFixture();
+  const reference = await upload(f);
   await withAttachmentStore(f.machine, 'fixture-expire', async (tx) => {
     const row = tx.store.records[0];
     if (!row) throw new Error('missing fixture');
@@ -123,13 +133,18 @@ test('expired unretained images are reaped, but expired bytes never become usabl
 });
 
 test('interrupted chunk fsync recovers unacknowledged tail and never accepts a short committed file', async () => {
-  const f = await attachmentFixture(),
-    bytes = imageBytes();
+  const f = await attachmentFixture();
+  const bytes = imageBytes();
   const selector = { target: f.target, uploadId: crypto.randomUUID() };
   await beginAttachmentUpload(
     f.machine,
     f.principal,
-    { ...selector, mediaType: 'image/png', totalBytes: bytes.length, digest: digest(bytes) },
+    {
+      ...selector,
+      mediaType: 'image/png',
+      totalBytes: bytes.length,
+      digest: digest(bytes),
+    },
     f.signal,
   );
   const path = attachmentPath(join(f.root, 'attachments'), {
@@ -162,15 +177,17 @@ test('interrupted chunk fsync recovers unacknowledged tail and never accepts a s
 });
 
 test('preview cache validates changes even when byte count and attachment ID stay equal', async () => {
-  const f = await attachmentFixture(),
-    reference = await upload(f),
-    input = { target: f.target, reference, offset: 0 };
+  const f = await attachmentFixture();
+  const reference = await upload(f);
+  const input = { target: f.target, reference, offset: 0 };
   await readAttachmentChunk(f.machine, f.principal, input, f.signal);
   const path = attachmentPath(join(f.root, 'attachments'), reference);
   const corrupted = readFileSync(path);
   corrupted[corrupted.length - 1] = 0;
   writeFileSync(path, corrupted);
-  await expect(readAttachmentChunk(f.machine, f.principal, input, f.signal)).rejects.toMatchObject({
+  await expect(
+    readAttachmentChunk(f.machine, f.principal, input, f.signal),
+  ).rejects.toMatchObject({
     code: 'ATTACHMENT_UNAVAILABLE',
   });
 });
@@ -192,7 +209,12 @@ test('per-target upload admission reserves bytes before creation and abort never
       f.signal,
     );
   await expect(
-    beginAttachmentUpload(f.machine, f.principal, { ...input, mediaType: 'image/png' }, f.signal),
+    beginAttachmentUpload(
+      f.machine,
+      f.principal,
+      { ...input, mediaType: 'image/png' },
+      f.signal,
+    ),
   ).rejects.toMatchObject({ code: 'ATTACHMENT_UNAVAILABLE' });
   const controller = new AbortController();
   controller.abort(new Error('cancelled'));
@@ -205,7 +227,11 @@ test('per-target upload admission reserves bytes before creation and abort never
     ),
   ).rejects.toThrow('cancelled');
   expect(
-    await withAttachmentStore(f.machine, 'fixture-count', async (tx) => tx.store.records.length),
+    await withAttachmentStore(
+      f.machine,
+      'fixture-count',
+      async (tx) => tx.store.records.length,
+    ),
   ).toBe(8);
 });
 
@@ -242,11 +268,16 @@ test('host disk quota accounts for all reserved bytes and expiry releases only u
     digest: '0'.repeat(64),
   };
   await expect(
-    beginAttachmentUpload(f.machine, f.principal, { ...input, mediaType: 'image/png' }, f.signal),
+    beginAttachmentUpload(
+      f.machine,
+      f.principal,
+      { ...input, mediaType: 'image/png' },
+      f.signal,
+    ),
   ).rejects.toMatchObject({ code: 'ATTACHMENT_UNAVAILABLE' });
-  expect(readFileSync(join(f.root, 'attachments', 'last-failure.json'), 'utf8')).toContain(
-    'attachment-disk-quota',
-  );
+  expect(
+    readFileSync(join(f.root, 'attachments', 'last-failure.json'), 'utf8'),
+  ).toContain('attachment-disk-quota');
   await withAttachmentStore(f.machine, 'fixture-expire', async (tx) => {
     for (const row of tx.store.records) row.expiresAt = 0;
     tx.persist();

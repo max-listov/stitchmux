@@ -1,3 +1,5 @@
+import type { Prices } from '../pricing/prices.ts';
+import { type RequestCost, requestCost } from '../pricing/rates.ts';
 import {
   classifyPromptTier,
   type MachineUsageBucket,
@@ -18,7 +20,12 @@ import {
   type UsageSpeed,
 } from '../summarySchema.ts';
 import type { StreamedCachedRecord } from './cache.ts';
-import { mergeDuplicateRecords, type ScannedUsageRecord, type UsageRootSpec } from './types.ts';
+import {
+  mergeDuplicateRecords,
+  type ScannedUsageRecord,
+  type UsageRootSpec,
+  YieldTimer,
+} from './types.ts';
 
 const QUARTER_HOUR_MS = 15 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -49,7 +56,9 @@ export interface AggregateMachineUsageInput {
   retryAfterMs: number | null;
   scanDurationMs: number;
   sources: readonly SourceScanState[];
-  records: Iterable<StreamedCachedRecord>;
+  pages: Iterable<readonly StreamedCachedRecord[]>;
+  signal?: AbortSignal;
+  prices: Prices;
   maxBytes?: number;
 }
 
@@ -90,7 +99,10 @@ function emptyTotals(): MachineUsageTokenTotals {
   };
 }
 
-function addTotals(target: MachineUsageTokenTotals, delta: MachineUsageTokenTotals): void {
+function addTotals(
+  target: MachineUsageTokenTotals,
+  delta: MachineUsageTokenTotals,
+): void {
   target.uncachedInputTokens += delta.uncachedInputTokens;
   target.cachedInputTokens += delta.cachedInputTokens;
   target.cacheCreationTokens += delta.cacheCreationTokens;
@@ -109,6 +121,54 @@ function worstStatus(statuses: readonly UsageSourceStatus[]): UsageSourceStatus 
   return 'ok';
 }
 
+/** The money of one slice. A single request without a known price leaves the slice without one. */
+interface Priced {
+  known: boolean;
+  cost: RequestCost;
+  cacheSavedUsd: number;
+}
+
+const noMoney = (): Priced => ({
+  known: true,
+  cost: { inputUsd: 0, cacheReadUsd: 0, cacheWriteUsd: 0, outputUsd: 0 },
+  cacheSavedUsd: 0,
+});
+
+function addCost(priced: Priced, record: ScannedUsageRecord, prices: Prices): void {
+  if (record.reportedCostUsd !== null) return;
+  const rates = prices.rates(record.rateModel ?? record.model);
+  const request = rates === null ? null : requestCost(rates, record.totals, record.speed);
+  if (request === null) {
+    priced.known = false;
+    return;
+  }
+  priced.cost.inputUsd += request.cost.inputUsd;
+  priced.cost.cacheReadUsd += request.cost.cacheReadUsd;
+  priced.cost.cacheWriteUsd += request.cost.cacheWriteUsd;
+  priced.cost.outputUsd += request.cost.outputUsd;
+  priced.cacheSavedUsd += request.cacheSavedUsd;
+}
+
+/** A millionth of a dollar is more than anybody reads; more digits only make the answer longer. */
+const usd = (value: number): number => Math.round(value * 1e6) / 1e6;
+
+function money(slice: { reportedCostUsd: number | null; priced: Priced }) {
+  if (slice.reportedCostUsd !== null)
+    return { costUsd: slice.reportedCostUsd, cost: null, cacheSavedUsd: null };
+  if (!slice.priced.known) return { costUsd: null, cost: null, cacheSavedUsd: null };
+  const { inputUsd, cacheReadUsd, cacheWriteUsd, outputUsd } = slice.priced.cost;
+  return {
+    costUsd: usd(inputUsd + cacheReadUsd + cacheWriteUsd + outputUsd),
+    cost: {
+      inputUsd: usd(inputUsd),
+      cacheReadUsd: usd(cacheReadUsd),
+      cacheWriteUsd: usd(cacheWriteUsd),
+      outputUsd: usd(outputUsd),
+    },
+    cacheSavedUsd: usd(slice.priced.cacheSavedUsd),
+  };
+}
+
 interface MutableBucket {
   sourceFingerprint: string;
   day: string;
@@ -121,6 +181,7 @@ interface MutableBucket {
   costBasis: UsageCostBasis;
   totals: MachineUsageTokenTotals;
   reportedCostUsd: number | null;
+  priced: Priced;
   records: number;
   sessions: Set<string>;
 }
@@ -135,8 +196,40 @@ interface MutableUnattributed {
   costBasis: UsageCostBasis;
   totals: MachineUsageTokenTotals;
   reportedCostUsd: number | null;
+  priced: Priced;
   records: number;
   sessions: Set<string>;
+}
+
+/** Every request once: the copies of it in other files and roots merge into one. */
+export async function mergedRecords(
+  pages: Iterable<readonly StreamedCachedRecord[]>,
+  yielder: YieldTimer,
+  options: { models?: readonly string[]; signal?: AbortSignal | undefined } = {},
+): Promise<Iterable<StreamedCachedRecord>> {
+  const models = options.models ? new Set(options.models) : null;
+  const merged = new Map<string, StreamedCachedRecord>();
+  for (const page of pages) {
+    for (const { sourceFingerprint, record } of page) {
+      if (
+        models !== null &&
+        !models.has(record.model) &&
+        (record.rateModel === null || !models.has(record.rateModel))
+      )
+        continue;
+      const key = `${record.provider}\0${record.dedupeKey}`;
+      const held = merged.get(key);
+      if (held === undefined) {
+        merged.set(key, { sourceFingerprint, record });
+        continue;
+      }
+      held.record = mergeDuplicateRecords(held.record, record);
+      if (sourceFingerprint < held.sourceFingerprint)
+        held.sourceFingerprint = sourceFingerprint;
+    }
+    await yielder.maybeYield(options.signal);
+  }
+  return merged.values();
 }
 
 /**
@@ -145,39 +238,23 @@ interface MutableUnattributed {
  * 1. Deduplicates overlapping records sharing `(provider, dedupeKey)` across files/roots via
  *    per-channel maximum (so streaming copies, forked Codex rollouts, Antigravity retries, and
  *    OpenCode v1/v2 overlaps are never double-counted).
- * 2. Classifies `promptTier` and `costBasis` per record before bucketing so downstream pricing
- *    engines (e.g. a downstream hub + LiteLLM) preserve tiered context pricing and reported-cost shares.
+ * 2. Prices every request on its own before bucketing: the price of a long prompt starts at another
+ *    length for each model, so it cannot be told from the sum of a day.
  * 3. Computes exact `distinctSessions` per source, per provider, and across the whole machine.
  * 4. Enforces `maxBytes` fail-closed with explicit `truncated` / `omittedBuckets` markers.
  */
-export function aggregateMachineUsage(input: AggregateMachineUsageInput): MachineUsageSummary {
+export async function aggregateMachineUsage(
+  input: AggregateMachineUsageInput,
+): Promise<MachineUsageSummary> {
+  // A quarter of a busy machine is some half a million records: the daemon answers others meanwhile.
+  const yielder = new YieldTimer();
   const maxBytes = input.maxBytes ?? USAGE_SUMMARY_MAX_BYTES;
   const toDay = makeDayFormatter(input.timezone);
-  const modelFilter = input.models ? new Set(input.models) : null;
 
-  // Step 1: Global cross-file deduplication by `(provider, dedupeKey)`.
-  const deduped = new Map<string, { sourceFingerprint: string; record: ScannedUsageRecord }>();
-  for (const item of input.records) {
-    const rec = item.record;
-    if (modelFilter !== null) {
-      if (
-        !modelFilter.has(rec.model) &&
-        (rec.rateModel === null || !modelFilter.has(rec.rateModel))
-      ) {
-        continue;
-      }
-    }
-    const globalKey = `${rec.provider}\0${rec.dedupeKey}`;
-    const existing = deduped.get(globalKey);
-    if (existing) {
-      existing.record = mergeDuplicateRecords(existing.record, rec);
-      if (item.sourceFingerprint < existing.sourceFingerprint) {
-        existing.sourceFingerprint = item.sourceFingerprint;
-      }
-    } else {
-      deduped.set(globalKey, { sourceFingerprint: item.sourceFingerprint, record: rec });
-    }
-  }
+  const deduped = await mergedRecords(input.pages, yielder, {
+    ...(input.models ? { models: input.models } : {}),
+    signal: input.signal,
+  });
 
   const sourceStateByFp = new Map<string, SourceScanState>();
   for (const s of input.sources) sourceStateByFp.set(s.root.fingerprint, s);
@@ -189,7 +266,9 @@ export function aggregateMachineUsage(input: AggregateMachineUsageInput): Machin
   const recordsByProvider = new Map<UsageProvider, number>();
   const allMachineSessions = new Set<string>();
 
-  for (const { sourceFingerprint, record } of deduped.values()) {
+  let added = 0;
+  for (const { sourceFingerprint, record } of deduped) {
+    if ((++added & 2047) === 0) await yielder.maybeYield(input.signal);
     const promptTier = classifyPromptTier(promptTokensOf(record.totals));
     const costBasis: UsageCostBasis =
       record.reportedCostUsd !== null ? 'provider-reported' : 'unreported';
@@ -209,12 +288,14 @@ export function aggregateMachineUsage(input: AggregateMachineUsageInput): Machin
           costBasis,
           totals: emptyTotals(),
           reportedCostUsd: costBasis === 'provider-reported' ? 0 : null,
+          priced: noMoney(),
           records: 0,
           sessions: new Set(),
         };
         unattributedMap.set(uKey, u);
       }
       addTotals(u.totals, record.totals);
+      addCost(u.priced, record, input.prices);
       if (u.reportedCostUsd !== null && record.reportedCostUsd !== null) {
         u.reportedCostUsd += record.reportedCostUsd;
       }
@@ -223,10 +304,12 @@ export function aggregateMachineUsage(input: AggregateMachineUsageInput): Machin
       continue;
     }
 
-    if (record.timestampMs < input.sinceMs || record.timestampMs >= input.untilMs) continue;
+    if (record.timestampMs < input.sinceMs || record.timestampMs >= input.untilMs)
+      continue;
 
     const day = toDay(record.timestampMs);
-    const hourStart = input.resolution === 'hour' ? utcHourStart(record.timestampMs) : null;
+    const hourStart =
+      input.resolution === 'hour' ? utcHourStart(record.timestampMs) : null;
     const bKey = `${sourceFingerprint}\0${day}\0${hourStart ?? ''}\0${record.provider}\0${record.model}\0${record.rateModel ?? ''}\0${record.speed}\0${promptTier}\0${costBasis}`;
     let b = bucketsMap.get(bKey);
     if (!b) {
@@ -242,12 +325,14 @@ export function aggregateMachineUsage(input: AggregateMachineUsageInput): Machin
         costBasis,
         totals: emptyTotals(),
         reportedCostUsd: costBasis === 'provider-reported' ? 0 : null,
+        priced: noMoney(),
         records: 0,
         sessions: new Set(),
       };
       bucketsMap.set(bKey, b);
     }
     addTotals(b.totals, record.totals);
+    addCost(b.priced, record, input.prices);
     if (b.reportedCostUsd !== null && record.reportedCostUsd !== null) {
       b.reportedCostUsd += record.reportedCostUsd;
     }
@@ -269,14 +354,19 @@ export function aggregateMachineUsage(input: AggregateMachineUsageInput): Machin
       provSet.add(record.sessionId);
       allMachineSessions.add(`${record.provider}\0${record.sessionId}`);
     }
-    recordsByProvider.set(record.provider, (recordsByProvider.get(record.provider) ?? 0) + 1);
+    recordsByProvider.set(
+      record.provider,
+      (recordsByProvider.get(record.provider) ?? 0) + 1,
+    );
   }
 
   const allBuckets: MachineUsageBucket[] = [...bucketsMap.values()]
     .map((b) => {
       const src = sourceStateByFp.get(b.sourceFingerprint);
       const coverage: 'full' | 'partial' =
-        src && src.status === 'ok' && !src.refreshing && !input.provisional ? 'full' : 'partial';
+        src && src.status === 'ok' && !src.refreshing && !input.provisional
+          ? 'full'
+          : 'partial';
       return {
         sourceFingerprint: b.sourceFingerprint,
         day: b.day,
@@ -289,6 +379,7 @@ export function aggregateMachineUsage(input: AggregateMachineUsageInput): Machin
         costBasis: b.costBasis,
         totals: b.totals,
         reportedCostUsd: b.reportedCostUsd,
+        ...money(b),
         records: b.records,
         sessions: b.sessions.size,
         coverage,
@@ -318,6 +409,7 @@ export function aggregateMachineUsage(input: AggregateMachineUsageInput): Machin
       costBasis: u.costBasis,
       totals: u.totals,
       reportedCostUsd: u.reportedCostUsd,
+      ...money(u),
       records: u.records,
       sessions: u.sessions.size,
     }))
@@ -378,6 +470,7 @@ export function aggregateMachineUsage(input: AggregateMachineUsageInput): Machin
     truncated: false,
     omittedBuckets: 0,
     distinctSessions: allMachineSessions.size,
+    prices: { source: input.prices.source, asOf: input.prices.asOf },
     buckets: [],
     unattributed: [],
     providers,
@@ -402,7 +495,9 @@ export function aggregateMachineUsage(input: AggregateMachineUsageInput): Machin
   }
 
   const omittedBuckets =
-    allBuckets.length - keptBuckets.length + (allUnattributed.length - keptUnattributed.length);
+    allBuckets.length -
+    keptBuckets.length +
+    (allUnattributed.length - keptUnattributed.length);
   return MachineUsageSummarySchema.parse({
     ...basePayload,
     buckets: keptBuckets,

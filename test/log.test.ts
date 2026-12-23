@@ -1,5 +1,12 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -155,7 +162,10 @@ test('the real log sink redacts nested credentials and retains useful diagnostic
   log.error({
     msg: 'request failed',
     status: 503,
-    nested: { token: 'synthetic-token', STITCHMUX_CHAT_CREDENTIAL: 'synthetic-capability' },
+    nested: {
+      token: 'synthetic-token',
+      STITCHMUX_CHAT_CREDENTIAL: 'synthetic-capability',
+    },
     apiKey: 'synthetic-key',
     url: 'https://example.com/resource?token=synthetic-query',
   });
@@ -192,7 +202,13 @@ test('one adversarial log entry stays within 16 KiB including its sink envelope'
 });
 
 test('caller fields cannot forge the sink identity and stderr failure cannot escape', () => {
-  log.info({ msg: 'real identity', level: 'error', pid: -1, ts: 'fake-time', src: 'fake-source' });
+  log.info({
+    msg: 'real identity',
+    level: 'error',
+    pid: -1,
+    ts: 'fake-time',
+    src: 'fake-source',
+  });
   const body = readFileSync(LOG_FILE, 'utf8');
   expect(body).toContain('"level":"info"');
   expect(body).not.toContain('"pid":-1');

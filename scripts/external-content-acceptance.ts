@@ -32,7 +32,10 @@ try {
     page.outcome === 'available' && page.entries.length > 0,
     'Existing external history is unavailable',
   );
-  check(JSON.stringify(page.target) === JSON.stringify(target), 'External identity changed');
+  check(
+    JSON.stringify(page.target) === JSON.stringify(target),
+    'External identity changed',
+  );
   check(
     Object.values(capabilities.control).every((op) => !op.supported),
     'Read granted writer authority',

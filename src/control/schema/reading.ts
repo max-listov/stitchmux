@@ -11,7 +11,9 @@ export const IdentityWhoisReadSchema = z
   })
   .strict();
 
-export const IdentityListReadSchema = z.object({ local: z.boolean().default(false) }).strict();
+export const IdentityListReadSchema = z
+  .object({ local: z.boolean().default(false) })
+  .strict();
 
 export const ExactMessageReadSchema = z
   .object({
@@ -28,6 +30,10 @@ export const ChatLogReadSchema = z
     limit: z.int().min(1).max(1000).default(30),
     /** Merge every other machine's log in; otherwise only this machine's. */
     fleet: z.boolean().default(false),
+    /** Nothing written after this moment; its own letters are included, a page may begin among them. */
+    until: z.iso.datetime().nullable().default(null),
+    /** Only letters from or to this session, `machine:session`; with two, the letters between them. */
+    between: z.array(z.string().min(1).max(256)).max(2).default([]),
   })
   .strict();
 

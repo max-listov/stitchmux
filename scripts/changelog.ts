@@ -20,7 +20,8 @@ export function rollChangelogText(
   const bodyEnd = nextSection === -1 ? src.length : nextSection;
   const unreleased = src.slice(afterHeader, bodyEnd).trim();
   const trimmedNotes = notes.trim();
-  const hasLeadingSummary = unreleased !== '' && extractChangelogSummary(unreleased) !== null;
+  const hasLeadingSummary =
+    unreleased !== '' && extractChangelogSummary(unreleased) !== null;
   const merged = hasLeadingSummary
     ? unreleased
     : [trimmedNotes, unreleased].filter((s) => s !== '').join('\n\n');

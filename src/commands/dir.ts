@@ -27,7 +27,11 @@ export async function cmdDir(args: string[]): Promise<number> {
   const [target, path] = parseFlags('dir', args, [0, 2]).positionals;
   if (target === undefined) return listDirs();
 
-  const forwarded = await forwardIfRemote(target, 'dir', path === undefined ? [] : [path]);
+  const forwarded = await forwardIfRemote(
+    target,
+    'dir',
+    path === undefined ? [] : [path],
+  );
   if (forwarded.done) return forwarded.code;
   const { m, session: name } = forwarded;
 
@@ -96,7 +100,9 @@ export async function cmdDir(args: string[]): Promise<number> {
   log.info({ msg: 'session directory declared', name });
   // Sessions sharing a directory are a normal arrangement — two agents on one checkout — and only
   // the named one moves. Saying which others stayed is cheaper than the operator discovering it.
-  const sharing = sessions.filter((s) => s.name !== name && s.dir === previous).map((s) => s.name);
+  const sharing = sessions
+    .filter((s) => s.name !== name && s.dir === previous)
+    .map((s) => s.name);
   await printLine(`${name}: ${previous} → ${path}`);
   if (carried?.moved) await printLine(`  conversation carried: ${carried.to}`);
   await printLine(

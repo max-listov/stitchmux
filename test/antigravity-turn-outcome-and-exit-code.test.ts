@@ -1,9 +1,19 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, unlinkSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ExecutorErrorKindSchema, ExecutorThreadDispositionSchema } from 'stitchkit/agent-executor';
+import {
+  ExecutorErrorKindSchema,
+  ExecutorThreadDispositionSchema,
+} from 'stitchkit/agent-executor';
 import type { AcpPromptOutcomeOverride } from 'stitchkit/agent-executor/acp';
 import { z } from 'zod';
 import { AntigravityBackgroundTracker } from '../src/agent/antigravity/background.ts';
@@ -17,12 +27,15 @@ import {
   resolveAntigravityToolOutcome,
 } from '../src/agent/antigravity/toolExitCode.ts';
 import {
-  type AntigravityTurnOutcomeResult,
   createAntigravityWatchPromptOutcome,
   hasAntigravityPlannerResponseDoneAfter,
-  inspectAntigravityTurnOutcome,
   readAntigravityLastStepIndex,
 } from '../src/agent/antigravity/turnOutcome.ts';
+import {
+  type AntigravityTurnOutcomeResult,
+  inspectAntigravityTurnOutcome,
+} from '../src/agent/antigravity/turnOutcomeParse.ts';
+import { instance, present } from './helpers/present.ts';
 
 // Exact mirror of StitchKit's strict runtime schema for AcpWatchPromptOutcome overrides.
 const StrictAcpPromptOutcomeOverrideSchema = z.strictObject({
@@ -51,7 +64,9 @@ interface StepRowInput {
   readonly payload?: string | Uint8Array | null;
 }
 
-function withTempProfile(fn: (dataDir: string) => void | Promise<void>): Promise<void> | void {
+function withTempProfile(
+  fn: (dataDir: string) => void | Promise<void>,
+): Promise<void> | void {
   const dir = mkdtempSync(join(tmpdir(), 'stitchmux-agy-outcome-'));
   const cleanup = () => rmSync(dir, { recursive: true, force: true });
   try {
@@ -117,7 +132,10 @@ function writeConversationDb(
   return dbPath;
 }
 
-function buildVerificationPayload(validationUrl: string | undefined, compact: boolean): string {
+function buildVerificationPayload(
+  validationUrl: string | undefined,
+  compact: boolean,
+): string {
   const body = {
     error: {
       code: 403,
@@ -142,8 +160,14 @@ function assertStrictOverride(
 ): AcpPromptOutcomeOverride {
   expect(override).toBeDefined();
   const parsed = StrictAcpPromptOutcomeOverrideSchema.parse(override);
-  const keys = Object.keys(override as unknown as Record<string, unknown>);
-  for (const forbidden of ['resetsAt', 'validationUrl', 'transientResume', 'retryable', 'code']) {
+  const keys = Object.keys(present(override, 'an override'));
+  for (const forbidden of [
+    'resetsAt',
+    'validationUrl',
+    'transientResume',
+    'retryable',
+    'code',
+  ]) {
     expect(keys).not.toContain(forbidden);
   }
   return parsed;
@@ -174,7 +198,9 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
             'Error 429, Message: Quota exhausted, Status: RESOURCE_EXHAUSTED, details:[reason:QUOTA_EXHAUSTED quotaResetTimeStamp:2026-12-10T14:30:00Z]',
         },
       ]);
-      const quotaIsoOverride = assertStrictOverride(await check({ stopReason: 'end_turn' }));
+      const quotaIsoOverride = assertStrictOverride(
+        await check({ stopReason: 'end_turn' }),
+      );
       expect(quotaIsoOverride.errorKind).toBe('rateLimited');
       expect(quotaIsoOverride.threadDisposition).toBe('reusable');
       expect(observed.at(-1)).toMatchObject({
@@ -228,7 +254,9 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
         ],
       ] as const) {
         check = await watch({ sessionId, turnId: `t-sig-${idx}`, generation: 1 });
-        writeConversationDb(dataDir, sessionId, [{ idx, stepType: ERROR_MESSAGE_STEP, payload }]);
+        writeConversationDb(dataDir, sessionId, [
+          { idx, stepType: ERROR_MESSAGE_STEP, payload },
+        ]);
         const sigOverride = assertStrictOverride(await check({ stopReason: 'end_turn' }));
         expect(sigOverride.errorKind).toBe('restartRecommended');
         expect(sigOverride.threadDisposition).toBe('broken');
@@ -242,21 +270,37 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
       const urlCases = [
         [7, VERIFICATION_URL, false, VERIFICATION_URL],
         [8, CLASSIC_VERIFICATION_URL, true, CLASSIC_VERIFICATION_URL],
-        [9, 'http://accounts.google.com/v3/signin/continue?plt=insecure', false, undefined],
+        [
+          9,
+          'http://accounts.google.com/v3/signin/continue?plt=insecure',
+          false,
+          undefined,
+        ],
         [
           10,
           'https://accounts.google.com.example.invalid/v3/signin/continue?plt=spoof',
           false,
           undefined,
         ],
-        [11, 'https://accounts.google.com/v3/signin/continue?plt=ctrl\u0007', false, undefined],
+        [
+          11,
+          'https://accounts.google.com/v3/signin/continue?plt=ctrl\u0007',
+          false,
+          undefined,
+        ],
       ] as const;
       for (const [idx, url, compact, expectedUrl] of urlCases) {
         check = await watch({ sessionId, turnId: `t-verify-${idx}`, generation: 1 });
         writeConversationDb(dataDir, sessionId, [
-          { idx, stepType: ERROR_MESSAGE_STEP, payload: buildVerificationPayload(url, compact) },
+          {
+            idx,
+            stepType: ERROR_MESSAGE_STEP,
+            payload: buildVerificationPayload(url, compact),
+          },
         ]);
-        const verifyOverride = assertStrictOverride(await check({ stopReason: 'end_turn' }));
+        const verifyOverride = assertStrictOverride(
+          await check({ stopReason: 'end_turn' }),
+        );
         expect(verifyOverride.errorKind).toBe('authRequired');
         expect(verifyOverride.threadDisposition).toBe('reusable');
         expect(observed.at(-1)?.code).toBe('validation-required');
@@ -289,10 +333,13 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
         {
           idx: 14,
           stepType: ERROR_MESSAGE_STEP,
-          payload: 'Error 404, Message: Requested entity was not found., Status: NOT_FOUND',
+          payload:
+            'Error 404, Message: Requested entity was not found., Status: NOT_FOUND',
         },
       ]);
-      const transientOverride = assertStrictOverride(await check({ stopReason: 'end_turn' }));
+      const transientOverride = assertStrictOverride(
+        await check({ stopReason: 'end_turn' }),
+      );
       expect(transientOverride.errorKind).toBe('restartRecommended');
       expect(observed.at(-1)).toMatchObject({
         code: 'transient-404',
@@ -310,7 +357,9 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
           payload: 'Error 404, Message: Unknown model., Status: NOT_FOUND',
         },
       ]);
-      const hard404Override = assertStrictOverride(await check({ stopReason: 'end_turn' }));
+      const hard404Override = assertStrictOverride(
+        await check({ stopReason: 'end_turn' }),
+      );
       expect(hard404Override.errorKind).toBe('unhandled');
       expect(observed.at(-1)?.code).toBe('api-error');
       expect(observed.at(-1)?.transientResume).toBeUndefined();
@@ -325,7 +374,9 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
           payload: 'Error 502, Message: Bad Gateway, Status: 502 Bad Gateway',
         },
       ]);
-      const fiveXxOverride = assertStrictOverride(await check({ stopReason: 'end_turn' }));
+      const fiveXxOverride = assertStrictOverride(
+        await check({ stopReason: 'end_turn' }),
+      );
       expect(fiveXxOverride.errorKind).toBe('restartRecommended');
       expect(observed.at(-1)).toMatchObject({
         code: 'upstream-5xx',
@@ -335,7 +386,12 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
       // 7. Normal PLANNER_RESPONSE DONE -> fail-open (undefined).
       check = await watch({ sessionId, turnId: 't-ok', generation: 1 });
       writeConversationDb(dataDir, sessionId, [
-        { idx: 18, stepType: PLANNER_RESPONSE_STEP, status: STEP_STATUS_DONE, payload: 'all good' },
+        {
+          idx: 18,
+          stepType: PLANNER_RESPONSE_STEP,
+          status: STEP_STATUS_DONE,
+          payload: 'all good',
+        },
       ]);
       expect(await check({ stopReason: 'end_turn' })).toBeUndefined();
     });
@@ -391,13 +447,22 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
       ]);
       const gen2Ok = await watch({ sessionId, turnId: 'turn-recover', generation: 2 });
       writeConversationDb(dataDir, sessionId, [
-        { idx: 4, stepType: PLANNER_RESPONSE_STEP, status: STEP_STATUS_DONE, payload: 'recovered' },
+        {
+          idx: 4,
+          stepType: PLANNER_RESPONSE_STEP,
+          status: STEP_STATUS_DONE,
+          payload: 'recovered',
+        },
       ]);
       expect(await gen1Err({ stopReason: 'end_turn' })).toBeUndefined();
       expect(await gen2Ok({ stopReason: 'end_turn' })).toBeUndefined();
 
       // Replaced DB inode between watch and check -> fail-open (undefined).
-      const beforeReplaceCheck = await watch({ sessionId, turnId: 'turn-inode', generation: 1 });
+      const beforeReplaceCheck = await watch({
+        sessionId,
+        turnId: 'turn-inode',
+        generation: 1,
+      });
       const dbPath = join(dataDir, 'conversations', `${sessionId}.db`);
       const tempSwap = join(dataDir, 'conversations', `${sessionId}.swap.db`);
       const swapDb = new Database(tempSwap, { create: true });
@@ -416,7 +481,10 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
 
   test('stays fail-open on missing DB, missing steps table, invalid sessionId, symlinks, and works with WAL DBs', async () => {
     await withTempProfile(async (dataDir) => {
-      const watch = createAntigravityWatchPromptOutcome({ dataDir, now: () => FIXED_NOW_MS });
+      const watch = createAntigravityWatchPromptOutcome({
+        dataDir,
+        now: () => FIXED_NOW_MS,
+      });
 
       // Missing DB: end_turn -> undefined, refusal -> quota-exhausted.
       const missingCheck = await watch({
@@ -425,7 +493,9 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
         generation: 1,
       });
       expect(await missingCheck({ stopReason: 'end_turn' })).toBeUndefined();
-      const refusalOverride = assertStrictOverride(await missingCheck({ stopReason: 'refusal' }));
+      const refusalOverride = assertStrictOverride(
+        await missingCheck({ stopReason: 'refusal' }),
+      );
       expect(refusalOverride.errorKind).toBe('rateLimited');
 
       // Invalid session ID (path traversal) -> fail-open.
@@ -464,14 +534,20 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
           generation: 1,
         });
         expect(await symlinkCheck({ stopReason: 'end_turn' })).toBeUndefined();
-        expect(hasAntigravityPlannerResponseDoneAfter(dataDir, 'symlink-session', -1)).toBe(false);
+        expect(
+          hasAntigravityPlannerResponseDoneAfter(dataDir, 'symlink-session', -1),
+        ).toBe(false);
       } finally {
         rmSync(outsideDir, { recursive: true, force: true });
       }
 
       // WAL mode DB created after watch() (first turn of a fresh session).
       const walSession = 'wal-session';
-      const walCheck = await watch({ sessionId: walSession, turnId: 't5', generation: 1 });
+      const walCheck = await watch({
+        sessionId: walSession,
+        turnId: 't5',
+        generation: 1,
+      });
       writeConversationDb(
         dataDir,
         walSession,
@@ -484,7 +560,9 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
         ],
         { wal: true },
       );
-      const walOverride = assertStrictOverride(await walCheck({ stopReason: 'end_turn' }));
+      const walOverride = assertStrictOverride(
+        await walCheck({ stopReason: 'end_turn' }),
+      );
       expect(walOverride.errorKind).toBe('restartRecommended');
     });
   });
@@ -498,7 +576,12 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
       // PLANNER_RESPONSE DONE at idx 2 -> true after idx 1, false after idx 2.
       writeConversationDb(dataDir, sessionId, [
         { idx: 1, stepType: USER_INPUT_STEP, status: STEP_STATUS_DONE, payload: 'hi' },
-        { idx: 2, stepType: PLANNER_RESPONSE_STEP, status: STEP_STATUS_DONE, payload: 'done' },
+        {
+          idx: 2,
+          stepType: PLANNER_RESPONSE_STEP,
+          status: STEP_STATUS_DONE,
+          payload: 'done',
+        },
       ]);
       expect(readAntigravityLastStepIndex(dataDir, sessionId)).toBe(2);
       expect(hasAntigravityPlannerResponseDoneAfter(dataDir, sessionId, 1)).toBe(true);
@@ -517,8 +600,18 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
 
       // Trailing ERROR_MESSAGE after PLANNER_RESPONSE DONE -> false.
       writeConversationDb(dataDir, sessionId, [
-        { idx: 4, stepType: PLANNER_RESPONSE_STEP, status: STEP_STATUS_DONE, payload: 'reply' },
-        { idx: 5, stepType: ERROR_MESSAGE_STEP, status: STEP_STATUS_DONE, payload: 'Error 500' },
+        {
+          idx: 4,
+          stepType: PLANNER_RESPONSE_STEP,
+          status: STEP_STATUS_DONE,
+          payload: 'reply',
+        },
+        {
+          idx: 5,
+          stepType: ERROR_MESSAGE_STEP,
+          status: STEP_STATUS_DONE,
+          payload: 'Error 500',
+        },
       ]);
       expect(hasAntigravityPlannerResponseDoneAfter(dataDir, sessionId, 3)).toBe(false);
 
@@ -529,7 +622,9 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
         [{ idx: 1, stepType: PLANNER_RESPONSE_STEP, payload: 'done' }],
         { omitStatusColumn: true },
       );
-      expect(hasAntigravityPlannerResponseDoneAfter(dataDir, 'no-status-col', 0)).toBe(false);
+      expect(hasAntigravityPlannerResponseDoneAfter(dataDir, 'no-status-col', 0)).toBe(
+        false,
+      );
     });
   });
 
@@ -563,13 +658,15 @@ describe('turnOutcome: SQLite trajectory inspection and strict AcpPromptOutcomeO
 
 describe('toolExitCode: structured fields, anchored header parsing, and negative controls', () => {
   test('extracts structured exitCode / exit_code and anchored Command exited with code headers', () => {
-    expect(extractAntigravityExitCode({ exitCode: 0, stdout: 'Command exited with code 1.' })).toBe(
-      0,
-    );
+    expect(
+      extractAntigravityExitCode({ exitCode: 0, stdout: 'Command exited with code 1.' }),
+    ).toBe(0);
     expect(extractAntigravityExitCode({ exitCode: 2 })).toBe(2);
     expect(extractAntigravityExitCode({ exit_code: 127 })).toBe(127);
     expect(extractAntigravityExitCode({ exit_code: '42' })).toBe(42);
-    expect(extractAntigravityExitCode({ output: 'Command exited with code 1.\nfailed' })).toBe(1);
+    expect(
+      extractAntigravityExitCode({ output: 'Command exited with code 1.\nfailed' }),
+    ).toBe(1);
     expect(extractAntigravityExitCode('Command exited with code 1.')).toBe(1);
     expect(extractAntigravityExitCode('Command exited with code -1')).toBe(-1);
     expect(
@@ -583,10 +680,12 @@ describe('toolExitCode: structured fields, anchored header parsing, and negative
     // Command succeeded (0) while stdout printed "Exit code: 1".
     const echoedExit = 'Command exited with code 0.\nExit code: 1';
     expect(extractAntigravityExitCode(echoedExit)).toBe(0);
-    expect(resolveAntigravityToolOutcome('run_command', echoedExit, 'succeeded')).toEqual({
-      outcome: 'succeeded',
-      exitCode: 0,
-    });
+    expect(resolveAntigravityToolOutcome('run_command', echoedExit, 'succeeded')).toEqual(
+      {
+        outcome: 'succeeded',
+        exitCode: 0,
+      },
+    );
 
     // Command succeeded (0) while stdout echoed another "Command exited with code 1." line.
     const echoedHeader = 'Command exited with code 0.\nCommand exited with code 1.';
@@ -597,16 +696,24 @@ describe('toolExitCode: structured fields, anchored header parsing, and negative
     });
 
     // Unanchored "Command exited with code 1." on a later stdout line is ignored.
-    expect(extractAntigravityExitCode('hello world\nCommand exited with code 1.')).toBeNull();
+    expect(
+      extractAntigravityExitCode('hello world\nCommand exited with code 1.'),
+    ).toBeNull();
     expect(extractAntigravityExitCode('Exit code: 1')).toBeNull();
-    expect(extractAntigravityExitCode('Command exited with code 1 extra text')).toBeNull();
+    expect(
+      extractAntigravityExitCode('Command exited with code 1 extra text'),
+    ).toBeNull();
   });
 
   test('resolveAntigravityToolOutcome promotes non-zero execute tools to failed and leaves non-execute tools untouched', () => {
     for (const tool of ['run_command', 'Bash', 'exec_command', 'shell', 'local_shell']) {
       expect(isAntigravityExecuteTool(tool)).toBe(true);
       expect(
-        resolveAntigravityToolOutcome(tool, 'Command exited with code 1.\nerror', 'succeeded'),
+        resolveAntigravityToolOutcome(
+          tool,
+          'Command exited with code 1.\nerror',
+          'succeeded',
+        ),
       ).toEqual({
         outcome: 'failed',
         exitCode: 1,
@@ -620,7 +727,11 @@ describe('toolExitCode: structured fields, anchored header parsing, and negative
     // Non-execute tools ignore exit code text even when it starts with the header.
     expect(isAntigravityExecuteTool('read_file')).toBe(false);
     expect(
-      resolveAntigravityToolOutcome('read_file', 'Command exited with code 1.', 'succeeded'),
+      resolveAntigravityToolOutcome(
+        'read_file',
+        'Command exited with code 1.',
+        'succeeded',
+      ),
     ).toEqual({
       outcome: 'succeeded',
       exitCode: null,
@@ -650,10 +761,12 @@ describe('toolExitCode: structured fields, anchored header parsing, and negative
 
 describe('stdoutFilter: JSON-RPC passthrough, banner filtering, and fail-fast OAuth detection', () => {
   test('passes JSON-RPC frames through untouched, including frames whose text mentions OAuth URLs', () => {
-    expect(antigravityStdoutLineFilter('{"jsonrpc":"2.0","id":1,"result":{}}')).toBe(true);
-    expect(antigravityStdoutLineFilter('   {"jsonrpc":"2.0","method":"session/update"}')).toBe(
+    expect(antigravityStdoutLineFilter('{"jsonrpc":"2.0","id":1,"result":{}}')).toBe(
       true,
     );
+    expect(
+      antigravityStdoutLineFilter('   {"jsonrpc":"2.0","method":"session/update"}'),
+    ).toBe(true);
     expect(antigravityStdoutLineFilter('\uFEFF{"jsonrpc":"2.0","id":2}')).toBe(true);
     // Negative control: JSON-RPC frame discussing OAuth URL must NOT throw.
     expect(
@@ -673,13 +786,15 @@ describe('stdoutFilter: JSON-RPC passthrough, banner filtering, and fail-fast OA
     expect(antigravityStdoutLineFilter('')).toBe(false);
     expect(antigravityStdoutLineFilter('   \t\r')).toBe(false);
     expect(antigravityStdoutLineFilter('\u001b[0m   \u001b[0m')).toBe(false);
-    expect(antigravityStdoutLineFilter('I1210 10:00:00.123456 12345 server.go:42] starting')).toBe(
-      false,
-    );
+    expect(
+      antigravityStdoutLineFilter('I1210 10:00:00.123456 12345 server.go:42] starting'),
+    ).toBe(false);
     expect(antigravityStdoutLineFilter('[agy] Starting ACP server')).toBe(false);
     expect(antigravityStdoutLineFilter('[antigravity] profile ready')).toBe(false);
     expect(antigravityStdoutLineFilter('Warning: experimental flag enabled')).toBe(false);
-    expect(antigravityStdoutLineFilter('(node:12345) ExperimentalWarning: SQLite')).toBe(false);
+    expect(antigravityStdoutLineFilter('(node:12345) ExperimentalWarning: SQLite')).toBe(
+      false,
+    );
   });
 
   test('throws actionable AntigravityInteractiveAuthError on OAuth prompts without leaking query params', () => {
@@ -698,7 +813,7 @@ describe('stdoutFilter: JSON-RPC passthrough, banner filtering, and fail-fast OA
       }
       expect(caught).toBeInstanceOf(AntigravityInteractiveAuthError);
       expect(caught).toBeInstanceOf(Error);
-      const message = (caught as Error).message;
+      const message = instance(caught, Error).message;
       expect(message).toContain('OAuth');
       expect(message).not.toContain('secret-id');
       expect(message).not.toContain('secret-state');
@@ -707,6 +822,8 @@ describe('stdoutFilter: JSON-RPC passthrough, banner filtering, and fail-fast OA
   });
 
   test('passes unknown non-JSON lines through so the JSON-RPC parser fails closed', () => {
-    expect(antigravityStdoutLineFilter('fatal error: unexpected runtime panic')).toBe(true);
+    expect(antigravityStdoutLineFilter('fatal error: unexpected runtime panic')).toBe(
+      true,
+    );
   });
 });

@@ -6,7 +6,8 @@ import { withLock } from '../util/lock.ts';
 import { log } from '../util/log.ts';
 import { discoverTargets, type QuotaTarget } from './discover.ts';
 import { loginTouchedAt } from './loginFiles.ts';
-import { type ProbeOutcome, probe } from './probe.ts';
+import { probe } from './probe.ts';
+import type { ProbeOutcome } from './probeEnv.ts';
 import { type QuotaRecord, readQuotaRecord, writeQuotaRecord } from './store.ts';
 import { profileViews } from './view.ts';
 
@@ -33,7 +34,10 @@ export type QuotaProbeSkipReason = 'off' | 'fresh' | 'backing-off';
 
 /** A failed profile whose login was written after its last attempt is asked again at once: that is
  *  someone signing in, and an hour of back-off earned while signed out must not hide it. */
-export function loginTouchedSince(record: QuotaRecord | null, touchedAt: number | null): boolean {
+export function loginTouchedSince(
+  record: QuotaRecord | null,
+  touchedAt: number | null,
+): boolean {
   if (record === null || record.failures === 0 || touchedAt === null) return false;
   return touchedAt > Date.parse(record.attemptedAt);
 }
@@ -48,7 +52,11 @@ export function backoffMs(failures: number): number {
 }
 
 /** Whether a measurement is too old to stand, or describes a window that has since ended. */
-export function measurementDue(limits: PlanLimits | null, now: number, refreshMs: number): boolean {
+export function measurementDue(
+  limits: PlanLimits | null,
+  now: number,
+  refreshMs: number,
+): boolean {
   if (limits === null) return true;
   const age = now - Date.parse(limits.observedAt);
   if (age >= refreshMs) return true;
@@ -84,11 +92,15 @@ export function quotaProbeSkipReason(input: {
   if (input.identityChanged) return null;
   if (loginTouchedSince(input.record, input.loginTouchedAt ?? null)) return null;
   if (input.record !== null && input.record.failures > 0) {
-    if (input.now - Date.parse(input.record.attemptedAt) < backoffMs(input.record.failures)) {
+    if (
+      input.now - Date.parse(input.record.attemptedAt) <
+      backoffMs(input.record.failures)
+    ) {
       return 'backing-off';
     }
   }
-  if (!measurementDue(input.record?.limits ?? null, input.now, input.refreshMs)) return 'fresh';
+  if (!measurementDue(input.record?.limits ?? null, input.now, input.refreshMs))
+    return 'fresh';
   return null;
 }
 
@@ -149,7 +161,9 @@ export async function refreshQuota(
   const ask = opts.ask ?? probe;
   const refreshMs = m.quota.refreshMinutes * MINUTE;
   const scan = opts.scan ?? true;
-  const views = new Map(profileViews(m, sessions, { scan }).map((view) => [view.key, view]));
+  const views = new Map(
+    profileViews(m, sessions, { scan }).map((view) => [view.key, view]),
+  );
   const out: RefreshOutcome[] = [];
   for (const target of discoverTargets(m, sessions, { scan })) {
     opts.signal?.throwIfAborted();

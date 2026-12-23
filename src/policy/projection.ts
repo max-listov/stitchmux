@@ -3,8 +3,11 @@ import type { ManagedRuntimeRead } from '../runtime/schema.ts';
 import { readLifecycleBlockForSession } from '../session/lifecycleBlocks.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { policyUnavailableReason } from './errors.ts';
-import type { ApplicationPolicyEvidence, ApplicationPolicyMetadata } from './schema.ts';
-import { ApplicationPolicyEvidenceSchema } from './schema.ts';
+import {
+  type ApplicationPolicyEvidence,
+  ApplicationPolicyEvidenceSchema,
+  type ApplicationPolicyMetadata,
+} from './reference.ts';
 
 /**
  * The policy code behind a session that is blocked, when that is why it is blocked.
@@ -14,7 +17,10 @@ import { ApplicationPolicyEvidenceSchema } from './schema.ts';
  * one place a caller looks. What survives the dead worker is the lifecycle block's message, and the
  * code travels in it.
  */
-export function blockedPolicyReason(m: MachineConfig, session: Session): string | undefined {
+export function blockedPolicyReason(
+  m: MachineConfig,
+  session: Session,
+): string | undefined {
   try {
     return policyUnavailableReason(readLifecycleBlockForSession(m, session)?.error);
   } catch {
@@ -37,8 +43,10 @@ export function projectApplicationPolicy(
   native?: ApplicationPolicyEvidence,
   availabilityReason?: string | null,
 ): ApplicationPolicyEvidence {
-  const matching = native !== undefined && stableJson(native.policy) === stableJson(metadata);
-  const state = availability !== 'live' ? 'unavailable' : matching ? native.state : 'desired';
+  const matching =
+    native !== undefined && stableJson(native.policy) === stableJson(metadata);
+  const state =
+    availability !== 'live' ? 'unavailable' : matching ? native.state : 'desired';
   const reason =
     availability !== 'live'
       ? (availabilityReason ?? availability)
@@ -73,7 +81,9 @@ export function sessionApplicationPolicy(
       metadata,
       read?.status ?? 'unavailable',
       read?.snapshot?.applicationPolicy,
-      read?.status === 'live' ? read.reason : (blockedPolicyReason(m, session) ?? read?.reason),
+      read?.status === 'live'
+        ? read.reason
+        : (blockedPolicyReason(m, session) ?? read?.reason),
     ),
   };
 }

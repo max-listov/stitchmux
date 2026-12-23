@@ -45,7 +45,8 @@ export function addUsage(target: UsageAggregate, fact: UsageFact, sign: number) 
       (c) => c.currency === cost.currency && c.provenance === (cost.provenance ?? null),
     );
     if (!row) {
-      if (target.costs.length >= 32) throw new Error('Usage currency dimension limit exceeded');
+      if (target.costs.length >= 32)
+        throw new Error('Usage currency dimension limit exceeded');
       row = {
         currency: cost.currency,
         reported: 0,
@@ -55,7 +56,8 @@ export function addUsage(target: UsageAggregate, fact: UsageFact, sign: number) 
       target.costs.push(row);
     }
     row.reported = Math.max(0, row.reported + sign * cost.value);
-    if (!Number.isFinite(row.reported)) throw new Error('Usage cost exceeds numeric range');
+    if (!Number.isFinite(row.reported))
+      throw new Error('Usage cost exceeds numeric range');
     row.observations += sign;
     target.costs = target.costs.filter((c) => c.observations > 0);
   }

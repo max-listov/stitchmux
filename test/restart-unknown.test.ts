@@ -16,7 +16,9 @@ const row = (extra: Record<string, unknown> = {}) =>
 test('a row whose restart effect could not be measured says so, not "nothing to pick up"', () => {
   const line = formatFleetSession(
     'host-a',
-    row({ staleUnknown: 'launch recipe cannot be built: Native executable is unavailable' }),
+    row({
+      staleUnknown: 'launch recipe cannot be built: Native executable is unavailable',
+    }),
   );
   expect(line).toContain('⟳ ?');
 });

@@ -44,7 +44,10 @@ test('the lifecycle resource persists forced shutdown and a new run after restar
   const result = await application.shutdown({ signal: abort.signal });
   expect(result.outcome).toBe('forced');
   expect((await ledger.current())?.termination).toBe('forced');
-  const restarted = createApplication({ id: 'restarted-lifecycle', resources: [resource] });
+  const restarted = createApplication({
+    id: 'restarted-lifecycle',
+    resources: [resource],
+  });
   await restarted.start();
   const second = await ledger.current();
   expect(second?.runId).not.toBe(first?.runId);
@@ -71,7 +74,9 @@ test('a forced stop the drain could not write is stamped afterwards, so the next
   expect((await dying.runs())[0]?.stoppedAt).toBe(stopped?.stoppedAt ?? null);
 
   // What the operator reads next: a forced stop, and a downtime that is a measurement.
-  const next = await createDaemonLifecycle({ stateDir }).recordStart({ version: 'test-build' });
+  const next = await createDaemonLifecycle({ stateDir }).recordStart({
+    version: 'test-build',
+  });
   expect(next.previousExit).toBe('forced');
   expect(next.processGapMs).not.toBeNull();
   // The invariant this must not weaken — a run that never reached its own stop is still called

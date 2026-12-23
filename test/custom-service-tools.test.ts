@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { mountCustomService } from '../src/agent/custom/services.ts';
-import { clearServiceFixtures, stdioService as server, TASKS } from './service-fixture.ts';
+import { standIn } from './helpers/present.ts';
+import { clearServiceFixtures, stdioService, TASKS } from './service-fixture.ts';
 
 /**
  * A Custom session performing its owner's operations, mounted from a real child process.
@@ -19,7 +20,7 @@ afterEach(async () => {
 
 test('a recipe mounts the operations it names and only those', async () => {
   const mounted = await mountCustomService(
-    { id: 'tasks', ...server(TASKS), tools: ['claim__task'] },
+    { id: 'tasks', ...stdioService(TASKS), tools: ['claim__task'] },
     undefined,
   );
   open.push(mounted);
@@ -36,11 +37,20 @@ test('a recipe mounts the operations it names and only those', async () => {
 
 test('a mounted operation runs in the child, which receives only the declared credential', async () => {
   const mounted = await mountCustomService(
-    { id: 'tasks', ...server(TASKS), credentialEnv: 'TASKS_KEY', tools: ['claim__task'] },
+    {
+      id: 'tasks',
+      ...stdioService(TASKS),
+      credentialEnv: 'TASKS_KEY',
+      tools: ['claim__task'],
+    },
     'secret-value',
   );
   open.push(mounted);
-  const result = (await mounted.tools[0]?.handler({ input: { id: 'a' } } as never)) as unknown;
+  const result = await mounted.tools[0]?.handler(
+    standIn({
+      input: { id: 'a' },
+    }),
+  );
   const body = JSON.stringify(result);
   expect(body).toContain('"saw":"a"');
   // The child sees the key the recipe declared for it — and nothing else from this process, which
@@ -56,7 +66,9 @@ test('a nullable field is mounted; a union of two real types is still refused', 
   const mounted = await mountCustomService(
     {
       id: 'tasks',
-      ...server(TASKS.replace('force: z.boolean().optional()', 'force: z.boolean().nullable()')),
+      ...stdioService(
+        TASKS.replace('force: z.boolean().optional()', 'force: z.boolean().nullable()'),
+      ),
       tools: ['claim__task'],
     },
     undefined,
@@ -76,8 +88,11 @@ test('an operation whose shape cannot be read is refused by name, not guessed at
   const mounted = await mountCustomService(
     {
       id: 'tasks',
-      ...server(
-        TASKS.replace('id: z.string(), force', 'id: z.union([z.string(), z.number()]), force'),
+      ...stdioService(
+        TASKS.replace(
+          'id: z.string(), force',
+          'id: z.union([z.string(), z.number()]), force',
+        ),
       ),
       tools: ['claim__task'],
     },

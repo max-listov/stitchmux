@@ -17,7 +17,15 @@ import { COMMANDS, usageLine } from './help.ts';
 /** `stitchmux search --report` — reads the command line and prints what `context/searchReport.ts` answers. */
 
 /** What a report reads; every other flag of `search` is about a search and is refused here. */
-const REPORT_FLAGS = new Set(['report', 'since', 'until', 'machine', 'local', 'limit', 'json']);
+const REPORT_FLAGS = new Set([
+  'report',
+  'since',
+  'until',
+  'machine',
+  'local',
+  'limit',
+  'json',
+]);
 const DEFAULT_SINCE = '7d';
 const DEFAULT_NEWEST = 20;
 
@@ -43,8 +51,11 @@ export function parseSearchReport(args: string[], now = Date.now()): ReportOpts 
   if (flags.positionals.length > 0)
     throw usage('--report reads the journal of searches; it takes no PATTERN');
   const names = COMMANDS.find((command) => command.verb === 'search')?.flags ?? [];
-  const foreign = names.find((flag) => !REPORT_FLAGS.has(flag.name) && given(flags, flag.name));
-  if (foreign !== undefined) throw usage(`--${foreign.name} is about a search; --report has none`);
+  const foreign = names.find(
+    (flag) => !REPORT_FLAGS.has(flag.name) && given(flags, flag.name),
+  );
+  if (foreign !== undefined)
+    throw usage(`--${foreign.name} is about a search; --report has none`);
   if (flags.bool('local') && flags.list('machine').length > 0)
     throw usage('choose --local or --machine');
   const until = flags.str('until');
@@ -76,7 +87,8 @@ const homeRelative = (dir: string): string =>
 
 /** Who asked, or where from when nothing named them. */
 const askedBy = (entry: SearchJournalEntry): string =>
-  entry.caller ?? (entry.dir === null ? '(not named)' : `(not named) ${homeRelative(entry.dir)}`);
+  entry.caller ??
+  (entry.dir === null ? '(not named)' : `(not named) ${homeRelative(entry.dir)}`);
 
 const missed = (entry: SearchJournalEntry): boolean =>
   entry.machines.some((row) => row.status === 'unavailable');
@@ -96,7 +108,11 @@ function question(entry: SearchJournalEntry): string {
 }
 
 /** The report a person reads: totals, time, who searches, the newest searches, and what was not read. */
-export function reportLines(report: SearchReportJson, now: number, newest: number): string[] {
+export function reportLines(
+  report: SearchReportJson,
+  now: number,
+  newest: number,
+): string[] {
   const { entries } = report;
   const read = report.machines.filter((row) => row.status === 'read');
   const lines: string[] = [];
@@ -143,7 +159,10 @@ export function reportLines(report: SearchReportJson, now: number, newest: numbe
     lines.push(
       '',
       `newest ${recent.length}:`,
-      ...tableLines(['AGE', 'MACHINE', 'CALLER', 'MODE', 'QUESTION', 'FOUND', 'TIME'], recent),
+      ...tableLines(
+        ['AGE', 'MACHINE', 'CALLER', 'MODE', 'QUESTION', 'FOUND', 'TIME'],
+        recent,
+      ),
     );
   }
   const unreadable = read.filter((row) => row.unreadable > 0);
@@ -153,7 +172,8 @@ export function reportLines(report: SearchReportJson, now: number, newest: numbe
     );
   // Said as loudly as the totals: a machine whose journal was not read may hold the searches.
   for (const row of report.machines)
-    if (row.status === 'unavailable') lines.push(`NOT READ: ${row.machine} — ${row.error}`);
+    if (row.status === 'unavailable')
+      lines.push(`NOT READ: ${row.machine} — ${row.error}`);
   return lines;
 }
 
@@ -167,7 +187,9 @@ export async function cmdSearchReport(args: string[]): Promise<number> {
     return 2;
   }
   const report = await searchReport(loadMachineConfig(), opts);
-  const lines = opts.json ? [JSON.stringify(report)] : reportLines(report, Date.now(), opts.newest);
+  const lines = opts.json
+    ? [JSON.stringify(report)]
+    : reportLines(report, Date.now(), opts.newest);
   for (const line of lines) await printLine(line);
   return report.machines.some((row) => row.status === 'unavailable') ? 2 : 0;
 }

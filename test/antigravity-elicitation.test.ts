@@ -73,7 +73,10 @@ test('an ask_question form is shown to the operator and answered with its typed 
       ['q2', false, true],
       ['q3', false, false],
     ]);
-    expect(request.questions[0]?.options?.map((o) => o.value)).toEqual(['staging', 'prod']);
+    expect(request.questions[0]?.options?.map((o) => o.value)).toEqual([
+      'staging',
+      'prod',
+    ]);
 
     // A free answer to the choice goes to its folded `_other` field; the rest keep their types.
     const answers = { q1: ['eu-west canary'], q2: ['3'], q3: ['Yes'] };

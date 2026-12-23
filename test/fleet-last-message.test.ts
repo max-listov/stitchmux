@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { fleetSessionDetail, formatFleetSession } from '../src/commands/fleetList.ts';
 import { RemoteSessionSchema } from '../src/fleet/fleetSchema.ts';
 
 /**
@@ -30,7 +31,6 @@ test('a peer session carries its last transcript entry through the fleet slice',
 });
 
 test('a blocked peer session says why, and one at a menu says that instead of idle', async () => {
-  const { fleetSessionDetail, formatFleetSession } = await import('../src/commands/fleetList.ts');
   // Both facts existed locally and were dropped on the way here. `blocked` with no reason sends a
   // reader to the far machine to ask what the far machine already knows.
   const blocked = RemoteSessionSchema.parse({

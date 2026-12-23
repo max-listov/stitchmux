@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { z } from 'zod';
 import type { NativeAccount } from '../../runtime/projectionSchema.ts';
 import { PLATFORM } from '../../util/home.ts';
+import { isRecord } from '../../util/record.ts';
 import { run } from '../../util/spawn.ts';
 import { antigravityManagedPath } from './managedPath.ts';
 import { antigravityAuthPresentAt } from './preflight.ts';
@@ -29,10 +29,6 @@ interface CachedMeta {
 
 const cache = new Map<string, CachedMeta>();
 
-export function antigravityTokenFilePath(dataDir: string): string {
-  return join(dataDir, 'antigravity-oauth-token');
-}
-
 function readTokenFileMeta(dataDir: string): CachedMeta | null {
   const file = antigravityManagedPath(dataDir, ['antigravity-oauth-token'], 'file');
   if (file === null) return null;
@@ -47,17 +43,14 @@ function readTokenFileMeta(dataDir: string): CachedMeta | null {
   const cached = cache.get(file);
   if (cached !== undefined && cached.stamp === stamp) return cached;
   try {
-    const parsedJson = JSON.parse(readFileSync(file, 'utf8')) as unknown;
+    const parsedJson: unknown = JSON.parse(readFileSync(file, 'utf8'));
     const meta = TokenMetaSchema.safeParse(parsedJson);
     const emailRaw = meta.data?.id_token_email?.trim() ?? '';
     const email = emailRaw === '' ? null : emailRaw.slice(0, 256);
     const hasToken =
-      typeof parsedJson === 'object' &&
-      parsedJson !== null &&
-      'token' in parsedJson &&
-      typeof (parsedJson as { token?: unknown }).token === 'object' &&
-      (parsedJson as { token?: unknown }).token !== null &&
-      Object.keys((parsedJson as { token: Record<string, unknown> }).token).length > 0;
+      isRecord(parsedJson) &&
+      isRecord(parsedJson.token) &&
+      Object.keys(parsedJson.token).length > 0;
     const next: CachedMeta = { stamp, email, hasToken };
     cache.set(file, next);
     return next;

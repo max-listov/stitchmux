@@ -1,6 +1,6 @@
-import { defineContract } from 'stitchkit/contract';
 import { SEARCH_FRAME_MAX_BYTES, SearchFrameSchema } from '../../context/searchFrames.ts';
 import { SearchRequestSchema } from '../../context/searchRequestSchema.ts';
+import { defineContract } from './define.ts';
 
 /**
  * The search of every stored conversation, as a contract of its own.

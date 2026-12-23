@@ -53,14 +53,20 @@ const mailbox = defineMailbox<RuntimeModeRequest, PermissionMode>({
 
 export function readRuntimeMode(m: MachineConfig, s: Session): RuntimeModeRequest | null {
   const receipt = mailbox.read(m, s);
-  if (receipt === null && existsSync(join(managedRuntimeRoot(m, s), 'permission-mode.json')))
+  if (
+    receipt === null &&
+    existsSync(join(managedRuntimeRoot(m, s), 'permission-mode.json'))
+  )
     throw refusals.errors.PERMISSION_MODE_UNAVAILABLE({
       message: 'Saved permission mode is invalid',
     });
   return receipt;
 }
-export const writeRuntimeMode = (m: MachineConfig, s: Session, value: RuntimeModeRequest) =>
-  mailbox.write(m, s, value);
+export const writeRuntimeMode = (
+  m: MachineConfig,
+  s: Session,
+  value: RuntimeModeRequest,
+) => mailbox.write(m, s, value);
 
 /**
  * Whether a session coming up should be put back into the mode it was last given.
@@ -77,7 +83,9 @@ export function shouldRestoreMode(
 ): boolean {
   if (request === null || generation === undefined) return false;
   return (
-    request.phase === 'complete' && request.generation === generation && request.mode !== 'default'
+    request.phase === 'complete' &&
+    request.generation === generation &&
+    request.mode !== 'default'
   );
 }
 
@@ -92,7 +100,8 @@ export async function requestRuntimeMode(
   // turns, so queueing a request for the mode a session is already in would make a caller wait out
   // the deadline of a long turn to be told what was true before it asked.
   const live = readManagedRuntimeStatus(m, s);
-  if (live.status === 'live' && live.snapshot?.permissionMode === input.mode) return input.mode;
+  if (live.status === 'live' && live.snapshot?.permissionMode === input.mode)
+    return input.mode;
   return mailbox.request(
     m,
     s,

@@ -15,6 +15,7 @@ import { writeRuntimeInput } from '../src/runtime/input.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { appendSession } from '../src/session/registry.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
+import { present, standIn } from './helpers/present.ts';
 
 function toolCallDelta(
   turnId: string,
@@ -66,8 +67,10 @@ test('AntigravityToolOutputBackfill recovers missing ACP output immediately and 
         version: '1.5.27',
       },
     };
-    const transcriptPath = antigravityTranscriptPath(session, f.m);
-    if (!transcriptPath) throw new Error('expected transcriptPath');
+    const transcriptPath = present(
+      antigravityTranscriptPath(session, f.m),
+      'a transcript path',
+    );
     mkdirSync(dirname(transcriptPath), { recursive: true });
 
     // Pre-existing turn from earlier history with the exact same query as a future call.
@@ -78,7 +81,9 @@ test('AntigravityToolOutputBackfill recovers missing ACP output immediately and 
           step_index: 10,
           type: 'PLANNER_RESPONSE',
           created_at: '2026-12-09T10:00:00Z',
-          tool_calls: [{ name: 'search_web', args: { query: JSON.stringify('same query') } }],
+          tool_calls: [
+            { name: 'search_web', args: { query: JSON.stringify('same query') } },
+          ],
         },
         {
           step_index: 11,
@@ -94,7 +99,9 @@ test('AntigravityToolOutputBackfill recovers missing ACP output immediately and 
     backfill.seedBaseline(transcriptPath);
 
     // Negative control 1: pre-turn history at step <= baselineStepIndex is NEVER matched.
-    backfill.recordCall(toolCallDelta('t1', 'call-same', 'search_web', { query: 'same query' }));
+    backfill.recordCall(
+      toolCallDelta('t1', 'call-same', 'search_web', { query: 'same query' }),
+    );
     expect(
       backfill.resolveOnResult(
         toolResultDelta('t1', 'call-same', 'search_web'),
@@ -112,7 +119,9 @@ test('AntigravityToolOutputBackfill recovers missing ACP output immediately and 
           step_index: 20,
           type: 'PLANNER_RESPONSE',
           created_at: '2026-12-09T11:00:00Z',
-          tool_calls: [{ name: 'search_web', args: { query: JSON.stringify('different query') } }],
+          tool_calls: [
+            { name: 'search_web', args: { query: JSON.stringify('different query') } },
+          ],
         },
         {
           step_index: 21,
@@ -122,7 +131,11 @@ test('AntigravityToolOutputBackfill recovers missing ACP output immediately and 
         },
       ]),
     );
-    utimesSync(transcriptPath, new Date(Date.now() + 2_000), new Date(Date.now() + 2_000));
+    utimesSync(
+      transcriptPath,
+      new Date(Date.now() + 2_000),
+      new Date(Date.now() + 2_000),
+    );
     expect(backfill.pollPending(transcriptPath, 2_000)).toEqual([]);
 
     // Positive control 1 (delayed poll): once the matching pair flushes to disk, pollPending recovers
@@ -154,7 +167,11 @@ test('AntigravityToolOutputBackfill recovers missing ACP output immediately and 
         },
       ]),
     );
-    utimesSync(transcriptPath, new Date(Date.now() + 4_000), new Date(Date.now() + 4_000));
+    utimesSync(
+      transcriptPath,
+      new Date(Date.now() + 4_000),
+      new Date(Date.now() + 4_000),
+    );
     const polled = backfill.pollPending(transcriptPath, 3_000);
     expect(polled).toHaveLength(1);
     expect(polled[0]).toMatchObject({
@@ -167,7 +184,9 @@ test('AntigravityToolOutputBackfill recovers missing ACP output immediately and 
     expect(backfill.hasPending()).toBe(false);
 
     // Negative control 3: a second call with the same args does NOT re-claim step 23.
-    backfill.recordCall(toolCallDelta('t1', 'call-same-2', 'search_web', { query: 'same query' }));
+    backfill.recordCall(
+      toolCallDelta('t1', 'call-same-2', 'search_web', { query: 'same query' }),
+    );
     expect(
       backfill.resolveOnResult(
         toolResultDelta('t1', 'call-same-2', 'search_web'),
@@ -189,7 +208,10 @@ test('AntigravityToolOutputBackfill recovers missing ACP output immediately and 
           tool_calls: [
             {
               name: 'search_web',
-              args: { domain: JSON.stringify('example.com'), query: JSON.stringify('key order') },
+              args: {
+                domain: JSON.stringify('example.com'),
+                query: JSON.stringify('key order'),
+              },
             },
           ],
         },
@@ -230,7 +252,9 @@ test('AntigravityToolOutputBackfill recovers missing ACP output immediately and 
     expect(backfill.hasPending()).toBe(false);
 
     // Negative control 5: missing/unreadable transcript fails softly without throwing.
-    backfill.recordCall(toolCallDelta('t1', 'call-missing', 'search_web', { query: 'x' }));
+    backfill.recordCall(
+      toolCallDelta('t1', 'call-missing', 'search_web', { query: 'x' }),
+    );
     expect(
       backfill.resolveOnResult(
         toolResultDelta('t1', 'call-missing', 'search_web'),
@@ -253,9 +277,10 @@ test('AntigravityOwner backfills missing search_web output into live content.jso
     nativeSession: { runtime: 'antigravity' as const, id: threadId, version: '1.5.27' },
   };
   await appendSession(f.m, session);
-  const rawTranscriptPath = antigravityTranscriptPath(session, f.m);
-  if (!rawTranscriptPath) throw new Error('expected transcriptPath');
-  const transcriptPath: string = rawTranscriptPath;
+  const transcriptPath = present(
+    antigravityTranscriptPath(session, f.m),
+    'a transcript path',
+  );
   mkdirSync(dirname(transcriptPath), { recursive: true });
   writeFileSync(transcriptPath, '');
 
@@ -267,12 +292,21 @@ test('AntigravityOwner backfills missing search_web output into live content.jso
     ],
     startTurn: async ({ turnId }) => {
       async function* deltas(): AsyncGenerator<ExecutorDelta> {
-        yield toolCallDelta(turnId, 'call-web-1', 'search_web', { query: 'track lyrics' });
-        yield toolCallDelta(turnId, 'call-cmd-1', 'run_command', { CommandLine: 'echo native' });
+        yield toolCallDelta(turnId, 'call-web-1', 'search_web', {
+          query: 'track lyrics',
+        });
+        yield toolCallDelta(turnId, 'call-cmd-1', 'run_command', {
+          CommandLine: 'echo native',
+        });
         // ACP omits rawOutput for search_web and emits it before transcript.jsonl flushes.
         yield toolResultDelta(turnId, 'call-web-1', 'search_web');
         // ACP includes rawOutput for run_command — must remain intact.
-        yield toolResultDelta(turnId, 'call-cmd-1', 'run_command', 'ACP native command output');
+        yield toolResultDelta(
+          turnId,
+          'call-cmd-1',
+          'run_command',
+          'ACP native command output',
+        );
         // Now agy flushes transcript.jsonl before turn-end.
         writeFileSync(
           transcriptPath,
@@ -283,7 +317,10 @@ test('AntigravityOwner backfills missing search_web output into live content.jso
               created_at: '2026-12-09T13:27:28Z',
               tool_calls: [
                 { name: 'search_web', args: { query: JSON.stringify('track lyrics') } },
-                { name: 'run_command', args: { CommandLine: JSON.stringify('echo native') } },
+                {
+                  name: 'run_command',
+                  args: { CommandLine: JSON.stringify('echo native') },
+                },
               ],
             },
             {
@@ -323,9 +360,9 @@ test('AntigravityOwner backfills missing search_web output into live content.jso
     session,
     async () => undefined,
     () =>
-      ({
+      standIn<AcpDriver>({
         open: async () => stubSession,
-      }) as unknown as AcpDriver,
+      }),
   );
 
   try {
@@ -347,7 +384,10 @@ test('AntigravityOwner backfills missing search_web output into live content.jso
     }
 
     const initial = readContent(f.m, admitted);
-    const full = readContent(f.m, admitted, { generation: initial.generation, sequence: 0 });
+    const full = readContent(f.m, admitted, {
+      generation: initial.generation,
+      sequence: 0,
+    });
     const webRecords = full.records.filter(
       (r) => r.kind === 'tool' && r.tool?.callId === 'call-web-1',
     );
@@ -355,12 +395,16 @@ test('AntigravityOwner backfills missing search_web output into live content.jso
       (r) => r.kind === 'tool' && r.tool?.callId === 'call-cmd-1',
     );
     expect(webRecords.length).toBeGreaterThanOrEqual(2);
-    expect(webRecords.at(-1)?.tool?.output).toBe('The search returned the matched track summary.');
+    expect(webRecords.at(-1)?.tool?.output).toBe(
+      'The search returned the matched track summary.',
+    );
     expect(cmdRecords.at(-1)?.tool?.output).toBe('ACP native command output');
     const webBaseline = initial.baseline.find(
       (r) => r.kind === 'tool' && r.tool?.callId === 'call-web-1',
     );
-    expect(webBaseline?.tool?.output).toBe('The search returned the matched track summary.');
+    expect(webBaseline?.tool?.output).toBe(
+      'The search returned the matched track summary.',
+    );
   } finally {
     await owner.close();
     rmSync(f.dir, { recursive: true, force: true });

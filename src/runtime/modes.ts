@@ -1,6 +1,8 @@
 import type { Session } from '../types.ts';
+import { isOneOf } from '../util/oneOf.ts';
 
-export type RuntimeMode = 'tui' | 'app-server' | 'native';
+export const RUNTIME_MODES = ['tui', 'app-server', 'native'] as const;
+export type RuntimeMode = (typeof RUNTIME_MODES)[number];
 
 /**
  * Which execution modes each agent family has, and which of them is the structured one.
@@ -92,7 +94,7 @@ export function resolveRuntimeMode(
   // creatable mode, and a caller naming another gets the mode it has always got rather than a
   // refusal — this is the shape the control plane has always had, stated instead of implied.
   if (declared.creatable.length < 2 || requested === undefined) return declared.fallback;
-  return (declared.creatable as readonly RuntimeMode[]).includes(requested)
+  return isOneOf<RuntimeMode>(declared.creatable, requested)
     ? requested
     : declared.fallback;
 }

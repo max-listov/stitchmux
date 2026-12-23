@@ -137,11 +137,11 @@ receipt. Consumers must treat an expired observation as `state=unknown, evidence
 cached inventory still contains `working` or `idle`; a recent activity timestamp cannot renew it.
 There is no completed-result cache in the reader.
 
-Native `turnId` и `startedAt` описывают только текущий активный ход. Неизвестные значения — null;
-receipt и activity timestamps никогда не подменяют начало. Metadata читается тем же bounded
-`thread/turns/list` механизмом, что и в [resident contract](external-resident-status.md):
-максимум 64 active identities, четыре запроса одновременно, одна metadata-only страница на identity.
-На runtime без подтверждённой metadata-only поддержки эти поля null.
+Native `turnId` and `startedAt` describe only the current active turn. Unknown values are null;
+receipt and activity timestamps never stand in for the start. Metadata is read by the same bounded
+`thread/turns/list` mechanism as in the [resident contract](external-resident-status.md):
+at most 64 active identities, four requests at a time, one metadata-only page per identity.
+On a runtime without confirmed metadata-only support these fields are null.
 
 Per call: one connection, at most **4 pages × 128 entries** plus bounded active-turn metadata, **2 MiB** per RPC
 message, **2 seconds total** including connection/initialization, 16 KiB handshake headers and 1,024

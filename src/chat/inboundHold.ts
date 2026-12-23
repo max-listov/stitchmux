@@ -9,9 +9,9 @@ import { loadAckedIds } from './ackLog.ts';
 import { loadCursors } from './cursors.ts';
 import { isHeadlessHumanMessage } from './headlessHuman.ts';
 import { holdReason } from './holdReason.ts';
+import { loadLetters } from './hurry.ts';
 import { managedPeer, managedPeerKey } from './identity.ts';
-import { loadLedger } from './ledger.ts';
-import { nativePickupSettled } from './nativeRuntime.ts';
+import { nativePickupSettled } from './pickupSettled.ts';
 import { isDue, pendingMessage, pickPendingDelivery } from './settlement.ts';
 import { unreadFor } from './store.ts';
 
@@ -67,14 +67,20 @@ export function mailHold(
   }
 }
 
-export function blockingInbound(m: MachineConfig, s: Session, nowMs: number): ChatMessage[] {
+export function blockingInbound(
+  m: MachineConfig,
+  s: Session,
+  nowMs: number,
+): ChatMessage[] {
   try {
     if (hasNativeRuntime(s)) {
       const chatEnabled = chatEnabledFor(s, m);
       if (!chatEnabled && !hasNoComposer(s)) return [];
-      const allow = chatEnabled ? undefined : (msg: ChatMessage) => isHeadlessHumanMessage(s, msg);
+      const allow = chatEnabled
+        ? undefined
+        : (msg: ChatMessage) => isHeadlessHumanMessage(s, msg);
       const key = managedPeerKey(managedPeer(m.rcPrefix, s));
-      const ledger = loadLedger(m);
+      const ledger = loadLetters(m);
       const cursors = loadCursors(m);
       const acked = loadAckedIds(m);
       const pickup = cursors.pickups[key];
@@ -89,7 +95,9 @@ export function blockingInbound(m: MachineConfig, s: Session, nowMs: number): Ch
       ) {
         // The armed pickup's own turn is already terminal and idle; only a later due message in
         // the ledger can still block between-turn mutations.
-        const effectiveAcked = pickup.conditional ? new Set([...acked, pickup.messageId]) : acked;
+        const effectiveAcked = pickup.conditional
+          ? new Set([...acked, pickup.messageId])
+          : acked;
         const next = pickPendingDelivery(
           ledger,
           key,
@@ -106,9 +114,12 @@ export function blockingInbound(m: MachineConfig, s: Session, nowMs: number): Ch
       return pending === null ? [] : [pending];
     }
     return mailBlocksSettle(
-      unreadFor(managedPeer(m.rcPrefix, s), loadLedger(m), loadCursors(m), loadAckedIds(m)).map(
-        (u) => u.msg,
-      ),
+      unreadFor(
+        managedPeer(m.rcPrefix, s),
+        loadLetters(m),
+        loadCursors(m),
+        loadAckedIds(m),
+      ).map((u) => u.msg),
       {
         chatEnabled: chatEnabledFor(s, m),
         canReceiveChat: providerFor(s).inspectChatPane !== undefined,

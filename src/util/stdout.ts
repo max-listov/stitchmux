@@ -13,6 +13,8 @@
  * upstream, and this stays: waiting for the pipe to drain is what a writer owes a reader that has
  * not caught up, and no command can know how fast its consumer reads.
  */
+import type { Writable } from 'node:stream';
+
 export function writeOut(text: string): Promise<boolean> {
   return writeTo(process.stdout, text);
 }
@@ -33,10 +35,9 @@ export function writeErr(text: string): Promise<boolean> {
  * for hours. So a stream that errored, closed or was destroyed is a reader that left, which is an
  * ordinary end to a pipeline: nothing more is written and the caller is told.
  */
-export async function writeTo(stream: NodeJS.WritableStream, text: string): Promise<boolean> {
+async function writeTo(stream: Writable, text: string): Promise<boolean> {
   const gone = (): boolean => {
-    const s = stream as NodeJS.WriteStream;
-    return s.destroyed || s.errored != null || s.writableEnded;
+    return stream.destroyed || stream.errored != null || stream.writableEnded;
   };
   if (gone()) return false;
   if (text === '') return true;

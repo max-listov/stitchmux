@@ -1,5 +1,5 @@
 import { rec, str } from './normalize.ts';
-import { toolCategory } from './toolMeta.ts';
+import { countedDiff, stepKind, writesWhole } from './step.ts';
 
 // Build the ONE-LINE "what came out of it" string shown on the bottom row of a tool card.
 // Always computed from the RAW input/result (never the display-clipped message text), so the
@@ -18,16 +18,19 @@ function plural(n: number, one: string): string {
 /** Lines added/removed for an Edit-family call, read from its INPUT (old/new string). For a
  *  MultiEdit the per-edit blocks are summed. A replacement counts the whole block on each side
  *  — a rough but honest "+N −M" that matches what the diff touched. */
-function editDiff(input: Record<string, unknown> | null): { added: number; removed: number } {
+function editDiff(input: Record<string, unknown> | null): {
+  added: number;
+  removed: number;
+} {
   if (!input) return { added: 0, removed: 0 };
-  const edits = Array.isArray(input.edits) ? input.edits : [input];
+  const edits = [input.edits, input.Edits].find(Array.isArray) ?? [input];
   let added = 0;
   let removed = 0;
   for (const eRaw of edits) {
     const e = rec(eRaw);
     if (!e) continue;
-    const oldS = str(e.old_string);
-    const newS = str(e.new_string) ?? str(input.content); // Write has no old, content is the new
+    const oldS = str(e.old_string) ?? str(e.Target);
+    const newS = str(e.new_string) ?? str(e.Replacement) ?? str(input.content); // Write has no old, content is the new
     if (newS !== null) added += countLines(newS);
     if (oldS !== null) removed += countLines(oldS);
   }
@@ -50,7 +53,7 @@ function firstLine(s: string, max = 48): string {
  * Short result label for a finished tool call.
  *   edit  → "+12 −3"      write → "wrote 40 lines"
  *   read  → "248 lines"   run   → "6 lines" / "ok"
- *   grep  → "3 matches"   else  → first line of output / "done"
+ *   grep  → "3 results"   else  → first line of output / "done"
  * `isError` short-circuits to the error's first line.
  */
 export function resultSummary(
@@ -60,23 +63,21 @@ export function resultSummary(
   isError: boolean,
 ): string {
   if (isError) return firstLine(resultText) || 'error';
-  const cat = toolCategory(name);
-  switch (cat) {
+  switch (stepKind(name)) {
     case 'edit': {
-      const { added, removed } = editDiff(input);
+      if (writesWhole(name))
+        return `wrote ${plural(countLines(str(input?.content) ?? str(input?.Content) ?? ''), 'line')}`;
+      const { added, removed } = countedDiff(resultText) ?? editDiff(input);
       return `+${added} −${removed}`;
-    }
-    case 'write': {
-      const n = countLines(str(input?.content) ?? '');
-      return `wrote ${plural(n, 'line')}`;
     }
     case 'read':
       return plural(countLines(resultText), 'line');
-    case 'run': {
+    case 'command': {
       const n = countLines(resultText);
       return n === 0 ? 'ok' : plural(n, 'line');
     }
     case 'search':
+    case 'web':
       return plural(countLines(resultText), 'result');
     default:
       return firstLine(resultText) || 'done';

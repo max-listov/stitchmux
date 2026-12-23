@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test';
 import { chatTargetKey, ownerTarget } from '../src/chat/identity.ts';
-import { isConditional, isDue, letterState, pickPendingDelivery } from '../src/chat/settlement.ts';
+import {
+  isConditional,
+  isDue,
+  letterState,
+  pickPendingDelivery,
+} from '../src/chat/settlement.ts';
 import { makeChatMessage, makePeer } from './helpers.ts';
 
 /**
@@ -32,7 +37,9 @@ test('with no immediate letter, the first due and unresolved conditional one is 
     makeChatMessage({ id: id(3), to: worker, defer: true }),
   ];
   expect(pickPendingDelivery(ledger, key, 0, new Set(), now).pick?.msg.id).toBe(id(2));
-  expect(pickPendingDelivery(ledger, key, 0, new Set([id(2)]), now).pick?.msg.id).toBe(id(3));
+  expect(pickPendingDelivery(ledger, key, 0, new Set([id(2)]), now).pick?.msg.id).toBe(
+    id(3),
+  );
   const none = pickPendingDelivery(ledger, key, 0, new Set([id(2), id(3)]), now);
   expect(none.pick).toBeNull();
   expect(none.cursor).toBe(3);
@@ -41,7 +48,9 @@ test('with no immediate letter, the first due and unresolved conditional one is 
 test('a letter is conditional when deferred or dated, and a bad date never traps it', () => {
   expect(isConditional({ defer: false, notBefore: null })).toBe(false);
   expect(isConditional({ defer: true, notBefore: null })).toBe(true);
-  expect(isConditional({ defer: false, notBefore: '2030-01-01T00:00:00.000Z' })).toBe(true);
+  expect(isConditional({ defer: false, notBefore: '2030-01-01T00:00:00.000Z' })).toBe(
+    true,
+  );
   expect(isDue({ notBefore: null }, now)).toBe(true);
   expect(isDue({ notBefore: '2026-09-24T00:00:00.000Z' }, now)).toBe(false);
   expect(isDue({ notBefore: 'not-a-date' }, now)).toBe(true);
@@ -54,15 +63,23 @@ test('a letter is settled by the record that owns its track, and no other', () =
   const toOwner = makeChatMessage({ id: id(3), to: ownerTarget() });
   // Conditional: the ack log decides, and a cursor already past it changes nothing.
   expect(letterState(deferred, 0, new Map(), cursors)).toBe('pending');
-  expect(letterState(deferred, 0, new Map([[id(1), 'cancelled']]), cursors)).toBe('cancelled');
+  expect(letterState(deferred, 0, new Map([[id(1), 'cancelled']]), cursors)).toBe(
+    'cancelled',
+  );
   // Immediate: an explicit `'cancelled'` / `'undeliverable'` ack takes precedence even after
   // `armPickup` moved `cursors.delivered` past a held native `intent` pickup; otherwise the
   // recipient's cursor decides delivery, and an explicit `'delivered'` ack settles off-cursor mail.
   expect(letterState(immediate, 1, new Map(), cursors)).toBe('delivered');
   expect(letterState(immediate, 2, new Map(), cursors)).toBe('pending');
-  expect(letterState(immediate, 2, new Map([[id(2), 'delivered']]), cursors)).toBe('delivered');
-  expect(letterState(immediate, 2, new Map([[id(2), 'cancelled']]), cursors)).toBe('cancelled');
-  expect(letterState(immediate, 1, new Map([[id(2), 'cancelled']]), cursors)).toBe('cancelled');
+  expect(letterState(immediate, 2, new Map([[id(2), 'delivered']]), cursors)).toBe(
+    'delivered',
+  );
+  expect(letterState(immediate, 2, new Map([[id(2), 'cancelled']]), cursors)).toBe(
+    'cancelled',
+  );
+  expect(letterState(immediate, 1, new Map([[id(2), 'cancelled']]), cursors)).toBe(
+    'cancelled',
+  );
   expect(letterState(immediate, 1, new Map([[id(2), 'undeliverable']]), cursors)).toBe(
     'undeliverable',
   );

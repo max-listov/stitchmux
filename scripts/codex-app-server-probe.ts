@@ -53,11 +53,14 @@ type PendingRequest = {
 };
 
 function startClient(codexHome: string) {
-  const child = Bun.spawn(['env', `CODEX_HOME=${codexHome}`, 'codex', 'app-server', '--stdio'], {
-    stdin: 'pipe',
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const child = Bun.spawn(
+    ['env', `CODEX_HOME=${codexHome}`, 'codex', 'app-server', '--stdio'],
+    {
+      stdin: 'pipe',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   const pending = new Map<number, PendingRequest>();
   const notificationWaiters = new Map<string, Array<(params: unknown) => void>>();
   let nextId = 1;
@@ -108,7 +111,8 @@ function startClient(codexHome: string) {
 
   const stderrDone = (async () => {
     const decoder = new TextDecoder();
-    for await (const chunk of child.stderr) stderrBuffer += decoder.decode(chunk, { stream: true });
+    for await (const chunk of child.stderr)
+      stderrBuffer += decoder.decode(chunk, { stream: true });
   })();
 
   function send(message: object): void {
@@ -169,7 +173,8 @@ function startClient(codexHome: string) {
     await Promise.all([stdoutDone, stderrDone]);
     stopped = true;
     rejectPending(new Error('app-server stopped'));
-    if (exitCode !== 0) throw new Error(`app-server exited ${exitCode}: ${stderrBuffer.trim()}`);
+    if (exitCode !== 0)
+      throw new Error(`app-server exited ${exitCode}: ${stderrBuffer.trim()}`);
   }
 
   async function terminate(): Promise<void> {
@@ -242,7 +247,10 @@ async function main(): Promise<void> {
         }),
       ]),
     );
-    if (completed.threadId !== started.thread.id || completed.turn.status !== 'completed') {
+    if (
+      completed.threadId !== started.thread.id ||
+      completed.turn.status !== 'completed'
+    ) {
       throw new Error(`synthetic turn ended with status ${completed.turn.status}`);
     }
     const reply = completed.turn.items
@@ -289,7 +297,8 @@ async function main(): Promise<void> {
     const resumed = ThreadResponseSchema.parse(
       await observer.request('thread/resume', { threadId: started.thread.id }),
     );
-    if (resumed.thread.id !== started.thread.id) throw new Error('resume changed thread identity');
+    if (resumed.thread.id !== started.thread.id)
+      throw new Error('resume changed thread identity');
     await observer.stop();
 
     console.log(

@@ -23,12 +23,19 @@ test('lost remote reply and concurrent outbox retries preserve one receiver enve
   const root = mkdtempSync(join(tmpdir(), 'stitchmux-remote-chat-'));
   const state = join(root, 'receiver');
   mkdirSync(state);
-  const receiver = makeMachine({ stateDir: state, rcPrefix: 'host-b', chatEnabled: true });
+  const receiver = makeMachine({
+    stateDir: state,
+    rcPrefix: 'host-b',
+    chatEnabled: true,
+  });
   const session = makeSession({ name: 'agent-b', dir: state, chatEnabled: true });
   const config = join(root, 'machine.json');
   writeFileSync(config, JSON.stringify(receiver));
   writeFileSync(sessionsPath(receiver), `${JSON.stringify(session)}\n`);
-  const env: Record<string, string | undefined> = { ...process.env, STITCHMUX_CONFIG: config };
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    STITCHMUX_CONFIG: config,
+  };
   delete env.STITCHMUX_SESSION;
   delete env.STITCHMUX_CHAT_CREDENTIAL;
   delete env.CODEX_THREAD_ID;
@@ -43,7 +50,11 @@ test('lost remote reply and concurrent outbox retries preserve one receiver enve
       const stdin = input.stdin ?? '';
       received.push(stdin);
       const child = Bun.spawn(
-        [process.execPath, '--no-env-file', join(import.meta.dir, 'fixtures/receive-chat.ts')],
+        [
+          process.execPath,
+          '--no-env-file',
+          join(import.meta.dir, 'fixtures/receive-chat.ts'),
+        ],
         {
           env,
           cwd: state,
@@ -91,12 +102,22 @@ test('lost remote reply and concurrent outbox retries preserve one receiver enve
       to: managedPeer('host-b', session),
     });
     const encoded = JSON.stringify(envelope);
-    const result = await runPeer(sender, 'host-b', null, ['stitchmux', '_chat-receive-v2'], {
-      stdin: encoded,
-    });
+    const result = await runPeer(
+      sender,
+      'host-b',
+      null,
+      ['stitchmux', '_chat-receive-v2'],
+      {
+        stdin: encoded,
+      },
+    );
     expect(result).toMatchObject({ transportFailed: true, delivery: 'unknown' });
     expect(loadLedger(receiver)).toEqual([envelope]);
-    appendOutbound(sender, { kind: 'msg', envelope, result: { ok: false, detail: 'unknown' } });
+    appendOutbound(sender, {
+      kind: 'msg',
+      envelope,
+      result: { ok: false, detail: 'unknown' },
+    });
     await Promise.all([flushOutbox(sender), flushOutbox(sender)]);
     expect(received).toHaveLength(3);
     expect(received.every((bytes) => bytes === encoded)).toBe(true);

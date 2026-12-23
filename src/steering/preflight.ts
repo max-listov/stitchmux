@@ -16,7 +16,11 @@ import type { MachineConfig, Session } from '../types.ts';
 import type { SteeringInput, SteeringSelector } from './schema.ts';
 import { steeringFailure } from './store.ts';
 
-export function steeringTarget(m: MachineConfig, input: SteeringSelector, mutate = true): Session {
+export function steeringTarget(
+  m: MachineConfig,
+  input: SteeringSelector,
+  mutate = true,
+): Session {
   const session = controlTarget(m, input.target);
   if (session.registrationGeneration !== input.registrationGeneration)
     return steeringFailure('IDENTITY_MISMATCH');
@@ -73,8 +77,12 @@ export async function requireNativeSteeringTurn(
         includeTurns: false,
       }),
     );
-  if (response.thread.id !== input.target.threadId) return steeringFailure('IDENTITY_MISMATCH');
-  if (response.thread.status.type !== 'active' || response.thread.status.activeFlags.length !== 0)
+  if (response.thread.id !== input.target.threadId)
+    return steeringFailure('IDENTITY_MISMATCH');
+  if (
+    response.thread.status.type !== 'active' ||
+    response.thread.status.activeFlags.length !== 0
+  )
     return steeringFailure('NOT_IDLE');
 }
 
@@ -91,7 +99,10 @@ export async function validateSteeringImages(
     return;
   }
   const pickup = loadCursors(m).pickups[managedPeerKey(managedPeer(m.rcPrefix, s))];
-  if (pickup?.native?.phase !== 'accepted' || pickup.native.turnId !== input.expectedTurnId)
+  if (
+    pickup?.native?.phase !== 'accepted' ||
+    pickup.native.turnId !== input.expectedTurnId
+  )
     return steeringFailure('UNSUPPORTED');
   const message = loadLedger(m).find((row) => row?.id === pickup.messageId);
   if (

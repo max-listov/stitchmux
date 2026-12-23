@@ -1,8 +1,8 @@
 import { afterEach } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import type { AntigravityOwner } from '../../src/agent/antigravity/owner.ts';
-import { resetWakeCoordinator } from '../../src/chat/deliver.ts';
 import { managedPeer, servicePrincipal } from '../../src/chat/identity.ts';
+import { resetWakeCoordinator } from '../../src/chat/wakeDelivery.ts';
 import { readRuntimeInput } from '../../src/runtime/input.ts';
 import { readManagedRuntimeStatus } from '../../src/runtime/status.ts';
 import { type SleepRecord, SleepRecordSchema } from '../../src/session/sleep/schema.ts';
@@ -117,7 +117,8 @@ export async function waitForNativeInputIdle(
       input?.messageId === expectedMessageId &&
       input.phase === 'accepted' &&
       (input.terminal !== undefined ||
-        (status.snapshot?.state === 'idle' && status.snapshot.turn?.status !== 'inProgress'))
+        (status.snapshot?.state === 'idle' &&
+          status.snapshot.turn?.status !== 'inProgress'))
     ) {
       return;
     }

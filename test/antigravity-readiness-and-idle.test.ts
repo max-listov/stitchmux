@@ -36,7 +36,10 @@ import {
   isTransientAntigravityOpenFailure,
   runAntigravityProcess,
 } from '../src/agent/antigravity/process.ts';
-import { validateClaudeSelection, writeClaudeCatalog } from '../src/agent/claude/native/catalog.ts';
+import {
+  validateClaudeSelection,
+  writeClaudeCatalog,
+} from '../src/agent/claude/native/catalog.ts';
 import { loadAckedIds } from '../src/chat/ackLog.ts';
 import { loadCursors } from '../src/chat/cursors.ts';
 import { managedPeer, managedPeerKey } from '../src/chat/identity.ts';
@@ -68,6 +71,7 @@ import type { ChatMessage, Session } from '../src/types.ts';
 import { VERSION } from '../src/util/version.ts';
 import { communicationAuthorization } from './communication-fixture.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
+import { instance, standIn } from './helpers/present.ts';
 
 function liveMonitoringSnapshot(rcPrefix: string): MonitoringSnapshot {
   const now = new Date().toISOString();
@@ -171,7 +175,10 @@ exit 1
     expect(failed.ok).toBe(false);
     writeFileSync(allowPass, '1');
     resetAntigravityVersionMemoryCache();
-    expect(await readAntigravityVersion(failBin)).toEqual({ ok: true, version: '1.5.18' });
+    expect(await readAntigravityVersion(failBin)).toEqual({
+      ok: true,
+      version: '1.5.18',
+    });
 
     // ACP launch args omit `--sandbox` by default (full-access sessions), include it when requested,
     // and never include `--process-per-session`.
@@ -180,8 +187,16 @@ exit 1
     expect(args).not.toContain('--sandbox');
     expect(args).not.toContain('--process-per-session');
 
-    const sandboxedArgs = antigravityAcpArgs(['--data-dir', '/tmp/agy'], { sandbox: true });
-    expect(sandboxedArgs).toEqual(['acp', '--stdio', '--sandbox', '--data-dir', '/tmp/agy']);
+    const sandboxedArgs = antigravityAcpArgs(['--data-dir', '/tmp/agy'], {
+      sandbox: true,
+    });
+    expect(sandboxedArgs).toEqual([
+      'acp',
+      '--stdio',
+      '--sandbox',
+      '--data-dir',
+      '/tmp/agy',
+    ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -290,7 +305,9 @@ test('selection.update succeeds immediately after terminal before delivery reaps
 
     // Tick owner to start turn 1 (`inProgress`).
     await owner.tick();
-    expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.turn?.status).toBe('inProgress');
+    expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.turn?.status).toBe(
+      'inProgress',
+    );
 
     // Negative control B: while turn is inProgress, selection.update MUST refuse 409 NOT_IDLE.
     await expect(
@@ -310,7 +327,11 @@ test('selection.update succeeds immediately after terminal before delivery reaps
     // Interrupt turn 1 so it transitions cleanly to terminal + idle WITHOUT running delivery reaping.
     const gen = readManagedRuntimeStatus(f.m, admitted).snapshot?.generation ?? '';
     const turn1Id = readManagedRuntimeStatus(f.m, admitted).snapshot?.turn?.id ?? '';
-    const interruptReq = client['turn.interrupt']({ target, generation: gen, turnId: turn1Id });
+    const interruptReq = client['turn.interrupt']({
+      target,
+      generation: gen,
+      turnId: turn1Id,
+    });
     // Pump owner.tick() while turn.interrupt waits for the owner to acknowledge interrupt.json.
     for (let i = 0; i < 40; i++) {
       await owner.tick();
@@ -370,7 +391,9 @@ test('selection.update succeeds immediately after terminal before delivery reaps
     });
     expect(sent2.accepted).toBe(true);
     expect(deliveryWakes).toBe(wakesBeforeSend2 + 1);
-    expect(blockingInbound(f.m, admitted, Date.now()).map((m) => m.id)).toEqual([sent2.messageId]);
+    expect(blockingInbound(f.m, admitted, Date.now()).map((m) => m.id)).toEqual([
+      sent2.messageId,
+    ]);
     await expect(
       client['selection.update']({
         target,
@@ -436,7 +459,9 @@ test('modelSelection.effort at session.create applies directly on open and refus
       model: { provider: 'antigravity', model: 'gemini-4-neon' },
       effort: 'low',
     });
-    expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.nativeSelection?.options).toEqual({
+    expect(
+      readManagedRuntimeStatus(f.m, admitted).snapshot?.nativeSelection?.options,
+    ).toEqual({
       runtime: 'antigravity',
       model: { provider: 'antigravity', model: 'gemini-4-neon' },
       effort: 'low',
@@ -621,7 +646,9 @@ test('modelSelection.effort at session.create applies directly on open and refus
 
     // Even after the cached host catalog is gone/expired, the stopped session's outdated models.json
     // must not skip `probeAntigravityHostModels`.
-    rmSync(join(f.m.stateDir, 'native-runtime', 'antigravity-host-models.json'), { force: true });
+    rmSync(join(f.m.stateDir, 'native-runtime', 'antigravity-host-models.json'), {
+      force: true,
+    });
     const spawnsBefore = readFileSync(join(f.dir, 'acp-spawns.log'), 'utf8')
       .trim()
       .split('\n')
@@ -651,7 +678,7 @@ test('Antigravity ACP omits --sandbox for unsandboxed full-access sessions and p
       m: f.m,
       session: f.session,
       executable: f.m.antigravityBin ?? '/usr/bin/agy',
-      dirFlags: [] as readonly string[],
+      dirFlags: [],
       dataDir: f.m.antigravityDataDir ?? f.dir,
       extraEnv: {},
       resolveFile: async () => new Uint8Array(),
@@ -813,7 +840,9 @@ test('buildAntigravityDriverConfig inherits session/machine permissionMode, prio
     ).toBeUndefined();
 
     // Negative control: root daemon without allowEscalatedUnderRoot refuses bypassPermissions escalation.
-    expect(configuredAntigravityAcpMode('bypassPermissions', true, false)).toBeUndefined();
+    expect(
+      configuredAntigravityAcpMode('bypassPermissions', true, false),
+    ).toBeUndefined();
     expect(configuredAntigravityAcpMode('bypassPermissions', true, true)).toBe('auto');
   } finally {
     rmSync(f.dir, { recursive: true, force: true });
@@ -851,12 +880,16 @@ test('AntigravityOwner retries once on session/resume timeout, stays fail-closed
       ),
     ).toBe(true);
     expect(
-      isRetryableAntigravityResumeTimeout(new Error('session/load had no answer within 60000 ms')),
+      isRetryableAntigravityResumeTimeout(
+        new Error('session/load had no answer within 60000 ms'),
+      ),
     ).toBe(true);
-    expect(isRetryableAntigravityResumeTimeout(new Error('You are not logged in'))).toBe(false);
-    expect(isRetryableAntigravityResumeTimeout(new DOMException('Aborted', 'AbortError'))).toBe(
+    expect(isRetryableAntigravityResumeTimeout(new Error('You are not logged in'))).toBe(
       false,
     );
+    expect(
+      isRetryableAntigravityResumeTimeout(new DOMException('Aborted', 'AbortError')),
+    ).toBe(false);
 
     // Positive control: first session/resume timeout retries once with a fresh ACP open and succeeds.
     let positiveAttempts = 0;
@@ -873,8 +906,8 @@ test('AntigravityOwner retries once on session/resume timeout, stays fail-closed
         { id: 'mode', category: 'mode', currentValue: 'default', options: [] },
       ],
     });
-    const retryOnceDriver = (() =>
-      ({
+    const retryOnceDriver = () =>
+      standIn<AcpDriver>({
         open: async () => {
           positiveAttempts += 1;
           if (positiveAttempts === 1) {
@@ -882,8 +915,7 @@ test('AntigravityOwner retries once on session/resume timeout, stays fail-closed
           }
           return stubSession;
         },
-        close: async () => undefined,
-      }) as unknown as AcpDriver) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
+      });
 
     const ownerOk = new AntigravityOwner(
       f.m,
@@ -899,21 +931,22 @@ test('AntigravityOwner retries once on session/resume timeout, stays fail-closed
     try {
       expect(positiveAttempts).toBe(2);
       expect(positiveReported).toHaveLength(1);
-      expect(readManagedRuntimeStatus(f.m, ownerOk.identity).snapshot?.state).toBe('idle');
+      expect(readManagedRuntimeStatus(f.m, ownerOk.identity).snapshot?.state).toBe(
+        'idle',
+      );
     } finally {
       await ownerOk.close();
     }
 
     // Negative control 1: two consecutive session/resume timeouts stop at 2 attempts and throw.
     let exhaustedAttempts = 0;
-    const alwaysTimeoutDriver = (() =>
-      ({
+    const alwaysTimeoutDriver = () =>
+      standIn<AcpDriver>({
         open: async () => {
           exhaustedAttempts += 1;
           throw new Error('session/resume had no answer within 60000 ms');
         },
-        close: async () => undefined,
-      }) as unknown as AcpDriver) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
+      });
     const ownerFail = new AntigravityOwner(
       f.m,
       resumedSession,
@@ -922,19 +955,20 @@ test('AntigravityOwner retries once on session/resume timeout, stays fail-closed
       100,
       0,
     );
-    await expect(ownerFail.open()).rejects.toThrow('session/resume had no answer within 60000 ms');
+    await expect(ownerFail.open()).rejects.toThrow(
+      'session/resume had no answer within 60000 ms',
+    );
     expect(exhaustedAttempts).toBe(2);
 
     // Negative control 2: non-timeout failures and fresh session/new opens do NOT retry.
     let authAttempts = 0;
-    const authFailDriver = (() =>
-      ({
+    const authFailDriver = () =>
+      standIn<AcpDriver>({
         open: async () => {
           authAttempts += 1;
           throw new Error('You are not logged into Antigravity');
         },
-        close: async () => undefined,
-      }) as unknown as AcpDriver) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
+      });
     const ownerAuth = new AntigravityOwner(
       f.m,
       resumedSession,
@@ -947,14 +981,13 @@ test('AntigravityOwner retries once on session/resume timeout, stays fail-closed
     expect(authAttempts).toBe(1);
 
     let freshAttempts = 0;
-    const freshTimeoutDriver = (() =>
-      ({
+    const freshTimeoutDriver = () =>
+      standIn<AcpDriver>({
         open: async () => {
           freshAttempts += 1;
           throw new Error('initialize had no answer within 60000 ms');
         },
-        close: async () => undefined,
-      }) as unknown as AcpDriver) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
+      });
     const freshSession: Session = {
       ...f.session,
       registrationGeneration: generation,
@@ -968,7 +1001,9 @@ test('AntigravityOwner retries once on session/resume timeout, stays fail-closed
       100,
       0,
     );
-    await expect(ownerFresh.open()).rejects.toThrow('initialize had no answer within 60000 ms');
+    await expect(ownerFresh.open()).rejects.toThrow(
+      'initialize had no answer within 60000 ms',
+    );
     expect(freshAttempts).toBe(1);
 
     // Lifecycle failure formatting: surfaces concise cause, scrubs secrets/paths, keeps log pointer.
@@ -996,9 +1031,9 @@ test('AntigravityOwner falls back once to --dangerously-skip-permissions + accep
     const generation = crypto.randomUUID();
     const threadId = crypto.randomUUID();
     const seenConfigs: Array<{ mode: string | undefined; args: readonly string[] }> = [];
-    const fallbackDriver = ((cfg: { mode?: string; args: readonly string[] }) => {
-      seenConfigs.push({ mode: cfg.mode, args: [...cfg.args] });
-      return {
+    const fallbackDriver: ConstructorParameters<typeof AntigravityOwner>[3] = (cfg) => {
+      seenConfigs.push({ mode: cfg.mode, args: [...(cfg.args ?? [])] });
+      return standIn<AcpDriver>({
         open: async () => {
           if (cfg.mode === 'auto') {
             throw new Error(
@@ -1027,9 +1062,8 @@ test('AntigravityOwner falls back once to --dangerously-skip-permissions + accep
             ],
           });
         },
-        close: async () => undefined,
-      } as unknown as AcpDriver;
-    }) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
+      });
+    };
 
     const bypassMachine = {
       ...f.m,
@@ -1065,7 +1099,10 @@ test('AntigravityOwner falls back once to --dangerously-skip-permissions + accep
       dirFlags: [],
       dataDir: f.m.antigravityDataDir ?? f.dir,
       extraEnv: {},
-      delegated: { includeDefaultCustomizations: false, sandboxProfile: 'workspace-readonly' },
+      delegated: {
+        includeDefaultCustomizations: false,
+        sandboxProfile: 'workspace-readonly',
+      },
       sandboxProfile: undefined,
       modeOverride: 'accept-edits',
       dangerouslySkipPermissions: true,
@@ -1081,30 +1118,36 @@ test('AntigravityOwner falls back once to --dangerously-skip-permissions + accep
 
 test('runAntigravityProcess turns offline missing-model ACP resume into retryable ManagedRuntimeExit, while keeping fresh bootstrap and refusals fatal', async () => {
   // Pure classifier: positive controls (offline catalog loss, resume timeout, transient DNS).
-  expect(isTransientAntigravityOpenFailure(new Error('The ACP agent offers no model option'))).toBe(
-    true,
-  );
   expect(
-    isTransientAntigravityOpenFailure(new Error('session/resume had no answer within 60000 ms')),
+    isTransientAntigravityOpenFailure(new Error('The ACP agent offers no model option')),
+  ).toBe(true);
+  expect(
+    isTransientAntigravityOpenFailure(
+      new Error('session/resume had no answer within 60000 ms'),
+    ),
   ).toBe(true);
   expect(
     isTransientAntigravityOpenFailure(
       new Error('dial tcp: lookup daily-cloudcode-pa.googleapis.com: no such host'),
     ),
   ).toBe(true);
-  expect(isTransientAntigravityOpenFailure(new Error('getaddrinfo ENOTFOUND example.com'))).toBe(
-    true,
-  );
+  expect(
+    isTransientAntigravityOpenFailure(new Error('getaddrinfo ENOTFOUND example.com')),
+  ).toBe(true);
 
   // Pure classifier: negative controls (retired model refusal, unsupported mode, auth, fatal causes).
   const retired = retiredModelRefusal(
-    new Error("The ACP agent's model option has no value old-model (offered: gemini-4-neon)"),
+    new Error(
+      "The ACP agent's model option has no value old-model (offered: gemini-4-neon)",
+    ),
   );
   expect(retired).not.toBeNull();
   expect(isTransientAntigravityOpenFailure(retired)).toBe(false);
   expect(
     isTransientAntigravityOpenFailure(
-      new Error("The ACP agent's model option has no value old-model (offered: gemini-4-neon)"),
+      new Error(
+        "The ACP agent's model option has no value old-model (offered: gemini-4-neon)",
+      ),
     ),
   ).toBe(false);
   expect(
@@ -1112,10 +1155,12 @@ test('runAntigravityProcess turns offline missing-model ACP resume into retryabl
       new Error("The ACP agent's mode option has no value auto (offered: default, plan)"),
     ),
   ).toBe(false);
-  expect(isTransientAntigravityOpenFailure(new Error('You are not logged into Antigravity'))).toBe(
+  expect(
+    isTransientAntigravityOpenFailure(new Error('You are not logged into Antigravity')),
+  ).toBe(false);
+  expect(isTransientAntigravityOpenFailure(new Error('SUBSCRIPTION_REQUIRED'))).toBe(
     false,
   );
-  expect(isTransientAntigravityOpenFailure(new Error('SUBSCRIPTION_REQUIRED'))).toBe(false);
 
   // Real ACP subprocess fixture: simulates `agy acp` offline omitting `configOptions` model option.
   const f = antigravityFixture();
@@ -1186,7 +1231,9 @@ process.stdin.on('data', (chunk) => {
       (error: unknown) => error,
     );
     expect(resumedErr).toBeInstanceOf(ManagedRuntimeExit);
-    expect((resumedErr as Error).message).toContain('The ACP agent offers no model option');
+    expect(instance(resumedErr, Error).message).toContain(
+      'The ACP agent offers no model option',
+    );
 
     // Negative control: fresh session bootstrap (`promote` supplied) stays fatal Error so create fails fast.
     const bootstrapErr = await runAntigravityProcess(
@@ -1203,7 +1250,9 @@ process.stdin.on('data', (chunk) => {
     );
     expect(bootstrapErr).toBeInstanceOf(Error);
     expect(bootstrapErr).not.toBeInstanceOf(ManagedRuntimeExit);
-    expect((bootstrapErr as Error).message).toContain('The ACP agent offers no model option');
+    expect(instance(bootstrapErr, Error).message).toContain(
+      'The ACP agent offers no model option',
+    );
   } finally {
     rmSync(f.dir, { recursive: true, force: true });
   }

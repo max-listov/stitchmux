@@ -1,11 +1,17 @@
 import { nativeContextInfo } from '../agent/claude/native/context.ts';
 import type { PaneScan } from '../agent/index.ts';
 import type { MachineConfig, Session, TranscriptMessage } from '../types.ts';
-import { NATIVE_RUNTIME_STARTUP_GRACE_MS, type NativeSnapshot } from './projectionSchema.ts';
+import {
+  NATIVE_RUNTIME_STARTUP_GRACE_MS,
+  type NativeSnapshot,
+} from './projectionSchema.ts';
 import type { ManagedRuntimeRead } from './schema.ts';
 import { readManagedRuntimeStatus } from './status.ts';
 
-export type NativeStep = Pick<TranscriptMessage, 'kind' | 'role' | 'toolName' | 'createdAt'>;
+export type NativeStep = Pick<
+  TranscriptMessage,
+  'kind' | 'role' | 'toolName' | 'createdAt'
+>;
 
 export interface NativeActivity {
   atMs: number | null;
@@ -29,7 +35,7 @@ export function latestActivityMs(
  * and structural `step`, falling back to `turn.startedAt` when a turn is active before any item
  * has landed.
  */
-export function nativeLastActivity(snapshot: NativeSnapshot | null): NativeActivity {
+function nativeLastActivity(snapshot: NativeSnapshot | null): NativeActivity {
   if (snapshot === null) return { atMs: null, step: null };
   for (let i = snapshot.nativeItems.length - 1; i >= 0; i--) {
     const item = snapshot.nativeItems[i];
@@ -46,14 +52,20 @@ export function nativeLastActivity(snapshot: NativeSnapshot | null): NativeActiv
       atMs: Number.isFinite(parsed) ? parsed : null,
       step: {
         kind:
-          item.kind === 'tool' ? 'tool_call' : item.kind === 'reasoning' ? 'thinking' : 'message',
+          item.kind === 'tool'
+            ? 'tool_call'
+            : item.kind === 'reasoning'
+              ? 'thinking'
+              : 'message',
         role: item.kind === 'user' ? 'user' : 'assistant',
         toolName: item.kind === 'tool' ? item.tool : null,
         createdAt: item.at,
       },
     };
   }
-  const turnAt = snapshot.turn?.startedAt ? Date.parse(snapshot.turn.startedAt) : Number.NaN;
+  const turnAt = snapshot.turn?.startedAt
+    ? Date.parse(snapshot.turn.startedAt)
+    : Number.NaN;
   return { atMs: Number.isFinite(turnAt) ? turnAt : null, step: null };
 }
 
@@ -107,7 +119,8 @@ export function managedRuntimeView(
 } {
   const read = readManagedRuntimeStatus(m, s, now);
   const native = read.snapshot?.state ?? 'unknown';
-  const atPrompt = native === 'waiting-approval' || native === 'waiting-input' ? native : null;
+  const atPrompt =
+    native === 'waiting-approval' || native === 'waiting-input' ? native : null;
   // The runtime's own measurement, not a pane scrape: a native session has no pane to read, which is
   // why it reported no context at all before this.
   const context = nativeContextInfo(read.snapshot);
@@ -135,7 +148,9 @@ export function managedRuntimeView(
     atPrompt,
     turnStartedAt: activeTurn ? (read.snapshot?.turn?.startedAt ?? null) : null,
     activity:
-      read.status === 'live' ? nativeLastActivity(read.snapshot) : { atMs: null, step: null },
+      read.status === 'live'
+        ? nativeLastActivity(read.snapshot)
+        : { atMs: null, step: null },
     scan: {
       ready: read.status === 'live',
       state: native === 'unknown' ? 'indeterminate' : activeTurn ? 'working' : 'idle',

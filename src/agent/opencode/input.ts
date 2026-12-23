@@ -3,7 +3,10 @@ import { resolveMessageAttachments } from '../../attachments/pins.ts';
 import { contextMutationPending } from '../../context/store.ts';
 import { policyUnavailable } from '../../policy/errors.ts';
 import { selectOpenCodePolicyAgent } from '../../policy/opencode.ts';
-import { applicationPolicyEvidence, verifyApplicationPolicy } from '../../policy/resolve.ts';
+import {
+  applicationPolicyEvidence,
+  verifyApplicationPolicy,
+} from '../../policy/resolve.ts';
 import { tryNativeAdmission } from '../../runtime/admission.ts';
 import { recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
 import { readRuntimeInput, writeRuntimeInput } from '../../runtime/input.ts';
@@ -29,7 +32,9 @@ export async function applyOpenCodeInput(
       projection.snapshot().applicationPolicy?.state === 'applied')
   )
     return;
-  await tryNativeAdmission(m, session, () => applyLocked(m, session, client, projection, signal));
+  await tryNativeAdmission(m, session, () =>
+    applyLocked(m, session, client, projection, signal),
+  );
 }
 
 async function applyLocked(
@@ -59,12 +64,21 @@ async function applyLocked(
           policy,
           (await client.app.agents({ directory: session.dir }, { signal })).data,
         );
-  if (input.phase === 'dispatching' || input.phase === 'uncertain' || input.phase === 'accepted') {
+  if (
+    input.phase === 'dispatching' ||
+    input.phase === 'uncertain' ||
+    input.phase === 'accepted'
+  ) {
     try {
       const found = z
         .object({ info: OpenCodeMessageSchema.extend({ agent: z.string().optional() }) })
         .parse(
-          (await client.session.message({ sessionID, messageID: input.nativeId }, { signal })).data,
+          (
+            await client.session.message(
+              { sessionID, messageID: input.nativeId },
+              { signal },
+            )
+          ).data,
         );
       if (
         found.info.id !== input.nativeId ||
@@ -84,7 +98,11 @@ async function applyLocked(
           // is no longer provable. A refusal that came from policy verification itself carries its
           // own code out with the error.
           projection.policyEvidence(
-            applicationPolicyEvidence(policy, 'unavailable', 'native-input-not-acknowledged'),
+            applicationPolicyEvidence(
+              policy,
+              'unavailable',
+              'native-input-not-acknowledged',
+            ),
           );
         throw error;
       }
@@ -97,10 +115,15 @@ async function applyLocked(
   }
   const observed = projection.snapshot();
   if (contextMutationPending(m, session)) return;
-  if (!observed.connected || observed.state !== 'idle' || observed.turn?.status === 'inProgress')
+  if (
+    !observed.connected ||
+    observed.state !== 'idle' ||
+    observed.turn?.status === 'inProgress'
+  )
     return;
   const options = input.turnOptions?.options ?? readSelection(m, session)?.options;
-  if (options?.runtime !== 'opencode') throw new Error('Native turn selection is unavailable');
+  if (options?.runtime !== 'opencode')
+    throw new Error('Native turn selection is unavailable');
   if (policy !== undefined && options.agent !== undefined && options.agent !== agent)
     policyUnavailable(policy.metadata.id, 'native-agent-selection-conflicts-with-policy');
   const images = await resolveMessageAttachments(

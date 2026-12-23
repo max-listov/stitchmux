@@ -21,7 +21,10 @@ chmodSync(tmuxBin, 0o755);
 const machine = makeMachine({ stateDir: root, rcPrefix: 'host-a', tmuxBin });
 const configPath = join(root, 'machine.json');
 const session = makeSession({ name: 'agent-b' });
-const message = makeChatMessage({ to: managedPeer(machine.rcPrefix, session), body: 'a letter' });
+const message = makeChatMessage({
+  to: managedPeer(machine.rcPrefix, session),
+  body: 'a letter',
+});
 writeFileSync(configPath, `${JSON.stringify(machine)}\n`);
 writeFileSync(join(root, 'sessions.jsonl'), `# v2\n${JSON.stringify(session)}\n`);
 writeFileSync(join(root, 'chat.jsonl'), `${JSON.stringify(message)}\n`);

@@ -12,7 +12,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { nativeCompanion, requireUniversalNativePackaging } from '../scripts/native-companion.ts';
+import { z } from 'zod';
+import {
+  nativeCompanion,
+  requireUniversalNativePackaging,
+} from '../scripts/native-companion.ts';
 
 // The manifest is the owner's published digest, read here without StitchKit's own packaging
 // reader, so agreement is two independent paths to the same bytes.
@@ -20,10 +24,15 @@ const manifestPath = join(
   dirname(Bun.resolveSync('stitchkit/package.json', import.meta.dir)),
   'native-assets.json',
 );
-const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
-  formatVersion: number;
-  assets: Record<string, { path: string; size: number; sha256: string }>;
-};
+const manifest = z
+  .looseObject({
+    formatVersion: z.number(),
+    assets: z.record(
+      z.string(),
+      z.looseObject({ path: z.string(), size: z.number(), sha256: z.string() }),
+    ),
+  })
+  .parse(JSON.parse(readFileSync(manifestPath, 'utf8')));
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 test('the embedded native companion bytes are the ones the owner published', () => {
@@ -40,7 +49,10 @@ test('the embedded native companion bytes are the ones the owner published', () 
 });
 
 test('a changed byte no longer matches the published digest', () => {
-  const asset = nativeCompanion(requireUniversalNativePackaging('app/stitchmux.js'), 'arm64');
+  const asset = nativeCompanion(
+    requireUniversalNativePackaging('app/stitchmux.js'),
+    'arm64',
+  );
   const changed = Uint8Array.from(asset.bytes);
   changed[0] = (changed[0] ?? 0) ^ 0xff;
   expect(sha256(changed)).not.toBe(asset.sha256);
@@ -63,10 +75,12 @@ function packagingOutcome(tamper: boolean) {
   const copy = join(modules, 'stitchkit');
   cpSync(installed, copy, { recursive: true });
   // Everything else StitchKit needs resolves from this copy's own node_modules.
-  const manifestOfPackage = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')) as {
-    dependencies?: Record<string, string>;
-    peerDependencies?: Record<string, string>;
-  };
+  const manifestOfPackage = z
+    .looseObject({
+      dependencies: z.record(z.string(), z.string()).optional(),
+      peerDependencies: z.record(z.string(), z.string()).optional(),
+    })
+    .parse(JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')));
   for (const name of Object.keys({
     ...manifestOfPackage.dependencies,
     ...manifestOfPackage.peerDependencies,
@@ -87,7 +101,10 @@ function packagingOutcome(tamper: boolean) {
       delivery: 'companion', entryPath: 'app/stitchmux.js',
       assetPath: { arm64: 'native/darwin-arm64.node', x64: 'native/darwin-x64.node' } });
     console.log(JSON.stringify({ state: r.state, code: r.code, architecture: r.architecture }));`;
-  const out = Bun.spawnSync([process.execPath, '-e', script], { stdout: 'pipe', stderr: 'pipe' });
+  const out = Bun.spawnSync([process.execPath, '-e', script], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
   if (out.exitCode !== 0) throw new Error(out.stderr.toString());
   return JSON.parse(out.stdout.toString().trim().split('\n').pop() ?? '{}');
 }

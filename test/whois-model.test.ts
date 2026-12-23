@@ -15,7 +15,11 @@ import { COMMAND_SCHEMAS } from '../src/commands/answerSchemas.ts';
 import { identityLines } from '../src/commands/whois.ts';
 import { inventoryPath, sessionsPath } from '../src/config/paths.ts';
 import { pack, parseKnown } from '../src/fleet/peerDelta.ts';
-import { type IdentityCache, sessionIdentities, stableIdentity } from '../src/session/identity.ts';
+import {
+  type IdentityCache,
+  sessionIdentities,
+  stableIdentity,
+} from '../src/session/identity.ts';
 import {
   type SessionIdentity,
   SessionIdentitySchema,
@@ -32,6 +36,7 @@ import {
 } from '../src/session/whoisFleet.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { writeEphemeralSnapshot } from '../src/util/atomic.ts';
+import { present } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 const roots: string[] = [];
@@ -96,7 +101,8 @@ function writeClaudeConversation(
   const path = histFile(dir, id, projectsDir);
   mkdirSync(join(path, '..'), { recursive: true });
   const lines: string[] = [];
-  if (title !== null) lines.push(L({ type: 'custom-title', customTitle: title, sessionId: id }));
+  if (title !== null)
+    lines.push(L({ type: 'custom-title', customTitle: title, sessionId: id }));
   lines.push(
     L({
       type: 'user',
@@ -130,7 +136,9 @@ function writeClaudeConversation(
 function initGitCheckout(dir: string, remoteUrl: string): void {
   mkdirSync(dir, { recursive: true });
   expect(Bun.spawnSync(['git', 'init', '-q', dir]).exitCode).toBe(0);
-  expect(Bun.spawnSync(['git', '-C', dir, 'remote', 'add', 'origin', remoteUrl]).exitCode).toBe(0);
+  expect(
+    Bun.spawnSync(['git', '-C', dir, 'remote', 'add', 'origin', remoteUrl]).exitCode,
+  ).toBe(0);
 }
 
 async function until(what: string, reached: () => boolean): Promise<void> {
@@ -204,14 +212,20 @@ test('sessionIdentities exposes active model from daemon inventory without readi
   expect(activeIdentity).toBeDefined();
   expect(unobservedIdentity).toBeDefined();
   if (activeIdentity !== undefined && unobservedIdentity !== undefined) {
-    expect(identityLines(activeIdentity, Date.now())).toContain('  model         claude-opus-4-6');
+    expect(identityLines(activeIdentity, Date.now())).toContain(
+      '  model         claude-opus-4-6',
+    );
     expect(identityLines(unobservedIdentity, Date.now())).toContain('  model         -');
   }
 
   // A dead daemon PID invalidates inventory: both running and model become null.
-  writeInventory(m, [makeInventoryRow(m, sActive, { running: true, model: 'claude-opus-4-6' })], {
-    pid: 999_999,
-  });
+  writeInventory(
+    m,
+    [makeInventoryRow(m, sActive, { running: true, model: 'claude-opus-4-6' })],
+    {
+      pid: 999_999,
+    },
+  );
   const withoutDaemon = await sessionIdentities(m, [sActive]);
   expect(withoutDaemon[0]?.running).toBeNull();
   expect(withoutDaemon[0]?.model).toBeNull();
@@ -242,13 +256,15 @@ test('SessionIdentitySchema and whois --schema declare optional nullable bounded
   const parsedLegacy = SessionIdentitySchema.parse(legacyIdentity);
   expect('model' in parsedLegacy).toBe(false);
 
-  expect(SessionIdentitySchema.safeParse({ ...baseIdentity, model: '' }).success).toBe(false);
-  expect(SessionIdentitySchema.safeParse({ ...baseIdentity, model: 'm'.repeat(513) }).success).toBe(
+  expect(SessionIdentitySchema.safeParse({ ...baseIdentity, model: '' }).success).toBe(
     false,
   );
-  expect(SessionIdentitySchema.safeParse({ ...baseIdentity, model: 'm'.repeat(512) }).success).toBe(
-    true,
-  );
+  expect(
+    SessionIdentitySchema.safeParse({ ...baseIdentity, model: 'm'.repeat(513) }).success,
+  ).toBe(false);
+  expect(
+    SessionIdentitySchema.safeParse({ ...baseIdentity, model: 'm'.repeat(512) }).success,
+  ).toBe(true);
 
   // Published JSON Schema from `whois --schema` matches the contract and round-trips cleanly.
   const schemas = COMMAND_SCHEMAS.whois();
@@ -311,10 +327,12 @@ test('isWhoisWatchEvent matches target files, null, and stitchkit atomic staging
   expect(isWhoisWatchEvent(null, watched)).toBe(true);
   expect(isWhoisWatchEvent('sessions.jsonl', watched)).toBe(true);
   expect(isWhoisWatchEvent('inventory.json', watched)).toBe(true);
-  expect(isWhoisWatchEvent('.stitchkit-0123456789abcdef01234567.tmp', watched)).toBe(true);
-  expect(isWhoisWatchEvent(Buffer.from('.stitchkit-0123456789abcdef01234567.tmp'), watched)).toBe(
+  expect(isWhoisWatchEvent('.stitchkit-0123456789abcdef01234567.tmp', watched)).toBe(
     true,
   );
+  expect(
+    isWhoisWatchEvent(Buffer.from('.stitchkit-0123456789abcdef01234567.tmp'), watched),
+  ).toBe(true);
   // Negative controls: unrelated siblings and non-staging temp names do not trigger re-reads.
   expect(isWhoisWatchEvent('unrelated.json', watched)).toBe(false);
   expect(isWhoisWatchEvent('.other-temp.tmp', watched)).toBe(false);
@@ -328,7 +346,7 @@ test('followIdentities resolves pre-rename atomic staging events via follow-up w
     sequence: 1,
   });
 
-  let listener: WatchListener<string | Buffer> | null = null;
+  const listeners: WatchListener<string | Buffer>[] = [];
   let sessionsCalls = 0;
   const events: WhoisEvent[] = [];
   const stop = followIdentities(
@@ -344,7 +362,7 @@ test('followIdentities resolves pre-rename atomic staging events via follow-up w
         return [session];
       },
       watchDirectory: (_dir, cb) => {
-        listener = cb;
+        listeners.push(cb);
         return { close() {} };
       },
     },
@@ -352,8 +370,7 @@ test('followIdentities resolves pre-rename atomic staging events via follow-up w
   try {
     await until('initial session announced', () => events.length === 1);
     expect(sessionsCalls).toBe(1);
-    if (listener === null) throw new Error('expected fake watcher listener');
-    const emitWatch = listener as WatchListener<string | Buffer>;
+    const emitWatch = present(listeners[0], 'a fake watcher listener');
 
     // Negative control: unrelated atomic staging write in m.stateDir (e.g. monitoring-status.json)
     // does NOT change sessions.jsonl / inventory.json stamps and must not re-run pass().
@@ -368,11 +385,17 @@ test('followIdentities resolves pre-rename atomic staging events via follow-up w
     // follow-up still observes the new inventory stamp and announces the model transition.
     emitWatch('rename', '.stitchkit-fedcba9876543210fedcba98.tmp');
     await Bun.sleep(10);
-    writeInventory(m, [makeInventoryRow(m, session, { running: true, model: 'claude-opus-4-6' })], {
-      sequence: 2,
-    });
+    writeInventory(
+      m,
+      [makeInventoryRow(m, session, { running: true, model: 'claude-opus-4-6' })],
+      {
+        sequence: 2,
+      },
+    );
     await until('post-rename follow-up announced model', () => events.length === 2);
-    expect(events[1]?.event === 'session' && events[1].session.model).toBe('claude-opus-4-6');
+    expect(events[1]?.event === 'session' && events[1].session.model).toBe(
+      'claude-opus-4-6',
+    );
     expect(sessionsCalls).toBe(2);
 
     // Overlapping staging race: an unrelated sibling staging event arms the 25ms follow-up at t=0,
@@ -391,12 +414,37 @@ test('followIdentities resolves pre-rename atomic staging events via follow-up w
         sequence: 3,
       },
     );
-    await until('overlapping trailing follow-up announced model', () => events.length === 3);
-    expect(events[2]?.event === 'session' && events[2].session.model).toBe('claude-sonnet-4-6');
+    await until(
+      'overlapping trailing follow-up announced model',
+      () => events.length === 3,
+    );
+    expect(events[2]?.event === 'session' && events[2].session.model).toBe(
+      'claude-sonnet-4-6',
+    );
     expect(sessionsCalls).toBe(3);
   } finally {
     stop();
   }
+});
+
+test('a product renamed in its passport is told to a follower', async () => {
+  const { m, api } = createWorkspace();
+  mkdirSync(join(api, '.git'), { recursive: true });
+  const session = makeSession({ name: 'agent-a', uuid: NOW, dir: api });
+  const named = async (productName: string) => {
+    writeFileSync(
+      join(api, '.passport.json'),
+      JSON.stringify({
+        identity: { repositoryId: 'acme/api', project: 'api', productName },
+      }),
+    );
+    const [identity] = await sessionIdentities(m, [session]);
+    return present(identity, 'an identity');
+  };
+  const before = await named('Acme');
+  const after = await named('Acme API');
+  expect([before.productName, after.productName]).toEqual(['Acme', 'Acme API']);
+  expect(stableIdentity(after)).not.toBe(stableIdentity(before));
 });
 
 test('model transitions change stableIdentity and emit session events in followIdentities', async () => {
@@ -434,11 +482,17 @@ test('model transitions change stableIdentity and emit session events in followI
 
     // Wait briefly so the directory watcher is armed before atomic rename of inventory.json.
     await Bun.sleep(150);
-    writeInventory(m, [makeInventoryRow(m, session, { running: true, model: 'claude-opus-4-6' })], {
-      sequence: 2,
-    });
+    writeInventory(
+      m,
+      [makeInventoryRow(m, session, { running: true, model: 'claude-opus-4-6' })],
+      {
+        sequence: 2,
+      },
+    );
     await until('first model announced', () => events.length === 2);
-    expect(events[1]?.event === 'session' && events[1].session.model).toBe('claude-opus-4-6');
+    expect(events[1]?.event === 'session' && events[1].session.model).toBe(
+      'claude-opus-4-6',
+    );
 
     writeInventory(
       m,
@@ -446,7 +500,9 @@ test('model transitions change stableIdentity and emit session events in followI
       { sequence: 3 },
     );
     await until('switched model announced', () => events.length === 3);
-    expect(events[2]?.event === 'session' && events[2].session.model).toBe('claude-sonnet-4-6');
+    expect(events[2]?.event === 'session' && events[2].session.model).toBe(
+      'claude-sonnet-4-6',
+    );
 
     // Rewriting inventory with the same model must not emit a duplicate session event.
     writeInventory(
@@ -540,7 +596,11 @@ test('mixed-version peer omitting model validates cleanly in whoisFleet, whoisAl
   };
 
   // Single-target whois against an older peer succeeds with no ZodError or false unavailable.
-  const asked = await whoisFleet(here, 'host-b:agent-a', { local: false, sessions, runPeer });
+  const asked = await whoisFleet(here, 'host-b:agent-a', {
+    local: false,
+    sessions,
+    runPeer,
+  });
   expect(WhoisAnswerSchema.parse(asked)).toEqual(asked);
   expect(asked.found).toBe('session');
   expect(asked.machines).toEqual([{ machine: 'host-b', status: 'asked' }]);
@@ -553,7 +613,9 @@ test('mixed-version peer omitting model validates cleanly in whoisFleet, whoisAl
     { machine: 'host-a', status: 'asked' },
     { machine: 'host-b', status: 'asked' },
   ]);
-  expect(listed.sessions.find((row) => row.machine === 'host-a')?.model).toBe('claude-opus-4-6');
+  expect(listed.sessions.find((row) => row.machine === 'host-a')?.model).toBe(
+    'claude-opus-4-6',
+  );
   const peerRow = listed.sessions.find((row) => row.machine === 'host-b');
   expect(peerRow).toBeDefined();
   expect(peerRow !== undefined && 'model' in peerRow).toBe(false);
@@ -571,8 +633,8 @@ test('mixed-version peer omitting model validates cleanly in whoisFleet, whoisAl
     await until(
       'both machines asked',
       () =>
-        events.filter((event) => event.event === 'machine' && event.status === 'asked').length ===
-        2,
+        events.filter((event) => event.event === 'machine' && event.status === 'asked')
+          .length === 2,
     );
     expect(
       events.some((event) => event.event === 'machine' && event.status === 'unavailable'),
@@ -580,7 +642,9 @@ test('mixed-version peer omitting model validates cleanly in whoisFleet, whoisAl
     const peerInitial = events.find(
       (event) => event.event === 'session' && event.session.address === 'host-b:agent-a',
     );
-    expect(peerInitial?.event === 'session' && 'model' in peerInitial.session).toBe(false);
+    expect(peerInitial?.event === 'session' && 'model' in peerInitial.session).toBe(
+      false,
+    );
 
     peerUpgraded = true;
     await until('upgraded peer model announced', () =>
@@ -614,11 +678,19 @@ test('whoisHere narrows address lookup before sessionIdentities without scanning
     initGitCheckout(dir, `git@example.com:acme/sibling-${index}.git`);
     const id = `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`;
     const name = `agent-sibling-${index}`;
-    writeClaudeConversation(projectsDir, dir, id, `host-a-${name}`, '2026-12-05T09:00:00.000Z');
+    writeClaudeConversation(
+      projectsDir,
+      dir,
+      id,
+      `host-a-${name}`,
+      '2026-12-05T09:00:00.000Z',
+    );
     sessions.push(makeSession({ name, uuid: id, dir }));
   }
 
-  writeInventory(m, [makeInventoryRow(m, target, { running: true, model: 'claude-opus-4-6' })]);
+  writeInventory(m, [
+    makeInventoryRow(m, target, { running: true, model: 'claude-opus-4-6' }),
+  ]);
 
   const cache: IdentityCache = new Map();
   const startedAt = performance.now();
@@ -639,11 +711,15 @@ test('whoisHere narrows address lookup before sessionIdentities without scanning
 
   // Non-matching local or foreign addresses do not touch any session at all.
   const missCache: IdentityCache = new Map();
-  expect(await whoisHere(m, readQuestion('host-a:no-such-session'), sessions, missCache)).toEqual({
+  expect(
+    await whoisHere(m, readQuestion('host-a:no-such-session'), sessions, missCache),
+  ).toEqual({
     candidates: [],
     conversation: null,
   });
-  expect(await whoisHere(m, readQuestion('host-b:agent-target'), sessions, missCache)).toEqual({
+  expect(
+    await whoisHere(m, readQuestion('host-b:agent-target'), sessions, missCache),
+  ).toEqual({
     candidates: [],
     conversation: null,
   });
@@ -652,8 +728,20 @@ test('whoisHere narrows address lookup before sessionIdentities without scanning
 
 test('targeted address lookup preserves shared-title collision and claimed-uuid guards', async () => {
   const { m, projectsDir, api } = createWorkspace();
-  writeClaudeConversation(projectsDir, api, BEFORE, 'host-a-agent-a', '2026-09-01T10:00:00.000Z');
-  writeClaudeConversation(projectsDir, api, NOW, 'host-a-agent-a', '2026-09-02T10:00:00.000Z');
+  writeClaudeConversation(
+    projectsDir,
+    api,
+    BEFORE,
+    'host-a-agent-a',
+    '2026-09-01T10:00:00.000Z',
+  );
+  writeClaudeConversation(
+    projectsDir,
+    api,
+    NOW,
+    'host-a-agent-a',
+    '2026-09-02T10:00:00.000Z',
+  );
   const otherPath = writeClaudeConversation(
     projectsDir,
     api,
@@ -671,10 +759,9 @@ test('targeted address lookup preserves shared-title collision and claimed-uuid 
     [makeSession({ name: 'agent-a', uuid: NOW, dir: api })],
     aloneCache,
   );
-  expect(aloneAnswer.candidates[0]?.session.conversations.map((life) => life.id)).toEqual([
-    BEFORE,
-    NOW,
-  ]);
+  expect(aloneAnswer.candidates[0]?.session.conversations.map((life) => life.id)).toEqual(
+    [BEFORE, NOW],
+  );
   expect(aloneCache.get(otherPath)?.title).toBe('host-a-other');
   expect(aloneCache.get(otherPath)?.times).toBeUndefined();
 
@@ -683,23 +770,41 @@ test('targeted address lookup preserves shared-title collision and claimed-uuid 
     makeSession({ name: 'agent-a', uuid: NOW, dir: api }),
     makeSession({ name: 'cc-agent-a', uuid: OTHER, dir: api }),
   ];
-  const sharedAnswer = await whoisHere(m, readQuestion('host-a:agent-a'), sharedTitleSessions);
-  expect(sharedAnswer.candidates[0]?.session.conversations.map((life) => life.id)).toEqual([NOW]);
+  const sharedAnswer = await whoisHere(
+    m,
+    readQuestion('host-a:agent-a'),
+    sharedTitleSessions,
+  );
+  expect(
+    sharedAnswer.candidates[0]?.session.conversations.map((life) => life.id),
+  ).toEqual([NOW]);
 
   // Another session currently owns BEFORE: targeted lookup must still exclude BEFORE.
   const claimedSessions = [
     makeSession({ name: 'agent-a', uuid: NOW, dir: api }),
     makeSession({ name: 'agent-z', uuid: BEFORE, dir: api }),
   ];
-  const claimedAnswer = await whoisHere(m, readQuestion('host-a:agent-a'), claimedSessions);
-  expect(claimedAnswer.candidates[0]?.session.conversations.map((life) => life.id)).toEqual([NOW]);
+  const claimedAnswer = await whoisHere(
+    m,
+    readQuestion('host-a:agent-a'),
+    claimedSessions,
+  );
+  expect(
+    claimedAnswer.candidates[0]?.session.conversations.map((life) => life.id),
+  ).toEqual([NOW]);
 });
 
 test('CLI self-whois returns active model read-only, and outside-session exits 1 without JSON', async () => {
   const { root, m, projectsDir, api } = createWorkspace();
   const active = makeSession({ name: 'worker', uuid: NOW, dir: api });
   const quiet = makeSession({ name: 'quiet', uuid: OTHER, dir: api });
-  writeClaudeConversation(projectsDir, api, NOW, 'host-a-worker', '2026-12-05T10:00:00.000Z');
+  writeClaudeConversation(
+    projectsDir,
+    api,
+    NOW,
+    'host-a-worker',
+    '2026-12-05T10:00:00.000Z',
+  );
   writeFileSync(sessionsPath(m), `${L(active)}\n${L(quiet)}\n`);
   writeInventory(m, [
     makeInventoryRow(m, active, { running: true, model: 'claude-opus-4-6' }),
@@ -709,7 +814,10 @@ test('CLI self-whois returns active model read-only, and outside-session exits 1
   const configPath = join(root, 'machine.json');
   writeFileSync(configPath, JSON.stringify(m));
 
-  const runWhois = async (envOverrides: Record<string, string | undefined>, args: string[]) => {
+  const runWhois = async (
+    envOverrides: Record<string, string | undefined>,
+    args: string[],
+  ) => {
     const env: Record<string, string | undefined> = {
       ...process.env,
       STITCHMUX_CONFIG: configPath,
@@ -722,7 +830,13 @@ test('CLI self-whois returns active model read-only, and outside-session exits 1
       else env[key] = value;
     }
     const child = Bun.spawn(
-      [process.execPath, '--no-env-file', join(import.meta.dir, '../src/cli.ts'), 'whois', ...args],
+      [
+        process.execPath,
+        '--no-env-file',
+        join(import.meta.dir, '../src/cli.ts'),
+        'whois',
+        ...args,
+      ],
       { cwd: root, env, stdout: 'pipe', stderr: 'pipe' },
     );
     const [code, stdout, stderr] = await Promise.all([
@@ -749,7 +863,10 @@ test('CLI self-whois returns active model read-only, and outside-session exits 1
   });
 
   // Running session whose model has not been observed yet returns explicit model: null.
-  const unobserved = await runWhois({ STITCHMUX_SESSION: 'quiet' }, ['--local', '--json']);
+  const unobserved = await runWhois({ STITCHMUX_SESSION: 'quiet' }, [
+    '--local',
+    '--json',
+  ]);
   expect([unobserved.code, unobserved.stderr]).toEqual([0, '']);
   const parsedQuiet = WhoisAnswerSchema.parse(JSON.parse(unobserved.stdout));
   expect(parsedQuiet.session?.model).toBeNull();

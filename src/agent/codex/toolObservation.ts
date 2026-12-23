@@ -56,7 +56,8 @@ export function codexToolObservation(
     : event === 'started' || item.status === 'inProgress'
       ? 'running'
       : 'unknown';
-  const exitCode = terminal && item.type === 'commandExecution' ? (item.exitCode ?? null) : null;
+  const exitCode =
+    terminal && item.type === 'commandExecution' ? (item.exitCode ?? null) : null;
   let outcome: ToolObservation['outcome'] = 'unknown';
   if (terminal) {
     if (item.status === 'interrupted') outcome = 'interrupted';
@@ -70,13 +71,20 @@ export function codexToolObservation(
       outcome = 'failed';
     else if (exitCode !== null) outcome = exitCode === 0 ? 'succeeded' : 'failed';
     else if (item.success === true) outcome = 'succeeded';
-    else if (item.type === 'fileChange' && item.status === 'completed') outcome = 'succeeded';
-    else if (item.type === 'mcpToolCall' && item.status === 'completed' && item.result != null)
+    else if (item.type === 'fileChange' && item.status === 'completed')
+      outcome = 'succeeded';
+    else if (
+      item.type === 'mcpToolCall' &&
+      item.status === 'completed' &&
+      item.result != null
+    )
       outcome = 'succeeded';
   }
   const name = observedToolName(item.tool ?? item.type);
   const input = codexInputPayload(item);
-  const output = terminal ? (item.aggregatedOutput ?? item.result ?? undefined) : undefined;
+  const output = terminal
+    ? (item.aggregatedOutput ?? item.result ?? undefined)
+    : undefined;
   return {
     callId: item.id,
     name,

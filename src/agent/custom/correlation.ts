@@ -36,13 +36,16 @@ export class CustomCorrelation {
   }
   async reconcile(input: RuntimeInput): Promise<RuntimeInput> {
     const messages = await this.messages();
-    const original = messages.find((message) => message.id === `input:${input.messageId}`);
+    const original = messages.find(
+      (message) => message.id === `input:${input.messageId}`,
+    );
     const initial = await this.runtime.sqlite.store.loadRun({
       conversationId: this.conversationId,
       runId: input.nativeId,
     });
     if (!initial) {
-      if (input.phase === 'accepted') throw new Error('Accepted native admission disappeared');
+      if (input.phase === 'accepted')
+        throw new Error('Accepted native admission disappeared');
       return input;
     }
     if (original?.role !== 'user' || !initial.run.inputMessageIds.includes(original.id))
@@ -62,7 +65,8 @@ export class CustomCorrelation {
     if (active.length > 32) throw new Error('Native active-run window exceeded');
     const runs = new Map(active.map((run) => [run.id, run]));
     for (const message of messages) {
-      if (message.role !== 'assistant' || !message.runId || runs.has(message.runId)) continue;
+      if (message.role !== 'assistant' || !message.runId || runs.has(message.runId))
+        continue;
       const found = await this.runtime.sqlite.store.loadRun({
         conversationId: this.conversationId,
         runId: message.runId,
@@ -71,7 +75,8 @@ export class CustomCorrelation {
     }
     const continuations = messages
       .filter(
-        (message) => message.role === 'tool' && message.metadata?.messageId === input.messageId,
+        (message) =>
+          message.role === 'tool' && message.metadata?.messageId === input.messageId,
       )
       .map((message): NativeContinuation => {
         const data = CustomInputMetadataSchema.parse(message.metadata);
@@ -144,7 +149,8 @@ export class CustomCorrelation {
         : customTerminal(latest.run.terminalReason);
     this.pending = pending;
     this.projection.selection(metadata.model, latestId);
-    if (latest.assistant && 'parts' in latest.assistant) this.projection.message(latest.assistant);
+    if (latest.assistant && 'parts' in latest.assistant)
+      this.projection.message(latest.assistant);
     this.projection.run(latestId, terminal ?? 'inProgress', latest.run.createdAt);
     this.projection.requests(pending);
     const result: RuntimeInput = {
@@ -155,7 +161,13 @@ export class CustomCorrelation {
     };
     if (pending.length > 0) delete result.terminal;
     await writeRuntimeInput(this.m, this.session, result);
-    advanceMessageOperation(this.m, this.session, input.messageId, 'admitted', input.nativeId);
+    advanceMessageOperation(
+      this.m,
+      this.session,
+      input.messageId,
+      'admitted',
+      input.nativeId,
+    );
     projectMessageContinuation(this.m, this.session, input.messageId, {
       continuations,
       pendingApprovals: pending.map((p) => ({

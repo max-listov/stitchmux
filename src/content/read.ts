@@ -23,7 +23,10 @@ import {
 } from './schema.ts';
 import { contentPath } from './store.ts';
 
-export function contentFrame(snapshot: ContentSnapshot, cursor: ContentCursor | null): ContentRead {
+export function contentFrame(
+  snapshot: ContentSnapshot,
+  cursor: ContentCursor | null,
+): ContentRead {
   const { droppedThrough, contextBoundary, ...frame } = snapshot;
   const reset =
     cursor === null
@@ -67,7 +70,8 @@ export function readContent(
   )
     throw refusals.errors.UNAVAILABLE({ message: 'Native content is unavailable' });
   const runtime = readManagedRuntimeStatus(m, session);
-  const live = runtime.status === 'live' && runtime.snapshot?.generation === snapshot.generation;
+  const live =
+    runtime.status === 'live' && runtime.snapshot?.generation === snapshot.generation;
   const frame = contentFrame(snapshot, cursor);
   return live ? frame : { ...frame, status: 'unavailable', records: [], baseline: [] };
 }
@@ -81,7 +85,8 @@ type WatchGroup = {
 const groups = new Map<string, WatchGroup>();
 let readers = 0;
 
-const matchesHoldTarget = (name: string, holdFile: string): boolean => name.startsWith(holdFile);
+const matchesHoldTarget = (name: string, holdFile: string): boolean =>
+  name.startsWith(holdFile);
 const matchesContentDirTarget = (name: string, contentFile: string): boolean =>
   name === contentFile ||
   name.startsWith(`${contentFile}.notice`) ||
@@ -92,22 +97,37 @@ const matchesStatusFileTarget = (name: string, statusFile: string): boolean =>
   name.startsWith(statusFile);
 
 /** True when a `STATUS_DIR` watch event could reflect a write or removal of `holdFile`. */
-export function isHoldWatchEvent(file: string | Buffer | null, holdFile: string): boolean {
-  return classifyAtomicWatchEvent(file, (name) => matchesHoldTarget(name, holdFile)) !== 'ignore';
-}
-
-/** True when a runtime directory watch event could reflect a content or status file update. */
-export function isContentDirWatchEvent(file: string | Buffer | null, contentFile: string): boolean {
+export function isHoldWatchEvent(
+  file: string | Buffer | null,
+  holdFile: string,
+): boolean {
   return (
-    classifyAtomicWatchEvent(file, (name) => matchesContentDirTarget(name, contentFile)) !==
+    classifyAtomicWatchEvent(file, (name) => matchesHoldTarget(name, holdFile)) !==
     'ignore'
   );
 }
 
-/** True when a status directory watch event could reflect a write or atomic rename of `statusFile`. */
-export function isStatusFileWatchEvent(file: string | Buffer | null, statusFile: string): boolean {
+/** True when a runtime directory watch event could reflect a content or status file update. */
+export function isContentDirWatchEvent(
+  file: string | Buffer | null,
+  contentFile: string,
+): boolean {
   return (
-    classifyAtomicWatchEvent(file, (name) => matchesStatusFileTarget(name, statusFile)) !== 'ignore'
+    classifyAtomicWatchEvent(file, (name) =>
+      matchesContentDirTarget(name, contentFile),
+    ) !== 'ignore'
+  );
+}
+
+/** True when a status directory watch event could reflect a write or atomic rename of `statusFile`. */
+export function isStatusFileWatchEvent(
+  file: string | Buffer | null,
+  statusFile: string,
+): boolean {
+  return (
+    classifyAtomicWatchEvent(file, (name) =>
+      matchesStatusFileTarget(name, statusFile),
+    ) !== 'ignore'
   );
 }
 
@@ -147,7 +167,9 @@ export async function* subscribeContent(
       watchers.push(
         watch(contentDir, (_event, file) => {
           contentDirController.handle(
-            classifyAtomicWatchEvent(file, (name) => matchesContentDirTarget(name, contentFile)),
+            classifyAtomicWatchEvent(file, (name) =>
+              matchesContentDirTarget(name, contentFile),
+            ),
           );
         }),
       );
@@ -162,7 +184,9 @@ export async function* subscribeContent(
         watchers.push(
           watch(dirname(statusPath), (_event, file) => {
             statusController.handle(
-              classifyAtomicWatchEvent(file, (name) => matchesStatusFileTarget(name, statusFile)),
+              classifyAtomicWatchEvent(file, (name) =>
+                matchesStatusFileTarget(name, statusFile),
+              ),
             );
           }),
         );
@@ -170,7 +194,9 @@ export async function* subscribeContent(
     } catch {
       for (const controller of controllers) controller.clear();
       for (const watcher of watchers) watcher.close();
-      throw refusals.errors.UNAVAILABLE({ message: 'Native content notifications unavailable' });
+      throw refusals.errors.UNAVAILABLE({
+        message: 'Native content notifications unavailable',
+      });
     }
     group = {
       watchers,
@@ -183,7 +209,9 @@ export async function* subscribeContent(
       active.on('error', () => {
         for (const peer of peers)
           peer.fail(
-            refusals.errors.UNAVAILABLE({ message: 'Native content notifications unavailable' }),
+            refusals.errors.UNAVAILABLE({
+              message: 'Native content notifications unavailable',
+            }),
           );
       });
     // Cross-process delivery holds live in STATUS_DIR (lazily created). Watching it is best-effort:

@@ -19,7 +19,8 @@ export function Txt({
   italic?: boolean | undefined;
   children: ReactNode;
 }) {
-  const props: { color?: string; dimColor?: boolean; bold?: boolean; italic?: boolean } = {};
+  const props: { color?: string; dimColor?: boolean; bold?: boolean; italic?: boolean } =
+    {};
   if (color !== undefined) props.color = color;
   if (dim) props.dimColor = true;
   if (bold) props.bold = true;

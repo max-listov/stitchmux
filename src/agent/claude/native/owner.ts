@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import type { EffortLevel } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentEngineTurn } from 'stitchkit/agent-executor';
 import {
   type ClaudeSdkDriver,
@@ -30,7 +29,7 @@ import { recordClaudeSdkUsage } from '../../../usage/claudeSdk.ts';
 import { linkAbortSignal, raceUnrefTimeout } from '../../../util/abort.ts';
 import { log } from '../../../util/log.ts';
 import { grantIdentity } from '../../launch/identityEnv.ts';
-import { launchEnv } from '../launch.ts';
+import { claudeLaunchEnv } from '../launch.ts';
 import {
   ClaudeBackgroundTelemetry,
   type Discovery,
@@ -56,9 +55,10 @@ import {
   type Mailboxes,
   restoreMode,
 } from './mailboxes.ts';
-import { approvalRequest, type PendingApproval } from './permission.ts';
+import { effortSettings } from './models.ts';
+import { approvalRequest, askRequest, type PendingApproval } from './permission.ts';
 import { TurnPickup } from './pickup.ts';
-import { NativeProjection } from './projection.ts';
+import { ClaudeNativeProjection } from './projection.ts';
 
 /**
  * The single-writer owner for one native Claude conversation, driven through
@@ -73,7 +73,7 @@ export class ClaudeNativeOwner {
   private failure: unknown = null;
   private pending = new Map<string, PendingApproval>();
   private resolvedFiles = new Map<string, Uint8Array>();
-  private projection = new NativeProjection();
+  private projection = new ClaudeNativeProjection();
   private providerPid = process.pid;
   private providerDiagnostic = '';
   private usageEpoch = crypto.randomUUID();
@@ -132,7 +132,11 @@ export class ClaudeNativeOwner {
   }
 
   async open(signal?: AbortSignal): Promise<void> {
-    this.detachExternalAbort = linkAbortSignal(signal, this.contextAbort, this.sessionAbort);
+    this.detachExternalAbort = linkAbortSignal(
+      signal,
+      this.contextAbort,
+      this.sessionAbort,
+    );
     try {
       this.sessionAbort.signal.throwIfAborted();
       verifyManagedLaunchRecipe(this.m, this.session);
@@ -141,11 +145,16 @@ export class ClaudeNativeOwner {
       if (!generation || !this.session.nativeSession)
         throw new Error('Native Claude requires a managed registration');
       this.projection.content = new ContentProducer(this.m, this.session, generation);
-      const env = launchEnv(this.m, this.session);
+      const env = claudeLaunchEnv(this.m, this.session);
       const sdk = await loadAgentSdk(this.m);
       this.sessionAbort.signal.throwIfAborted();
       if (readNativeForkIntent(this.m, this.session) !== null) {
-        this.session = await adoptNativeFork(this.m, this.session, sdk, this.sessionAbort.signal);
+        this.session = await adoptNativeFork(
+          this.m,
+          this.session,
+          sdk,
+          this.sessionAbort.signal,
+        );
       }
       this.sessionAbort.signal.throwIfAborted();
       if (this.session.delegation === undefined) {
@@ -191,7 +200,9 @@ export class ClaudeNativeOwner {
           resolveFile: async (reference) => {
             const bytes = this.resolvedFiles.get(reference);
             if (bytes === undefined)
-              throw new Error(`Attached image ${reference} is not retained for this turn`);
+              throw new Error(
+                `Attached image ${reference} is not retained for this turn`,
+              );
             return bytes;
           },
         }),
@@ -213,14 +224,16 @@ export class ClaudeNativeOwner {
         } catch (error) {
           if (
             !(
-              error instanceof Error && /does not support initializationResult/i.test(error.message)
+              error instanceof Error &&
+              /does not support initializationResult/i.test(error.message)
             )
           )
             throw error;
         }
       }
       this.sessionAbort.signal.throwIfAborted();
-      if (this.sdkSession.providerPid !== undefined) this.providerPid = this.sdkSession.providerPid;
+      if (this.sdkSession.providerPid !== undefined)
+        this.providerPid = this.sdkSession.providerPid;
       this.projection.connected = true;
       await restoreMode(this.mailboxes);
       await loadCatalog(this.discovery);
@@ -233,9 +246,7 @@ export class ClaudeNativeOwner {
             ? stored.options.effort
             : this.session.modelSelection?.effort;
       if (initialEffort !== undefined) {
-        await this.sdkSession.applyFlagSettings({
-          effortLevel: initialEffort as EffortLevel,
-        });
+        await this.sdkSession.applyFlagSettings(effortSettings(initialEffort));
       }
       // Both read the already-cached initialization response in the SDK (0 ms); keeping them before
       // `publish()` preserves immediate `command.list`/`account` availability after `session.create`.
@@ -245,13 +256,15 @@ export class ClaudeNativeOwner {
       if (this.session.delegation !== undefined) {
         await registerRuntimeOwnership(this.m, this.session, this.providerPid);
       } else if (this.session.registrationGeneration !== undefined) {
-        await registerRuntimeOwnership(this.m, this.session, this.providerPid).catch((error) => {
-          log.warn({
-            msg: 'native claude ownership registration skipped',
-            name: this.session.name,
-            err: String(error),
-          });
-        });
+        await registerRuntimeOwnership(this.m, this.session, this.providerPid).catch(
+          (error) => {
+            log.warn({
+              msg: 'native claude ownership registration skipped',
+              name: this.session.name,
+              err: String(error),
+            });
+          },
+        );
       }
       this.sessionAbort.signal.throwIfAborted();
       await recordDelegationApplied(this.m, this.session);
@@ -288,13 +301,15 @@ export class ClaudeNativeOwner {
   }
 
   private handlePermissionRequest(meta: ClaudeSdkPermissionRequestMeta): void {
-    const request = approvalRequest(
-      meta.interactionId,
-      meta.toolName,
-      meta.input,
-      this.projection.turnId ?? meta.turnId,
-    );
-    this.pending.set(meta.interactionId, { request, toolName: meta.toolName });
+    const turnId = this.projection.turnId ?? meta.turnId;
+    const request =
+      askRequest(meta.interactionId, meta.toolName, meta.input, turnId) ??
+      approvalRequest(meta.interactionId, meta.toolName, meta.input, turnId);
+    this.pending.set(meta.interactionId, {
+      request,
+      toolName: meta.toolName,
+      input: meta.input,
+    });
     this.projection.content?.buffer.lifecycle(
       'request',
       request.turnId,
@@ -349,7 +364,8 @@ export class ClaudeNativeOwner {
         }
         this.projection.applyDelta(delta);
         const turnEnded =
-          this.projection.turn.status !== null && this.projection.turn.status !== 'inProgress';
+          this.projection.turn.status !== null &&
+          this.projection.turn.status !== 'inProgress';
         if (turnEnded) {
           await this.projection.content?.writer.flushPending();
           await refreshContextUsage(this.discovery);
@@ -369,7 +385,9 @@ export class ClaudeNativeOwner {
         !this.sessionAbort.signal.aborted &&
         this.projection.turn.status === 'inProgress'
       ) {
-        this.projection.failActiveTurn('Native Claude turn ended without a terminal result');
+        this.projection.failActiveTurn(
+          'Native Claude turn ended without a terminal result',
+        );
         await this.projection.content?.writer.flushPending().catch(() => undefined);
         await this.publish().catch(() => undefined);
       }
@@ -398,14 +416,21 @@ export class ClaudeNativeOwner {
     const generation = this.session.registrationGeneration;
     if (!generation) return;
     this.contextPump.start(signal, async (contextSignal) => {
-      const api = claudeContextApi(this.m, this.session, (inner) => this.compactTurn(inner));
+      const api = claudeContextApi(this.m, this.session, (inner) =>
+        this.compactTurn(inner),
+      );
       const wake = nativeContextWake(this.m, this.session, contextSignal);
       let pending = false;
       try {
         while (!contextSignal.aborted) {
           if (wake.changed() || pending) {
-            await applyContextCommands(this.m, this.session, generation, api, contextSignal, () =>
-              this.publishContextBoundary(),
+            await applyContextCommands(
+              this.m,
+              this.session,
+              generation,
+              api,
+              contextSignal,
+              () => this.publishContextBoundary(),
             );
             pending = contextMutationPending(this.m, this.session);
           }
@@ -485,7 +510,10 @@ export class ClaudeNativeOwner {
     if (!generation || !threadId) return;
     // Preserve causal order: whenever a turn has reached a terminal state, flush `content.json`
     // (including the `terminal` record) before publishing `status.json`, regardless of caller.
-    if (this.projection.turn.status !== null && this.projection.turn.status !== 'inProgress') {
+    if (
+      this.projection.turn.status !== null &&
+      this.projection.turn.status !== 'inProgress'
+    ) {
       await this.projection.content?.writer.flushPending().catch(() => undefined);
     }
     await this.writer.write({

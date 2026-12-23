@@ -1,24 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { render } from 'ink-testing-library';
 import { createElement } from 'react';
-import { NO_LETTERS } from '../src/chat/letters.ts';
-import type { FleetItem } from '../src/tui/fleet.ts';
 import { Panels } from '../src/tui/native/components/Panels.tsx';
+import { PendingPrompt } from '../src/tui/native/components/PendingPrompt.tsx';
+import { SleepBanner } from '../src/tui/native/components/SleepBanner.tsx';
+import { StatusBar } from '../src/tui/native/components/StatusBar.tsx';
 import {
   applyPendingKey,
   createPendingPromptDraft,
   isPendingAcceptingText,
-  PendingPrompt,
   pasteIntoPendingDraft,
   pendingPromptRowCount,
-} from '../src/tui/native/components/PendingPrompt.tsx';
-import { SleepBanner } from '../src/tui/native/components/SleepBanner.tsx';
-import { StatusBar } from '../src/tui/native/components/StatusBar.tsx';
+} from '../src/tui/native/pendingDraft.ts';
 import { createInitialNativeClientState } from '../src/tui/native/state.ts';
 import type { NativeClientState, NativePendingItem } from '../src/tui/native/types.ts';
-import { FullscreenView } from '../src/tui/views/FullscreenView.tsx';
 import { emptyKey, NOW, SUB_1, TARGET } from './helpers/nativeClientTuiFixture.ts';
-import { makeSession } from './helpers.ts';
 
 describe('TUI components (StatusBar, Panels, SleepBanner, PendingPrompt)', () => {
   test('StatusBar renders runtime, model+effort, mode, context %, state, chat on/off, and remote badge', () => {
@@ -94,7 +90,12 @@ describe('TUI components (StatusBar, Panels, SleepBanner, PendingPrompt)', () =>
     pScreen.unmount();
 
     const sScreen = render(
-      createElement(SleepBanner, { status: 'sleeping', failure: null, width: 80, spin: '⠋' }),
+      createElement(SleepBanner, {
+        status: 'sleeping',
+        failure: null,
+        width: 80,
+        spin: '⠋',
+      }),
     );
     expect(sScreen.lastFrame()).toContain('Session is sleeping');
     sScreen.unmount();
@@ -123,8 +124,8 @@ describe('TUI components (StatusBar, Panels, SleepBanner, PendingPrompt)', () =>
       scope: {
         operation: 'file.write',
         kind: 'filesystem-patterns',
-        requested: { patterns: ['/Users/u/work/a.ts'], omitted: 2, complete: false },
-        session: { patterns: ['/Users/u/work/**'], omitted: 1, complete: false },
+        requested: { patterns: ['/Users/user/work/a.ts'], omitted: 2, complete: false },
+        session: { patterns: ['/Users/user/work/**'], omitted: 1, complete: false },
       },
       questions: [],
       requestedAt: NOW,
@@ -142,8 +143,8 @@ describe('TUI components (StatusBar, Panels, SleepBanner, PendingPrompt)', () =>
     const frame = screen.lastFrame() ?? '';
     expect(frame).toContain('[1/3, +1 loading]');
     expect(frame).toContain('Scope: file.write (filesystem-patterns)');
-    expect(frame).toContain('/Users/u/work/a.ts, +2 omitted');
-    expect(frame).toContain('/Users/u/work/**, +1 omitted');
+    expect(frame).toContain('/Users/user/work/a.ts, +2 omitted');
+    expect(frame).toContain('/Users/user/work/**, +1 omitted');
     expect(frame).toContain('[a] Accept');
     expect(frame).toContain('[d] Decline');
     expect(frame).not.toContain('[s] Always');
@@ -197,7 +198,12 @@ describe('TUI components (StatusBar, Panels, SleepBanner, PendingPrompt)', () =>
     expect(isPendingAcceptingText(secretItem, draft)).toBe(true);
 
     // Empty Enter violates .min(1) -> sets error without submitting
-    const emptySubmit = applyPendingKey(secretItem, draft, '', emptyKey({ return: true }));
+    const emptySubmit = applyPendingKey(
+      secretItem,
+      draft,
+      '',
+      emptyKey({ return: true }),
+    );
     expect(emptySubmit?.kind).toBe('update');
     if (emptySubmit?.kind === 'update') expect(emptySubmit.draft.error).toBeTruthy();
 
@@ -234,7 +240,12 @@ describe('TUI components (StatusBar, Panels, SleepBanner, PendingPrompt)', () =>
     if (d1?.kind !== 'update') throw new Error('expected down1');
     const d2 = applyPendingKey(secretItem, d1.draft, '', emptyKey({ downArrow: true }));
     if (d2?.kind !== 'update') throw new Error('expected down2');
-    const openOther = applyPendingKey(secretItem, d2.draft, '', emptyKey({ return: true }));
+    const openOther = applyPendingKey(
+      secretItem,
+      d2.draft,
+      '',
+      emptyKey({ return: true }),
+    );
     if (openOther?.kind !== 'update') throw new Error('expected typingOther');
     draft = openOther.draft;
     expect(isPendingAcceptingText(secretItem, draft)).toBe(true);
@@ -279,7 +290,12 @@ describe('TUI components (StatusBar, Panels, SleepBanner, PendingPrompt)', () =>
     let draft = createPendingPromptDraft(manyOptionsItem);
     // Move down 8 times -> optionIndex = 8 ('option-9') MUST be visible inside the scroll window
     for (let i = 0; i < 8; i++) {
-      const step = applyPendingKey(manyOptionsItem, draft, '', emptyKey({ downArrow: true }));
+      const step = applyPendingKey(
+        manyOptionsItem,
+        draft,
+        '',
+        emptyKey({ downArrow: true }),
+      );
       if (step?.kind !== 'update') throw new Error('expected down step');
       draft = step.draft;
     }
@@ -301,7 +317,12 @@ describe('TUI components (StatusBar, Panels, SleepBanner, PendingPrompt)', () =>
 
     // Move down 4 more times -> optionIndex = 12 ('Other…') MUST be visible
     for (let i = 0; i < 4; i++) {
-      const step = applyPendingKey(manyOptionsItem, draft, '', emptyKey({ downArrow: true }));
+      const step = applyPendingKey(
+        manyOptionsItem,
+        draft,
+        '',
+        emptyKey({ downArrow: true }),
+      );
       if (step?.kind !== 'update') throw new Error('expected down step');
       draft = step.draft;
     }
@@ -351,114 +372,5 @@ describe('TUI components (StatusBar, Panels, SleepBanner, PendingPrompt)', () =>
     expect(decisionLine).toContain('[s]');
     expect(decisionLine).toContain('[c]');
     sNarrow.unmount();
-  });
-
-  test('FullscreenView handles empty fleet cleanly and omits "i message" footer hint for headless native sessions', () => {
-    const baseProps = {
-      externalStart: 0,
-      cursor: 0,
-      winStart: 0,
-      visibleCards: 5,
-      spin: '⠋',
-      rcPrefix: 'host-a',
-      messages: [],
-      transcriptOffset: 0,
-      focus: 'list' as const,
-      listWidth: 32,
-      handleActive: false,
-      hoverPane: null,
-      hoverCard: null,
-      composing: false,
-      composeDraft: '',
-      sending: false,
-      canCompose: false,
-      load: { loaded: true, externalOn: false, externalScanning: false },
-    };
-
-    // 1. Empty fleet (!sel): never shows "headless native session" or "i message"
-    const emptyScreen = render(createElement(FullscreenView, { ...baseProps, items: [] }));
-    const emptyFrame = emptyScreen.lastFrame() ?? '';
-    expect(emptyFrame).toContain('no session selected');
-    expect(emptyFrame).not.toContain('headless native session');
-    expect(emptyFrame).not.toContain('i message');
-    emptyScreen.unmount();
-
-    const makeItem = (name: string): FleetItem => ({
-      key: `managed:${name}`,
-      external: false,
-      ext: null,
-      status: {
-        key: 'idle',
-        icon: '●',
-        color: 'green',
-        label: 'idle',
-        active: false,
-      },
-      activityText: 'now',
-      row: {
-        session: makeSession({
-          name,
-          agent: 'antigravity',
-          runtime: 'native',
-          dir: '/Users/u/work',
-        }),
-        running: true,
-        sleeping: false,
-        state: 'idle',
-        lifecycleError: null,
-        model: null,
-        modelId: null,
-        account: null,
-        planLimits: null,
-        costUsd: null,
-        contextLabel: '',
-        context: {
-          text: null,
-          usedTokens: null,
-          limitTokens: null,
-          percent: null,
-          rawLimitTokens: null,
-          window: null,
-        },
-        uptimeText: '',
-        uptimeSeconds: null,
-        createdAt: NOW,
-        tmux: null,
-        lastMessage: null,
-        letters: NO_LETTERS,
-        lastActivityMs: null,
-        stale: [],
-        staleUnknown: null,
-        turnStartedAt: null,
-        atPrompt: null,
-        waitingFor: null,
-      },
-    });
-
-    // 2. Headless native session (canCompose: false): shows headless hint, omits "i message" in footer
-    const headlessScreen = render(
-      createElement(FullscreenView, {
-        ...baseProps,
-        items: [makeItem('agy-headless')],
-        externalStart: 1,
-        canCompose: false,
-      }),
-    );
-    const headlessFrame = headlessScreen.lastFrame() ?? '';
-    expect(headlessFrame).toContain('headless native session');
-    expect(headlessFrame).not.toContain('i message');
-    headlessScreen.unmount();
-
-    // 3. Positive control (canCompose: true): shows "i message" in footer
-    const tmuxScreen = render(
-      createElement(FullscreenView, {
-        ...baseProps,
-        items: [makeItem('claude-tui')],
-        externalStart: 1,
-        canCompose: true,
-      }),
-    );
-    expect(tmuxScreen.lastFrame() ?? '').toContain('i message');
-    tmuxScreen.unmount();
   });
 });

@@ -13,17 +13,19 @@ const CHOICES = PermissionModeSchema.options.join('|');
  *   stitchmux mode <name> default   → clear the override (inherit the machine default)
  * The mode is a launch-time flag, so it applies on the next `stitchmux restart <name>`.
  */
-export async function cmdMode(name: string | undefined, mode: string | undefined): Promise<number> {
-  if (name === undefined || mode === undefined) {
+export async function cmdMode(
+  address: string | undefined,
+  mode: string | undefined,
+): Promise<number> {
+  if (address === undefined || mode === undefined) {
     console.log(
       `usage: stitchmux mode <name> <${CHOICES}|default>   ·   <machine>:<name> for another fleet machine`,
     );
     return 1;
   }
-  const fwd = await forwardIfRemote(name, 'mode', [mode]);
+  const fwd = await forwardIfRemote(address, 'mode', [mode]);
   if (fwd.done) return fwd.code;
-  const { session, m } = fwd;
-  name = session;
+  const { session: name, m } = fwd;
   const clear = mode === 'default' || mode === 'clear';
   const parsed = PermissionModeSchema.safeParse(mode);
   if (!clear && !parsed.success) {
@@ -37,7 +39,9 @@ export async function cmdMode(name: string | undefined, mode: string | undefined
   // That is exactly what happened once: the setting was accepted, the launcher downgraded it in
   // silence, and the box looked configured while behaving otherwise.
   const refusal =
-    value === undefined ? null : escalationRefusal(value, UID === 0, m.allowEscalatedUnderRoot);
+    value === undefined
+      ? null
+      : escalationRefusal(value, UID === 0, m.allowEscalatedUnderRoot);
   if (refusal !== null) {
     console.log(refusal);
     return 1;

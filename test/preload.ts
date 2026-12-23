@@ -1,4 +1,4 @@
-import { afterAll } from 'bun:test';
+import { afterAll, mock } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,7 +25,9 @@ import { join } from 'node:path';
 // Each root ends in the tool's own directory, as it does on a real machine: code and tests may rely on it.
 // Socket fixtures live below this directory. Darwin's per-user TMPDIR alone
 // can consume most of sockaddr_un.sun_path before the fixture adds its name.
-const root = mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'ccmx-'));
+const root = mkdtempSync(
+  join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'ccmx-'),
+);
 // Operator identity must not authenticate subprocesses against a synthetic test instance.
 for (const key of [
   'STITCHMUX_SESSION',
@@ -44,7 +46,18 @@ process.env.XDG_CONFIG_HOME = join(root, 'config');
 process.env.XDG_DATA_HOME = join(root, 'data');
 process.env.STITCHMUX_TEST_HOME = root;
 // Never let unit tests invoke macOS host `lsregister` against temporary `.app` paths.
-process.env.STITCHMUX_DISABLE_LSREGISTER = '1';
+process.env.STITCHKIT_DISABLE_HOST_LSREGISTER = '1';
+// The home directory of the code under test is one of the roots. Bun reads it once, whatever HOME says
+// later, so the module that holds it is given another. A test that made and cleaned `~/.claude/sessions`
+// cleaned the operator's, with the files of live agents in it.
+const home = join(root, 'home');
+mkdirSync(home);
+process.env.HOME = home;
+mock.module(join(import.meta.dir, '..', 'src', 'util', 'home.ts'), () => ({
+  PLATFORM: process.platform,
+  UID: process.getuid?.() ?? 0,
+  HOME: home,
+}));
 // Temporary directories the tests make through `tmpdir()` land inside this root and go with it.
 // On Linux `tmpdir()` is `/tmp`, and three full runs left more than a thousand directories there.
 mkdirSync(join(root, 'tmp'));
@@ -57,14 +70,16 @@ process.env.COLUMNS = '100';
 // `bun test` (measured): the cleanup that used to sit there left every run's home behind.
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-/** The call's arguments with `env: process.env` as the default, in either of the two call shapes. */
-function withEnv(first: unknown, second?: unknown): unknown[] {
-  if (Array.isArray(first)) return [first, { env: process.env, ...(second as object | undefined) }];
-  return [{ env: process.env, ...(first as object) }, second];
-}
-const spawn = Bun.spawn as (...args: unknown[]) => unknown;
-const spawnSync = Bun.spawnSync as (...args: unknown[]) => unknown;
-Bun.spawn = ((first: unknown, second?: unknown) =>
-  spawn(...withEnv(first, second))) as typeof Bun.spawn;
-Bun.spawnSync = ((first: unknown, second?: unknown) =>
-  spawnSync(...withEnv(first, second))) as typeof Bun.spawnSync;
+/** A spawn with `env: process.env` as the default, in either of its two call shapes. */
+const withEnv = <F extends typeof Bun.spawn | typeof Bun.spawnSync>(spawn: F): F =>
+  new Proxy(spawn, {
+    apply(target, self, [first, second]: object[]) {
+      const env = { env: process.env };
+      const args = Array.isArray(first)
+        ? [first, { ...env, ...second }]
+        : [{ ...env, ...first }, second];
+      return Reflect.apply(target, self, args);
+    },
+  });
+Bun.spawn = withEnv(Bun.spawn);
+Bun.spawnSync = withEnv(Bun.spawnSync);

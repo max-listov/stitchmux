@@ -6,6 +6,7 @@ import {
   makeAntigravitySession,
   makeCliTestEnv,
 } from './helpers/antigravityAdoptApiFixture.ts';
+import { instance, record } from './helpers/present.ts';
 
 async function captureAdopt(
   args: string[],
@@ -13,10 +14,16 @@ async function captureAdopt(
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const outChunks: string[] = [];
   const errLines: string[] = [];
-  const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown) => {
-    outChunks.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk as Uint8Array).toString());
-    return true;
-  }) as typeof process.stdout.write);
+  const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(
+    (chunk: unknown) => {
+      outChunks.push(
+        typeof chunk === 'string'
+          ? chunk
+          : Buffer.from(instance(chunk, Uint8Array)).toString(),
+      );
+      return true;
+    },
+  );
   const stderrSpy = spyOn(console, 'error').mockImplementation((...parts: unknown[]) => {
     errLines.push(parts.map(String).join(' '));
   });
@@ -61,7 +68,10 @@ describe('cmdAdopt CLI contract', () => {
       const id = crypto.randomUUID();
       const deps: AdoptCommandDeps = { loadMachineConfig: () => env.m };
 
-      const takeoverNoWriter = await captureAdopt(['antigravity', id, '--takeover'], deps);
+      const takeoverNoWriter = await captureAdopt(
+        ['antigravity', id, '--takeover'],
+        deps,
+      );
       expect(takeoverNoWriter.code).toBe(1);
       expect(takeoverNoWriter.stderr).toContain('--confirm-writer');
 
@@ -80,7 +90,10 @@ describe('cmdAdopt CLI contract', () => {
       expect(forkAndTakeover.stderr).toContain('--fork');
       expect(forkAndTakeover.stderr).toContain('--takeover');
 
-      const invalidChat = await captureAdopt(['antigravity', id, '--chat', 'invalid'], deps);
+      const invalidChat = await captureAdopt(
+        ['antigravity', id, '--chat', 'invalid'],
+        deps,
+      );
       expect(invalidChat.code).toBe(1);
       expect(invalidChat.stderr).toContain('--chat');
     } finally {
@@ -117,7 +130,7 @@ describe('cmdAdopt CLI contract', () => {
       const deps: AdoptCommandDeps = {
         loadMachineConfig: () => env.m,
         adoptAntigravity: async (_m, threadId, wantName, opts) => {
-          observed.push({ threadId, wantName, ...(opts as Record<string, unknown>) });
+          observed.push({ threadId, wantName, ...record(opts) });
           return {
             ok: true,
             session: makeAntigravitySession(env.workspaceDir, threadId, {
@@ -133,7 +146,10 @@ describe('cmdAdopt CLI contract', () => {
       expect(onRes.code).toBe(0);
       expect(onRes.stdout).toContain('chat on');
 
-      const offRes = await captureAdopt(['antigravity', id, 'custom-name', '--chat', 'off'], deps);
+      const offRes = await captureAdopt(
+        ['antigravity', id, 'custom-name', '--chat', 'off'],
+        deps,
+      );
       expect(offRes.code).toBe(0);
       expect(offRes.stdout).toContain('chat off');
 
@@ -228,7 +244,9 @@ describe('cmdAdopt CLI contract', () => {
       );
       expect(takeoverRes.code).toBe(0);
       expect(seenTakeoverPid).toBe(4242);
-      const takeoverReceipt = ExternalAdoptReceiptSchema.parse(JSON.parse(takeoverRes.stdout));
+      const takeoverReceipt = ExternalAdoptReceiptSchema.parse(
+        JSON.parse(takeoverRes.stdout),
+      );
       expect(takeoverReceipt.mode).toBe('takeover');
       expect(takeoverReceipt.terminatedPid).toBe(4242);
       expect(takeoverReceipt.profile).toBe('work');

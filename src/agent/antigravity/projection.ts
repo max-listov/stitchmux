@@ -24,7 +24,10 @@ import {
   type RuntimeSubagent,
   type TurnWakeupReason,
 } from '../../runtime/projectionSchema.ts';
-import { type ManagedRuntimeSnapshot, ManagedRuntimeSnapshotSchema } from '../../runtime/schema.ts';
+import {
+  type ManagedRuntimeSnapshot,
+  ManagedRuntimeSnapshotSchema,
+} from '../../runtime/schema.ts';
 import type { NativeModelSelection } from '../../runtime/selectionSchema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { clipUtf8, sanitizeRuntimeErrorMessage } from '../../util/redactText.ts';
@@ -166,8 +169,18 @@ export class AntigravityProjection {
   }
 
   /** Publish an intermediate or authoritative usage record onto `${turnId}:usage`. */
-  recordTurnUsage(turnId: string, body: Record<string, unknown>, usage: NativeUsage): void {
-    this.content.lifecycle('usage', turnId, `${turnId}:usage`, 'updated', JSON.stringify(body));
+  recordTurnUsage(
+    turnId: string,
+    body: Record<string, unknown>,
+    usage: NativeUsage,
+  ): void {
+    this.content.lifecycle(
+      'usage',
+      turnId,
+      `${turnId}:usage`,
+      'updated',
+      JSON.stringify(body),
+    );
     this.appendItem({
       kind: 'usage',
       stage: 'updated',
@@ -231,7 +244,8 @@ export class AntigravityProjection {
    * so incoming messages are delivered via concurrent `session/prompt` without cancelling work.
    */
   completeTurnForBackgroundWait(turnId: string): boolean {
-    if (this.value.turn?.id !== turnId || this.value.turn.status !== 'inProgress') return false;
+    if (this.value.turn?.id !== turnId || this.value.turn.status !== 'inProgress')
+      return false;
     this.compacting = false;
     delete this.value.stopState;
     if (this.autonomousTurnId === turnId) this.autonomousTurnId = null;
@@ -287,7 +301,8 @@ export class AntigravityProjection {
     }
     this.startAutonomousTurn(reason);
     return (
-      this.autonomousTurnId ?? `auto:${this.value.generation.slice(0, 8)}:${this.autonomousSeq}`
+      this.autonomousTurnId ??
+      `auto:${this.value.generation.slice(0, 8)}:${this.autonomousSeq}`
     );
   }
 
@@ -449,7 +464,11 @@ export class AntigravityProjection {
     this.touch('unavailable');
   }
 
-  startTurn(turnId: string, startedAt: string, opts?: { readonly compacting?: boolean }): void {
+  startTurn(
+    turnId: string,
+    startedAt: string,
+    opts?: { readonly compacting?: boolean },
+  ): void {
     this.finalizeAutonomousTurn();
     this.activeTextItem = null;
     this.turnError = null;
@@ -482,7 +501,8 @@ export class AntigravityProjection {
           : reason;
     const terminalError =
       status === 'failed'
-        ? (this.turnError ?? (cleanedReason ? makeNativeTurnError(code, cleanedReason) : null))
+        ? (this.turnError ??
+          (cleanedReason ? makeNativeTurnError(code, cleanedReason) : null))
         : null;
     this.turnError = null;
     const terminalText = status === 'failed' ? (terminalError?.message ?? null) : null;
@@ -491,11 +511,16 @@ export class AntigravityProjection {
       status,
       startedAt: this.value.turn?.startedAt ?? new Date().toISOString(),
       ...(prevTurn?.autonomous === undefined ? {} : { autonomous: prevTurn.autonomous }),
-      ...(prevTurn?.wakeupReason === undefined ? {} : { wakeupReason: prevTurn.wakeupReason }),
+      ...(prevTurn?.wakeupReason === undefined
+        ? {}
+        : { wakeupReason: prevTurn.wakeupReason }),
       ...(terminalError === null ? {} : { error: terminalError }),
     };
     if (status === 'failed' && terminalError !== null) {
-      this.value.reason = clipUtf8(`${terminalError.code}: ${terminalError.message}`, 256).text;
+      this.value.reason = clipUtf8(
+        `${terminalError.code}: ${terminalError.message}`,
+        256,
+      ).text;
     } else if (reason !== undefined) {
       this.value.reason = clipUtf8(reason, 256).text;
     } else {
@@ -531,7 +556,10 @@ export class AntigravityProjection {
     switch (delta.type) {
       case 'text': {
         const itemId = `${delta.turnId}:${delta.itemId}`;
-        const stopped = this.background.observeSystemText(delta.text, new Date().toISOString());
+        const stopped = this.background.observeSystemText(
+          delta.text,
+          new Date().toISOString(),
+        );
         if (stopped.changedTasks || stopped.changedWaits) {
           this.syncBackgroundFields(stopped.changedTasks, stopped.changedWaits);
         }
@@ -543,7 +571,13 @@ export class AntigravityProjection {
       case 'reasoning': {
         const itemId = `${delta.turnId}:${delta.itemId}`;
         this.switchTextSegment(delta.turnId, itemId);
-        this.content.text('reasoning-summary', delta.turnId, itemId, delta.text, 'append');
+        this.content.text(
+          'reasoning-summary',
+          delta.turnId,
+          itemId,
+          delta.text,
+          'append',
+        );
         this.appendTextItem('reasoning', delta.turnId, itemId, delta.text);
         return;
       }
@@ -571,11 +605,14 @@ export class AntigravityProjection {
             : buildAcpPendingRequest(delta);
         if (this.value.pendingRequests.length < 16) {
           this.value.pendingRequests = [
-            ...this.value.pendingRequests.filter((item) => item.requestId !== request.requestId),
+            ...this.value.pendingRequests.filter(
+              (item) => item.requestId !== request.requestId,
+            ),
             request,
           ];
           for (const requestId of this.elicitationForms.keys()) {
-            if (this.pendingRequest(requestId) === null) this.elicitationForms.delete(requestId);
+            if (this.pendingRequest(requestId) === null)
+              this.elicitationForms.delete(requestId);
           }
           if (fields !== null) this.elicitationForms.set(request.requestId, fields);
         }
@@ -645,8 +682,12 @@ export class AntigravityProjection {
           id: delta.turnId,
           status: delta.outcome,
           startedAt: this.value.turn?.startedAt ?? new Date().toISOString(),
-          ...(prevTurn?.autonomous === undefined ? {} : { autonomous: prevTurn.autonomous }),
-          ...(prevTurn?.wakeupReason === undefined ? {} : { wakeupReason: prevTurn.wakeupReason }),
+          ...(prevTurn?.autonomous === undefined
+            ? {}
+            : { autonomous: prevTurn.autonomous }),
+          ...(prevTurn?.wakeupReason === undefined
+            ? {}
+            : { wakeupReason: prevTurn.wakeupReason }),
           ...(terminalError === null ? {} : { error: terminalError }),
         };
         this.value.pendingRequests = [];
@@ -695,7 +736,9 @@ export class AntigravityProjection {
   }
 
   pendingRequest(requestId: string): NativePendingRequest | null {
-    return this.value.pendingRequests.find((item) => item.requestId === requestId) ?? null;
+    return (
+      this.value.pendingRequests.find((item) => item.requestId === requestId) ?? null
+    );
   }
 
   /** The form behind a pending `elicitation/create` question, while it is still pending. */
@@ -758,10 +801,18 @@ export class AntigravityProjection {
           ? 'completed'
           : 'running';
     const outcome =
-      rawStatus === 'completed' ? 'succeeded' : rawStatus === 'failed' ? 'failed' : 'unknown';
+      rawStatus === 'completed'
+        ? 'succeeded'
+        : rawStatus === 'failed'
+          ? 'failed'
+          : 'unknown';
     const stage = lifecycle === 'completed' ? 'completed' : 'started';
     if (lifecycle !== 'completed') {
-      this.openTools.set(delta.callId, { turnId: delta.turnId, callId: delta.callId, name });
+      this.openTools.set(delta.callId, {
+        turnId: delta.turnId,
+        callId: delta.callId,
+        name,
+      });
     } else {
       this.openTools.delete(delta.callId);
     }
@@ -772,7 +823,16 @@ export class AntigravityProjection {
       locations: meta?.locations,
       input: rawInput,
     });
-    this.recordTool(delta.turnId, delta.callId, name, lifecycle, outcome, null, stage, payload);
+    this.recordTool(
+      delta.turnId,
+      delta.callId,
+      name,
+      lifecycle,
+      outcome,
+      null,
+      stage,
+      payload,
+    );
   }
 
   /** Backfill missing ACP tool output recovered later from `transcript.jsonl` into `content.json`. */
@@ -787,8 +847,13 @@ export class AntigravityProjection {
     this.openTools.delete(input.callId);
     const name = observedToolName(input.toolName.slice(0, 128));
     const meta = extractAcpToolMeta(input.provider);
-    if (name === 'invoke_subagent') this.subagents.recordResult(input.callId, input.output);
-    const { outcome, exitCode } = resolveAntigravityToolOutcome(name, input.output, input.outcome);
+    if (name === 'invoke_subagent')
+      this.subagents.recordResult(input.callId, input.output);
+    const { outcome, exitCode } = resolveAntigravityToolOutcome(
+      name,
+      input.output,
+      input.outcome,
+    );
     const tracked = this.background.recordToolResult(
       input.callId,
       name,
@@ -831,7 +896,11 @@ export class AntigravityProjection {
         : delta.outcome === 'interrupted'
           ? 'interrupted'
           : 'failed';
-    const { outcome, exitCode } = resolveAntigravityToolOutcome(name, rawOutput, fallbackOutcome);
+    const { outcome, exitCode } = resolveAntigravityToolOutcome(
+      name,
+      rawOutput,
+      fallbackOutcome,
+    );
     const tracked = this.background.recordToolResult(
       delta.callId,
       name,
@@ -1031,7 +1100,9 @@ export class AntigravityProjection {
     }
   }
 
-  private appendItem(item: Omit<NativeSnapshot['nativeItems'][number], 'sequence' | 'at'>): number {
+  private appendItem(
+    item: Omit<NativeSnapshot['nativeItems'][number], 'sequence' | 'at'>,
+  ): number {
     this.value.nativeSequence += 1;
     this.value.nativeItems.push({
       ...item,

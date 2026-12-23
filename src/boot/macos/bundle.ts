@@ -1,6 +1,11 @@
-import { dlopen, FFIType, ptr } from 'bun:ffi';
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dlopen, FFIType } from 'bun:ffi';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  type ReplaceAppBundleOptions,
+  replaceAppBundle,
+} from 'stitchkit/service-host/macos';
+import { processEnv } from '../../env.ts';
 import { HOME, PLATFORM } from '../../util/home.ts';
 import { VERSION } from '../../util/version.ts';
 import { buildMacosIcns } from './icon.ts';
@@ -10,16 +15,7 @@ import {
   MACOS_LAUNCHER_C,
   MACOS_LAUNCHER_NAME,
   macosAppPath,
-  macosLauncherPath,
 } from './launcherSource.ts';
-import {
-  LSREGISTER_PATH,
-  registerBundle,
-  removeDirIfEmpty,
-  resolveMacosStagingRoot,
-  safeRegisterBundle,
-  unregisterBundle,
-} from './launchServices.ts';
 
 export interface MacosBundleVerification {
   ok: boolean;
@@ -46,7 +42,10 @@ export interface MacosBundleInfoPlist {
 }
 
 /** Build the Info.plist dictionary for `stitchmux.app` (pure and cross-platform testable). */
-export function buildMacosInfoPlist(bundleId: string, version: string): MacosBundleInfoPlist {
+export function buildMacosInfoPlist(
+  bundleId: string,
+  version: string,
+): MacosBundleInfoPlist {
   return {
     CFBundleIdentifier: bundleId,
     CFBundleName: MACOS_APP_DISPLAY_NAME,
@@ -66,13 +65,16 @@ export function buildMacosInfoPlist(bundleId: string, version: string): MacosBun
 }
 
 /** Read `CFBundleDisplayName` (or `CFBundleName` fallback) from an installed bundle's Info.plist. */
-export function readBundleDisplayName(appPath: string): string | null {
+function readBundleDisplayName(appPath: string): string | null {
   const infoPlistPath = join(appPath, 'Contents', 'Info.plist');
   if (!existsSync(infoPlistPath)) return null;
-  const converted = Bun.spawnSync(['plutil', '-convert', 'json', '-o', '-', infoPlistPath], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const converted = Bun.spawnSync(
+    ['plutil', '-convert', 'json', '-o', '-', infoPlistPath],
+    {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   if (converted.exitCode !== 0) return null;
   try {
     const parsed: unknown = JSON.parse(converted.stdout.toString());
@@ -108,7 +110,10 @@ function runStrict(command: string[], label: string): string {
 /** Extract the first valid Developer ID Application SHA-1 from `security find-identity` output. */
 export function findDeveloperId(
   finder: () => string = () =>
-    runStrict(['security', 'find-identity', '-v', '-p', 'codesigning'], 'security find-identity'),
+    runStrict(
+      ['security', 'find-identity', '-v', '-p', 'codesigning'],
+      'security find-identity',
+    ),
 ): string | null {
   const output = finder();
   const match = output.match(/^\s*\d+\)\s+([0-9A-F]{40})\s+"Developer ID Application:/m);
@@ -116,9 +121,9 @@ export function findDeveloperId(
 }
 
 /** Resolve signing identity: explicit option → STITCHMUX_SIGNING_IDENTITY env → Developer ID lookup. */
-export function resolveSigningIdentity(explicit?: string | null): string | null {
+function resolveSigningIdentity(explicit?: string | null): string | null {
   if (explicit !== undefined) return explicit;
-  const fromEnv = process.env.STITCHMUX_SIGNING_IDENTITY?.trim();
+  const fromEnv = processEnv.STITCHMUX_SIGNING_IDENTITY?.trim();
   if (fromEnv) return fromEnv;
   return findDeveloperId();
 }
@@ -126,7 +131,7 @@ export function resolveSigningIdentity(explicit?: string | null): string | null 
 /** Resolve the bundle identifier from explicit option, env override, or public default. */
 export function resolveMacosBundleId(explicit?: string): string {
   if (explicit?.trim()) return explicit.trim();
-  const fromEnv = process.env.STITCHMUX_MACOS_BUNDLE_ID?.trim();
+  const fromEnv = processEnv.STITCHMUX_MACOS_BUNDLE_ID?.trim();
   return fromEnv || MACOS_DEFAULT_BUNDLE_ID;
 }
 
@@ -147,7 +152,8 @@ export function verifyMacosBundle(appPath: string): MacosBundleVerification {
     stderr: 'pipe',
   });
   if (verify.exitCode !== 0) {
-    const err = verify.stderr.toString().trim() || `codesign --verify exit ${verify.exitCode}`;
+    const err =
+      verify.stderr.toString().trim() || `codesign --verify exit ${verify.exitCode}`;
     return {
       ok: false,
       bundleId: null,
@@ -180,87 +186,17 @@ export function verifyMacosBundle(appPath: string): MacosBundleVerification {
   return { ok: true, bundleId, displayName, authority, teamId, error: null };
 }
 
-/** Atomically swap two bundles on APFS/HFS+ using Darwin `renameatx_np(RENAME_SWAP)`. */
-export function exchangeBundles(staged: string, installed: string): void {
-  const libc = dlopen('/usr/lib/libSystem.B.dylib', {
-    renameatx_np: {
-      args: [FFIType.i32, FFIType.ptr, FFIType.i32, FFIType.ptr, FFIType.u32],
-      returns: FFIType.i32,
-    },
-  });
-  const next = Buffer.from(`${staged}\0`);
-  const current = Buffer.from(`${installed}\0`);
-  try {
-    // Darwin: AT_FDCWD = -2; RENAME_SWAP = 2.
-    if (libc.symbols.renameatx_np(-2, ptr(next), -2, ptr(current), 2) !== 0) {
-      throw new Error('Atomic bundle exchange failed; installed bundle was retained');
-    }
-  } finally {
-    libc.close();
-  }
-}
-
-/**
- * Verify before swap, unregister the installed path before `RENAME_SWAP`, exchange atomically,
- * verify after swap (rolling back and restoring registration on failure), unregister the displaced
- * staged bundle before deleting it, and force-register the installed bundle.
- */
-export function installVerifiedBundle(
-  staged: string,
-  installed: string,
-  verify: (path: string) => void = (path) => {
-    const check = verifyMacosBundle(path);
-    if (!check.ok) throw new Error(`codesign verification failed: ${check.error ?? 'unknown'}`);
-  },
-  exchange: (stagedPath: string, installedPath: string) => void = exchangeBundles,
-  unregister: (path: string) => void = unregisterBundle,
-  register: (path: string) => void = registerBundle,
-  removeTree: (path: string) => void = (path) => rmSync(path, { recursive: true, force: true }),
-): void {
-  verify(staged);
-  const replacing = existsSync(installed);
-  if (replacing) {
-    unregister(installed);
-    try {
-      exchange(staged, installed);
-    } catch (cause) {
-      safeRegisterBundle(register, installed);
-      throw cause;
-    }
-  } else {
-    renameSync(staged, installed);
-  }
-  try {
-    verify(installed);
-  } catch (cause) {
-    try {
-      if (replacing) exchange(staged, installed);
-      else renameSync(installed, staged);
-    } catch (rollback) {
-      throw new AggregateError([cause, rollback], 'Bundle verification and rollback failed', {
-        cause,
-      });
-    }
-    if (replacing) safeRegisterBundle(register, installed);
-    throw cause;
-  }
-  try {
-    unregister(staged);
-    if (replacing) removeTree(staged);
-  } finally {
-    safeRegisterBundle(register, installed);
-  }
+interface SignedBundleOptions {
+  identity?: string | null;
+  bundleId?: string;
+  version?: string;
+  extraCFlags?: string[];
 }
 
 /** Build and Developer-ID-sign a `stitchmux.app` candidate at `destinationApp` (fail-closed). */
 export function buildSignedMacosBundle(
   destinationApp: string,
-  options: {
-    identity?: string | null;
-    bundleId?: string;
-    version?: string;
-    extraCFlags?: string[];
-  } = {},
+  options: SignedBundleOptions = {},
 ): void {
   const identity = resolveSigningIdentity(options.identity);
   if (!identity) {
@@ -327,22 +263,18 @@ export function buildSignedMacosBundle(
 }
 
 export interface MacosBundleInstallDeps {
-  build?: typeof buildSignedMacosBundle;
+  build?: (destinationApp: string, options: SignedBundleOptions) => void;
   verify?: (appPath: string) => MacosBundleVerification;
-  exchange?: (stagedPath: string, installedPath: string) => void;
-  unregister?: (appPath: string) => void;
-  register?: (appPath: string) => void;
-  watchedDirs?: readonly string[];
-  cachesDir?: string;
-  deviceId?: (path: string) => number;
-  removeTree?: (path: string) => void;
+  adapter?: ReplaceAppBundleOptions['adapter'];
+  staging?: ReplaceAppBundleOptions['staging'];
 }
 
 /**
- * Build outside LaunchServices-watched Applications directories when possible, verify, atomically
- * swap into place with LaunchServices unregistration/registration, and remove empty staging roots.
+ * Build, verify and install an app bundle. StitchKit's `replaceAppBundle` owns the installation: it
+ * stages outside the Applications folders LaunchServices watches, swaps atomically, verifies the
+ * installed bundle again, rolls back, and keeps the LaunchServices registrations true.
  */
-export function installMacosAppBundle(
+export async function installMacosAppBundle(
   options: {
     home?: string;
     appPath?: string;
@@ -351,61 +283,37 @@ export function installMacosAppBundle(
     version?: string;
     deps?: MacosBundleInstallDeps;
   } = {},
-): MacosBundleInstallResult {
+): Promise<MacosBundleInstallResult> {
   const home = options.home ?? HOME;
   const installed = options.appPath ?? macosAppPath(home);
   const bundleId = resolveMacosBundleId(options.bundleId);
   const deps = options.deps ?? {};
   const build = deps.build ?? buildSignedMacosBundle;
   const verifyBundle = deps.verify ?? verifyMacosBundle;
-  const exchange = deps.exchange ?? exchangeBundles;
-  const unregister = deps.unregister ?? unregisterBundle;
-  const register = deps.register ?? registerBundle;
-  const removeTree =
-    deps.removeTree ?? ((path: string) => rmSync(path, { recursive: true, force: true }));
-  mkdirSync(dirname(installed), { recursive: true });
-  const stagingRoot = resolveMacosStagingRoot(installed, bundleId, {
-    home,
-    ...(deps.watchedDirs !== undefined ? { watchedDirs: deps.watchedDirs } : {}),
-    ...(deps.cachesDir !== undefined ? { cachesDir: deps.cachesDir } : {}),
-    ...(deps.deviceId !== undefined ? { deviceId: deps.deviceId } : {}),
+  const verify = (path: string): MacosBundleVerification => {
+    const check = verifyBundle(path);
+    if (!check.ok)
+      throw new Error(`codesign verification failed: ${check.error ?? 'unknown'}`);
+    return check;
+  };
+  await replaceAppBundle({
+    bundlePath: installed,
+    bundleIdentifier: bundleId,
+    stage: (staged) =>
+      build(staged, {
+        ...(options.identity !== undefined ? { identity: options.identity } : {}),
+        bundleId,
+        ...(options.version !== undefined ? { version: options.version } : {}),
+      }),
+    verify,
+    staging: {
+      watchedDirs: [join(home, 'Applications'), '/Applications'],
+      cachesDir: join(home, 'Library', 'Caches'),
+      ...deps.staging,
+    },
+    ...(deps.adapter === undefined ? {} : { adapter: deps.adapter }),
   });
-  mkdirSync(stagingRoot, { recursive: true });
-  const work = mkdtempSync(join(stagingRoot, 'candidate-'));
-  const staged = join(work, 'Candidate.app');
-  let keepForRecovery = false;
-  try {
-    build(staged, {
-      ...(options.identity !== undefined ? { identity: options.identity } : {}),
-      bundleId,
-      ...(options.version !== undefined ? { version: options.version } : {}),
-    });
-    installVerifiedBundle(
-      staged,
-      installed,
-      (path) => {
-        const check = verifyBundle(path);
-        if (!check.ok) throw new Error(`codesign verification failed: ${check.error ?? 'unknown'}`);
-      },
-      exchange,
-      unregister,
-      register,
-      removeTree,
-    );
-  } catch (error) {
-    keepForRecovery = error instanceof AggregateError;
-    throw error;
-  } finally {
-    if (!keepForRecovery) {
-      try {
-        if (existsSync(staged)) unregister(staged);
-      } finally {
-        removeTree(work);
-        removeDirIfEmpty(stagingRoot);
-      }
-    }
-  }
-  const verified = verifyBundle(installed);
+  const verified = verify(installed);
   return {
     state: 'installed',
     appPath: installed,
@@ -417,7 +325,7 @@ export function installMacosAppBundle(
 }
 
 /** Keep a valid installed `stitchmux.app` untouched unless missing, invalid, outdated display name, or `--force`. */
-export function ensureMacosAppBundle(
+export async function ensureMacosAppBundle(
   options: {
     home?: string;
     appPath?: string;
@@ -426,7 +334,7 @@ export function ensureMacosAppBundle(
     version?: string;
     force?: boolean;
   } = {},
-): MacosBundleInstallResult {
+): Promise<MacosBundleInstallResult> {
   const home = options.home ?? HOME;
   const installed = options.appPath ?? macosAppPath(home);
   const launcher = join(installed, 'Contents', 'MacOS', MACOS_LAUNCHER_NAME);
@@ -472,13 +380,3 @@ export function responsiblePidOf(pid: number): number | null {
     return null;
   }
 }
-
-export {
-  LSREGISTER_PATH,
-  macosAppPath,
-  macosLauncherPath,
-  registerBundle,
-  removeDirIfEmpty,
-  resolveMacosStagingRoot,
-  unregisterBundle,
-};

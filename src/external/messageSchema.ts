@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { ExternalContentTargetOutputSchema, ExternalContentTargetSchema } from './contentSchema.ts';
+import {
+  ExternalContentTargetOutputSchema,
+  ExternalContentTargetSchema,
+} from './contentSchema.ts';
 
 export const EXTERNAL_MESSAGE_LIMITS = {
   /** One file is streamed in constant memory, so the bound is time: about 1.3 GB/s measured on a
@@ -52,7 +55,7 @@ export const ExternalMessageSchema = z.object({
  * records no native message identities. `history-absent`: no history for the thread on this host.
  * `unavailable`: the history could not be read.
  */
-export const ExternalMessageOutcomeSchema = z.enum([
+const ExternalMessageOutcomeSchema = z.enum([
   'resolved',
   'not-found',
   'not-user-input',

@@ -10,7 +10,10 @@ import { makeSession } from './helpers.ts';
 
 const keepPin = (s: Session): Promise<Session> => Promise.resolve(s);
 
-function trace(over: Partial<RestartAllDeps> = {}): { deps: RestartAllDeps; log: string[] } {
+function trace(over: Partial<RestartAllDeps> = {}): {
+  deps: RestartAllDeps;
+  log: string[];
+} {
   const log: string[] = [];
   const deps: RestartAllDeps = {
     sessions: () => [makeSession({ name: 'cc-a' }), makeSession({ name: 'cc-b' })],

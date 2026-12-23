@@ -56,7 +56,10 @@ test('pickup waits for the exact immutable chat id', () => {
     'awaiting-pickup',
   );
   expect(
-    chatTurnProgressFromMessages([message('user', `[chat from peer · id: ${ID}] hi`)], ID),
+    chatTurnProgressFromMessages(
+      [message('user', `[chat from peer · id: ${ID}] hi`)],
+      ID,
+    ),
   ).toBe('running');
 });
 
@@ -93,7 +96,9 @@ test('crash after durable arm keeps one pickup barrier and hides the same ledger
   const msg = makeChatMessage({ id: ID, to: recipient });
   const cursors = ChatCursorsSchema.parse({});
   const key = managedPeerKey(recipient);
-  armPickup(cursors, key, { msg, idx: 0 }, '2026-08-26T00:00:00.000Z', { transcriptLine: 42 });
+  armPickup(cursors, key, { msg, idx: 0 }, '2026-08-26T00:00:00.000Z', {
+    transcriptLine: 42,
+  });
 
   // JSON round-trip models a daemon crash/restart between the atomic cursor write and Enter.
   const restarted = ChatCursorsSchema.parse(JSON.parse(JSON.stringify(cursors)));
@@ -131,19 +136,22 @@ function transcript(lines: string[]) {
 
 test('pickup is read from the line the letter was injected at, not from the whole history', () => {
   const history = Array.from({ length: 40 }, (_, i) => say('user', `old ${i}`));
-  const answered = [say('user', `[chat from peer · id: ${ID}] hi`), say('assistant', 'done')];
+  const answered = [
+    say('user', `[chat from peer · id: ${ID}] hi`),
+    say('assistant', 'done'),
+  ];
   const before = transcript([...answered, ...history]);
   const after = transcript([...history, ...answered]);
   try {
     expect(transcriptLineCount(after.m, after.session)).toBe(42);
     // Armed after line 40: the marker written afterwards is found, and one only BEFORE that line is
     // not read at all — which is what keeps a delivery pass off the rest of a long transcript.
-    expect(chatTurnProgress(after.m, after.session, { messageId: ID, transcriptLine: 40 })).toBe(
-      'answered',
-    );
-    expect(chatTurnProgress(before.m, before.session, { messageId: ID, transcriptLine: 40 })).toBe(
-      'awaiting-pickup',
-    );
+    expect(
+      chatTurnProgress(after.m, after.session, { messageId: ID, transcriptLine: 40 }),
+    ).toBe('answered');
+    expect(
+      chatTurnProgress(before.m, before.session, { messageId: ID, transcriptLine: 40 }),
+    ).toBe('awaiting-pickup');
   } finally {
     rmSync(before.root, { recursive: true, force: true });
     rmSync(after.root, { recursive: true, force: true });
@@ -152,11 +160,14 @@ test('pickup is read from the line the letter was injected at, not from the whol
 
 test('a transcript shorter than its armed line was rewritten and is searched from the start', () => {
   // Reporting "not picked up" here would inject the same letter a second time.
-  const t = transcript([say('user', `[chat from peer · id: ${ID}] hi`), say('assistant', 'done')]);
+  const t = transcript([
+    say('user', `[chat from peer · id: ${ID}] hi`),
+    say('assistant', 'done'),
+  ]);
   try {
-    expect(chatTurnProgress(t.m, t.session, { messageId: ID, transcriptLine: 5_000 })).toBe(
-      'answered',
-    );
+    expect(
+      chatTurnProgress(t.m, t.session, { messageId: ID, transcriptLine: 5_000 }),
+    ).toBe('answered');
     // A record written before the line was kept is read from the first line.
     expect(chatTurnProgress(t.m, t.session, { messageId: ID })).toBe('answered');
   } finally {

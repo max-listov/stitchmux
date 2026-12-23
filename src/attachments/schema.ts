@@ -83,7 +83,7 @@ export const AttachmentRecordSchema = z
           row.reference.bytes === row.bytes &&
           row.reference.mediaType === row.mediaType),
   );
-export const AttachmentPinSchema = z
+const AttachmentPinSchema = z
   .object({
     messageId: z.uuid(),
     target: ManagedPeerSchema,
@@ -92,7 +92,7 @@ export const AttachmentPinSchema = z
     references: AttachmentReferencesSchema,
   })
   .strict();
-export const AttachmentCancellationSchema = z
+const AttachmentCancellationSchema = z
   .object({
     id: z.uuid(),
     target: ManagedPeerSchema,

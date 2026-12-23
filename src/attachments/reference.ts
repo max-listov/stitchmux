@@ -43,7 +43,8 @@ export const ATTACHMENT_FINALIZE_TIMEOUT_MS = ATTACHMENT_LIMITS.decodeDeadlineMs
  * Declared on the endpoint, so every client of the contract waits this long whatever its default —
  * a client that gives up first reports a timeout for an image the daemon then accepts.
  */
-export const ATTACHMENT_FINALIZE_CLIENT_TIMEOUT_MS = ATTACHMENT_FINALIZE_TIMEOUT_MS + 5_000;
+export const ATTACHMENT_FINALIZE_CLIENT_TIMEOUT_MS =
+  ATTACHMENT_FINALIZE_TIMEOUT_MS + 5_000;
 
 export const AttachmentMediaTypeSchema = z.enum(['image/png', 'image/jpeg']);
 export const AttachmentDigestSchema = z.string().regex(/^[0-9a-f]{64}$/);
@@ -58,7 +59,8 @@ const attachmentReferenceFields = {
 const withinPixelBudget = (value: { width: number; height: number }) =>
   value.width * value.height <= ATTACHMENT_LIMITS.pixels;
 const withinMessageBudget = (values: ReadonlyArray<{ bytes: number }>) =>
-  values.reduce((bytes, value) => bytes + value.bytes, 0) <= ATTACHMENT_LIMITS.messageBytes;
+  values.reduce((bytes, value) => bytes + value.bytes, 0) <=
+  ATTACHMENT_LIMITS.messageBytes;
 
 export const AttachmentReferenceSchema = z
   .object(attachmentReferenceFields)

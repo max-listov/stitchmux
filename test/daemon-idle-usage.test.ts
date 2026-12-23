@@ -1,5 +1,12 @@
 import { expect, test } from 'bun:test';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createDaemonBenchProvider } from '../scripts/daemonBenchProvider.ts';
 import { histFile } from '../src/agent/claude/resume.ts';
@@ -42,7 +49,12 @@ test.skipIf(!Bun.which('tmux'))(
       chatEnabled: false,
     });
     const externalId = crypto.randomUUID();
-    const externalPath = join(root, 'codex', 'sessions', `rollout-test-${externalId}.jsonl`);
+    const externalPath = join(
+      root,
+      'codex',
+      'sessions',
+      `rollout-test-${externalId}.jsonl`,
+    );
     mkdirSync(dirname(externalPath), { recursive: true });
     const externalRecord = (n: number) =>
       `${JSON.stringify({ type: 'event_msg', timestamp: '2026-01-01T00:00:00Z', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: n, output_tokens: 5, total_tokens: n + 5 } } } })}\n`;
@@ -55,12 +67,20 @@ test.skipIf(!Bun.which('tmux'))(
     const session = makeSession({ name: 'agent-a', dir: root, archived: true });
     const path = histFile(root, session.uuid, machine.projectsDir);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, Array.from({ length: 1200 }, (_, i) => record(`message-${i}`, 1)).join(''));
+    writeFileSync(
+      path,
+      Array.from({ length: 1200 }, (_, i) => record(`message-${i}`, 1)).join(''),
+    );
     await writeSessionsUnlocked(machine, [session]);
     const config = join(root, 'machine.json');
     writeFileSync(config, JSON.stringify(machine));
     const child = Bun.spawn(
-      [process.execPath, '--no-env-file', join(import.meta.dir, '../src/cli.ts'), 'daemon'],
+      [
+        process.execPath,
+        '--no-env-file',
+        join(import.meta.dir, '../src/cli.ts'),
+        'daemon',
+      ],
       {
         env: {
           ...process.env,
@@ -77,7 +97,10 @@ test.skipIf(!Bun.which('tmux'))(
     );
     // Drain logs as the process runs, including the failure path.
     const errors = new Response(child.stderr).text();
-    const client = createControlClient({ socket: controlSocket(machine), timeoutMs: 2000 });
+    const client = createControlClient({
+      socket: controlSocket(machine),
+      timeoutMs: 2000,
+    });
     async function readReady(input = {}, address = 'host-a:agent-a') {
       const until = Date.now() + 12000;
       while (Date.now() < until) {
@@ -94,9 +117,14 @@ test.skipIf(!Bun.which('tmux'))(
     let log = '';
     try {
       const initial = await readReady();
-      expect((await readReady({}, `host-a:app/${externalId}`)).self.values.inputTokens).toBe(20);
+      expect(
+        (await readReady({}, `host-a:app/${externalId}`)).self.values.inputTokens,
+      ).toBe(20);
       const externalUntil = Date.now() + 5000;
-      while ((await client['external.list']()).status !== 'live' && Date.now() < externalUntil)
+      while (
+        (await client['external.list']()).status !== 'live' &&
+        Date.now() < externalUntil
+      )
         await Bun.sleep(20);
       expect((await client['external.list']()).sessions).toHaveLength(1);
       expect(initial.self.values.inputTokens).toBe(1200);
@@ -108,7 +136,8 @@ test.skipIf(!Bun.which('tmux'))(
       const ctimes = () =>
         files.map(
           (name) =>
-            statSync(join(root, 'cache', 'transcript-index', name), { bigint: true }).ctimeNs,
+            statSync(join(root, 'cache', 'transcript-index', name), { bigint: true })
+              .ctimeNs,
         );
       // Settling — the external index's first build, a reader's WAL checkpoint — takes as long as
       // the machine is busy, so a fixed wait failed under a loaded gate. Quiet is a whole window
@@ -131,7 +160,9 @@ test.skipIf(!Bun.which('tmux'))(
       appendFileSync(path, record('message-0', 10));
       expect((await readReady()).self.values.inputTokens).toBe(1209);
       appendFileSync(externalPath, externalRecord(40));
-      expect((await readReady({}, `host-a:app/${externalId}`)).self.values.inputTokens).toBe(40);
+      expect(
+        (await readReady({}, `host-a:app/${externalId}`)).self.values.inputTokens,
+      ).toBe(40);
     } finally {
       child.kill('SIGTERM');
       await child.exited;

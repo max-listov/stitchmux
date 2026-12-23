@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { withReadOnlySqlite } from '../../util/sqliteReadOnly.ts';
+import { tableNames, withReadOnlySqlite } from '../../util/sqliteReadOnly.ts';
 import { UsageFactSchema } from '../schema.ts';
 import {
   isNonZeroTotals,
@@ -27,13 +27,7 @@ export function scanCustomLedgerDb(dbPath: string): ScannedFileOutcome {
   withReadOnlySqlite(
     dbPath,
     (db) => {
-      const tables = new Set(
-        (
-          db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{
-            name: string;
-          }>
-        ).map((r) => r.name),
-      );
+      const tables = tableNames(db);
       if (!tables.has('facts') || !tables.has('contributions')) return;
 
       const factRows = db.query('SELECT id, body FROM facts').all();

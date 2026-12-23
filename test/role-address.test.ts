@@ -7,6 +7,7 @@ import {
   roleOf,
 } from '../src/chat/roleAddress.ts';
 import { SessionSchema } from '../src/session/schema.ts';
+import { record } from './helpers/present.ts';
 
 // The failure this exists for is SILENT, which is what makes it expensive. A name is chosen once and
 // it is usually the project's; a project has several sessions and only one owns a given decision. So
@@ -39,9 +40,12 @@ test('one match resolves to that session', () => {
 });
 
 test('two matches REFUSE — the whole point is that choosing silently is the failure', () => {
-  const out = resolveRole('@firmware', [c('agent-a', 'firmware'), c('agent-b', 'firmware')]);
+  const out = resolveRole('@firmware', [
+    c('agent-a', 'firmware'),
+    c('agent-b', 'firmware'),
+  ]);
   expect('error' in out).toBe(true);
-  const error = (out as { error: string }).error;
+  const error = String(record(out).error);
   expect(error).toContain('matches 2 sessions');
   expect(error).toContain('refusing to choose one');
   expect(error).toContain('agent-a');
@@ -59,7 +63,7 @@ test('the refusal carries what a reader needs to CHOOSE, not just that it failed
     ],
     'host-a:',
   );
-  const error = (out as { error: string }).error;
+  const error = String(record(out).error);
   expect(error).toContain('/src/panel');
   expect(error).toContain('shipped the display fix');
   expect(error).toContain('/src/radio');
@@ -73,7 +77,7 @@ test('a candidate that has said nothing says so, rather than showing an empty li
     c('agent-a', 'firmware', '/src/a', null),
     c('agent-b', 'firmware', '/src/b', '   '),
   ]);
-  expect((out as { error: string }).error).toContain('nothing said yet');
+  expect(record(out).error).toContain('nothing said yet');
 });
 
 test('a multi-line last message is flattened — a refusal nobody reads to the end is a refusal that failed', () => {
@@ -81,7 +85,7 @@ test('a multi-line last message is flattened — a refusal nobody reads to the e
     c('agent-a', 'firmware', '/src/a', 'line one\nline two\n\nline three'),
     c('agent-b', 'firmware'),
   ]);
-  const error = (out as { error: string }).error;
+  const error = String(record(out).error);
   const candidateBlock = error.slice(error.indexOf('agent-a'));
   expect(candidateBlock).toContain('line one line two line three');
 });
@@ -92,7 +96,7 @@ test('no match names the roles that DO exist there', () => {
     [c('agent-a', 'firmware'), c('agent-b', 'panel'), c('agent-c', null)],
     'host-a:',
   );
-  const error = (out as { error: string }).error;
+  const error = String(record(out).error);
   expect(error).toContain("no session matches role '@contract-owner' on host-a");
   expect(error).toContain(`${ROLE_SIGIL}firmware`);
   expect(error).toContain(`${ROLE_SIGIL}panel`);
@@ -100,7 +104,7 @@ test('no match names the roles that DO exist there', () => {
 
 test('no roles at all anywhere says how to declare one instead of listing nothing', () => {
   const out = resolveRole('@contract-owner', [c('agent-a', null), c('agent-b', null)]);
-  expect((out as { error: string }).error).toContain('stitchmux role <session> contract-owner');
+  expect(record(out).error).toContain('stitchmux role <session> contract-owner');
 });
 
 test('a session with no role is invisible to role addressing, and that is ordinary', () => {

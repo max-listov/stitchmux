@@ -2,10 +2,17 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { DiagnosticJournalStatusSchema } from 'stitchkit/application';
 import { escalationRefusal } from '../agent/claude/launch.ts';
-import { type ClaudeTemporaryReport, claudeTemporaryReport } from '../agent/claude/temporary.ts';
+import {
+  type ClaudeTemporaryReport,
+  claudeTemporaryReport,
+} from '../agent/claude/temporary.ts';
 import { UNKNOWN_CODEX_PANE } from '../agent/codex/pane.ts';
 import { supportsManagedInput } from '../agent/index.ts';
-import { envFilePath, envInput, inheritedEnvInput } from '../agent/launch/launchInputs.ts';
+import {
+  envFilePath,
+  envInput,
+  inheritedEnvInput,
+} from '../agent/launch/launchInputs.ts';
 import { launchInputsFor } from '../agent/launch/launchStamp.ts';
 import { inheritsUndeclaredEnv } from '../agent/launch/sessionEnv.ts';
 import { type MacosRuntimeDoctor, macosRuntimeState } from '../boot/macos/doctor.ts';
@@ -19,6 +26,7 @@ import { pendingMessage } from '../chat/settlement.ts';
 import { unreadFor } from '../chat/store.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { APP_BUNDLE, CACHE_DIR, chatAuthPath, DATA_DIR } from '../config/paths.ts';
+import { processEnv } from '../env.ts';
 import { remoteSocketPath } from '../fleet/remoteTransport.ts';
 import { checkFleet, peersOf } from '../fleet/transport.ts';
 import { collectRows } from '../inventory/rows.ts';
@@ -34,11 +42,13 @@ import { VERSION } from '../util/version.ts';
 
 /** Sessions currently stranded at a blocking menu. Read through the same row builder `list` uses,
  *  so the two can never disagree about who is waiting. */
-async function sessionsAtPrompt(m: MachineConfig): Promise<{ name: string; question: string }[]> {
+async function sessionsAtPrompt(
+  m: MachineConfig,
+): Promise<{ name: string; question: string }[]> {
   const rows = await collectRows(m);
-  return rows
-    .filter((r) => r.atPrompt !== null)
-    .map((r) => ({ name: r.session.name, question: r.atPrompt as string }));
+  return rows.flatMap(({ session, atPrompt }) =>
+    atPrompt === null ? [] : [{ name: session.name, question: atPrompt }],
+  );
 }
 
 /** Whether the file the boot unit and the PATH shim launch is actually on disk. Checked because a
@@ -56,8 +66,16 @@ export async function daemonState(
   if (os === 'darwin') {
     const { code, stdout } = await run(['launchctl', 'list']);
     if (code !== 0) return { manager: 'launchd', state: 'unknown' };
-    const active = stdout.split('\n').some((l) => l.trim().endsWith(bootLabel));
-    return { manager: 'launchd', state: active ? 'active' : 'inactive' };
+    // `<pid or -> <last exit> <label>`: a loaded job without a pid does not run.
+    const [pid] =
+      stdout
+        .split('\n')
+        .find((line) => line.split('\t')[2] === bootLabel)
+        ?.split('\t') ?? [];
+    return {
+      manager: 'launchd',
+      state: pid !== undefined && pid !== '-' ? 'active' : 'inactive',
+    };
   }
   if (os === 'linux') {
     const { stdout } = await run(['systemctl', 'is-active', bootLabel]);
@@ -141,7 +159,9 @@ export async function buildDoctorReport(m: MachineConfig): Promise<DoctorReport>
     // The one failure here that stops delivery outright is named; anything else leaves the answer
     // unknown (null) rather than empty, which would read as "nothing is stalled".
     problems.push(
-      e instanceof CursorsUnreadableError ? e.message : `stalled mail unknown: ${String(e)}`,
+      e instanceof CursorsUnreadableError
+        ? e.message
+        : `stalled mail unknown: ${String(e)}`,
     );
   }
   const journal = journalRecoveryProblem(m);
@@ -166,7 +186,7 @@ export async function buildDoctorReport(m: MachineConfig): Promise<DoctorReport>
     os: PLATFORM,
     self: SELF_DISPLAY,
     promptInvocation: promptInvocation(),
-    configFile: process.env.STITCHMUX_CONFIG ?? `${HOME}/.config/stitchmux/machine.json`,
+    configFile: processEnv.STITCHMUX_CONFIG ?? `${HOME}/.config/stitchmux/machine.json`,
     mutedChat: mutedChatSessions(m),
     unhonourableModes: unhonourableModes(m, UID === 0),
     stateDir: m.stateDir,
@@ -221,12 +241,21 @@ export function stalledMail(m: MachineConfig): { session: string; reason: string
     // receipt remains authoritative until native acceptance, even if inbox was marked read.
     const allow = chatEnabledFor(s, m)
       ? undefined
-      : (msg: Parameters<typeof isHeadlessHumanMessage>[1]) => isHeadlessHumanMessage(s, msg);
+      : (msg: Parameters<typeof isHeadlessHumanMessage>[1]) =>
+          isHeadlessHumanMessage(s, msg);
     const first = hasNativeRuntime(s)
-      ? pendingMessage(ledger, managedPeerKey(recipient), cursors, acked, Date.now(), allow)
+      ? pendingMessage(
+          ledger,
+          managedPeerKey(recipient),
+          cursors,
+          acked,
+          Date.now(),
+          allow,
+        )
       : (unreadFor(recipient, ledger, cursors, acked)[0]?.msg ?? null);
     if (first === null) continue;
-    const shape = hold.reason === UNKNOWN_CODEX_PANE ? ` (installed ${installedCodex(m)})` : '';
+    const shape =
+      hold.reason === UNKNOWN_CODEX_PANE ? ` (installed ${installedCodex(m)})` : '';
     out.push({
       session: s.name,
       reason: `${
@@ -254,7 +283,9 @@ export function stalledMail(m: MachineConfig): { session: string; reason: string
  */
 export function mutedChatSessions(m: MachineConfig): string[] {
   return loadSessions(m)
-    .filter((s) => chatEnabledFor(s, m) && !s.archived && !existsSync(chatAuthPath(m, s.name)))
+    .filter(
+      (s) => chatEnabledFor(s, m) && !s.archived && !existsSync(chatAuthPath(m, s.name)),
+    )
     .map((s) => s.name);
 }
 
@@ -265,7 +296,7 @@ export function mutedChatSessions(m: MachineConfig): string[] {
  * downgrades it, and without this the box would look configured one way while behaving another —
  * the exact confusion that cost a live server an hour.
  */
-export function unhonourableModes(m: MachineConfig, isRoot: boolean): string[] {
+function unhonourableModes(m: MachineConfig, isRoot: boolean): string[] {
   const out: string[] = [];
   if (escalationRefusal(m.permissionMode, isRoot, m.allowEscalatedUnderRoot) !== null)
     out.push(`machine default '${m.permissionMode}'`);
@@ -311,7 +342,7 @@ export interface EnvOrigin {
   missing: boolean;
 }
 
-export function envOrigins(m: MachineConfig): EnvOrigin[] {
+function envOrigins(m: MachineConfig): EnvOrigin[] {
   const out: EnvOrigin[] = [];
   for (const s of loadSessions(m)) {
     if (s.archived) continue;
@@ -331,8 +362,8 @@ export function envOrigins(m: MachineConfig): EnvOrigin[] {
     }
     // Undeclared: the shared predicate decides, so this report and `env-file --adopt` are always
     // about the same set of sessions.
-    if (!inheritsUndeclaredEnv(s, readLaunchStamp(s.name), process.env.NODE_ENV)) continue;
-    const inherited = inheritedEnvInput(s.dir, process.env.NODE_ENV);
+    if (!inheritsUndeclaredEnv(s, readLaunchStamp(s.name), processEnv.NODE_ENV)) continue;
+    const inherited = inheritedEnvInput(s.dir, processEnv.NODE_ENV);
     out.push({
       name: s.name,
       kind: 'inherited',
@@ -362,8 +393,11 @@ export interface InputOrigin {
   example: string;
 }
 
-export function externalInputOrigins(m: MachineConfig): InputOrigin[] {
-  const byReason = new Map<string, { sessions: number; labels: Set<string>; example: string }>();
+function externalInputOrigins(m: MachineConfig): InputOrigin[] {
+  const byReason = new Map<
+    string,
+    { sessions: number; labels: Set<string>; example: string }
+  >();
   for (const s of loadSessions(m)) {
     if (s.archived) continue;
     for (const input of launchInputsFor(s, m)) {
@@ -396,7 +430,9 @@ const NAME_SAMPLE = 8;
 /** `FOO, BAR, … (+12 more)` — enough to recognise what is being carried without printing a wall. */
 export function sampleNames(keys: readonly string[]): string {
   const shown = keys.slice(0, NAME_SAMPLE).join(', ');
-  return keys.length > NAME_SAMPLE ? `${shown} (+${keys.length - NAME_SAMPLE} more)` : shown;
+  return keys.length > NAME_SAMPLE
+    ? `${shown} (+${keys.length - NAME_SAMPLE} more)`
+    : shown;
 }
 
 /**

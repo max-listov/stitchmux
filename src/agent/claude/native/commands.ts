@@ -25,7 +25,8 @@ const PreparedSchema = z
   })
   .strict();
 const MAX_BYTES = 512 * 1024;
-const path = (m: MachineConfig, s: Session) => join(managedRuntimeRoot(m, s), 'commands.json');
+const path = (m: MachineConfig, s: Session) =>
+  join(managedRuntimeRoot(m, s), 'commands.json');
 
 /** What the runtime reported about a command, kept to the fields a caller needs. */
 export interface SupportedCommand {
@@ -42,7 +43,9 @@ export function claudeCommands(commands: readonly SupportedCommand[]): ControlCo
     name: command.name.replace(/^\//, '').slice(0, 128),
     description: (command.description ?? '').slice(0, 1_024),
     argumentHint: (command.argumentHint ?? '').slice(0, 256),
-    aliases: (command.aliases ?? []).slice(0, 16).map((alias) => alias.replace(/^\//, '')),
+    aliases: (command.aliases ?? [])
+      .slice(0, 16)
+      .map((alias) => alias.replace(/^\//, '')),
   }));
 }
 
@@ -67,11 +70,18 @@ export function readClaudeCommands(m: MachineConfig, session: Session): ControlC
       message: 'This runtime does not expose a command catalog',
     });
   requireLiveNativeRuntime(m, session, () =>
-    refusals.errors.UNAVAILABLE({ message: 'Native runtime command catalog is unavailable' }),
+    refusals.errors.UNAVAILABLE({
+      message: 'Native runtime command catalog is unavailable',
+    }),
   );
   const prepared = readPrivateJson(path(m, session), PreparedSchema, MAX_BYTES);
-  if (prepared === null || prepared.registrationGeneration !== session.registrationGeneration)
-    throw refusals.errors.UNAVAILABLE({ message: 'Native runtime command catalog is unavailable' });
+  if (
+    prepared === null ||
+    prepared.registrationGeneration !== session.registrationGeneration
+  )
+    throw refusals.errors.UNAVAILABLE({
+      message: 'Native runtime command catalog is unavailable',
+    });
   return prepared.commands;
 }
 
@@ -86,7 +96,9 @@ export function resolveCommand(
   requested: string,
 ): ControlCommand | undefined {
   const name = requested.replace(/^\//, '');
-  return commands.find((command) => command.name === name || command.aliases.includes(name));
+  return commands.find(
+    (command) => command.name === name || command.aliases.includes(name),
+  );
 }
 
 /** The exact text a command turn carries. Arguments are the caller's; the shape is ours. */

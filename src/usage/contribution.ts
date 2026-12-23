@@ -2,14 +2,17 @@ import type { UsageFact } from './schema.ts';
 import { emptyUsage, USAGE_FIELDS } from './schema.ts';
 
 /** One normalized contribution; counter resets need provider evidence, never a clamp. */
-export function usageContribution(fact: UsageFact, previous: UsageFact | null): UsageFact {
+export function usageContribution(
+  fact: UsageFact,
+  previous: UsageFact | null,
+): UsageFact {
   if (fact.mode !== 'cumulative') return fact;
   if (!previous) return { ...fact, mode: 'replacement', at: null };
   const metrics = emptyUsage();
   let ambiguous = false;
   for (const field of USAGE_FIELDS) {
-    const current = fact.metrics[field],
-      before = previous.metrics[field];
+    const current = fact.metrics[field];
+    const before = previous.metrics[field];
     if (current === null) continue;
     if (before === null) {
       metrics[field] = current;

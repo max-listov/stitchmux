@@ -1,18 +1,18 @@
+import { shortenSenderLabel } from '../conversation/sender.ts';
 import type { Outbound } from '../fleet/outbox.ts';
 import { outboundId, outboundTimestamp } from '../fleet/outbox.ts';
+import type { AckOutcome } from './ackLog.ts';
 import type { LogMachine, LogRow } from './feedSchema.ts';
 import { principalLabel, targetLabel } from './identity.ts';
 import type { LedgerSlot } from './ledger.ts';
 import { unknownMessageOrigin } from './originSchema.ts';
 
-export {
-  type LogMachine,
-  LogMachineSchema,
-  type LogPayload,
-  LogPayloadSchema,
-  type LogRow,
-  LogRowSchema,
-} from './feedSchema.ts';
+/** A letter nobody read must not look like one that was. */
+const FATES: Record<AckOutcome, string> = {
+  delivered: '',
+  cancelled: 'withdrawn before it was read',
+  undeliverable: 'never read: the session is gone',
+};
 
 /**
  * One ledger record as a row. ONE definition, used by the snapshot and by the feed alike — two
@@ -22,7 +22,11 @@ export {
  * A record this build cannot read still happened, so it becomes a row saying so rather than being
  * closed over: the one thing an append-only history must never do is look shorter than it is.
  */
-export function rowFromLedgerRecord(machine: string, msg: LedgerSlot): LogRow {
+export function rowFromLedgerRecord(
+  machine: string,
+  msg: LedgerSlot,
+  fate?: AckOutcome,
+): LogRow {
   if (msg === null) {
     return {
       messageId: null,
@@ -63,7 +67,7 @@ export function rowFromLedgerRecord(machine: string, msg: LedgerSlot): LogRow {
     to: targetLabel(msg.to),
     task: msg.task,
     body: msg.body,
-    note: '',
+    note: fate === undefined ? '' : FATES[fate],
   };
 }
 
@@ -108,9 +112,10 @@ export function localRows(
   ledger: readonly LedgerSlot[],
   outbox: Outbound[],
   settled: ReadonlySet<string> = new Set(),
+  fates: ReadonlyMap<string, AckOutcome> = new Map(),
 ): LogRow[] {
   const rows = [
-    ...ledger.map((msg) => rowFromLedgerRecord(machine, msg)),
+    ...ledger.map((msg) => rowFromLedgerRecord(machine, msg, fates.get(msg?.id ?? ''))),
     ...outbox.map((o) => rowFromOutbound(machine, o, settled)),
   ];
   return sortByTime(rows);
@@ -125,11 +130,47 @@ const sortByTime = (rows: LogRow[]): LogRow[] =>
  * Sort is by timestamp only; `Array.sort` is stable, so rows sharing a timestamp keep the order of
  * the sources as given — a deterministic result rather than an arbitrary one.
  */
+export interface LogSelection {
+  limit: number;
+  /** Nothing written after this moment. */
+  until?: string | null;
+  /** Letters from or to this session, `machine:session`; with two, the letters between them. */
+  between?: readonly string[];
+}
+
+/** The rows a caller asked for, of rows in time order. */
+export function selectRows(rows: readonly LogRow[], selection: LogSelection): LogRow[] {
+  const { until = null, between = [], limit } = selection;
+  // Written with and without milliseconds, so a moment is compared and not its spelling.
+  const latest = until === null ? null : Date.parse(until);
+  const [one, other] = between;
+  const chosen = rows.filter((row) => {
+    if (latest !== null && !(Date.parse(row.ts) <= latest)) return false;
+    if (one === undefined) return true;
+    const [from, to] = [shortenSenderLabel(row.from), shortenSenderLabel(row.to)];
+    if (other === undefined) return from === one || to === one;
+    return (from === one && to === other) || (from === other && to === one);
+  });
+  return limit > 0 ? chosen.slice(-limit) : chosen;
+}
+
 export function mergeFleetLog(sources: { rows: LogRow[] }[], limit: number): LogRow[] {
   const all: LogRow[] = [];
   for (const s of sources) for (const row of s.rows) all.push(row);
   sortByTime(all);
   return limit > 0 ? all.slice(-limit) : all;
+}
+
+/** The newest of these rows whose JSON stays within so many bytes; the newest one always. */
+export function newestWithin(rows: readonly LogRow[], maxBytes: number): LogRow[] {
+  let left = maxBytes;
+  let from = rows.length;
+  while (from > 0) {
+    left -= Buffer.byteLength(JSON.stringify(rows[from - 1])) + 1;
+    if (left < 0 && from < rows.length) break;
+    from--;
+  }
+  return rows.slice(from);
 }
 
 const ARROW: Record<LogRow['kind'], string> = { chat: '→', sent: '⇢' };

@@ -42,7 +42,10 @@ export function externalTableLines(sessions: ExternalSession[]): string[] {
   for (const session of sessions) {
     const { reason, remedy } = session.turnState;
     if (remedy !== null)
-      remedies.set(`${reason}: ${remedy}`, (remedies.get(`${reason}: ${remedy}`) ?? 0) + 1);
+      remedies.set(
+        `${reason}: ${remedy}`,
+        (remedies.get(`${reason}: ${remedy}`) ?? 0) + 1,
+      );
   }
   for (const [text, count] of remedies) lines.push(`${count} × ${text}`);
   return lines;

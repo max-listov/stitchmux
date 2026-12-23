@@ -4,9 +4,8 @@
  * the environment and the machine's config file — which is why it is its own entry point: the package
  * root carries the contract, the schemas and the injected-transport client and runs in a browser.
  */
+export { createControlClient, createControlProxy } from './control/transport/client.ts';
 export {
   type ControlClientOptions,
   ControlClientOptionsSchema,
-  createControlClient,
-  createControlProxy,
-} from './control/transport/client.ts';
+} from './control/transport/connection.ts';

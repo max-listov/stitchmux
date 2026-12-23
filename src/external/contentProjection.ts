@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import { parseAntigravityTranscript } from '../agent/antigravity/transcript.ts';
 import {
+  EXTERNAL_CONTENT_LIMITS,
   type ExternalContentEntry,
   type ExternalContentTarget,
-  EXTERNAL_CONTENT_LIMITS as limits,
 } from './contentSchema.ts';
 
 const TextSchema = z.object({
@@ -30,19 +30,25 @@ export function projectContent(
   offset: number,
 ): ExternalContentEntry | null {
   if (target.provider === 'antigravity') {
-    const messages = parseAntigravityTranscript([raw], 1, limits.textCharacters + 1);
+    const messages = parseAntigravityTranscript(
+      [raw],
+      1,
+      EXTERNAL_CONTENT_LIMITS.textCharacters + 1,
+    );
     const authored = messages.find(
-      (item) => item.kind === 'message' && (item.role === 'user' || item.role === 'assistant'),
+      (item) =>
+        item.kind === 'message' && (item.role === 'user' || item.role === 'assistant'),
     );
     if (!authored?.text) return null;
     return {
       id: String(offset),
       role: authored.role === 'user' ? 'user' : 'assistant',
       // Own bounded text storage rather than retaining a substring of a large native record.
-      text: Buffer.from(authored.text.slice(0, limits.textCharacters), 'utf16le').toString(
+      text: Buffer.from(
+        authored.text.slice(0, EXTERNAL_CONTENT_LIMITS.textCharacters),
         'utf16le',
-      ),
-      truncated: authored.text.length > limits.textCharacters,
+      ).toString('utf16le'),
+      truncated: authored.text.length > EXTERNAL_CONTENT_LIMITS.textCharacters,
     };
   }
   let value: unknown;
@@ -76,7 +82,10 @@ export function projectContent(
     id: String(offset),
     role: message.data.role,
     // Own bounded text storage rather than retaining a substring of a large native record.
-    text: Buffer.from(text.slice(0, limits.textCharacters), 'utf16le').toString('utf16le'),
-    truncated: text.length > limits.textCharacters,
+    text: Buffer.from(
+      text.slice(0, EXTERNAL_CONTENT_LIMITS.textCharacters),
+      'utf16le',
+    ).toString('utf16le'),
+    truncated: text.length > EXTERNAL_CONTENT_LIMITS.textCharacters,
   };
 }

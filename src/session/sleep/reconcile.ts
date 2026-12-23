@@ -3,10 +3,17 @@ import { hasNativeRuntime } from '../../runtime/modes.ts';
 import { forgetAgentPane } from '../../tmux/agentPane.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { log } from '../../util/log.ts';
-import { clearStaleNativeJournals, hasStaleNativeJournals } from '../registrationState.ts';
+import {
+  clearStaleNativeJournals,
+  hasStaleNativeJournals,
+} from '../registrationState.ts';
 import { findSession, loadSessions } from '../registry.ts';
 import { clearStatus } from '../status.ts';
-import { processesReleasedAsync, sessionHasFreshLiveProcess, tmuxSessionAlive } from './release.ts';
+import {
+  processesReleasedAsync,
+  sessionHasFreshLiveProcess,
+  tmuxSessionAlive,
+} from './release.ts';
 import type { SleepRecord } from './schema.ts';
 import {
   type ClearStaleSleepResult,
@@ -59,7 +66,10 @@ function activeSessionFor(m: MachineConfig, s: Session): Session | null {
  * `withNativeAdmission(m, s)`. Re-checks the live registry first so a stale `Session` snapshot can
  * never delete a newer registration's sleep record. Never deletes corrupt files.
  */
-export function clearStaleSleepStateIfActive(m: MachineConfig, s: Session): ClearStaleSleepResult {
+export function clearStaleSleepStateIfActive(
+  m: MachineConfig,
+  s: Session,
+): ClearStaleSleepResult {
   const active = activeSessionFor(m, s);
   if (active === null) {
     return { removedSleep: false, removedWake: false, staleGeneration: null };
@@ -161,7 +171,10 @@ export async function reconcileSleepRecord(
         }
         // TUI agents do not poll `ownerShouldSleep`: if the caller crashed before teardown and the
         // session stayed alive past STALE_PHASE_MS, roll back cleanly instead of wedging forever.
-        if (!isNative && (options.forceStaleRollback === true || staleMs > STALE_PHASE_MS)) {
+        if (
+          !isNative &&
+          (options.forceStaleRollback === true || staleMs > STALE_PHASE_MS)
+        ) {
           const rolledBack: SleepRecord = {
             ...current,
             phase: 'awake',
@@ -173,7 +186,12 @@ export async function reconcileSleepRecord(
         return current;
       }
       // phase === 'waking'
-      const liveFresh = await sessionHasFreshLiveProcess(m, active, current, options.signal);
+      const liveFresh = await sessionHasFreshLiveProcess(
+        m,
+        active,
+        current,
+        options.signal,
+      );
       if (liveFresh) {
         const settled: SleepRecord = {
           ...current,

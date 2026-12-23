@@ -5,6 +5,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,8 +20,11 @@ import {
 } from '../src/agent/codex/rolloutFiles.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import { lifecycleBlockPath } from '../src/config/paths.ts';
+import { discoverCodex } from '../src/external/codex.ts';
+import { readExternalTranscript } from '../src/external/transcript.ts';
 import { appendSession } from '../src/session/registry.ts';
 import { SessionSchema } from '../src/session/schema.ts';
+import { RACY_WINDOW_MS } from '../src/util/fileStamp.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 // Codex keeps one thread in several files once it is long (Desktop splits it) and compresses files it
@@ -35,7 +40,9 @@ test('a rollout name gives the thread, the segment and whether it is compressed'
     segment: null,
     compressed: false,
   });
-  expect(parseRolloutName(`rollout-2026-10-19T09-46-46-${thread}_${segment}.jsonl.zst`)).toEqual({
+  expect(
+    parseRolloutName(`rollout-2026-10-19T09-46-46-${thread}_${segment}.jsonl.zst`),
+  ).toEqual({
     thread,
     segment,
     compressed: true,
@@ -77,15 +84,46 @@ test('a split thread is its files oldest first, and the current one is the newes
   expect(codexHistoryPresent(s, m)).toBe(true);
 });
 
+test('names kept from the last look are not trusted past a change in any directory', async () => {
+  const root = storage([
+    `rollout-a-${thread}.jsonl`,
+    `rollout-other-${crypto.randomUUID()}.jsonl`,
+  ]);
+  const names = (): string[] =>
+    codexRolloutFiles(root, thread).map((file) => file.path.slice(root.length + 1));
+  // Old enough for the directories' stamps to be believed, which is when the names are kept.
+  await Bun.sleep(RACY_WINDOW_MS + 20);
+  const first = `2026/10/14/rollout-a-${thread}.jsonl`;
+  expect(names()).toEqual([first]);
+  expect(names()).toEqual([first]);
+
+  // The thread is split on a day that has a directory already, then on one that has none.
+  const second = `2026/10/15/rollout-b-${thread}_${segment}.jsonl`;
+  writeFileSync(join(root, second), '');
+  expect(names()).toEqual([first, second]);
+  const later = Bun.randomUUIDv7('hex', T0 + 40 * 86_400_000);
+  const third = `2026/11/23/rollout-c-${thread}_${later}.jsonl`;
+  mkdirSync(join(root, '2026/11/23'), { recursive: true });
+  writeFileSync(join(root, third), '');
+  expect(names()).toEqual([first, second, third]);
+
+  // Codex compresses the first file in place, and the last one is deleted.
+  await Bun.sleep(RACY_WINDOW_MS + 20);
+  expect(names()).toHaveLength(3);
+  renameSync(join(root, first), join(root, `${first}.zst`));
+  unlinkSync(join(root, third));
+  expect(names()).toEqual([`${first}.zst`, second]);
+});
+
 test('a thread Codex compressed whole has no current file but is still a conversation', () => {
   const root = storage([`rollout-a-${thread}.jsonl.zst`]);
   const s = makeSession({ agent: 'codex', uuid: thread });
   const m = makeMachine({ codexSessionsDir: root });
   expect(historyFile(s, m)).toBeNull();
   expect(codexHistoryPresent(s, m)).toBe(true);
-  expect(codexHistoryPresent(makeSession({ agent: 'codex', uuid: crypto.randomUUID() }), m)).toBe(
-    false,
-  );
+  expect(
+    codexHistoryPresent(makeSession({ agent: 'codex', uuid: crypto.randomUUID() }), m),
+  ).toBe(false);
 });
 
 /** The supervisor itself: does it launch the agent, or block the session as "missing rollout"? */
@@ -102,7 +140,10 @@ async function supervise(rollouts: string[]) {
   }
   const launches = join(root, 'launches');
   const codex = join(root, 'codex');
-  writeFileSync(codex, `#!/bin/sh\necho started >> ${JSON.stringify(launches)}\nsleep 30\n`);
+  writeFileSync(
+    codex,
+    `#!/bin/sh\necho started >> ${JSON.stringify(launches)}\nsleep 30\n`,
+  );
   chmodSync(codex, 0o755);
   const tmux = join(root, 'tmux');
   writeFileSync(tmux, '#!/bin/sh\nexit 0\n');
@@ -124,7 +165,8 @@ async function supervise(rollouts: string[]) {
     SessionSchema.parse({ name: 'agent-a', dir, agent: 'codex', uuid: thread }),
   );
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.STITCHMUX_CONFIG = config;
   env.STITCHMUX_STATE_DIR = stateDir;
   env.HOME = root;
@@ -136,7 +178,8 @@ async function supervise(rollouts: string[]) {
     stderr: 'ignore',
   });
   const blocked = () => existsSync(lifecycleBlockPath(machine, 'agent-a'));
-  const launched = () => existsSync(launches) && readFileSync(launches, 'utf8').includes('started');
+  const launched = () =>
+    existsSync(launches) && readFileSync(launches, 'utf8').includes('started');
   for (const stop = Date.now() + 15_000; Date.now() < stop && !blocked() && !launched(); )
     await Bun.sleep(50);
   const outcome = { launched: launched(), blocked: blocked() };
@@ -164,12 +207,20 @@ test('discovery lists a split thread once, at its current file; transcript count
   const meta = `${JSON.stringify({ type: 'session_meta', payload: { id: thread, cwd: root } })}\n`;
   const said = `${JSON.stringify({
     type: 'response_item',
-    payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'now' }] },
+    payload: {
+      type: 'message',
+      role: 'user',
+      content: [{ type: 'input_text', text: 'now' }],
+    },
   })}\n`;
   writeFileSync(join(sessions, 'a', `rollout-a-${thread}.jsonl`), meta, { mode: 0o600 });
-  writeFileSync(join(sessions, 'b', `rollout-b-${thread}_${segment}.jsonl`), meta + said, {
-    mode: 0o600,
-  });
+  writeFileSync(
+    join(sessions, 'b', `rollout-b-${thread}_${segment}.jsonl`),
+    meta + said,
+    {
+      mode: 0o600,
+    },
+  );
   const m = makeMachine({
     rcPrefix: 'host-a',
     stateDir: join(root, 'state'),
@@ -178,11 +229,9 @@ test('discovery lists a split thread once, at its current file; transcript count
     projectsDir: join(root, 'claude'),
     externalInventory: true,
   });
-  const { discoverCodex } = await import('../src/external/codex.ts');
   const found = discoverCodex(m).filter((s) => s.threadId === thread);
   expect(found).toHaveLength(1);
   expect(found[0]?.path).toEndWith(`_${segment}.jsonl`);
-  const { readExternalTranscript } = await import('../src/external/transcript.ts');
   const { read } = await readExternalTranscript(
     m,
     { provider: 'codex', threadId: thread },

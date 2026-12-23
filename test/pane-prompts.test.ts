@@ -1,14 +1,18 @@
 import { expect, test } from 'bun:test';
 import { settleMenu } from '../src/agent/claude/menuStep.ts';
 import { scanPane } from '../src/agent/claude/pane.ts';
-import { atInteractiveMenu, detectPrompt, policyAnswers } from '../src/agent/claude/prompts.ts';
+import {
+  atInteractiveMenu,
+  detectPrompt,
+  policyAnswers,
+} from '../src/agent/claude/prompts.ts';
 import { initialMenuSettle } from '../src/agent/menuSettle.ts';
 import { deriveStatus } from '../src/tui/status.ts';
 import { makeMachine } from './helpers.ts';
 
 const TRUST = `
  Accessing workspace:
- /home/u/proj
+ /home/user/proj
  Quick safety check: Is this a project you created or one you trust?
  Claude Code'll be able to read, edit, and execute files here.
  Security guide
@@ -19,9 +23,9 @@ const TRUST = `
 
 const DECLARED = `
  Accessing workspace:
- /home/u/proj
+ /home/user/proj
  ⚠ This folder pre-approves 2 tool permissions in .claude/settings.local.json:
-   Bash(python3 -c "…") and Read(//home/u/other/**)
+   Bash(python3 -c "…") and Read(//home/user/other/**)
  These will apply without asking. Only proceed if you trust this configuration.
  Security guide
  ❯ 1. Yes, I trust this folder
@@ -69,23 +73,31 @@ test('trusting the directory is answered by default; the permissions a FILE decl
 });
 
 test('the escalated level accepts declared permissions, and off answers neither', () => {
-  expect(policyAnswers('declared-permissions', makeMachine({ trustPrompt: 'declared' }))).toBe(
+  expect(
+    policyAnswers('declared-permissions', makeMachine({ trustPrompt: 'declared' })),
+  ).toBe(true);
+  expect(policyAnswers('folder-trust', makeMachine({ trustPrompt: 'declared' }))).toBe(
     true,
   );
-  expect(policyAnswers('folder-trust', makeMachine({ trustPrompt: 'declared' }))).toBe(true);
   expect(policyAnswers('folder-trust', makeMachine({ trustPrompt: 'off' }))).toBe(false);
 });
 
 test('the first key is read from the pane, so a reordered menu still gets the right option', () => {
   const m = makeMachine();
   // Cursor already on "Yes": confirm. The fixture is the numbered rendering of the menu.
-  expect(settleMenu(initialMenuSettle, TRUST, m).action).toEqual({ act: 'press', key: 'Enter' });
+  expect(settleMenu(initialMenuSettle, TRUST, m).action).toEqual({
+    act: 'press',
+    key: 'Enter',
+  });
   const reordered = TRUST.replace(
     '❯ 1. Yes, I trust this folder\n   2. No, exit',
     '❯ 1. No, exit\n   2. Yes, I trust this folder',
   );
   // Cursor on "No": move toward "Yes", which is now below it.
-  expect(settleMenu(initialMenuSettle, reordered, m).action).toEqual({ act: 'press', key: 'Down' });
+  expect(settleMenu(initialMenuSettle, reordered, m).action).toEqual({
+    act: 'press',
+    key: 'Down',
+  });
 });
 
 test('the menu without numbers is answered too — the form the current client draws', () => {
@@ -93,7 +105,7 @@ test('the menu without numbers is answered too — the form the current client d
   // answer in this form, and the session waited at the question indefinitely.
   const unnumbered = (cursorOnYes: boolean) => `
  Accessing workspace:
- /home/u/proj
+ /home/user/proj
  Security guide
  ${cursorOnYes ? ' ' : '❯'} No, exit
  ${cursorOnYes ? '❯' : ' '} Yes, I trust this folder
@@ -129,9 +141,12 @@ test('the menu footer the client draws in lower case is a menu too', () => {
 });
 
 test('a declined prompt yields no key — the session waits rather than being answered for', () => {
-  expect(settleMenu(initialMenuSettle, DECLARED, makeMachine()).action).toEqual({ act: 'wait' });
+  expect(settleMenu(initialMenuSettle, DECLARED, makeMachine()).action).toEqual({
+    act: 'wait',
+  });
   expect(
-    settleMenu(initialMenuSettle, DECLARED, makeMachine({ trustPrompt: 'declared' })).action,
+    settleMenu(initialMenuSettle, DECLARED, makeMachine({ trustPrompt: 'declared' }))
+      .action,
   ).toEqual({ act: 'press', key: 'Enter' });
 });
 

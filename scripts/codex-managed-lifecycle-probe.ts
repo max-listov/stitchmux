@@ -12,6 +12,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Glob } from 'bun';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
+import { processEnv } from '../src/env.ts';
 import { ListJsonSchema } from '../src/inventory/listSchema.ts';
 import { SessionSchema } from '../src/session/schema.ts';
 import { readSession } from '../src/session-reader.ts';
@@ -56,7 +57,8 @@ try {
   await Bun.write(configPath, `${JSON.stringify(machine, null, 2)}\n`);
 
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(processEnv))
+    if (value !== undefined) env[key] = value;
   env.STITCHMUX_CONFIG = configPath;
   env.STITCHMUX_STATE_DIR = stateDir;
   env.STITCHMUX_CACHE_DIR = cacheDir;
@@ -64,7 +66,12 @@ try {
 
   type CommandResult = { code: number; stdout: string; stderr: string };
   function spawn(argv: string[]) {
-    const child = Bun.spawn(argv, { env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+    const child = Bun.spawn(argv, {
+      env,
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
     children.add(child);
     void child.exited.then(() => children.delete(child));
     return child;
@@ -113,7 +120,9 @@ try {
   }
 
   function rolloutPaths(): string[] {
-    return [...new Glob('**/rollout-*.jsonl').scanSync({ cwd: codexSessions, absolute: true })];
+    return [
+      ...new Glob('**/rollout-*.jsonl').scanSync({ cwd: codexSessions, absolute: true }),
+    ];
   }
 
   function rolloutFor(uuid: string): string {
@@ -139,20 +148,31 @@ try {
     );
   }
 
-  async function turnAndWait(name: string, uuid: string, expected: string): Promise<void> {
-    await waitFor(`${name} ready for ${expected}`, async () => (await pane(name)).includes('›'));
+  async function turnAndWait(
+    name: string,
+    uuid: string,
+    expected: string,
+  ): Promise<void> {
+    await waitFor(`${name} ready for ${expected}`, async () =>
+      (await pane(name)).includes('›'),
+    );
     // capture-pane retains the previous frame across a child restart. Give the newly observed
     // Codex process time to finish loading the bound rollout before typing into its TUI.
     await Bun.sleep(2_000);
     const sent = await cli('send', name, `Reply exactly ${expected}`);
     if (sent.code !== 0) throw new Error(`send failed: ${sent.stderr || sent.stdout}`);
-    await waitFor(`assistant ${expected}`, () => hasAssistantExact(uuid, expected), 60_000);
+    await waitFor(
+      `assistant ${expected}`,
+      () => hasAssistantExact(uuid, expected),
+      60_000,
+    );
     assertIdentity(name, uuid);
   }
 
   async function listed(name: string) {
     const result = await cli('list', '--json');
-    if (result.code !== 0) throw new Error(`list --json failed: ${result.stderr || result.stdout}`);
+    if (result.code !== 0)
+      throw new Error(`list --json failed: ${result.stderr || result.stdout}`);
     return ListJsonSchema.parse(JSON.parse(result.stdout)).sessions.find(
       (session) => session.name === name,
     );
@@ -193,7 +213,13 @@ try {
   }
 
   async function panePid(name: string): Promise<number> {
-    const result = await tmux('display-message', '-p', '-t', `=${name}:0.0`, '#{pane_pid}');
+    const result = await tmux(
+      'display-message',
+      '-p',
+      '-t',
+      `=${name}:0.0`,
+      '#{pane_pid}',
+    );
     return Number.parseInt(result.stdout.trim(), 10);
   }
 
@@ -204,7 +230,8 @@ try {
   }
 
   const first = await createCodex('agent-a');
-  if (first.code !== 0) throw new Error(`CLI create failed: ${first.stderr || first.stdout}`);
+  if (first.code !== 0)
+    throw new Error(`CLI create failed: ${first.stderr || first.stdout}`);
   const ready = registry().find((item) => item.name === 'agent-a');
   if (ready?.agent !== 'codex') throw new Error('agent-a was not promoted as Codex');
   const uuid = ready.uuid;
@@ -226,10 +253,12 @@ try {
   await turnAndWait('agent-a', uuid, 'CHILD_RESUME_OK');
 
   const stopped = await cli('stop', 'agent-a');
-  if (stopped.code !== 0) throw new Error(`stop failed: ${stopped.stderr || stopped.stdout}`);
+  if (stopped.code !== 0)
+    throw new Error(`stop failed: ${stopped.stderr || stopped.stdout}`);
   await waitFor('explicit stop', async () => !(await hasSession('agent-a')));
   const started = await cli('start', 'agent-a');
-  if (started.code !== 0) throw new Error(`start failed: ${started.stderr || started.stdout}`);
+  if (started.code !== 0)
+    throw new Error(`start failed: ${started.stderr || started.stdout}`);
   await waitFor('explicit start', () => hasSession('agent-a'));
   await turnAndWait('agent-a', uuid, 'STOP_START_OK');
 
@@ -239,7 +268,8 @@ try {
     throw new Error(`restart failed: ${restarted.stderr || restarted.stdout}`);
   await waitFor(
     'single restart',
-    async () => (await hasSession('agent-a')) && (await panePid('agent-a')) !== beforeRestartPid,
+    async () =>
+      (await hasSession('agent-a')) && (await panePid('agent-a')) !== beforeRestartPid,
   );
   await turnAndWait('agent-a', uuid, 'SINGLE_RESTART_OK');
 
@@ -249,7 +279,8 @@ try {
     throw new Error(`restart --all failed: ${restartAll.stderr || restartAll.stdout}`);
   await waitFor(
     'restart all',
-    async () => (await hasSession('agent-a')) && (await panePid('agent-a')) !== beforeAllPid,
+    async () =>
+      (await hasSession('agent-a')) && (await panePid('agent-a')) !== beforeAllPid,
   );
   await turnAndWait('agent-a', uuid, 'RESTART_ALL_OK');
 
@@ -315,7 +346,8 @@ try {
     `CODEX_HOME=${codexHome}`,
     `codex --no-alt-screen resume ${uuid}`,
   );
-  if (externalOwner.code !== 0) throw new Error(`external owner failed: ${externalOwner.stderr}`);
+  if (externalOwner.code !== 0)
+    throw new Error(`external owner failed: ${externalOwner.stderr}`);
   await waitFor('external owner admitted', async () =>
     (await pane('external-owner')).includes('›'),
   );
@@ -330,7 +362,8 @@ try {
   if (!conflictRow?.lifecycleError?.includes('active writer'))
     throw new Error('blocked writer reason is not observable');
   await Bun.sleep(2_500);
-  if (await hasSession('agent-a')) throw new Error('blocked managed writer entered a retry storm');
+  if (await hasSession('agent-a'))
+    throw new Error('blocked managed writer entered a retry storm');
   await tmux('kill-session', '-t', '=external-owner');
   const resumedAfterConflict = await cli('start', 'agent-a');
   if (resumedAfterConflict.code !== 0)
@@ -393,6 +426,7 @@ try {
       stdout: 'ignore',
       stderr: 'ignore',
     });
-  if (process.env.STITCHMUX_PROBE_KEEP === '1') console.error(`probe files kept at ${root}`);
+  if (processEnv.STITCHMUX_PROBE_KEEP === '1')
+    console.error(`probe files kept at ${root}`);
   else rmSync(root, { recursive: true, force: true });
 }

@@ -1,7 +1,14 @@
 import { z } from 'zod';
 import { antigravityProfileDataDir } from '../agent/antigravity/namedProfiles.ts';
-import { forkRolloutIdsForMarker, rolloutIdsForMarker } from '../agent/codex/correlation.ts';
-import { buildAdoptArgv, buildForkArgv, CODEX_LAUNCH_MARKER_ENV } from '../agent/codex/launch.ts';
+import {
+  forkRolloutIdsForMarker,
+  rolloutIdsForMarker,
+} from '../agent/codex/correlation.ts';
+import {
+  buildAdoptArgv,
+  buildForkArgv,
+  CODEX_LAUNCH_MARKER_ENV,
+} from '../agent/codex/launch.ts';
 import { codexProfile } from '../agent/codex/profileRoot.ts';
 import { getProvider } from '../agent/index.ts';
 import { grantIdentity } from '../agent/launch/identityEnv.ts';
@@ -74,7 +81,8 @@ async function block(generation: string, error: string): Promise<number> {
       uuid: pending.generation,
       registrationGeneration: generation,
     });
-    const fork = pending.operation.kind === 'fork' ? readNativeForkIntent(m, provisional) : null;
+    const fork =
+      pending.operation.kind === 'fork' ? readNativeForkIntent(m, provisional) : null;
     if (fork === null || fork.state === 'reserved') {
       await removeSessionIfGeneration(m, pending.session.name, generation);
       await removePendingSession(m, generation);
@@ -84,7 +92,9 @@ async function block(generation: string, error: string): Promise<number> {
   } else {
     // Admission may already have promoted the row. A later client/identity failure still needs
     // a terminal block; silently dropping it here would let the daemon retry indefinitely.
-    const ready = loadSessions(m).find((session) => session.registrationGeneration === generation);
+    const ready = loadSessions(m).find(
+      (session) => session.registrationGeneration === generation,
+    );
     if (ready !== undefined)
       await writeLifecycleBlock(m, {
         name: ready.name,
@@ -208,7 +218,14 @@ export async function cmdBootstrap(rawGeneration: string | undefined): Promise<n
   const profile = codexProfile(provisional, m);
   while (Date.now() < deadline) {
     if (operation.kind === 'adopt') {
-      if (codexLockHeldByDescendant(m, operation.sourceThreadId, proc.pid, profile.codexHome)) {
+      if (
+        codexLockHeldByDescendant(
+          m,
+          operation.sourceThreadId,
+          proc.pid,
+          profile.codexHome,
+        )
+      ) {
         readyUuid = operation.sourceThreadId;
         break;
       }
@@ -222,7 +239,12 @@ export async function cmdBootstrap(rawGeneration: string | undefined): Promise<n
     }
     const ids =
       operation.kind === 'fork'
-        ? forkRolloutIdsForMarker(m, pending.marker, operation.sourceThreadId, profile.sessionsDir)
+        ? forkRolloutIdsForMarker(
+            m,
+            pending.marker,
+            operation.sourceThreadId,
+            profile.sessionsDir,
+          )
         : rolloutIdsForMarker(m, pending.marker, profile.sessionsDir);
     if (ids.length > 1) {
       proc.kill();
@@ -236,7 +258,10 @@ export async function cmdBootstrap(rawGeneration: string | undefined): Promise<n
       break;
     }
     if (exited)
-      return block(generation, `Codex ${operation.kind} child exited before writing session_meta`);
+      return block(
+        generation,
+        `Codex ${operation.kind} child exited before writing session_meta`,
+      );
     await Bun.sleep(POLL_MS);
   }
   if (!readyUuid) {

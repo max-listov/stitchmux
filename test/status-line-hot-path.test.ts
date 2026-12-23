@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { present, record } from './helpers/present.ts';
 
 /**
  * The command Claude runs on every transcript event evaluates a leaf, not the product.
@@ -22,10 +23,15 @@ const source = readFileSync(
   join(import.meta.dir, '..', 'src', 'commands', 'statusLine.ts'),
   'utf8',
 );
-const leaf = readFileSync(join(import.meta.dir, '..', 'src', 'session', 'metricsFile.ts'), 'utf8');
+const leaf = readFileSync(
+  join(import.meta.dir, '..', 'src', 'session', 'metricsFile.ts'),
+  'utf8',
+);
 
 const imports = (text: string): string[] =>
-  [...text.matchAll(/^import[^']*'([^']+)';$/gm)].map((match) => match[1] as string);
+  [...text.matchAll(/^import[^']*'([^']+)';$/gm)].map((match) =>
+    present(match[1], 'match[1]'),
+  );
 
 test('the status-line command imports no schema library and no agent graph', () => {
   const specifiers = imports(source);
@@ -37,9 +43,11 @@ test('the status-line command imports no schema library and no agent graph', () 
   // measured 0.46–0.51 ms against the 5.1–6.0 ms of `metricsFile.ts`, which this list already
   // allows. A module that grows an import stops being that, and this test is where it is caught.
   const leaves = [
+    '../env.ts', // names of variables and nothing else: it imports nothing
     '../session/metricsFile.ts',
     '../inventory/vendor.ts',
     '../runtime/rateLimitsReport.ts',
+    '../util/record.ts',
   ];
   for (const specifier of specifiers)
     expect(specifier.startsWith('node:') || leaves.includes(specifier)).toBe(true);
@@ -53,6 +61,7 @@ test('the metrics leaf stays a leaf', () => {
       specifier.startsWith('node:') ||
         specifier === '../config/paths.ts' ||
         specifier === '../util/atomic.ts' ||
+        specifier === '../util/record.ts' ||
         specifier === '../runtime/rateLimitsReport.ts',
     ).toBe(true);
 });
@@ -67,18 +76,36 @@ test('the plan-window types stay an import-free leaf', () => {
   expect(imports(types)).toEqual([]);
 });
 
+test('the environment leaf stays a leaf', () => {
+  const env = readFileSync(join(import.meta.dir, '..', 'src', 'env.ts'), 'utf8');
+  expect(imports(env)).toEqual([]);
+});
+
+test('the record guards stay a leaf', () => {
+  const record = readFileSync(
+    join(import.meta.dir, '..', 'src', 'util', 'record.ts'),
+    'utf8',
+  );
+  expect(imports(record)).toEqual([]);
+});
+
 test('the vendor-mark leaf stays a leaf', () => {
-  const vendor = readFileSync(join(import.meta.dir, '..', 'src', 'inventory', 'vendor.ts'), 'utf8');
+  const vendor = readFileSync(
+    join(import.meta.dir, '..', 'src', 'inventory', 'vendor.ts'),
+    'utf8',
+  );
   expect(imports(vendor)).toEqual([]); // it is on the status line's path: no graph behind it
 });
 
-test('one implementation of the metrics file, re-exported rather than copied', () => {
-  const status = readFileSync(join(import.meta.dir, '..', 'src', 'session', 'status.ts'), 'utf8');
-  // The heavy module keeps the names its callers use, and gets them from the leaf: a second reader
-  // or writer of this file would be a second authority on its format, which is how a field arrives
-  // in one place and vanishes in another.
-  expect(status).toContain('readMetricsFile as readMetrics');
+test('one implementation of the metrics file', () => {
+  const status = readFileSync(
+    join(import.meta.dir, '..', 'src', 'session', 'status.ts'),
+    'utf8',
+  );
+  // A second reader or writer of this file would be a second authority on its format, which is how a
+  // field arrives in one place and vanishes in another.
   expect(status).not.toContain('MetricsStatusSchema');
+  expect(status).not.toMatch(/function (read|write)Metrics/);
 });
 
 /**
@@ -101,7 +128,11 @@ test('the status-line program answers exactly as the bundled verb does', async (
   // has warmed it. A test that fails by running first is not a statement about the code.
   const dir = mkdtempSync(join(tmpdir(), 'stitchmux-sl-equal-'));
   const build = Bun.spawn(
-    [process.execPath, join(import.meta.dir, '..', 'scripts', 'build-routed-programs.ts'), dir],
+    [
+      process.execPath,
+      join(import.meta.dir, '..', 'scripts', 'build-routed-programs.ts'),
+      dir,
+    ],
     { stdout: 'pipe', stderr: 'pipe' },
   );
   expect(await build.exited).toBe(0);
@@ -129,7 +160,7 @@ test('the status-line program answers exactly as the bundled verb does', async (
     const code = await proc.exited;
     const metrics = join(home, 'state', 'stitchmux', 'status', 'sl-equal.metrics.json');
     const written = existsSync(metrics)
-      ? (JSON.parse(readFileSync(metrics, 'utf8')) as Record<string, unknown>)
+      ? record(JSON.parse(readFileSync(metrics, 'utf8')))
       : null;
     return { out, code, written };
   };
@@ -144,7 +175,7 @@ test('the status-line program answers exactly as the bundled verb does', async (
     m === null
       ? null
       : {
-          pct: m.pct,
+          usedTokens: m.usedTokens,
           contextSizeTokens: m.contextSizeTokens,
           model: m.model,
           costUsd: m.costUsd,

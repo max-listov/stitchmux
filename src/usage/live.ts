@@ -6,7 +6,11 @@ import { liveUsagePath } from './paths.ts';
 import { emptyUsage, type UsageFact } from './schema.ts';
 import { UsageStore } from './store.ts';
 
-export function recordUsage(m: Pick<MachineConfig, 'stateDir'>, uuid: string, fact: UsageFact) {
+export function recordUsage(
+  m: Pick<MachineConfig, 'stateDir'>,
+  uuid: string,
+  fact: UsageFact,
+) {
   recordUsageBatch(m, uuid, [fact]);
 }
 
@@ -25,7 +29,10 @@ export function recordUsageBatch(
   }
 }
 
-export function openCodeUsage(message: OpenCodeMessage, observedAt: string): UsageFact | null {
+export function openCodeUsage(
+  message: OpenCodeMessage,
+  observedAt: string,
+): UsageFact | null {
   if (message.role !== 'assistant' || !message.tokens) return null;
   const t = message.tokens;
   return {

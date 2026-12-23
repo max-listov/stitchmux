@@ -3,8 +3,8 @@ import { CODEX_THREAD_SOURCE_KINDS } from 'stitchkit/agent-executor/codex';
 import { z } from 'zod';
 import { compareSemver } from '../util/version.ts';
 
-export const NATIVE_PAGE_SIZE = 128;
-export const NATIVE_MAX_PAGES = 4;
+const NATIVE_PAGE_SIZE = 128;
+const NATIVE_MAX_PAGES = 4;
 export const NativeStatusEnvelopeSchema = z.object({
   type: z.string().max(128),
   activeFlags: z.array(z.string().max(128)).max(16).optional(),
@@ -41,7 +41,7 @@ function supportsVersion(userAgent: string | undefined, minimum: string): boolea
   return !!core && (compared > 0 || (compared === 0 && !version?.[2]));
 }
 
-export async function nativeStatusPage(
+async function nativeStatusPage(
   controls: Pick<CodexControlClient, 'listThreads'>,
   cursor: string | null,
 ) {

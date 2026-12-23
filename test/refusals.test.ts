@@ -21,10 +21,14 @@ test('a refusal carries its code, status, retryable and default text from one ta
 
 test('every code has one status and a sentence a consumer can show', () => {
   for (const [code, definition] of Object.entries(refusals.definitions)) {
-    expect([code, typeof definition.message === 'string' && definition.message.length > 0]).toEqual(
-      [code, true],
-    );
-    expect([code, definition.status >= 400 && definition.status < 600]).toEqual([code, true]);
+    expect([
+      code,
+      typeof definition.message === 'string' && definition.message.length > 0,
+    ]).toEqual([code, true]);
+    expect([code, definition.status >= 400 && definition.status < 600]).toEqual([
+      code,
+      true,
+    ]);
     expect([code, typeof definition.retryable]).toEqual([code, 'boolean']);
   }
 });

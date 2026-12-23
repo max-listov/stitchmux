@@ -45,7 +45,9 @@ function code(info: unknown): NativeTurnErrorCode {
 }
 
 /** A failed turn's error, public-safe: the first line of Codex's own message, classified. */
-export function codexTurnError(error: z.output<typeof CodexTurnErrorSchema>): NativeTurnError {
+export function codexTurnError(
+  error: z.output<typeof CodexTurnErrorSchema>,
+): NativeTurnError {
   return makeNativeTurnError(
     code(error.codexErrorInfo),
     sanitizeRuntimeErrorMessage(error.message),

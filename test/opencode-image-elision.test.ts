@@ -1,13 +1,16 @@
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { boundedOpenCodeFetch, OPENCODE_HTTP_MAX_BYTES } from '../src/agent/opencode/http.ts';
+import {
+  boundedOpenCodeFetch,
+  OPENCODE_HTTP_MAX_BYTES,
+} from '../src/agent/opencode/http.ts';
 import { InlineImageElider } from '../src/agent/opencode/imageElision.ts';
 import { V2UserMessageSchema } from '../src/agent/opencode/v2/wire.ts';
 
 function project(value: string, chunk = 1) {
-  const elider = new InlineImageElider(),
-    bytes = Buffer.from(value),
-    output: number[] = [];
+  const elider = new InlineImageElider();
+  const bytes = Buffer.from(value);
+  const output: number[] = [];
   for (let offset = 0; offset < bytes.length; offset += chunk)
     for (const byte of bytes.subarray(offset, offset + chunk))
       elider.feed(byte, (part) => output.push(part));
@@ -67,9 +70,9 @@ test('large native image echo is bounded before SDK JSON without widening non-im
       mime: 'image/png',
     });
     expect(JSON.stringify(result).length).toBeLessThan(OPENCODE_HTTP_MAX_BYTES);
-    await expect((await boundedOpenCodeFetch(new URL('/text', server.url))).text()).rejects.toThrow(
-      'bounded frame',
-    );
+    await expect(
+      (await boundedOpenCodeFetch(new URL('/text', server.url))).text(),
+    ).rejects.toThrow('bounded frame');
   } finally {
     await server.stop(true);
   }
@@ -93,9 +96,15 @@ test('OpenCode 2.4 answers an inline image as bare base64 in `data` with no `uri
       { data: 'not an image', name: 'notes.txt' },
     ],
   };
-  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json(message) });
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: () => Response.json(message),
+  });
   try {
-    const result = V2UserMessageSchema.parse(await (await boundedOpenCodeFetch(server.url)).json());
+    const result = V2UserMessageSchema.parse(
+      await (await boundedOpenCodeFetch(server.url)).json(),
+    );
     expect(result.files).toEqual([
       { name: 'ref.png' },
       { name: 'small.jpg' },
@@ -108,5 +117,7 @@ test('OpenCode 2.4 answers an inline image as bare base64 in `data` with no `uri
     '{"data":"stitchmux-inline-image:omitted"}',
   );
   for (const value of ['', 'not an image', 'iVBOR', '/9'])
-    expect(project(JSON.stringify({ data: value }))).toBe(JSON.stringify({ data: value }));
+    expect(project(JSON.stringify({ data: value }))).toBe(
+      JSON.stringify({ data: value }),
+    );
 });

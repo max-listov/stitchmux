@@ -3,7 +3,11 @@ import { chatLedgerPath, sessionsPath } from '../config/paths.ts';
 import type { MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
 import { appendAck, loadAcks } from './ackLog.ts';
-import { loadCursors, type RecipientCursorUpdate, saveRecipientCursors } from './cursors.ts';
+import {
+  loadCursors,
+  type RecipientCursorUpdate,
+  saveRecipientCursors,
+} from './cursors.ts';
 import { chatTargetKey, targetLabel } from './identity.ts';
 import { loadLedger } from './ledger.ts';
 import { isConditional, letterState } from './settlement.ts';

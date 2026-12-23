@@ -55,7 +55,8 @@ export class RuntimeWake {
       if (changed) this.notify();
     };
     this.reconcile = reconcile;
-    if (reconcileEveryMs !== undefined) this.fallback = setInterval(reconcile, reconcileEveryMs);
+    if (reconcileEveryMs !== undefined)
+      this.fallback = setInterval(reconcile, reconcileEveryMs);
     const inputs = new Set(paths.map((path) => basename(path)));
     let stagingPending = false;
     const scheduleReconcile = (delayMs: number): void => {
@@ -77,7 +78,12 @@ export class RuntimeWake {
         const watcher = watchDirectory(directory, (_event, filename) => {
           const name = filename === null ? null : basename(String(filename));
           const isStaging = name !== null && isAtomicStagingName(name);
-          if (name !== null && !inputs.has(name) && !/(?:^LOCK$|\.lock$)/i.test(name) && !isStaging)
+          if (
+            name !== null &&
+            !inputs.has(name) &&
+            !/(?:^LOCK$|\.lock$)/i.test(name) &&
+            !isStaging
+          )
             return;
           if (isStaging) stagingPending = true;
           // A coalesced macOS event can name a LOCK or stitchkit atomic staging temp file rather
@@ -105,7 +111,8 @@ export class RuntimeWake {
 
   /** Includes commands present at startup and repairs lost watcher events at the old cadence. */
   changed(): boolean {
-    if (this.fallback === null && this.inputRevision === this.appliedRevision) this.reconcile();
+    if (this.fallback === null && this.inputRevision === this.appliedRevision)
+      this.reconcile();
     const revision = this.inputRevision;
     if (revision === this.appliedRevision) return false;
     this.appliedRevision = revision;
@@ -118,7 +125,8 @@ export class RuntimeWake {
       signal: this.signal,
       timeoutMs: maxMs,
     });
-    if (result.outcome === 'capacity') throw new Error('Runtime wake already has a waiting owner');
+    if (result.outcome === 'capacity')
+      throw new Error('Runtime wake already has a waiting owner');
     this.consumedRevision = result.revision;
   }
 
@@ -135,7 +143,11 @@ export class RuntimeWake {
   };
 }
 
-export function nativeContextWake(m: MachineConfig, s: Session, signal: AbortSignal): RuntimeWake {
+export function nativeContextWake(
+  m: MachineConfig,
+  s: Session,
+  signal: AbortSignal,
+): RuntimeWake {
   const root = managedRuntimeRoot(m, s);
   privateRuntimeDirectory(root);
   return new RuntimeWake(
@@ -146,7 +158,11 @@ export function nativeContextWake(m: MachineConfig, s: Session, signal: AbortSig
   );
 }
 
-export function nativeRuntimeWake(m: MachineConfig, s: Session, signal: AbortSignal): RuntimeWake {
+export function nativeRuntimeWake(
+  m: MachineConfig,
+  s: Session,
+  signal: AbortSignal,
+): RuntimeWake {
   const root = managedRuntimeRoot(m, s);
   const command = nativeCommandPath(m, s.name);
   privateRuntimeDirectory(root);

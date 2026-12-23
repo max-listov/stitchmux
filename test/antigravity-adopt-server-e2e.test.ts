@@ -56,7 +56,9 @@ describe('external.discover and external.adopt real ControlServer E2E', () => {
         });
         expect(selfRow.identity.session).toBe('agent-a');
 
-        const discoverErr = await catchApiError(() => managedClient['external.discover']({}));
+        const discoverErr = await catchApiError(() =>
+          managedClient['external.discover']({}),
+        );
         expect(discoverErr.status).toBe(403);
         expect(discoverErr.code).toBe('FORBIDDEN');
 
@@ -91,50 +93,58 @@ describe('external.discover and external.adopt real ControlServer E2E', () => {
       return ok;
     };
     let wakeCount = 0;
-    const control = createControlServer(env.m, publisher, undefined, () => env.m, undefined, {
-      wakeObservation: () => {
-        wakeCount++;
-      },
-    });
-    const socket = controlSocket(env.m);
-    const owner = createControlClient({ socket });
-    const adoptSpy = spyOn(adoptAntigravityModule, 'adoptAntigravityExternal').mockImplementation(
-      async (machine, threadId, wantName, opts) => {
-        const promoted = makeAntigravitySession(env.workspaceDir, threadId, {
-          name: wantName ?? 'agy-e2e',
-          chatEnabled: opts?.chatEnabled ?? true,
-          profile: makeAntigravityProfile(opts?.profile ?? 'default'),
-        });
-        await appendSession(machine, promoted);
-        const nowMs = Date.now();
-        await new ManagedRuntimeStatusWriter(machine, promoted).write({
-          protocol: 1,
-          provider: 'antigravity',
-          machine: machine.rcPrefix,
-          session: promoted.name,
-          threadId: promoted.uuid,
-          registrationGeneration: promoted.registrationGeneration,
-          nativeSession: promoted.nativeSession,
-          generation: crypto.randomUUID(),
-          sequence: 1,
-          pid: process.pid,
-          providerPid: process.pid,
-          version: '1.22.0',
-          connected: true,
-          state: 'idle',
-          reason: null,
-          observedAt: new Date(nowMs).toISOString(),
-          expiresAt: new Date(nowMs + NATIVE_RUNTIME_TTL_MS).toISOString(),
-          turn: null,
-          events: [],
-          nativeSequence: 0,
-          nativeItems: [],
-          pendingRequests: [],
-          nativeSelection: null,
-        });
-        return { ok: true, session: promoted };
+    const control = createControlServer(
+      env.m,
+      publisher,
+      undefined,
+      () => env.m,
+      undefined,
+      {
+        wakeObservation: () => {
+          wakeCount++;
+        },
       },
     );
+    const socket = controlSocket(env.m);
+    const owner = createControlClient({ socket });
+    const adoptSpy = spyOn(
+      adoptAntigravityModule,
+      'adoptAntigravityExternal',
+    ).mockImplementation(async (machine, threadId, wantName, opts) => {
+      const promoted = makeAntigravitySession(env.workspaceDir, threadId, {
+        name: wantName ?? 'agy-e2e',
+        chatEnabled: opts?.chatEnabled ?? true,
+        profile: makeAntigravityProfile(opts?.profile ?? 'default'),
+      });
+      await appendSession(machine, promoted);
+      const nowMs = Date.now();
+      await new ManagedRuntimeStatusWriter(machine, promoted).write({
+        protocol: 1,
+        provider: 'antigravity',
+        machine: machine.rcPrefix,
+        session: promoted.name,
+        threadId: promoted.uuid,
+        registrationGeneration: promoted.registrationGeneration,
+        nativeSession: promoted.nativeSession,
+        generation: crypto.randomUUID(),
+        sequence: 1,
+        pid: process.pid,
+        providerPid: process.pid,
+        version: '1.22.0',
+        connected: true,
+        state: 'idle',
+        reason: null,
+        observedAt: new Date(nowMs).toISOString(),
+        expiresAt: new Date(nowMs + NATIVE_RUNTIME_TTL_MS).toISOString(),
+        turn: null,
+        events: [],
+        nativeSequence: 0,
+        nativeItems: [],
+        pendingRequests: [],
+        nativeSelection: null,
+      });
+      return { ok: true, session: promoted };
+    });
     try {
       // Seed an empty live monitoring snapshot; no periodic daemon refresh will run after adopt.
       publishLiveSnapshot(env.m, publisher, [], 1);
@@ -161,7 +171,9 @@ describe('external.discover and external.adopt real ControlServer E2E', () => {
       // external.adopt itself upserted the live row into the publisher before returning.
       expect(upsertResults).toEqual([true]);
       expect(wakeCount).toBe(1);
-      expect(publisher.read().sessions.map((row) => row.identity.session)).toEqual(['agy-e2e']);
+      expect(publisher.read().sessions.map((row) => row.identity.session)).toEqual([
+        'agy-e2e',
+      ]);
 
       // Immediate session.get returns the newly promoted session without waiting for a poll tick.
       const row = await owner['session.get']({ target: parsed.session.target });
@@ -177,7 +189,9 @@ describe('external.discover and external.adopt real ControlServer E2E', () => {
       // session.get re-projects a native row from its status file at read time (so it never lags a
       // turn the file already ended); it replaces the adopted row rather than adding a second one.
       expect(upsertResults).toEqual([true, true]);
-      expect(publisher.read().sessions.map((r) => r.identity.session)).toEqual(['agy-e2e']);
+      expect(publisher.read().sessions.map((r) => r.identity.session)).toEqual([
+        'agy-e2e',
+      ]);
     } finally {
       adoptSpy.mockRestore();
       await owner.close();

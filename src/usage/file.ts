@@ -17,7 +17,8 @@ import {
   type UsageSummary,
   UsageSummarySchema,
 } from './schema.ts';
-import { isSqliteBusy, UsageStore } from './store.ts';
+import { isSqliteBusy } from './sqliteBusy.ts';
+import { UsageStore } from './store.ts';
 
 const FenceSchema = z.object({ identity: z.string(), bytes: z.int().nonnegative() });
 
@@ -91,7 +92,8 @@ export function readUsageFile(
         (lines) => countStats(provider, lines),
         sliceBytes,
       );
-      if (!indexed) return { ...result, source: 'unreadable', reason: 'source-unreadable' };
+      if (!indexed)
+        return { ...result, source: 'unreadable', reason: 'source-unreadable' };
     }
     const database = transcriptIndexPath(path, runtime);
     if (!existsSync(database))
@@ -149,7 +151,8 @@ export function readUsageFile(
         index.size >= fence.bytes &&
         (index.observedSize !== sourceBytes || index.mtime === sourceMtime);
       const ready = caughtUp || snapshotReady;
-      const partial = !ready || index.malformed > 0 || aggregate.ambiguous || aggregate.building;
+      const partial =
+        !ready || index.malformed > 0 || aggregate.ambiguous || aggregate.building;
       if (partial)
         for (const row of [aggregate.self, aggregate.unattributed, ...aggregate.buckets])
           partialUsage(row);

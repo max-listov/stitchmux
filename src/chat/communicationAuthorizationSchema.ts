@@ -13,12 +13,12 @@ import { z } from 'zod';
  * carries no rationale at all, on purpose — a permission belongs to the correspondence, and a field
  * that must be re-typed for every letter is filled ritually within a month and then means nothing.
  */
-export const CommunicationBasisSchema = z.enum([
+const CommunicationBasisSchema = z.enum([
   'user-instruction',
   'peer-letter',
   'thread-continuation',
 ]);
-export type CommunicationBasis = z.infer<typeof CommunicationBasisSchema>;
+type CommunicationBasis = z.infer<typeof CommunicationBasisSchema>;
 
 /**
  * `<peer thread uuid>#<message uuid>` — both ids are already printed on every delivered chat line
@@ -26,7 +26,9 @@ export type CommunicationBasis = z.infer<typeof CommunicationBasisSchema>;
  * a reference rather than composing one. The thread is always the PEER's: the neighbour who wrote
  * the letter, or the recipient whose correspondence is being continued.
  */
-export function parseLedgerMessageRef(ref: string): { threadId: string; messageId: string } | null {
+export function parseLedgerMessageRef(
+  ref: string,
+): { threadId: string; messageId: string } | null {
   const parts = ref.trim().split('#');
   if (parts.length !== 2) return null;
   const parsed = z.object({ threadId: z.uuid(), messageId: z.uuid() }).safeParse({
@@ -86,7 +88,10 @@ const communicationAuthorizationFields = {
     .string()
     .min(1)
     .max(4000)
-    .refine((value) => value.trim().length > 0, 'A verbatim user authorization quote is required')
+    .refine(
+      (value) => value.trim().length > 0,
+      'A verbatim user authorization quote is required',
+    )
     .optional()
     .describe(
       'Quote the actual user instruction permitting this communication verbatim — as the user said it, or as the peer letter reported it. Never invent consent, and never present an agent’s own words as the user’s. Omitted only by a thread continuation.',
@@ -104,7 +109,9 @@ const communicationAuthorizationFields = {
 function refineCommunicationAuthorization(
   value: {
     readonly basis?: CommunicationBasis | undefined;
-    readonly whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope?: string | undefined;
+    readonly whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope?:
+      | string
+      | undefined;
     readonly userAuthorizationQuote?: string | undefined;
     readonly sourceMessageRef: string;
   },
@@ -115,7 +122,9 @@ function refineCommunicationAuthorization(
   if (value.basis === 'thread-continuation') {
     // Forbidden, not merely unnecessary: allowed-but-optional is how the ritual comes back, and a
     // re-typed rationale is exactly what stops being read.
-    if (value.whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope !== undefined)
+    if (
+      value.whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope !== undefined
+    )
       named(
         'whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope',
         'A thread continuation repeats no rationale: the authorization it points at holds it',
@@ -126,13 +135,18 @@ function refineCommunicationAuthorization(
         'A thread continuation repeats no quote: the authorization it points at holds it',
       );
   } else {
-    if (value.whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope === undefined)
+    if (
+      value.whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope === undefined
+    )
       named(
         'whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope',
         'Required: why this recipient, what result, and under which user-authorized scope',
       );
     if (value.userAuthorizationQuote === undefined)
-      named('userAuthorizationQuote', 'Required: the user authorization, quoted verbatim');
+      named(
+        'userAuthorizationQuote',
+        'Required: the user authorization, quoted verbatim',
+      );
   }
   if (
     (value.basis === 'peer-letter' || value.basis === 'thread-continuation') &&
@@ -158,4 +172,6 @@ export const CommunicationAuthorizationInputSchema = z
   })
   .strict()
   .superRefine(refineCommunicationAuthorization);
-export type CommunicationAuthorizationInput = z.infer<typeof CommunicationAuthorizationInputSchema>;
+export type CommunicationAuthorizationInput = z.infer<
+  typeof CommunicationAuthorizationInputSchema
+>;

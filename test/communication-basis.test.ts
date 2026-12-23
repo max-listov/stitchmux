@@ -6,10 +6,16 @@ import { join } from 'node:path';
 import { CHAT_CREDENTIAL_ENV, rotateChatCredential } from '../src/chat/auth.ts';
 import { CommunicationAuthorizationSchema } from '../src/chat/communicationAuthorizationSchema.ts';
 import {
-  managedSenderRegistration,
+  managedRegistration,
+  type PartyRegistration,
   resolveCommunicationBasis,
 } from '../src/chat/communicationBasis.ts';
-import { codexAppPeer, managedPeer, principalLabel, targetLabel } from '../src/chat/identity.ts';
+import {
+  codexAppPeer,
+  managedPeer,
+  principalLabel,
+  targetLabel,
+} from '../src/chat/identity.ts';
 import { appendMessage, loadLedger } from '../src/chat/ledger.ts';
 import { localMessageLookup } from '../src/chat/localMessages.ts';
 import { ChatMessageSchema } from '../src/chat/messageSchema.ts';
@@ -18,7 +24,11 @@ import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import { chatAuthPath, sessionsPath } from '../src/config/paths.ts';
 import { acceptControlMessage } from '../src/control/message.ts';
 import { appendOutbound } from '../src/fleet/outbox.ts';
-import { loadSessions, updateSessionUuid, writeSessionsUnlocked } from '../src/session/registry.ts';
+import {
+  loadSessions,
+  updateSessionUuid,
+  writeSessionsUnlocked,
+} from '../src/session/registry.ts';
 import type { ChatMessage, MachineConfig, Session } from '../src/types.ts';
 import { makeSession } from './helpers.ts';
 
@@ -49,7 +59,13 @@ function setup() {
   writeFileSync(cfgPath, JSON.stringify(cfg));
   const m = MachineConfigSchema.parse(cfg);
   const row = (name: string) =>
-    JSON.stringify({ name, dir: '/tmp/x', uuid: randomUUID(), agent: 'claude', chatEnabled: true });
+    JSON.stringify({
+      name,
+      dir: '/tmp/x',
+      uuid: randomUUID(),
+      agent: 'claude',
+      chatEnabled: true,
+    });
   writeFileSync(sessionsPath(m), `${row('alice')}\n${row('bob')}\n${row('carol')}\n`);
   for (const session of loadSessions(m)) rotateChatCredential(m, session);
   const named = (name: string): Session => {
@@ -67,7 +83,12 @@ function authorizationFile(dir: string, value: unknown): string {
 }
 
 /** A letter that ARRIVED here, exactly as the remote receive path records it. */
-function arrival(m: MachineConfig, from: Session, to: Session, body: string): ChatMessage {
+function arrival(
+  m: MachineConfig,
+  from: Session,
+  to: Session,
+  body: string,
+): ChatMessage {
   const message = ChatMessageSchema.parse({
     v: 2,
     id: randomUUID(),
@@ -86,14 +107,21 @@ function arrival(m: MachineConfig, from: Session, to: Session, body: string): Ch
 
 async function runMsg(cfgPath: string, sender: string, args: string[]) {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.STITCHMUX_CONFIG = cfgPath;
   env.STITCHMUX_SESSION = sender;
   const m = MachineConfigSchema.parse(JSON.parse(await Bun.file(cfgPath).text()));
   const session = loadSessions(m).find((item) => item.name === sender);
   if (session !== undefined)
-    env[CHAT_CREDENTIAL_ENV] = (await Bun.file(chatAuthPath(m, session.name)).text()).trim();
-  const proc = Bun.spawn(['bun', CLI, 'msg', ...args], { env, stdout: 'pipe', stderr: 'pipe' });
+    env[CHAT_CREDENTIAL_ENV] = (
+      await Bun.file(chatAuthPath(m, session.name)).text()
+    ).trim();
+  const proc = Bun.spawn(['bun', CLI, 'msg', ...args], {
+    env,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
   const [code, stdout, stderr] = await Promise.all([
     proc.exited,
     new Response(proc.stdout).text(),
@@ -108,7 +136,12 @@ const RATIONALE =
 test('a permission that arrived in a peer letter is produced as a reference, and the thread carries it', async () => {
   const f = setup();
   const bob = f.named('bob');
-  const letter = arrival(f.m, bob, f.named('alice'), 'Max approved both ways, three letters each');
+  const letter = arrival(
+    f.m,
+    bob,
+    f.named('alice'),
+    'Max approved both ways, three letters each',
+  );
 
   const peerLetter = authorizationFile(f.dir, {
     basis: 'peer-letter',
@@ -168,7 +201,12 @@ test('a reference is refused when it does not say what the sender claims', async
   const carol = f.named('carol');
   // A real letter — addressed to someone else. An id alone proves nothing about who was given leave.
   const toCarol = arrival(f.m, bob, carol, 'Max approved both ways');
-  const mine = arrival(f.m, f.named('alice'), carol, 'a letter of mine to a different recipient');
+  const mine = arrival(
+    f.m,
+    f.named('alice'),
+    carol,
+    'a letter of mine to a different recipient',
+  );
   const before = loadLedger(f.m).length;
   const cases: [string, unknown][] = [
     [
@@ -189,7 +227,10 @@ test('a reference is refused when it does not say what the sender claims', async
         sourceMessageRef: `${bob.uuid}#${randomUUID()}`,
       },
     ],
-    ['went to', { basis: 'thread-continuation', sourceMessageRef: `${bob.uuid}#${mine.id}` }],
+    [
+      'addressed to a different recipient',
+      { basis: 'thread-continuation', sourceMessageRef: `${bob.uuid}#${mine.id}` },
+    ],
     [
       'invalid communication authorization',
       {
@@ -216,7 +257,12 @@ test('a continuation cannot inherit from a message that carries no authorization
   const f = setup();
   const bob = f.named('bob');
   // Alice's own earlier letter to bob, recorded before the receipt existed: it has nothing to pass on.
-  const unauthorized = arrival(f.m, f.named('alice'), bob, 'an older letter with no receipt');
+  const unauthorized = arrival(
+    f.m,
+    f.named('alice'),
+    bob,
+    'an older letter with no receipt',
+  );
   const result = await runMsg(f.cfgPath, 'alice', [
     'bob',
     'must not be sent',
@@ -347,7 +393,8 @@ test('a continuation cannot be opened out of a letter that never reached its rec
         basis: 'user-instruction',
         whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope:
           'Contact this isolated test recipient to exercise the requested message admission behavior.',
-        userAuthorizationQuote: 'Send the fixture message to the isolated test recipient.',
+        userAuthorizationQuote:
+          'Send the fixture message to the isolated test recipient.',
         sourceMessageRef: 'fixture://user/message-1',
       },
       sourceLetter: null,
@@ -368,7 +415,11 @@ test('a continuation cannot be opened out of a letter that never reached its rec
 
   // CONTROL, the other direction: the identical reference on a letter transit did settle. Nothing
   // else about the claim changes, so the refusal above is about delivery and nothing else.
-  appendOutbound(f.m, { kind: 'msg', envelope: opening, result: { ok: true, detail: '' } });
+  appendOutbound(f.m, {
+    kind: 'msg',
+    envelope: opening,
+    result: { ok: true, detail: '' },
+  });
   expect(
     resolveCommunicationBasis(from, away, 'held', claim, localMessageLookup(f.m)),
   ).toMatchObject({ sourceLetter: null });
@@ -378,7 +429,11 @@ test('a peer-letter reply is accepted after the recipient managed session change
   const f = setup();
   const generation = randomUUID();
   const registeredAt = '2026-12-01T00:00:00.000Z';
-  const aliceBefore = { ...f.named('alice'), registrationGeneration: generation, registeredAt };
+  const aliceBefore = {
+    ...f.named('alice'),
+    registrationGeneration: generation,
+    registeredAt,
+  };
   const bob = f.named('bob');
   await writeSessionsUnlocked(f.m, [aliceBefore, bob, f.named('carol')]);
 
@@ -400,7 +455,8 @@ test('a peer-letter reply is accepted after the recipient managed session change
   expect(sentToAlice.code).toBe(0);
   const stampedLetter = loadLedger(f.m).at(-1);
   expect(stampedLetter?.registrationGeneration).toBe(generation);
-  if (stampedLetter === undefined || stampedLetter === null) throw new Error('expected letter');
+  if (stampedLetter === undefined || stampedLetter === null)
+    throw new Error('expected letter');
 
   // 2) Pre-upgrade letter without registrationGeneration, recorded after registeredAt.
   const legacyLetter = ChatMessageSchema.parse({
@@ -448,7 +504,9 @@ test('a peer-letter reply is accepted after the recipient managed session change
     expect(reply.stderr).not.toContain('msg:');
     expect(reply.code).toBe(0);
     const recorded = loadLedger(f.m).at(-1);
-    expect(recorded?.from.kind === 'managed' ? recorded.from.threadId : null).toBe(nextUuid);
+    expect(recorded?.from.kind === 'managed' ? recorded.from.threadId : null).toBe(
+      nextUuid,
+    );
     expect(recorded?.communicationReceipt?.sourceLetter?.id).toBe(letter.id);
   }
 
@@ -489,8 +547,13 @@ test('a peer-letter reply is accepted after the recipient managed session change
       userAuthorizationQuote: 'Owner approved replying with the final summary.',
       sourceMessageRef: `${bob.uuid}#${skewedLetter.id}`,
     },
-    (id) => (id === skewedLetter.id ? { message: skewedLetter, reachedRecipient: true } : null),
-    managedSenderRegistration(f.m.rcPrefix, managedPeer(f.m.rcPrefix, aliceAfter), [aliceAfter]),
+    (id) =>
+      id === skewedLetter.id ? { message: skewedLetter, reachedRecipient: true } : null,
+    {
+      sender: managedRegistration(f.m.rcPrefix, managedPeer(f.m.rcPrefix, aliceAfter), [
+        aliceAfter,
+      ]),
+    },
   );
   expect(receipt?.sourceLetter?.id).toBe(skewedLetter.id);
 });
@@ -526,7 +589,7 @@ test('a peer-letter refusal names both recorded recipient and checked sender on 
   );
   expect(wrongSession.stderr).toContain(`recorded ${targetLabel(toCarol.to)}`);
   expect(wrongSession.stderr).toContain(
-    `sender ${principalLabel(managedPeer(f.m.rcPrefix, aliceOld))}`,
+    `current ${principalLabel(managedPeer(f.m.rcPrefix, aliceOld))}`,
   );
 
   // Stamped letter addressed to aliceOld must be refused once alice is replaced with gen2 (even
@@ -578,12 +641,12 @@ test('a peer-letter refusal names both recorded recipient and checked sender on 
   });
 
   // Remote sender cannot match a local session row sharing the same name.
-  expect(managedSenderRegistration('host-a', aliceOtherHost, [aliceOld])).toBeNull();
+  expect(managedRegistration('host-a', aliceOtherHost, [aliceOld])).toBeNull();
 
   const cases: {
     letter: ChatMessage;
     sender: Parameters<typeof resolveCommunicationBasis>[0];
-    registration: Parameters<typeof resolveCommunicationBasis>[5];
+    registration: PartyRegistration | undefined;
     detail: string;
   }[] = [
     {
@@ -595,14 +658,17 @@ test('a peer-letter refusal names both recorded recipient and checked sender on 
     {
       letter: toAliceLegacy,
       sender: managedPeer('host-a', aliceRecreated),
-      registration: { registrationGeneration: gen2, registeredAt: aliceRecreated.registeredAt },
+      registration: {
+        registrationGeneration: gen2,
+        registeredAt: aliceRecreated.registeredAt,
+      },
       detail: 'prior registration',
     },
     {
       letter: toAliceStamped,
       sender: managedPeer('host-a', { ...aliceOld, uuid: randomUUID() }),
       registration: undefined,
-      detail: 'unverified sender registration',
+      detail: 'unverified registration',
     },
     {
       letter: toAliceStamped,
@@ -631,15 +697,16 @@ test('a peer-letter refusal names both recorded recipient and checked sender on 
         managedPeer('host-a', bob),
         null,
         claimFor(item.letter),
-        (id) => (id === item.letter.id ? { message: item.letter, reachedRecipient: true } : null),
-        item.registration,
+        (id) =>
+          id === item.letter.id ? { message: item.letter, reachedRecipient: true } : null,
+        { sender: item.registration },
       );
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
     }
     expect(message).toContain(item.detail);
     expect(message).toContain(`recorded ${targetLabel(item.letter.to)}`);
-    expect(message).toContain(`sender ${principalLabel(item.sender)}`);
+    expect(message).toContain(`current ${principalLabel(item.sender)}`);
   }
 });
 
@@ -687,7 +754,11 @@ test('remote chat receive stamps registrationGeneration and stays idempotent acr
     expect(loadLedger(f.m)).toHaveLength(2);
 
     // An explicit mismatched registrationGeneration is refused.
-    const wrongGen = { ...incoming, id: randomUUID(), registrationGeneration: randomUUID() };
+    const wrongGen = {
+      ...incoming,
+      id: randomUUID(),
+      registrationGeneration: randomUUID(),
+    };
     expect(await cmdReceiveChat(true, JSON.stringify(wrongGen))).toBe(1);
     expect(loadLedger(f.m)).toHaveLength(2);
   } finally {
@@ -696,4 +767,102 @@ test('remote chat receive stamps registrationGeneration and stays idempotent acr
     if (previousSession === undefined) delete process.env.STITCHMUX_SESSION;
     else process.env.STITCHMUX_SESSION = previousSession;
   }
+});
+
+const OPENING = {
+  basis: 'user-instruction',
+  whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope: RATIONALE,
+  userAuthorizationQuote: 'Ask whoever the work needs.',
+  sourceMessageRef: 'host-a:bob · user message 2026-12-22 20:50 +04:00',
+};
+
+test('only the first letter about a task says what permits it: a reply and every later letter pass bare', async () => {
+  const f = setup();
+  const registeredAt = '2026-12-01T00:00:00.000Z';
+  await writeSessionsUnlocked(
+    f.m,
+    ['alice', 'bob', 'carol'].map((name) => ({
+      ...f.named(name),
+      registeredAt,
+      registrationGeneration: randomUUID(),
+    })),
+  );
+  const file = authorizationFile(f.dir, OPENING);
+  const say = (from: string, to: string, body: string, ...rest: string[]) =>
+    runMsg(f.cfgPath, from, [to, body, '--task', 'archive', ...rest]);
+
+  // CONTROL: before anything was exchanged a bare letter is refused, and nothing is written.
+  expect((await say('alice', 'bob', 'too early')).code).toBe(1);
+  expect(loadLedger(f.m)).toHaveLength(0);
+
+  expect(
+    (await say('bob', 'alice', 'send me it', '--communication-authorization', file)).code,
+  ).toBe(0);
+  const asked = loadLedger(f.m).at(-1);
+  const reply = await say('alice', 'bob', 'here it is');
+  expect(reply.stderr).not.toContain('msg:');
+  expect(reply.code).toBe(0);
+  const replied = loadLedger(f.m).at(-1);
+  expect(replied?.communicationAuthorization).toEqual({
+    basis: 'thread-continuation',
+    sourceMessageRef: `${f.named('bob').uuid}#${asked?.id}`,
+  });
+  // The reply stands on the words the asker quoted.
+  expect(replied?.communicationReceipt).toEqual(asked?.communicationReceipt);
+
+  // Both have moved to a new conversation since; the correspondence is still theirs.
+  for (const name of ['alice', 'bob'])
+    expect(await updateSessionUuid(f.m, name, randomUUID())).toBe(true);
+  expect((await say('alice', 'bob', 'one more thing')).code).toBe(0);
+  expect((await say('bob', 'alice', 'got both')).code).toBe(0);
+  expect(loadLedger(f.m).at(-1)?.communicationReceipt).toEqual(
+    asked?.communicationReceipt,
+  );
+
+  // CONTROLS: somebody else, and other work.
+  expect((await say('carol', 'bob', 'me too')).code).toBe(1);
+  expect(
+    (await runMsg(f.cfgPath, 'alice', ['bob', 'else', '--task', 'other'])).code,
+  ).toBe(1);
+
+  // CONTROL: a session made again under the name is another one.
+  const again = {
+    ...f.named('bob'),
+    uuid: randomUUID(),
+    registrationGeneration: randomUUID(),
+    registeredAt: new Date(Date.now() + 1000).toISOString(),
+  };
+  await writeSessionsUnlocked(f.m, [f.named('alice'), again, f.named('carol')]);
+  expect((await say('alice', 'bob', 'to a stranger')).code).toBe(1);
+  expect(loadLedger(f.m)).toHaveLength(4);
+});
+
+test('a letter that carries the words of the person opens one to the third the work names', async () => {
+  const f = setup();
+  const bob = f.named('bob');
+  const letter = arrival(
+    f.m,
+    bob,
+    f.named('alice'),
+    'Give carol the archive. The owner: "write to whoever you need"',
+  );
+  const claim = (quote: string) =>
+    authorizationFile(f.dir, {
+      ...OPENING,
+      basis: 'peer-letter',
+      userAuthorizationQuote: quote,
+      sourceMessageRef: `${bob.uuid}#${letter.id}`,
+    });
+  const send = (quote: string) =>
+    runMsg(f.cfgPath, 'alice', [
+      'carol',
+      'the archive',
+      '--communication-authorization',
+      claim(quote),
+    ]);
+  const invented = await send('words that are not in it');
+  expect(invented.stderr).toContain('not present verbatim');
+  expect(invented.stderr).toContain('A reply to its author needs no quote');
+  expect((await send('write to whoever you need')).code).toBe(0);
+  expect(loadLedger(f.m).at(-1)?.communicationReceipt?.sourceLetter?.id).toBe(letter.id);
 });

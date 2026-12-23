@@ -99,7 +99,10 @@ export const SessionEnvNameSchema = z
   .string()
   .min(1)
   .max(ENV_OVERLAY_LIMITS.name)
-  .regex(SESSION_ENV_NAME_RE, 'Session environment name must be an uppercase POSIX identifier')
+  .regex(
+    SESSION_ENV_NAME_RE,
+    'Session environment name must be an uppercase POSIX identifier',
+  )
   .refine((name) => !isReservedSessionEnvName(name), {
     message: 'Reserved environment variable name is not allowed',
   });

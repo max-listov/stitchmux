@@ -1,5 +1,12 @@
 import { expect, spyOn, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as bootUnit from '../src/boot/install.ts';
@@ -73,9 +80,13 @@ test('a daemon that is not the installation leaves the boot unit alone', async (
   // daemon. Converging here once pointed the live systemd unit at a temporary bundle.
   const converge = spyOn(bootUnit, 'convergeBootUnit').mockResolvedValue(false);
   // A source run carries no embedded native artifact; that install is not what this case is about.
-  const backend = spyOn(nativeBackend, 'ensureNativeBackend').mockResolvedValue('not-needed');
+  const backend = spyOn(nativeBackend, 'ensureNativeBackend').mockResolvedValue(
+    'not-needed',
+  );
   try {
-    await ensureInstalledApp(makeMachine({ stateDir: shortTempDir('stitchmux-boot-owner-') }));
+    await ensureInstalledApp(
+      makeMachine({ stateDir: shortTempDir('stitchmux-boot-owner-') }),
+    );
     expect(converge).not.toHaveBeenCalled();
   } finally {
     converge.mockRestore();

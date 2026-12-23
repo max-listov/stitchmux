@@ -6,7 +6,10 @@ import { OpenCodeContentObserver } from '../src/agent/opencode/content.ts';
 import { ContentBuffer } from '../src/content/buffer.ts';
 import { contentFrame } from '../src/content/read.ts';
 import { ContentSnapshotSchema } from '../src/content/schema.ts';
-import { type ToolObservation, ToolObservationSchema } from '../src/content/toolSchema.ts';
+import {
+  type ToolObservation,
+  ToolObservationSchema,
+} from '../src/content/toolSchema.ts';
 import { codexContextApi } from '../src/context/codex.ts';
 import { openCodeContextApi } from '../src/context/opencode.ts';
 import { makeMachine, makeSession } from './helpers.ts';
@@ -37,7 +40,12 @@ const codexCases = [
   { type: 'commandExecution', status: 'failed', exitCode: 1, outcome: 'failed' },
   { type: 'commandExecution', status: 'completed', exitCode: null, outcome: 'unknown' },
   { type: 'commandExecution', status: 'declined', outcome: 'declined' },
-  { type: 'collabAgentToolCall', tool: 'wait', status: 'interrupted', outcome: 'interrupted' },
+  {
+    type: 'collabAgentToolCall',
+    tool: 'wait',
+    status: 'interrupted',
+    outcome: 'interrupted',
+  },
   {
     type: 'dynamicToolCall',
     tool: 'inspect',
@@ -82,8 +90,8 @@ test('Codex live/history separate native tool lifecycle from exact known or unkn
   const items = codexCases.map(({ outcome: _expected, ...item }, index) => ({
     ...item,
     id: `tool-${index}`,
-    command: 'ls -la /Users/u/project',
-    arguments: { token: 'SECRET_TOKEN_VALUE', path: '/Users/u/project/src/a.ts' },
+    command: 'ls -la /Users/user/project',
+    arguments: { token: 'SECRET_TOKEN_VALUE', path: '/Users/user/project/src/a.ts' },
     aggregatedOutput: 'ok Authorization: Bearer SECRET_BEARER_VALUE',
   }));
   for (const item of items)
@@ -93,7 +101,10 @@ test('Codex live/history separate native tool lifecycle from exact known or unkn
     });
   const history = await codexContextApi(f.m, f.s, {
     async listItems() {
-      return { data: items.map((item) => ({ turnId: 'turn-a', item })), nextCursor: null };
+      return {
+        data: items.map((item) => ({ turnId: 'turn-a', item })),
+        nextCursor: null,
+      };
     },
     async compactThread() {},
   }).history({ limit: 64 }, AbortSignal.timeout(1_000));
@@ -108,7 +119,7 @@ test('Codex live/history separate native tool lifecycle from exact known or unkn
       name: 'tool' in expected ? expected.tool : expected.type,
       lifecycle: 'completed',
       outcome: expected.outcome,
-      summary: '/Users/u/project/src/a.ts',
+      summary: '/Users/user/project/src/a.ts',
     });
     expect(stored?.itemId).toBe(live?.itemId);
     // History without a native status cannot infer lifecycle from an item/completed event it never saw.
@@ -159,7 +170,8 @@ test('OpenCode stream, native history and reconnect retain part/call IDs, bounde
     },
   }));
   const cursor = { generation: f.generation, sequence: f.buffer.snapshot().sequence };
-  for (const part of parts) observer.event({ type: 'message.part.updated', properties: { part } });
+  for (const part of parts)
+    observer.event({ type: 'message.part.updated', properties: { part } });
   const client = createOpencodeClient({
     baseUrl: 'http://native.invalid',
     throwOnError: true,
@@ -223,7 +235,11 @@ test('bounded tool observations do not infer outcome from completion, output tex
         messageID: 'a',
         type: 'tool',
         tool: 'x'.repeat(129),
-        state: { status: 'completed', output: 'Success exit code 0', error: 'Interrupted' },
+        state: {
+          status: 'completed',
+          output: 'Success exit code 0',
+          error: 'Interrupted',
+        },
       },
     },
   });
@@ -257,15 +273,26 @@ test('terminal tool evidence survives duplicate and late incomplete updates and 
   };
   f.buffer.tool('t', 'part', tool);
   const sequence = f.buffer.snapshot().sequence;
-  f.buffer.tool('t', 'part', { ...tool, lifecycle: 'running', outcome: 'unknown', exitCode: null });
+  f.buffer.tool('t', 'part', {
+    ...tool,
+    lifecycle: 'running',
+    outcome: 'unknown',
+    exitCode: null,
+  });
   f.buffer.tool('t', 'part', { ...tool, name: null, outcome: 'unknown', exitCode: null });
   expect(f.buffer.snapshot().sequence).toBe(sequence);
   expect(f.buffer.snapshot().baseline[0]?.tool).toEqual(tool);
   expect(() => f.buffer.tool('t', 'part', { ...tool, callId: 'another' })).toThrow(
     'changed call identity',
   );
-  for (let i = 0; i < 70; i++) f.buffer.text('assistant', 'other', `item-${i}`, 'x', 'replace');
+  for (let i = 0; i < 70; i++)
+    f.buffer.text('assistant', 'other', `item-${i}`, 'x', 'replace');
   const evicted = f.buffer.snapshot().sequence;
-  f.buffer.tool('t', 'part', { ...tool, lifecycle: 'running', outcome: 'unknown', exitCode: null });
+  f.buffer.tool('t', 'part', {
+    ...tool,
+    lifecycle: 'running',
+    outcome: 'unknown',
+    exitCode: null,
+  });
   expect(f.buffer.snapshot().sequence).toBe(evicted);
 });

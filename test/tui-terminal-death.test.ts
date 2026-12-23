@@ -111,7 +111,8 @@ function world(): { env: Record<string, string>; out: string; harness: string } 
   const harness = join(root, 'harness.py');
   writeFileSync(harness, HARNESS);
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.STITCHMUX_CONFIG = config;
   env.STITCHMUX_STATE_DIR = stateDir;
   env.HOME = root;
@@ -124,7 +125,10 @@ function world(): { env: Record<string, string>; out: string; harness: string } 
   return { env, out: join(root, 'result'), harness };
 }
 
-async function signalFromBackground(argv: string[], signal: 'SIGHUP' | 'SIGTERM'): Promise<string> {
+async function signalFromBackground(
+  argv: string[],
+  signal: 'SIGHUP' | 'SIGTERM',
+): Promise<string> {
   const w = world();
   const proc = Bun.spawn(['python3', w.harness, JSON.stringify(argv), w.out, signal], {
     env: w.env,

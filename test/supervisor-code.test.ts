@@ -25,7 +25,12 @@ async function world() {
   const stateDir = join(root, 'state');
   mkdirSync(stateDir);
   const m = makeMachine({ stateDir });
-  const session = SessionSchema.parse({ name: 'agent-a', dir: root, agent: 'claude', uuid: UUID });
+  const session = SessionSchema.parse({
+    name: 'agent-a',
+    dir: root,
+    agent: 'claude',
+    uuid: UUID,
+  });
   await appendSession(m, session);
   return { m, session };
 }

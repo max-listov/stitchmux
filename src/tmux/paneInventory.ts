@@ -70,9 +70,10 @@ function parsePaneInventoryImpl(stdout: string, withProcessRoots = false) {
       rejected,
     });
   } else if (rejected === 0) invalidReported.delete(reader);
-  if (rejected > 0 && seen.size === 0) throw new Error('invalid tmux observation: no valid rows');
-  const live = new Set<string>(),
-    agentGone = new Set<string>();
+  if (rejected > 0 && seen.size === 0)
+    throw new Error('invalid tmux observation: no valid rows');
+  const live = new Set<string>();
+  const agentGone = new Set<string>();
   for (const [name, panes] of seen) {
     const agent = agentPanes.get(name);
     if (agent === undefined || panes.has(agent) || uncertain.has(name)) live.add(name);

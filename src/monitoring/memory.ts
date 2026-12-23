@@ -1,3 +1,4 @@
+import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { hasNativeRuntime } from '../runtime/modes.ts';
@@ -46,22 +47,25 @@ async function loadDarwinLibProc(): Promise<DarwinLibProc | null> {
   darwinLibLoaded = true;
   if (process.platform !== 'darwin') return null;
   try {
-    const ffi = await import('bun:ffi');
-    const lib = ffi.dlopen('/usr/lib/libSystem.B.dylib', {
+    const lib = dlopen('/usr/lib/libSystem.B.dylib', {
       proc_listchildpids: {
-        args: [ffi.FFIType.i32, ffi.FFIType.ptr, ffi.FFIType.i32],
-        returns: ffi.FFIType.i32,
+        args: [FFIType.i32, FFIType.ptr, FFIType.i32],
+        returns: FFIType.i32,
       },
       proc_pid_rusage: {
-        args: [ffi.FFIType.i32, ffi.FFIType.i32, ffi.FFIType.ptr],
-        returns: ffi.FFIType.i32,
+        args: [FFIType.i32, FFIType.i32, FFIType.ptr],
+        returns: FFIType.i32,
       },
     });
     darwinLib = {
       proc_listchildpids: (ppid, buffer, buffersize) =>
-        lib.symbols.proc_listchildpids(ppid, buffer === null ? null : ffi.ptr(buffer), buffersize),
+        lib.symbols.proc_listchildpids(
+          ppid,
+          buffer === null ? null : ptr(buffer),
+          buffersize,
+        ),
       proc_pid_rusage: (pid, flavor, buffer) =>
-        lib.symbols.proc_pid_rusage(pid, flavor, ffi.ptr(buffer)),
+        lib.symbols.proc_pid_rusage(pid, flavor, ptr(buffer)),
     };
     return darwinLib;
   } catch {
@@ -71,7 +75,9 @@ async function loadDarwinLibProc(): Promise<DarwinLibProc | null> {
 }
 
 /** Measure unique process-tree `ri_phys_footprint` in bytes on macOS without spawning a subprocess. */
-export async function measureDarwinTreeMemory(rootPids: readonly number[]): Promise<number | null> {
+export async function measureDarwinTreeMemory(
+  rootPids: readonly number[],
+): Promise<number | null> {
   if (rootPids.length === 0) return null;
   const lib = await loadDarwinLibProc();
   if (lib === null) return null;
@@ -79,9 +85,14 @@ export async function measureDarwinTreeMemory(rootPids: readonly number[]): Prom
   const queue = [...rootPids];
   while (queue.length > 0 && seen.size < MAX_TREE_PIDS) {
     const pid = queue.pop();
-    if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 1 || seen.has(pid)) continue;
+    if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 1 || seen.has(pid))
+      continue;
     seen.add(pid);
-    const count = lib.proc_listchildpids(pid, childPidScratch, childPidScratch.byteLength);
+    const count = lib.proc_listchildpids(
+      pid,
+      childPidScratch,
+      childPidScratch.byteLength,
+    );
     if (count > 0) {
       const bounded = Math.min(count, childPidScratch.length);
       for (let i = 0; i < bounded; i++) {
@@ -137,7 +148,9 @@ export function measureLinuxSessionTrees(
   const allRoots = new Set<number>();
   const cleanedBySession = new Map<string, number[]>();
   for (const [name, roots] of rootsBySession) {
-    const valid = [...new Set(roots.filter((pid) => Number.isSafeInteger(pid) && pid > 1))];
+    const valid = [
+      ...new Set(roots.filter((pid) => Number.isSafeInteger(pid) && pid > 1)),
+    ];
     cleanedBySession.set(name, valid);
     for (const pid of valid) allRoots.add(pid);
   }
@@ -213,10 +226,13 @@ export function measureLinuxTreeMemory(
   rootPids: readonly number[],
   procRoot = '/proc',
 ): number | null {
-  return measureLinuxSessionTrees(new Map([['single', rootPids]]), procRoot).get('single') ?? null;
+  return (
+    measureLinuxSessionTrees(new Map([['single', rootPids]]), procRoot).get('single') ??
+    null
+  );
 }
 
-export async function measureTreeMemory(rootPids: readonly number[]): Promise<number | null> {
+async function measureTreeMemory(rootPids: readonly number[]): Promise<number | null> {
   if (process.platform === 'darwin') return measureDarwinTreeMemory(rootPids);
   if (process.platform === 'linux') return measureLinuxTreeMemory(rootPids);
   return null;
@@ -249,7 +265,8 @@ export class MemorySampler {
           const native = readManagedRuntimeStatus(m, s);
           if (native.status === 'live' && native.snapshot !== null) {
             roots.add(native.snapshot.pid);
-            if (native.snapshot.providerPid !== null) roots.add(native.snapshot.providerPid);
+            if (native.snapshot.providerPid !== null)
+              roots.add(native.snapshot.providerPid);
           }
         }
         if (roots.size === 0) {
@@ -281,13 +298,15 @@ export class MemorySampler {
    * sleeping session's `0` is the monitoring row's decision, not the sampler's.
    */
   memoryFor(name: string, now = Date.now()): number | null {
-    if (this.sampledAt === null || now - this.sampledAt > MEMORY_SAMPLE_MAX_AGE_MS) return null;
+    if (this.sampledAt === null || now - this.sampledAt > MEMORY_SAMPLE_MAX_AGE_MS)
+      return null;
     return this.values.get(name) ?? null;
   }
 
   /** The session's process boundary from the same sample, under the same freshness rule. */
   boundaryFor(name: string, now = Date.now()): SessionBoundary | null {
-    if (this.sampledAt === null || now - this.sampledAt > MEMORY_SAMPLE_MAX_AGE_MS) return null;
+    if (this.sampledAt === null || now - this.sampledAt > MEMORY_SAMPLE_MAX_AGE_MS)
+      return null;
     return this.boundaries.get(name) ?? null;
   }
 }

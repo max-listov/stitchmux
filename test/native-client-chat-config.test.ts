@@ -27,11 +27,12 @@ import {
   writeSessionsUnlocked,
 } from '../src/session/registry.ts';
 import { recordSentKeys } from '../src/session/sentKeys.ts';
-import type { MachineConfig, Session } from '../src/types.ts';
+import type { MachineConfig } from '../src/types.ts';
 import {
   createBackendTestScope,
   makeHeadlessHumanMsg,
 } from './helpers/nativeClientBackendFixture.ts';
+import { present } from './helpers/present.ts';
 import { makeChatMessage, makeMachine, makePeer, makeSession } from './helpers.ts';
 
 const { mkRoot } = createBackendTestScope();
@@ -46,7 +47,11 @@ describe('3. sender in transcriptJson and readControlTranscript', () => {
     mkdirSync(dir, { recursive: true });
 
     const uuid = crypto.randomUUID();
-    const m = makeMachine({ projectsDir, stateDir: join(root, 'state'), rcPrefix: 'host-a' });
+    const m = makeMachine({
+      projectsDir,
+      stateDir: join(root, 'state'),
+      rcPrefix: 'host-a',
+    });
     const session = makeSession({ name: 'agent-a', dir, uuid, agent: 'claude' });
     await appendSession(m, session);
 
@@ -70,7 +75,10 @@ describe('3. sender in transcriptJson and readControlTranscript', () => {
         uuid: crypto.randomUUID(),
         timestamp: ts,
         type: 'user',
-        message: { role: 'user', content: [{ type: 'text', text: 'direct person message' }] },
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'direct person message' }],
+        },
       },
       {
         uuid: crypto.randomUUID(),
@@ -79,7 +87,10 @@ describe('3. sender in transcriptJson and readControlTranscript', () => {
         message: {
           role: 'user',
           content: [
-            { type: 'text', text: `[chat from host-a:agent-b · id: ${letterId}] peer hello` },
+            {
+              type: 'text',
+              text: `[chat from host-a:agent-b · id: ${letterId}] peer hello`,
+            },
           ],
         },
       },
@@ -101,7 +112,10 @@ describe('3. sender in transcriptJson and readControlTranscript', () => {
         uuid: crypto.randomUUID(),
         timestamp: ts,
         type: 'assistant',
-        message: { role: 'assistant', content: [{ type: 'text', text: 'assistant reply' }] },
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'assistant reply' }],
+        },
       },
     ];
     writeFileSync(
@@ -202,7 +216,9 @@ describe('4. terminalClient machine config schema', () => {
     expect(
       MachineConfigSchema.safeParse({
         ...base,
-        terminalClient: { remoteOrigin: { applicationId: 'bad space', channelId: 'attach' } },
+        terminalClient: {
+          remoteOrigin: { applicationId: 'bad space', channelId: 'attach' },
+        },
       }).success,
     ).toBe(false);
     expect(
@@ -227,12 +243,12 @@ describe('5. session.chat operation, schema, and setSessionChatEnabled AbortSign
       target,
       enabled: null,
     });
-    expect(SessionChatRequestSchema.safeParse({ target, enabled: true, extra: 1 }).success).toBe(
-      false,
-    );
-    expect(SessionChatResponseSchema.parse({ target, override: null, chatEnabled: false })).toEqual(
-      { target, override: null, chatEnabled: false },
-    );
+    expect(
+      SessionChatRequestSchema.safeParse({ target, enabled: true, extra: 1 }).success,
+    ).toBe(false);
+    expect(
+      SessionChatResponseSchema.parse({ target, override: null, chatEnabled: false }),
+    ).toEqual({ target, override: null, chatEnabled: false });
     const stripped = SessionChatResponseSchema.safeParse({
       target,
       override: true,
@@ -247,7 +263,9 @@ describe('5. session.chat operation, schema, and setSessionChatEnabled AbortSign
 
     // Verify browser bundle succeeds with zero Node imports
     const built = await Bun.build({
-      entrypoints: [join(import.meta.dir, '..', 'src', 'control', 'schema', 'sessionChat.ts')],
+      entrypoints: [
+        join(import.meta.dir, '..', 'src', 'control', 'schema', 'sessionChat.ts'),
+      ],
       target: 'browser',
       format: 'esm',
     });
@@ -283,10 +301,12 @@ describe('5. session.chat operation, schema, and setSessionChatEnabled AbortSign
     // AbortSignal forwarded to updateSession
     const aborted = new AbortController();
     aborted.abort(new Error('aborted-test'));
-    await expect(setSessionChatEnabled(m, active.name, true, aborted.signal)).rejects.toThrow(
-      'aborted-test',
-    );
-    expect(chatOverrideLabel(loadSessions(m)[0] as Session)).toBeNull();
+    await expect(
+      setSessionChatEnabled(m, active.name, true, aborted.signal),
+    ).rejects.toThrow('aborted-test');
+    expect(
+      chatOverrideLabel(present(loadSessions(m)[0], 'loadSessions(m)[0]')),
+    ).toBeNull();
 
     let obsWakes = 0;
     let deliveryWakes = 0;
@@ -310,7 +330,9 @@ describe('5. session.chat operation, schema, and setSessionChatEnabled AbortSign
     });
     expect(obsWakes).toBe(1);
     expect(deliveryWakes).toBe(1);
-    expect(chatOverrideLabel(loadSessions(m)[0] as Session)).toBe('chat override on');
+    expect(chatOverrideLabel(present(loadSessions(m)[0], 'loadSessions(m)[0]'))).toBe(
+      'chat override on',
+    );
 
     const offResp = await operations.chat({ target, enabled: false });
     expect(SessionChatResponseSchema.parse(offResp)).toEqual({
@@ -319,7 +341,9 @@ describe('5. session.chat operation, schema, and setSessionChatEnabled AbortSign
       chatEnabled: false,
     });
     expect(obsWakes).toBe(2);
-    expect(chatOverrideLabel(loadSessions(m)[0] as Session)).toBe('chat override off');
+    expect(chatOverrideLabel(present(loadSessions(m)[0], 'loadSessions(m)[0]'))).toBe(
+      'chat override off',
+    );
 
     const defaultResp = await operations.chat({ target, enabled: null });
     expect(SessionChatResponseSchema.parse(defaultResp)).toEqual({
@@ -328,7 +352,9 @@ describe('5. session.chat operation, schema, and setSessionChatEnabled AbortSign
       chatEnabled: false,
     });
     expect(obsWakes).toBe(3);
-    expect(chatOverrideLabel(loadSessions(m)[0] as Session)).toBeNull();
+    expect(
+      chatOverrideLabel(present(loadSessions(m)[0], 'loadSessions(m)[0]')),
+    ).toBeNull();
 
     // Inheriting machine default = true returns chatEnabled: true when override cleared
     const mDefaultOn: MachineConfig = { ...m, chatEnabled: true };
@@ -350,7 +376,10 @@ describe('5. session.chat operation, schema, and setSessionChatEnabled AbortSign
 
     // Mismatched threadId refuses with IDENTITY_MISMATCH
     await expect(
-      operations.chat({ target: { ...target, threadId: crypto.randomUUID() }, enabled: true }),
+      operations.chat({
+        target: { ...target, threadId: crypto.randomUUID() },
+        enabled: true,
+      }),
     ).rejects.toMatchObject({ code: 'IDENTITY_MISMATCH' });
   });
 
@@ -373,7 +402,8 @@ describe('5. session.chat operation, schema, and setSessionChatEnabled AbortSign
     });
     await writeSessionsUnlocked(m, [localSession]);
 
-    const forwarded: Array<{ machine: string; argv: readonly string[]; input: unknown }> = [];
+    const forwarded: Array<{ machine: string; argv: readonly string[]; input: unknown }> =
+      [];
     const remoteTarget = makePeer({ machine: 'host-b', session: 'agent-remote' });
     const publisher = new ControlPublisher(m);
     const owned = createControlServer(m, publisher, undefined, () => m, undefined, {
@@ -396,7 +426,10 @@ describe('5. session.chat operation, schema, and setSessionChatEnabled AbortSign
     const ownerClient = createControlClient({ socket: sock });
     try {
       // 1. Peer forwarding through atTarget -> runPeer
-      const fwdResp = await ownerClient['session.chat']({ target: remoteTarget, enabled: true });
+      const fwdResp = await ownerClient['session.chat']({
+        target: remoteTarget,
+        enabled: true,
+      });
       expect(SessionChatResponseSchema.parse(fwdResp)).toEqual({
         target: remoteTarget,
         override: true,
@@ -422,7 +455,9 @@ describe('5. session.chat operation, schema, and setSessionChatEnabled AbortSign
             enabled: true,
           }),
         ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
-        expect(chatOverrideLabel(loadSessions(m)[0] as Session)).toBeNull();
+        expect(
+          chatOverrideLabel(present(loadSessions(m)[0], 'loadSessions(m)[0]')),
+        ).toBeNull();
       } finally {
         await grantClient.close();
       }

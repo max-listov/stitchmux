@@ -19,6 +19,9 @@ export function loadPendingRows(m: MachineConfig): PendingSession[] {
   });
 }
 
-export async function writePendingRows(m: MachineConfig, pending: PendingSession[]): Promise<void> {
+export async function writePendingRows(
+  m: MachineConfig,
+  pending: PendingSession[],
+): Promise<void> {
   await atomicWrite(pendingSessionsPath(m), `${JSON.stringify(pending, null, 2)}\n`);
 }

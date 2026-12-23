@@ -50,6 +50,8 @@ test('Custom native gaps invalidate content until canonical resync; replay and t
   projection.requests([]);
   expect(projection.snapshot().state).toBe('idle');
   expect(
-    content.snapshot().baseline.some((item) => item.kind === 'terminal' && item.turnId === 'run'),
+    content
+      .snapshot()
+      .baseline.some((item) => item.kind === 'terminal' && item.turnId === 'run'),
   ).toBe(true);
 });

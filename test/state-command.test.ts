@@ -20,7 +20,12 @@ writeFileSync(
   `#!/bin/sh\ncase "$*" in\n  *list-sessions*) echo "agent-a ${LIFE_STARTED}" ;;\nesac\nexit 0\n`,
 );
 chmodSync(tmuxBin, 0o755);
-const machine = makeMachine({ stateDir: root, rcPrefix: 'host-a', tmuxBin, projectsDir: root });
+const machine = makeMachine({
+  stateDir: root,
+  rcPrefix: 'host-a',
+  tmuxBin,
+  projectsDir: root,
+});
 const configPath = join(root, 'machine.json');
 writeFileSync(configPath, `${JSON.stringify(machine)}\n`);
 const running = makeSession({ name: 'agent-a', dir: root });
@@ -35,7 +40,9 @@ writeFileSync(
 );
 
 const CLI = join(import.meta.dir, '..', 'src', 'cli.ts');
-async function state(...args: string[]): Promise<{ code: number; out: string; err: string }> {
+async function state(
+  ...args: string[]
+): Promise<{ code: number; out: string; err: string }> {
   const proc = Bun.spawn(['bun', CLI, 'state', ...args], {
     env: {
       ...process.env,
@@ -75,7 +82,11 @@ test('a running session answers with its life, and --since tells the same life f
 test('a registered session that is not running is stopped, not missing', async () => {
   const result = await state('agent-b', '--since', '2026-09-23T01:30:00Z', '--json');
   expect(result.code).toBe(0);
-  expect(JSON.parse(result.out)).toMatchObject({ exists: true, running: false, life: 'stopped' });
+  expect(JSON.parse(result.out)).toMatchObject({
+    exists: true,
+    running: false,
+    life: 'stopped',
+  });
 });
 
 test('an unknown name is "does not exist", with the reason in words', async () => {

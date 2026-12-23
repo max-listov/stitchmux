@@ -31,7 +31,8 @@ export interface RunNativeClientOptions {
 function resolveClientConfig(options: RunNativeClientOptions): TerminalClientConfig {
   const fromMachine = options.m.terminalClient;
   return {
-    autoWake: options.autoWake ?? fromMachine.autoWake ?? DEFAULT_TERMINAL_CLIENT_CONFIG.autoWake,
+    autoWake:
+      options.autoWake ?? fromMachine.autoWake ?? DEFAULT_TERMINAL_CLIENT_CONFIG.autoWake,
     detail: options.detail ?? fromMachine.detail ?? DEFAULT_TERMINAL_CLIENT_CONFIG.detail,
     showReasoning:
       options.showReasoning ??
@@ -87,11 +88,14 @@ export async function runNativeClient(options: RunNativeClientOptions): Promise<
         resolved = true;
         resolve();
       };
-      app = render(<NativeClientApp transport={transport} config={config} onDetach={done} />, {
-        exitOnCtrlC: false,
-        kittyKeyboard: { mode: 'auto' },
-        alternateScreen: true,
-      });
+      app = render(
+        <NativeClientApp transport={transport} config={config} onDetach={done} />,
+        {
+          exitOnCtrlC: false,
+          kittyKeyboard: { mode: 'auto' },
+          alternateScreen: true,
+        },
+      );
       void app.waitUntilExit().then(done);
     });
     app?.unmount();
@@ -103,7 +107,9 @@ export async function runNativeClient(options: RunNativeClientOptions): Promise<
       err: String(err),
       stack: err instanceof Error ? err.stack : undefined,
     });
-    process.stderr.write(`stitchmux: ${err instanceof Error ? err.message : String(err)}\n`);
+    process.stderr.write(
+      `stitchmux: ${err instanceof Error ? err.message : String(err)}\n`,
+    );
     return 1;
   } finally {
     releaseDeath();

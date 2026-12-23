@@ -13,7 +13,11 @@ export interface MenuSettleState {
   pending: MenuPending | null;
 }
 
-export const initialMenuSettle: MenuSettleState = { armed: true, answered: null, pending: null };
+export const initialMenuSettle: MenuSettleState = {
+  armed: true,
+  answered: null,
+  pending: null,
+};
 
 export type MenuSettleAction =
   { act: 'wait' } | { act: 'press'; key: string } | { act: 'stop'; reason: string };

@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import type { ExecutorDelta } from 'stitchkit/agent-executor';
 import { readTailLines } from '../../util/readLines.ts';
-import { isRecord, num, str } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
+import { num, str } from '../transcript/normalize.ts';
 import { decodeAntigravityArgs } from './plan.ts';
 import { subagentTranscriptStamp } from './subagents.ts';
 import { stripTimestampHeaders } from './transcript.ts';
@@ -55,11 +56,11 @@ interface TranscriptToolPair {
 export function canonicalToolArgs(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   const sortKeys = (node: unknown, depth: number): unknown => {
-    if (depth > 8 || node === null || typeof node !== 'object') return node;
+    if (depth > 8 || !isRecord(node)) return node;
     if (Array.isArray(node)) return node.map((item) => sortKeys(item, depth + 1));
     const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(node as Record<string, unknown>).sort()) {
-      const entry = (node as Record<string, unknown>)[key];
+    for (const key of Object.keys(node).sort()) {
+      const entry = node[key];
       if (entry !== undefined) sorted[key] = sortKeys(entry, depth + 1);
     }
     return sorted;
@@ -102,7 +103,7 @@ function extractGenericText(entry: Record<string, unknown>): string | null {
  * Parse completed `(PLANNER_RESPONSE.tool_calls[t], GENERIC)` pairs from a bounded tail of
  * Antigravity's `transcript.jsonl`, along with the highest observed `step_index`.
  */
-export function readTranscriptToolPairs(transcriptPath: string | null): {
+function readTranscriptToolPairs(transcriptPath: string | null): {
   readonly maxStepIndex: number;
   readonly pairs: readonly TranscriptToolPair[];
 } {
@@ -154,9 +155,11 @@ export function readTranscriptToolPairs(transcriptPath: string | null): {
         if (!isRecord(call)) continue;
         const name = str(call.name) ?? str(call.tool_name);
         if (!name) continue;
-        const callId = str(call.id) ?? str(call.tool_call_id) ?? str(call.call_id) ?? null;
+        const callId =
+          str(call.id) ?? str(call.tool_call_id) ?? str(call.call_id) ?? null;
         const rawArgs = call.arguments ?? call.args ?? call.input;
-        const decoded = rawArgs === undefined ? undefined : decodeAntigravityArgs(rawArgs);
+        const decoded =
+          rawArgs === undefined ? undefined : decodeAntigravityArgs(rawArgs);
         pending.push({
           plannerStep: stepIndex,
           callIndex: t,
@@ -331,7 +334,8 @@ export class AntigravityToolOutputBackfill {
   ): string | null {
     const eligible = pairs.filter(
       (pair) =>
-        pair.genericStepIndex > this.baselineStepIndex && !this.claimedPairs.has(pair.pairKey),
+        pair.genericStepIndex > this.baselineStepIndex &&
+        !this.claimedPairs.has(pair.pairKey),
     );
     if (eligible.length === 0) return null;
 
@@ -365,7 +369,9 @@ export class AntigravityToolOutputBackfill {
     const sameName = eligible.filter(
       (pair) =>
         pair.name === entry.toolName &&
-        (pair.truncatedArgs || entry.canonicalInput === null || pair.canonicalArgs === null),
+        (pair.truncatedArgs ||
+          entry.canonicalInput === null ||
+          pair.canonicalArgs === null),
     );
     if (sameName.length === 1 && sameName[0] !== undefined) {
       this.claim(sameName[0].pairKey);

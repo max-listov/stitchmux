@@ -242,27 +242,39 @@ asks it: the history file and resume branch, follow-the-fork, the native transcr
 in `list`. (The status-line process runs inside the agent and reads the profile from its own
 `CLAUDE_CONFIG_DIR`, which the launch sets from this same answer.)
 
-A named Claude profile is chosen on the host by `stitchmux new --profile NAME` or the `profile` field of
-`session.create`. Names resolve from machine configuration and the optional read-only
-`claude-multiprofile` Code registry. The registration stores the source, physical directory and,
-when the provider publishes its account UUID, a digest of that identity. The default login keeps
-its directory override unset. A restart or wake verifies the original source and account before
-starting Claude. Renaming a label at the same directory preserves the conversation. A missing or
-reassigned binding creates a lifecycle block. A project env file can still declare unrelated values.
-Host catalog reads accept the same profile name and reuse observations for its context.
+A machine has one list of Claude profiles, `claudeProfiles` in `machine.json`
+(`src/config/claudeProfileSchema.ts`): a name, a directory and an optional label. `directory: null` is
+the login Claude uses by itself; it is always there, under the name `default` until it is given another,
+and `default` in a request always means it. A profile is chosen by `stitchmux new --profile NAME` or the
+`profile` field of `session.create`.
+
+The registration stores the physical directory and, when the provider publishes its account UUID, a
+digest of that identity. The directory is what a session belongs to: what the profile is called is asked
+by the directory each time (`profileNames`, `src/session/profileName.ts`), so a rename is a change of the
+list alone. An App Grant is compared by the kept name, so a permission for `default` holds after that
+login was given a name. A restart or wake checks that the directory is still on the list and the account
+is the same; otherwise the launch is blocked with the reason. Host catalog reads accept the same profile
+name and reuse observations for its context.
+
+A machine from before the list is brought to it as its daemon starts
+(`src/control/host/profileMigration.ts`): profiles of the `claude-multiprofile` registry and directories
+that sessions named in their env files are listed, and those sessions are registered with them. No
+directory changes, so no conversation moves. An env file that said nothing else is no longer declared.
 
 At the stock root the SDK receives `claudeConfigDir: 'default'` and the transcript home
 `~/.claude`. An explicitly selected directory is passed as `CLAUDE_CONFIG_DIR`, including when
 it points to that same location. Native forks set the profile on the bootstrap process because the
 vendor's standalone transcript-copy operation reads its own environment before a query exists.
 
-For registrations without a named profile, the profile comes from the **session's declared env file** (`CLAUDE_CONFIG_DIR` in it) and from the
-machine's `projectsDir`, never from the environment of the process that asks. The daemon, a
+The profile is never read from the environment of the process that asks. The daemon, a
 `stitchmux list` typed inside another profile's session and the supervisor loop have different
 environments; a session whose profile depended on who looked would be a different session to each.
-The launch applies the same declared file, and a `CLAUDE_CONFIG_DIR` the launching environment
-carries is removed from sessions that declare none, so the computed profile is what the agent got:
-a session without a declaration runs under the machine's default profile.
+A `CLAUDE_CONFIG_DIR` the launching environment carries is removed. One that a declared env file sets
+must agree with the profile of the session, and without a profile the launch is refused.
+
+A session may still bring credentials of its own in its env file, such as the token of a gateway. It is
+then registered with the directory and without the account, which is not who it signs in as. A new
+session can do so only in a profile nobody is signed in to: beside a login the credentials are refused.
 
 The declared file is read through a cache keyed by its modification time and size, because history
 lookups run in the daemon's hot loops. Its other values are reduced to one yes/no — whether the
@@ -281,8 +293,6 @@ Having launched is not evidence: the launch stamp is written before the agent st
 creates the file with the first message, so a session closed on its folder-trust question never had
 a conversation and starts fresh. Claude removes old transcripts on its own schedule; a long-quiet
 session whose file was removed that way is blocked at restart and says where it looked.
-
-`stitchmux env-file` warns when a profile change moves the place the conversation is looked for.
 
 The search returns the located history alongside every project root that was inspected and any
 unavailability reasons. The session's current profile is included in the search scope even before a

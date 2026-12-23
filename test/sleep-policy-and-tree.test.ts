@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
+import { OwnedCodexProjection } from '../src/agent/codex/owned/projection.ts';
+import { OwnedCodexStatusWriter } from '../src/agent/codex/owned/status.ts';
 import { computeStamp, launchStaleReasons } from '../src/agent/launch/launchStamp.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
@@ -41,7 +50,8 @@ import {
 } from '../src/session/sleep/wakeStore.ts';
 import { tmuxArgv } from '../src/tmux/argv.ts';
 import codexFrames from './fixtures/codex-pane/v0.159.1.json';
-import { makeMachine, makeSession } from './helpers.ts';
+import { present } from './helpers/present.ts';
+import { inProfile, makeMachine, makeSession } from './helpers.ts';
 
 const dirs: string[] = [];
 function tempDir(prefix = 'stitchmux-sleep-policy-'): string {
@@ -104,13 +114,6 @@ describe('sessionProfileKey canonicalization and fail-closed envFile', () => {
     mkdirSync(realProfile, { recursive: true });
     symlinkSync(realProfile, linkProfile);
 
-    const envExplicitDefault = join(workdir, 'default.env');
-    writeFileSync(envExplicitDefault, `CLAUDE_CONFIG_DIR=${join(home, '.claude')}\n`);
-    const envReal = join(workdir, 'real.env');
-    writeFileSync(envReal, `CLAUDE_CONFIG_DIR=${realProfile}\n`);
-    const envLink = join(workdir, 'link.env');
-    writeFileSync(envLink, `CLAUDE_CONFIG_DIR=~/link-profile\n`);
-
     const m = makeMachine({ stateDir: join(home, 'state') });
     const unset = sessionProfileKey(
       makeSession({ name: 'a', agent: 'claude', dir: workdir }),
@@ -118,17 +121,32 @@ describe('sessionProfileKey canonicalization and fail-closed envFile', () => {
       home,
     );
     const explicitDot = sessionProfileKey(
-      makeSession({ name: 'b', agent: 'claude', dir: workdir, envFile: envExplicitDefault }),
+      makeSession({
+        name: 'b',
+        agent: 'claude',
+        dir: workdir,
+        profile: inProfile(join(home, '.claude')),
+      }),
       m,
       home,
     );
     const realKey = sessionProfileKey(
-      makeSession({ name: 'c', agent: 'claude', dir: workdir, envFile: envReal }),
+      makeSession({
+        name: 'c',
+        agent: 'claude',
+        dir: workdir,
+        profile: inProfile(realProfile),
+      }),
       m,
       home,
     );
     const linkKey = sessionProfileKey(
-      makeSession({ name: 'd', agent: 'claude', dir: workdir, envFile: envLink }),
+      makeSession({
+        name: 'd',
+        agent: 'claude',
+        dir: workdir,
+        profile: inProfile(linkProfile),
+      }),
       m,
       home,
     );
@@ -154,7 +172,12 @@ describe('sessionProfileKey canonicalization and fail-closed envFile', () => {
       home,
     );
     const customAuth = sessionProfileKey(
-      makeSession({ name: 'bedrock', agent: 'claude', dir: workdir, envFile: customAuthEnv }),
+      makeSession({
+        name: 'bedrock',
+        agent: 'claude',
+        dir: workdir,
+        envFile: customAuthEnv,
+      }),
       m,
       home,
     );
@@ -165,7 +188,9 @@ describe('sessionProfileKey canonicalization and fail-closed envFile', () => {
     );
 
     expect(oauth).toEqual({ key: 'claude:default' });
-    expect('key' in customAuth && customAuth.key.startsWith('claude:custom-auth:')).toBe(true);
+    expect('key' in customAuth && customAuth.key.startsWith('claude:custom-auth:')).toBe(
+      true,
+    );
     expect(customAuth).not.toEqual(oauth);
     expect('unavailable' in missing).toBe(true);
 
@@ -239,7 +264,12 @@ describe('evaluateSleepPolicy (pinned, minAwakePerProfile, healthy-only, forcePo
         checkIntervalSeconds: 60,
       },
     });
-    const pinned = makeSession({ name: 'agent-pin', agent: 'claude', dir: root, pinned: true });
+    const pinned = makeSession({
+      name: 'agent-pin',
+      agent: 'claude',
+      dir: root,
+      pinned: true,
+    });
     const a = makeSession({ name: 'agent-a', agent: 'claude', dir: root });
     const b = makeSession({ name: 'agent-b', agent: 'claude', dir: root });
     const promptPeer = makeSession({ name: 'agent-prompt', agent: 'claude', dir: root });
@@ -414,7 +444,12 @@ describe('classifyTuiProcessTree and loadDeclaredMcpSpecs', () => {
       snap(101, 100, 100, '/usr/local/bin/claude --resume 123'),
       snap(102, 101, 100, '/usr/local/bin/my-mcp --stdio'),
       snap(103, 101, 100, 'bunx -y @acme/mcp-helper@latest'),
-      snap(104, 103, 100, 'node /tmp/.bunx-123/node_modules/@acme/mcp-helper/dist/index.js'),
+      snap(
+        104,
+        103,
+        100,
+        'node /tmp/.bunx-123/node_modules/@acme/mcp-helper/dist/index.js',
+      ),
       snap(105, 101, 100, 'caffeinate -i'),
     ];
     const clean = classifyTuiProcessTree({
@@ -474,7 +509,7 @@ describe('classifyTuiProcessTree and loadDeclaredMcpSpecs', () => {
     expect(withProbe.processes.some((p) => p.pid === 199)).toBe(false);
   });
 
-  test('loadDeclaredMcpSpecs expands ~/ CLAUDE_CONFIG_DIR and respects enabledPlugins vs disabled/marketplaces', () => {
+  test('loadDeclaredMcpSpecs reads the profile of the session and respects enabledPlugins vs disabled/marketplaces', () => {
     const home = tempDir('stitchmux-mcp-plugins-');
     const workdir = join(home, 'repo');
     const altCfg = join(home, '.claude-alt');
@@ -502,7 +537,9 @@ describe('classifyTuiProcessTree and loadDeclaredMcpSpecs', () => {
     writeFileSync(
       join(enabledPluginDir, '.mcp.json'),
       JSON.stringify({
-        mcpServers: { goodTool: { command: '/usr/local/bin/good-mcp', args: ['--stdio'] } },
+        mcpServers: {
+          goodTool: { command: '/usr/local/bin/good-mcp', args: ['--stdio'] },
+        },
       }),
     );
     writeFileSync(
@@ -518,11 +555,14 @@ describe('classifyTuiProcessTree and loadDeclaredMcpSpecs', () => {
       }),
     );
 
-    const envFile = join(workdir, 'alt.env');
-    writeFileSync(envFile, 'CLAUDE_CONFIG_DIR=~/.claude-alt\n');
     const m = makeMachine({ stateDir: join(home, 'state') });
     const specs = loadDeclaredMcpSpecs(
-      makeSession({ name: 'a', agent: 'claude', dir: workdir, envFile }),
+      makeSession({
+        name: 'a',
+        agent: 'claude',
+        dir: workdir,
+        profile: inProfile(join(home, '.claude-alt')),
+      }),
       m,
       home,
     );
@@ -530,7 +570,9 @@ describe('classifyTuiProcessTree and loadDeclaredMcpSpecs', () => {
   });
 
   test('matchesAnyMcpSpec enforces strict flag/runtime/cache-marker boundaries', () => {
-    const flagOnlyBun: DeclaredMcpSpec[] = [{ name: 'bunFlag', command: 'bun', args: ['--stdio'] }];
+    const flagOnlyBun: DeclaredMcpSpec[] = [
+      { name: 'bunFlag', command: 'bun', args: ['--stdio'] },
+    ];
     expect(matchesAnyMcpSpec('bun test', flagOnlyBun)).toBe(false);
     expect(matchesAnyMcpSpec('bun --stdio', flagOnlyBun)).toBe(true);
 
@@ -542,18 +584,28 @@ describe('classifyTuiProcessTree and loadDeclaredMcpSpecs', () => {
     ];
     // Generic workspace node_modules without launcher cache marker must NOT match.
     expect(
-      matchesAnyMcpSpec('node /tmp/project/node_modules/@acme/mcp-helper/index.js', bunxSpec),
+      matchesAnyMcpSpec(
+        'node /tmp/project/node_modules/@acme/mcp-helper/index.js',
+        bunxSpec,
+      ),
     ).toBe(false);
     expect(
-      matchesAnyMcpSpec('node /tmp/.bunx-99/node_modules/@acme/mcp-helper/index.js', bunxSpec),
+      matchesAnyMcpSpec(
+        'node /tmp/.bunx-99/node_modules/@acme/mcp-helper/index.js',
+        bunxSpec,
+      ),
     ).toBe(true);
 
     // uvx --python <ver> must extract package name, not python version.
     const uvxSpec: DeclaredMcpSpec[] = [
       { name: 'docs', command: 'uvx', args: ['--python', '3.12', 'mcp-docs-server'] },
     ];
-    expect(matchesAnyMcpSpec('python3 /tmp/.cache/uv/mcp-docs-server/run.py', uvxSpec)).toBe(true);
-    expect(matchesAnyMcpSpec('python3 /tmp/.cache/uv/other/3.12.py', uvxSpec)).toBe(false);
+    expect(
+      matchesAnyMcpSpec('python3 /tmp/.cache/uv/mcp-docs-server/run.py', uvxSpec),
+    ).toBe(true);
+    expect(matchesAnyMcpSpec('python3 /tmp/.cache/uv/other/3.12.py', uvxSpec)).toBe(
+      false,
+    );
   });
 });
 
@@ -656,7 +708,10 @@ describe('computeIdleAnchorMs, wakeStore LRU eviction, backfill, lifecycle block
     const legacy = makeSession({ name: 'agent-a', agent: 'claude', dir: root });
     await writeSessionsUnlocked(m, [legacy]);
 
-    const stampBefore = { ...computeStamp(legacy, m, '/usr/local/bin/stitchmux'), ts: Date.now() };
+    const stampBefore = {
+      ...computeStamp(legacy, m, '/usr/local/bin/stitchmux'),
+      ts: Date.now(),
+    };
     await writeLifecycleBlock(m, {
       name: legacy.name,
       agent: legacy.agent,
@@ -676,9 +731,9 @@ describe('computeIdleAnchorMs, wakeStore LRU eviction, backfill, lifecycle block
     expect(updated.pinned).toBe(true);
 
     // Neither registrationGeneration nor pinned invalidates LaunchStamp.
-    expect(launchStaleReasons(stampBefore, updated, m, '/usr/local/bin/stitchmux').reasons).toEqual(
-      [],
-    );
+    expect(
+      launchStaleReasons(stampBefore, updated, m, '/usr/local/bin/stitchmux').reasons,
+    ).toEqual([]);
 
     // Legacy LifecycleBlock with generation === undefined still matches after backfill!
     expect(readLifecycleBlockForSession(m, updated)?.error).toBe('legacy crash');
@@ -716,7 +771,11 @@ describe('computeIdleAnchorMs, wakeStore LRU eviction, backfill, lifecycle block
     for (let i = 0; i < WAKE_JOURNAL_CAPACITY; i++) {
       const sleepOp = crypto.randomUUID();
       if (i === 100) {
-        journal.push({ operationId: staleNullOp, sleepOperationId: sleepOp, result: null });
+        journal.push({
+          operationId: staleNullOp,
+          sleepOperationId: sleepOp,
+          result: null,
+        });
       } else {
         const wakeOp = crypto.randomUUID();
         journal.push({
@@ -749,8 +808,6 @@ describe('computeIdleAnchorMs, wakeStore LRU eviction, backfill, lifecycle block
   });
 
   test('native idleProof rejects PID-reused background process whose startTime differs from ownership.baseline', async () => {
-    const { OwnedCodexProjection } = await import('../src/agent/codex/owned/projection.ts');
-    const { OwnedCodexStatusWriter } = await import('../src/agent/codex/owned/status.ts');
     const root = tempDir('stitchmux-pid-reuse-');
     const tmuxBin = Bun.which('tmux');
     if (tmuxBin === null) throw Error('tmux is required');
@@ -887,7 +944,10 @@ describe('computeIdleAnchorMs, wakeStore LRU eviction, backfill, lifecycle block
         m,
         {
           target: managedPeer(m.rcPrefix, s),
-          registrationGeneration: s.registrationGeneration as string,
+          registrationGeneration: present(
+            s.registrationGeneration,
+            's.registrationGeneration',
+          ),
           operationId: opId,
           revision: rev,
           forcePolicy: true,

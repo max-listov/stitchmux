@@ -16,12 +16,14 @@ const PackageSchema = z.looseObject({
 
 /**
  * The package's entry points: the contract and the injected-transport client (loads in a browser),
- * the client over the local daemon's socket, and the monitoring snapshot reader.
+ * the client over the local daemon's socket, the monitoring snapshot reader, and what an installer
+ * has to know about StitchMux.
  */
 const ENTRIES = {
   '.': join(ROOT, 'src/client.ts'),
   './socket': join(ROOT, 'src/client-socket.ts'),
   './monitoring': join(ROOT, 'src/monitoring-reader.ts'),
+  './product': join(ROOT, 'src/product.ts'),
 } as const;
 
 /** Modules the client package must never reach, directly or transitively. */
@@ -93,7 +95,10 @@ export async function packageClient(
         description:
           'The StitchMux client: the control contract and schemas with an injected-transport client (browser-safe), a client over the local daemon socket, and monitoring snapshots.',
         license: 'MIT',
-        repository: { type: 'git', url: 'git+https://github.com/max-listov/stitchmux.git' },
+        repository: {
+          type: 'git',
+          url: 'git+https://github.com/max-listov/stitchmux.git',
+        },
         publishConfig: { access: 'public', registry: NPM_REGISTRY },
       },
       files: {
@@ -108,8 +113,8 @@ export async function packageClient(
       },
       proof: {
         allowPrerelease: ['stitchkit'],
-        browserEntries: ['.'],
-        typecheck: [join(ROOT, 'scripts/client-consumer-probe.ts')],
+        browserEntries: ['.', './product'],
+        typecheck: [join(ROOT, 'scripts/client-consumer.typecheck.ts')],
         exports: {
           '.': [
             'AttributedActorSchema',
@@ -159,7 +164,11 @@ export async function packageClient(
             'sampleExternalClock',
             'totalTokensOf',
           ],
-          './socket': ['ControlClientOptionsSchema', 'createControlClient', 'createControlProxy'],
+          './socket': [
+            'ControlClientOptionsSchema',
+            'createControlClient',
+            'createControlProxy',
+          ],
           './monitoring': [
             'MONITORING_READER_VERSION',
             'MonitoringSnapshotReadSchema',
@@ -171,7 +180,8 @@ export async function packageClient(
     });
 
     const browser = built.proof.browser;
-    if (browser?.entries[0] !== '.') throw new Error('Missing browser proof for the client root');
+    if (browser?.entries[0] !== '.')
+      throw new Error('Missing browser proof for the client root');
     const expectedName = `stitchmux-client-${targetVersion}.tgz`;
     if (basename(built.tarball) !== expectedName) {
       throw new Error(`Unexpected client archive: ${built.tarball}`);
@@ -213,14 +223,18 @@ if (import.meta.main) {
       destination = arg;
     } else {
       throw new Error(
-        `usage: bun scripts/package-client.ts <output-directory> [--version <semver>]`,
+        'usage: bun scripts/package-client.ts <output-directory> [--version <semver>]',
       );
     }
   }
   if (!destination) {
-    throw new Error('usage: bun scripts/package-client.ts <output-directory> [--version <semver>]');
+    throw new Error(
+      'usage: bun scripts/package-client.ts <output-directory> [--version <semver>]',
+    );
   }
   console.log(
-    JSON.stringify(await packageClient(destination, version !== undefined ? { version } : {})),
+    JSON.stringify(
+      await packageClient(destination, version !== undefined ? { version } : {}),
+    ),
   );
 }

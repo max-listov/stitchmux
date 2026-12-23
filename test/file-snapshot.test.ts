@@ -123,8 +123,8 @@ test('registry notices another writer and promoted journal, and returns owned ob
 test('config parsing is quiet, another writer is immediately visible, env remains live and malformed replacement fails', async () => {
   const root = mkdtempSync('/tmp/stitchmux-config-snapshot-');
   const path = join(root, 'machine.json');
-  const original = process.env.STITCHMUX_CONFIG,
-    prefix = process.env.STITCHMUX_RC_PREFIX;
+  const original = process.env.STITCHMUX_CONFIG;
+  const prefix = process.env.STITCHMUX_RC_PREFIX;
   try {
     process.env.STITCHMUX_CONFIG = path;
     delete process.env.STITCHMUX_RC_PREFIX;
@@ -162,7 +162,11 @@ test('config parsing is quiet, another writer is immediately visible, env remain
     // Replacing an invalid byte with U+FFFD would turn this into valid config.
     writeFileSync(
       path,
-      Buffer.concat([Buffer.from('{"projectsDir":"'), Buffer.from([0xff]), Buffer.from('"}')]),
+      Buffer.concat([
+        Buffer.from('{"projectsDir":"'),
+        Buffer.from([0xff]),
+        Buffer.from('"}'),
+      ]),
     );
     expect(() => loadMachineConfig()).toThrow(/UTF-8/i);
     writeFileSync(path, JSON.stringify(config));

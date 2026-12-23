@@ -22,7 +22,7 @@ import {
   type NativeContinuation,
 } from './messageOperationSchema.ts';
 
-export function messageOperationFailure(): never {
+function messageOperationFailure(): never {
   throw refusals.errors.MESSAGE_EVIDENCE_UNAVAILABLE({
     message: 'Message evidence is unavailable',
   });
@@ -37,10 +37,13 @@ export function isPeerLetterPrincipal(principal: ChatPrincipal): boolean {
 }
 
 /** Deterministic receipt fingerprint for a peer letter written through the chat ledger. */
-export function peerMessageFingerprint(
+function peerMessageFingerprint(
   msg: Pick<ChatMessage, 'id' | 'from' | 'to' | 'ts' | 'body' | 'controlFingerprint'>,
 ): string {
-  if (msg.controlFingerprint !== undefined && /^[0-9a-f]{64}$/.test(msg.controlFingerprint)) {
+  if (
+    msg.controlFingerprint !== undefined &&
+    /^[0-9a-f]{64}$/.test(msg.controlFingerprint)
+  ) {
     return msg.controlFingerprint;
   }
   return createHash('sha256')
@@ -55,7 +58,10 @@ export function peerMessageFingerprint(
     )
     .digest('hex');
 }
-export function readMessageJournal(m: MachineConfig, s: Session): MessageOperationJournal | null {
+export function readMessageJournal(
+  m: MachineConfig,
+  s: Session,
+): MessageOperationJournal | null {
   const path = join(managedRuntimeRoot(m, s), 'message-receipts.json');
   if (!lstatExists(path)) return null;
   const journal = MessageOperationJournalSchema.parse(
@@ -144,7 +150,8 @@ export function prepareMessageOperation(
   );
   if (journal.records.length >= MESSAGE_OPERATION_LIMITS.records) {
     const index = journal.records.findIndex((record) => record.expiresAt !== null);
-    if (index < 0) throw refusals.errors.CAPACITY({ message: 'Message evidence capacity reached' });
+    if (index < 0)
+      throw refusals.errors.CAPACITY({ message: 'Message evidence capacity reached' });
     journal.records.splice(index, 1);
   }
   journal.records.push({
@@ -236,6 +243,14 @@ export function syncInputContinuationsBestEffort(
   }
 }
 
+/** The receipt of the letter a turn began with, whose end is also the end for a letter that joined it. */
+export function messageOfTurn(
+  journal: MessageOperationJournal | null,
+  turnId: string,
+): MessageOperationRecord | undefined {
+  return journal?.records.find((record) => record.turnId === turnId);
+}
+
 /** Correlation evidence derived from canonical native admissions, never an execution queue. */
 export function projectMessageContinuation(
   m: MachineConfig,
@@ -323,7 +338,8 @@ export function removeUnadmittedMessageOperation(
   const index = journal.records.findIndex((item) => item.messageId === messageId);
   if (index < 0) return false;
   const record = journal.records[index];
-  if (!record || record.turnId !== null || !UNADMITTED_PHASES.has(record.phase)) return false;
+  if (!record || record.turnId !== null || !UNADMITTED_PHASES.has(record.phase))
+    return false;
   journal.records.splice(index, 1);
   write(m, s, journal);
   return true;

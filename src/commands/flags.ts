@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { COMMANDS, type FlagSpec, usageLine } from './help.ts';
+import { COMMANDS, type FlagSpec, type HelpEntry, usageLine } from './help.ts';
 
 /**
  * One way to read a command line, declared next to the help that describes it.
@@ -20,6 +20,8 @@ export class UsageError extends Error {}
 
 export interface ParsedFlags {
   positionals: string[];
+  /** One the command requires, by its place: `positionals` declared in range means it is there. */
+  required(index: number): string;
   /** The arguments as given, without the positional ones — what a command forwards to a peer
    *  alongside the target it resolved. */
   flagArgs: string[];
@@ -27,21 +29,28 @@ export interface ParsedFlags {
   str(name: string): string | undefined;
   int(name: string): number | undefined;
   list(name: string): string[];
+  /** A list flag's values as given: a path may hold a comma. */
+  each(name: string): string[];
 }
 
-function specOf(verb: string): readonly FlagSpec[] {
+function declaredCommand(verb: string): HelpEntry {
   const entry = COMMANDS.find((command) => command.verb === verb);
   if (entry === undefined) throw new Error(`no command '${verb}' to read flags for`);
-  return entry.flags ?? [];
+  return entry;
 }
 
+const longNameOf = (word: string): string => word.replace(/^--/, '').replace(/=.*/s, '');
+
 export function parseFlags(
-  verb: string,
+  /** A command of `COMMANDS` by its verb, or the declaration of a subcommand its owner keeps. */
+  command: string | HelpEntry,
   args: readonly string[],
   /** How many positional arguments the command takes, inclusive. Default: any number. */
   positionals: [min: number, max: number] = [0, Number.POSITIVE_INFINITY],
 ): ParsedFlags {
-  const spec = specOf(verb);
+  const entry = typeof command === 'string' ? declaredCommand(command) : command;
+  const { verb } = entry;
+  const spec = entry.flags ?? [];
   const options: Record<
     string,
     { type: 'boolean' | 'string'; short?: string; multiple?: boolean }
@@ -67,15 +76,14 @@ export function parseFlags(
   const flagTokens: string[] = [];
   const positionalWords: string[] = [];
   const positionalAt = new Set<number>();
-  for (let index = 0; index < args.length; index++) {
-    const word = args[index] as string;
-    if (word === '--') {
-      for (let rest = index + 1; rest < args.length; rest++) {
-        positionalWords.push(args[rest] as string);
-        positionalAt.add(rest);
-      }
+  const end = args.indexOf('--');
+  let taken = -1;
+  for (const [index, word] of args.entries()) {
+    if (index <= taken) continue;
+    if (end !== -1 && index >= end) {
+      if (index > end) positionalWords.push(word);
       positionalAt.add(index);
-      break;
+      continue;
     }
     const long = word.startsWith('--');
     const short = byShort.get(word);
@@ -84,10 +92,10 @@ export function parseFlags(
       positionalAt.add(index);
       continue;
     }
-    const longName = word.slice(2).split('=')[0] as string;
+    const longName = longNameOf(word);
     if (long && longName.length === 1)
       throw new UsageError(
-        `Unknown option '${word}' (did you mean -${longName}?)\n${usageLine(verb)}`,
+        `Unknown option '${word}' (did you mean -${longName}?)\n${usageLine(entry)}`,
       );
     const flag = long ? byName.get(longName) : short;
     if (flag === undefined || flag.kind === 'boolean' || word.includes('=')) {
@@ -96,27 +104,33 @@ export function parseFlags(
     }
     const value = args[index + 1];
     if (value === undefined || value.startsWith('--'))
-      throw new UsageError(`--${flag.name} needs a value\n${usageLine(verb)}`);
+      throw new UsageError(`--${flag.name} needs a value\n${usageLine(entry)}`);
     flagTokens.push(`--${flag.name}=${value}`);
-    index++;
+    taken = index + 1;
   }
   // A flag that is not a list, given twice, has no single meaning: which one the caller meant is not
   // something to decide for them by keeping the last.
   const seen = new Set<string>();
   for (const token of flagTokens) {
     const flag = token.startsWith('--')
-      ? byName.get(token.slice(2).split('=')[0] as string)
+      ? byName.get(longNameOf(token))
       : byShort.get(token);
     if (flag === undefined || flag.kind === 'list') continue;
-    if (seen.has(flag.name)) throw new UsageError(`--${flag.name} given twice\n${usageLine(verb)}`);
+    if (seen.has(flag.name))
+      throw new UsageError(`--${flag.name} given twice\n${usageLine(entry)}`);
     seen.add(flag.name);
   }
   let parsed: ReturnType<typeof parseArgs>;
   try {
-    parsed = parseArgs({ args: flagTokens, options, strict: true, allowPositionals: false });
+    parsed = parseArgs({
+      args: flagTokens,
+      options,
+      strict: true,
+      allowPositionals: false,
+    });
   } catch (error) {
     const reason = error instanceof Error ? error.message.split('\n')[0] : String(error);
-    throw new UsageError(`${reason}\n${usageLine(verb)}`);
+    throw new UsageError(`${reason}\n${usageLine(entry)}`);
   }
   parsed.positionals = positionalWords;
   const [min, max] = positionals;
@@ -126,9 +140,9 @@ export function parseFlags(
       count < min
         ? `missing ${min === max ? '' : 'a required '}argument`
         : `unexpected argument '${parsed.positionals[max] ?? ''}'`;
-    throw new UsageError(`${what}\n${usageLine(verb)}`);
+    throw new UsageError(`${what}\n${usageLine(entry)}`);
   }
-  const values = parsed.values as Record<string, string | boolean | string[] | undefined>;
+  const { values } = parsed;
   const ints = new Map<string, number>();
   for (const flag of spec) {
     if (flag.kind !== 'int') continue;
@@ -140,7 +154,7 @@ export function parseFlags(
     const max = flag.max ?? Number.MAX_SAFE_INTEGER;
     if (!/^-?\d+$/.test(text) || !Number.isSafeInteger(n) || n < min || n > max)
       throw new UsageError(
-        `--${flag.name} expects a whole number${flag.min !== undefined ? ` from ${min}` : ''}${flag.max !== undefined ? ` to ${max}` : ''}, got '${text}'\n${usageLine(verb)}`,
+        `--${flag.name} expects a whole number${flag.min !== undefined ? ` from ${min}` : ''}${flag.max !== undefined ? ` to ${max}` : ''}, got '${text}'\n${usageLine(entry)}`,
       );
     ints.set(flag.name, n);
   }
@@ -150,6 +164,12 @@ export function parseFlags(
   };
   return {
     positionals: parsed.positionals,
+    required: (index) => {
+      const word = parsed.positionals[index];
+      if (word === undefined)
+        throw new UsageError(`missing a required argument\n${usageLine(entry)}`);
+      return word;
+    },
     flagArgs: args.filter((_, index) => !positionalAt.has(index)),
     bool: (name) => {
       declared(name);
@@ -167,7 +187,14 @@ export function parseFlags(
     list: (name) => {
       declared(name);
       const value = values[name];
-      return Array.isArray(value) ? value.flatMap((item) => item.split(',')).filter(Boolean) : [];
+      return Array.isArray(value)
+        ? value.flatMap((item) => String(item).split(',')).filter(Boolean)
+        : [];
+    },
+    each: (name) => {
+      declared(name);
+      const value = values[name];
+      return Array.isArray(value) ? value.map(String) : [];
     },
   };
 }

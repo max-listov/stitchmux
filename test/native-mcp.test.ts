@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { nativeMcpServers } from '../src/agent/claude/native/mcp.ts';
 import { runtimeCapabilities } from '../src/runtime/capabilities.ts';
+import { offTheWire } from './helpers/present.ts';
 
 /**
  * MCP servers of a session. What is NOT carried is the point: the configuration holds the URL, the
@@ -9,14 +10,14 @@ import { runtimeCapabilities } from '../src/runtime/capabilities.ts';
 
 test('a server is reported without any of its configuration', () => {
   const [server] = nativeMcpServers([
-    {
+    offTheWire({
       name: 'notes',
       status: 'connected',
       scope: 'user',
       tools: [{}, {}],
       // A real report also carries `config` with the server URL and headers; it is not read.
       config: { url: 'https://example.test/mcp', headers: { authorization: 'secret' } },
-    } as never,
+    }),
   ]);
   expect(server).toEqual({
     name: 'notes',
@@ -48,6 +49,8 @@ test('a failed server keeps the sentence that explains it', () => {
 });
 
 test('MCP control is declared for the native mode alone', () => {
-  expect(runtimeCapabilities({ agent: 'claude', runtime: 'native' }).mcpControl).toBe(true);
+  expect(runtimeCapabilities({ agent: 'claude', runtime: 'native' }).mcpControl).toBe(
+    true,
+  );
   expect(runtimeCapabilities({ agent: 'claude', runtime: 'tui' }).mcpControl).toBe(false);
 });

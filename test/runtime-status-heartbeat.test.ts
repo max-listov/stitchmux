@@ -41,7 +41,12 @@ test('every heartbeat remains fresh; state changes and disconnect publish immedi
     expect(JSON.parse(readFileSync(path, 'utf8')).sequence).toBe(2);
     await writer.write({ ...base, sequence: 3, state: 'working' });
     expect(JSON.parse(readFileSync(path, 'utf8')).state).toBe('working');
-    await writer.write({ ...base, sequence: 4, connected: false, reason: 'disconnected' });
+    await writer.write({
+      ...base,
+      sequence: 4,
+      connected: false,
+      reason: 'disconnected',
+    });
     expect(JSON.parse(readFileSync(path, 'utf8')).connected).toBe(false);
     await expect(writer.write({ ...base, observedAt: 'invalid' })).rejects.toThrow();
     await writer.write(base);

@@ -17,7 +17,7 @@ export const LOGIN_WARN_MS = 3 * 24 * 60 * 60 * 1000;
  * profile file `.claude.json`, which a sign-in also rewrites, is the evidence. That file is written
  * on other occasions too, which costs at most one extra status call for a profile already failing.
  */
-export function loginFiles(
+function loginFiles(
   m: Pick<MachineConfig, 'projectsDir'>,
   target: Pick<ProbeTarget, 'provider' | 'home' | 'envFile'>,
   home: string = HOME,
@@ -31,7 +31,8 @@ export function loginFiles(
     );
     return [join(home, '.claude', '.credentials.json'), profile.globalConfigFile];
   }
-  if (target.provider === 'codex') return [join(target.home ?? join(home, '.codex'), 'auth.json')];
+  if (target.provider === 'codex')
+    return [join(target.home ?? join(home, '.codex'), 'auth.json')];
   return [];
 }
 

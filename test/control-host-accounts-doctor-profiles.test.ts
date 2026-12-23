@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ApiError } from 'stitchkit';
+import { z } from 'zod';
 import { servicePrincipal } from '../src/chat/identity.ts';
 import { controlHostContract } from '../src/control/grants/hostContract.ts';
 import {
@@ -29,6 +30,8 @@ import { ManagedRuntimeStatusWriter } from '../src/runtime/status.ts';
 import { appendSession } from '../src/session/registry.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { VERSION } from '../src/util/version.ts';
+import { present } from './helpers/present.ts';
+import { makeMachine } from './helpers.ts';
 
 async function catchApiError(run: () => Promise<unknown>): Promise<ApiError> {
   try {
@@ -95,7 +98,10 @@ async function writeLiveNativeSpend(
     machine: m.rcPrefix,
     session: session.name,
     threadId: session.uuid,
-    registrationGeneration: session.registrationGeneration as string,
+    registrationGeneration: present(
+      session.registrationGeneration,
+      'session.registrationGeneration',
+    ),
     generation: crypto.randomUUID(),
     sequence: 1,
     pid: process.pid,
@@ -112,7 +118,7 @@ async function writeLiveNativeSpend(
     nativeItems: [],
     pendingRequests: [],
     nativeSelection: null,
-    nativeSession: session.nativeSession as { runtime: 'claude'; id: string; version: string },
+    nativeSession: session.nativeSession,
     account: {
       label: accountEmail,
       organization: null,
@@ -143,9 +149,9 @@ test('new controlHostContract operations never leak into wireControlDescriptor a
   for (const op of expectedNewOps) {
     expect(op in controlHostContract.endpoints).toBe(true);
     expect(wireOps.has(op)).toBe(false);
-    expect(() => refuseOutsideService(wireCaller, controlHostContract.meta.prefix, op)).toThrow(
-      /not part of the declared service/,
-    );
+    expect(() =>
+      refuseOutsideService(wireCaller, controlHostContract.meta.prefix, op),
+    ).toThrow(/not part of the declared service/);
   }
 
   const defaults = new Set<string>(DEFAULT_APP_GRANT_OPERATIONS);
@@ -198,7 +204,10 @@ test('account.list, account.probe and watchAccounts strictly isolate two apps, e
   }
 
   const fakeAgy = makeExecutable(join(binDir, 'agy'), '#!/bin/sh\necho "1.5.18"\n');
-  const fakeClaude = makeExecutable(join(binDir, 'claude'), '#!/bin/sh\necho "2.1.332"\n');
+  const fakeClaude = makeExecutable(
+    join(binDir, 'claude'),
+    '#!/bin/sh\necho "2.1.332"\n',
+  );
   const fakeTmux = makeExecutable(join(binDir, 'tmux'), '#!/bin/sh\necho "tmux 3.5"\n');
 
   writeFileSync(
@@ -295,7 +304,7 @@ test('account.list, account.probe and watchAccounts strictly isolate two apps, e
     failures: 0,
   });
 
-  const m: MachineConfig = {
+  const m: MachineConfig = makeMachine({
     rcPrefix: 'host-a',
     stateDir,
     projectsDir: join(root, 'projects'),
@@ -314,7 +323,7 @@ test('account.list, account.probe and watchAccounts strictly isolate two apps, e
       'ag-unsigned': { dataDir: agyUnsignedDir },
     },
     quota: { probe: 'auto', refreshMinutes: 15 },
-  } as unknown as MachineConfig;
+  });
 
   const alphaSession = makeNativeClaudeSession({
     name: 'alpha-worker',
@@ -431,18 +440,24 @@ test('account.list, account.probe and watchAccounts strictly isolate two apps, e
       expect(alphaAccounts.accounts.map((a) => a.costUsd)).not.toContain(42.5);
       expect(alphaAccounts.accounts.map((a) => a.costUsd)).not.toContain(99);
 
-      const alphaPrimary = alphaAccounts.accounts.find((a) => a.label === 'alpha@example.com');
+      const alphaPrimary = alphaAccounts.accounts.find(
+        (a) => a.label === 'alpha@example.com',
+      );
       expect(alphaPrimary?.sessions).toEqual(['host-a:alpha-worker']);
       expect(alphaPrimary?.costUsd).toBe(1.75);
 
       // Shared profile still isolates sessions, profile session counts and costUsd per app!
-      const alphaShared = alphaAccounts.accounts.find((a) => a.label === 'shared@example.com');
+      const alphaShared = alphaAccounts.accounts.find(
+        (a) => a.label === 'shared@example.com',
+      );
       expect(alphaShared?.sessions).toEqual(['host-a:alpha-shared-worker']);
       expect(alphaShared?.costUsd).toBe(3.25);
       expect(alphaShared?.profiles[0]?.sessions).toBe(1);
 
       // ProjectedPlanLimits reports antigravity provider, stale and expired accurately.
-      const alphaAg = alphaAccounts.accounts.find((a) => a.label === 'ag-alpha@example.com');
+      const alphaAg = alphaAccounts.accounts.find(
+        (a) => a.label === 'ag-alpha@example.com',
+      );
       expect(alphaAg?.provider).toBe('antigravity');
       expect(alphaAg?.limits?.stale).toBe(true);
       expect(alphaAg?.limits?.windows[0]?.expired).toBe(true);
@@ -457,7 +472,9 @@ test('account.list, account.probe and watchAccounts strictly isolate two apps, e
       expect(betaAccounts.accounts.map((a) => a.costUsd)).not.toContain(1.75);
       expect(betaAccounts.accounts.map((a) => a.costUsd)).not.toContain(3.25);
 
-      const betaShared = betaAccounts.accounts.find((a) => a.label === 'shared@example.com');
+      const betaShared = betaAccounts.accounts.find(
+        (a) => a.label === 'shared@example.com',
+      );
       expect(betaShared?.sessions).toEqual(['host-a:beta-shared-worker']);
       expect(betaShared?.costUsd).toBe(99);
       expect(betaShared?.profiles[0]?.sessions).toBe(1);
@@ -465,8 +482,12 @@ test('account.list, account.probe and watchAccounts strictly isolate two apps, e
       // 2. watchAccounts initial baseline per app + non-invasive account.probe push + quiet foreign stream.
       const alphaWatchCtrl = new AbortController();
       const betaWatchCtrl = new AbortController();
-      const alphaStream = await alpha.watchAccounts.withOptions({ signal: alphaWatchCtrl.signal });
-      const betaStream = await beta.watchAccounts.withOptions({ signal: betaWatchCtrl.signal });
+      const alphaStream = await alpha.watchAccounts.withOptions({
+        signal: alphaWatchCtrl.signal,
+      });
+      const betaStream = await beta.watchAccounts.withOptions({
+        signal: betaWatchCtrl.signal,
+      });
       const alphaIter = alphaStream[Symbol.asyncIterator]();
       const betaIter = betaStream[Symbol.asyncIterator]();
 
@@ -474,19 +495,27 @@ test('account.list, account.probe and watchAccounts strictly isolate two apps, e
       const betaInit = await betaIter.next();
       expect(alphaInit.done).toBe(false);
       expect(betaInit.done).toBe(false);
-      if (alphaInit.done || betaInit.done) throw new Error('Expected initial watchAccounts frames');
+      if (alphaInit.done || betaInit.done)
+        throw new Error('Expected initial watchAccounts frames');
       expect(JSON.stringify(alphaInit.value)).not.toContain('beta@example.com');
       expect(JSON.stringify(betaInit.value)).not.toContain('alpha@example.com');
 
       // Disallowed profile probe is refused with 403 FORBIDDEN.
       const forbiddenProbe = await catchApiError(() =>
-        alpha['account.probe']({ provider: 'antigravity', profile: 'ag-beta', force: true }),
+        alpha['account.probe']({
+          provider: 'antigravity',
+          profile: 'ag-beta',
+          force: true,
+        }),
       );
       expect(forbiddenProbe.status).toBe(403);
       expect(forbiddenProbe.code).toBe('FORBIDDEN');
 
       // Allowed antigravity probe: skips ag-unsigned fail-closed (never calls probeAccount!) and probes ag-alpha.
-      const probeResult = await alpha['account.probe']({ provider: 'antigravity', force: true });
+      const probeResult = await alpha['account.probe']({
+        provider: 'antigravity',
+        force: true,
+      });
       expect(probedKeys).toEqual([`antigravity:${agyAlphaDir}`]);
       expect(probeResult.outcomes.find((o) => o.profile === 'ag-unsigned')).toEqual({
         key: `antigravity:${agyUnsignedDir}`,
@@ -507,12 +536,16 @@ test('account.list, account.probe and watchAccounts strictly isolate two apps, e
       const alphaNext = await Promise.race([
         alphaIter.next(),
         Bun.sleep(2_000).then(() => {
-          throw new Error('Timed out waiting for watchAccounts update after account.probe');
+          throw new Error(
+            'Timed out waiting for watchAccounts update after account.probe',
+          );
         }),
       ]);
       expect(alphaNext.done).toBe(false);
       if (alphaNext.done) throw new Error('Expected updated watchAccounts snapshot');
-      const updatedAg = alphaNext.value.accounts.find((a) => a.label === 'ag-alpha@example.com');
+      const updatedAg = alphaNext.value.accounts.find(
+        (a) => a.label === 'ag-alpha@example.com',
+      );
       expect(updatedAg?.limits?.stale).toBe(false);
       expect(updatedAg?.limits?.windows[0]?.percent).toBe(12);
 
@@ -524,7 +557,9 @@ test('account.list, account.probe and watchAccounts strictly isolate two apps, e
       expect(betaQuiet).toBe('quiet');
 
       // 3. grant.revoke immediately aborts alpha's active watchAccounts stream.
-      const revokeReceipt = await owner['grant.revoke']({ grantId: alphaIssued.grant.grantId });
+      const revokeReceipt = await owner['grant.revoke']({
+        grantId: alphaIssued.grant.grantId,
+      });
       expect(revokeReceipt.revokedGrantIds).toEqual([alphaIssued.grant.grantId]);
       expect(revokeReceipt.abortedStreams).toBe(1);
       const afterRevoke = await Promise.race([
@@ -569,7 +604,7 @@ test('host.doctor detects conflicting agy versions on synthetic PATH and reports
   );
   const tmuxBin = makeExecutable(join(dirA, 'tmux'), '#!/bin/sh\necho "tmux 3.5a"\n');
 
-  const m: MachineConfig = {
+  const m: MachineConfig = makeMachine({
     rcPrefix: 'host-a',
     stateDir,
     projectsDir: join(root, 'projects'),
@@ -578,7 +613,7 @@ test('host.doctor detects conflicting agy versions on synthetic PATH and reports
     codexBin: join(root, 'missing-codex'),
     antigravityBin: agyOld,
     antigravityDataDir: join(root, 'agy-empty'),
-  } as unknown as MachineConfig;
+  });
 
   const publisher = new ControlPublisher(m);
   const control = createControlServer(
@@ -607,10 +642,15 @@ test('host.doctor detects conflicting agy versions on synthetic PATH and reports
     expect(agyConflict?.binaryName).toBe('agy');
     expect(agyConflict?.configuredPath).toBe(agyOld);
     expect(agyConflict?.configuredVersion).toBe('1.5.14');
-    expect(agyConflict?.candidates.map((c) => c.version).sort()).toEqual(['1.5.14', '1.5.18']);
+    expect(agyConflict?.candidates.map((c) => c.version).sort()).toEqual([
+      '1.5.14',
+      '1.5.18',
+    ]);
     expect(agyConflict?.candidates.map((c) => c.path)).toContain(agyNew);
 
-    const reasonsByProvider = new Map(report.unconfiguredReasons.map((r) => [r.provider, r.code]));
+    const reasonsByProvider = new Map(
+      report.unconfiguredReasons.map((r) => [r.provider, r.code]),
+    );
     expect(reasonsByProvider.get('opencode')).toBe('binary-not-found');
     expect(reasonsByProvider.get('codex')).toBe('binary-missing');
     expect(reasonsByProvider.get('antigravity')).toBe('auth-unavailable');
@@ -692,7 +732,7 @@ exit 1
   );
   const fakeTmux = makeExecutable(join(binDir, 'tmux'), '#!/bin/sh\necho "tmux 3.5"\n');
 
-  const m: MachineConfig = {
+  const m: MachineConfig = makeMachine({
     rcPrefix: 'host-a',
     bootLabel: 'com.stitchmux.test-daemon',
     tmuxSocket: 'test-doctor-socket',
@@ -704,7 +744,7 @@ exit 1
     tmuxBin: fakeTmux,
     antigravityBin: fakeAgy18,
     antigravityDataDir: join(root, 'agy-default'),
-  } as unknown as MachineConfig;
+  });
 
   const publisher = new ControlPublisher(m);
   const control = createControlServer(
@@ -726,7 +766,10 @@ exit 1
       appId: 'app-readonly',
       profiles: ['antigravity:staging'],
     });
-    const readonlyClient = createControlClient({ socket, grantToken: readonlyGrant.token });
+    const readonlyClient = createControlClient({
+      socket,
+      grantToken: readonlyGrant.token,
+    });
     try {
       for (const call of [
         () =>
@@ -735,7 +778,11 @@ exit 1
             profile: 'staging',
             directory: join(root, 'ag-staging'),
           }),
-        () => readonlyClient['profile.authStart']({ agent: 'antigravity', profile: 'staging' }),
+        () =>
+          readonlyClient['profile.authStart']({
+            agent: 'antigravity',
+            profile: 'staging',
+          }),
         () =>
           readonlyClient['profile.authRespond']({
             agent: 'antigravity',
@@ -743,9 +790,16 @@ exit 1
             flowId: 'flow-denied',
             codeOrUrl: '4/test-code',
           }),
-        () => readonlyClient['profile.authLogout']({ agent: 'antigravity', profile: 'staging' }),
         () =>
-          readonlyClient['profile.setProviderBin']({ provider: 'antigravity', path: fakeAgy18 }),
+          readonlyClient['profile.authLogout']({
+            agent: 'antigravity',
+            profile: 'staging',
+          }),
+        () =>
+          readonlyClient['profile.setProviderBin']({
+            provider: 'antigravity',
+            path: fakeAgy18,
+          }),
       ]) {
         const err = await catchApiError(call);
         expect(err.status).toBe(403);
@@ -829,7 +883,10 @@ exit 1
         operations: [...DEFAULT_APP_GRANT_OPERATIONS, 'profile.create'],
         profiles: ['antigravity:scoped-new'],
       });
-      const scopedApp = createControlClient({ socket, grantToken: scopedCreateGrant.token });
+      const scopedApp = createControlClient({
+        socket,
+        grantToken: scopedCreateGrant.token,
+      });
       try {
         const existingDirErr = await catchApiError(() =>
           scopedApp['profile.create']({
@@ -882,7 +939,10 @@ exit 1
       });
       expect(authAfter.loggedIn).toBe(true);
       expect(authAfter.email).toBe('staging@example.com');
-      const doctorAfter = await app['profile.doctor']({ agent: 'antigravity', profile: 'staging' });
+      const doctorAfter = await app['profile.doctor']({
+        agent: 'antigravity',
+        profile: 'staging',
+      });
       expect(doctorAfter.ok).toBe(true);
       const alreadyAuth = await app['profile.authStart']({
         agent: 'antigravity',
@@ -894,7 +954,11 @@ exit 1
       // Provide a synthetic DISPLAY on headless Linux CI so `canOpenDesktopBrowser()` exercises the
       // desktop-browser launch path consistently across macOS and Linux.
       const prevDisplay = process.env.DISPLAY;
-      if (process.platform !== 'darwin' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+      if (
+        process.platform !== 'darwin' &&
+        !process.env.DISPLAY &&
+        !process.env.WAYLAND_DISPLAY
+      ) {
         process.env.DISPLAY = ':99';
       }
       let claudeBrowser: Awaited<ReturnType<(typeof app)['profile.authStart']>>;
@@ -940,7 +1004,10 @@ exit 1
       // Owner can call `profile.setProviderBin`: rejects invalid/old binary, persists valid binary,
       // and `path: null` clears even a static `base` key via `effectiveMachineConfig`.
       const missingBinErr = await catchApiError(() =>
-        owner['profile.setProviderBin']({ provider: 'antigravity', path: join(root, 'nope') }),
+        owner['profile.setProviderBin']({
+          provider: 'antigravity',
+          path: join(root, 'nope'),
+        }),
       );
       expect(missingBinErr.code).toBe('INVALID_INPUT');
 
@@ -956,11 +1023,15 @@ exit 1
       expect(updatedBin.configKey).toBe('antigravityBin');
       expect(updatedBin.path).toBe(fakeAgy18);
       expect(updatedBin.version).toBe('1.5.18');
-      const persisted = JSON.parse(readFileSync(configFile, 'utf8')) as {
-        antigravityBin?: string;
-        claudeProfiles?: Record<string, string>;
-        antigravityProfiles?: Record<string, { dataDir: string }>;
-      };
+      const persisted = z
+        .looseObject({
+          antigravityBin: z.string().optional(),
+          claudeProfiles: z.record(z.string(), z.string()).optional(),
+          antigravityProfiles: z
+            .record(z.string(), z.looseObject({ dataDir: z.string() }))
+            .optional(),
+        })
+        .parse(JSON.parse(readFileSync(configFile, 'utf8')));
       expect(persisted.antigravityBin).toBe(fakeAgy18);
       expect(persisted.claudeProfiles?.team).toBe(claudeTeamDir);
       expect(persisted.antigravityProfiles?.staging?.dataDir).toBe(agStagingDir);
@@ -973,7 +1044,8 @@ exit 1
       expect(clearedBin.path).toBeNull();
       const doctorAfterClear = await owner['host.doctor']({});
       expect(
-        doctorAfterClear.providers.find((p) => p.provider === 'antigravity')?.configuredPath,
+        doctorAfterClear.providers.find((p) => p.provider === 'antigravity')
+          ?.configuredPath,
       ).toBeNull();
     } finally {
       await app.close();

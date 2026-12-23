@@ -12,16 +12,21 @@ this repo the maintainer's private fleet/machine names, hostnames, machine `rcPr
 concrete session names, project names, usernames, email, or absolute home paths. This holds even
 in examples, motivation text, and backlog notes.
 - Use generic placeholders instead: `agent-A`/`agent-B` for sessions, `host-A`/`host-B` for
-  machines, `<target>`/`<name>` for arguments, `/Users/u/...` or `~/...` for paths, `<prefix>` for
+  machines, `<target>`/`<name>` for arguments, `/Users/user/...` or `~/...` for paths, `<prefix>` for
   an rcPrefix.
 - Before finishing any edit that touches `.md`/comments, sweep the changed lines for private tokens.
 - If unsure whether a term is private, treat it as private and use a placeholder.
 
-`bun scripts/check-publication.ts` checks current tracked/untracked Markdown as part of the full
-gate. The pre-commit hook uses the same structural rules on staged additions in every file type.
-It rejects concrete home-path shapes, deployment-machine label shapes, operational frontmatter
-and UUID-addressed return routes; diagnostics show only file, line and rule. Generic placeholders
-remain valid. This is not an exhaustive private-name detector or a historical Git/asset scan:
+`bun scripts/check-publication.ts` is the gate's `publication` step and the pre-commit hook. It runs
+DevKit's `owner-leaks` over every text file (home paths of any system; `user` in `/Users/user/` is
+one of its placeholders), refuses Cyrillic in any of them (the repository is English throughout; a test
+that has to recognise it writes `\u` escapes) and adds this project's own rules from `scripts/publication-privacy.ts`:
+deployment-machine label shapes, fleet addresses, operational frontmatter, UUID-addressed return
+routes and `~/home/<name>/` layouts, over Markdown in the gate and over staged additions of every
+file type in the hook. A checkout may set Git's `stitchmux.privateNames` to a dictionary of private
+words kept outside this repository; both then refuse those words too. Diagnostics show only file,
+line and rule. Without the dictionary this is not an exhaustive private-name detector, and it never
+scans history or assets:
 review arbitrary prose manually, and never embed private identifiers in the checker itself.
 
 ### Commit messages carry the same rule — and one leak the list above missed
@@ -84,7 +89,7 @@ what was delivered where, how it was checked, and what the consumer should exerc
 
 ### Required order: finish → document → done/ → commit → release
 1. Finish the implementation and its authorized checks.
-2. Update the affected architecture documentation and record `## Что сделано` in the task with
+2. Update the affected architecture documentation and record the task's "what was done" section in the task with
    concrete file paths and evidence. Close acceptance checkboxes individually, only when
    verified; never mark an unperformed check as complete.
 3. Once the task's acceptance is satisfied, set `status: done`, add the actual `completed`
@@ -109,7 +114,7 @@ rebuild that doubled daemon CPU, and a lost first command after a missed file ev
 there and fixed in 0.75.1 and 0.75.2 within eighty minutes. A canary would have shown both.
 
 The window is held by the daemons themselves, not by the release procedure: an unattended update
-takes a release only once it is `autoUpdateSettleSeconds` old by its own `releasedAt` (ten minutes by
+takes a release only once that machine has known it for `autoUpdateSettleSeconds` (ten minutes by
 default), while `stitchmux update` on the first machine takes it at once. 0.91.1 reached production on
 the third minute of its window because nothing held it.
 
@@ -168,17 +173,19 @@ on ingress with `400 VALIDATION_ERROR`, exported by `@stitchmux/client` for typi
 local validation) and security/trust disk stores remain `.strict()`
 ([docs/decisions/2026-12-08-control-response-additive-tolerance.md](docs/decisions/2026-12-08-control-response-additive-tolerance.md)).
 
-## ⚠️ TUI: горячий цикл и сироты (если «комп горячий»)
-Интерактивный TUI (Ink) умеет жечь ядро и сиротеть — это **реальный инцидент** (`stitchmux-dev -f`
-держал ~84% ядра 14ч). Полный разбор + инварианты + пошаговый дебаг — **`docs/architecture/tui-and-dev-flow.md`
-→ «Производительность рендера и время жизни»**. Кратко:
-- Первый шаг при «комп горячий»: `ps aux | grep -E "src/cli.ts|stitchmux.js" | grep -v grep` → `bun run
-  src/cli.ts` на ~целом ядре часами = горячий рендер; `PPID=1` = осиротевший TUI (терминал закрыт, а
-  он жив). Убивать `kill -9` (обычный `kill` сирота глушит). Демон при этом НЕ трогать — он отдельный.
-- Инварианты, которые НЕЛЬЗЯ ломать: спиннер (`useSpinner`) тикает только при `status.active`;
-  `ChatMessage`/`Markdown` мемоизированы; `useTranscript` гейтит по mtime; `installExitOnTerminalDeath`
-  в `run.tsx` форсит выход на SIGHUP/SIGTERM/EIO-stdout. Правишь рендер-путь — проверь, что idle-CPU
-  остался ~0% и что TUI умирает при закрытии pty (рецепты замера — в арх-доке).
+## ⚠️ TUI: hot loop and orphans (if "the computer is hot")
+The interactive TUI (Ink) can burn a core and become an orphan — this is a **real incident**
+(`stitchmux-dev -f` held ~84% of a core for 14h). Full analysis + invariants + step-by-step debugging —
+**`docs/architecture/tui-and-dev-flow.md` → "Render performance and lifetime (hot loop / orphans)"**.
+In short:
+- First step when "the computer is hot": `ps aux | grep -E "src/cli.ts|stitchmux.js" | grep -v grep` →
+  `bun run src/cli.ts` on ~a whole core for hours = a hot render; `PPID=1` = an orphaned TUI (the
+  terminal is closed, but it is alive). Kill it with `kill -9` (a plain `kill` does not stop an orphan).
+  Do NOT touch the daemon — it is separate.
+- Invariants you MUST NOT break: the spinner (`useSpinner`) ticks only while `status.active`;
+  `ChatMessage`/`Markdown` are memoized; `useTranscript` gates on mtime; `installExitOnTerminalDeath`
+  in `run.tsx` forces exit on SIGHUP/SIGTERM/EIO-stdout. If you change the render path, check that idle
+  CPU stays ~0% and that the TUI dies when the pty closes (measurement recipes are in the architecture doc).
 
 ---
 
@@ -209,7 +216,8 @@ else: `cli.ts`, one file per published package export named exactly as the expor
 (`session-reader.ts`, `monitoring-reader.ts`, `codex-runtime-reader.ts`,
 `client.ts` — the root of the npm package `@stitchmux/client`, which loads in a browser, and
 `client-socket.ts` — its `./socket` entry, built by `scripts/package-client.ts` via StitchKit's
-`buildClientPackage`) and the shared `types.ts`.
+`buildClientPackage`), the shared `types.ts`, and `env.ts` — the one module that reads the process
+environment, where a variable StitchMux answers to is declared.
 
 - `agent/` — providers (`claude/`, `codex/` with the App Server owner in `codex/owned/`, `opencode/`,
   `custom/`), transcript reading (`transcript/`), launch inputs and environment (`launch/`), the
@@ -236,7 +244,9 @@ a pipe buffer) goes through `printLine`/`writeOut` (`src/util/stdout.ts`), and a
 
 ## Testing
 
-Use `bun run check` for the complete local gate: Biome, TypeScript, tests and packed clients. Its
+Use `bun run check` for the complete local gate: the publication guard, DevKit's quality check, TypeScript,
+tests, packed clients and, on a Mac with Swift 6, the macOS app's own checks (elsewhere that step says why
+it was skipped). Its
 steps run at once and the tests run in several processes (`scripts/gate.ts`,
 `scripts/test-shards.ts`): about a minute and a half instead of five and a half. The number of
 test processes follows the cores other work leaves free (`scripts/testShares.ts`, three to eight):
@@ -287,10 +297,29 @@ The standalone test suite uses `--label stitchmux-tests --kind test` for sharded
 `--label stitchmux-tests-serial --kind test` for serial runs. The outer command owns its nested
 checks and their exit status. With the setting absent, Bun runs the same stages directly.
 
-`bun run lint` checks without editing; `bun run format` formats; `bun run lint:fix` applies safe
-Biome fixes. The shared style is two spaces, 100 columns, single quotes and semicolons. Use the
-checked-in `biome.json`; do not introduce a parallel formatter or suppress whole rule groups to
-hide findings. A passing local gate does not override the release-authority boundary above.
+`bun run lint` is `devkit quality check` — the `quality` step of the gate, in CI too: Biome with
+DevKit's strict profile, then DevKit's scans. It edits nothing; `bun run format` formats and
+`bun run lint:fix` applies safe Biome fixes (on a file with a syntax error it damages `${…}`: fix the
+syntax first). The format (two spaces, 90 columns, single quotes, semicolons) and the rules come from
+the profile named in `.passport.json`; `biome.json` only names them, and its first step, `policy`,
+fails when a rule is left out. After an update of DevKit run `bunx devkit quality connect`, which adds
+its new rules. A passing local gate does not override the release-authority boundary above.
+
+What the rules ask of the code here:
+- **No `as`, only `as const`.** A value from outside — JSON, a file, a wire, `globalThis` — is `unknown`
+  until a schema or a guard (`src/util/record.ts`, `oneOf.ts`, `errno.ts`) has read it.
+- **`import()` stands in `loadOnDemand` with its reason**, `// load-on-demand: <what it costs and who
+  does not need it>`: tens of milliseconds, measured, or a path known only at run time. Anything
+  cheaper is an ordinary import.
+- **A test gives a collaborator with `standIn<T>({…})`** (`test/helpers/present.ts`): what is given is
+  checked against the type, and a read of a field the test did not give fails by its name. Say
+  `field: undefined` for one that is really absent. `present`, `instance` and `record` narrow an
+  answer, `offTheWire` is one whose type nobody vouches for, and a machine or a session comes from
+  `makeMachine` and `makeSession`, which parse the real schema.
+- **A rule is excepted in one place with its reason**: a `biome-ignore` line, `rules.boundaries` of the
+  passport, or `rules.deferred` by the name of its file. `biome.json` excepts two folders: the published
+  entry points re-export (that is what they are), and a test owns its environment and may replace a
+  module by its namespace. A rule that asks for a workaround is a task for DevKit.
 
 ```ts#index.test.ts
 import { test, expect } from "bun:test";

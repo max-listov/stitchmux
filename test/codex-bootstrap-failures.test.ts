@@ -19,7 +19,7 @@ import { loadPendingSessions, reservePendingSession } from '../src/session/pendi
 import { loadSessions } from '../src/session/registry.ts';
 import { PendingSessionSchema } from '../src/session/schema.ts';
 import { tmuxArgv } from '../src/tmux/argv.ts';
-import { hasSession } from '../src/tmux/tmux.ts';
+import { hasTmuxSession } from '../src/tmux/tmux.ts';
 
 const CLI = join(import.meta.dir, '..', 'src', 'cli.ts');
 type FailureMode = 'crash' | 'timeout' | 'ambiguous';
@@ -69,8 +69,10 @@ async function runFailure(mode: FailureMode): Promise<void> {
   const invocationPath = join(root, 'invocations');
   const configPath = join(root, 'machine.json');
   const tmuxBin = Bun.which('tmux');
-  if (!tmuxBin) throw new Error('tmux is required for bootstrap failure integration tests');
-  for (const dir of [work, stateDir, codexSessionsDir]) mkdirSync(dir, { recursive: true });
+  if (!tmuxBin)
+    throw new Error('tmux is required for bootstrap failure integration tests');
+  for (const dir of [work, stateDir, codexSessionsDir])
+    mkdirSync(dir, { recursive: true });
   fakeCodex(mode, fake, codexSessionsDir, invocationPath);
   const machine = MachineConfigSchema.parse({
     claudeBin: '/bin/sh',
@@ -93,7 +95,8 @@ async function runFailure(mode: FailureMode): Promise<void> {
   });
   writeFileSync(configPath, `${JSON.stringify(machine)}\n`);
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.STITCHMUX_CONFIG = configPath;
   env.STITCHMUX_STATE_DIR = stateDir;
   env.STITCHMUX_CACHE_DIR = join(root, 'cache');
@@ -124,7 +127,7 @@ async function runFailure(mode: FailureMode): Promise<void> {
     if (mode === 'crash') expect(output).not.toContain('correlation timed out');
     expect(loadSessions(machine)).toEqual([]);
     expect(loadPendingSessions(machine)).toEqual([]);
-    expect(await hasSession(machine, 'agent-a')).toBe(false);
+    expect(await hasTmuxSession(machine, 'agent-a')).toBe(false);
     expect(existsSync(lifecycleBlockPath(machine, 'agent-a'))).toBe(false);
     // "Did not retry", not "ran exactly once". The file is written by the fake's first line, so a
     // machine slow enough that the child has not reached it inside the correlation budget leaves no
@@ -136,10 +139,15 @@ async function runFailure(mode: FailureMode): Promise<void> {
       ? readFileSync(invocationPath, 'utf8').trim().split('\n').filter(Boolean).length
       : 0;
     expect(invocations).toBeLessThanOrEqual(1);
-    const rollouts = [...new Glob('**/rollout-*.jsonl').scanSync({ cwd: codexSessionsDir })];
+    const rollouts = [
+      ...new Glob('**/rollout-*.jsonl').scanSync({ cwd: codexSessionsDir }),
+    ];
     expect(rollouts).toHaveLength(mode === 'ambiguous' ? 2 : 0);
   } finally {
-    Bun.spawnSync(tmuxArgv(machine, 'kill-server'), { stdout: 'ignore', stderr: 'ignore' });
+    Bun.spawnSync(tmuxArgv(machine, 'kill-server'), {
+      stdout: 'ignore',
+      stderr: 'ignore',
+    });
     rmSync(root, { recursive: true, force: true });
   }
 }
@@ -186,8 +194,10 @@ test(
     const configPath = join(root, 'machine.json');
     const generation = '33333333-3333-4333-8333-333333333333';
     const tmuxBin = Bun.which('tmux');
-    if (!tmuxBin) throw new Error('tmux is required for bootstrap failure integration tests');
-    for (const dir of [work, stateDir, codexSessionsDir]) mkdirSync(dir, { recursive: true });
+    if (!tmuxBin)
+      throw new Error('tmux is required for bootstrap failure integration tests');
+    for (const dir of [work, stateDir, codexSessionsDir])
+      mkdirSync(dir, { recursive: true });
     fakeCodex('crash', fake, codexSessionsDir, invocationPath);
     const machine = MachineConfigSchema.parse({
       claudeBin: '/bin/sh',
@@ -241,11 +251,15 @@ test(
       expect(loadSessions(machine)).toEqual([]);
       // The block names WHY the bootstrap gave up, so it is read before anything that only shows
       // what is missing: a run that blocked for another reason fails here with that reason.
-      const reason = readLifecycleBlock(machine, 'agent-a')?.error ?? `no block; ${await stderr}`;
+      const reason =
+        readLifecycleBlock(machine, 'agent-a')?.error ?? `no block; ${await stderr}`;
       expect(reason).toContain('exited before writing session_meta');
       expect(readFileSync(invocationPath, 'utf8').trim().split('\n')).toHaveLength(1);
     } finally {
-      Bun.spawnSync(tmuxArgv(machine, 'kill-server'), { stdout: 'ignore', stderr: 'ignore' });
+      Bun.spawnSync(tmuxArgv(machine, 'kill-server'), {
+        stdout: 'ignore',
+        stderr: 'ignore',
+      });
       rmSync(root, { recursive: true, force: true });
     }
   },
@@ -265,9 +279,15 @@ test('a spent budget reports the exit status, not whichever fact the loop saw fi
   expect(exhaustedBudgetReason('adopt', null)).toContain('correlation timed out');
 
   // A child that is already gone is named as gone, whatever the clock did.
-  expect(exhaustedBudgetReason('create', 17)).toContain('exited before writing session_meta');
-  expect(exhaustedBudgetReason('fork', 1)).toContain('exited before writing session_meta');
-  expect(exhaustedBudgetReason('create', 0)).toContain('exited before writing session_meta');
+  expect(exhaustedBudgetReason('create', 17)).toContain(
+    'exited before writing session_meta',
+  );
+  expect(exhaustedBudgetReason('fork', 1)).toContain(
+    'exited before writing session_meta',
+  );
+  expect(exhaustedBudgetReason('create', 0)).toContain(
+    'exited before writing session_meta',
+  );
   for (const kind of ['create', 'fork', 'adopt'] as const)
     expect(exhaustedBudgetReason(kind, 17)).not.toContain('correlation timed out');
 

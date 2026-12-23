@@ -1,12 +1,20 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { forkRolloutIdsForMarker, rolloutIdsForMarker } from '../agent/codex/correlation.ts';
-import { buildAdoptArgv, buildForkArgv, CODEX_LAUNCH_MARKER_ENV } from '../agent/codex/launch.ts';
+import {
+  forkRolloutIdsForMarker,
+  rolloutIdsForMarker,
+} from '../agent/codex/correlation.ts';
+import {
+  buildAdoptArgv,
+  buildForkArgv,
+  CODEX_LAUNCH_MARKER_ENV,
+} from '../agent/codex/launch.ts';
 import { codexProfile } from '../agent/codex/profileRoot.ts';
 import { getProvider } from '../agent/index.ts';
 import { grantIdentity } from '../agent/launch/identityEnv.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { readNativeForkIntent } from '../context/fork.ts';
+import { processEnv } from '../env.ts';
 import { codexLockHeldByDescendant } from '../external/codexLocks.ts';
 import { isDescendantProcess, processSnapshot } from '../external/processes.ts';
 import { writeLifecycleBlock } from '../session/lifecycleBlocks.ts';
@@ -65,14 +73,17 @@ async function blockBootstrap(
       uuid: pending.generation,
       registrationGeneration: generation,
     });
-    const fork = pending.operation.kind === 'fork' ? readNativeForkIntent(m, provisional) : null;
+    const fork =
+      pending.operation.kind === 'fork' ? readNativeForkIntent(m, provisional) : null;
     if (fork === null || fork.state === 'reserved') {
       await removeSessionIfGeneration(m, pending.session.name, generation);
       await removePendingSession(m, generation);
       await clearUnownedChatCredential(m, pending.session.name);
     }
   } else {
-    const ready = loadSessions(m).find((session) => session.registrationGeneration === generation);
+    const ready = loadSessions(m).find(
+      (session) => session.registrationGeneration === generation,
+    );
     if (ready !== undefined) {
       await writeLifecycleBlock(m, {
         name: ready.name,
@@ -178,13 +189,14 @@ export async function cmdTuiBootstrapPrepare(args: string[]): Promise<number> {
           );
 
   const installed = currentBundleStamp();
-  const loadedStamp = loadedStampRaw && loadedStampRaw !== '' ? loadedStampRaw : installed;
+  const loadedStamp =
+    loadedStampRaw && loadedStampRaw !== '' ? loadedStampRaw : installed;
   writeTuiPlanFile(
     planPath,
     buildTuiPlanScript({
       cwd: provisional.dir,
       env,
-      inheritedEnv: process.env,
+      inheritedEnv: processEnv,
       argv,
       loadedStamp,
       needsSettle: false,
@@ -234,12 +246,21 @@ export async function cmdTuiBootstrapCorrelate(args: string[]): Promise<number> 
   let readyUuid: string | null = null;
   while (Date.now() < deadline) {
     if (supervisorPid > 1 && !isSameSupervisorAlive(supervisorPid, supervisorStart)) {
-      return blockBootstrap(m, generation, 'Codex bootstrap supervisor exited before correlation');
+      return blockBootstrap(
+        m,
+        generation,
+        'Codex bootstrap supervisor exited before correlation',
+      );
     }
     if (operation.kind === 'adopt') {
       if (
         supervisorPid > 1 &&
-        codexLockHeldByDescendant(m, operation.sourceThreadId, supervisorPid, profile.codexHome)
+        codexLockHeldByDescendant(
+          m,
+          operation.sourceThreadId,
+          supervisorPid,
+          profile.codexHome,
+        )
       ) {
         readyUuid = operation.sourceThreadId;
         break;
@@ -258,7 +279,12 @@ export async function cmdTuiBootstrapCorrelate(args: string[]): Promise<number> 
 
     const ids =
       operation.kind === 'fork'
-        ? forkRolloutIdsForMarker(m, pending.marker, operation.sourceThreadId, profile.sessionsDir)
+        ? forkRolloutIdsForMarker(
+            m,
+            pending.marker,
+            operation.sourceThreadId,
+            profile.sessionsDir,
+          )
         : rolloutIdsForMarker(m, pending.marker, profile.sessionsDir);
     if (ids.length > 1) {
       await killSupervisorSubtree(supervisorPid, supervisorStart);
@@ -294,7 +320,11 @@ export async function cmdTuiBootstrapCorrelate(args: string[]): Promise<number> 
     await promotePendingSession(m, generation, readyUuid);
   } catch (error) {
     await killSupervisorSubtree(supervisorPid, supervisorStart);
-    return blockBootstrap(m, generation, `Codex promotion lost its CAS: ${String(error)}`);
+    return blockBootstrap(
+      m,
+      generation,
+      `Codex promotion lost its CAS: ${String(error)}`,
+    );
   }
   return 0;
 }

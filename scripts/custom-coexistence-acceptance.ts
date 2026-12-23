@@ -3,13 +3,21 @@ import { loadLedger } from '../src/chat/ledger.ts';
 import type { ControlCreateReceipt } from '../src/control/schema/session.ts';
 import { shellJoin } from '../src/util/shellQuote.ts';
 import { readAcceptanceCommunicationAuthorization } from './acceptance-communication.ts';
+import {
+  check,
+  type NativeImageProbe,
+  report,
+  until,
+} from './native-image-steering-fixture.ts';
 
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
-import { check, type NativeImageProbe, report, until } from './native-image-steering-fixture.ts';
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
 
 /** Exactly three real provider owners communicate through the existing authenticated chat ledger. */
-export async function customCoexistence(p: NativeImageProbe, custom: ControlCreateReceipt) {
+export async function customCoexistence(
+  p: NativeImageProbe,
+  custom: ControlCreateReceipt,
+) {
   const codexModels = await p.service['model.list']({ runtime: 'codex' });
   const model =
     codexModels.data.find((row) => row.id === 'gpt-5.6-luna') ??
@@ -33,7 +41,10 @@ export async function customCoexistence(p: NativeImageProbe, custom: ControlCrea
     modelSelection: custom.modelSelection,
   });
   const all = [codex, opencode, custom];
-  check(new Set(all.map((row) => row.target.threadId)).size === 3, 'Three registrations collided');
+  check(
+    new Set(all.map((row) => row.target.threadId)).size === 3,
+    'Three registrations collided',
+  );
   await until('three native owners ready', async () => {
     const rows = await Promise.all(
       all.map((row) =>
@@ -47,8 +58,8 @@ export async function customCoexistence(p: NativeImageProbe, custom: ControlCrea
     return rows.every((row) => row?.availability === 'live' && row.state === 'idle');
   });
   const token = `route-${crypto.randomUUID()}`;
-  const currentModel = (await p.service['native.read']({ target: custom.target })).nativeProfile
-    ?.model;
+  const currentModel = (await p.service['native.read']({ target: custom.target }))
+    .nativeProfile?.model;
   if (currentModel) {
     const selection = await p.service['selection.read']({
       target: custom.target,
@@ -141,7 +152,9 @@ export async function customCoexistence(p: NativeImageProbe, custom: ControlCrea
         ([from, to]) =>
           from &&
           to &&
-          ledger.some((row) => row && samePrincipal(row.from, from) && sameTarget(row.to, to)),
+          ledger.some(
+            (row) => row && samePrincipal(row.from, from) && sameTarget(row.to, to),
+          ),
       ).length;
       return edges === 3;
     },
@@ -153,7 +166,10 @@ export async function customCoexistence(p: NativeImageProbe, custom: ControlCrea
       const outcomes = await Promise.all(
         all.map(({ target }) => p.service['session.wait']({ target, timeoutMs: 500 })),
       );
-      check(!outcomes.some((row) => row.outcome === 'failed'), 'Cross-runtime pickup failed');
+      check(
+        !outcomes.some((row) => row.outcome === 'failed'),
+        'Cross-runtime pickup failed',
+      );
       return outcomes.every((row) => row.outcome === 'completed');
     },
     60_000,

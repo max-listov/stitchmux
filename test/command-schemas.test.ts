@@ -39,11 +39,19 @@ test('a command describes its --json answer with the schema its operation declar
   for (const [argv, expected] of EXPECTED) {
     // No agent runtime, tmux or config on PATH or under the home directory: a schema is read off the contract, so a command
     // that needs the machine to print one fails here on every host, not only on a bare CI runner.
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, '../src/cli.ts'), ...argv], {
-      env: { ...process.env, STITCHMUX_SESSION: '', PATH: '/nonexistent', HOME: bareHome },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
+    const child = Bun.spawn(
+      [process.execPath, join(import.meta.dir, '../src/cli.ts'), ...argv],
+      {
+        env: {
+          ...process.env,
+          STITCHMUX_SESSION: '',
+          PATH: '/nonexistent',
+          HOME: bareHome,
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    );
     const [out, err, code] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),

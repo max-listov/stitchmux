@@ -14,11 +14,15 @@ import {
   startHostProfileAuth,
 } from '../host/profileAuth.ts';
 import {
+  effectiveMachineConfig,
+  setAccountPrice,
+  setHostProviderBin,
+} from '../host/profileConfig.ts';
+import {
   createHostProfile,
   doctorHostProfile,
-  effectiveMachineConfig,
   listHostProfiles,
-  setHostProviderBin,
+  updateHostProfile,
 } from '../host/profiles.ts';
 import type { HostMode } from '../host/schema.ts';
 import { refusals } from '../schema/refusals.ts';
@@ -79,7 +83,8 @@ export function createControlHostService(
       return grantStreams.withSuppressedSync(async () => {
         const revokedGrantIds = await revokeAppGrant(m, input, signal);
         let abortedStreams = 0;
-        for (const grantId of revokedGrantIds) abortedStreams += grantStreams.revoke(grantId);
+        for (const grantId of revokedGrantIds)
+          abortedStreams += grantStreams.revoke(grantId);
         return { revokedGrantIds, abortedStreams };
       });
     },
@@ -93,14 +98,19 @@ export function createControlHostService(
         }
         const active = requireActiveAppGrant(m, caller);
         if (active === null)
-          throw refusals.errors.UNAUTHORIZED({ message: 'App grant is revoked or expired' });
+          throw refusals.errors.UNAUTHORIZED({
+            message: 'App grant is revoked or expired',
+          });
         return toPublicGrant(active);
       }
       assertHostAdminPrincipal(caller);
       if (input.grantId === undefined)
-        throw refusals.errors.INVALID_INPUT({ message: 'grantId is required for owner inspect' });
+        throw refusals.errors.INVALID_INPUT({
+          message: 'grantId is required for owner inspect',
+        });
       const found = findAppGrantById(m, input.grantId);
-      if (found === null) throw refusals.errors.NOT_FOUND({ message: 'App grant not found' });
+      if (found === null)
+        throw refusals.errors.NOT_FOUND({ message: 'App grant not found' });
       return toPublicGrant(found);
     },
     'grant.request': ({ input, signal, principal }) => {
@@ -157,7 +167,9 @@ export function createControlHostService(
     'host.doctor': ({ signal, principal }) => {
       resolveHostCaller(principal);
       return runHostDoctor(getMachine(), {
-        ...(options.doctorPathEnv === undefined ? {} : { pathEnv: options.doctorPathEnv }),
+        ...(options.doctorPathEnv === undefined
+          ? {}
+          : { pathEnv: options.doctorPathEnv }),
         ...(options.doctorMode === undefined ? {} : { mode: options.doctorMode }),
         signal,
       });
@@ -169,6 +181,18 @@ export function createControlHostService(
     'profile.create': async ({ input, signal, principal }) => {
       const grant = resolveHostCaller(principal);
       const result = await createHostProfile(getMachine(), grant, input, signal);
+      options.accounts?.refresh(getMachine());
+      return result;
+    },
+    'account.price': async ({ input, signal, principal }) => {
+      assertHostAdminPrincipal(ChatPrincipalSchema.parse(principal));
+      const result = await setAccountPrice(getMachine(), input, signal);
+      options.accounts?.refresh(getMachine());
+      return result;
+    },
+    'profile.update': async ({ input, signal, principal }) => {
+      assertHostAdminPrincipal(ChatPrincipalSchema.parse(principal));
+      const result = await updateHostProfile(getMachine(), input, signal);
       options.accounts?.refresh(getMachine());
       return result;
     },

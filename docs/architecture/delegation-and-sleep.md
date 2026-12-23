@@ -1,225 +1,229 @@
 ---
-title: Права делегированных executors и обратимый сон
-description: Create-time authority, native policy evidence, idle CAS и продолжение той же identity.
+title: Rights of delegated executors and reversible sleep
+description: Create-time authority, native policy evidence, idle CAS and continuation of the same identity.
 type: architecture
 status: active
 created: 2026-10-15 08:00 +07:00
 updated: 2026-12-20 22:35 +04:00
 ---
 
-## Authority до первого prompt
+## Authority before the first prompt
 
-`session.create.delegation` принимает exact parent target и registrationGeneration,
-immutable policy и необязательный deadlineAt. Корневые права объявляет host через
-`machine.json.delegationAuthorities`; active parent должен совпасть целиком. Дети
-наследуют принятый grant родителя и могут только сузить access, canonical workspace
-и deadline. Prompt, display name, caller flags и состояние bypass не создают authority.
-Неизвестный parent, расширение прав, full-access, TUI и unsupported provider отказывают
-до reservation. Claude поддерживает read-only; Codex — read-only и workspace-write.
+`session.create.delegation` takes the exact parent target and registrationGeneration,
+an immutable policy and an optional deadlineAt. Root rights are declared by the host through
+`machine.json.delegationAuthorities`; the active parent must match in full. Children
+inherit the parent's accepted grant and can only narrow the access, the canonical workspace
+and the deadline. A prompt, display name, caller flags and the bypass state do not create authority.
+An unknown parent, a widening of rights, full-access, TUI and an unsupported provider are refused
+before reservation. Claude supports read-only; Codex — read-only and workspace-write.
 
-Policy явно содержит `readScope: host` и `network: false`. Workspace ограничивает
-запись; контракт не обещает изоляцию чтения внутри workspace. Read-only Claude имеет
-только Read/Glob/Grep, без shell, MCP, plugins, native children и наследуемых settings.
-PreToolUse hook отказывает любому другому инструменту, включая auto-allowed вызовы.
-Owner ждёт native acknowledgement hooks и отсутствие MCP до applied evidence.
+The policy explicitly contains `readScope: host` and `network: false`. The workspace limits
+writes; the contract does not promise read isolation inside the workspace. Read-only Claude has
+only Read/Glob/Grep, with no shell, MCP, plugins, native children or inherited settings.
+A PreToolUse hook refuses any other tool, including auto-allowed calls.
+The owner waits for the native acknowledgement of the hooks and the absence of MCP before applied evidence.
 
-Codex задаёт native sandbox и approvalPolicy never, отключает MCP servers/plugins,
-apps, web search и multi-agent. Owner проверяет фактический native sandbox ответа и
-повторяет sandboxPolicy, cwd и runtimeWorkspaceRoots при каждом turn/start.
-Native runtimeWorkspaceRoots задаются явно; cwd один их не материализует. Acknowledgement
-проверяет exact cwd и runtime roots, запрет сети/tmp и отсутствие внешних legacy writableRoots.
-Legacy additional roots могут быть пустыми: это отдельное поле native API, а не runtime roots. Делегированный Codex работает headless.
-Code-mode helper предварительно запускается native prewarm до baseline ownership;
-появление нового процесса после baseline блокирует sleep, а не попадает в whitelist.
+Codex sets a native sandbox and approvalPolicy never, and disables MCP servers/plugins,
+apps, web search and multi-agent. The owner checks the actual native sandbox of the response and
+repeats sandboxPolicy, cwd and runtimeWorkspaceRoots on every turn/start.
+Native runtimeWorkspaceRoots are set explicitly; cwd alone does not materialize them. The acknowledgement
+checks the exact cwd and runtime roots, the network/tmp ban and the absence of external legacy writableRoots.
+Legacy additional roots may be empty: this is a separate field of the native API, not runtime roots. A delegated Codex runs headless.
+The code-mode helper is started beforehand by a native prewarm, before the ownership baseline;
+a new process appearing after the baseline blocks sleep and does not go into a whitelist.
 
-Принятый create request сохраняет requestId, raw request, policy digest, lineage и
-registration. Неизменённый повтор возвращает того же child, даже после expiry grant;
-изменённый повтор отказывает. Cold resume снова проверяет immutable policy. Applied
-receipt публикуется только после native acknowledgement; stale/dead runtime даёт unavailable.
-У нового delegated Claude owner явно выбирает опубликованный provider alias default,
-если caller не выбрал модель, и проверяет его по native catalog до admission.
+An accepted create request stores requestId, the raw request, the policy digest, the lineage and
+the registration. An unchanged repeat returns the same child, even after the grant expires;
+a changed repeat is refused. A cold resume checks the immutable policy again. The applied
+receipt is published only after the native acknowledgement; a stale/dead runtime gives unavailable.
+For a new delegated Claude the owner explicitly selects the published provider alias default,
+if the caller did not choose a model, and checks it against the native catalog before admission.
 
-`delegation.cancel` требует exact parent/child registrations и operationId. Durable stop
-записывается до ожидания release, включая sleeping child и caller abort во время create.
-Owner проверяет stop/deadline до первого prompt, turn/start/queue push и в resident loop.
-Отмена ждёт исчезновения собственных PID со startTime, не сигналит процессы по имени.
-PID reuse не расширяет множество потомков. Неизвестная ownership даёт pending/refusal.
+`delegation.cancel` requires the exact parent/child registrations and an operationId. A durable stop
+is recorded before waiting for the release, including a sleeping child and a caller abort during create.
+The owner checks the stop/deadline before the first prompt, turn/start/queue push and in the resident loop.
+Cancellation waits for its own PIDs with startTime to disappear and does not signal processes by name.
+PID reuse does not widen the set of descendants. Unknown ownership gives pending/refusal.
 
-## Parent вне managed registry
+## Parent outside the managed registry
 
-`delegation.application.capabilities` показывает только bindings, доступные текущему
-service caller. `machine.json.applicationDelegationAuthorities` задаёт exact application
-binding (`applicationId/channelId/actor: agent/revision`), максимальную policy, leaseMs
-(до 60 секунд) и lifetimeMs (до суток). Binding должен также пройти обычный
-`messageApplications` caller/channel/actor admission. Отдельный applicationId для агента
-позволяет сохранить human/composer binding узким. Настройка host применяется при рестарте.
+`delegation.application.capabilities` shows only the bindings available to the current
+service caller. `machine.json.applicationDelegationAuthorities` sets the exact application
+binding (`applicationId/channelId/actor: agent/revision`), the maximum policy, leaseMs
+(up to 60 seconds) and lifetimeMs (up to a day). The binding must also pass the ordinary
+`messageApplications` caller/channel/actor admission. A separate applicationId for the agent
+makes it possible to keep the human/composer binding narrow. The host setting is applied on restart.
 
-Trusted backend приложения вызывает `delegation.application.open` после проверки active
-аутентифицированного run и реальной цитаты human input в своём журнале. Эти поля не
-должны приходить из model tool arguments. Запрос несёт conversationId, runId,
-sourceMessageRef, authorizationQuote и operationId. StitchMux хранит их с явным assurance
-`application-attested`: он доверяет объявленному service backend, не утверждает, что
-сам проверил чужой журнал или владеет процессом native parent. Same-user IPC и
-аутентифицированный caller узла — граница доверия; поля application не отдельные credentials.
+The application's trusted backend calls `delegation.application.open` after checking an active
+authenticated run and a real quote of human input in its own journal. These fields must
+not come from model tool arguments. The request carries conversationId, runId,
+sourceMessageRef, authorizationQuote and operationId. StitchMux stores them with the explicit assurance
+`application-attested`: it trusts the declared service backend, and does not claim that it
+verified someone else's journal itself or owns the native parent's process. Same-user IPC and the
+authenticated caller of the node are the trust boundary; the application fields are not separate credentials.
 
-Ответ содержит parent.target.kind `application`, authorityId и generation. Это lease
-полномочий, а не Session: parent не появляется в managed registry и не получает executor.
-Такой parent передаётся в обычный `session.create.delegation`. Policy и immutable deadline
-child ограничены host grant. Вложенный managed child наследует ту же root authority;
-service create/retry/cancel и остальные lifecycle mutations требуют исходного issuer
-и при managed direct parent. Managed mutation требует exact direct parent registration.
+The response contains parent.target.kind `application`, authorityId and generation. This is a lease
+of authority, not a Session: the parent does not appear in the managed registry and does not get an executor.
+Such a parent is passed to the ordinary `session.create.delegation`. The policy and the immutable deadline of the
+child are limited by the host grant. A nested managed child inherits the same root authority;
+service create/retry/cancel and the other lifecycle mutations require the original issuer
+even with a managed direct parent. A managed mutation requires the exact direct parent registration.
 
-`delegation.application.renew` требует expectedExpiresAt и уникальный operationId;
-приложение продлевает lease только пока исходный authenticated run активен.
-`delegation.application.close` отзывает run при завершении/отмене. Renew не может
-воскресить closed/expired authority или превысить hard deadline. Private bounded journal
-хранит fingerprint и исходный receipt каждого update: изменённый повтор отказывает,
-точный повтор не продлевает lease. Зарезервировано место для close после лимита renew.
+`delegation.application.renew` requires expectedExpiresAt and a unique operationId;
+the application extends the lease only while the original authenticated run is active.
+`delegation.application.close` revokes the run on completion/cancellation. Renew cannot
+resurrect a closed/expired authority or exceed the hard deadline. A private bounded journal
+stores the fingerprint and the original receipt of each update: a changed repeat is refused,
+an exact repeat does not extend the lease. Room for a close after the renew limit is reserved.
 
-Close, expiry или утрата binding прекращают новые input/wake/launch и resident execution
-всех descendants через существующий owned lifecycle. Новая authority другого run не
-оживляет прежний child; native history сохраняется. Application input принимается через
-`message.send` с точным binding и исходными sourceMessageRef/authorizationQuote.
-Managed input требует exact direct parent registration и ту же active root authority.
-Steering и native answers для application children явно недоступны: их DTO не несут
-нужную provenance; capabilities это отражают. Applied policy остаётся отдельным native
-acknowledgement: lease/open/create receipt сам по себе не доказывает успешный model turn.
+Close, expiry or loss of the binding stop new input/wake/launch and the resident execution
+of all descendants through the existing owned lifecycle. A new authority of another run does not
+revive the previous child; native history is kept. Application input is accepted through
+`message.send` with the exact binding and the original sourceMessageRef/authorizationQuote.
+Managed input requires the exact direct parent registration and the same active root authority.
+Steering and native answers for application children are explicitly unavailable: their DTOs do not carry
+the needed provenance; capabilities reflect this. The applied policy remains a separate native
+acknowledgement: a lease/open/create receipt by itself does not prove a successful model turn.
 
-## Idle proof и sleep
+## Idle proof and sleep
 
-`session.idle` (`async idleProof`) возвращает revision, runtime generation, run state, queue,
-approvals, children, background и process identities. Источники — fresh native snapshot или живая
-tmux-панель TUI, durable message ledger/cursors/input, registry lineage, context operations,
-состояние `readWaiting` и дерево процессов. Будущие `notBefore`-письма не блокируют сон
-(учитываются только due-сообщения `isDue(msg, now)` и активные `pickups`). Missing/stale facts,
-approvals, активный turn, черновик, открытые меню, дети и необъявленные фоновые процессы отказывают.
+`session.idle` (`async idleProof`) returns the revision, runtime generation, run state, queue,
+approvals, children, background and process identities. The sources are a fresh native snapshot or the live
+tmux pane of the TUI, the durable message ledger/cursors/input, registry lineage, context operations,
+the `readWaiting` state and the process tree. Future `notBefore` letters do not block sleep
+(only due messages `isDue(msg, now)` and active `pickups` count). Missing/stale facts,
+approvals, an active turn, a draft, open menus, children and undeclared background processes cause a refusal.
 
-Поддержка process release охватывает интерактивные TUI- и native-сессии `claude` и `codex`
-(делегированные и неделегированные; для неделегированных native-сессий `registerRuntimeOwnership`
-регистрируется при наличии `registrationGeneration`, а для `codex` дополнительно проверяются
-`inspectNativeCodexInput` и `clientTypingRecently` на терминальной панели; панель, которую tmux не
-перечисляет или не снимает, отказывает `terminal-unavailable`, как и в TUI-ветке). Провайдеры `opencode` и
-`custom` сохраняют `capabilities.sleep: false` и возвращают `release: unsupported,
-state: unchanged`. Других значений `release` нет: сон, который не освободил процессы, не
-получает квитанции вовсе.
+Process release support covers the interactive TUI and native sessions of `claude` and `codex`
+(delegated and non-delegated; for non-delegated native sessions `registerRuntimeOwnership`
+is registered when there is a `registrationGeneration`, and for `codex` `inspectNativeCodexInput` and
+`clientTypingRecently` are additionally checked on the terminal pane; a pane that tmux does not
+list or cannot capture is refused with `terminal-unavailable`, as in the TUI branch). The providers `opencode` and
+`custom` keep `capabilities.sleep: false` and return `release: unsupported,
+state: unchanged`. There are no other `release` values: a sleep that did not release the processes does not
+get a receipt at all.
 
-Для интерактивных TUI-сессий (`claude`, `codex`) `idleProof` проверяет ровно одну панель в
-tmux-сессии (отказ `auxiliary-panes` при открытых дополнительных окнах), `inspectChatPane ===
-'deliverable'`, `readTurnState.settled === true`, `resolveLiveState === 'idle'`, отсутствие
-`readWaiting`, 60-секундное окно `clientTypingRecently`, отсутствие индикатора фоновых задач в
-футере Claude и fail-closed классификацию дерева процессов (`classifyTuiProcessTree`). Допускаются
-только `panePid`, ровно один прямой дочерний процесс провайдера, объявленные stdio MCP-серверы
-сессии (`loadDeclaredMcpSpecs` — `command` и `args` без секретов, включая launcher-индирекцию
-`bunx`/`npx`/`pnpx`/`uvx`) и `caffeinate` (macOS). Любые шеллы, `pgid`-сироты и необъявленные
-процессы отказывают с `background-processes`.
+For interactive TUI sessions (`claude`, `codex`) `idleProof` checks exactly one pane in the
+tmux session (refusal `auxiliary-panes` when additional windows are open), `inspectChatPane ===
+'deliverable'`, `readTurnState.settled === true`, `resolveLiveState === 'idle'`, no
+`readWaiting`, the 60-second `clientTypingRecently` window, no background-task indicator in the
+Claude footer and a fail-closed classification of the process tree (`classifyTuiProcessTree`). Only
+`panePid`, exactly one direct child process of the provider, the session's declared stdio MCP servers
+(`loadDeclaredMcpSpecs` — `command` and `args` without secrets, including the launcher indirection
+`bunx`/`npx`/`pnpx`/`uvx`) and `caffeinate` (macOS) are allowed. Any shells, `pgid` orphans and undeclared
+processes are refused with `background-processes`.
 
-`session.sleep` принимает exact target/registration, `operationId`, `revision` и опциональный
-`forcePolicy`. Иерархия локов: `profile-policy.lock` → `admission.lock` (per-session) →
-`registry.lock`. Решение под локами читает собственный снимок таблицы процессов: снимок вызывающего
-(проход автосна снимает его один раз на всех кандидатов) служит только для отбора, потому что к
-моменту решения ему могут быть десятки секунд, а процесс, запущенный за это время, иначе убил бы
-последующий release; изменившееся дерево даёт `REVISION_CONFLICT`. Для legacy TUI-сессий идемпотентный backfill `registrationGeneration` выполняется
-в `healOnce` и `sleepSessionByName` (не затрагивает `LaunchStamp`; `LifecycleBlock` без
-`generation` симметрично матчится по `uuid`); `sleepSessionByName` предварительно делает
-`followFork`, а прямой `session.sleep` отказывает `REVISION_CONFLICT`, если диалог Claude форкнулся
-до перечитывания `uuid` (в `healOnce` сам `followFork` берёт `withNativeAdmission` и не обгоняет
-`sleepSession`). Политика профиля (`evaluateSleepPolicy`) запрещает сон для `pinned: true`
-(`PINNED_SESSION`), нечитаемого или не-файлового `envFile` (`PROFILE_UNAVAILABLE`, в том числе при
-`minAwakePerProfile: 0`) и при падении числа здоровых живых сессий того же профиля ниже
-`idleSleep.minAwakePerProfile` (`MIN_AWAKE_PER_PROFILE`). Канонический ключ `sessionProfileKey`
-различает дефолтный профиль Claude (`default`) и явный `CLAUDE_CONFIG_DIR`, изолирует
-`ownCredentials` в отдельный ключ `custom-auth` по хэшу и нормализует `CODEX_HOME` по `realpath`.
-Делегированные сессии не ограничиваются `minAwakePerProfile` и не засчитываются в его квоту.
-Флаг `--force` (`forcePolicy: true`) обходит только политику (`pinned`/`minAwakePerProfile`),
-не отменяя проверки `idleProof`.
+`session.sleep` takes the exact target/registration, `operationId`, `revision` and an optional
+`forcePolicy`. The lock hierarchy: `profile-policy.lock` → `admission.lock` (per-session) →
+`registry.lock`. The decision under the locks reads its own snapshot of the process table: the caller's snapshot
+(the auto-sleep pass takes it once for all candidates) serves only for selection, because by
+the time of the decision it may be tens of seconds old, and a process started in the meantime would otherwise kill
+the subsequent release; a changed tree gives `REVISION_CONFLICT`. For legacy TUI sessions an idempotent backfill of `registrationGeneration` is performed
+in `healOnce` and `sleepSessionByName` (it does not touch `LaunchStamp`; a `LifecycleBlock` without
+`generation` is symmetrically matched by `uuid`); `sleepSessionByName` first performs
+`followFork`, while a direct `session.sleep` is refused with `REVISION_CONFLICT` if the Claude dialogue forked
+before the `uuid` was re-read (in `healOnce` `followFork` itself takes `withNativeAdmission` and does not overtake
+`sleepSession`). The profile policy (`evaluateSleepPolicy`) forbids sleep for `pinned: true`
+(`PINNED_SESSION`), an unreadable or non-file `envFile` (`PROFILE_UNAVAILABLE`, including with
+`minAwakePerProfile: 0`) and when the number of healthy live sessions of the same profile falls below
+`idleSleep.minAwakePerProfile` (`MIN_AWAKE_PER_PROFILE`). The canonical key `sessionProfileKey`
+distinguishes the login Claude uses by itself from a profile with a directory, isolates
+`ownCredentials` into a separate `custom-auth` key by hash and normalizes `CODEX_HOME` by `realpath`.
+Delegated sessions are not limited by `minAwakePerProfile` and do not count toward its quota.
+The `--force` flag (`forcePolicy: true`) bypasses only the policy (`pinned`/`minAwakePerProfile`),
+without cancelling the `idleProof` checks.
 
-После записи `phase: requested` native owner закрывает свои handles/provider, а для TUI
-отправляется `SIGTERM` процессу агента (`_run` повторно проверяет `sleepBlocksStart` перед
-`Bun.spawn` и сразу после завершения агента до `FAST_FAIL_MS` и `backoff`), при необходимости
-вызывается `killSession` и сигналинг подтверждённых `(pid, startTime)`, затем `clearStatus` и
-`forgetAgentPane`. Receipt `processReleased` выдаётся после асинхронного подтверждения ухода всех
-`(pid, startTime)`. Heal, supervisor и `restart --all` не запускают sleeping-сессии. Чтение
-`sleep.json` в общих циклах демона изолировано через `readSleepSafe` (один повреждённый файл не
-роняет остальные сессии; валидная запись от заменённой регистрации молча даёт `null`, чтобы
-частые циклы чтения не спамили предупреждениями, а архивные и запущенные сессии в `showsAsSleeping`,
-`ControlPublisher` и `deliverPending` `sleep.json` не читают), а строгое `readSleep` на всех путях
-мутаций отказывает fail-first на повреждённом журнале или расхождении идентичности. `rm` (`removeRegisteredSession`) стирает все регистрационные журналы под `(name, uuid)` через
+After `phase: requested` is written, the native owner closes its handles/provider, and for the TUI
+`SIGTERM` is sent to the agent process (`_run` re-checks `sleepBlocksStart` before
+`Bun.spawn` and right after the agent finishes, before `FAST_FAIL_MS` and `backoff`), if necessary
+`killSession` is called and the confirmed `(pid, startTime)` are signalled, then `clearStatus` and
+`forgetAgentPane`. The `processReleased` receipt is issued after an asynchronous confirmation that all
+`(pid, startTime)` are gone. Heal, the supervisor and `restart --all` do not start sleeping sessions. Reading
+`sleep.json` in the daemon's shared loops is isolated through `readSleepSafe` (one corrupted file does not
+bring down the other sessions; a valid record from a replaced registration silently gives `null`, so that
+frequent read loops do not spam warnings, and archived and running sessions in `showsAsSleeping`,
+`ControlPublisher` and `deliverPending` do not read `sleep.json`), while the strict `readSleep` on all mutation
+paths refuses fail-first on a corrupted journal or an identity mismatch. `rm` (`removeRegisteredSession`) erases all registration journals under `(name, uuid)` through
 `clearRemovedRegistrationState` (`sleep.json`, `wake-operations.json`, `selection.json`,
-`context.json`, `message-receipts.json`, `steering.json`, `mcp-overlay.json`); пути новой
-регистрации, перепривязки `uuid` и бэкфилла `registrationGeneration`
+`context.json`, `message-receipts.json`, `steering.json`, `mcp-overlay.json`); the paths of a new
+registration, a `uuid` re-pin and a `registrationGeneration` backfill
 (`appendSession`, `updateSessionUuid`, `promotePendingSession`, `recoverPromotionsUnlocked`,
-`ensureRegistrationGeneration`, `backfillRegistrationGenerations`) удаляют валидные журналы с
-прежней `registrationGeneration` (`clearStaleRegistrationState`, до записи новой строки в реестр
-и со сверкой `statStamp` перед `unlinkSync` через `removePrivateJsonIf`), не трогая повреждённые
-файлы, расхождения внутри того же поколения и состояние текущей регистрации. При переименовании
-(`renameRegisteredSession`) не-lock остатки прежней удалённой регистрации в целевом каталоге
-`newRoot` очищаются и файлы переименованной сессии из `oldRoot` всегда побеждают.
-Если на диске уже лежит состояние прежней регистрации, `reconcileSleepRecord` (в `healOnce` —
-быстрая проверка поколений через `statStamp`-кэш `readPrivateJsonGeneration`, `sleepSession`,
-`wakeSessionByName`), `clearStaleRegistrationStateIfActive` (в `acceptControlMessage`),
-`clearStaleSleepStateIfActive` (в `wakeSession`, `cancelDelegation`) и `seedNativeSelection` (для
-`selection.json`) убирают его один раз под `withNativeAdmission` после сверки с актуальной строкой
-реестра, не позволяя устаревшему снимку удалить состояние новой регистрации. Разговор и нативная
-история остаются.
+`ensureRegistrationGeneration`, `backfillRegistrationGenerations`) delete valid journals with the
+previous `registrationGeneration` (`clearStaleRegistrationState`, before the new row is written to the registry
+and with a `statStamp` check before `unlinkSync` through `removePrivateJsonIf`), without touching corrupted
+files, mismatches within the same generation and the state of the current registration. On a rename
+(`renameRegisteredSession`) the non-lock leftovers of the previous deleted registration in the target directory
+`newRoot` are cleaned up and the renamed session's files from `oldRoot` always win.
+If the state of a previous registration is already on disk, `reconcileSleepRecord` (in `healOnce` —
+a quick generation check through the `statStamp` cache of `readPrivateJsonGeneration`, `sleepSession`,
+`wakeSessionByName`), `clearStaleRegistrationStateIfActive` (in `acceptControlMessage`),
+`clearStaleSleepStateIfActive` (in `wakeSession`, `cancelDelegation`) and `seedNativeSelection` (for
+`selection.json`) remove it once under `withNativeAdmission` after checking against the current registry
+row, not allowing a stale snapshot to delete the state of a new registration. The conversation and the native
+history remain.
 
-`session.sleep-idle` (`idleAfterMinutes`, `dryRun`) — тот же проход, что и авто-сон, по запросу
-(`sleepIdleSessions`, `src/session/sleep/autoSleep.ts`): возвращает квитанцию по каждой
-рассмотренной сессии — `slept`, `would-sleep`, `skipped` (закреплена, занята, последняя бодрствующая
-в профиле, заблокирована, простой не измерить), `refused` или `not-attempted` (не дошли за 22 с
-бюджета вызова) — с кодом из таблицы отказов. `dryRun` проходит кандидатов через `previewSleep`
-в том же порядке и считает уже «усыплённых» им спящими, ничего не записывая.
+`session.sleep-idle` (`idleAfterMinutes`, `dryRun`) is the same pass as auto-sleep, on request
+(`sleepIdleSessions`, `src/session/sleep/autoSleep.ts`): it returns a receipt for each
+session considered — `slept`, `would-sleep`, `skipped` (pinned, busy, the last awake one
+in the profile, blocked, idleness cannot be measured), `refused` or `not-attempted` (not reached within the 22 s
+budget of the call) — with a code from the refusal table. `dryRun` passes the candidates through `previewSleep`
+in the same order and counts those it has already "put to sleep" as sleeping, writing nothing.
 
-Опциональный авто-сон (`machine.json.idleSleep`, по умолчанию `enabled: false`) запускается в
-цикле демона раз в `checkIntervalSeconds`, берёт якорь `computeIdleAnchorMs` (максимум из
+Optional auto-sleep (`machine.json.idleSleep`, `enabled: false` by default) runs in the
+daemon loop once per `checkIntervalSeconds`, takes the anchor `computeIdleAnchorMs` (the maximum of
 `lastActivityMs`, `transcriptMtimeMs`, `startedAtMs`, `awakeAtMs`, `paneWorkingMs`, `lifecycleTs`,
-`clientActivityMs`; fail-closed при всех `null`) и усыпляет кандидатов от самых старых к свежим с
-пересчётом `minAwakePerProfile` после каждой сессии.
+`clientActivityMs`; fail-closed when all are `null`) and puts candidates to sleep from the oldest to the freshest, with
+`minAwakePerProfile` recalculated after each session.
 
-## Wake и idempotency
+## Wake and idempotency
 
-`session.wake`, `stitchmux wake`, `stitchmux start`, `stitchmux attach`, Enter в TUI и due-письмо в
-`deliverPending` пробуждают прежний registered/native context с тем же `uuid`. Wake ждёт release
-вне admission lock: native resume использует этот же lock для selection. Фазы
-`requested → sleeping → waking → awake` durable; `reconcileSleepRecord` при старте и в цикле
-`healOnce` переводит `requested` с уже ушедшими процессами в `sleeping` (с очисткой `clearStatus`/
-`forgetAgentPane`), откатывает устаревший (`> 30 с`) TUI `requested` с живой панелью обратно в
-`awake`, а устаревший `waking` без tmux — обратно в `sleeping`. Доказательство пробуждения
-проверяет свежую пару `(pid, startTime)` (защита от PID reuse), а для TUI — живого дочернего
-провайдера и отрисованный экран (`scan.ready || scan.atPrompt !== null` по тексту со снятым ANSI)
-с откатом `waking → sleeping` и fail-fast при `LifecycleBlock` или падении tmux.
+`session.wake`, `stitchmux wake`, `stitchmux start`, `stitchmux attach`, Enter in the TUI and a due letter in
+`deliverPending` wake the previous registered/native context with the same `uuid`. Wake waits for the release
+outside the admission lock: the native resume uses this same lock for selection. The phases
+`requested → sleeping → waking → awake` are durable; `reconcileSleepRecord` at startup and in the `healOnce` loop
+moves a `requested` whose processes are already gone to `sleeping` (with a `clearStatus`/
+`forgetAgentPane` cleanup), rolls a stale (`> 30 s`) TUI `requested` with a live pane back to
+`awake`, and a stale `waking` without tmux back to `sleeping`. The wake proof
+checks a fresh `(pid, startTime)` pair (protection from PID reuse), and for the TUI — a live child
+provider and a rendered screen (`scan.ready || scan.atPrompt !== null` on the text with ANSI stripped)
+with a `waking → sleeping` rollback and fail-fast on a `LifecycleBlock` or a tmux crash.
 
-Журнал `wake-operations.json` ограничен 256 записями и при заполнении вытесняет сначала
-незавершённые (`result: null`) записи прошлых циклов сна, а затем старейшие завершённые записи
-прошлых циклов (FIFO), предотвращая постоянный `WAKE_CAPACITY`. Старый completed wake возвращает
-свой receipt, pending wake не будит следующий sleep.
+The `wake-operations.json` journal is limited to 256 entries and, when full, evicts first the
+unfinished (`result: null`) entries of past sleep cycles, then the oldest completed entries
+of past cycles (FIFO), preventing a permanent `WAKE_CAPACITY`. An old completed wake returns
+its receipt, a pending wake does not wake the next sleep.
 
-Доставка письма в живую TUI-панель идёт под тем же `admission.lock`, под которым решение о сне
-записывает `requested`: пока фаза сна не `awake` (`requested`, `sleeping`, `waking`), письмо
-держится с видом `sleeping` и уходит ровно один раз после пробуждения. Успешный Enter оставляет
-под этим локом отметку `pane-submission.json` (`src/chat/paneSubmission.ts`); `idleProof` TUI
-отказывает `queued-input`, пока ей меньше `SETTLE_MS` (6 с), — это окно между Enter и первым
-признаком хода, когда панель ещё выглядит свободной, а у Claude нет подтверждения по транскрипту.
+Delivery of a letter into a live TUI pane goes under the same `admission.lock` under which the sleep decision
+writes `requested`: while the sleep phase is not `awake` (`requested`, `sleeping`, `waking`), the letter
+is held with the kind `sleeping` and goes out exactly once after the wake. A successful Enter leaves,
+under this lock, a `pane-submission.json` mark (`src/chat/paneSubmission.ts`); the TUI `idleProof`
+refuses `queued-input` while it is younger than `SETTLE_MS` (6 s) — this is the window between Enter and the first
+sign of a turn, when the pane still looks free and Claude has no confirmation from the transcript.
 
-В `deliverPending` спящие сессии проверяются чистым `pickPendingDelivery` без мутации курсоров:
-будущие `notBefore`, `acked`, `archived`, `chatEnabled: false`, `blocked`, `delegationStopped`,
-rate-limit и неподдерживаемые провайдеры не вызывают пробуждения. Активный wake координируется
-single-flight с экспоненциальным backoff и честным `writeChatHold`. Для спящих TUI-сессий
-`message.send` принимает письмо в ledger без 409 `SESSION_SLEEPING`, чтобы его разбудил
-`deliverPending` в срок. Wake использует один deadline от начала вызова: в control-plane
-(`session.wake`, `session.start`, native `message.send`) — до 25 секунд внутри остатка дедлайна
-операции (медленный cold start возвращает `WAKE_PENDING` с текущей стадией и временем ожидания),
-а для CLI (`wake`, `start`, `attach`, restart-worker, TUI attach) и фоновой доставки
-`wakeDelivery` — `WAKE_READY_BUDGET_MS` (90 секунд; удалённая CLI-пересылка `wake`/`start` даёт
-`WAKE_COMMAND_TIMEOUT_MS` = 120 секунд). Если запись откатили из `waking` во время ожидания или
-host native/TUI сессии вышел до готовности, wake отказывает `WAKE_FAILED`. Cancel и
-deadline отказывают последующему wake. Операции `session.idle`, `session.sleep`, `session.wake` и
-`session.pin` доступны через HTTP, CLI, MCP и peer forwarding (`FORWARDED_OPERATIONS`).
+In `deliverPending` sleeping sessions are checked by the pure `pickPendingDelivery` without mutating cursors:
+future `notBefore`, `acked`, `archived`, `chatEnabled: false`, `blocked`, `delegationStopped`,
+rate-limit and unsupported providers do not cause a wake. An active wake is coordinated
+single-flight with exponential backoff and an honest `writeChatHold`. For sleeping TUI sessions
+`message.send` accepts the letter into the ledger without a 409 `SESSION_SLEEPING`, so that `deliverPending`
+wakes it on time. Wake uses one deadline from the start of the call: in the control plane
+(`session.wake`, `session.start`, native `message.send`) — up to 25 seconds within the remainder of the operation's
+deadline (a slow cold start returns `WAKE_PENDING` with the current stage and the wait time),
+and for the CLI (`wake`, `start`, `attach`, restart-worker, TUI attach) and the background delivery
+`wakeDelivery` — `WAKE_READY_BUDGET_MS` (90 seconds; a remote CLI forward of `wake`/`start` gives
+`WAKE_COMMAND_TIMEOUT_MS` = 120 seconds). If the record was rolled back from `waking` during the wait or
+the host of the native/TUI session exited before readiness, wake is refused with `WAKE_FAILED`. Cancel and
+the deadline refuse a subsequent wake. The operations `session.idle`, `session.sleep`, `session.wake` and
+`session.pin` are available through HTTP, CLI, MCP and peer forwarding (`FORWARDED_OPERATIONS`). Reading and
+conducting a conversation are forwarded in the same way: `transcript.read`, `transcript.image`, `session.get`, `message.send`,
+`native.read`, `native.respond`, `terminal.prompt`, `terminal.respond`, the choice of model and mode,
+compaction, fork and rewind. `attachment.*` and the `/control-events/*` streams are not forwarded: they work
+only with the sessions of their own machine.
 
-## Публикуемые bytes
+## Published bytes
 
-Release содержит архив клиента `@stitchmux/client` и `stitchmux-X.Y.Z.tgz` — детерминированный
-`git archive` точного release commit с native source. CI загружает оба до публикации draft.
-Source archive позволяет проверить включение реализации вместе с public contract.
+A release contains the client archive `@stitchmux/client` and `stitchmux-X.Y.Z.tgz` — a deterministic
+`git archive` of the exact release commit with the native source. CI uploads both before publishing the draft.
+The source archive makes it possible to verify that the implementation is included together with the public contract.
 
 ## Creation and inference
 

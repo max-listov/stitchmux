@@ -1,4 +1,7 @@
-import { BoundedAdmissionRefusalError, BoundedOperationWaitError } from 'stitchkit/application';
+import {
+  BoundedAdmissionRefusalError,
+  BoundedOperationWaitError,
+} from 'stitchkit/application';
 import { ExclusiveLockError } from 'stitchkit/files';
 import { refusals } from '../schema/refusals.ts';
 
@@ -34,7 +37,10 @@ export function innerBudget(outerDeadlineMs: number): RemainingBudget {
  * Derive an inner operation timer strictly shorter than the outer admission deadline so
  * idempotent pending refusals (`SLEEP_PENDING`, `WAKE_PENDING`) always fire before `TIMEOUT`.
  */
-export function innerBudgetMs(baseMs: number, remainingTimeoutMs?: RemainingBudget): number {
+export function innerBudgetMs(
+  baseMs: number,
+  remainingTimeoutMs?: RemainingBudget,
+): number {
   const remaining = remainingTimeoutMs?.();
   if (remaining === undefined) return baseMs;
   const margin = Math.min(500, Math.max(25, Math.floor(remaining * 0.2)));
@@ -47,7 +53,9 @@ export function sleepIdleBudgetMs(remainingTimeoutMs?: RemainingBudget): number 
   if (remaining === undefined) return 22_000;
   const reserve = Math.min(2_000, Math.max(25, Math.floor(remaining * 0.15)));
   if (remaining - reserve < 1) {
-    throw refusals.errors.TIMEOUT({ message: 'Remaining call budget expired before sleep-idle' });
+    throw refusals.errors.TIMEOUT({
+      message: 'Remaining call budget expired before sleep-idle',
+    });
   }
   return Math.min(22_000, remaining - reserve);
 }

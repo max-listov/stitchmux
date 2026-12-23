@@ -2,6 +2,7 @@ import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join, normalize } from 'node:path';
 import { loadSessions } from '../../session/registry.ts';
 import type { MachineConfig, Session } from '../../types.ts';
+import { errnoCode } from '../../util/errno.ts';
 import type { HistorySearch } from '../historySearch.ts';
 import { claudeProfile, knownProjectsDirs } from './profileRoot.ts';
 
@@ -22,7 +23,7 @@ export function histFile(dir: string, uuid: string, projectsDir: string): string
 
 export function encodeDir(dir: string): string {
   // Claude encodes the project dir by replacing EVERY non-alphanumeric char with "-" (not
-  // just "/"): `/Users/x/cc.dot_test` → `-Users-x-cc-dot-test`. Matching this EXACTLY is
+  // just "/"): `/Users/user/cc.dot_test` → `-Users-user-cc-dot-test`. Matching this EXACTLY is
   // critical — a mismatch means the transcript jsonl isn't found → resume falls back to
   // --session-id → "already in use" relaunch loop. (Verified against real ~/.claude/projects.)
   return safeRealpath(dir).replace(/[^a-zA-Z0-9]/g, '-');
@@ -48,7 +49,9 @@ export function historyFile(s: Session, m: MachineConfig): string {
  *  - first launch ever → --session-id creates the conversation AT this uuid
  */
 export function resumeArgs(uuid: string, dir: string, projectsDir: string): string[] {
-  return existsSync(histFile(dir, uuid, projectsDir)) ? ['--resume', uuid] : ['--session-id', uuid];
+  return existsSync(histFile(dir, uuid, projectsDir))
+    ? ['--resume', uuid]
+    : ['--session-id', uuid];
 }
 
 /**
@@ -77,7 +80,8 @@ export function findHistoryElsewhere(s: Session, m: MachineConfig): HistorySearc
     try {
       dirs = readdirSync(root);
     } catch (error) {
-      if (!hasCode(error, 'ENOENT')) failures.push({ path: root, reason: String(error) });
+      if (errnoCode(error) !== 'ENOENT')
+        failures.push({ path: root, reason: String(error) });
       continue;
     }
     for (const dir of dirs) {
@@ -90,14 +94,13 @@ export function findHistoryElsewhere(s: Session, m: MachineConfig): HistorySearc
         const size = stat.size;
         if (best === null || size > best.size) best = { path: candidate, size };
       } catch (error) {
-        if (!hasCode(error, 'ENOENT') && (candidate === expected || !hasCode(error, 'ENOTDIR')))
+        if (
+          errnoCode(error) !== 'ENOENT' &&
+          (candidate === expected || errnoCode(error) !== 'ENOTDIR')
+        )
           failures.push({ path: candidate, reason: String(error) });
       }
     }
   }
   return { found: best?.path ?? null, roots, failures };
-}
-
-function hasCode(error: unknown, code: string): boolean {
-  return error instanceof Error && 'code' in error && error.code === code;
 }

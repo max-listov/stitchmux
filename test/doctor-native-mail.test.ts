@@ -132,7 +132,9 @@ test('doctor names the records the diagnostic journal skipped when it opened', a
       },
     });
     expect(journalRecoveryProblem(m)).toContain('skipped 3 unreadable record(s)');
-    expect(journalRecoveryProblem(m)).toContain('nul-byte at daemon.jsonl.1 line 7 (tail)');
+    expect(journalRecoveryProblem(m)).toContain(
+      'nul-byte at daemon.jsonl.1 line 7 (tail)',
+    );
     // A file the journal moved aside is reported until the operator removes it.
     status({
       filesChecked: 1,
@@ -147,7 +149,9 @@ test('doctor names the records the diagnostic journal skipped when it opened', a
       ],
     });
     expect(journalRecoveryProblem(m)).toContain('set 1 file(s) aside');
-    expect(journalRecoveryProblem(m)).toContain('daemon.jsonl.1.quarantined-1790000000000');
+    expect(journalRecoveryProblem(m)).toContain(
+      'daemon.jsonl.1.quarantined-1790000000000',
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

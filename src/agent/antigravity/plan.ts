@@ -1,7 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { ExecutorPlanDelta } from 'stitchkit/agent-executor';
-import type { PlanStep, PlanStepStatus, RuntimePlan } from '../../runtime/projectionSchema.ts';
-import { isRecord, str } from '../transcript/normalize.ts';
+import type {
+  PlanStep,
+  PlanStepStatus,
+  RuntimePlan,
+} from '../../runtime/projectionSchema.ts';
+import { isRecord } from '../../util/record.ts';
+import { str } from '../transcript/normalize.ts';
 
 const MAX_PLAN_STEPS = 32;
 const MAX_STEP_TITLE_CHARS = 256;
@@ -49,7 +54,7 @@ export function decodeAntigravityArgs(raw: unknown): unknown {
 }
 
 /** Normalize Antigravity `update_steps` and ACP `plan` statuses into the unified plan vocabulary. */
-export function normalizePlanStatus(raw: unknown): PlanStepStatus | null {
+function normalizePlanStatus(raw: unknown): PlanStepStatus | null {
   if (typeof raw !== 'string') return null;
   const key = raw.trim().toLowerCase().replace(/-/g, '_');
   switch (key) {
@@ -98,7 +103,10 @@ function parseStepList(rawList: unknown): PlanStep[] | null {
 }
 
 /** Extract a bounded `RuntimePlan` from an `update_steps` tool input payload. */
-export function extractPlanFromUpdateSteps(input: unknown, updatedAt?: string): RuntimePlan | null {
+export function extractPlanFromUpdateSteps(
+  input: unknown,
+  updatedAt?: string,
+): RuntimePlan | null {
   const decoded = decodeAntigravityArgs(input);
   if (!isRecord(decoded)) return null;
   const steps = parseStepList(decoded.steps);
@@ -126,7 +134,9 @@ export function extractPlanFromExecutorDelta(
  * Restore the latest `update_steps` checklist from an Antigravity `transcript.jsonl` on resume.
  * Scans from the end of the file so recovery stops at the newest valid plan immediately.
  */
-export function restoreAntigravityPlanFromTranscript(path: string | null): RuntimePlan | null {
+export function restoreAntigravityPlanFromTranscript(
+  path: string | null,
+): RuntimePlan | null {
   if (path === null || !existsSync(path)) return null;
   let content: string;
   try {
@@ -152,7 +162,10 @@ export function restoreAntigravityPlanFromTranscript(path: string | null): Runti
       if (!isRecord(call)) continue;
       const name = str(call.name) ?? str(call.tool_name);
       if (name !== 'update_steps') continue;
-      const plan = extractPlanFromUpdateSteps(call.arguments ?? call.args ?? call.input, createdAt);
+      const plan = extractPlanFromUpdateSteps(
+        call.arguments ?? call.args ?? call.input,
+        createdAt,
+      );
       if (plan !== null) return plan;
     }
   }

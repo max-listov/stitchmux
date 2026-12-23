@@ -23,14 +23,18 @@ export function parseAddress(token: string): FleetAddress | { error: string } {
   if (i === -1) return { machine: null, session: token };
   const machine = token.slice(0, i);
   const session = token.slice(i + 1);
-  if (machine === '') return { error: `bad address '${token}': missing machine before ':'` };
-  if (session === '') return { error: `bad address '${token}': missing session after ':'` };
-  if (session.includes(':')) return { error: `bad address '${token}': only one ':' allowed` };
+  if (machine === '')
+    return { error: `bad address '${token}': missing machine before ':'` };
+  if (session === '')
+    return { error: `bad address '${token}': missing session after ':'` };
+  if (session.includes(':'))
+    return { error: `bad address '${token}': only one ':' allowed` };
   return { machine, session };
 }
 
-export const isAddressError = (a: FleetAddress | { error: string }): a is { error: string } =>
-  'error' in a;
+export const isAddressError = (
+  a: FleetAddress | { error: string },
+): a is { error: string } => 'error' in a;
 
 /** Where an address should execute: locally, or over ssh to some host. Resolving the machine label
  *  against THIS machine's own `rcPrefix` first is a correctness requirement, not an optimisation —
@@ -59,13 +63,25 @@ export function routeFor(token: string, m: MachineConfig): Route {
   // `Object.hasOwn`, not a plain lookup: `toString:api` would otherwise resolve to a prototype
   // METHOD, get stringified into argv, and fail as "transport failed" instead of "unknown machine".
   const alias =
-    fleet !== undefined && Object.hasOwn(fleet, addr.machine) ? fleet[addr.machine] : undefined;
+    fleet !== undefined && Object.hasOwn(fleet, addr.machine)
+      ? fleet[addr.machine]
+      : undefined;
   const onRemote = remote.includes(addr.machine);
   if (alias === undefined && !onRemote) {
-    const known = [...new Set([...Object.keys(fleet ?? {}), ...remote])].sort().join(', ');
-    return { kind: 'error', message: `unknown machine '${addr.machine}' — known: ${known}` };
+    const known = [...new Set([...Object.keys(fleet ?? {}), ...remote])]
+      .sort()
+      .join(', ');
+    return {
+      kind: 'error',
+      message: `unknown machine '${addr.machine}' — known: ${known}`,
+    };
   }
-  return { kind: 'remote', alias: alias ?? null, machine: addr.machine, session: addr.session };
+  return {
+    kind: 'remote',
+    alias: alias ?? null,
+    machine: addr.machine,
+    session: addr.session,
+  };
 }
 
 /** This machine's own fleet address for a session — what a peer must use to reply to us. */

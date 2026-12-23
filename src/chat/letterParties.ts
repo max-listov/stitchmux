@@ -8,6 +8,7 @@ import { codexFailureKindOf } from '../agent/codex/owned/rpc.ts';
 import { lastTranscriptMessage } from '../agent/index.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { loadMachineConfig } from '../config/machine.ts';
+import { processEnv } from '../env.ts';
 import { runPeer } from '../fleet/transport.ts';
 import { ListJsonSchema } from '../inventory/listSchema.ts';
 import { findSession } from '../session/registry.ts';
@@ -26,7 +27,12 @@ import {
 } from './appResolve.ts';
 import { CHAT_CREDENTIAL_ENV, hasChatCredential, type RemoteTransport } from './auth.ts';
 import { currentCodexAppThreadId, resolveCodexAppPeer } from './codexApp.ts';
-import { cliPrincipal, codexAppThreadId, managedPeer, principalLabel } from './identity.ts';
+import {
+  cliPrincipal,
+  codexAppThreadId,
+  managedPeer,
+  principalLabel,
+} from './identity.ts';
 import { isRoleToken, type RoleCandidate, resolveRole } from './roleAddress.ts';
 
 const RemoteListSchema = ListJsonSchema.pick({ sessions: true });
@@ -52,7 +58,7 @@ export async function senderFor(
   sessions: Session[],
   m: MachineConfig,
 ): Promise<ChatPrincipal | { error: string }> {
-  const name = process.env.STITCHMUX_SESSION;
+  const name = processEnv.STITCHMUX_SESSION;
   if (name !== undefined && name !== '') {
     const session = findSession(sessions, name);
     if (!session || !chatEnabledFor(session, m)) {
@@ -60,7 +66,9 @@ export async function senderFor(
         error: `msg: this session '${name}' has chat disabled — enable with: stitchmux chat on ${name}`,
       };
     }
-    if (!hasChatCredential(loadMachineConfig(), session, process.env[CHAT_CREDENTIAL_ENV])) {
+    if (
+      !hasChatCredential(loadMachineConfig(), session, processEnv[CHAT_CREDENTIAL_ENV])
+    ) {
       return {
         error: `msg: STITCHMUX_SESSION does not identify the calling process as managed session '${name}'`,
       };
@@ -106,7 +114,8 @@ export async function resolveRemoteCodexAppPeer(
   timeoutMs = REMOTE_HOP_MS,
 ): Promise<CodexAppPeer | { error: string }> {
   const parsed = z.uuid().safeParse(codexAppThreadId(token));
-  if (!parsed.success) return { error: `msg ${machine}:${token}: app address needs a thread UUID` };
+  if (!parsed.success)
+    return { error: `msg ${machine}:${token}: app address needs a thread UUID` };
   const result = await execute(
     cfg,
     machine,
@@ -161,7 +170,9 @@ export async function resolveRemotePeer(
       error: `msg ${machine}:${name}: transport failed while resolving exact peer${result.failureDetail === undefined ? '' : ` (${result.failureDetail})`}`,
     };
   if (result.code !== 0)
-    return { error: `msg ${machine}:${name}: remote peer resolution failed (exit ${result.code})` };
+    return {
+      error: `msg ${machine}:${name}: remote peer resolution failed (exit ${result.code})`,
+    };
   try {
     const parsed = RemoteListSchema.parse(JSON.parse(result.stdout));
     // A role is resolved on the SAME answer the peer identity comes from, so a session cannot be
@@ -169,8 +180,13 @@ export async function resolveRemotePeer(
     // and the refusal says so rather than guessing.
     let wanted = name;
     if (isRoleToken(name)) {
-      const resolved = resolveRole(name, parsed.sessions.map(remoteCandidate), `${machine}:`);
-      if ('error' in resolved) return { error: `msg ${machine}:${name}: ${resolved.error}` };
+      const resolved = resolveRole(
+        name,
+        parsed.sessions.map(remoteCandidate),
+        `${machine}:`,
+      );
+      if ('error' in resolved)
+        return { error: `msg ${machine}:${name}: ${resolved.error}` };
       wanted = resolved.name;
     }
     const matches = parsed.sessions.filter((session) => session.name === wanted);
@@ -195,16 +211,23 @@ export async function resolveRemotePeer(
       threadId: z.uuid().parse(match.uuid),
     };
   } catch {
-    return { error: `msg ${machine}:${name}: remote identity is missing or version-incompatible` };
+    return {
+      error: `msg ${machine}:${name}: remote identity is missing or version-incompatible`,
+    };
   }
 }
 
 /** One remote session, as a role lookup needs to see it. `lastMessage.text` is what tells two
  *  sessions of one project apart — the same thing a person reads before choosing by hand. */
-export function remoteCandidate(
+function remoteCandidate(
   s: z.infer<typeof RemoteListSchema>['sessions'][number],
 ): RoleCandidate {
-  return { name: s.name, role: s.role, dir: s.dir, lastText: s.lastMessage?.text ?? null };
+  return {
+    name: s.name,
+    role: s.role,
+    dir: s.dir,
+    lastText: s.lastMessage?.text ?? null,
+  };
 }
 
 export function localCandidate(s: Session, m: MachineConfig): RoleCandidate {

@@ -1,4 +1,11 @@
-import { closeSync, fstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from 'node:fs';
 import type { Readable } from 'node:stream';
 
 // Byte-level jsonl line readers, shared by every layer that touches transcript files
@@ -23,7 +30,7 @@ export const DEFAULT_TAIL_BYTES = 512 * 1024;
 
 /** Ladder for readTailUntil: start small, widen only while a fact is still missing. The top
  *  rung is the point past which we would rather report an unknown model than freeze the UI. */
-export const TAIL_BUDGETS: readonly number[] = [512 * 1024, 4 * 1024 * 1024];
+const TAIL_BUDGETS: readonly number[] = [512 * 1024, 4 * 1024 * 1024];
 
 /** Read just the last `maxLines` lines, and never more than `maxBytes` — the hot paths (list
  *  row, TUI pane, CTX fallback) only ever parse a tail window, so reading the whole file each
@@ -226,6 +233,12 @@ export type StreamLineItem =
       readonly matchedMarkers: ReadonlySet<string>;
     };
 
+/** The parts as one buffer; a single part is not copied. */
+function joined(parts: readonly Buffer[], bytes?: number): Buffer {
+  const [only] = parts;
+  return parts.length === 1 && only !== undefined ? only : Buffer.concat(parts, bytes);
+}
+
 function toBufferChunk(chunk: unknown): Buffer {
   if (Buffer.isBuffer(chunk)) return chunk;
   if (typeof chunk === 'string') return Buffer.from(chunk, 'utf8');
@@ -315,12 +328,7 @@ export async function* iterateStreamLines(
 
   const finishOversized = (): StreamLineItem => {
     const bytes = lastOversizedByte === 0x0d ? oversizedBytes - 1 : oversizedBytes;
-    const head =
-      headParts.length === 0
-        ? ''
-        : (headParts.length === 1 ? (headParts[0] as Buffer) : Buffer.concat(headParts)).toString(
-            'utf8',
-          );
+    const head = headParts.length === 0 ? '' : joined(headParts).toString('utf8');
     const matched = matchedMarkers;
     oversized = false;
     oversizedBytes = 0;
@@ -364,17 +372,13 @@ export async function* iterateStreamLines(
               pending.push(Buffer.from(buf.subarray(start, nl)));
               pendingBytes += sliceLen;
             }
-            const lastPart = pending[pending.length - 1] as Buffer;
-            const hasCr = lastPart.length > 0 && lastPart[lastPart.length - 1] === 0x0d;
+            const hasCr = pending.at(-1)?.at(-1) === 0x0d;
             const lineBytes = hasCr ? pendingBytes - 1 : pendingBytes;
             if (maxLineBytes !== undefined && lineBytes > maxLineBytes) {
               enterOversized(Buffer.alloc(0));
               yield finishOversized();
             } else {
-              const combined =
-                pending.length === 1
-                  ? (pending[0] as Buffer)
-                  : Buffer.concat(pending, pendingBytes);
+              const combined = joined(pending, pendingBytes);
               pending = [];
               pendingBytes = 0;
               yield { oversized: false, text: combined.toString('utf8', 0, lineBytes) };
@@ -387,7 +391,10 @@ export async function* iterateStreamLines(
         const slice = buf.subarray(start);
         if (oversized) {
           feedOversized(slice);
-        } else if (maxLineBytes !== undefined && pendingBytes + slice.length > maxLineBytes + 1) {
+        } else if (
+          maxLineBytes !== undefined &&
+          pendingBytes + slice.length > maxLineBytes + 1
+        ) {
           enterOversized(slice);
         } else if (slice.length > 0) {
           // Copy tail bytes so upstream chunk buffers (e.g. zstd decompress) cannot alias pending data.
@@ -402,15 +409,13 @@ export async function* iterateStreamLines(
     if (oversized) {
       yield finishOversized();
     } else if (pendingBytes > 0) {
-      const lastPart = pending[pending.length - 1] as Buffer;
-      const hasCr = lastPart.length > 0 && lastPart[lastPart.length - 1] === 0x0d;
+      const hasCr = pending.at(-1)?.at(-1) === 0x0d;
       const lineBytes = hasCr ? pendingBytes - 1 : pendingBytes;
       if (maxLineBytes !== undefined && lineBytes > maxLineBytes) {
         enterOversized(Buffer.alloc(0));
         yield finishOversized();
       } else {
-        const combined =
-          pending.length === 1 ? (pending[0] as Buffer) : Buffer.concat(pending, pendingBytes);
+        const combined = joined(pending, pendingBytes);
         pending = [];
         pendingBytes = 0;
         yield { oversized: false, text: combined.toString('utf8', 0, lineBytes) };

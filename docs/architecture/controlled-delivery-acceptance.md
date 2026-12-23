@@ -1,83 +1,83 @@
 ---
-title: Управляемый стенд удержания и доставки
-description: Изолированная проверка native owner delivery через production control contract без внешней модели.
+title: Controlled hold and delivery fixture
+description: An isolated check of native owner delivery through the production control contract without an external model.
 status: active
 created: 2026-09-27 19:21 +07:00
 updated: 2026-09-27 20:42 +07:00
 type: architecture
 ---
 
-# Граница стенда
+# Fixture boundary
 
-`test/controlled-delivery.test.ts` использует настоящий Unix control server/client,
-аутентификацию собственной fixture-сессии, admission, ledger, daemon delivery,
-Codex owner, mailbox, operation journal, monitoring publisher и `ContentProducer`.
-Provider events проходят через `observeCodexContent`, затем coalescing writer с notice-файлом;
-initial content flush предшествует live status. Меню рисуется в отдельном
-tmux server. Только внешний Codex provider заменён явным симулятором RPC/events;
-реальная модель, аккаунт и Desktop App Server не вызываются.
+`test/controlled-delivery.test.ts` uses a real Unix control server/client,
+authentication of the fixture's own session, admission, the ledger, daemon delivery,
+the Codex owner, the mailbox, the operation journal, the monitoring publisher and `ContentProducer`.
+Provider events go through `observeCodexContent`, then the coalescing writer with the notice file;
+the initial content flush precedes the live status. The menu is drawn in a separate
+tmux server. Only the external Codex provider is replaced, by an explicit RPC/events simulator;
+a real model, an account and the Desktop App Server are not called.
 
-Тест не записывает hold, cursor, ack или operation receipt вручную. Их создаёт production
-код после настоящего чтения панели и обработки provider-ответа. Этот сценарий проверяет
-StitchMux, а не поведение реального провайдера или готовность конкретного consumer UI.
+The test does not write a hold, cursor, ack or operation receipt by hand. Production
+code creates them after genuinely reading the pane and handling the provider response. This scenario tests
+StitchMux, not the behaviour of a real provider or the readiness of a particular consumer UI.
 
-Native menu hold публикуется как `kind: other` с причиной меню в `text`. На стадии удержания
-`state: uncertain`, `turnId: null`: mailbox уже создан, provider turn ещё не начат.
-После снятия меню — `admitted`, затем `completed`, `hold: null`, один неизменный turn ID.
-Событие `resumed` для снятия message hold не требуется и не подделывается.
+A native menu hold is published as `kind: other` with the menu reason in `text`. At the hold stage
+`state: uncertain`, `turnId: null`: the mailbox already exists, the provider turn has not started yet.
+After the menu is dismissed — `admitted`, then `completed`, `hold: null`, one unchanged turn ID.
+A `resumed` event is not required to clear the message hold, and is not faked.
 
-# Автоматический прогон
+# Automatic run
 
-Из source checkout:
+From a source checkout:
 
 ```sh
 bun test --timeout 20000 test/controlled-delivery.test.ts
 ```
 
-Последняя JSON-строка содержит message ID, registration generation, receipts стадий,
-их timestamps, native content обеих стадий, `provider: simulated` и число provider starts.
-`native.read` на held возвращает пустой live frame с sequence 0, на completed — assistant
-и terminal для того же turn. Cursor held читает ровно эти два новых records, повтор cursor
-completed — пустой delta. Проверяются отрицательные контроли: неизвестный message ID
-не имеет evidence, чужой thread ID отклоняется; меню допускает ноль starts даже после
-повторного delivery pass; повтор принятого message ID не создаёт второй turn.
+The last JSON line contains the message ID, the registration generation, the stage receipts,
+their timestamps, the native content of both stages, `provider: simulated` and the number of provider starts.
+`native.read` on held returns an empty live frame with sequence 0, on completed — the assistant
+and terminal records for the same turn. The held cursor reads exactly these two new records, a repeat of the completed
+cursor — an empty delta. Negative controls are checked: an unknown message ID
+has no evidence, another thread's ID is rejected; the menu allows zero starts even after a
+repeated delivery pass; a repeat of an accepted message ID does not create a second turn.
 
-# Управляемая проверка consumer
+# Controlled consumer check
 
-1. Запустить стенд из source checkout:
+1. Start the fixture from a source checkout:
 
 ```sh
 STITCHMUX_HELD_FIXTURE_INTERACTIVE=1 bun test --timeout 650000 test/controlled-delivery.test.ts
 ```
 
-На `held` он печатает путь `manifest` к временному `consumer.json` и ждёт Enter,
-обновляя owner liveness, hold и session snapshot. Каждая остановка ограничена пятью минутами.
-Переменная читается только тестом, не runtime: production toggle отсутствует.
+At `held` it prints the `manifest` path of a temporary `consumer.json` and waits for Enter,
+refreshing owner liveness, the hold and the session snapshot. Each pause is limited to five minutes.
+The variable is read only by the test, not by the runtime: there is no production toggle.
 
-2. В другом терминале прочитать live contract, подставив напечатанный manifest:
+2. In another terminal, read the live contract, substituting the printed manifest:
 
 ```sh
 bun test/fixtures/readControlledDelivery.ts /tmp/<fixture>/consumer.json
 ```
 
-Manifest содержит параметры `createControlClient` и exact `message.operation` input.
-Он имеет mode `0600`, лежит в изолированном временном каталоге и содержит credential
-только собственной fixture-сессии. Не публиковать файл или credential; stdout reader
-показывает только session snapshot, operation evidence и native content.
+The manifest contains the `createControlClient` parameters and the exact `message.operation` input.
+It has mode `0600`, lives in an isolated temporary directory and contains the credential
+of the fixture's own session only. Do not publish the file or the credential; the reader's stdout
+shows only the session snapshot, the operation evidence and the native content.
 
-Consumer test adapter может использовать тот же manifest и существующий control client.
-Подключение выполняется в тестовой конфигурации consumer, без замены production endpoint.
-Проверить список и открытый разговор на held evidence одного exact message ID.
+A consumer test adapter may use the same manifest and the existing control client.
+The connection is made in the consumer's test configuration, without replacing the production endpoint.
+Check the list and the open conversation against the held evidence of one exact message ID.
 
-3. Нажать Enter в терминале стенда.
+3. Press Enter in the fixture's terminal.
 
-Он снимает fixture-меню, выполняет настоящую owner-доставку и останавливается на `completed`.
-Повторный read должен показать тот же message ID, ненулевой turn ID и `hold: null`.
-В consumer проверить обновление без reload. Этот шаг UI выполняется и фиксируется самим consumer;
-зелёный owner-тест не является доказательством UI или голосовой доставки.
+It dismisses the fixture menu, performs a real owner delivery and stops at `completed`.
+A repeated read must show the same message ID, a non-zero turn ID and `hold: null`.
+In the consumer, check that the update arrives without a reload. This UI step is performed and recorded by the consumer itself;
+a green owner test is not evidence of UI or voice delivery.
 
-4. Нажать Enter второй раз.
+4. Press Enter a second time.
 
-Стенд проверяет idempotency и закрывает свои clients, servers, tmux и временный каталог.
-Обработанный SIGINT/SIGTERM и таймаут ожидания также проходят cleanup. SIGKILL обойти невозможно.
-Пользовательский daemon и пользовательские сессии не перезапускаются.
+The fixture checks idempotency and closes its clients, servers, tmux and temporary directory.
+A handled SIGINT/SIGTERM and a wait timeout also go through cleanup. SIGKILL cannot be worked around.
+The user's daemon and the user's sessions are not restarted.

@@ -1,4 +1,4 @@
-import { delegationStopped } from '../../../delegation/cancel.ts';
+import { delegationStopped } from '../../../delegation/stopRecord.ts';
 import { recordRuntimeDiagnostic } from '../../../runtime/diagnostics.ts';
 import { registrationVerdict } from '../../../runtime/registrationGuard.ts';
 import { managedRuntimeRoot, nativeOwnerLockPath } from '../../../runtime/status.ts';
@@ -16,7 +16,7 @@ import { verifySessionProfile } from '../namedProfiles.ts';
 import { ClaudeNativeOwner } from './owner.ts';
 import { resolveAgentSdk } from './resolve.ts';
 
-export const CLAUDE_NATIVE_VERSION = 'claude-agent-sdk';
+const CLAUDE_NATIVE_VERSION = 'claude-agent-sdk';
 
 /**
  * The pane process that owns one native Claude conversation.
@@ -68,9 +68,13 @@ export async function runClaudeNativeProcess(
         // a fork destination continues the id `forkSession` returned. Promoting the assumed identity
         // would record a session pointing at a conversation nobody is writing.
         if (promote) await promote(owner.identity);
-        writeLaunchStamp(session.name, computeStamp(owner.identity, m, promptInvocation()));
+        writeLaunchStamp(
+          session.name,
+          computeStamp(owner.identity, m, promptInvocation()),
+        );
         while (!abort.signal.aborted) {
-          if (ownerShouldSleep(m, owner.identity) || delegationStopped(m, owner.identity)) break;
+          if (ownerShouldSleep(m, owner.identity) || delegationStopped(m, owner.identity))
+            break;
           const commandsChanged = wake.changed();
           if (commandsChanged) {
             const current = loadSessions(m).find((row) => row.name === session.name);
@@ -80,7 +84,9 @@ export async function runClaudeNativeProcess(
             const verdict = registrationVerdict(current, owner.identity);
             if (verdict === 'ended') break;
             if (verdict === 'changed')
-              throw new Error('Native Claude registration changed while its writer was alive');
+              throw new Error(
+                'Native Claude registration changed while its writer was alive',
+              );
           }
           // A runtime that ended is a failure of this process, not a state to keep publishing.
           // Without this the loop went on writing `connected: true` with a fresh lease every tick

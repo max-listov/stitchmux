@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { OwnedCodexProjection } from '../src/agent/codex/owned/projection.ts';
 import { OwnedCodexStatusWriter } from '../src/agent/codex/owned/status.ts';
 import { managedPeer } from '../src/chat/identity.ts';
@@ -14,6 +15,7 @@ import { readSleep } from '../src/session/sleep/store.ts';
 import { tmuxArgv } from '../src/tmux/argv.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import codexFrames from './fixtures/codex-pane/v0.159.1.json';
+import { present } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 // The profile policy (`minAwakePerProfile`) is guarded here through `sleepSession` itself — the
@@ -96,7 +98,11 @@ async function owner(
   const input = join(m.stateDir, `${s.name}.input.json`);
   writeFileSync(input, JSON.stringify({ m, s }), { mode: 0o600 });
   const child = Bun.spawn(
-    [process.execPath, new URL('./fixtures/sleepOwner.ts', import.meta.url).pathname, input],
+    [
+      process.execPath,
+      new URL('./fixtures/sleepOwner.ts', import.meta.url).pathname,
+      input,
+    ],
     { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit' },
   );
   let heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -109,10 +115,9 @@ async function owner(
   const first = await reader.read();
   reader.releaseLock();
   if (first.done) throw Error('owner fixture failed before readiness');
-  const identity = JSON.parse(new TextDecoder().decode(first.value)) as {
-    pid: number;
-    providerPid: number;
-  };
+  const identity = z
+    .looseObject({ pid: z.number(), providerPid: z.number() })
+    .parse(JSON.parse(new TextDecoder().decode(first.value)));
   const writer = new OwnedCodexStatusWriter(m, s.name);
   // One projection: its generation is part of the idle proof, so a lease renewal keeps it.
   const base = new OwnedCodexProjection(m, s, identity.providerPid).snapshot();
@@ -171,7 +176,7 @@ test('two concurrent sleeps of the last two awake sessions of a profile leave on
   const refused = results.filter((r) => r.status === 'rejected');
   expect(slept).toHaveLength(1);
   expect(refused).toHaveLength(1);
-  expect((refused[0] as PromiseRejectedResult).reason).toMatchObject({
+  expect(present(refused[0], 'refused[0]').reason).toMatchObject({
     code: 'MIN_AWAKE_PER_PROFILE',
   });
   const phases = [readSleep(m, a)?.phase ?? null, readSleep(m, b)?.phase ?? null];
@@ -219,7 +224,12 @@ test('a sleep decision waits for the host profile-policy lock another decision h
   expect(await sleeping).toMatchObject({ state: 'sleeping' });
 });
 
-for (const peerState of ['unknown', 'stopped', 'not-running', 'tui-unreadable'] as const) {
+for (const peerState of [
+  'unknown',
+  'stopped',
+  'not-running',
+  'tui-unreadable',
+] as const) {
   test(`a ${peerState} peer does not count as the profile's awake session`, async () => {
     const m = machine();
     const target = nativeCodex(m, 'agent-a');
@@ -243,7 +253,9 @@ for (const peerState of ['unknown', 'stopped', 'not-running', 'tui-unreadable'] 
     await Bun.sleep(300);
     const input = await request(m, target);
 
-    await expect(sleepSession(m, input, AbortSignal.timeout(15_000))).rejects.toMatchObject({
+    await expect(
+      sleepSession(m, input, AbortSignal.timeout(15_000)),
+    ).rejects.toMatchObject({
       code: 'MIN_AWAKE_PER_PROFILE',
     });
     expect(readSleep(m, target)).toBeNull();
@@ -260,7 +272,11 @@ test('a healthy idle peer lets the other session of its profile sleep', async ()
   await owner(m, target);
   await owner(m, peer);
   await Bun.sleep(300);
-  const receipt = await sleepSession(m, await request(m, target), AbortSignal.timeout(15_000));
+  const receipt = await sleepSession(
+    m,
+    await request(m, target),
+    AbortSignal.timeout(15_000),
+  );
   expect(receipt).toMatchObject({ state: 'sleeping' });
 });
 
@@ -295,7 +311,10 @@ describe('session.sleep-idle pass', () => {
   });
 
   test('a pinned session is skipped and, awake, keeps the profile’s minimum for the idle one', async () => {
-    const { m, all } = await sessions({ name: 'agent-a' }, { name: 'agent-c', pinned: true });
+    const { m, all } = await sessions(
+      { name: 'agent-a' },
+      { name: 'agent-c', pinned: true },
+    );
     const outcomes = byName(
       await sleepIdleSessions(m, { idleAfterMs: 3_600_000, dryRun: false, now: later() }),
     );
@@ -303,7 +322,7 @@ describe('session.sleep-idle pass', () => {
       'agent-a': ['slept', null],
       'agent-c': ['skipped', 'PINNED_SESSION'],
     });
-    expect(readSleep(m, all[1] as Session)).toBeNull();
+    expect(readSleep(m, present(all[1], 'all[1]'))).toBeNull();
   });
 
   test('a dry run answers the same way and changes nothing', async () => {
@@ -328,7 +347,11 @@ describe('session.sleep-idle pass', () => {
     const noMinimum = { ...m, idleSleep: { ...m.idleSleep, minAwakePerProfile: 0 } };
     expect(
       byName(
-        await sleepIdleSessions(noMinimum, { idleAfterMs: 3_600_000, dryRun: false, now: later() }),
+        await sleepIdleSessions(noMinimum, {
+          idleAfterMs: 3_600_000,
+          dryRun: false,
+          now: later(),
+        }),
       ),
     ).toEqual({ 'agent-a': ['skipped', 'NOT_IDLE'] });
     expect(

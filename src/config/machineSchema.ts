@@ -1,13 +1,16 @@
 import { AcpMcpServerSchema } from 'stitchkit/agent-executor/acp';
 import { z } from 'zod';
 import { RC_PREFIX_RE, SESSION_NAME_RE } from '../chat/identitySchema.ts';
-import { MessageApplicationsSchema, MessageAttributionSchema } from '../chat/originSchema.ts';
+import {
+  MessageApplicationsSchema,
+  MessageAttributionSchema,
+} from '../chat/originSchema.ts';
 import { ApplicationDelegationGrantSchema } from '../delegation/applicationSchema.ts';
-import { DelegationAuthoritySchema } from '../delegation/schema.ts';
+import { DelegationRequestSchema } from '../delegation/schema.ts';
 import { AgentPoliciesSchema } from '../policy/schema.ts';
 import { FiniteWorkloadsSchema } from '../runtime/workloadContract.ts';
 import { AntigravityProfileConfigSchema } from './antigravityProfileSchema.ts';
-import { ProfileDirectorySchema, ProfileNameSchema } from './claudeProfileSchema.ts';
+import { ClaudeProfilesSchema, ProfileNameSchema } from './claudeProfileSchema.ts';
 import {
   LaunchRecipeIdSchema,
   MachineLaunchRecipeSchema,
@@ -39,8 +42,8 @@ export const MachineConfigSchema = z.object({
   // Absolute binaries — differ per machine (ordered-fallback-detected, overridable).
   // Optional: a host or embedded plugin may start with zero providers configured and no tmux.
   claudeBin: z.string().startsWith('/').optional(),
-  /** Locally declared names for existing Claude Code configuration directories. */
-  claudeProfiles: z.record(ProfileNameSchema, ProfileDirectorySchema).optional(),
+  /** The Claude profiles of this machine by name (`claudeProfileSchema.ts`). */
+  claudeProfiles: ClaudeProfilesSchema.optional(),
   // Codex CLI binary — optional; only required for agent="codex" sessions.
   codexBin: z.string().startsWith('/').optional(),
   opencodeBin: z.string().startsWith('/').optional(),
@@ -51,7 +54,9 @@ export const MachineConfigSchema = z.object({
   /** Optional explicit OpenCode data directory (defaults to XDG_DATA_HOME/opencode). */
   opencodeDataDir: z.string().startsWith('/').optional(),
   /** Locally declared named Antigravity CLI profiles (`dataDir` per profile, file-backed tokens). */
-  antigravityProfiles: z.record(ProfileNameSchema, AntigravityProfileConfigSchema).optional(),
+  antigravityProfiles: z
+    .record(ProfileNameSchema, AntigravityProfileConfigSchema)
+    .optional(),
   antigravityMcpServers: z.array(AcpMcpServerSchema).max(32).optional(),
   /**
    * Opt-in for the native Claude execution mode, off unless this host turns it on.
@@ -88,7 +93,7 @@ export const MachineConfigSchema = z.object({
   // confused with prod ones (turns RC off via claude's `disableRemoteControl` setting at launch).
   remoteControl: z.boolean().default(true),
   // Claude's project-history root; basis for the resume existence check.
-  // local: /Users/u/.claude/projects, servers: /root/.claude/projects.
+  // local: /Users/user/.claude/projects, servers: /root/.claude/projects.
   projectsDir: z.string().startsWith('/'),
   // Codex's rollout-session root — basis for the Codex transcript locator.
   // default: ~/.codex/sessions. Optional; only needed for agent="codex" sessions.
@@ -102,15 +107,22 @@ export const MachineConfigSchema = z.object({
    * cannot supply any definition field or secret value themselves. */
   launchRecipes: z.record(LaunchRecipeIdSchema, MachineLaunchRecipeSchema).default({}),
   agentPolicies: AgentPoliciesSchema,
-  applicationDelegationAuthorities: z.array(ApplicationDelegationGrantSchema).max(64).optional(),
-  delegationAuthorities: z.array(DelegationAuthoritySchema).max(64).optional(),
+  applicationDelegationAuthorities: z
+    .array(ApplicationDelegationGrantSchema)
+    .max(64)
+    .optional(),
+  /** Host-owned grants are exact registrations, never inferred from names or prompts. */
+  delegationAuthorities: z.array(DelegationRequestSchema).max(64).optional(),
   messageApplications: MessageApplicationsSchema,
   // RC display-name prefix so the phone/Telegram client knows which box a session is on. A
   // free-form lowercase slug (local, dev, prod, staging, …) — see RC_PREFIX_RE. The regex
   // loud-fails on garbage (the real intent), and `install` refuses if it can't be set.
   rcPrefix: z
     .string()
-    .regex(RC_PREFIX_RE, 'rcPrefix must be a lowercase slug (e.g. local, dev, prod, staging)'),
+    .regex(
+      RC_PREFIX_RE,
+      'rcPrefix must be a lowercase slug (e.g. local, dev, prod, staging)',
+    ),
   // Fleet directory: machine label (another box's rcPrefix) → ssh alias. This is what makes
   // `stitchmux msg host-b:agent-b` possible; absent/empty = fleet addressing simply isn't available here and
   // everything behaves exactly as before. Keys are validated as rcPrefix slugs, so a machine label
@@ -264,13 +276,12 @@ export const MachineConfigSchema = z.object({
   // Optional macOS CFBundleIdentifier override for the signed background stitchmux.app bundle.
   // Default is "com.stitchmux.app". Unused on Linux.
   macosBundleId: z.string().min(1).optional(),
-  // Self-update source (where release.json lives). The bundle it names is downloaded over https
-  // only — stitchkit's `applyCliUpdate` refuses any other scheme and private hosts; a local build is
-  // tested with `bun run stage` + `stitchmux update`. Optional — `update` is a clear no-op when unset.
+  // Self-update source: the address of one file of a release; the others are read from beside it
+  // (`src/release/releaseSet.ts`). Only https and public hosts; a local build is tested with
+  // `bun run stage` + `stitchmux update`. Optional — `update` is a clear no-op when unset.
   releaseUrl: z.url().optional(),
   // A release feed on this machine's own network — a self-hosted mirror, a test — is refused by the
-  // download's SSRF boundary unless stated here. Off by default: an asset URL arrives inside a
-  // document, and a public feed has no reason to point into the local network.
+  // download's SSRF boundary unless stated here, and may then be plain http too.
   releaseAllowPrivateHosts: z.boolean().default(false),
   // Signing keys accepted beside the ones compiled into stitchmux (`src/release/trust.ts`), by key id →
   // base64 of the raw Ed25519 public key — for a feed this machine's operator signs.
@@ -279,9 +290,15 @@ export const MachineConfigSchema = z.object({
   // updateCheckInterval seconds and applies a newer release (bounce, sessions survive).
   autoUpdate: z.boolean().default(false),
   updateCheckInterval: z.number().int().positive().default(300),
-  // How old a release must be, by its own releasedAt, before the daemon takes it unattended: the
+  // How long this machine must have known a release before the daemon takes it unattended: the
   // time a release runs on its first machine alone. `stitchmux update` does not wait. 0 takes at once.
   autoUpdateSettleSeconds: z.number().int().nonnegative().default(600),
+  // Usage is priced by a public table of API prices. It is read again at most once a day, when usage
+  // is asked for; off, the table that came with the build is used (`src/usage/pricing/prices.ts`).
+  refreshModelPrices: z.boolean().default(true),
+  /** What an account's subscription costs a month in US dollars, by account id, where its plan is
+   *  sold at several prices or at one stitchmux does not know (`src/fleet/planPrices.ts`). */
+  planPrices: z.record(z.string().min(1).max(320), z.number().nonnegative()).optional(),
   // Fleet-wide extra flags appended to every session (after per-session flags).
   extraFlags: z.array(z.string()).default([]),
   // System-log threshold (the state root's stitchmux.log). Re-read live by the daemon each tick —
@@ -339,27 +356,6 @@ export const MachineConfigSchema = z.object({
   // "Russian") → the injected prompt tells sessions to reply to the owner in that language. No
   // hardcoded default value (public repo). Purely advisory prompt guidance, not enforced.
   ownerLang: z.string().min(1).optional(),
-});
-
-/**
- * Remote release descriptor for `update` — replaces a VERSION/NOTES text dance.
- * The version regex only VALIDATES a known shape; it never parses unknown data.
- *
- * These are the fields every stitchmux reads, the install script and earlier daemons included. The same
- * `release.json` is also a signed stitchkit `CliBuildManifest` (`name`, `commit`, `builtAt`,
- * `assets`, `signature`), which is what a current stitchmux installs from; `url` and `sha256` here name
- * the same bundle as its assets do.
- */
-export const ReleaseSchema = z.object({
-  version: z.string().regex(/^\d+\.\d+\.\d+$/),
-  notes: z.string().default(''),
-  // verify the artifact bytes BEFORE swapping it in (supply-chain safety).
-  sha256: z.string().length(64),
-  url: z.url(),
-  /** When this release was cut. Optional because manifests published before it exists have none —
-   *  and it is worth having: "two minors behind" is a class, while "three days behind" is the thing
-   *  a person actually wants to know when deciding whether to care. */
-  releasedAt: z.iso.datetime().optional(),
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 import { AppError } from 'stitchkit/contract';
 import { refusals } from '../../control/schema/refusals.ts';
-import { delegationStopped } from '../../delegation/cancel.ts';
+import { delegationStopped } from '../../delegation/stopRecord.ts';
 import { recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
 import { ManagedRuntimeExit } from '../../runtime/exit.ts';
 import { registrationVerdict } from '../../runtime/registrationGuard.ts';
@@ -24,7 +24,10 @@ const ANTIGRAVITY_FATAL_CAUSES: readonly [RegExp, string][] = [
     /\bAF_INET6\b|enforce_kernel_ipv6_support/i,
     'host kernel IPv6 support is unavailable (AF_INET6)',
   ],
-  [/page-size\.cc/i, 'unsupported host page size (arm64 >4KiB pages are unsupported by agy)'],
+  [
+    /page-size\.cc/i,
+    'unsupported host page size (arm64 >4KiB pages are unsupported by agy)',
+  ],
   [
     /python-socks is required/i,
     'SOCKS proxy configured but python-socks is missing (check proxy environment)',
@@ -91,12 +94,19 @@ export function isTransientAntigravityOpenFailure(error: unknown): boolean {
  * Build a concise, secret-scrubbed operator-facing lifecycle error message for an Antigravity
  * runtime crash while preserving the `stitchmux logs <name>` pointer for full diagnostics.
  */
-export function formatAntigravityRuntimeFailure(sessionName: string, error: unknown): string {
+export function formatAntigravityRuntimeFailure(
+  sessionName: string,
+  error: unknown,
+): string {
   if (AppError.is(error) && error.code in refusals.definitions) {
     return `Antigravity runtime refused: ${error.message}`;
   }
   const classified = classifyAntigravityRuntimeCause(error);
-  const brief = clipUtf8(classified ?? sanitizeRuntimeErrorMessage(error, ''), 160, true).text;
+  const brief = clipUtf8(
+    classified ?? sanitizeRuntimeErrorMessage(error, ''),
+    160,
+    true,
+  ).text;
   if (brief.length > 0) {
     return `Antigravity runtime failed: ${brief} (run \`stitchmux logs ${sessionName}\` for details)`;
   }
@@ -142,13 +152,16 @@ export async function runAntigravityProcess(
         admitted = true;
         writeLaunchStamp(session.name, computeStamp(session, m, promptInvocation()));
         while (!abort.signal.aborted) {
-          if (ownerShouldSleep(m, owner.identity) || delegationStopped(m, owner.identity)) break;
+          if (ownerShouldSleep(m, owner.identity) || delegationStopped(m, owner.identity))
+            break;
           if (wake.changed()) {
             const current = loadSessions(m).find((row) => row.name === session.name);
             const verdict = registrationVerdict(current, owner.identity);
             if (verdict === 'ended') break;
             if (verdict === 'changed')
-              throw new Error('Antigravity registration changed while its writer was alive');
+              throw new Error(
+                'Antigravity registration changed while its writer was alive',
+              );
           }
           const failure = owner.failed;
           if (failure !== null) throw failure;

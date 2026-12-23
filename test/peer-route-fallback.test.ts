@@ -1,5 +1,12 @@
 import { afterEach, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -52,28 +59,36 @@ async function fleetThrough(socket: string) {
   const configPath = join(root, 'machine.json');
   writeFileSync(configPath, `${JSON.stringify(machine)}\n`);
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.PATH = `${root}:${env.PATH ?? ''}`;
   env.STITCHMUX_CONFIG = configPath;
   env.STITCHMUX_STATE_DIR = stateDir;
   env.STITCHMUX_CACHE_DIR = join(root, 'cache');
-  const proc = Bun.spawn(['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'fleet', '--json'], {
-    env,
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const proc = Bun.spawn(
+    ['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'fleet', '--json'],
+    {
+      env,
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   const [out, err] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  const peer = FleetSchema.parse(JSON.parse(out)).machines.find((row) => row.machine === 'host-b');
+  const peer = FleetSchema.parse(JSON.parse(out)).machines.find(
+    (row) => row.machine === 'host-b',
+  );
   return { peer, sshCalled: existsSync(recorded), err };
 }
 
 test('a peer whose remote route is down is asked over ssh, and the row says why', async () => {
-  const { peer, sshCalled, err } = await fleetThrough('/nonexistent/stitchwire-agent.sock');
+  const { peer, sshCalled, err } = await fleetThrough(
+    '/nonexistent/stitchwire-agent.sock',
+  );
   expect(sshCalled).toBe(true);
   expect(peer?.fallback).toContain('StitchWire');
   // The row names the path it actually took, not the one configured.

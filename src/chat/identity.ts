@@ -16,7 +16,7 @@ export function managedPeerKey(peer: ManagedPeer): string {
 
 /** Session identity without the ephemeral conversation uuid. Shared by `senderKey` and
  *  `peer-letter` recipient matching so both agree on what identifies one managed session. */
-export function managedSessionKey(peer: ManagedPeer): string {
+function managedSessionKey(peer: ManagedPeer): string {
   return `${peer.source}:${peer.machine}:${peer.agent}:${peer.session}`;
 }
 
@@ -46,17 +46,43 @@ export function servicePrincipal(
   return { kind: 'service', source: 'stitchmux', machine, transport };
 }
 
+/** The person at this machine: the command line and the app, which name no session to the socket. */
+export function isLocalOwner(principal: ChatPrincipal): boolean {
+  return (
+    principal.kind === 'cli' ||
+    (principal.kind === 'service' && principal.transport === 'local')
+  );
+}
+
 export function appGrantPrincipal(
   machine: string,
   grantId: string,
   appId: string,
   appNamespace: string,
 ): ChatPrincipal {
-  return { kind: 'app-grant', source: 'stitchmux', machine, grantId, appId, appNamespace };
+  return {
+    kind: 'app-grant',
+    source: 'stitchmux',
+    machine,
+    grantId,
+    appId,
+    appNamespace,
+  };
 }
 
-export function codexAppPeer(machine: string, threadId: string, name: string | null): CodexAppPeer {
-  return { kind: 'codex-app', source: 'codex-app', machine, agent: 'codex', threadId, name };
+export function codexAppPeer(
+  machine: string,
+  threadId: string,
+  name: string | null,
+): CodexAppPeer {
+  return {
+    kind: 'codex-app',
+    source: 'codex-app',
+    machine,
+    agent: 'codex',
+    threadId,
+    name,
+  };
 }
 
 export const CODEX_APP_PREFIX = 'app/';
@@ -103,7 +129,8 @@ export function chatPrincipalKey(principal: ChatPrincipal): string {
 
 export function chatTargetKey(target: ChatTarget): string {
   if (target.kind === 'managed') return managedPeerKey(target);
-  if (target.kind === 'codex-app') return `${target.source}:${target.machine}#${target.threadId}`;
+  if (target.kind === 'codex-app')
+    return `${target.source}:${target.machine}#${target.threadId}`;
   return target.kind === 'owner' ? 'owner' : `external:${target.name}`;
 }
 
@@ -124,12 +151,23 @@ export function samePrincipal(left: ChatPrincipal, right: ChatPrincipal): boolea
  * and inheriting the previous owner's mail is the failure this granularity avoids on the other side.
  * Nothing else about a session's identity varies across its lives.
  */
-export function senderKey(principal: ChatPrincipal): string {
-  return principal.kind === 'managed' ? managedSessionKey(principal) : chatPrincipalKey(principal);
+function senderKey(principal: ChatPrincipal): string {
+  return principal.kind === 'managed'
+    ? managedSessionKey(principal)
+    : chatPrincipalKey(principal);
 }
 
 export function sameSender(left: ChatPrincipal, right: ChatPrincipal): boolean {
   return senderKey(left) === senderKey(right);
+}
+
+/** Whether `principal` is who wrote a letter: the same session, or the person at the same machine,
+ *  whom a letter names as its command line and the socket as its local caller. */
+export function wroteLetter(from: ChatPrincipal, principal: ChatPrincipal): boolean {
+  return (
+    sameSender(from, principal) ||
+    (isLocalOwner(from) && isLocalOwner(principal) && from.machine === principal.machine)
+  );
 }
 
 export function sameTarget(left: ChatTarget, right: ChatTarget): boolean {
@@ -148,7 +186,9 @@ export function principalLabel(principal: ChatPrincipal): string {
 
 export function targetLabel(target: ChatTarget): string {
   if (target.kind === 'owner') return 'owner';
-  return target.kind === 'external' ? externalAddress(target.name) : principalLabel(target);
+  return target.kind === 'external'
+    ? externalAddress(target.name)
+    : principalLabel(target);
 }
 
 /**
@@ -167,7 +207,8 @@ export function targetLabel(target: ChatTarget): string {
 export function humanLabel(principal: ChatPrincipal): string {
   if (principal.kind === 'cli') return `${principal.machine}:cli`;
   if (principal.kind === 'service') return `${principal.machine}:service`;
-  if (principal.kind === 'app-grant') return `${principal.machine}:app/${principal.appId}`;
+  if (principal.kind === 'app-grant')
+    return `${principal.machine}:app/${principal.appId}`;
   if (principal.kind === 'codex-app')
     return `${principal.machine}:${principal.name ?? codexAppAddress(principal.threadId)}`;
   return `${principal.machine}:${principal.session}`;

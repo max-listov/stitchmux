@@ -1,25 +1,44 @@
 #!/usr/bin/env bun
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
+import { loadOnDemand } from '../src/util/loadOnDemand.ts';
 import { invoke, output } from './custom-tool-observation.ts';
 
 const packageDirectory = process.argv[2];
 if (!packageDirectory) throw new Error('Pass the installed StitchKit package directory');
 const entry = (name: string) =>
   pathToFileURL(join(packageDirectory, 'dist', 'entrypoints', name)).href;
+// load-on-demand: the module to qualify is named on the command line.
 const { createAgentCodingTools }: typeof import('stitchkit/agent-runtime/coding-tools') =
-  await import(entry('agent-runtime/coding-tools.js'));
-const { createAgentHarnessFileResources }: typeof import('stitchkit/agent-runtime/harness') =
-  await import(entry('agent-runtime/harness.js'));
-const { mountAgentTools }: typeof import('stitchkit/tools') = await import(entry('tools.js'));
+  await loadOnDemand(() => import(entry('agent-runtime/coding-tools.js')));
+// load-on-demand: the module to qualify is named on the command line.
+const {
+  createAgentHarnessFileResources,
+}: typeof import('stitchkit/agent-runtime/harness') = await loadOnDemand(
+  () => import(entry('agent-runtime/harness.js')),
+);
+// load-on-demand: the module to qualify is named on the command line.
+const { mountAgentTools }: typeof import('stitchkit/tools') = await loadOnDemand(
+  () => import(entry('tools.js')),
+);
 const version = z
   .object({ version: z.string() })
-  .parse(JSON.parse(await readFile(join(packageDirectory, 'package.json'), 'utf8'))).version;
+  .parse(
+    JSON.parse(await readFile(join(packageDirectory, 'package.json'), 'utf8')),
+  ).version;
 const root = await mkdtemp(join(tmpdir(), 'stitchmux-file-platform-'));
 const observations: { probe: string; passed: boolean; evidence: unknown }[] = [];
 const diagnostics: { probe: string; supported: boolean; evidence: unknown }[] = [];
@@ -42,9 +61,16 @@ try {
     const sameRoot = await realpath(descriptor)
       .then(async (resolved) => resolved === (await realpath(root)))
       .catch(() => false);
-    diagnostics.push({ probe: 'descriptor-realpath', supported: sameRoot, evidence: { sameRoot } });
+    diagnostics.push({
+      probe: 'descriptor-realpath',
+      supported: sameRoot,
+      evidence: { sameRoot },
+    });
     try {
-      const descriptorText = await readFile(join(descriptor, 'nested', 'file.txt'), 'utf8');
+      const descriptorText = await readFile(
+        join(descriptor, 'nested', 'file.txt'),
+        'utf8',
+      );
       diagnostics.push({
         probe: 'descriptor-child-read',
         supported: descriptorText === text,
@@ -68,14 +94,20 @@ try {
   const TextSchema = z.object({ text: z.string() });
   for (const path of ['file.txt', 'nested/file.txt']) {
     const result = await invoke(tools, 'read_file', { path });
-    record(`read:${path}`, TextSchema.safeParse(output(result)).data?.text === text, result);
+    record(
+      `read:${path}`,
+      TextSchema.safeParse(output(result)).data?.text === text,
+      result,
+    );
   }
   const write = await invoke(tools, 'write_file', {
     path: 'created.txt',
     content: 'created',
     overwrite: false,
   });
-  const written = await readFile(join(root, 'created.txt'), 'utf8').catch(() => undefined);
+  const written = await readFile(join(root, 'created.txt'), 'utf8').catch(
+    () => undefined,
+  );
   record('write_file', write.kind === 'returned' && written === 'created', write);
   const patch = await invoke(tools, 'edit_file', {
     path: 'file.txt',
@@ -86,7 +118,8 @@ try {
   });
   record(
     'edit_file',
-    patch.kind === 'returned' && (await readFile(join(root, 'file.txt'), 'utf8')) === 'patched',
+    patch.kind === 'returned' &&
+      (await readFile(join(root, 'file.txt'), 'utf8')) === 'patched',
     patch,
   );
   const search = await invoke(tools, 'search_files', { query: 'file', mode: 'path' });
@@ -100,9 +133,13 @@ try {
     const resources = await createAgentHarnessFileResources({
       roots: [{ id: 'fixture', path: root, kind: 'instruction' }],
     }).load();
-    record('file-resources', resources.resources.length > 0, { count: resources.resources.length });
+    record('file-resources', resources.resources.length > 0, {
+      count: resources.resources.length,
+    });
   } catch (error) {
-    record('file-resources', false, { code: ErrorCodeSchema.safeParse(error).data?.code });
+    record('file-resources', false, {
+      code: ErrorCodeSchema.safeParse(error).data?.code,
+    });
   }
   console.log(
     JSON.stringify(

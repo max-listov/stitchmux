@@ -10,7 +10,10 @@ import {
   requestRuntimeInterrupt,
   writeRuntimeInterrupt,
 } from '../src/runtime/interrupt.ts';
-import { openCodePermissionScope, PermissionScopeSchema } from '../src/runtime/permissionScope.ts';
+import {
+  openCodePermissionScope,
+  PermissionScopeSchema,
+} from '../src/runtime/permissionScope.ts';
 import { ManagedRuntimeStatusWriter } from '../src/runtime/status.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
@@ -63,7 +66,9 @@ test('native filesystem scope preserves narrow/requested and wider/session grant
     session: { patterns: ['/tmp/*'], omitted: 0, complete: true },
   });
   expect(JSON.stringify(request)).not.toContain('PRIVATE_PAYLOAD');
-  expect(openCodePermissionScope({ permission: 'bash', patterns: ['command SECRET'] })).toBeNull();
+  expect(
+    openCodePermissionScope({ permission: 'bash', patterns: ['command SECRET'] }),
+  ).toBeNull();
   const limited = openCodePermissionScope({
     permission: 'read',
     patterns: [...Array(9).fill('/tmp/*'), 'x'.repeat(1025), '\u001b[31m/tmp/*'],
@@ -75,7 +80,8 @@ test('native filesystem scope preserves narrow/requested and wider/session grant
   });
   expect(limited?.session).toEqual({ patterns: [], omitted: 0, complete: false });
   expect(
-    openCodePermissionScope({ permission: 'read', patterns: ['界'.repeat(400)] })?.requested,
+    openCodePermissionScope({ permission: 'read', patterns: ['界'.repeat(400)] })
+      ?.requested,
   ).toEqual({ patterns: [], omitted: 1, complete: false });
 });
 
@@ -103,12 +109,18 @@ test('generation/turn guard accepts suspended work only; caller must supply gene
   const f = fixture();
   const snapshot = f.projection.snapshot();
   for (const state of ['working', 'waiting-approval', 'waiting-input'] as const)
-    expect(isCancellableTurn({ ...snapshot, state }, snapshot.generation, 'turn')).toBe(true);
+    expect(isCancellableTurn({ ...snapshot, state }, snapshot.generation, 'turn')).toBe(
+      true,
+    );
   for (const state of ['idle', 'unknown'] as const)
-    expect(isCancellableTurn({ ...snapshot, state }, snapshot.generation, 'turn')).toBe(false);
+    expect(isCancellableTurn({ ...snapshot, state }, snapshot.generation, 'turn')).toBe(
+      false,
+    );
   expect(isCancellableTurn(snapshot, crypto.randomUUID(), 'turn')).toBe(false);
   expect(isCancellableTurn(snapshot, snapshot.generation, 'other')).toBe(false);
-  expect(ControlInterruptSchema.safeParse({ target: {}, turnId: 'turn' }).success).toBe(false);
+  expect(ControlInterruptSchema.safeParse({ target: {}, turnId: 'turn' }).success).toBe(
+    false,
+  );
 });
 
 test('suspended cancellation uses one abort, no approval reply, and idempotent retry cannot affect the next turn', async () => {
@@ -121,7 +133,9 @@ test('suspended cancellation uses one abort, no approval reply, and idempotent r
     throwOnError: true,
     fetch: Object.assign(
       async (request: string | Request | URL) => {
-        requests.push(new URL(request instanceof Request ? request.url : request).pathname);
+        requests.push(
+          new URL(request instanceof Request ? request.url : request).pathname,
+        );
         f.terminal();
         return Response.json(true);
       },
@@ -138,7 +152,13 @@ test('suspended cancellation uses one abort, no approval reply, and idempotent r
   expect(requests).toEqual(['/session/ses_test/abort']);
   expect(f.projection.snapshot().turn?.id).toBe('next');
   await expect(
-    requestRuntimeInterrupt(f.m, f.s, crypto.randomUUID(), 'turn', AbortSignal.timeout(1000)),
+    requestRuntimeInterrupt(
+      f.m,
+      f.s,
+      crypto.randomUUID(),
+      'turn',
+      AbortSignal.timeout(1000),
+    ),
   ).rejects.toMatchObject({ code: 'TURN_MISMATCH' });
 });
 
@@ -176,8 +196,8 @@ test('native settlement while persisting interrupt intent is rechecked before ab
     phase: 'queued',
   });
   const original = f.projection.snapshot.bind(f.projection);
-  let reads = 0,
-    calls = 0;
+  let reads = 0;
+  let calls = 0;
   const snapshot = spyOn(f.projection, 'snapshot').mockImplementation(() => {
     if (++reads === 2) f.terminal();
     return original();
@@ -193,7 +213,13 @@ test('native settlement while persisting interrupt intent is rechecked before ab
     ),
   });
   try {
-    await applyOpenCodeInterrupt(f.m, f.s, client, f.projection, AbortSignal.timeout(1000));
+    await applyOpenCodeInterrupt(
+      f.m,
+      f.s,
+      client,
+      f.projection,
+      AbortSignal.timeout(1000),
+    );
     expect(calls).toBe(0);
     expect(readRuntimeInterrupt(f.m, f.s)?.phase).toBe('rejected');
   } finally {

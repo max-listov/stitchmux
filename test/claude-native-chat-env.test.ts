@@ -12,7 +12,11 @@ test('native Claude SDK and its child receive the pinned identity and a fresh ch
   try {
     const sdk = join(root, 'sdk');
     mkdirSync(sdk);
-    const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdk });
+    const m = makeMachine({
+      stateDir: root,
+      claudeNativeRuntime: true,
+      claudeNativeSdk: sdk,
+    });
     const generation = '33333333-3333-4333-8333-333333333333';
     const s = makeSession({
       name: 'agent-a',

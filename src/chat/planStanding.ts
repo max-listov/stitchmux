@@ -2,9 +2,14 @@ import { supportsManagedInput } from '../agent/index.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { fleetAccounts } from '../fleet/accounts.ts';
 import type { FleetAccount } from '../fleet/fleetSchema.ts';
+import { collectRows } from '../inventory/rows.ts';
 import { profileViews, sessionAccount, viewsBySession } from '../quota/view.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
-import { formatPlanLimits, humanizeUntil, planWindowLabel } from '../runtime/planLimits.ts';
+import {
+  formatPlanLimits,
+  humanizeUntil,
+  planWindowLabel,
+} from '../runtime/planLimits.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import type { MachineConfig, Session } from '../types.ts';
 
@@ -50,7 +55,12 @@ export function localPlans(
     .map((s) => {
       const read = hasNativeRuntime(s) ? readManagedRuntimeStatus(m, s, now) : null;
       const plan = sessionAccount(read, byProfile.get(s.name));
-      return { name: s.name, account: plan.account, costUsd: null, planLimits: plan.limits };
+      return {
+        name: s.name,
+        account: plan.account,
+        costUsd: null,
+        planLimits: plan.limits,
+      };
     });
   const accounts = fleetAccounts(
     [{ machine: m.rcPrefix, sessions: rows }],
@@ -59,7 +69,8 @@ export function localPlans(
   );
   return {
     accountOf: (session) =>
-      accounts.find((account) => account.sessions.includes(`${m.rcPrefix}:${session}`)) ?? null,
+      accounts.find((account) => account.sessions.includes(`${m.rcPrefix}:${session}`)) ??
+      null,
   };
 }
 
@@ -72,16 +83,19 @@ export function planStanding(
   notBefore: number | null,
   now = Date.now(),
 ): PlanStanding {
-  if (account === null) return { kind: 'unknown', account, reason: 'no account is known for it' };
+  if (account === null)
+    return { kind: 'unknown', account, reason: 'no account is known for it' };
   const limits = account.limits;
-  if (limits === null) return { kind: 'unknown', account, reason: 'nothing has measured it' };
+  if (limits === null)
+    return { kind: 'unknown', account, reason: 'nothing has measured it' };
   if (limits.answer === 'no-plan-limit') return { kind: 'open', account };
   if (limits.answer === 'unpublished')
     return { kind: 'unknown', account, reason: 'its runtime does not publish limits' };
   const due = Math.max(now, notBefore ?? now);
   const plan = limits.windows.filter(
     (window) =>
-      window.scope === null && (window.resetsAt === null || Date.parse(window.resetsAt) > now),
+      window.scope === null &&
+      (window.resetsAt === null || Date.parse(window.resetsAt) > now),
   );
   const full = plan
     .filter((window) => window.percent >= 100)
@@ -175,22 +189,32 @@ export async function exhaustedRefusal(
   const candidates = siblings
     .map((s) => ({ s, standing: planStanding(plans.accountOf(s.name), null, now) }))
     .filter(
-      (c) => c.standing.kind !== 'exhausted' && c.standing.account?.id !== standing.account.id,
+      (c) =>
+        c.standing.kind !== 'exhausted' && c.standing.account?.id !== standing.account.id,
     )
-    .sort((a, b) => Number(b.standing.kind === 'open') - Number(a.standing.kind === 'open'));
+    .sort(
+      (a, b) => Number(b.standing.kind === 'open') - Number(a.standing.kind === 'open'),
+    );
   if (candidates.length === 0) {
-    lines.push(`  no other session of the same project (${dir}) is on an account with plan left`);
+    lines.push(
+      `  no other session of the same project (${dir}) is on an account with plan left`,
+    );
   } else {
     // Only on the way to a refusal: a row costs a look at tmux, which an accepted letter never pays.
-    const { collectRows } = await import('../inventory/rows.ts');
-    const rows = new Map((await collectRows(m)).map((row) => [row.session.name, row] as const));
+    const rows = new Map(
+      (await collectRows(m)).map((row) => [row.session.name, row] as const),
+    );
     lines.push(`  sessions of the same project (${dir}) on another account:`);
     for (const { s, standing: theirs } of candidates) {
       const address = `${m.rcPrefix}:${s.name}`;
       const row = rows.get(s.name);
       const running = row?.running === true;
       const chat = chatEnabledFor(s, m);
-      const state = running ? (row?.state ?? 'running') : row?.sleeping ? 'sleeping' : 'stopped';
+      const state = running
+        ? (row?.state ?? 'running')
+        : row?.sleeping
+          ? 'sleeping'
+          : 'stopped';
       const plan =
         theirs.account === null
           ? 'account unknown'

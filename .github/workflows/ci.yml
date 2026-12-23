@@ -6,12 +6,12 @@
 #                   proved this exact commit SHA with `ci` (Ubuntu), `darwin-native` (macOS),
 #                   and `smoke` all succeeding (never skipped). Also promotes candidate test
 #                   timings into `main`'s cache scope.
-#   ci            — Biome + typecheck + full test suite (every push / PR / candidate dispatch)
+#   ci            — DevKit quality + typecheck + full test suite (every push / PR / candidate dispatch)
 #   smoke         — build the prod bundle and RUN it (`version`, `list --json`) in parallel with `ci`
-#   darwin-native — the Darwin-only native companion test, on a macOS runner
+#   darwin-native — the Darwin-only native companion test and the macOS app, on a macOS runner
 #   release → publish-sdk → activate — verify the draft, publish the SDK to npm, then expose the fleet release
 #
-# Release invariants (docs/architecture/tui-and-dev-flow.md → «Раздача на флот»):
+# Release invariants (docs/architecture/tui-and-dev-flow.md → "Distribution to the fleet"):
 #   - a release is born ONLY from a tag, and the tag must equal package.json version;
 #   - a red or unverified check = the release physically cannot happen;
 #   - the manifest url points at the VERSIONED asset (manifest+bundle are an atomic pair);
@@ -41,8 +41,8 @@ on:
           - ubuntu-latest
           - macos-latest
   push:
-    branches: [main]
-    tags: ["v*"]
+    branches: [ main ]
+    tags: [ "v*" ]
   pull_request:
 
 # Draft upload, npm publishing and draft activation have separate credentials.
@@ -150,7 +150,7 @@ jobs:
             --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
             --symlink usr/bin /bin --proc /proc --dev /dev --tmpfs /tmp -- /bin/true
 
-      - name: Biome + typecheck + tests
+      - name: Quality + typecheck + tests
         run: bun run check
 
       - name: Upload updated test shard timings
@@ -192,7 +192,10 @@ jobs:
         run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Native companion packaging
-        run: bun test test/bundle-selfcontained.test.ts
+        run: bun test test/bundle-selfcontained.test.ts test/desktop-app.test.ts
+
+      - name: macOS app checks
+        run: bun scripts/desktop/app.ts check --if-possible
 
   smoke:
     needs: plan
@@ -250,8 +253,11 @@ jobs:
           STITCHMUX_CONFIG="$RUNNER_TEMP/machine.json" bun "$BUNDLE" list --json | bun -e 'const d = await new Response(Bun.stdin.stream()).json(); if (!Array.isArray(d.sessions)) { console.error("bad list --json shape"); process.exit(1); }'
           echo "list --json OK"
 
+      - name: Prove the installer
+        run: bun run installer:prove
+
   release:
-    needs: [plan, ci, smoke, darwin-native]
+    needs: [ plan, ci, smoke, darwin-native ]
     if: >-
       !cancelled() &&
       startsWith(github.ref, 'refs/tags/v') &&
@@ -313,15 +319,15 @@ jobs:
       - name: Build release assets
         if: steps.fresh.outputs.exists != 'true'
         env:
-          # Signs release.json; a release the fleet cannot verify is not published (src/release/trust.ts).
+          # Signs SHA256SUMS; a release the fleet cannot verify is not published (src/product.ts).
           STITCHMUX_RELEASE_SIGNING_KEY: ${{ secrets.STITCHMUX_RELEASE_SIGNING_KEY }}
-        run: bun scripts/release.ts --ci-assets "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/stitchmux.js"
+        run: bun scripts/release.ts --ci-assets
 
       - name: Test the exact SDK candidate
         id: test-sdk
         if: steps.fresh.outputs.exists != 'true'
         run: |
-          releases="${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases"
+          releases="${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/set"
           archive="stitchmux-client-${GITHUB_REF_NAME#v}.tgz"
           STITCHMUX_PACKED_CLIENT_ARTIFACT="$releases/$archive" bun scripts/verify-client.ts
           mkdir "$RUNNER_TEMP/sdk"
@@ -333,7 +339,7 @@ jobs:
         run: |
           bun scripts/release.ts --release-notes /tmp/release-notes.md \
             "${GITHUB_REF_NAME#v}" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" \
-            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases"
+            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/set"
 
       - name: Prepare GitHub draft
         if: steps.fresh.outputs.exists != 'true'
@@ -348,14 +354,7 @@ jobs:
               --title "StitchMux $GITHUB_REF_NAME" --notes-file /tmp/release-notes.md
           fi
           gh release upload "$GITHUB_REF_NAME" --clobber \
-            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/stitchmux.js" "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/release.json" scripts/install.sh \
-            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/monitoring-reader.js" \
-            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/monitoring-reader.sha256" \
-            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/codex-runtime-reader.js" \
-            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/codex-runtime-reader.sha256" \
-            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/stitchmux-client-${GITHUB_REF_NAME#v}.tgz" \
-            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/client.sha256" \
-            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/stitchmux-${GITHUB_REF_NAME#v}.tgz"
+            "${XDG_CACHE_HOME:-$HOME/.cache}/stitchmux/releases/set/"*
 
       - name: Seal the tested SDK for npm
         id: sdk
@@ -404,7 +403,7 @@ jobs:
         run: bun scripts/verify-client.ts --from-npm
 
   activate:
-    needs: [release, publish-sdk]
+    needs: [ release, publish-sdk ]
     if: >-
       !cancelled() &&
       needs.release.result == 'success' &&
@@ -413,29 +412,18 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Stamp releasedAt and publish the verified draft
+      - name: Publish the verified draft
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_SHA256: ${{ needs.release.outputs.sdk-sha256 }}
         run: |
           sdk="stitchmux-client-${GITHUB_REF_NAME#v}.tgz"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP" -p SHA256SUMS --clobber
+          bundle_sha="$(awk '$2 == "stitchmux.js" { print $1 }' "$RUNNER_TEMP/SHA256SUMS")"
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish,assets |
-            jq -e --arg sha "$GITHUB_SHA" --arg file "$sdk" --arg digest "sha256:$EXPECTED_SHA256" \
-              '.isDraft and .targetCommitish == $sha and any(.assets[]; .name == $file and .digest == $digest) and any(.assets[]; .name == "release.json") and any(.assets[]; .name == "stitchmux.js")'
-          mkdir -p "$RUNNER_TEMP/activate"
-          manifest="$RUNNER_TEMP/activate/release.json"
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/activate" -p release.json --clobber
-          bun scripts/release.ts --stamp-released-at "$manifest" "${GITHUB_REF_NAME#v}" "$GITHUB_SHA"
-          bundle_sha="$(jq -r '.sha256' "$manifest")"
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets |
-            jq -e --arg digest "sha256:$bundle_sha" \
-              'any(.assets[]; .name == "stitchmux.js" and .digest == $digest)'
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$manifest"
+            jq -e --arg sha "$GITHUB_SHA" --arg file "$sdk" --arg digest "sha256:$EXPECTED_SHA256" --arg bundle "sha256:$bundle_sha" \
+              '.isDraft and .targetCommitish == $sha
+                and any(.assets[]; .name == $file and .digest == $digest)
+                and any(.assets[]; .name == "stitchmux.js" and .digest == $bundle)
+                and (["manifest.json", "SHA256SUMS.sig", "install.sh"] - [.assets[].name] == [])'
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

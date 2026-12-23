@@ -63,7 +63,10 @@ export type WakeOperationsInspection =
   | { readonly kind: 'mismatch' }
   | { readonly kind: 'corrupt'; readonly error: Error };
 
-export function inspectWakeOperations(m: MachineConfig, s: Session): WakeOperationsInspection {
+export function inspectWakeOperations(
+  m: MachineConfig,
+  s: Session,
+): WakeOperationsInspection {
   const path = join(managedRuntimeRoot(m, s), WAKE_OPERATIONS_FILE);
   const result = readPrivateJsonState(path, JournalSchema, WAKE_OPERATIONS_MAX_BYTES);
   if (result.status === 'missing') return { kind: 'missing' };
@@ -112,7 +115,9 @@ export function clearStaleWakeOperations(m: MachineConfig, s: Session): string |
     WAKE_OPERATIONS_MAX_BYTES,
     (row) => row.registrationGeneration !== currentGeneration,
   );
-  return removed.removed && removed.value !== null ? removed.value.registrationGeneration : null;
+  return removed.removed && removed.value !== null
+    ? removed.value.registrationGeneration
+    : null;
 }
 
 export function readWakeOperations(m: MachineConfig, s: Session): WakeOperation[] {

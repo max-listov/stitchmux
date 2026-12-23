@@ -4,12 +4,9 @@ import type { AttachmentReference } from '../src/attachments/reference.ts';
 import { loadLedger } from '../src/chat/ledger.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { loadSessions } from '../src/session/registry.ts';
-import { killSession } from '../src/tmux/tmux.ts';
+import { killTmuxSession } from '../src/tmux/tmux.ts';
 import type { ManagedPeer } from '../src/types.ts';
 import { readAcceptanceCommunicationAuthorization } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import {
   check,
   geometryImage,
@@ -25,6 +22,9 @@ import {
   until,
   uploadImage,
 } from './native-image-steering-fixture.ts';
+
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
 
 type Created = Awaited<ReturnType<NativeImageProbe['service']['session.create']>>;
 async function idle(p: NativeImageProbe, target: ManagedPeer) {
@@ -148,8 +148,8 @@ async function orderedImages(
 async function vision(p: NativeImageProbe, created: Created) {
   const { target, registrationGeneration } = created;
   await idle(p, target);
-  const png = geometryImage('png'),
-    jpeg = geometryImage('jpeg');
+  const png = geometryImage('png');
+  const jpeg = geometryImage('jpeg');
   const references = [
     await uploadImage(p, target, png, 'image/png'),
     await uploadImage(p, target, jpeg, 'image/jpeg'),
@@ -180,7 +180,10 @@ async function vision(p: NativeImageProbe, created: Created) {
       'Image message retry changed identity',
     );
     answers.push(
-      await completed(p, target, { generation: before.generation, sequence: before.sequence }),
+      await completed(p, target, {
+        generation: before.generation,
+        sequence: before.sequence,
+      }),
     );
   }
   check(
@@ -188,15 +191,22 @@ async function vision(p: NativeImageProbe, created: Created) {
     'PNG semantic vision mismatch',
   );
   check(
-    /green\s+triangle/i.test(answers[1] ?? '') && /yellow\s+circle/i.test(answers[1] ?? ''),
+    /green\s+triangle/i.test(answers[1] ?? '') &&
+      /yellow\s+circle/i.test(answers[1] ?? ''),
     'JPEG image-only semantic vision mismatch',
   );
   await orderedImages(p, created, references);
   await orderedImages(p, created, [...references].reverse());
-  const history = await p.service['history.read']({ target, registrationGeneration, limit: 32 });
+  const history = await p.service['history.read']({
+    target,
+    registrationGeneration,
+    limit: 32,
+  });
   check(
     references.every((ref) =>
-      history.entries.some((row) => row.images.some((image) => image.digest === ref.digest)),
+      history.entries.some((row) =>
+        row.images.some((image) => image.digest === ref.digest),
+      ),
     ),
     'History lost image references',
   );
@@ -223,26 +233,31 @@ async function largeImage(
   created: Created,
   images: { references: AttachmentReference[]; bytes: Buffer[] },
 ) {
-  const session = loadSessions(p.machine).find((row) => row.uuid === created.target.threadId);
+  const session = loadSessions(p.machine).find(
+    (row) => row.uuid === created.target.threadId,
+  );
   check(session, 'Large-image worker missing');
   const pid = readManagedRuntimeStatus(p.machine, session).snapshot?.pid;
   check(pid, 'Large-image worker PID missing');
   const rss = () =>
     Number(
-      Bun.spawnSync(['ps', '-o', 'rss=', '-p', String(pid)], { stdout: 'pipe', stderr: 'ignore' })
+      Bun.spawnSync(['ps', '-o', 'rss=', '-p', String(pid)], {
+        stdout: 'pipe',
+        stderr: 'ignore',
+      })
         .stdout.toString()
         .trim(),
     );
   const beforeRss = rss();
-  let peakRss = beforeRss,
-    samples = 1;
+  let peakRss = beforeRss;
+  let samples = 1;
   const timer = setInterval(() => {
     peakRss = Math.max(peakRss, rss());
     samples++;
   }, 250);
   try {
-    const bytes = nearLimitImage(),
-      reference = await uploadImage(p, created.target, bytes, 'image/png');
+    const bytes = nearLimitImage();
+    const reference = await uploadImage(p, created.target, bytes, 'image/png');
     const before = await p.service['native.read']({ target: created.target });
     await p.service['message.send']({
       communicationAuthorization: acceptanceCommunicationAuthorization,
@@ -260,10 +275,12 @@ async function largeImage(
       registrationGeneration: created.registrationGeneration,
       limit: 64,
     });
-    const historyBytes = Buffer.byteLength(JSON.stringify(history)),
-      frame = await streamFrame(p, created.target);
+    const historyBytes = Buffer.byteLength(JSON.stringify(history));
+    const frame = await streamFrame(p, created.target);
     check(
-      history.entries.some((row) => row.images.some((image) => image.digest === reference.digest)),
+      history.entries.some((row) =>
+        row.images.some((image) => image.digest === reference.digest),
+      ),
       'Large image history lost reference',
     );
     check(
@@ -286,7 +303,11 @@ async function largeImage(
     clearInterval(timer);
   }
 }
-async function steering(p: NativeImageProbe, created: Created, image: AttachmentReference) {
+async function steering(
+  p: NativeImageProbe,
+  created: Created,
+  image: AttachmentReference,
+) {
   const { target, registrationGeneration } = created;
   await idle(p, target);
   const baseline = await p.service['native.read']({ target });
@@ -327,7 +348,8 @@ async function steering(p: NativeImageProbe, created: Created, image: Attachment
   const receipt = await p.service['turn.steer'](input);
   check(receipt.state === 'submitted', 'Native steer acceptance unresolved');
   check(
-    (await p.service['turn.steer'](input)).clientUserMessageId === receipt.clientUserMessageId,
+    (await p.service['turn.steer'](input)).clientUserMessageId ===
+      receipt.clientUserMessageId,
     'Steer duplicate identity changed',
   );
   const answer = await completed(p, target, {
@@ -335,7 +357,11 @@ async function steering(p: NativeImageProbe, created: Created, image: Attachment
     sequence: baseline.sequence,
   });
   check(answer.includes('STEERED_MARKER'), 'Original native turn ignored steering');
-  const history = await p.service['history.read']({ target, registrationGeneration, limit: 32 });
+  const history = await p.service['history.read']({
+    target,
+    registrationGeneration,
+    limit: 32,
+  });
   check(
     history.entries.some(
       (row) =>
@@ -386,7 +412,10 @@ async function steering(p: NativeImageProbe, created: Created, image: Attachment
     requestId: pending.requestId,
     kind: 'input',
     answers: Object.fromEntries(
-      pending.questions.map((question) => [question.id, [question.options?.[0]?.label ?? 'Red']]),
+      pending.questions.map((question) => [
+        question.id,
+        [question.options?.[0]?.label ?? 'Red'],
+      ]),
     ),
   });
   check(
@@ -413,15 +442,19 @@ async function restart(
   created: Created,
   images: { references: AttachmentReference[]; bytes: Buffer[] },
 ) {
-  const session = loadSessions(p.machine).find((row) => row.uuid === created.target.threadId);
+  const session = loadSessions(p.machine).find(
+    (row) => row.uuid === created.target.threadId,
+  );
   check(session, 'Managed identity missing');
   const before = readManagedRuntimeStatus(p.machine, session).snapshot;
   check(before, 'Restart baseline missing');
-  await killSession(p.machine, session.name);
+  await killTmuxSession(p.machine, session.name);
   await p.service['session.start']({ target: created.target });
   await until('provider restart', async () => {
     const next = readManagedRuntimeStatus(p.machine, session).snapshot;
-    return next !== null && next.generation !== before.generation && next.state === 'idle';
+    return (
+      next !== null && next.generation !== before.generation && next.state === 'idle'
+    );
   });
   const after = readManagedRuntimeStatus(p.machine, session).snapshot;
   check(after?.threadId === before.threadId, 'Restart changed managed identity');
@@ -439,7 +472,9 @@ async function restart(
     check(bytes, 'Fixture bytes missing');
     await previewImage(p, created.target, reference, bytes);
     check(
-      history.entries.some((row) => row.images.some((image) => image.digest === reference.digest)),
+      history.entries.some((row) =>
+        row.images.some((image) => image.digest === reference.digest),
+      ),
       'Restart lost image reachability',
     );
   }
@@ -458,8 +493,9 @@ try {
   report('isolated-probe', { root: p.root });
   const codexModels = await modelCatalog(p, 'codex');
   const nativeModel =
-    codexModels.find((row) => row.id === 'gpt-5.6-luna' && row.inputModalities.includes('image')) ??
-    codexModels.find((row) => row.inputModalities.includes('image'));
+    codexModels.find(
+      (row) => row.id === 'gpt-5.6-luna' && row.inputModalities.includes('image'),
+    ) ?? codexModels.find((row) => row.inputModalities.includes('image'));
   check(nativeModel, 'No native vision model');
   const openModels = await modelCatalog(p, 'opencode');
   const visionModels = openModels.filter(
@@ -491,9 +527,12 @@ try {
       'Create duplicate spawned another writer',
     );
   }
-  check(loadSessions(p.machine).length === 2, 'Expected exactly two isolated managed runtimes');
-  const codex = created[0],
-    opencode = created[1];
+  check(
+    loadSessions(p.machine).length === 2,
+    'Expected exactly two isolated managed runtimes',
+  );
+  const codex = created[0];
+  const opencode = created[1];
   check(codex && opencode, 'Two native fixtures required');
   await idle(p, codex.target);
   await idle(p, opencode.target);
@@ -509,11 +548,11 @@ try {
     models: created.map((row) => row.modelSelection),
     duplicateCreate: true,
   });
-  const codexImages = await vision(p, codex),
-    openImages = await vision(p, opencode);
+  const codexImages = await vision(p, codex);
+  const openImages = await vision(p, opencode);
   await largeImage(p, opencode, openImages);
-  const openFrame = await p.service['native.read']({ target: opencode.target }),
-    openRow = await p.service['session.get']({ target: opencode.target });
+  const openFrame = await p.service['native.read']({ target: opencode.target });
+  const openRow = await p.service['session.get']({ target: opencode.target });
   const openTurn = openRow.turn;
   check(openTurn, 'Native OpenCode turn evidence missing');
   await refusal(
@@ -528,7 +567,10 @@ try {
       }),
     'UNSUPPORTED',
   );
-  report('opencode-steering', { exactTurnCAS: 'unsupported', rejectedBeforeSubmission: true });
+  report('opencode-steering', {
+    exactTurnCAS: 'unsupported',
+    rejectedBeforeSubmission: true,
+  });
   const unsupported = openModels.find(
     (row) => row.provider === 'openrouter' && !row.inputModalities.includes('image'),
   );
@@ -563,7 +605,8 @@ try {
   check(
     loadSessions(p.machine).every(
       (row, index) =>
-        readManagedRuntimeStatus(p.machine, row).snapshot?.providerPid === providers[index],
+        readManagedRuntimeStatus(p.machine, row).snapshot?.providerPid ===
+        providers[index],
     ),
     'Daemon restart replaced native writer',
   );

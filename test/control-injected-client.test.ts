@@ -1,8 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { join } from 'node:path';
-import vm from 'node:vm';
 import { ApiError, StreamLineLimitError, StreamTruncatedLineError } from 'stitchkit';
 import { contractFingerprint } from 'stitchkit/contract';
+import { z } from 'zod';
 import {
   APP_GRANT_HEADER,
   type ControlFailureClassification,
@@ -28,8 +27,9 @@ import {
   sampleExternalClock,
   type UnknownDeliveryOutcome,
 } from '../src/client.ts';
+import { clientInBrowser } from './helpers/clientInBrowser.ts';
+import { instance } from './helpers/present.ts';
 
-const ROOT = join(import.meta.dir, '..');
 const THREAD_ID = '11111111-1111-4111-8111-111111111111';
 const GENERATION_1 = '22222222-2222-4222-8222-222222222222';
 const GENERATION_2 = '33333333-3333-4333-8333-333333333333';
@@ -210,7 +210,15 @@ describe('createInjectedControlClient & createUnaryControlClient', () => {
         }
 
         if (url.pathname === '/control-events/native') {
-          const cursor = (body as { cursor?: { sequence?: number } | null })?.cursor ?? null;
+          const cursor =
+            z
+              .looseObject({
+                cursor: z
+                  .looseObject({ sequence: z.number().optional() })
+                  .nullable()
+                  .optional(),
+              })
+              .parse(body)?.cursor ?? null;
           if (cursor?.sequence === 5) {
             // Open-ended stream that stays alive until caller aborts.
             const encoder = new TextEncoder();
@@ -243,8 +251,14 @@ describe('createInjectedControlClient & createUnaryControlClient', () => {
             });
           }
           return ndjsonResponse([
-            JSON.stringify({ type: 'data', data: makeNativeSnapshot(1, { reset: 'initial' }) }),
-            JSON.stringify({ type: 'data', data: makeNativeSnapshot(2, { reset: null }) }),
+            JSON.stringify({
+              type: 'data',
+              data: makeNativeSnapshot(1, { reset: 'initial' }),
+            }),
+            JSON.stringify({
+              type: 'data',
+              data: makeNativeSnapshot(2, { reset: null }),
+            }),
             JSON.stringify({ type: 'end' }),
           ]);
         }
@@ -266,8 +280,12 @@ describe('createInjectedControlClient & createUnaryControlClient', () => {
     }
     expect(externalFrames).toEqual([7]);
 
-    const nativeFrames: Array<{ seq: number; reset: ControlNativeSnapshot['reset'] }> = [];
-    for await (const frame of await client.watchNative({ target: TARGET, cursor: null })) {
+    const nativeFrames: Array<{ seq: number; reset: ControlNativeSnapshot['reset'] }> =
+      [];
+    for await (const frame of await client.watchNative({
+      target: TARGET,
+      cursor: null,
+    })) {
       nativeFrames.push({ seq: frame.sequence, reset: frame.reset });
     }
     expect(nativeFrames).toEqual([
@@ -325,7 +343,12 @@ describe('createInjectedControlClient & createUnaryControlClient', () => {
         });
 
         if (url.pathname === '/control/directories') {
-          return Response.json({ path: '/srv', parent: null, entries: [], nextCursor: null });
+          return Response.json({
+            path: '/srv',
+            parent: null,
+            entries: [],
+            nextCursor: null,
+          });
         }
         if (url.pathname === '/control-host/grants/list') {
           return Response.json({ grants: [] });
@@ -428,8 +451,8 @@ describe('createInjectedControlClient & createUnaryControlClient', () => {
       caughtInvalid = error;
     }
     expect(ApiError.is(caughtInvalid)).toBe(true);
-    expect((caughtInvalid as ApiError).code).toBe('RESPONSE_CONTRACT_MISMATCH');
-    expect((caughtInvalid as ApiError).retryable).toBe(false);
+    expect(instance(caughtInvalid, ApiError).code).toBe('RESPONSE_CONTRACT_MISMATCH');
+    expect(instance(caughtInvalid, ApiError).retryable).toBe(false);
     expect(isNonRetryableControlFailure(caughtInvalid)).toBe(true);
 
     const errorFrameClient = createInjectedControlClient(async () =>
@@ -444,7 +467,10 @@ describe('createInjectedControlClient & createUnaryControlClient', () => {
         }),
       ]),
     );
-    const errorStream = await errorFrameClient.watchNative({ target: TARGET, cursor: null });
+    const errorStream = await errorFrameClient.watchNative({
+      target: TARGET,
+      cursor: null,
+    });
     let caughtRefusal: unknown;
     try {
       for await (const _ of errorStream) {
@@ -454,7 +480,7 @@ describe('createInjectedControlClient & createUnaryControlClient', () => {
       caughtRefusal = error;
     }
     expect(ApiError.is(caughtRefusal)).toBe(true);
-    expect((caughtRefusal as ApiError).code).toBe('IDENTITY_MISMATCH');
+    expect(instance(caughtRefusal, ApiError).code).toBe('IDENTITY_MISMATCH');
     expect(isNonRetryableControlFailure(caughtRefusal)).toBe(true);
   });
 
@@ -475,8 +501,9 @@ describe('createInjectedControlClient & createUnaryControlClient', () => {
 
     // Full injected client satisfies ControlUnaryClient as a supertype.
     const full = createInjectedControlClient(async () => new Response('{}'), 5_000);
-    const asUnary: ControlUnaryClient = full;
-    expect(typeof asUnary['message.operation']).toBe('function');
+    expect(typeof (full satisfies ControlUnaryClient)['message.operation']).toBe(
+      'function',
+    );
   });
 });
 
@@ -497,7 +524,8 @@ describe('classifyControlFailure & isNonRetryableControlFailure', () => {
     ] as const) {
       expect(NON_RETRYABLE_CONTROL_CODES.has(code)).toBe(true);
       const err = new ApiError(code, {
-        status: code.startsWith('STREAM_') || code === 'RESPONSE_CONTRACT_MISMATCH' ? 0 : 400,
+        status:
+          code.startsWith('STREAM_') || code === 'RESPONSE_CONTRACT_MISMATCH' ? 0 : 400,
       });
       const result: ControlFailureClassification = classifyControlFailure(err);
       expect(result.retryable).toBe(false);
@@ -546,13 +574,17 @@ describe('classifyControlFailure & isNonRetryableControlFailure', () => {
       channel: 'stream',
     });
     expect(
-      classifyControlFailure('Error: framed producer line exceeds the bounded parser buffer'),
+      classifyControlFailure(
+        'Error: framed producer line exceeds the bounded parser buffer',
+      ),
     ).toMatchObject({
       retryable: false,
       code: 'FRAME_UNREPRESENTABLE',
       channel: 'stream',
     });
-    expect(classifyControlFailure('The exact managed session is unavailable')).toMatchObject({
+    expect(
+      classifyControlFailure('The exact managed session is unavailable'),
+    ).toMatchObject({
       retryable: false,
       code: 'IDENTITY_MISMATCH',
       channel: 'stream',
@@ -564,15 +596,17 @@ describe('classifyControlFailure & isNonRetryableControlFailure', () => {
       code: 'FRAME_UNREPRESENTABLE',
       channel: 'stream',
     });
-    expect(classifyControlFailure({ error: 'STREAM_UNAVAILABLE', retryable: false })).toMatchObject(
-      {
-        retryable: false,
-        code: 'STREAM_UNAVAILABLE',
-        channel: 'stream',
-      },
-    );
     expect(
-      classifyControlFailure('{"type":"error","error":{"code":"FORBIDDEN","retryable":false}}'),
+      classifyControlFailure({ error: 'STREAM_UNAVAILABLE', retryable: false }),
+    ).toMatchObject({
+      retryable: false,
+      code: 'STREAM_UNAVAILABLE',
+      channel: 'stream',
+    });
+    expect(
+      classifyControlFailure(
+        '{"type":"error","error":{"code":"FORBIDDEN","retryable":false}}',
+      ),
     ).toMatchObject({
       retryable: false,
       code: 'FORBIDDEN',
@@ -580,7 +614,9 @@ describe('classifyControlFailure & isNonRetryableControlFailure', () => {
     });
 
     // Sleeping session refusals (bare and prefixed) preserve code, retryable: false, and stream channel.
-    expect(classifyControlFailure('{"error":"SESSION_SLEEPING","retryable":false}')).toMatchObject({
+    expect(
+      classifyControlFailure('{"error":"SESSION_SLEEPING","retryable":false}'),
+    ).toMatchObject({
       retryable: false,
       code: 'SESSION_SLEEPING',
       channel: 'stream',
@@ -621,15 +657,17 @@ describe('classifyControlFailure & isNonRetryableControlFailure', () => {
     // Structured owner policy (`retryable: true`) wins over the plain substring on that line
     // (including when prefixed), while non-refusal JSON beside a non-retryable marker or a
     // subsequent non-retryable line in the same stderr still terminates retries.
-    expect(classifyControlFailure('{"error":"STREAM_UNAVAILABLE","retryable":true}')).toMatchObject(
-      {
-        retryable: true,
-        code: 'STREAM_UNAVAILABLE',
-        channel: 'stream',
-      },
-    );
     expect(
-      classifyControlFailure('wire failed: {"error":"STREAM_UNAVAILABLE","retryable":true}'),
+      classifyControlFailure('{"error":"STREAM_UNAVAILABLE","retryable":true}'),
+    ).toMatchObject({
+      retryable: true,
+      code: 'STREAM_UNAVAILABLE',
+      channel: 'stream',
+    });
+    expect(
+      classifyControlFailure(
+        'wire failed: {"error":"STREAM_UNAVAILABLE","retryable":true}',
+      ),
     ).toMatchObject({
       retryable: true,
       code: 'STREAM_UNAVAILABLE',
@@ -687,9 +725,9 @@ describe('classifyControlFailure & isNonRetryableControlFailure', () => {
 
     const resetErr = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
     expect(isNonRetryableControlFailure(resetErr)).toBe(false);
-    expect(isNonRetryableControlFailure(new Error('unexpected EOF while reading body'))).toBe(
-      false,
-    );
+    expect(
+      isNonRetryableControlFailure(new Error('unexpected EOF while reading body')),
+    ).toBe(false);
     expect(isNonRetryableControlFailure(new StreamTruncatedLineError(128))).toBe(false);
   });
 });
@@ -709,12 +747,18 @@ describe('clock-domain freshness helpers', () => {
       );
 
       expect(externalClockNow(sample, localBase, 1_000)).toBe(producerNow + 150);
-      expect(externalClockNow(sample, localBase + 1_000, 2_000)).toBe(producerNow + 1_150);
+      expect(externalClockNow(sample, localBase + 1_000, 2_000)).toBe(
+        producerNow + 1_150,
+      );
 
-      const validUntil = projectValidUntil(new Date(producerExpiresAt).toISOString(), sample, {
-        localWallNowMs: localBase,
-        localMonoNowMs: 1_000,
-      });
+      const validUntil = projectValidUntil(
+        new Date(producerExpiresAt).toISOString(),
+        sample,
+        {
+          localWallNowMs: localBase,
+          localMonoNowMs: 1_000,
+        },
+      );
       // Skew cancels out; full RTT (150ms) is deducted conservatively.
       expect(validUntil).toBe(localBase + 4_850);
 
@@ -835,10 +879,14 @@ describe('reconcileUnknownDelivery', () => {
       if (step === 2) return Response.json(makeMessageOpResult('available', 'uncertain'));
       return Response.json(makeMessageOpResult('available', 'completed', 'turn-88'));
     });
-    const transitioned = await reconcileUnknownDelivery(transitioningClient, makeMessageOpInput(), {
-      maxAttempts: 5,
-      sleep: noSleep,
-    });
+    const transitioned = await reconcileUnknownDelivery(
+      transitioningClient,
+      makeMessageOpInput(),
+      {
+        maxAttempts: 5,
+        sleep: noSleep,
+      },
+    );
     expect(transitioned.status).toBe('delivered');
     if (transitioned.status === 'delivered') {
       expect(transitioned.attempts).toBe(3);
@@ -850,9 +898,13 @@ describe('reconcileUnknownDelivery', () => {
     const rejectedClient = createUnaryControlClient(async () =>
       Response.json(makeMessageOpResult('available', 'failed', 'turn-99')),
     );
-    const rejected = await reconcileUnknownDelivery(rejectedClient, makeMessageOpInput(), {
-      sleep: noSleep,
-    });
+    const rejected = await reconcileUnknownDelivery(
+      rejectedClient,
+      makeMessageOpInput(),
+      {
+        sleep: noSleep,
+      },
+    );
     expect(rejected.status).toBe('rejected');
     expect(rejected.attempts).toBe(1);
 
@@ -860,15 +912,19 @@ describe('reconcileUnknownDelivery', () => {
     const pendingClient = createUnaryControlClient(async () =>
       Response.json(makeMessageOpResult('available', 'queued')),
     );
-    const timedOutPending = await reconcileUnknownDelivery(pendingClient, makeMessageOpInput(), {
-      maxAttempts: 10,
-      deadlineMs: 500,
-      pollIntervalMs: 250,
-      now: () => clock,
-      sleep: async (ms) => {
-        clock += ms;
+    const timedOutPending = await reconcileUnknownDelivery(
+      pendingClient,
+      makeMessageOpInput(),
+      {
+        maxAttempts: 10,
+        deadlineMs: 500,
+        pollIntervalMs: 250,
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
       },
-    });
+    );
     expect(timedOutPending.status).toBe('pending');
     expect(timedOutPending.attempts).toBe(2);
 
@@ -909,10 +965,14 @@ describe('reconcileUnknownDelivery', () => {
         { status: 409 },
       );
     });
-    const notFound = await reconcileUnknownDelivery(notFoundClient, makeMessageOpInput(), {
-      maxAttempts: 5,
-      sleep: noSleep,
-    });
+    const notFound = await reconcileUnknownDelivery(
+      notFoundClient,
+      makeMessageOpInput(),
+      {
+        maxAttempts: 5,
+        sleep: noSleep,
+      },
+    );
     expect(notFound.status).toBe('not-found');
     expect(notFound.attempts).toBe(1);
     expect(notFoundCalls).toBe(1);
@@ -945,10 +1005,14 @@ describe('reconcileUnknownDelivery', () => {
       }
       return Response.json(makeMessageOpResult('available', 'admitted', 'turn-101'));
     });
-    const recovered = await reconcileUnknownDelivery(recoveringClient, makeMessageOpInput(), {
-      maxAttempts: 4,
-      sleep: noSleep,
-    });
+    const recovered = await reconcileUnknownDelivery(
+      recoveringClient,
+      makeMessageOpInput(),
+      {
+        maxAttempts: 4,
+        sleep: noSleep,
+      },
+    );
     expect(recovered.status).toBe('delivered');
     expect(recovered.attempts).toBe(2);
 
@@ -960,9 +1024,13 @@ describe('reconcileUnknownDelivery', () => {
       abortedCalls += 1;
       return Response.json(makeMessageOpResult('unavailable'));
     });
-    const abortedOutcome = await reconcileUnknownDelivery(abortedClient, makeMessageOpInput(), {
-      signal: abort.signal,
-    });
+    const abortedOutcome = await reconcileUnknownDelivery(
+      abortedClient,
+      makeMessageOpInput(),
+      {
+        signal: abort.signal,
+      },
+    );
     expect(abortedOutcome.status).toBe('unknown');
     if (abortedOutcome.status === 'unknown') {
       expect(abortedOutcome.aborted).toBe(true);
@@ -973,56 +1041,14 @@ describe('reconcileUnknownDelivery', () => {
 
 describe('browser VM execution proof', () => {
   test('bundled @stitchmux/client runs streams, grantToken, freshness, classifier, and reconciliation in a bare browser VM', async () => {
-    const built = await Bun.build({
-      entrypoints: [join(ROOT, 'src/client.ts')],
-      target: 'browser',
-      format: 'esm',
-    });
-    expect(built.success).toBe(true);
-    const code = await (built.outputs[0] as Bun.BuildArtifact).text();
-    const exportBlock = /export\s*\{([^}]*)\};?\s*$/.exec(code);
-    if (exportBlock?.index === undefined) throw new Error('the browser build has no export list');
-    const names = (exportBlock[1] as string)
-      .split(',')
-      .map((name) => name.trim())
-      .filter(Boolean)
-      .map((name) => {
-        const [local, exported] = name.split(/\s+as\s+/);
-        return `${JSON.stringify(exported ?? local)}: ${local}`;
-      });
-
-    // Zero Node globals: no process, no Buffer, no require, no performance.
-    const context = vm.createContext({
-      console,
-      URL,
-      URLSearchParams,
-      TextEncoder,
-      TextDecoder,
-      AbortController,
-      AbortSignal,
-      Headers,
-      Request,
-      Response,
-      ReadableStream,
-      setTimeout,
-      clearTimeout,
-      queueMicrotask,
-      structuredClone,
-      crypto: globalThis.crypto,
-    });
-
-    vm.runInContext(
-      `${code.slice(0, exportBlock?.index)}globalThis.__client = {${names.join(', ')}};`,
-      context,
-    );
-
-    const mod = (context as { __client: Record<string, unknown> }).__client;
-    const createClientFn = mod.createInjectedControlClient as typeof createInjectedControlClient;
-    const sampleFn = mod.sampleExternalClock as typeof sampleExternalClock;
-    const projectFn = mod.projectValidUntil as typeof projectValidUntil;
-    const monoFn = mod.defaultMonotonicNow as typeof defaultMonotonicNow;
-    const nonRetryFn = mod.isNonRetryableControlFailure as typeof isNonRetryableControlFailure;
-    const reconcileFn = mod.reconcileUnknownDelivery as typeof reconcileUnknownDelivery;
+    const {
+      createInjectedControlClient: createClientFn,
+      sampleExternalClock: sampleFn,
+      projectValidUntil: projectFn,
+      defaultMonotonicNow: monoFn,
+      isNonRetryableControlFailure: nonRetryFn,
+      reconcileUnknownDelivery: reconcileFn,
+    } = await clientInBrowser();
 
     const observedGrants: Array<string | null> = [];
     const browserClient = createClientFn(
@@ -1031,7 +1057,10 @@ describe('browser VM execution proof', () => {
         observedGrants.push(new Headers(init?.headers).get(APP_GRANT_HEADER));
         if (url.pathname === '/control-events/native') {
           return ndjsonResponse([
-            JSON.stringify({ type: 'data', data: makeNativeSnapshot(3, { reset: 'initial' }) }),
+            JSON.stringify({
+              type: 'data',
+              data: makeNativeSnapshot(3, { reset: 'initial' }),
+            }),
             JSON.stringify({ type: 'end' }),
           ]);
         }
@@ -1044,7 +1073,10 @@ describe('browser VM execution proof', () => {
     );
 
     const received: number[] = [];
-    for await (const frame of await browserClient.watchNative({ target: TARGET, cursor: null })) {
+    for await (const frame of await browserClient.watchNative({
+      target: TARGET,
+      cursor: null,
+    })) {
       received.push(frame.sequence);
     }
     expect(received).toEqual([3]);

@@ -20,7 +20,8 @@ export function detect(lines: string[]): AgentKind | null {
     }
     if (!entry) continue;
     const type = str(entry.type);
-    if (type === 'response_item' || type === 'session_meta' || type === 'event_msg') return 'codex';
+    if (type === 'response_item' || type === 'session_meta' || type === 'event_msg')
+      return 'codex';
     if (entry.message !== undefined || entry.sessionId !== undefined) return 'claude';
     return null;
   }

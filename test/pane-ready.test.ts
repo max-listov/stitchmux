@@ -104,7 +104,7 @@ test('an empty pane is still NOT ready, so the signal still refuses something', 
 test('a `❯` in scrollback is not a composer', () => {
   // Claude prefixes past user messages with the same character, so the prompt alone cannot be the
   // signal: an old message would make a booting session look interactive.
-  expect(scanPane(['❯ доделай sp-blocks', '', 'loading…'].join('\n')).ready).toBe(false);
+  expect(scanPane(['❯ finish sp-blocks', '', 'loading…'].join('\n')).ready).toBe(false);
 });
 
 test('with the box up, an abandoned turn mark is closed and the session reads idle', () => {
@@ -124,7 +124,11 @@ test('with the box up, an abandoned turn mark is closed and the session reads id
   // `over` in the observation pass is exactly "a claimed turn plus a settled state", which is what
   // lets the abandoned mark be closed rather than carried for another eleven hours.
   expect(
-    resolveLiveState(scan.state, { state: 'working', ts: 0, event: 'UserPromptSubmit' }, state),
+    resolveLiveState(
+      scan.state,
+      { state: 'working', ts: 0, event: 'UserPromptSubmit' },
+      state,
+    ),
   ).toBe('idle');
   // And the same facts with the OLD answer for the pane keep the session working, which is the bug.
   expect(

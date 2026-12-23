@@ -52,7 +52,8 @@ export function selectOpenCodePolicyAgent(
   if (policy.runtime !== 'opencode')
     policyUnavailable(policy.metadata.id, 'opencode-policy-required');
   const parsed = NativeAgentsSchema.safeParse(nativeAgents);
-  if (!parsed.success) policyUnavailable(policy.metadata.id, 'native-agent-inventory-unavailable');
+  if (!parsed.success)
+    policyUnavailable(policy.metadata.id, 'native-agent-inventory-unavailable');
   const agents = parsed.data.filter((agent) => agent.name === policy.agent.name);
   const agent = agents[0];
   if (
@@ -65,8 +66,12 @@ export function selectOpenCodePolicyAgent(
   if (agent.prompt?.replace(/\r\n/g, '\n').trim() !== policy.agent.prompt)
     policyUnavailable(policy.metadata.id, 'native-agent-source-mismatch');
   for (const tool of policy.denyTools) {
-    const relevant = agent.permission.filter((rule) => permissionMatches(rule.permission, tool));
-    const index = relevant.findLastIndex((rule) => rule.pattern === '*' && rule.action === 'deny');
+    const relevant = agent.permission.filter((rule) =>
+      permissionMatches(rule.permission, tool),
+    );
+    const index = relevant.findLastIndex(
+      (rule) => rule.pattern === '*' && rule.action === 'deny',
+    );
     if (index < 0 || relevant.slice(index + 1).some((rule) => rule.action !== 'deny'))
       policyUnavailable(policy.metadata.id, 'native-tool-denial-not-enforced');
   }

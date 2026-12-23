@@ -9,10 +9,17 @@ import { buildEnvelope } from '../src/chat/compose.ts';
 import { loadCursors, saveCursors } from '../src/chat/cursors.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { loadLedger } from '../src/chat/ledger.ts';
-import { deliverableTargets, pendingConditional, pendingImmediate } from '../src/chat/store.ts';
+import {
+  deliverableTargets,
+  pendingConditional,
+  pendingImmediate,
+} from '../src/chat/store.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import { chatAuthPath, outboxPath, sessionsPath } from '../src/config/paths.ts';
+import { ControlPublisher } from '../src/control/publisher.ts';
+import { createControlServer } from '../src/control/transport/server.ts';
 import { loadSessions } from '../src/session/registry.ts';
+import type { ChatMessage } from '../src/types.ts';
 import { communicationAuthorizationFile } from './communication-fixture.ts';
 
 const CLI = join(import.meta.dir, '..', 'src', 'cli.ts');
@@ -25,6 +32,8 @@ function setup() {
     tmuxBin: '/bin/tmux',
     projectsDir: '/p',
     rcPrefix: 'test',
+    chatEnabled: true,
+    fleet: { 'host-b': 'alias-b' },
     stateDir: dir,
     bootLabel: 'b',
   };
@@ -53,7 +62,7 @@ async function runMsg(
   session: string | undefined,
   args: string[],
   stdin?: string,
-): Promise<{ code: number; out: string }> {
+): Promise<{ code: number; out: string; err: string }> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
   env.STITCHMUX_CONFIG = cfgPath;
@@ -62,10 +71,19 @@ async function runMsg(
     const m = MachineConfigSchema.parse(JSON.parse(await Bun.file(cfgPath).text()));
     const managed = loadSessions(m).find((item) => item.name === session);
     if (managed !== undefined)
-      env[CHAT_CREDENTIAL_ENV] = (await Bun.file(chatAuthPath(m, managed.name)).text()).trim();
+      env[CHAT_CREDENTIAL_ENV] = (
+        await Bun.file(chatAuthPath(m, managed.name)).text()
+      ).trim();
   } else delete env.STITCHMUX_SESSION;
   const proc = Bun.spawn(
-    ['bun', CLI, 'msg', '--communication-authorization', communicationAuthorizationFile, ...args],
+    [
+      'bun',
+      CLI,
+      'msg',
+      '--communication-authorization',
+      communicationAuthorizationFile,
+      ...args,
+    ],
     {
       env,
       stdin: stdin !== undefined ? new Response(stdin) : 'ignore',
@@ -73,14 +91,23 @@ async function runMsg(
       stderr: 'pipe',
     },
   );
-  const out = await new Response(proc.stdout).text();
-  const code = await proc.exited;
-  return { code, out };
+  const [out, err] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  return { code: await proc.exited, out, err };
 }
 
 test("msg cancel <task> tombstones this sender's undelivered mail for that task", async () => {
   const { cfgPath, m } = setup();
-  await runMsg(cfgPath, 'router', ['worker', '--after', '600', '--task', 't1', 'watchdog']);
+  await runMsg(cfgPath, 'router', [
+    'worker',
+    '--after',
+    '600',
+    '--task',
+    't1',
+    'watchdog',
+  ]);
   // one pending conditional before cancel
   expect(pendingConditional(loadLedger(m), loadAcks(m), { task: 't1' }).length).toBe(1);
   const { code, out } = await runMsg(cfgPath, 'router', ['cancel', 't1']);
@@ -113,11 +140,20 @@ test('two ordinary letters under one --task both stay pending — only a timer r
 
 test("cancel is scoped to the sender — one router can't cancel another's watchdog", async () => {
   const { cfgPath, m } = setup();
-  await runMsg(cfgPath, 'router', ['worker', '--after', '600', '--task', 'shared', 'mine']);
+  await runMsg(cfgPath, 'router', [
+    'worker',
+    '--after',
+    '600',
+    '--task',
+    'shared',
+    'mine',
+  ]);
   const { out } = await runMsg(cfgPath, 'router2', ['cancel', 'shared']); // different sender
   expect(out).toContain('nothing of yours is waiting');
   expect(out).toContain('only their own sender can retract them');
-  expect(pendingConditional(loadLedger(m), loadAcks(m), { task: 'shared' }).length).toBe(1); // untouched
+  expect(pendingConditional(loadLedger(m), loadAcks(m), { task: 'shared' }).length).toBe(
+    1,
+  ); // untouched
 });
 
 test('cancel with no task → usage, exit 1', async () => {
@@ -134,7 +170,9 @@ test('dedup replace only fires with a --task — same target, no task, keeps bot
   const worker = loadSessions(m).find((session) => session.name === 'worker');
   if (worker === undefined) throw new Error('worker fixture missing');
   expect(
-    pendingConditional(loadLedger(m), loadAcks(m), { to: managedPeer(m.rcPrefix, worker) }).length,
+    pendingConditional(loadLedger(m), loadAcks(m), {
+      to: managedPeer(m.rcPrefix, worker),
+    }).length,
   ).toBe(2);
 });
 
@@ -161,48 +199,113 @@ test('stdin body: echo … | stitchmux msg <to> reads the piped text', async () 
   expect(loadLedger(m).at(-1)?.body).toBe('piped body here');
 });
 
-test('cancel names the immediate mail it could not withdraw, so its zero is not read as "nothing waiting"', async () => {
+/** The daemon of this machine; `answer` is what another machine says to a forwarded operation. */
+async function withDaemon(
+  m: ReturnType<typeof setup>['m'],
+  answer: (operation: string, input: string) => unknown,
+  use: () => Promise<void>,
+): Promise<void> {
+  const publisher = new ControlPublisher(m);
+  const server = createControlServer(m, publisher, undefined, undefined, undefined, {
+    runPeer: async (_m, _machine, _alias, argv, opts) => ({
+      code: 0,
+      stdout: `${JSON.stringify({ ok: true, result: answer(argv[2] ?? '', opts?.stdin ?? '') })}\n`,
+      stderr: '',
+      transportFailed: false,
+      delivery: 'received',
+    }),
+  });
+  try {
+    await use();
+  } finally {
+    publisher.close();
+    await server.server.shutdown({ gracePeriodMs: 200, forceTimeoutMs: 100 });
+    await server.observability.close();
+  }
+}
+
+test('a letter that breaks in is withdrawn by the daemon, and without one it is said to be on its way', async () => {
   const { cfgPath, m } = setup();
   // `--interrupt` is what makes a letter immediate; ordinary mail waits for a turn boundary and is
-  // therefore conditional, which cancel does withdraw.
-  await runMsg(cfgPath, 'router', [
-    'worker',
-    '--interrupt',
-    '--task',
-    't4',
-    'already overtaken by events',
-  ]);
-  const { code, out } = await runMsg(cfgPath, 'router', ['cancel', 't4']);
-  expect(code).toBe(0);
-  // Nothing conditional to tombstone — and a bare zero here reads as an empty queue while the
-  // letter is still on its way, which is exactly the conclusion a sender acts on.
-  expect(out).toContain('nothing to cancel');
-  expect(out).toContain("1 immediate message(s) for 't4' are still on their way");
-  expect(pendingConditional(loadLedger(m), loadAcks(m), { task: 't4' }).length).toBe(0);
+  // therefore conditional, which the command withdraws by itself.
+  const args = ['worker', '--interrupt', '--task', 't4', 'already overtaken by events'];
+  await runMsg(cfgPath, 'router', args);
+  const alone = await runMsg(cfgPath, 'router', ['cancel', 't4']);
+  expect(alone.code).toBe(1);
+  expect(alone.out).toBe('');
+  expect(alone.err).toContain('is still on its way, it was not withdrawn');
+  expect(loadAcks(m).size).toBe(0);
+
+  await withDaemon(
+    m,
+    () => null,
+    async () => {
+      const { code, out } = await runMsg(cfgPath, 'router', ['cancel', 't4']);
+      expect(out).toContain('cancelled the letter to');
+      expect(code).toBe(0);
+    },
+  );
+  expect([...loadAcks(m).values()]).toEqual(['cancelled']);
 });
 
-test('cancel says it cannot reach mail that went to another machine, instead of a bare zero', async () => {
+test('a letter waiting on another machine is withdrawn there, and is never called delivered while it waits', async () => {
   const { cfgPath, m } = setup();
   const router = loadSessions(m).find((row) => row.name === 'router');
   if (router === undefined) throw new Error('fixture lost its sender');
-  // A cross-machine letter lives in the RECIPIENT machine's ledger; here only the outbox record of
-  // having sent it exists — which is exactly why cancel finds nothing to tombstone.
-  const envelope = buildEnvelope(
-    managedPeer(m.rcPrefix, router),
-    { ...managedPeer(m.rcPrefix, router), machine: 'host-b', session: 'worker' },
-    'sent across the fleet',
-    { task: 't5', defer: true, onBehalfOf: null, notBefore: null },
+  // A cross-machine letter lives in the RECIPIENT machine's ledger; here is only the record of
+  // having sent it.
+  const from = managedPeer(m.rcPrefix, router);
+  const to = { ...from, machine: 'host-b', session: 'worker' };
+  const envelope = buildEnvelope(from, to, 'sent across the fleet', { task: 't5' });
+  const held = buildEnvelope(from, to, 'never arrived', { task: 't6' });
+  const row = (letter: ChatMessage, ok: boolean) =>
+    JSON.stringify({ kind: 'msg', envelope: letter, result: { ok, detail: '' } });
+  writeFileSync(outboxPath(m), `${row(envelope, true)}\n${row(held, false)}\n`);
+
+  // No daemon: whether it waits is not known, and that is the answer.
+  const alone = await runMsg(cfgPath, 'router', ['cancel', 't5']);
+  expect(alone.code).toBe(1);
+  expect(alone.err).toContain('still waits is unknown');
+  expect(alone.out).toBe('');
+  const unsent = await runMsg(cfgPath, 'router', ['cancel', 't6']);
+  expect(unsent.err).toContain('has not reached its machine yet');
+
+  let waits = true;
+  const asked: string[] = [];
+  const item = {
+    messageId: envelope.id,
+    ts: envelope.ts,
+    from: 'router',
+    body: envelope.body,
+    defer: true,
+    task: 't5',
+    notBefore: null,
+    cancellable: false,
+  };
+  await withDaemon(
+    m,
+    (operation, input) => {
+      asked.push(operation);
+      if (operation === 'message.pending') return { items: waits ? [item] : [] };
+      expect(input).toContain(envelope.id);
+      waits = false;
+      return { messageId: envelope.id, outcome: 'cancelled' };
+    },
+    async () => {
+      const other = await runMsg(cfgPath, 'router2', ['cancel', 't5']);
+      expect(other.out).toContain('no letter under that task is waiting');
+      expect(asked).toEqual([]);
+      const first = await runMsg(cfgPath, 'router', ['cancel', 't5']);
+      expect(first.out).toContain('cancelled the letter to');
+      expect(first.out).toContain('host-b');
+      expect(first.code).toBe(0);
+      const again = await runMsg(cfgPath, 'router', ['cancel', 't5']);
+      expect(again.out).toContain('no letter under that task is waiting');
+    },
   );
-  writeFileSync(
-    outboxPath(m),
-    `${JSON.stringify({ kind: 'msg', envelope, result: { ok: true, detail: '' } })}\n`,
-  );
-  const { out } = await runMsg(cfgPath, 'router', ['cancel', 't5']);
-  // And the name is NOT reported as unknown: the outbox knows it. Saying "check the name" one line
-  // above "it went to another machine" sent a reader hunting a typo that was not there.
-  expect(out).not.toContain("no task 't5'");
-  expect(out).toContain('nothing to cancel');
-  expect(out).toContain("1 message(s) for 't5' went to another machine");
+  expect(asked).toEqual(['message.pending', 'message.cancel', 'message.pending']);
+  // Nothing was written here: the letter is not in this ledger.
+  expect(loadAcks(m).size).toBe(0);
 });
 
 // A named session outlives its own lives. `stitchmux renew`, a restart, a fresh conversation — the
@@ -212,28 +315,46 @@ test('cancel says it cannot reach mail that went to another machine, instead of 
 // to its own outstanding mail. Measured on a live machine: a letter four days old, its sender still
 // running under the same name, `cancelled 0`.
 
-function reincarnate(m: ReturnType<typeof setup>['m'], name: string, extra: object = {}): void {
+function reincarnate(
+  m: ReturnType<typeof setup>['m'],
+  name: string,
+  extra: object = {},
+): void {
   const rows = loadSessions(m).map((session) =>
     session.name === name ? { ...session, uuid: randomUUID(), ...extra } : session,
   );
-  writeFileSync(sessionsPath(m), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  writeFileSync(
+    sessionsPath(m),
+    `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`,
+  );
   for (const session of loadSessions(m)) rotateChatCredential(m, session);
 }
 
 test('a letter outlives the life that sent it, and its session can still retract it', async () => {
   const { cfgPath, m } = setup();
-  await runMsg(cfgPath, 'router', ['worker', '--after', '600', '--task', 'outlives', 'watchdog']);
+  await runMsg(cfgPath, 'router', [
+    'worker',
+    '--after',
+    '600',
+    '--task',
+    'outlives',
+    'watchdog',
+  ]);
   const sent = loadLedger(m).at(-1);
   expect(sent?.from.kind === 'managed' && sent.from.session).toBe('router');
 
   reincarnate(m, 'router');
   const sender = loadSessions(m).find((row) => row.name === 'router');
   // The premise, asserted rather than assumed: this really is a different instance of one session.
-  expect(sender?.uuid).not.toBe(sent?.from.kind === 'managed' ? sent.from.threadId : undefined);
+  expect(sender?.uuid).not.toBe(
+    sent?.from.kind === 'managed' ? sent.from.threadId : undefined,
+  );
 
   const result = await runMsg(cfgPath, 'router', ['cancel', 'outlives']);
   expect(result.out).toContain('cancelled 1 undelivered message(s)');
-  expect(pendingConditional(loadLedger(m), loadAcks(m), { task: 'outlives' })).toEqual([]);
+  expect(pendingConditional(loadLedger(m), loadAcks(m), { task: 'outlives' })).toEqual(
+    [],
+  );
 });
 
 test('a name taken over by another runtime does not inherit the previous owner’s mail', async () => {
@@ -241,16 +362,32 @@ test('a name taken over by another runtime does not inherit the previous owner�
   // letting the new owner retract the old one's letters would be the same defect pointing the other
   // way — so the runtime stays part of who the sender is.
   const { cfgPath, m } = setup();
-  await runMsg(cfgPath, 'router', ['worker', '--after', '600', '--task', 'handover', 'watchdog']);
+  await runMsg(cfgPath, 'router', [
+    'worker',
+    '--after',
+    '600',
+    '--task',
+    'handover',
+    'watchdog',
+  ]);
   reincarnate(m, 'router', { agent: 'codex' });
   const result = await runMsg(cfgPath, 'router', ['cancel', 'handover']);
   expect(result.out).toContain('belong to');
-  expect(pendingConditional(loadLedger(m), loadAcks(m), { task: 'handover' })).toHaveLength(1);
+  expect(
+    pendingConditional(loadLedger(m), loadAcks(m), { task: 'handover' }),
+  ).toHaveLength(1);
 });
 
 test('the three ways nothing was cancelled are told apart, because each needs a different move', async () => {
   const { cfgPath } = setup();
-  await runMsg(cfgPath, 'router', ['worker', '--after', '600', '--task', 'theirs', 'watchdog']);
+  await runMsg(cfgPath, 'router', [
+    'worker',
+    '--after',
+    '600',
+    '--task',
+    'theirs',
+    'watchdog',
+  ]);
 
   // Someone else's letter: naming the sender is what stops the reader concluding the queue is stuck.
   const foreign = await runMsg(cfgPath, 'router2', ['cancel', 'theirs']);
@@ -265,13 +402,20 @@ test('the three ways nothing was cancelled are told apart, because each needs a 
   // Nothing left to retract: the letters under that task are already resolved.
   await runMsg(cfgPath, 'router', ['cancel', 'theirs']);
   const again = await runMsg(cfgPath, 'router', ['cancel', 'theirs']);
-  expect(again.out).toContain('has been delivered or already retracted');
+  expect(again.out).toContain('no letter under that task is waiting');
   expect(again.out).not.toContain('nothing of yours is waiting');
 });
 
 test('the queue can be read, and each letter carries how long it has waited', async () => {
   const { cfgPath, m } = setup();
-  await runMsg(cfgPath, 'router', ['worker', '--after', '600', '--task', 'visible', 'watchdog']);
+  await runMsg(cfgPath, 'router', [
+    'worker',
+    '--after',
+    '600',
+    '--task',
+    'visible',
+    'watchdog',
+  ]);
   const older = loadLedger(m).at(-1);
   expect(older).not.toBeNull();
 
@@ -311,14 +455,37 @@ test('mail to a session that was removed is not waiting — and is not silently 
   // delivery cursor and never consults the ack log — so the count did not move. Hence both kinds
   // below; a test that took only the deferred path is what let the mistake through.
   const { cfgPath, m } = setup();
-  await runMsg(cfgPath, 'router', ['worker', '--after', '600', '--task', 'deferred-to-dead', 'a']);
-  await runMsg(cfgPath, 'router', ['worker', '--interrupt', '--task', 'immediate-to-dead', 'b']);
-  await runMsg(cfgPath, 'router', ['router2', '--after', '600', '--task', 'to-the-living', 'c']);
+  await runMsg(cfgPath, 'router', [
+    'worker',
+    '--after',
+    '600',
+    '--task',
+    'deferred-to-dead',
+    'a',
+  ]);
+  await runMsg(cfgPath, 'router', [
+    'worker',
+    '--interrupt',
+    '--task',
+    'immediate-to-dead',
+    'b',
+  ]);
+  await runMsg(cfgPath, 'router', [
+    'router2',
+    '--after',
+    '600',
+    '--task',
+    'to-the-living',
+    'c',
+  ]);
   expect(pendingConditional(loadLedger(m), loadAcks(m), {})).toHaveLength(2);
 
   // The recipient leaves. Nothing about the letters changes; the ledger keeps every one of them.
   const rows = loadSessions(m).filter((session) => session.name !== 'worker');
-  writeFileSync(sessionsPath(m), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  writeFileSync(
+    sessionsPath(m),
+    `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`,
+  );
 
   const listed = await runMsg(cfgPath, 'router2', ['pending']);
   expect(listed.out).not.toContain('deferred-to-dead');

@@ -11,19 +11,22 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { nativeRuntimeFailure } from '../src/agent/opencode/process.ts';
-import { composePolicyDeveloperInstructions, policySkillInputs } from '../src/policy/codex.ts';
+import {
+  composePolicyDeveloperInstructions,
+  policySkillInputs,
+} from '../src/policy/codex.ts';
 import { selectOpenCodePolicyAgent } from '../src/policy/opencode.ts';
-import { blockedPolicyReason, projectApplicationPolicy } from '../src/policy/projection.ts';
+import {
+  blockedPolicyReason,
+  projectApplicationPolicy,
+} from '../src/policy/projection.ts';
+import { ApplicationPolicyReferenceSchema } from '../src/policy/reference.ts';
 import {
   applicationPolicyEvidence,
   resolveApplicationPolicy,
   verifyApplicationPolicy,
 } from '../src/policy/resolve.ts';
-import {
-  AgentPoliciesSchema,
-  ApplicationPolicyReferenceSchema,
-  MaterializedPolicySchema,
-} from '../src/policy/schema.ts';
+import { AgentPoliciesSchema, MaterializedPolicySchema } from '../src/policy/schema.ts';
 import { MAX_POLICY_SOURCE_BYTES, policySha256 } from '../src/policy/sources.ts';
 import { writeLifecycleBlock } from '../src/session/lifecycleBlocks.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
@@ -46,7 +49,10 @@ function fixture() {
     writeFileSync(path, body, { mode: 0o600 });
     return { id, path, sha256: policySha256(body) };
   };
-  const instructions = source('instructions-a', 'Use the canonical application vocabulary.');
+  const instructions = source(
+    'instructions-a',
+    'Use the canonical application vocabulary.',
+  );
   const skill = {
     ...source(
       'skill-a',
@@ -72,7 +78,9 @@ function fixture() {
         runtime: 'codex',
         revision: 'r1',
         trustedRoots: [root],
-        instructionSources: [source('instructions-b', 'Use a different application vocabulary.')],
+        instructionSources: [
+          source('instructions-b', 'Use a different application vocabulary.'),
+        ],
       },
       'agent-a': {
         runtime: 'opencode',
@@ -101,23 +109,33 @@ test('public policy reference refuses paths, bodies, environment, permission gra
     { runtime: 'codex' },
     { digest: 'a'.repeat(64) },
   ])
-    expect(ApplicationPolicyReferenceSchema.safeParse({ ...ref, ...fields }).success).toBe(false);
+    expect(
+      ApplicationPolicyReferenceSchema.safeParse({ ...ref, ...fields }).success,
+    ).toBe(false);
   for (const id of ['../source', '/source', '', 'a b'])
-    expect(ApplicationPolicyReferenceSchema.safeParse({ id, revision: 'r1' }).success).toBe(false);
+    expect(
+      ApplicationPolicyReferenceSchema.safeParse({ id, revision: 'r1' }).success,
+    ).toBe(false);
 });
 
 test('two profiles under one host remain distinct and repeated resolution preserves immutable metadata', () => {
   const { host } = fixture();
   const first = resolveApplicationPolicy(host, 'codex', ref);
-  const second = resolveApplicationPolicy(host, 'codex', { id: 'profile-b', revision: 'r1' });
+  const second = resolveApplicationPolicy(host, 'codex', {
+    id: 'profile-b',
+    revision: 'r1',
+  });
   expect(first.metadata.digest).not.toBe(second.metadata.digest);
-  expect(first.metadata.capabilities).toEqual(['developer-instructions', 'native-skills']);
+  expect(first.metadata.capabilities).toEqual([
+    'developer-instructions',
+    'native-skills',
+  ]);
   expect(composePolicyDeveloperInstructions(first, 'Supervisor instructions')).toContain(
     'canonical application vocabulary',
   );
-  expect(composePolicyDeveloperInstructions(second, 'Supervisor instructions')).not.toContain(
-    'canonical application vocabulary',
-  );
+  expect(
+    composePolicyDeveloperInstructions(second, 'Supervisor instructions'),
+  ).not.toContain('canonical application vocabulary');
   expect(verifyApplicationPolicy(host, 'codex', first.metadata)).toEqual(first);
   expect(resolveApplicationPolicy(host, 'codex', ref)).toEqual(first);
 });
@@ -132,9 +150,9 @@ test('unknown, removed, wrong revision and wrong runtime refuse before an admiss
   };
   expect(admit).toThrow(unavailable);
   expect(admitted).toBe(false);
-  expect(() => resolveApplicationPolicy(host, 'codex', { ...ref, revision: 'r2' })).toThrow(
-    unavailable,
-  );
+  expect(() =>
+    resolveApplicationPolicy(host, 'codex', { ...ref, revision: 'r2' }),
+  ).toThrow(unavailable);
   expect(() => resolveApplicationPolicy(host, 'opencode', ref)).toThrow(unavailable);
   delete host.agentPolicies[ref.id];
   expect(() => verifyApplicationPolicy(host, 'codex', accepted)).toThrow(unavailable);
@@ -150,7 +168,9 @@ test('restart refuses edited bytes or edited definition even when the host pins 
   definition.instructionSources = [
     { ...instructions, sha256: policySha256('Edited application instructions.') },
   ];
-  expect(resolveApplicationPolicy(host, 'codex', ref).metadata.digest).not.toBe(accepted.digest);
+  expect(resolveApplicationPolicy(host, 'codex', ref).metadata.digest).not.toBe(
+    accepted.digest,
+  );
   expect(() => verifyApplicationPolicy(host, 'codex', accepted)).toThrow(unavailable);
   definition.revision = 'r2';
   expect(() => verifyApplicationPolicy(host, 'codex', accepted)).toThrow(unavailable);
@@ -177,7 +197,9 @@ test('source paths are canonical, inside an explicit trust root and cannot be sy
   expect(() => resolveApplicationPolicy(f.host, 'codex', ref)).toThrow(unavailable);
   const nested = join(f.root, 'linked-directory');
   symlinkSync(f.root, nested);
-  definition.instructionSources = [{ ...f.instructions, path: join(nested, 'instructions-a.md') }];
+  definition.instructionSources = [
+    { ...f.instructions, path: join(nested, 'instructions-a.md') },
+  ];
   expect(() => resolveApplicationPolicy(f.host, 'codex', ref)).toThrow(unavailable);
 });
 
@@ -278,13 +300,24 @@ test('Codex preserves supervisor instructions and selects only exact enabled wor
     null,
     { data: [] },
     { data: [{ ...inventory.data[0], cwd: '/other' }] },
-    { data: [{ cwd: f.root, errors: [{ message: 'private native reason' }], skills: [skill] }] },
+    {
+      data: [
+        { cwd: f.root, errors: [{ message: 'private native reason' }], skills: [skill] },
+      ],
+    },
     { data: [{ cwd: f.root, errors: [], skills: [{ ...skill, enabled: false }] }] },
-    { data: [{ cwd: f.root, errors: [], skills: [{ ...skill, path: '/other/SKILL.md' }] }] },
+    {
+      data: [
+        { cwd: f.root, errors: [], skills: [{ ...skill, path: '/other/SKILL.md' }] },
+      ],
+    },
     { data: [{ cwd: f.root, errors: [], skills: [skill, skill] }] },
   ])
     expect(() => policySkillInputs(policy, f.root, bad)).toThrow(unavailable);
-  const noSkills = resolveApplicationPolicy(f.host, 'codex', { id: 'profile-b', revision: 'r1' });
+  const noSkills = resolveApplicationPolicy(f.host, 'codex', {
+    id: 'profile-b',
+    revision: 'r1',
+  });
   expect(policySkillInputs(noSkills, f.root, null)).toEqual([]);
 });
 
@@ -327,11 +360,15 @@ test('OpenCode selects a canonical native agent without exposing or replacing it
   ];
   for (const [inventory, reason] of refusals) {
     logged.mockClear();
-    expect(() => selectOpenCodePolicyAgent(policy, inventory)).toThrow(`${unavailable}: ${reason}`);
+    expect(() => selectOpenCodePolicyAgent(policy, inventory)).toThrow(
+      `${unavailable}: ${reason}`,
+    );
     // And the same code in the daemon's own journal, so it is readable without a consumer.
     expect(JSON.stringify(logged.mock.calls)).toContain(reason);
   }
-  expect(() => composePolicyDeveloperInstructions(policy, 'supervisor')).toThrow(unavailable);
+  expect(() => composePolicyDeveloperInstructions(policy, 'supervisor')).toThrow(
+    unavailable,
+  );
 });
 
 test('a session blocked by its policy reports the condition, not the availability word', async () => {
@@ -377,17 +414,25 @@ test('a dead worker publishes a policy code and nothing else about why it died',
   // The block's message is the only channel a code has out of a worker that never started, and
   // everything else a runtime failure carries — a native error, a path, a stack — must not travel
   // that way. Both halves in one place, because the branch is one line and the risk is all of it.
-  const policy = new Error('Application policy is unavailable: native-agent-selection-unavailable');
+  const policy = new Error(
+    'Application policy is unavailable: native-agent-selection-unavailable',
+  );
   expect(nativeRuntimeFailure(policy, 'agent-A')).toBe(policy);
-  const native = new Error("ENOENT: no such file or directory, open '/Users/u/secret/agent.md'");
+  const native = new Error(
+    "ENOENT: no such file or directory, open '/Users/user/secret/agent.md'",
+  );
   const generic = nativeRuntimeFailure(native, 'agent-A');
-  expect(generic.message).toBe('Native runtime failed; run `stitchmux logs agent-A` for the cause');
-  expect(generic.message).not.toContain('/Users/u');
+  expect(generic.message).toBe(
+    'Native runtime failed; run `stitchmux logs agent-A` for the cause',
+  );
+  expect(generic.message).not.toContain('/Users/user');
   // A message that only looks like one: the code must match the published charset, or it is text.
   expect(
-    nativeRuntimeFailure(new Error('Application policy is unavailable: /Users/u/x'), 'agent-A')
-      .message,
-  ).not.toContain('/Users/u');
+    nativeRuntimeFailure(
+      new Error('Application policy is unavailable: /Users/user/x'),
+      'agent-A',
+    ).message,
+  ).not.toContain('/Users/user');
 });
 
 test('an unavailable policy travels with its reason, and an available one carries none', () => {
@@ -399,21 +444,29 @@ test('an unavailable policy travels with its reason, and an available one carrie
     policy: policy.metadata,
     state: 'desired',
   });
-  expect(projectApplicationPolicy(policy.metadata, 'unavailable', undefined, 'stopped')).toEqual({
+  expect(
+    projectApplicationPolicy(policy.metadata, 'unavailable', undefined, 'stopped'),
+  ).toEqual({
     policy: policy.metadata,
     state: 'unavailable',
     reason: 'stopped',
   });
   // A runtime that is not live and says nothing about why still names the availability itself,
   // rather than publishing a state with no reason at all.
-  expect(projectApplicationPolicy(policy.metadata, 'stale', undefined, null).reason).toBe('stale');
+  expect(projectApplicationPolicy(policy.metadata, 'stale', undefined, null).reason).toBe(
+    'stale',
+  );
   // A publisher's own reason survives the projection: this is the one that carries
   // `native-agent-selection-unavailable` out to the caller.
   expect(
     projectApplicationPolicy(
       policy.metadata,
       'live',
-      applicationPolicyEvidence(policy, 'unavailable', 'native-agent-selection-unavailable'),
+      applicationPolicyEvidence(
+        policy,
+        'unavailable',
+        'native-agent-selection-unavailable',
+      ),
     ),
   ).toEqual({
     policy: policy.metadata,
@@ -456,30 +509,38 @@ test('OpenCode denies all-resource grant exceptions and never appends allow to a
   ).toBe('agent-a');
   const definition = f.host.agentPolicies[agentRef.id];
   expect(
-    AgentPoliciesSchema.safeParse({ unsafe: { ...definition, allowTools: ['bash'] } }).success,
+    AgentPoliciesSchema.safeParse({ unsafe: { ...definition, allowTools: ['bash'] } })
+      .success,
   ).toBe(false);
   expect(
-    AgentPoliciesSchema.safeParse({ unsafe: { ...definition, mcp: { allow: true } } }).success,
+    AgentPoliciesSchema.safeParse({ unsafe: { ...definition, mcp: { allow: true } } })
+      .success,
   ).toBe(false);
   const codex = f.host.agentPolicies[ref.id];
-  expect(AgentPoliciesSchema.safeParse({ unsafe: { ...codex, denyTools: ['bash'] } }).success).toBe(
-    false,
-  );
+  expect(
+    AgentPoliciesSchema.safeParse({ unsafe: { ...codex, denyTools: ['bash'] } }).success,
+  ).toBe(false);
 });
 
 test('strict materialization refuses accidental public serialization as evidence metadata', () => {
   const f = fixture();
   const policy = resolveApplicationPolicy(f.host, 'codex', ref);
-  expect(MaterializedPolicySchema.safeParse({ ...policy, environment: {} }).success).toBe(false);
+  expect(MaterializedPolicySchema.safeParse({ ...policy, environment: {} }).success).toBe(
+    false,
+  );
   expect(() =>
-    verifyApplicationPolicy(f.host, 'codex', { ...policy.metadata, digest: '0'.repeat(64) }),
+    verifyApplicationPolicy(f.host, 'codex', {
+      ...policy.metadata,
+      digest: '0'.repeat(64),
+    }),
   ).toThrow(unavailable);
 });
 
 test('native agent source comparison normalizes CRLF and refuses broken frontmatter or an empty prompt', () => {
   const f = fixture();
   const definition = f.host.agentPolicies[agentRef.id];
-  if (definition?.runtime !== 'opencode') throw new Error('fixture requires OpenCode policy');
+  if (definition?.runtime !== 'opencode')
+    throw new Error('fixture requires OpenCode policy');
   definition.agent.source = f.source(
     'crlf',
     '---\r\nmode: primary\r\n---\r\nCanonical prompt.\r\n',
@@ -501,6 +562,8 @@ test('native agent source comparison normalizes CRLF and refuses broken frontmat
     '  \n',
   ]) {
     definition.agent.source = f.source('broken', body);
-    expect(() => resolveApplicationPolicy(f.host, 'opencode', agentRef)).toThrow(unavailable);
+    expect(() => resolveApplicationPolicy(f.host, 'opencode', agentRef)).toThrow(
+      unavailable,
+    );
   }
 });

@@ -1,11 +1,11 @@
 #!/bin/sh
 # Full local gate before code reaches the remote — the same suite CI runs
-# (Biome + typecheck + tests + packed client checks).
+# (DevKit quality + typecheck + tests + packed client checks).
 #
 # Wired via `core.hooksPath` (root `prepare` script). Bypass once with `git push --no-verify`.
 set -e
-# Git из GUI-редактора (Cursor, VS Code) запускает хук с голым системным PATH без профиля шелла:
-# Bun там не виден. Хук добавляет его каталог сам.
+# Git run from a GUI editor (Cursor, VS Code) starts the hook with a bare system PATH and no shell
+# profile: Bun is not visible there. The hook adds its directory itself.
 PATH="$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 # Every pushed commit whose tree already passed the gate on this clean checkout is not gated again:

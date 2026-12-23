@@ -4,7 +4,6 @@ import { withNativeAdmission } from '../runtime/admission.ts';
 import {
   clearRuntimeInput,
   inputTurnId,
-  type RuntimeInput,
   readRuntimeInput,
   runtimeInputId,
   writeRuntimeInput,
@@ -17,7 +16,7 @@ import type {
 } from '../session/bundleHandover.ts';
 import { loadSessions } from '../session/registry.ts';
 import { clearChatHold, readChatHold, writeChatHold } from '../session/status.ts';
-import type { ChatCursors, ChatMessage, MachineConfig, Session } from '../types.ts';
+import type { ChatMessage, MachineConfig, Session } from '../types.ts';
 import { promptInvocation } from '../util/env.ts';
 import { appendAck, loadAckedIds } from './ackLog.ts';
 import { loadCursors, saveRecipientCursor } from './cursors.ts';
@@ -33,6 +32,7 @@ import {
   syncInputContinuationsBestEffort,
 } from './messageOperationStore.ts';
 import { allowsRawHumanPrompt } from './origin.ts';
+import { nativePickupSettled } from './pickupSettled.ts';
 import { replyRouteToSender } from './replyRoute.ts';
 import {
   type DeliveryFilter,
@@ -41,53 +41,26 @@ import {
   pendingMessageId,
   pickPendingDelivery,
 } from './settlement.ts';
+import { steerLetter } from './steerLetter.ts';
 import { armPickup } from './turnProgress.ts';
+
+const NONE_HURRIED: ReadonlyMap<string, string> = new Map();
 
 /** How long a queued letter may sit untaken beside an idle runtime before the owner is named. */
 const OWNER_SILENT_MS = 30_000;
 
-/**
- * Single source of truth for whether an armed native pickup's own turn has already reached a
- * terminal state and returned the runtime to `idle`.
- *
- * Shared by both delivery reaping (`deliverNativeRuntimePending`) and idle gates
- * (`blockingInbound` / `requireNativeIdle`) so a caller observing `terminal` in `native.read` or
- * `watchNative` is never rejected with a stale `409 NOT_IDLE` while waiting for the daemon's
- * periodic delivery pass to delete `cursors.pickups[key]`.
- */
-export function nativePickupSettled(
-  s: Session,
-  pickup: NonNullable<ChatCursors['pickups'][string]>,
-  input: RuntimeInput | null,
-  read: ManagedRuntimeRead,
-): boolean {
-  if (read.status !== 'live' || read.snapshot === null || read.snapshot.state !== 'idle')
-    return false;
-  if (input === null || input.messageId !== pickup.messageId || input.phase !== 'accepted')
-    return false;
-  if (input.terminal !== undefined) return true;
-  if (s.agent === 'custom') return false;
-  const turn = read.snapshot.turn;
-  if (turn === null || turn.status === 'inProgress') return false;
-  const turnId = inputTurnId(input);
-  const currentTurnId = input.continuations.at(-1)?.turnId ?? turnId;
-  if (turn.id === currentTurnId) return true;
-  // A later turn (such as an autonomous background-task wakeup) that started strictly after this
-  // pickup was injected and has finished proves the earlier turn already ended even when the
-  // runtime did not record `input.terminal`.
-  if (turn.startedAt === null) return false;
-  const turnStarted = Date.parse(turn.startedAt);
-  const injected = Date.parse(pickup.injectedAt);
-  return Number.isFinite(turnStarted) && Number.isFinite(injected) && turnStarted > injected;
-}
-
 function nativeDeliveryFilter(m: MachineConfig, s: Session): DeliveryFilter | undefined {
-  return chatEnabledFor(s, m) ? undefined : (msg: ChatMessage) => isHeadlessHumanMessage(s, msg);
+  return chatEnabledFor(s, m)
+    ? undefined
+    : (msg: ChatMessage) => isHeadlessHumanMessage(s, msg);
 }
 
 export interface NativeDeliveryOptions {
   readonly bundleHandover?: RuntimeBundleHandoverCoordinator;
   readonly bundleHandoverOptions?: PreDeliveryHandoverOptions;
+  /** Letters their senders asked to have read now (`hurry.ts`). */
+  readonly hurried?: ReadonlyMap<string, string>;
+  readonly signal?: AbortSignal;
 }
 
 interface NativeLockedDeliveryResult {
@@ -108,7 +81,19 @@ export async function deliverNativeRuntimePending(
 ): Promise<number> {
   const allow = nativeDeliveryFilter(m, s);
   const recipientKey = managedPeerKey(managedPeer(m.rcPrefix, s));
-  if (pendingMessageId(ledger, recipientKey, cursors, acked, now, allow) === undefined) return 0;
+  if (pendingMessageId(ledger, recipientKey, cursors, acked, now, allow) === undefined)
+    return 0;
+  // Before the mailbox and outside its admission lock, which the steering takes for itself.
+  const steered = rateHeld
+    ? 'not-now'
+    : await steerLetter(
+        m,
+        s,
+        { ledger, cursors, acked, hurried: options?.hurried ?? NONE_HURRIED, allow },
+        now,
+        options?.signal,
+      );
+  if (steered !== 'not-now') return steered === 'delivered' ? 1 : 0;
   try {
     const first = await withNativeAdmission(m, s, () =>
       deliverLocked(m, s, ledger, cursors, acked, rateHeld, now, allow, options),
@@ -141,7 +126,14 @@ export async function deliverNativeRuntimePending(
     } catch {
       // Fall back to pass-level snapshots if disk state is unreadable.
     }
-    const held = pendingMessageId(ledger, recipientKey, freshCursors, freshAcked, now, allow);
+    const held = pendingMessageId(
+      ledger,
+      recipientKey,
+      freshCursors,
+      freshAcked,
+      now,
+      allow,
+    );
     if (held !== undefined && !freshAcked.has(held)) {
       await writeChatHold(s.name, held, nativeDeliveryHold(error));
     }
@@ -182,8 +174,16 @@ async function deliverLocked(
     identityMatches
   ) {
     const input = readRuntimeInput(m, s);
-    if (input === null || input.messageId !== pickup.messageId || input.phase === 'queued') {
-      if (input !== null && input.messageId === pickup.messageId && input.phase === 'queued') {
+    if (
+      input === null ||
+      input.messageId !== pickup.messageId ||
+      input.phase === 'queued'
+    ) {
+      if (
+        input !== null &&
+        input.messageId === pickup.messageId &&
+        input.phase === 'queued'
+      ) {
         clearRuntimeInput(m, s, pickup.messageId);
       }
       if (readChatHold(s.name, Number.POSITIVE_INFINITY)?.msgId === pickup.messageId) {
@@ -213,7 +213,8 @@ async function deliverLocked(
     await hold('native runtime is unavailable');
     return { delivered: 0 };
   }
-  if (!identityMatches) throw new Error('Managed identity changed before native dispatch');
+  if (!identityMatches)
+    throw new Error('Managed identity changed before native dispatch');
   const input = readRuntimeInput(m, s);
   if (pickup !== undefined) {
     if (input?.messageId !== pickup.messageId) {
@@ -258,7 +259,9 @@ async function deliverLocked(
     }
     if (input.phase !== 'accepted') {
       if (input.phase === 'uncertain')
-        await hold('native acceptance is indeterminate; automatic resubmission is blocked');
+        await hold(
+          'native acceptance is indeterminate; automatic resubmission is blocked',
+        );
       else if (
         input.phase === 'queued' &&
         read.snapshot.state === 'idle' &&

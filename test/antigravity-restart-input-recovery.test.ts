@@ -4,11 +4,15 @@ import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
 import { loadCursors, saveCursors } from '../src/chat/cursors.ts';
 import { managedPeer, managedPeerKey } from '../src/chat/identity.ts';
 import { appendMessage, loadLedger } from '../src/chat/ledger.ts';
-import { deliverNativeRuntimePending, nativePickupSettled } from '../src/chat/nativeRuntime.ts';
+import { deliverNativeRuntimePending } from '../src/chat/nativeRuntime.ts';
+import { nativePickupSettled } from '../src/chat/pickupSettled.ts';
 import { armPickup } from '../src/chat/turnProgress.ts';
 import { readControlNative } from '../src/control/nativeFeed.ts';
 import { readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
-import { ManagedRuntimeStatusWriter, readManagedRuntimeStatus } from '../src/runtime/status.ts';
+import {
+  ManagedRuntimeStatusWriter,
+  readManagedRuntimeStatus,
+} from '../src/runtime/status.ts';
 import { appendSession } from '../src/session/registry.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
 
@@ -39,7 +43,11 @@ test('AntigravityOwner.open recovers mid-turn accepted input so daemon settles p
       ...firstSnapshot,
       connected: true,
       state: 'working',
-      turn: { id: msg1, status: 'inProgress', startedAt: new Date(now - 5_000).toISOString() },
+      turn: {
+        id: msg1,
+        status: 'inProgress',
+        startedAt: new Date(now - 5_000).toISOString(),
+      },
     });
     await writeRuntimeInput(m, session, {
       messageId: msg1,
@@ -119,7 +127,10 @@ test('AntigravityOwner.open recovers mid-turn accepted input so daemon settles p
     const nativeSnap = readControlNative(m, peer, null);
     expect(
       nativeSnap.baseline.some(
-        (item) => item.kind === 'terminal' && item.turnId === msg1 && item.status === 'interrupted',
+        (item) =>
+          item.kind === 'terminal' &&
+          item.turnId === msg1 &&
+          item.status === 'interrupted',
       ),
     ).toBe(true);
 
@@ -188,7 +199,9 @@ test('AntigravityOwner.open preserves completed status and keeps dispatching as 
     expect(
       nativeSnap.baseline.some(
         (item) =>
-          item.kind === 'terminal' && item.turnId === doneMsg && item.status === 'interrupted',
+          item.kind === 'terminal' &&
+          item.turnId === doneMsg &&
+          item.status === 'interrupted',
       ),
     ).toBe(false);
     await owner.close();

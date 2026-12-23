@@ -1,3 +1,4 @@
+import { isOneOf } from '../util/oneOf.ts';
 import { parseFlags } from './flags.ts';
 import { COMMANDS } from './help.ts';
 
@@ -43,7 +44,8 @@ function fish(): string {
   const header =
     '# stitchmux fish completion — install: stitchmux completions fish > ~/.config/fish/completions/stitchmux.fish';
   const lines = COMMANDS.map(
-    (c) => `complete -c stitchmux -n __fish_use_subcommand -a ${c.verb} -d '${cleanDesc(c.desc)}'`,
+    (c) =>
+      `complete -c stitchmux -n __fish_use_subcommand -a ${c.verb} -d '${cleanDesc(c.desc)}'`,
   );
   return `${header}\n${lines.join('\n')}\n`;
 }
@@ -60,8 +62,7 @@ export function completionsScript(shell: Shell): string {
 }
 
 const SHELLS: readonly Shell[] = ['bash', 'zsh', 'fish'];
-const isShell = (s: string | undefined): s is Shell =>
-  s !== undefined && (SHELLS as readonly string[]).includes(s);
+const isShell = (s: string | undefined): s is Shell => isOneOf(SHELLS, s);
 
 export function cmdCompletions(args: string[]): number {
   const shell = parseFlags('completions', args, [1, 1]).positionals[0];

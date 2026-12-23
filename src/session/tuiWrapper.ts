@@ -34,8 +34,8 @@ import { SELF_ARGV_NO_ENV_FILE } from '../util/env.ts';
  * - No subshell wraps the provider, so `ppid(agent) === pid(/bin/sh) === panePid`.
  */
 
-export const TUI_SUPERVISOR_FILENAME = 'tui-supervisor.sh';
-export const TUI_PLANS_DIRNAME = 'tui-plans';
+const TUI_SUPERVISOR_FILENAME = 'tui-supervisor.sh';
+const TUI_PLANS_DIRNAME = 'tui-plans';
 
 const POSIX_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SHELL_READONLY_ENV_KEYS = new Set([
@@ -55,11 +55,11 @@ export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-export function tuiWrapperPath(m: Pick<MachineConfig, 'stateDir'>): string {
+function tuiWrapperPath(m: Pick<MachineConfig, 'stateDir'>): string {
   return join(m.stateDir, TUI_SUPERVISOR_FILENAME);
 }
 
-export function tuiPlansDir(m: Pick<MachineConfig, 'stateDir'>): string {
+function tuiPlansDir(m: Pick<MachineConfig, 'stateDir'>): string {
   return join(m.stateDir, TUI_PLANS_DIRNAME);
 }
 
@@ -353,7 +353,8 @@ export function buildTuiPlanScript(input: {
 }): string {
   const { cwd, env, inheritedEnv, argv, loadedStamp, needsSettle, agent } = input;
   const unsetKeys = Object.keys(inheritedEnv).filter(
-    (key) => POSIX_ENV_KEY_RE.test(key) && !SHELL_READONLY_ENV_KEYS.has(key) && !(key in env),
+    (key) =>
+      POSIX_ENV_KEY_RE.test(key) && !SHELL_READONLY_ENV_KEYS.has(key) && !(key in env),
   );
   const assignments: string[] = [];
   for (const [key, value] of Object.entries(env)) {
@@ -374,7 +375,9 @@ export function buildTuiPlanScript(input: {
     cmdParts.push(shellQuote(arg));
   }
   const execLine =
-    assignments.length > 0 ? `${assignments.join(' ')} ${cmdParts.join(' ')}` : cmdParts.join(' ');
+    assignments.length > 0
+      ? `${assignments.join(' ')} ${cmdParts.join(' ')}`
+      : cmdParts.join(' ');
 
   return [
     `STITCHMUX_LOADED_STAMP=${shellQuote(loadedStamp ?? '')}`,

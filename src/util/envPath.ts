@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import { processEnv } from '../env.ts';
 import { PLATFORM } from './home.ts';
 
 /** claude/codex draw their box-rules with Unicode; with NO UTF-8 locale they fall back to
@@ -14,7 +15,7 @@ export function ensureUtf8Locale(env: Record<string, string>): void {
  *  stitchmux: fish exposes $PATH space-separated → ask it to colon-join; POSIX prints as-is.
  *  Returns null if $SHELL is unset or the probe fails (callers fall back to ensurePath). */
 export function loginShellPath(): string | null {
-  const shell = process.env.SHELL;
+  const shell = processEnv.SHELL;
   if (!shell) return null;
   try {
     const cmd = basename(shell) === 'fish' ? 'string join : $PATH' : 'printf %s "$PATH"';

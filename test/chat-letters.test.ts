@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { rowFromLedgerRecord } from '../src/chat/fleetLog.ts';
-import { letterCounts, NO_LETTERS } from '../src/chat/letters.ts';
+import { letterCounts, NO_LETTERS, recordedLetters } from '../src/chat/letters.ts';
 import type { ChatMessage } from '../src/types.ts';
 
 const peer = (machine: string, session: string) =>
@@ -13,7 +13,11 @@ const peer = (machine: string, session: string) =>
     threadId: `00000000-0000-4000-8000-${session.padStart(12, '0')}`,
   }) as const;
 
-const letter = (from: ChatMessage['from'], to: ChatMessage['to'], ts: string): ChatMessage => ({
+const letter = (
+  from: ChatMessage['from'],
+  to: ChatMessage['to'],
+  ts: string,
+): ChatMessage => ({
   v: 2,
   id: crypto.randomUUID(),
   ts,
@@ -32,9 +36,21 @@ const rows = (messages: ChatMessage[]) =>
 test('a letter is counted for its sender and for its recipient', () => {
   const counts = letterCounts(
     rows([
-      letter(peer('host-a', 'agent-a'), peer('host-a', 'agent-b'), '2026-09-02T10:00:00.000Z'),
-      letter(peer('host-a', 'agent-b'), peer('host-a', 'agent-a'), '2026-09-02T10:05:00.000Z'),
-      letter(peer('host-a', 'agent-b'), peer('host-a', 'agent-c'), '2026-09-02T10:09:00.000Z'),
+      letter(
+        peer('host-a', 'agent-a'),
+        peer('host-a', 'agent-b'),
+        '2026-09-02T10:00:00.000Z',
+      ),
+      letter(
+        peer('host-a', 'agent-b'),
+        peer('host-a', 'agent-a'),
+        '2026-09-02T10:05:00.000Z',
+      ),
+      letter(
+        peer('host-a', 'agent-b'),
+        peer('host-a', 'agent-c'),
+        '2026-09-02T10:09:00.000Z',
+      ),
     ]),
     'host-a',
   );
@@ -47,7 +63,10 @@ test('a session writing to itself has exchanged one letter, not two', () => {
   // A router's own watchdog is exactly this: `msg <self> --after N`. Counting the send and the
   // receipt separately would double every timer a router sets.
   const self = peer('host-a', 'agent-a');
-  const counts = letterCounts(rows([letter(self, self, '2026-09-02T10:00:00.000Z')]), 'host-a');
+  const counts = letterCounts(
+    rows([letter(self, self, '2026-09-02T10:00:00.000Z')]),
+    'host-a',
+  );
   expect(counts.get('agent-a')).toEqual({ total: 1, lastAt: '2026-09-02T10:00:00.000Z' });
 });
 
@@ -56,8 +75,16 @@ test("another machine's sessions are not counted into this one", () => {
   // name that happens to match one of ours must not add to it.
   const counts = letterCounts(
     rows([
-      letter(peer('host-b', 'agent-a'), peer('host-b', 'agent-b'), '2026-09-02T10:00:00.000Z'),
-      letter(peer('host-a', 'agent-a'), peer('host-b', 'agent-b'), '2026-09-02T10:01:00.000Z'),
+      letter(
+        peer('host-b', 'agent-a'),
+        peer('host-b', 'agent-b'),
+        '2026-09-02T10:00:00.000Z',
+      ),
+      letter(
+        peer('host-a', 'agent-a'),
+        peer('host-b', 'agent-b'),
+        '2026-09-02T10:01:00.000Z',
+      ),
     ]),
     'host-a',
   );
@@ -82,7 +109,11 @@ test("a party that is not one of this machine's sessions contributes nothing", (
     [
       rowFromLedgerRecord('host-a', null),
       ...rows([
-        letter(peer('host-a', 'agent-a'), peer('host-a', 'agent-b'), '2026-09-02T10:00:00.000Z'),
+        letter(
+          peer('host-a', 'agent-a'),
+          peer('host-a', 'agent-b'),
+          '2026-09-02T10:00:00.000Z',
+        ),
       ]),
     ],
     'host-a',
@@ -93,4 +124,24 @@ test("a party that is not one of this machine's sessions contributes nothing", (
     ['agent-a', { total: 1, lastAt: '2026-09-02T10:00:00.000Z' }],
     ['agent-b', { total: 1, lastAt: '2026-09-02T10:00:00.000Z' }],
   ]);
+});
+
+test('a record is counted again when it grows or is replaced, and only then', () => {
+  const [a, b] = [peer('host-a', 'a'), peer('host-a', 'b')];
+  const first = letter(a, b, '2026-09-02T10:00:00.000Z');
+  let counted = 0;
+  const total = (messages: ChatMessage[], outbox: unknown[] = []): number | undefined =>
+    recordedLetters('host-a', [messages, outbox], () => {
+      counted++;
+      return rows(messages);
+    }).get('a')?.total;
+  expect(total([first])).toBe(1);
+  expect(total([first])).toBe(1);
+  expect(counted).toBe(1);
+  const second = letter(b, a, '2026-09-02T11:00:00.000Z');
+  expect(total([first, second])).toBe(2);
+  // Another file of the same length, and the other of the two files growing.
+  expect(total([first, letter(b, b, '2026-09-02T11:00:00.000Z')])).toBe(1);
+  expect(total([first, second], [{}])).toBe(2);
+  expect(counted).toBe(4);
 });

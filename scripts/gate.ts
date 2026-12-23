@@ -1,6 +1,13 @@
 #!/usr/bin/env bun
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { openRunProgress } from 'stitchdevkit/release/run-observation';
+import { NativeCommandError, runNativeCommand } from 'stitchkit/process';
+import { bootstrapPackageProcess } from 'stitchkit/process/bootstrap';
+import { enterCheckRunner } from './checkRunner.ts';
 /**
- * The complete local gate: lint, the publication check, types, the test suite, the packed client.
+ * The complete local gate: DevKit's quality check, the publication check, types, the test suite, the
+ * packed client and, on a Mac with Swift 6, the macOS app.
  *
  * Two things make it the length of its slowest part rather than the sum of them. The steps do not
  * depend on each other, so they run at once; the tests run in several processes
@@ -21,111 +28,35 @@
  *   bun scripts/gate.ts --if-needed [SHA…]   pass when every named commit's tree (HEAD's when none
  *                                       is named) has a receipt and the checkout is clean; else run
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { constants as osConstants } from 'node:os';
-import { join, resolve } from 'node:path';
-import { NativeCommandError, runNativeCommand } from 'stitchkit/process';
-import { bootstrapPackageProcess } from 'stitchkit/process/bootstrap';
-import { enterCheckRunner } from './checkRunner.ts';
+import { exitCodeOf, installStopLifecycle } from './stopLifecycle.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const MAX_STEP_OUTPUT_BYTES = 32 * 1024 * 1024;
 const STEP_STOP_GRACE_MS = 2_000;
 const STEP_CLEANUP_TIMEOUT_MS = 5_000;
-const PARENT_POLL_MS = 250;
 
-export type GateStep = readonly [name: string, argv: readonly [string, ...string[]]];
+type GateStep = readonly [name: string, argv: readonly [string, ...string[]]];
 
-export interface RunGateOptions {
+interface RunGateOptions {
   steps?: readonly GateStep[];
   cwd?: string;
   writeReceipt?: boolean;
 }
 
 const DEFAULT_GATE_STEPS: readonly GateStep[] = [
-  ['lint', ['bunx', 'biome', 'check', '--error-on-warnings', '.']],
+  ['quality', ['bunx', 'devkit', 'quality', 'check']],
   ['publication', [process.execPath, 'scripts/check-publication.ts']],
   ['types', ['bunx', 'tsc', '--noEmit']],
   ['tests', [process.execPath, 'scripts/test-shards.ts']],
   ['packed client', [process.execPath, 'scripts/verify-client.ts']],
+  ['macOS app', [process.execPath, 'scripts/desktop/app.ts', 'check', '--if-possible']],
 ];
 
-type StopSignalName = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
-const STOP_SIGNALS: readonly StopSignalName[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
-
-function signalExitCode(signal: string | null): number {
-  if (signal !== null) {
-    const number = (osConstants.signals as Record<string, number | undefined>)[signal];
-    if (typeof number === 'number' && number > 0) return 128 + number;
-  }
-  return 1;
-}
-
-function exitCodeOf(exitCode: number | null, signal: string | null): number {
-  return exitCode !== null ? exitCode : signalExitCode(signal);
-}
-
-interface GateLifecycle {
-  readonly signal: AbortSignal;
-  readonly killSignal: AbortSignal;
-  stopExitCode(): number | null;
-  dispose(): void;
-}
-
-function installGateLifecycle(): GateLifecycle {
-  const shutdown = new AbortController();
-  const forceKill = new AbortController();
-  let exitCode: number | null = null;
-  const initialPpid = process.ppid;
-
-  let parentWatcher: ReturnType<typeof setInterval> | undefined;
-
-  const stop = (reason: string, code: number): void => {
-    if (parentWatcher !== undefined) {
-      clearInterval(parentWatcher);
-      parentWatcher = undefined;
-    }
-    if (!shutdown.signal.aborted) {
-      exitCode = code;
-      shutdown.abort(new Error(reason));
-      return;
-    }
-    if (!forceKill.signal.aborted) {
-      forceKill.abort(new Error(`${reason} (forced)`));
-    }
-  };
-
-  const listeners = new Map<StopSignalName, () => void>();
-  for (const name of STOP_SIGNALS) {
-    const onSignal = () => stop(`gate stopped by ${name}`, signalExitCode(name));
-    listeners.set(name, onSignal);
-    process.on(name, onSignal);
-  }
-
-  parentWatcher =
-    initialPpid > 1
-      ? setInterval(() => {
-          if (process.ppid !== initialPpid) {
-            stop('gate parent exited', signalExitCode('SIGTERM'));
-          }
-        }, PARENT_POLL_MS)
-      : undefined;
-  parentWatcher?.unref();
-
-  return {
-    signal: shutdown.signal,
-    killSignal: forceKill.signal,
-    stopExitCode: () => exitCode,
-    dispose() {
-      if (parentWatcher !== undefined) clearInterval(parentWatcher);
-      for (const [name, listener] of listeners) process.off(name, listener);
-      listeners.clear();
-    },
-  };
-}
-
 const git = (...args: string[]): string | null => {
-  const run = Bun.spawnSync(['git', '-C', ROOT, ...args], { stdout: 'pipe', stderr: 'ignore' });
+  const run = Bun.spawnSync(['git', '-C', ROOT, ...args], {
+    stdout: 'pipe',
+    stderr: 'ignore',
+  });
   return run.exitCode === 0 ? run.stdout.toString().trim() : null;
 };
 const receiptDir = (): string | null => {
@@ -149,7 +80,18 @@ export async function runGate(options: RunGateOptions = {}): Promise<number> {
   const writeReceipt = options.writeReceipt ?? options.steps === undefined;
   const before = writeReceipt ? cleanTree() : null;
   const started = performance.now();
-  const lifecycle = installGateLifecycle();
+  const lifecycle = installStopLifecycle('gate');
+  // The complete gate tells the machine how far it is; a run of chosen steps is a test of this file.
+  const progress =
+    options.steps === undefined
+      ? await openRunProgress({
+          kind: 'gate',
+          label: 'stitchmux-gate',
+          project: 'stitchmux',
+          cwd,
+          steps: steps.map(([name]) => ({ name, wave: 1 })),
+        })
+      : null;
 
   try {
     const settled = await Promise.allSettled(
@@ -159,6 +101,7 @@ export async function runGate(options: RunGateOptions = {}): Promise<number> {
           return { name, code: lifecycle.stopExitCode() ?? 143, output: '', seconds: 0 };
         }
         try {
+          await progress?.startStep(name);
           const result = await runNativeCommand({
             executable,
             args: stepArgs,
@@ -185,6 +128,7 @@ export async function runGate(options: RunGateOptions = {}): Promise<number> {
             result.exitCode === null && result.signal !== null
               ? `${rawOutput}${rawOutput.endsWith('\n') || rawOutput === '' ? '' : '\n'}(terminated by ${result.signal})\n`
               : rawOutput;
+          await progress?.finishStep(name, code === 0 ? 'passed' : 'failed');
           return {
             name,
             code,
@@ -238,10 +182,16 @@ export async function runGate(options: RunGateOptions = {}): Promise<number> {
       );
       // A passing step is its last lines; a failing one is everything it said.
       console.log(
-        step.code === 0 ? step.output.trimEnd().split('\n').slice(-6).join('\n') : step.output,
+        step.code === 0
+          ? step.output.trimEnd().split('\n').slice(-6).join('\n')
+          : step.output,
       );
     }
     const failed = results.filter((step) => step.code !== 0);
+    await progress?.finish(
+      failed.length > 0 ? 'failed' : 'passed',
+      failed[0]?.name ?? null,
+    );
     const seconds = ((performance.now() - started) / 1000).toFixed(1);
     if (failed.length > 0) {
       console.error(
@@ -255,9 +205,13 @@ export async function runGate(options: RunGateOptions = {}): Promise<number> {
       if (dir !== null && before !== null && before === after) {
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, before), `${new Date().toISOString()} in ${seconds}s\n`);
-        console.log(`\ngate: ok in ${seconds}s — receipt for tree ${before.slice(0, 12)}`);
+        console.log(
+          `\ngate: ok in ${seconds}s — receipt for tree ${before.slice(0, 12)}`,
+        );
       } else {
-        console.log(`\ngate: ok in ${seconds}s — no receipt: the checkout is not a clean tree`);
+        console.log(
+          `\ngate: ok in ${seconds}s — no receipt: the checkout is not a clean tree`,
+        );
       }
     } else {
       console.log(`\ngate: ok in ${seconds}s`);
@@ -281,7 +235,9 @@ async function main(args: string[]): Promise<number> {
       dir !== null &&
       head !== null &&
       cleanTree() !== null &&
-      trees.every((tree) => tree !== null && tree === head && existsSync(join(dir, tree)));
+      trees.every(
+        (tree) => tree !== null && tree === head && existsSync(join(dir, tree)),
+      );
     if (vouched) {
       console.log(
         `gate: tree ${head.slice(0, 12)} already passed (${readFileSync(join(dir, head), 'utf8').trim()})`,

@@ -35,7 +35,8 @@ test('profile.setProviderBin updates runtime.list and session.create without res
   const workspace = join(root, 'workspace');
   const binDir = join(root, 'bin');
   const configFile = join(root, 'machine.json');
-  for (const d of [stateDir, workspace, binDir]) mkdirSync(d, { recursive: true, mode: 0o700 });
+  for (const d of [stateDir, workspace, binDir])
+    mkdirSync(d, { recursive: true, mode: 0o700 });
 
   const fakeOpencode = makeExecutable(
     join(binDir, 'opencode'),

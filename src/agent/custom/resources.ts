@@ -16,11 +16,15 @@ export async function prepareCustomResources(root: string, host: PreparedCustomH
   for (const source of host.resources) {
     const directory = join(root, source.id);
     privateRuntimeDirectory(directory);
-    const path = join(directory, source.kind === 'skill' ? 'SKILL.md' : `${source.id}.md`);
+    const path = join(
+      directory,
+      source.kind === 'skill' ? 'SKILL.md' : `${source.id}.md`,
+    );
     try {
       await writeFile(path, source.body, { flag: 'wx', mode: 0o600 });
     } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST'))
+        throw error;
     }
     if (policySha256(readPrivate(path, 256 * 1024)) !== source.sha256)
       throw new Error('Retained Custom resource differs from its accepted digest');

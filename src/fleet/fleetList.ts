@@ -8,6 +8,7 @@ import { behindBy, bestKnownRelease, releaseStanding } from '../release/check.ts
 import { normalizeNativeAccount } from '../runtime/projectionSchema.ts';
 import { loadSessions } from '../session/registry.ts';
 import type { MachineConfig } from '../types.ts';
+import { isRecord } from '../util/record.ts';
 import { VERSION } from '../util/version.ts';
 import { fleetAccounts, fleetMachineProfiles } from './accounts.ts';
 import {
@@ -16,7 +17,13 @@ import {
   type FleetView,
   RemoteSessionSchema,
 } from './fleetSchema.ts';
-import { loadPeerHeld, type Packed, PackedSchema, type PeerHeld, unpack } from './peerDelta.ts';
+import {
+  loadPeerHeld,
+  type Packed,
+  PackedSchema,
+  type PeerHeld,
+  unpack,
+} from './peerDelta.ts';
 import { peersOf, type RemoteResult, remoteFailureCause, runPeer } from './transport.ts';
 
 /**
@@ -49,7 +56,12 @@ const RemoteListSchema = z.object({
 const DeltaListSchema = z
   .object({
     sessions: PackedSchema,
-    inventory: z.object({ sessions: PackedSchema }).loose().nullable().default(null).catch(null),
+    inventory: z
+      .object({ sessions: PackedSchema })
+      .loose()
+      .nullable()
+      .default(null)
+      .catch(null),
   })
   .loose();
 
@@ -64,11 +76,12 @@ export function expandPeerList(
   const delta = DeltaListSchema.safeParse(raw).data;
   if (delta === undefined) return null;
   const sessions = unpack(delta.sessions, held, (stable, uptime) => ({
-    ...(stable as object),
+    ...(isRecord(stable) ? stable : {}),
     uptime,
   }));
   if (sessions === null) return null;
-  const inventoryRows = delta.inventory === null ? null : unpack(delta.inventory.sessions, held);
+  const inventoryRows =
+    delta.inventory === null ? null : unpack(delta.inventory.sessions, held);
   return {
     answer: {
       ...delta,
@@ -78,7 +91,10 @@ export function expandPeerList(
           ? null
           : { ...delta.inventory, sessions: inventoryRows },
     },
-    packs: delta.inventory === null ? [delta.sessions] : [delta.sessions, delta.inventory.sessions],
+    packs:
+      delta.inventory === null
+        ? [delta.sessions]
+        : [delta.sessions, delta.inventory.sessions],
   };
 }
 
@@ -132,7 +148,12 @@ function collectPeers(m: MachineConfig): Promise<FleetMachine[]> {
         connectTimeoutSeconds: 3,
       });
       // The row names the path the answer actually took: a fallback came over ssh.
-      return peerListMachine(machine, via === 'remote' && !r.fallback ? 'remote' : alias, r, held);
+      return peerListMachine(
+        machine,
+        via === 'remote' && !r.fallback ? 'remote' : alias,
+        r,
+        held,
+      );
     }),
   );
 }
@@ -162,7 +183,8 @@ export function peerListMachine(
     inventory: null,
     fallback: r.fallback ?? null,
   });
-  if (r.transportFailed) return failed(r.failureDetail ?? 'unreachable (no transit right now)');
+  if (r.transportFailed)
+    return failed(r.failureDetail ?? 'unreachable (no transit right now)');
   if (r.code !== 0)
     return failed(
       `remote stitchmux failed (exit ${r.code}): ${remoteFailureCause(r.stderr) ?? 'no reason reported'}`,
@@ -171,7 +193,8 @@ export function peerListMachine(
   let expanded: ReturnType<typeof expandPeerList> = null;
   try {
     expanded = expandPeerList(JSON.parse(r.stdout), held?.rows ?? {});
-    parsed = expanded === null ? undefined : RemoteListSchema.safeParse(expanded.answer).data;
+    parsed =
+      expanded === null ? undefined : RemoteListSchema.safeParse(expanded.answer).data;
   } catch {
     parsed = undefined;
   }
@@ -198,7 +221,12 @@ export function peerListMachine(
     sessions: parsed.sessions.map((session) => ({
       ...session,
       account: normalizeNativeAccount(session.account),
-      state: rowStateLabel(session.state, session.running, session.archived, session.sleeping),
+      state: rowStateLabel(
+        session.state,
+        session.running,
+        session.archived,
+        session.sleeping,
+      ),
     })),
   };
 }
@@ -214,8 +242,8 @@ export function peerListMachine(
 export function fleetView(machines: FleetMachine[]): FleetView {
   const latest = bestKnownRelease(machines.map((x) => x.release?.latest ?? null));
   const latestAt =
-    machines.find((x) => x.release?.latest === latest && x.release?.latestAt != null)?.release
-      ?.latestAt ?? null;
+    machines.find((x) => x.release?.latest === latest && x.release?.latestAt != null)
+      ?.release?.latestAt ?? null;
   return {
     latest,
     latestAt,
@@ -240,6 +268,7 @@ export async function fleetAnswer(m: MachineConfig): Promise<FleetAnswer> {
       view.machines,
       now,
       fleetMachineProfiles(view.machines, machineProfiles(m, loadSessions(m))),
+      m.planPrices,
     ),
   };
 }

@@ -3,11 +3,14 @@ import type { z } from 'zod';
 import type { ExternalStatusPublisher } from '../external/residentPublisher.ts';
 import type { MachineConfig } from '../types.ts';
 import { MachineUsageService } from '../usage/summary/service.ts';
-import { effectiveMachineConfig } from './host/profiles.ts';
+import { effectiveMachineConfig } from './host/profileConfig.ts';
 import { HostCatalogCache } from './modelCatalogCache.ts';
 import { readControlModels } from './models.ts';
 import { attachmentOperations } from './operations/attachment.ts';
-import type { ControlOperationDependencies, OperationContext } from './operations/context.ts';
+import type {
+  ControlOperationDependencies,
+  OperationContext,
+} from './operations/context.ts';
 import { conversationOperations } from './operations/conversation.ts';
 import { externalOperations } from './operations/external.ts';
 import { readingOperations } from './operations/reading.ts';
@@ -18,6 +21,7 @@ import { withWaitingQueue } from './operations/waitingAdmission.ts';
 import type { ControlPublisher } from './publisher.ts';
 import type { PerformanceConfigureSchema } from './schema/performance.ts';
 import { refusals } from './schema/refusals.ts';
+import { chooseTerminalModel } from './terminalModel.ts';
 import { TerminalPrompts } from './terminalPrompt.ts';
 
 /**
@@ -26,7 +30,7 @@ import { TerminalPrompts } from './terminalPrompt.ts';
  */
 const UNMEASURED = new Set(['performance', 'performanceConfigure']);
 /** Reads that may wait for a slot at once; past it a read is refused `BUSY` at once. */
-export const READS_WAITING = 64;
+const READS_WAITING = 64;
 
 export function createControlOperations(
   m: MachineConfig,
@@ -54,9 +58,13 @@ export function createControlOperations(
   );
   // The host catalog outlives the call that asked for it; see `modelCatalogCache.ts`.
   const catalog = new HostCatalogCache((input, signal) =>
-    readControlModels(effectiveMachineConfig(m, dependencies.currentMachine), input, signal),
+    readControlModels(
+      effectiveMachineConfig(m, dependencies.currentMachine),
+      input,
+      signal,
+    ),
   );
-  const machineUsage = new MachineUsageService();
+  const machineUsage = new MachineUsageService(dependencies.prices);
   const context: OperationContext = {
     m,
     publisher,
@@ -97,12 +105,25 @@ export function createControlOperations(
           { ...(signal ? { signal } : {}), timeoutMs: 5_000 },
         )
         .catch(controlRefusal),
-    terminalPrompt: (input: Parameters<TerminalPrompts['read']>[0]) => terminalPrompts.read(input),
-    terminalRespond: (input: Parameters<TerminalPrompts['respond']>[0], signal?: AbortSignal) =>
+    terminalPrompt: (input: Parameters<TerminalPrompts['read']>[0]) =>
+      terminalPrompts.read(input),
+    terminalRespond: (
+      input: Parameters<TerminalPrompts['respond']>[0],
+      signal?: AbortSignal,
+    ) =>
       mutations.run(
         input.target.session,
         ({ signal: admitted }) => terminalPrompts.respond(input, admitted),
         { ...(signal ? { signal } : {}), timeoutMs: 5_000 },
+      ),
+    terminalModel: (
+      input: Parameters<typeof chooseTerminalModel>[1],
+      signal?: AbortSignal,
+    ) =>
+      mutations.run(
+        input.target.session,
+        ({ signal: admitted }) => chooseTerminalModel(m, input, admitted),
+        { ...(signal ? { signal } : {}), timeoutMs: 25_000 },
       ),
     ...usageOperations(context),
     ...externalOperations(
@@ -119,20 +140,14 @@ export function createControlOperations(
   // Wrapped once, here, rather than on every property read. The two performance operations read and
   // configure the measurement itself and stay outside it.
   const measure = dependencies.measure;
-  const measured = measure
-    ? (Object.fromEntries(
-        Object.entries(operations).map(([key, operation]) => [
-          key,
-          typeof operation !== 'function' || UNMEASURED.has(key)
-            ? operation
-            : (...args: unknown[]) =>
-                measure(`control/${key}`, () =>
-                  (operation as (...input: unknown[]) => unknown)(...args),
-                ),
-        ]),
-      ) as typeof operations)
-    : operations;
-  return { operations: measured, mutations, waits, reads, catalog, machineUsage };
+  for (const [key, operation] of measure ? Object.entries(operations) : []) {
+    if (typeof operation !== 'function' || UNMEASURED.has(key)) continue;
+    Object.defineProperty(operations, key, {
+      value: (...args: unknown[]) =>
+        measure?.(`control/${key}`, () => Reflect.apply(operation, operations, args)),
+    });
+  }
+  return { operations, mutations, waits, reads, catalog, machineUsage };
 }
 
 export type ControlOperations = ReturnType<typeof createControlOperations>['operations'];

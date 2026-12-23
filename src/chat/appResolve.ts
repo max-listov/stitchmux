@@ -3,7 +3,11 @@ import { CodexProtocolError } from 'stitchkit/agent-executor/codex';
 import { redact, secretValuesFromEnv } from 'stitchkit/observability';
 import { z } from 'zod';
 import { CodexAppIdentityMismatch } from '../agent/codex/appServer.ts';
-import { codexFailureKindOf, connectCodexAppServerControl } from '../agent/codex/owned/rpc.ts';
+import {
+  codexFailureKindOf,
+  connectCodexAppServerControl,
+} from '../agent/codex/owned/rpc.ts';
+import { processEnv } from '../env.ts';
 import type { MachineConfig } from '../types.ts';
 import { type CodexAppResolveClient, resolveCodexAppPeer } from './codexApp.ts';
 import { CodexAppPeerSchema } from './identitySchema.ts';
@@ -36,7 +40,7 @@ export type AppResolveOutcome = z.infer<typeof AppResolveOutcomeSchema>;
 export function appResolveDiagnostic(message: string): string {
   return z.string().parse(
     redact(message, {
-      sensitiveValues: secretValuesFromEnv(process.env),
+      sensitiveValues: secretValuesFromEnv(processEnv),
       maxStringLength: 16_384,
     }),
   );
@@ -57,7 +61,11 @@ export async function resolveAppOutcome(
   if (!z.uuid().safeParse(threadId).success)
     return {
       ok: false,
-      failure: { phase: 'input', kind: 'invalid-address', message: 'Thread UUID required' },
+      failure: {
+        phase: 'input',
+        kind: 'invalid-address',
+        message: 'Thread UUID required',
+      },
     };
   if (!machine.codexHome)
     return {

@@ -19,7 +19,7 @@ export function composerRowCount(
   return win.lines.length + 3;
 }
 
-export interface ComposerBoxProps {
+interface ComposerBoxProps {
   readonly state: ComposerState;
   readonly width: number;
   readonly disabled: boolean;
@@ -60,7 +60,9 @@ function ComposerBoxImpl({
   const win = composerVisualWindow(state, innerW, cap);
   const isEmpty = state.text.length === 0;
   const scrollHint =
-    canScrollUp || canScrollDown ? ` · PgUp/PgDn scroll${canScrollDown ? ' (scrolled)' : ''}` : '';
+    canScrollUp || canScrollDown
+      ? ` · PgUp/PgDn scroll${canScrollDown ? ' (scrolled)' : ''}`
+      : '';
   const hint = ctrlCConfirm
     ? 'Press Ctrl+C again (or Ctrl+D) to detach'
     : isSleeping
@@ -70,31 +72,32 @@ function ComposerBoxImpl({
         : `Enter send · Shift+Enter/Ctrl+J newline · /help · Ctrl+D detach${scrollHint}`;
 
   return (
-    <Box flexDirection="column" width={safeW}>
+    <Box flexDirection='column' width={safeW}>
       <Box
-        flexDirection="column"
+        flexDirection='column'
         width={safeW}
-        borderStyle="round"
+        borderStyle='round'
         borderColor={isWorking ? 'yellow' : isSleeping ? 'blue' : 'cyan'}
         paddingX={1}
       >
         {isEmpty ? (
           <Box height={1}>
-            <Txt color="cyan" bold>
+            <Txt color='cyan' bold>
               {'> '}
             </Txt>
             <Txt dim>
               {clipWidth(
-                isSleeping ? 'Type to wake & send, or press w to wake…' : 'Message or /command…',
+                isSleeping
+                  ? 'Type to wake & send, or press w to wake…'
+                  : 'Message or /command…',
                 innerW,
               )}
             </Txt>
           </Box>
         ) : (
           win.lines.map((line, idx) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: Composer visual rows are positional slices of the draft buffer.
             <Box key={idx} height={1}>
-              <Txt color="cyan" bold>
+              <Txt color='cyan' bold>
                 {idx === 0 ? '> ' : '  '}
               </Txt>
               <Txt>{clipWidth(line, innerW)}</Txt>

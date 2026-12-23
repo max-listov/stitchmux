@@ -21,7 +21,10 @@ export function linkAbortSignal(
 }
 
 /** Race a promise against a cleared, unref'd deadline timer so shutdown never keeps an event loop alive. */
-export async function raceUnrefTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+export async function raceUnrefTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([

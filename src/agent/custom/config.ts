@@ -42,8 +42,10 @@ export const CustomToolNameSchema = z.enum([
  * relaxation of the rule but the rule stated accurately: an aggregator without a key cannot answer
  * at all, while the common local servers accept requests without one.
  */
-export const CustomProviderSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('openrouter'), credentialEnv: EnvironmentNameSchema }).strict(),
+const CustomProviderSchema = z.discriminatedUnion('kind', [
+  z
+    .object({ kind: z.literal('openrouter'), credentialEnv: EnvironmentNameSchema })
+    .strict(),
   z
     .object({
       kind: z.literal('local'),
@@ -149,7 +151,9 @@ export const CustomLaunchConfigSchema = z
           .object({
             selection: NativeModelSelectionSchema,
             contextWindow: z.number().int().min(4096).max(4_194_304),
-            capabilities: z.array(z.enum(['tools', 'vision', 'reasoning', 'files'])).max(4),
+            capabilities: z
+              .array(z.enum(['tools', 'vision', 'reasoning', 'files']))
+              .max(4),
           })
           .strict(),
       )
@@ -189,7 +193,11 @@ export const CustomLaunchConfigSchema = z
     // and report `configured`, and the failure a consumer saw was CREATE_FAILED with the reason left
     // in the owner's journal. `tools.test.ts` pins both conditions against the harness itself.
     for (const [name, missing, needs] of [
-      ['run_command', Object.keys(value.executables).length === 0, 'a declared executable'],
+      [
+        'run_command',
+        Object.keys(value.executables).length === 0,
+        'a declared executable',
+      ],
       ['read_resource', value.resources.length === 0, 'a declared resource'],
     ] as const)
       if (value.tools.includes(name) && missing)
@@ -200,7 +208,8 @@ export const CustomLaunchConfigSchema = z
         });
     if (
       value.commandEnvironment.some(
-        (name) => name === value.provider.credentialEnv || name === value.approvalSecretEnv,
+        (name) =>
+          name === value.provider.credentialEnv || name === value.approvalSecretEnv,
       )
     )
       ctx.addIssue({
@@ -220,13 +229,23 @@ export const CustomLaunchConfigSchema = z
     }
     if (new Set(value.resources.map(({ id }) => id)).size !== value.resources.length)
       ctx.addIssue({ code: 'custom', message: 'Resource identities must be unique' });
-    const key = (model: z.infer<typeof NativeModelSelectionSchema>) => JSON.stringify(model);
-    if (new Set(value.models.map(({ selection }) => key(selection))).size !== value.models.length)
+    const key = (model: z.infer<typeof NativeModelSelectionSchema>) =>
+      JSON.stringify(model);
+    if (
+      new Set(value.models.map(({ selection }) => key(selection))).size !==
+      value.models.length
+    )
       ctx.addIssue({ code: 'custom', message: 'Model identities must be unique' });
     if (!value.models.some(({ selection }) => key(selection) === key(value.defaultModel)))
-      ctx.addIssue({ code: 'custom', message: 'Default model must be in the host registry' });
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Default model must be in the host registry',
+      });
     if (value.models.some(({ selection }) => selection.provider !== value.provider.kind))
-      ctx.addIssue({ code: 'custom', message: 'Model provider must match the host adapter' });
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Model provider must match the host adapter',
+      });
     if (value.approvalTools.some((name) => !value.tools.includes(name)))
       ctx.addIssue({ code: 'custom', message: 'Approval tool must be enabled' });
     if (Object.keys(value.executables).length > 32)

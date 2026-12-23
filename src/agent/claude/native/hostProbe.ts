@@ -4,8 +4,8 @@ import type { ClaudeProfileBinding } from '../../../config/claudeProfileSchema.t
 import type { ControlModel } from '../../../control/schema/model.ts';
 import { refusals } from '../../../control/schema/refusals.ts';
 import type { MachineConfig } from '../../../types.ts';
-import { claudeModels } from './catalog.ts';
-import { type AgentSdk, claudeExecutorProfile } from './driver.ts';
+import { agentSdkAt, claudeExecutorProfile } from './driver.ts';
+import { claudeModels } from './models.ts';
 import { resolveAgentSdk } from './resolve.ts';
 
 const PROBE_DEADLINE_MS = 30_000;
@@ -52,9 +52,7 @@ async function ask(
   signal: AbortSignal,
   profile: ExecutorProfileConfig,
 ): Promise<Probed> {
-  const sdk = (await import(path)) as Partial<AgentSdk>;
-  if (typeof sdk.query !== 'function')
-    throw new Error('the agent SDK at this path exposes no query entry point');
+  const sdk = await agentSdkAt(path);
   const driver = createClaudeSdkDriver({
     query: sdk.query,
     sdkVersion: 'probe',
@@ -69,7 +67,8 @@ async function ask(
     timeoutMs: PROBE_DEADLINE_MS,
   });
   const supported = probed.models;
-  if (!supported || supported.length === 0) throw new Error('the runtime returned no model list');
+  if (!supported || supported.length === 0)
+    throw new Error('the runtime returned no model list');
   return { models: claudeModels(supported, null), observedAt: new Date().toISOString() };
 }
 
@@ -84,7 +83,8 @@ export async function probeClaudeModels(
 ): Promise<Probed> {
   signal.throwIfAborted();
   const resolved = resolveAgentSdk(m);
-  if ('unavailable' in resolved) throw refusals.errors.UNSUPPORTED({ message: resolved.detail });
+  if ('unavailable' in resolved)
+    throw refusals.errors.UNSUPPORTED({ message: resolved.detail });
   const profile = claudeExecutorProfile(m, {
     dir: m.stateDir,
     name: 'host-probe',
@@ -104,7 +104,8 @@ export async function probeClaudeModels(
   const probeSignal = probeLifetime.signal;
   const started = ask(m, resolved.path, probeSignal, profile)
     .then((probed) => {
-      if (!probeSignal.aborted) cached.set(key, { probed, expires: Date.now() + PROBE_TTL_MS });
+      if (!probeSignal.aborted)
+        cached.set(key, { probed, expires: Date.now() + PROBE_TTL_MS });
       return probed;
     })
     .finally(() => {
@@ -112,7 +113,9 @@ export async function probeClaudeModels(
     });
   // A probe whose caller timed out continues filling the cache; suppress unhandled rejections if
   // no caller is still waiting when it fails.
-  started.catch(() => {});
+  started.catch(() => {
+    // a caller still waiting receives the failure itself
+  });
   inFlight.set(key, started);
   return await raceWithAbort(started, signal);
 }

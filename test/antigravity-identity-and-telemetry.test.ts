@@ -1,17 +1,24 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
 import {
   buildAcpUsageRecord,
   buildAntigravityDriverConfig,
 } from '../src/agent/antigravity/acpMeta.ts';
 import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
+import { antigravitySummariesDbPath } from '../src/agent/antigravity/subagentDb.ts';
 import { discoverAntigravitySubagents } from '../src/agent/antigravity/subagentDiscovery.ts';
-import {
-  antigravityChildTranscriptPath,
-  antigravitySummariesDbPath,
-} from '../src/agent/antigravity/subagents.ts';
+import { antigravityChildTranscriptPath } from '../src/agent/antigravity/subagents.ts';
+import { sameAntigravityModel } from '../src/agent/antigravity/subagentTelemetry.ts';
 import { hasChatCredential } from '../src/chat/auth.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { mutedChatSessions } from '../src/commands/doctorChecks.ts';
@@ -22,6 +29,7 @@ import { writeRuntimeInput } from '../src/runtime/input.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { appendSession } from '../src/session/registry.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
+import { record, standIn } from './helpers/present.ts';
 
 test('AntigravityOwner.open grants chat identity to spawned ACP process and clears doctor.mutedChat', async () => {
   const f = antigravityFixture();
@@ -51,18 +59,17 @@ appendFileSync(${JSON.stringify(envLog)}, JSON.stringify({
     expect(existsSync(authFile)).toBe(true);
     expect(mutedChatSessions(m)).not.toContain(f.session.name);
 
-    const observed = JSON.parse(readFileSync(envLog, 'utf8').trim()) as Record<
-      string,
-      string | null
-    >;
+    const observed = z
+      .record(z.string(), z.string().nullable())
+      .parse(JSON.parse(readFileSync(envLog, 'utf8').trim()));
     expect(observed.STITCHMUX_SESSION).toBe(f.session.name);
     expect(observed.STITCHMUX_ADDRESS).toBe(`${m.rcPrefix}:${f.session.name}`);
     expect(typeof observed.STITCHMUX_CHAT_CREDENTIAL).toBe('string');
     expect(observed.STITCHMUX_CHAT_CREDENTIAL?.length).toBeGreaterThan(10);
     expect(observed.STITCHMUX_STATE_DIR).toBe(m.stateDir);
-    expect(hasChatCredential(m, f.session, observed.STITCHMUX_CHAT_CREDENTIAL ?? undefined)).toBe(
-      true,
-    );
+    expect(
+      hasChatCredential(m, f.session, observed.STITCHMUX_CHAT_CREDENTIAL ?? undefined),
+    ).toBe(true);
     // Negative control: wrong or absent credential is rejected.
     expect(hasChatCredential(m, f.session, 'wrong-credential')).toBe(false);
     expect(hasChatCredential(m, f.session, undefined)).toBe(false);
@@ -245,7 +252,7 @@ test('AntigravityOwner publishes live intermediate usage during an active turn a
       const snap = readControlNative(f.m, target, null);
       const u = snap.baseline.find((r) => r.kind === 'usage');
       if (u?.text && status.snapshot?.turn?.status === 'inProgress') {
-        midUsage = JSON.parse(u.text) as Record<string, unknown>;
+        midUsage = record(JSON.parse(u.text));
         break;
       }
     }
@@ -268,7 +275,7 @@ test('AntigravityOwner publishes live intermediate usage during an active turn a
       if (status.snapshot?.turn?.status === 'completed') {
         const snap = readControlNative(f.m, target, null);
         const u = snap.baseline.find((r) => r.kind === 'usage');
-        finalUsage = u?.text ? (JSON.parse(u.text) as Record<string, unknown>) : null;
+        finalUsage = u?.text ? record(JSON.parse(u.text)) : null;
         break;
       }
     }
@@ -316,7 +323,8 @@ test('Antigravity subagents publish measured context, activeStep, and updatedAt 
     for (let i = 0; i < 40; i++) {
       await Bun.sleep(25);
       await owner.tick();
-      if (readManagedRuntimeStatus(f.m, admitted).snapshot?.turn?.status === 'completed') break;
+      if (readManagedRuntimeStatus(f.m, admitted).snapshot?.turn?.status === 'completed')
+        break;
     }
 
     const db = new Database(dbPath);
@@ -473,7 +481,7 @@ test('Antigravity subagents publish measured context, activeStep, and updatedAt 
     await owner.tick();
     const snap = readControlNative(f.m, managedPeer(f.m.rcPrefix, admitted), null);
     // The stream frame carries the same subagent fields a consumer parses off the wire.
-    const wire = JSON.parse(controlNativeStreamFrame(snap).data) as typeof snap;
+    const wire = standIn<typeof snap>(JSON.parse(controlNativeStreamFrame(snap).data));
     expect(wire.subagents).toEqual(snap.subagents);
     expect(wire.subagents).toHaveLength(4);
 
@@ -505,8 +513,14 @@ test('Antigravity subagents publish measured context, activeStep, and updatedAt 
     });
 
     // Direct helper check without parentContext: context stays null (never fabricates limitTokens).
-    const withoutParentWindow = discoverAntigravitySubagents(f.dataDir, parentId, new Map());
-    expect(withoutParentWindow.find((s) => s.conversationId === childWorking)?.context).toBeNull();
+    const withoutParentWindow = discoverAntigravitySubagents(
+      f.dataDir,
+      parentId,
+      new Map(),
+    );
+    expect(
+      withoutParentWindow.find((s) => s.conversationId === childWorking)?.context,
+    ).toBeNull();
   } finally {
     await owner.close();
     rmSync(f.dir, { recursive: true, force: true });
@@ -708,7 +722,6 @@ test('Antigravity subagent telemetry advances live stepCount past stale SQLite c
 });
 
 test('a subagent borrows the parent window only for the same model with an effort suffix', async () => {
-  const { sameAntigravityModel } = await import('../src/agent/antigravity/subagentTelemetry.ts');
   expect(sameAntigravityModel('gemini-4-neon', 'gemini-4-neon')).toBe(true);
   expect(sameAntigravityModel('gemini-4-neon-xhigh', 'gemini-4-neon')).toBe(true);
   // A different model that merely shares the prefix is not the same window.

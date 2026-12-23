@@ -4,7 +4,10 @@ const decoder = new TextDecoder();
 const REDACTED = '[REDACTED]';
 
 const INLINE_SECRET_PATTERNS: readonly [RegExp, string][] = [
-  [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, REDACTED],
+  [
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+    REDACTED,
+  ],
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${REDACTED}`],
   [/\bsk-[A-Za-z0-9_-]{16,}/g, REDACTED],
   [/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, REDACTED],
@@ -55,7 +58,10 @@ export function clipUtf8(
  * Convert an internal runtime exception into a single-line public-safe failure message: drops
  * stack lines, scrubs inline credentials, and replaces local host filesystem paths.
  */
-export function sanitizeRuntimeErrorMessage(error: unknown, fallback = 'Turn failed'): string {
+export function sanitizeRuntimeErrorMessage(
+  error: unknown,
+  fallback = 'Turn failed',
+): string {
   const raw = error instanceof Error ? error.message : String(error ?? '');
   const firstLine =
     raw

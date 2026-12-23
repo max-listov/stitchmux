@@ -9,7 +9,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { INDEX_IDLE_MS, pruneTranscriptIndexes } from '../src/agent/transcript/transcriptIndex.ts';
+import {
+  INDEX_IDLE_MS,
+  pruneTranscriptIndexes,
+} from '../src/agent/transcript/transcriptIndex.ts';
 import { CACHE_DIR } from '../src/config/paths.ts';
 
 /**

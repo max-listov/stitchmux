@@ -1,11 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
-import { namedClaudeProfiles } from '../agent/claude/namedProfiles.ts';
 import { claudeProfile } from '../agent/claude/profileRoot.ts';
 import { buildEnvelope } from '../chat/compose.ts';
 import { cliPrincipal, ownerTarget } from '../chat/identity.ts';
 import { appendMessage } from '../chat/ledger.ts';
 import { STATE_DIR } from '../config/paths.ts';
+import { profileNames } from '../session/profileName.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
 import { humanizeDuration } from '../util/duration.ts';
@@ -68,38 +68,25 @@ export interface LoginWatchDeps {
   restart?: (session: Session) => Promise<void>;
 }
 
-function samePath(a: string, b: string): boolean {
-  if (a === b) return true;
-  try {
-    return realpathSync(a) === realpathSync(b);
-  } catch {
-    return false;
-  }
-}
-
 /** The command that signs this profile in, on the machine it lives on. */
-export function loginCommand(m: MachineConfig, home: string | null): string {
-  if (home === null) return 'stitchmux profiles login --profile default';
-  let named: string | undefined;
-  try {
-    named = namedClaudeProfiles(m).find(
-      (p) => p.configDir !== null && samePath(p.configDir, home),
-    )?.name;
-  } catch {
-    named = undefined; // an unreadable profile registry still leaves the vendor's own command
-  }
-  return named === undefined
+function loginCommand(m: MachineConfig, home: string | null): string {
+  const named = profileNames(m).name('claude', home);
+  return named === null
     ? `CLAUDE_CONFIG_DIR=${home} claude auth login`
     : `stitchmux profiles login --profile ${named}`;
 }
 
 function describe(m: MachineConfig, target: QuotaTarget, label: string | null): string {
   const who = label === null ? '' : ` (${label})`;
-  return `${m.rcPrefix}: Claude profile ${target.home ?? 'default'}${who}`;
+  return `${m.rcPrefix}: Claude profile ${profileNames(m).name('claude', target.home) ?? target.home}${who}`;
 }
 
 /** The sessions of the profile that run on its own login (a token or a cloud key is not it). */
-function profileSessions(m: MachineConfig, target: QuotaTarget, sessions: readonly Session[]) {
+function profileSessions(
+  m: MachineConfig,
+  target: QuotaTarget,
+  sessions: readonly Session[],
+) {
   const byName = new Map(sessions.map((s) => [s.name, s]));
   return target.sessions
     .map((name) => byName.get(name))
@@ -135,7 +122,11 @@ export async function watchLogins(
         tell(
           `${what} is signed out (${record.error ?? 'not signed in'}, since ${record.signedOutAt}) — ${affected.length} session(s) under it cannot work: ${names}. Sign in on ${m.rcPrefix}: ${command}. Its sessions are restarted once the login is back.`,
         );
-        log.warn({ msg: 'login lost — owner told', profile: target.key, sessions: names });
+        log.warn({
+          msg: 'login lost — owner told',
+          profile: target.key,
+          sessions: names,
+        });
         notices[target.key] = { ...notice, signedOutAt: record.signedOutAt };
         changed = true;
       }
@@ -144,7 +135,8 @@ export async function watchLogins(
 
     if (record.error === null && notice.signedOutAt !== null) {
       // Signed in again: the sessions still running were started on the login that ended.
-      const runs = deps.runs === undefined ? new Map<string, SessionRun>() : await deps.runs();
+      const runs =
+        deps.runs === undefined ? new Map<string, SessionRun>() : await deps.runs();
       const restarted: string[] = [];
       const busy: string[] = [];
       for (const session of affected) {
@@ -159,7 +151,11 @@ export async function watchLogins(
           restarted.push(session.name);
         } catch (error) {
           busy.push(session.name);
-          log.warn({ msg: 'login back — restart failed', name: session.name, err: String(error) });
+          log.warn({
+            msg: 'login back — restart failed',
+            name: session.name,
+            err: String(error),
+          });
         }
       }
       const parts = [
@@ -168,7 +164,9 @@ export async function watchLogins(
           : `restarted: ${restarted.join(', ')}`,
         ...(busy.length === 0
           ? []
-          : [`not restarted, still working: ${busy.join(', ')} — restart them when they finish`]),
+          : [
+              `not restarted, still working: ${busy.join(', ')} — restart them when they finish`,
+            ]),
       ];
       tell(`${what} is signed in again; ${parts.join('; ')}.`);
       log.info({ msg: 'login back', profile: target.key, restarted, busy });

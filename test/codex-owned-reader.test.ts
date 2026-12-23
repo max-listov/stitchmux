@@ -12,7 +12,9 @@ test('released ESM reader works offline, coalesces 100 callers and never starts 
   const m = makeMachine({ stateDir: root, rcPrefix: 'host-a' });
   const s = makeSession({ agent: 'codex', runtime: 'app-server' });
   const config = join(root, 'machine.json');
-  writeFileSync(config, JSON.stringify({ stateDir: root, rcPrefix: m.rcPrefix }), { mode: 0o600 });
+  writeFileSync(config, JSON.stringify({ stateDir: root, rcPrefix: m.rcPrefix }), {
+    mode: 0o600,
+  });
   const p = new OwnedCodexProjection(m, s, process.pid);
   p.reconcile({ type: 'idle' }, 0);
   await new OwnedCodexStatusWriter(m, s.name).write(p.snapshot());
@@ -75,12 +77,15 @@ test('released ESM reader works offline, coalesces 100 callers and never starts 
     if((await api.readCodexRuntime(options)).reason !== "missing") throw Error("fell back to old root");
     console.log("native reader OK");
   `;
-  const child = Bun.spawn([process.execPath, '--no-env-file', '--no-install', '--eval', source], {
-    cwd: root,
-    env: { ...process.env, STITCHMUX_CONFIG: config, STITCHMUX_RC_PREFIX: m.rcPrefix },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const child = Bun.spawn(
+    [process.execPath, '--no-env-file', '--no-install', '--eval', source],
+    {
+      cwd: root,
+      env: { ...process.env, STITCHMUX_CONFIG: config, STITCHMUX_RC_PREFIX: m.rcPrefix },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   const [out, err, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),

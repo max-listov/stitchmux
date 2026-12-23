@@ -1,9 +1,13 @@
 import type { AgentModelDriverFactory } from 'stitchkit/agent-runtime';
 import { ContentProducer } from '../../content/producer.ts';
 import { applyContextCommands, NativeContextPump } from '../../context/pump.ts';
+import { processEnv } from '../../env.ts';
 import { tryNativeAdmission } from '../../runtime/admission.ts';
 import { readRuntimeInput, writeRuntimeInput } from '../../runtime/input.ts';
-import { type OwnedRuntimeJournal, openOwnedRuntimeJournal } from '../../runtime/journalOwner.ts';
+import {
+  type OwnedRuntimeJournal,
+  openOwnedRuntimeJournal,
+} from '../../runtime/journalOwner.ts';
 import { readSelection } from '../../runtime/selection.ts';
 import { ManagedRuntimeStatusWriter, managedRuntimeRoot } from '../../runtime/status.ts';
 import type { MachineConfig, Session } from '../../types.ts';
@@ -65,12 +69,16 @@ export class CustomOwner {
     return this.session.nativeSession.id;
   }
   async open(provider?: AgentModelDriverFactory): Promise<void> {
-    if (!this.session.registrationGeneration) throw new Error('Custom registration is absent');
+    if (!this.session.registrationGeneration)
+      throw new Error('Custom registration is absent');
     this.journal = await openOwnedRuntimeJournal(this.m, {
       kind: 'worker',
       registration: this.session.registrationGeneration,
     });
-    this.chronology = new CustomChronology(this.journal, this.session.registrationGeneration);
+    this.chronology = new CustomChronology(
+      this.journal,
+      this.session.registrationGeneration,
+    );
     this.journal.submit({
       at: new Date().toISOString(),
       runtime: 'custom',
@@ -78,7 +86,11 @@ export class CustomOwner {
       registration: this.session.registrationGeneration,
     });
     const host = prepareCustomHost(this.m, this.session);
-    const profile = new CustomProfile(managedRuntimeRoot(this.m, this.session), this.session, host);
+    const profile = new CustomProfile(
+      managedRuntimeRoot(this.m, this.session),
+      this.session,
+      host,
+    );
     this.engine = await openCustomEngine({
       root: managedRuntimeRoot(this.m, this.session),
       session: this.session,
@@ -91,8 +103,8 @@ export class CustomOwner {
       resolveFile: customImageResolver(this.m, this.session),
       commandIdentity: {
         ...Object.fromEntries(
-          ['STITCHMUX_CONFIG', 'STITCHMUX_CACHE_DIR', 'STITCHMUX_DATA_DIR'].flatMap((name) =>
-            process.env[name] === undefined ? [] : [[name, process.env[name]]],
+          ['STITCHMUX_CONFIG', 'STITCHMUX_CACHE_DIR', 'STITCHMUX_DATA_DIR'].flatMap(
+            (name) => (processEnv[name] === undefined ? [] : [[name, processEnv[name]]]),
           ),
         ),
         STITCHMUX_STATE_DIR: this.m.stateDir,
@@ -116,15 +128,22 @@ export class CustomOwner {
         await this.report(error);
       },
     });
-    this.correlation = new CustomCorrelation(this.m, this.session, this.runtime, this.projection);
+    this.correlation = new CustomCorrelation(
+      this.m,
+      this.session,
+      this.runtime,
+      this.projection,
+    );
     const retainedProfile = await profile.read(this.runtime);
     if (retainedProfile) this.projection.profile(retainedProfile);
     const recovered = await this.runtime.harness.recover({
       resolveContext: ({ conversationId }) => {
-        if (conversationId !== this.conversationId) throw new Error('Recovery identity differs');
+        if (conversationId !== this.conversationId)
+          throw new Error('Recovery identity differs');
         return this.runtime.context;
       },
-      decide: ({ run }) => (run.state === 'queued' ? { action: 'resume' } : { action: 'skip' }),
+      decide: ({ run }) =>
+        run.state === 'queued' ? { action: 'resume' } : { action: 'skip' },
       pageSize: 16,
       maxRuns: 32,
     });

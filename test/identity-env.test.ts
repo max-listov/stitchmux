@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
-import { launchEnv as claudeEnv, launchEnvKeys as claudeKeys } from '../src/agent/claude/launch.ts';
-import { launchEnv as codexEnv, launchEnvKeys as codexKeys } from '../src/agent/codex/launch.ts';
+import { claudeLaunchEnv, claudeLaunchEnvKeys } from '../src/agent/claude/launch.ts';
+import { codexLaunchEnv, codexLaunchEnvKeys } from '../src/agent/codex/launch.ts';
 import {
   ADDRESS_ENV,
   clearIdentity,
@@ -35,8 +35,8 @@ test('every provider launches a session under its name and its fleet address', (
   const m = makeMachine({ rcPrefix: 'host-a' });
   Object.assign(process.env, POISON);
   const envs = {
-    claude: claudeEnv(m, makeSession({ name: 'agent-a' })),
-    codex: codexEnv(m, makeSession({ name: 'agent-a', agent: 'codex' })),
+    claude: claudeLaunchEnv(m, makeSession({ name: 'agent-a' })),
+    codex: codexLaunchEnv(m, makeSession({ name: 'agent-a', agent: 'codex' })),
     native: nativeProvider('opencode').launchEnv(
       m,
       makeSession({ name: 'agent-a', agent: 'opencode' }),
@@ -48,8 +48,16 @@ test('every provider launches a session under its name and its fleet address', (
     expect(env[CHAT_CREDENTIAL_ENV]).toBeUndefined();
   }
   // Named here, not read from the module: a key that left the list would leave this check too.
-  for (const keys of [claudeKeys(m), codexKeys(m), nativeProvider('opencode').launchEnvKeys(m)])
-    for (const key of ['STITCHMUX_SESSION', 'STITCHMUX_ADDRESS', 'STITCHMUX_CHAT_CREDENTIAL'])
+  for (const keys of [
+    claudeLaunchEnvKeys(m),
+    codexLaunchEnvKeys(m),
+    nativeProvider('opencode').launchEnvKeys(m),
+  ])
+    for (const key of [
+      'STITCHMUX_SESSION',
+      'STITCHMUX_ADDRESS',
+      'STITCHMUX_CHAT_CREDENTIAL',
+    ])
       expect(keys).toContain(key);
 });
 

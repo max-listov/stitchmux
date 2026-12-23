@@ -18,7 +18,8 @@ import { TranscriptStatsSchema } from '../../context/transcriptJsonSchema.ts';
 import type { TranscriptStats } from '../../types.ts';
 import { parseUsageRecord } from '../../usage/normalize.ts';
 import type { UsageFact } from '../../usage/schema.ts';
-import { isSqliteBusy, UsageStore } from '../../usage/store.ts';
+import { isSqliteBusy } from '../../usage/sqliteBusy.ts';
+import { UsageStore } from '../../usage/store.ts';
 import { measured } from '../../util/cpuScope.ts';
 import { rec } from './normalize.ts';
 
@@ -91,7 +92,10 @@ export const StoredIndexSchema = z
     stats: TranscriptStatsSchema,
   })
   .strict()
-  .refine((index) => index.version === parserRevision(index.agent), 'Parser revision mismatch');
+  .refine(
+    (index) => index.version === parserRevision(index.agent),
+    'Parser revision mismatch',
+  );
 type StoredIndex = z.infer<typeof StoredIndexSchema>;
 
 export const EMPTY_STATS: TranscriptStats = {
@@ -121,7 +125,7 @@ const QUIET_MS = 24 * 60 * 60 * 1000;
 /** Indexes examined between yields, so a prune of thousands never holds the daemon's loop. */
 const PRUNE_BATCH = 100;
 /** Wall-clock budget for a synchronous prune slice before yielding back to the event loop. */
-export const PRUNE_YIELD_BUDGET_MS = 15;
+const PRUNE_YIELD_BUDGET_MS = 15;
 
 /**
  * What an index says about itself: the transcript path it records (null when it records none —
@@ -140,7 +144,9 @@ function recorded(index: string): { source: string | null; retired: boolean } {
       return row.success ? JSON.parse(row.data.body) : undefined;
     };
     const source = z.string().safeParse(body(SOURCE_KEY));
-    const built = z.object({ agent: z.string(), version: z.number() }).safeParse(body('index'));
+    const built = z
+      .object({ agent: z.string(), version: z.number() })
+      .safeParse(body('index'));
     return {
       source: source.success ? source.data : null,
       retired: built.success && built.data.version !== parserRevision(built.data.agent),
@@ -277,11 +283,13 @@ function loadStored(
 }
 
 /** Everything a read needs to answer with absolute line numbers, without a full pass. */
-export interface TranscriptIndex {
+interface TranscriptIndex {
   totalLines: number;
   stats: TranscriptStats;
   indexedBytes: number;
   sourceBytes: number;
+  /** Which file it is: another one in its place has another identity. */
+  identity: string;
   /** Absolute inclusive line range, 1-based. Returns exactly the lines that exist in it. */
   read(from: number, to: number): string[];
 }
@@ -341,8 +349,12 @@ function indexTranscriptImpl(
         const index: StoredIndex = stored ?? fresh();
         const oldOffset = index.readOffset;
         if (index.readOffset < size)
-          scanForward(fd, index, Math.min(size, oldOffset + maxBytes), accumulate, (fact) =>
-            owner.put(fact),
+          scanForward(
+            fd,
+            index,
+            Math.min(size, oldOffset + maxBytes),
+            accumulate,
+            (fact) => owner.put(fact),
           );
         index.observedSize = size;
         index.mtime = stat.mtimeMs;
@@ -352,13 +364,15 @@ function indexTranscriptImpl(
         }
         // The file is named by a hash, so the path it describes is written inside it: that is what
         // lets the cache prune ask whether the transcript still exists.
-        if (!stored || owner.read(SOURCE_KEY, z.string()) === null) owner.write(SOURCE_KEY, path);
+        if (!stored || owner.read(SOURCE_KEY, z.string()) === null)
+          owner.write(SOURCE_KEY, path);
         return index;
       },
       () => {
         // Nothing committed yet: the process holding the lock is building this index from the
         // start, and this read builds the same in memory rather than fail because it is slower.
-        const committed = loadStored(owner, agent, head, size, identity, stat.mtimeMs) ?? fresh();
+        const committed =
+          loadStored(owner, agent, head, size, identity, stat.mtimeMs) ?? fresh();
         // Caught up in memory only: the process holding the lock records these lines itself.
         if (committed.readOffset < size)
           scanForward(
@@ -376,6 +390,7 @@ function indexTranscriptImpl(
       stats: index.stats,
       indexedBytes: index.readOffset,
       sourceBytes: size,
+      identity: `${identity}:${head}`,
       read: (from, to) => readRange(path, index, from, to),
     };
   } finally {

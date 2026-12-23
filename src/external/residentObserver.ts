@@ -5,6 +5,7 @@ import {
   type CodexRpcEvent,
   connectCodexAppServerControl,
 } from '../agent/codex/owned/rpc.ts';
+import { directoryProject } from '../session/project.ts';
 import { loadSessions } from '../session/registry.ts';
 import type { MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
@@ -44,6 +45,31 @@ type Connector = (
   options: CodexControlConnectOptions,
 ) => Promise<ExternalTurnControlClient>;
 
+type Shown = Pick<ExternalStatusRow, 'project' | 'productName' | 'presentation'>;
+
+/** The project of each directory; one that cannot be read leaves its threads without one. */
+async function projectsOf(dirs: readonly string[]): Promise<Map<string, Shown>> {
+  return new Map(
+    await Promise.all(
+      [...new Set(dirs)].map(async (dir): Promise<[string, Shown]> => {
+        const found = await directoryProject(dir).catch(() => null);
+        return [
+          dir,
+          {
+            ...(found?.project === undefined ? {} : { project: found.project }),
+            ...(found?.productName === undefined
+              ? {}
+              : { productName: found.productName }),
+            ...(found?.presentation === undefined
+              ? {}
+              : { presentation: found.presentation }),
+          },
+        ];
+      }),
+    ),
+  );
+}
+
 /** One read-only provider connection with bounded reconciliation and notification overlays. */
 export class ExternalStatusObserver {
   private connection: Connection | undefined;
@@ -70,7 +96,10 @@ export class ExternalStatusObserver {
   }
 
   private async reconcile(machine: MachineConfig, signal?: AbortSignal): Promise<void> {
-    if (machine.stateDir !== this.initial.stateDir || machine.rcPrefix !== this.initial.rcPrefix) {
+    if (
+      machine.stateDir !== this.initial.stateDir ||
+      machine.rcPrefix !== this.initial.rcPrefix
+    ) {
       this.disconnect('config-changed');
       return;
     }
@@ -81,7 +110,10 @@ export class ExternalStatusObserver {
         .filter((s) => s.agent === 'codex')
         .map((s) => s.uuid),
     );
-    const connection = this.connection ?? { abort: new AbortController(), root: machine.codexHome };
+    const connection = this.connection ?? {
+      abort: new AbortController(),
+      root: machine.codexHome,
+    };
     this.connection = connection;
     const cancel = () => this.disconnect('daemon-stopped', connection);
     if (signal?.aborted) {
@@ -105,12 +137,17 @@ export class ExternalStatusObserver {
             this.event(connection, { method: event.method, params: event.params }),
           onDisconnect: (error) => {
             if (this.connection === connection)
-              log.debug({ msg: 'external provider connection closed', err: String(error) });
+              log.debug({
+                msg: 'external provider connection closed',
+                err: String(error),
+              });
             this.disconnect(reasonFor(error), connection);
           },
         });
         if (this.connection !== connection || this.stopped) {
-          void connection.controls.close().catch(() => {});
+          void connection.controls.close().catch(() => {
+            // the connection is finished with; one that is already closed changes nothing
+          });
           return;
         }
         // The boundary belongs to the connection that exists, not to the attempt that might not
@@ -122,10 +159,13 @@ export class ExternalStatusObserver {
         this.disconnect('unsupported-runtime', connection);
         return;
       }
-      const revision = this.revision,
-        startedAt = Date.now();
+      const revision = this.revision;
+      const startedAt = Date.now();
       this.stats.reconciliations++;
-      const inventory = await nativeStatusInventory(connection.controls, connection.abort.signal);
+      const inventory = await nativeStatusInventory(
+        connection.controls,
+        connection.abort.signal,
+      );
       const turns = await readNativeTurns(
         connection.controls,
         inventory.rows
@@ -133,18 +173,27 @@ export class ExternalStatusObserver {
           .map((row) => row.id),
         connection.abort.signal,
       );
+      const projects = await projectsOf(
+        inventory.rows.flatMap((row) =>
+          row.cwd == null || this.managed.has(row.id) ? [] : [row.cwd],
+        ),
+      );
       if (this.connection !== connection || this.stopped) return;
       const rows = new Map<string, ExternalStatusRow>();
       for (const row of inventory.rows) {
         if (this.managed.has(row.id)) continue;
         const event = this.events.get(row.id);
-        const latest = event !== undefined && event.revision > revision ? event : undefined;
+        const latest =
+          event !== undefined && event.revision > revision ? event : undefined;
         rows.set(row.id, {
           identity: { provider: 'codex', machine: machine.rcPrefix, threadId: row.id },
           name: row.name ?? null,
           dir: row.cwd ?? null,
+          ...projects.get(row.cwd ?? ''),
           updatedAt:
-            row.updatedAt === undefined ? null : new Date(row.updatedAt * 1000).toISOString(),
+            row.updatedAt === undefined
+              ? null
+              : new Date(row.updatedAt * 1000).toISOString(),
           turnState: withNativeTurn(
             nativeTurnState(latest?.status ?? row.status, latest?.at ?? startedAt),
             latest ? latest.turn : turns.get(row.id),
@@ -156,7 +205,8 @@ export class ExternalStatusObserver {
           rows.set(id, this.eventRow(id, event));
       }
       this.publisher.publish([...rows.values()], inventory.truncated, startedAt);
-      for (const [id, event] of this.events) if (event.revision <= revision) this.events.delete(id);
+      for (const [id, event] of this.events)
+        if (event.revision <= revision) this.events.delete(id);
     } catch (error) {
       if (this.connection === connection) {
         log.debug({ msg: 'external native observation failed', err: String(error) });
@@ -186,7 +236,9 @@ export class ExternalStatusObserver {
         revision: ++this.revision,
         at: Date.now(),
         status:
-          turn.status === 'inProgress' ? { type: 'active', activeFlags: [] } : { type: 'idle' },
+          turn.status === 'inProgress'
+            ? { type: 'active', activeFlags: [] }
+            : { type: 'idle' },
         turn,
       });
       return;
@@ -207,7 +259,8 @@ export class ExternalStatusObserver {
         ? ({
             id: previous.turnId,
             status: 'inProgress',
-            startedAt: previous.startedAt === null ? null : Date.parse(previous.startedAt) / 1000,
+            startedAt:
+              previous.startedAt === null ? null : Date.parse(previous.startedAt) / 1000,
           } satisfies NativeTurn)
         : undefined);
     this.observe(threadId, {
@@ -243,7 +296,11 @@ export class ExternalStatusObserver {
           }
         : this.eventRow(threadId, observation),
     );
-    this.publisher.publish([...rows.values()], snapshot.truncated, Date.parse(snapshot.observedAt));
+    this.publisher.publish(
+      [...rows.values()],
+      snapshot.truncated,
+      Date.parse(snapshot.observedAt),
+    );
   }
 
   private eventRow(id: string, event: Observation): ExternalStatusRow {
@@ -264,7 +321,9 @@ export class ExternalStatusObserver {
     this.connection = undefined;
     this.events.clear();
     expected?.abort.abort();
-    void expected?.controls?.close().catch(() => {});
+    void expected?.controls?.close().catch(() => {
+      // the connection is finished with; one that is already closed changes nothing
+    });
     this.publisher.unavailable(reason);
   }
 

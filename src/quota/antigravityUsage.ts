@@ -20,7 +20,7 @@ const AntigravityBucketSchema = z.object({
   id: z.string().min(1),
   name: z.string().optional(),
   window: z.string().optional(),
-  remaining_fraction: z.number().finite().min(0).max(1),
+  remaining_fraction: z.number().min(0).max(1),
   reset_time: z.string().nullable().optional(),
   disabled: z.boolean().optional(),
 });
@@ -45,7 +45,8 @@ const AntigravityUsageJsonSchema = z.object({
     .optional(),
 });
 
-export type AntigravityUsageParse = { ok: true; limits: PlanLimits } | { ok: false; error: string };
+export type AntigravityUsageParse =
+  { ok: true; limits: PlanLimits } | { ok: false; error: string };
 
 function windowDurationMinutes(window: string | undefined): number | null {
   switch (window) {
@@ -83,7 +84,10 @@ export function parseAntigravityUsage(text: string, now: number): AntigravityUsa
   }
   const parsed = AntigravityUsageJsonSchema.safeParse(raw);
   if (!parsed.success) {
-    return { ok: false, error: 'agy usage response did not match the expected JSON shape' };
+    return {
+      ok: false,
+      error: 'agy usage response did not match the expected JSON shape',
+    };
   }
   const data = parsed.data;
   if (data.status !== 'SUCCESS') {
@@ -159,5 +163,8 @@ export function parseAntigravityLogIdentity(logText: string): {
       email = authed[1].trim().slice(0, 256);
     }
   }
-  return { email: email === '' ? null : email, authMethod: authMethod === '' ? null : authMethod };
+  return {
+    email: email === '' ? null : email,
+    authMethod: authMethod === '' ? null : authMethod,
+  };
 }

@@ -4,7 +4,8 @@ import type {
   RuntimeSubagent,
   TurnWakeupReason,
 } from '../../runtime/projectionSchema.ts';
-import { isRecord, str } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
+import { str } from '../transcript/normalize.ts';
 import { decodeAntigravityArgs } from './plan.ts';
 import { extractAntigravityExitCode } from './toolExitCode.ts';
 import { canonicalToolArgs } from './toolOutputBackfill.ts';
@@ -17,7 +18,8 @@ const PROCESS_RECONCILE_GRACE_MS = 2_000;
 
 const BG_TASK_ID_RE =
   /^\s*Tool is running as a background task with task id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/task-\d+)(?=$|[\r\n])/i;
-const BG_TASK_LOG_RE = /(?:^|\r?\n)Task logs are available at:\s*(?:file:\/\/)?([^\s"'<>]+)/i;
+const BG_TASK_LOG_RE =
+  /(?:^|\r?\n)Task logs are available at:\s*(?:file:\/\/)?([^\s"'<>]+)/i;
 const TASK_FINISHED_RE =
   /Task id\s+"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/task-\d+)"\s+finished with result/gi;
 const ALL_STOPPED_RE = /All your subagents and background tasks have been stopped/i;
@@ -148,7 +150,10 @@ function commandMatchesProcess(taskCommand: string, procCommand: string): boolea
   const normalizedTask = taskCommand.trim();
   const normalizedProc = procCommand.trim();
   if (!normalizedTask || !normalizedProc) return false;
-  if (normalizedProc.includes(normalizedTask) || normalizedTask.includes(normalizedProc)) {
+  if (
+    normalizedProc.includes(normalizedTask) ||
+    normalizedTask.includes(normalizedProc)
+  ) {
     return true;
   }
   const tokens = normalizeCommandTokens(normalizedTask);
@@ -242,7 +247,11 @@ export class AntigravityBackgroundTracker {
     const decoded = decodeAntigravityArgs(rawInput);
     if (!isRecord(decoded)) return { changedTasks: false, changedWaits: false };
 
-    if (toolName === 'run_command' || this.tasks.has(callId) || this.inFlightCommands.has(callId)) {
+    if (
+      toolName === 'run_command' ||
+      this.tasks.has(callId) ||
+      this.inFlightCommands.has(callId)
+    ) {
       const command = str(decoded.CommandLine ?? decoded.commandLine ?? decoded.command);
       if (!command) return { changedTasks: false, changedWaits: false };
       const cwd = str(decoded.Cwd ?? decoded.cwd) ?? defaultCwd;
@@ -278,7 +287,9 @@ export class AntigravityBackgroundTracker {
 
     if (toolName === 'schedule' || this.waits.has(callId)) {
       const prompt = str(decoded.Prompt ?? decoded.prompt)?.slice(0, 1_024) ?? null;
-      const durationSeconds = positiveInt(decoded.DurationSeconds ?? decoded.durationSeconds);
+      const durationSeconds = positiveInt(
+        decoded.DurationSeconds ?? decoded.durationSeconds,
+      );
       const cronExpression =
         str(decoded.CronExpression ?? decoded.cronExpression)?.slice(0, 128) ?? null;
       const startedMs = Date.parse(nowIso);
@@ -333,7 +344,11 @@ export class AntigravityBackgroundTracker {
       changedWaits ||= stopped.changedWaits;
     }
 
-    if (toolName === 'run_command' || this.tasks.has(callId) || this.inFlightCommands.has(callId)) {
+    if (
+      toolName === 'run_command' ||
+      this.tasks.has(callId) ||
+      this.inFlightCommands.has(callId)
+    ) {
       const inFlight = this.inFlightCommands.get(callId);
       const bgInfo = extractAntigravityBackgroundTaskInfo(text, this.ownSessionId);
       const taskId = bgInfo?.taskId ?? null;
@@ -369,7 +384,8 @@ export class AntigravityBackgroundTracker {
       } else if (existing !== undefined) {
         const nextState = outcome === 'interrupted' ? 'stopped' : 'exited';
         const exitCode = extractAntigravityExitCode(rawOutput);
-        const alreadyTerminal = existing.state === 'exited' || existing.state === 'stopped';
+        const alreadyTerminal =
+          existing.state === 'exited' || existing.state === 'stopped';
         this.upsertTask({
           ...existing,
           taskId: taskId ?? existing.taskId,
@@ -377,7 +393,8 @@ export class AntigravityBackgroundTracker {
           state: alreadyTerminal ? existing.state : nextState,
           endedAt: existing.endedAt ?? nowIso,
           exitCode: exitCode ?? existing.exitCode,
-          outputPreview: text && bgInfo === null ? text.slice(-2_048) : existing.outputPreview,
+          outputPreview:
+            text && bgInfo === null ? text.slice(-2_048) : existing.outputPreview,
         });
         this.inFlightCommands.delete(callId);
         changedTasks = true;
@@ -465,7 +482,10 @@ export class AntigravityBackgroundTracker {
     const inFlight = this.inFlightCommands.get(input.callId);
     const existing = this.tasks.get(input.callId);
     if (inFlight === undefined && existing === undefined) return false;
-    if (existing !== undefined && (existing.state === 'exited' || existing.state === 'stopped')) {
+    if (
+      existing !== undefined &&
+      (existing.state === 'exited' || existing.state === 'stopped')
+    ) {
       this.inFlightCommands.delete(input.callId);
       return false;
     }
@@ -506,7 +526,11 @@ export class AntigravityBackgroundTracker {
    * Mark a running background task as `'exited'` when a matching `SYSTEM_MESSAGE` reports
    * `Task id "<ownSessionId>/task-<N>" finished with result`.
    */
-  markTaskExited(taskId: string, nowIso: string, exitCode: number | null = null): boolean {
+  markTaskExited(
+    taskId: string,
+    nowIso: string,
+    exitCode: number | null = null,
+  ): boolean {
     const lowered = taskId.trim().toLowerCase();
     if (lowered.length === 0) return false;
     const nowMs = Date.parse(nowIso);
@@ -580,7 +604,10 @@ export class AntigravityBackgroundTracker {
     return changed;
   }
 
-  reconcileProcesses(liveProcesses: readonly LiveBackgroundProcess[], nowMs: number): boolean {
+  reconcileProcesses(
+    liveProcesses: readonly LiveBackgroundProcess[],
+    nowMs: number,
+  ): boolean {
     let changed = false;
     const liveByPid = new Map(liveProcesses.map((proc) => [proc.pid, proc]));
     const nowIso = new Date(nowMs).toISOString();
@@ -619,7 +646,9 @@ export class AntigravityBackgroundTracker {
   }
 
   consumeWakeupReason(nowMs: number): TurnWakeupReason {
-    this.triggers = this.triggers.filter((item) => nowMs - item.at <= WAKEUP_TRIGGER_WINDOW_MS);
+    this.triggers = this.triggers.filter(
+      (item) => nowMs - item.at <= WAKEUP_TRIGGER_WINDOW_MS,
+    );
     const newest = this.triggers.pop();
     return newest?.kind ?? 'unknown';
   }

@@ -51,7 +51,9 @@ test('usage travels the Unix control contract with exact managed and external ad
         timestamp: '2026-01-01T00:00:00Z',
         payload: {
           type: 'token_count',
-          info: { total_token_usage: { input_tokens: 25, output_tokens: 5, total_tokens: 30 } },
+          info: {
+            total_token_usage: { input_tokens: 25, output_tokens: 5, total_tokens: 30 },
+          },
         },
       },
     ]
@@ -83,20 +85,25 @@ test('usage travels the Unix control contract with exact managed and external ad
     expect(read.address).toBe(`host-a:app/${id}`);
     expect(read.identity).toEqual({ sessionId: null, nativeSessionId: id });
     expect((await client['usage.list']({})).data[0]?.self.values.inputTokens).toBe(10);
-    await expect(client['usage.read']({ address: 'host-b:agent-a' })).rejects.toBeDefined();
+    await expect(
+      client['usage.read']({ address: 'host-b:agent-a' }),
+    ).rejects.toBeDefined();
     const config = join(root, 'machine.json');
     writeFileSync(config, JSON.stringify(m));
     const cliPath = join(import.meta.dir, '../src/cli.ts');
     const cli = async (args: string[], file = config) => {
-      const child = Bun.spawn([process.execPath, '--no-env-file', cliPath, 'usage', ...args], {
-        env: {
-          ...process.env,
-          STITCHMUX_CONFIG: file,
-          PATH: `${join(root, 'bin')}:${process.env.PATH}`,
+      const child = Bun.spawn(
+        [process.execPath, '--no-env-file', cliPath, 'usage', ...args],
+        {
+          env: {
+            ...process.env,
+            STITCHMUX_CONFIG: file,
+            PATH: `${join(root, 'bin')}:${process.env.PATH}`,
+          },
+          stdout: 'pipe',
+          stderr: 'pipe',
         },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
+      );
       const [stdout, stderr, code] = await Promise.all([
         new Response(child.stdout).text(),
         new Response(child.stderr).text(),

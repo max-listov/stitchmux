@@ -58,7 +58,9 @@ function inspectSelectionStore(m: MachineConfig, s: Session): SelectionStoreInsp
   if (result.status === 'invalid') {
     return {
       kind: 'corrupt',
-      error: refusals.errors.SELECTION_UNAVAILABLE({ message: 'Session selection is unavailable' }),
+      error: refusals.errors.SELECTION_UNAVAILABLE({
+        message: 'Session selection is unavailable',
+      }),
     };
   }
   const row = result.value;
@@ -94,7 +96,10 @@ export const readSelection = (m: MachineConfig, s: Session): AcceptedTurnOptions
  * Fault-isolated read for multi-session snapshots (e.g. `ControlPublisher`): one stale or corrupt
  * `selection.json` never aborts publication for sibling sessions.
  */
-export function readSelectionSafe(m: MachineConfig, s: Session): AcceptedTurnOptions | null {
+export function readSelectionSafe(
+  m: MachineConfig,
+  s: Session,
+): AcceptedTurnOptions | null {
   const state = inspectSelectionStore(m, s);
   if (state.kind === 'current') return state.store.current;
   if (state.kind === 'corrupt') {
@@ -179,11 +184,15 @@ export function selectionReceipt(
   const prior = store?.receipts.find((row) => row.operationId === operationId);
   if (prior !== undefined) {
     if (fingerprint !== prior.fingerprint)
-      throw refusals.errors.IDEMPOTENCY_CONFLICT({ message: 'Selection request changed' });
+      throw refusals.errors.IDEMPOTENCY_CONFLICT({
+        message: 'Selection request changed',
+      });
     return prior.result;
   }
   if ((store?.receipts.length ?? 0) >= 256)
-    throw refusals.errors.JOURNAL_CAPACITY({ message: 'Selection journal capacity reached' });
+    throw refusals.errors.JOURNAL_CAPACITY({
+      message: 'Selection journal capacity reached',
+    });
   return null;
 }
 

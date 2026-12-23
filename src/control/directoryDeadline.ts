@@ -2,14 +2,17 @@ import { join, resolve } from 'node:path';
 import type { z } from 'zod';
 import { HOME } from '../util/home.ts';
 import { type ReadControlDirectoryOptions, readControlDirectory } from './directories.ts';
-import type { ControlDirectoryReadSchema, ControlDirectoryResult } from './schema/directory.ts';
+import type {
+  ControlDirectoryReadSchema,
+  ControlDirectoryResult,
+} from './schema/directory.ts';
 import { refusals } from './schema/refusals.ts';
 
 /**
  * How long one listing may take before its call is answered without it. Under the read admission's
  * own five seconds, so the call — and its read slot — always ends here first.
  */
-export const DIRECTORY_DEADLINE_MS = 4_000;
+const DIRECTORY_DEADLINE_MS = 4_000;
 
 /**
  * Listings still blocked in the kernel after their call was answered. A system call cannot be
@@ -21,9 +24,12 @@ const MAX_UNSETTLED = 4;
 const unsettled = new Set<string>();
 
 /** Folders macOS asks permission for before an app may read them (TCC "Files and Folders"). */
-const PROTECTED = ['Desktop', 'Documents', 'Downloads', join('Library', 'Mobile Documents')].map(
-  (name) => join(HOME, name),
-);
+const PROTECTED = [
+  'Desktop',
+  'Documents',
+  'Downloads',
+  join('Library', 'Mobile Documents'),
+].map((name) => join(HOME, name));
 
 function underProtectedFolder(path: string): boolean {
   return (

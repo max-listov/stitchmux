@@ -4,7 +4,8 @@ import { createZstdDecompress } from 'node:zlib';
 import { z } from 'zod';
 import type { MachineConfig, Session } from '../../types.ts';
 import { iterateStreamLines } from '../../util/readLines.ts';
-import { isRecord } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
+
 import { codexProfile } from './profileRoot.ts';
 import { codexRolloutFiles } from './rolloutFiles.ts';
 
@@ -19,7 +20,9 @@ const sliceLength = 128 * 1024;
 type ImageResult = { mediaType: z.output<typeof media>; base64: string };
 function savedImage(url: unknown): ImageResult | null {
   if (typeof url !== 'string' || url.length > maxLength + 64) return null;
-  const match = /^data:(image\/(?:png|jpeg|webp));base64,([a-zA-Z0-9+/]+={0,2})$/.exec(url);
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([a-zA-Z0-9+/]+={0,2})$/.exec(
+    url,
+  );
   if (!match?.[2] || match[2].length % 4 !== 0) return null;
   const type = media.parse(match[1]);
   const base64 = match[2];
@@ -29,7 +32,8 @@ function savedImage(url: unknown): ImageResult | null {
       ? header.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
       : type === 'image/jpeg'
         ? header.subarray(0, 3).toString('hex') === 'ffd8ff'
-        : header.toString('ascii', 0, 4) === 'RIFF' && header.toString('ascii', 8, 12) === 'WEBP';
+        : header.toString('ascii', 0, 4) === 'RIFF' &&
+          header.toString('ascii', 8, 12) === 'WEBP';
   return valid ? { mediaType: type, base64 } : null;
 }
 
@@ -42,7 +46,10 @@ export function imageMatcher(selector: Selector) {
   return (record: unknown): ImageResult | null => {
     if (!isRecord(record) || !isRecord(record.payload)) return null;
     const p = record.payload;
-    if (record.type === 'event_msg' && (p.type === 'task_started' || p.type === 'task_complete')) {
+    if (
+      record.type === 'event_msg' &&
+      (p.type === 'task_started' || p.type === 'task_complete')
+    ) {
       calls.clear();
       turn = p.type === 'task_started' && p.turn_id === selector.turnId;
     }
@@ -53,7 +60,8 @@ export function imageMatcher(selector: Selector) {
         (p.type === 'function_call' && p.name === 'view_image')
       )
         calls.set(p.call_id, []);
-      if (p.type !== 'custom_tool_call_output' && p.type !== 'function_call_output') return null;
+      if (p.type !== 'custom_tool_call_output' && p.type !== 'function_call_output')
+        return null;
       const ids = calls.get(p.call_id);
       calls.delete(p.call_id);
       if (!ids || !Array.isArray(p.output)) return null;
@@ -96,7 +104,10 @@ export async function visitSavedItems<T>(
     if (file.compressed) raw.on('error', (error) => stream.destroy(error));
     let first = true;
     try {
-      for await (const row of iterateStreamLines(stream, { signal, maxLineBytes: maxLength * 2 })) {
+      for await (const row of iterateStreamLines(stream, {
+        signal,
+        maxLineBytes: maxLength * 2,
+      })) {
         if (row.oversized) return null;
         const record: unknown = JSON.parse(row.text);
         if (first) {
@@ -137,7 +148,8 @@ export async function readToolImage(
     selector.turnId,
     selector.itemId,
   ]);
-  for (const [id, entry] of recentlyRead) if (entry.until < Date.now()) recentlyRead.delete(id);
+  for (const [id, entry] of recentlyRead)
+    if (entry.until < Date.now()) recentlyRead.delete(id);
   const image =
     recentlyRead.get(key)?.image ??
     (await visitSavedItems(root, session.uuid, imageMatcher(selector), signal));

@@ -17,7 +17,8 @@ import type { ToolObservation } from './toolSchema.ts';
 type Kind = ContentRecord['kind'];
 const keyOf = (turnId: string | null, itemId: string) => JSON.stringify([turnId, itemId]);
 const sizeOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-const protectedItem = (item: ContentRecord) => item.kind === 'request' || item.kind === 'terminal';
+const protectedItem = (item: ContentRecord) =>
+  item.kind === 'request' || item.kind === 'terminal';
 
 /** The bounded buffer is an observation cache, never native conversation history. */
 export class ContentBuffer {
@@ -74,8 +75,8 @@ export class ContentBuffer {
     operation: 'append' | 'replace',
     complete = false,
   ): void {
-    const key = keyOf(turnId, itemId),
-      prior = this.states.get(key) ?? this.positions.get(key);
+    const key = keyOf(turnId, itemId);
+    const prior = this.states.get(key) ?? this.positions.get(key);
     // A truncated baseline is not coverage-complete, but the native item is still terminal.
     if ((this.positions.get(key)?.complete || prior?.complete) && !complete) return;
     let text = input;
@@ -96,14 +97,16 @@ export class ContentBuffer {
     )
       return;
     if (!text.length && !complete && operation === 'append') return;
-    const revision = operation === 'replace' ? (prior?.revision ?? 0) + 1 : (prior?.revision ?? 1);
+    const revision =
+      operation === 'replace' ? (prior?.revision ?? 0) + 1 : (prior?.revision ?? 1);
     let offset = operation === 'append' ? (prior?.totalBytes ?? 0) : 0;
     // An append at byte zero IS the beginning of that item: nothing precedes it, so its prefix is
     // known. Only `replace` used to say so, and a runtime that streams its answer as deltas —
     // native Claude does — therefore marked every item as starting mid-text. A consumer reading
     // that flag honestly then prefixed EVERY answer with "the beginning is unavailable", including
     // four-character ones where nothing could have been omitted.
-    const prefixKnown = operation === 'replace' || offset === 0 || prior?.prefixKnown === true;
+    const prefixKnown =
+      operation === 'replace' || offset === 0 || prior?.prefixKnown === true;
     const chunks = textChunks(text, CONTENT_EVENT_BYTES);
     if (!chunks.length) chunks.push('');
     for (let i = 0; i < chunks.length; i++) {
@@ -157,7 +160,8 @@ export class ContentBuffer {
    * their stream terminal so no late deltas append after completion.
    */
   completeText(turnId: string, itemId?: string): void {
-    const targets: Array<{ kind: 'assistant' | 'reasoning-summary'; itemId: string }> = [];
+    const targets: Array<{ kind: 'assistant' | 'reasoning-summary'; itemId: string }> =
+      [];
     for (const [key, record] of this.states) {
       if (record.turnId !== turnId) continue;
       if (record.kind !== 'assistant' && record.kind !== 'reasoning-summary') continue;
@@ -177,8 +181,8 @@ export class ContentBuffer {
     text: string | null = null,
     error?: NativeTurnError,
   ): void {
-    const key = keyOf(turnId, itemId),
-      previous = this.states.get(key);
+    const key = keyOf(turnId, itemId);
+    const previous = this.states.get(key);
     if (
       previous?.kind === kind &&
       previous.status === status &&
@@ -210,7 +214,11 @@ export class ContentBuffer {
   tool(turnId: string, itemId: string, observation: ToolObservation): void {
     const key = keyOf(turnId, itemId);
     const previous = this.states.get(key) ?? this.positions.get(key);
-    if (previous?.tool?.lifecycle === 'completed' && observation.lifecycle !== 'completed') return;
+    if (
+      previous?.tool?.lifecycle === 'completed' &&
+      observation.lifecycle !== 'completed'
+    )
+      return;
     if (
       previous?.tool?.callId != null &&
       observation.callId !== null &&
@@ -227,23 +235,33 @@ export class ContentBuffer {
         ? observation.summary
         : prev?.summary;
     const kind =
-      observation.kind !== undefined && observation.kind !== null ? observation.kind : prev?.kind;
+      observation.kind !== undefined && observation.kind !== null
+        ? observation.kind
+        : prev?.kind;
     const locations =
       observation.locations !== undefined && observation.locations.length > 0
         ? observation.locations
         : prev?.locations;
-    const hasIncomingInput = observation.input !== undefined && observation.input !== null;
+    const hasIncomingInput =
+      observation.input !== undefined && observation.input !== null;
     const input = hasIncomingInput ? observation.input : prev?.input;
-    const inputTruncated = hasIncomingInput ? observation.inputTruncated : prev?.inputTruncated;
-    const hasIncomingOutput = observation.output !== undefined && observation.output !== null;
+    const inputTruncated = hasIncomingInput
+      ? observation.inputTruncated
+      : prev?.inputTruncated;
+    const hasIncomingOutput =
+      observation.output !== undefined && observation.output !== null;
     const output = hasIncomingOutput ? observation.output : prev?.output;
-    const outputTruncated = hasIncomingOutput ? observation.outputTruncated : prev?.outputTruncated;
+    const outputTruncated = hasIncomingOutput
+      ? observation.outputTruncated
+      : prev?.outputTruncated;
     const tool: ToolObservation = {
       callId: observation.callId ?? prev?.callId ?? null,
       name: observation.name ?? prev?.name ?? null,
       lifecycle: observation.lifecycle,
       outcome:
-        observation.outcome === 'unknown' ? (prev?.outcome ?? 'unknown') : observation.outcome,
+        observation.outcome === 'unknown'
+          ? (prev?.outcome ?? 'unknown')
+          : observation.outcome,
       exitCode: observation.exitCode ?? prev?.exitCode ?? null,
       ...(title === undefined ? {} : { title }),
       ...(summary === undefined ? {} : { summary }),
@@ -299,7 +317,11 @@ export class ContentBuffer {
   }
   private push(input: Omit<ContentRecord, 'sequence' | 'at'>): ContentRecord {
     this.revision++;
-    const record = { ...input, sequence: ++this.value.sequence, at: new Date().toISOString() };
+    const record = {
+      ...input,
+      sequence: ++this.value.sequence,
+      at: new Date().toISOString(),
+    };
     this.value.records.push(record);
     this.replayBytes += sizeOf(record) + 1;
     while (

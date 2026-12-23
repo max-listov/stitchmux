@@ -13,7 +13,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { claudeProvider } from '../src/agent/claude/index.ts';
 import { histFile } from '../src/agent/claude/resume.ts';
-import { lastActivityMs, lastTranscriptMessage, transcriptMtimeMs } from '../src/agent/index.ts';
+import {
+  lastActivityMs,
+  lastTranscriptMessage,
+  transcriptMtimeMs,
+} from '../src/agent/index.ts';
 import { readTurnState } from '../src/chat/turnProgress.ts';
 import { monitoringStatusPath } from '../src/config/paths.ts';
 import { inventoryRow } from '../src/events/inventory.ts';
@@ -106,7 +110,9 @@ test('managed status distinguishes work, idle, prompt, unknown and stopped', () 
     lastActivityAt: null,
   });
   expect(
-    row('Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n2. No, exit').state,
+    row(
+      'Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n2. No, exit',
+    ).state,
   ).toBe('prompt');
 });
 
@@ -250,7 +256,13 @@ test('row and byte limits report omissions', async () => {
   const p = new MonitoringPublisher();
   p.begin(m);
   for (let i = 0; i < 300; i++)
-    p.sample(m, makeSession({ name: `agent-${i}`, dir: m.stateDir }), undefined, null, UNSEEN);
+    p.sample(
+      m,
+      makeSession({ name: `agent-${i}`, dir: m.stateDir }),
+      undefined,
+      null,
+      UNSEEN,
+    );
   const full = await p.publish(m);
   expect(full.sessions.length).toBe(STATUS_MAX_ITEMS);
   expect(full.omitted).toBe(44);
@@ -294,7 +306,11 @@ test('producer rejects oversized output and counts invalid identities without tr
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'stitchmux-monitoring-'));
   dirs.push(dir);
-  return makeMachine({ stateDir: dir, projectsDir: join(dir, 'history'), rcPrefix: 'host-a' });
+  return makeMachine({
+    stateDir: dir,
+    projectsDir: join(dir, 'history'),
+    rcPrefix: 'host-a',
+  });
 }
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -352,7 +368,10 @@ test('new, removed and restarted identities replace the complete bounded snapsho
   p.sample(m, makeSession(), undefined, null, UNSEEN);
   const first = await p.publish(m);
   p.begin(m);
-  const replacement = makeSession({ agent: 'codex', uuid: '22222222-2222-4222-8222-222222222222' });
+  const replacement = makeSession({
+    agent: 'codex',
+    uuid: '22222222-2222-4222-8222-222222222222',
+  });
   p.sample(m, replacement, undefined, null, UNSEEN);
   const next = await p.publish(m);
   expect(next.sequence).toBe(first.sequence + 1);
@@ -449,7 +468,14 @@ test('lastActivityAt tracks last real conversation message past >120 bookkeeping
     silentPath,
     `${JSON.stringify({ type: 'custom-title', customTitle: 'host-a-silent' })}\n${JSON.stringify({ type: 'bridge-session' })}\n`,
   );
-  const silentRow = projectMonitoringRow(m, silent, startedSec, '❯\n? for shortcuts', UNSEEN, now);
+  const silentRow = projectMonitoringRow(
+    m,
+    silent,
+    startedSec,
+    '❯\n? for shortcuts',
+    UNSEEN,
+    now,
+  );
   expect(silentRow.lastActivityAt).toBeNull();
   expect(silentRow.startedAt).toBe('2026-11-25T17:34:05.000Z');
 
@@ -468,7 +494,9 @@ test('lastActivityAt tracks last real conversation message past >120 bookkeeping
         timestamp: '2026-11-25T01:00:00.000Z',
         message: {
           role: 'assistant',
-          content: [{ type: 'tool_use', id: 'toolu_9', name: 'Bash', input: { command: 'true' } }],
+          content: [
+            { type: 'tool_use', id: 'toolu_9', name: 'Bash', input: { command: 'true' } },
+          ],
         },
       }),
       JSON.stringify({
@@ -482,7 +510,8 @@ test('lastActivityAt tracks last real conversation message past >120 bookkeeping
     ].join('\n')}\n`,
   );
   expect(
-    projectMonitoringRow(m, folded, startedSec, '❯\n? for shortcuts', UNSEEN, now).lastActivityAt,
+    projectMonitoringRow(m, folded, startedSec, '❯\n? for shortcuts', UNSEEN, now)
+      .lastActivityAt,
   ).toBe('2026-11-25T01:04:30.000Z');
 });
 
@@ -512,7 +541,11 @@ test('active turn liveness tracks real conversation writes and ignores non-turn 
     ].join('\n')}\n`,
   );
   utimesSync(history, new Date(bookkeepingAt), new Date(bookkeepingAt));
-  await writeLifecycle(s.name, { state: 'working', ts: turnStart, event: 'UserPromptSubmit' });
+  await writeLifecycle(s.name, {
+    state: 'working',
+    ts: turnStart,
+    event: 'UserPromptSubmit',
+  });
 
   // 70s past turnStart (> 60s threshold): trailing bookkeeping with a fresh file mtime does NOT
   // keep an abandoned turn alive — it settles cleanly as interrupted at turnStart.
@@ -541,7 +574,9 @@ test('active turn liveness tracks real conversation writes and ignores non-turn 
         timestamp: new Date(stepAt).toISOString(),
         message: {
           role: 'assistant',
-          content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'true' } }],
+          content: [
+            { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'true' } },
+          ],
         },
       }),
     ].join('\n')}\n`,
@@ -555,12 +590,12 @@ test('active turn liveness tracks real conversation writes and ignores non-turn 
     settled: false,
     why: 'quiet-unproven',
   });
-  expect(projectMonitoringRow(m, s, 1, '❯\n? for shortcuts', liveObserved, freshNow)).toMatchObject(
-    {
-      state: 'working',
-      lastActivityAt: new Date(stepAt).toISOString(),
-    },
-  );
+  expect(
+    projectMonitoringRow(m, s, 1, '❯\n? for shortcuts', liveObserved, freshNow),
+  ).toMatchObject({
+    state: 'working',
+    lastActivityAt: new Date(stepAt).toISOString(),
+  });
 
   const quietNow = stepAt + 61_000;
   const closedObserved = observe(m, s, true, '❯\n? for shortcuts', quietNow);
@@ -615,7 +650,11 @@ test('non-turn JSONL metadata and /clear harness records never flip an idle Clau
   ];
   writeFileSync(history, `${baseLines.join('\n')}\n`);
   utimesSync(history, new Date(clearAt), new Date(clearAt));
-  await writeLifecycle(s.name, { state: 'idle', ts: sessionStartAt, event: 'SessionStart' });
+  await writeLifecycle(s.name, {
+    state: 'idle',
+    ts: sessionStartAt,
+    event: 'SessionStart',
+  });
   await writeSessionsUnlocked(m, [s]);
 
   const startedSec = Math.floor(Date.parse('2026-11-25T20:00:00.000Z') / 1000);
@@ -727,9 +766,15 @@ test('non-turn JSONL metadata and /clear harness records never flip an idle Clau
   });
 
   // Negative control 3: lifecycle.state === 'working' reports working with turnStartedAt populated.
-  await writeLifecycle(s.name, { state: 'working', ts: realTurnAt, event: 'UserPromptSubmit' });
+  await writeLifecycle(s.name, {
+    state: 'working',
+    ts: realTurnAt,
+    event: 'UserPromptSubmit',
+  });
   const obsHook = observe(m, s, true, idlePane, duringRealTurn);
-  expect(projectMonitoringRow(m, s, startedSec, idlePane, obsHook, duringRealTurn)).toMatchObject({
+  expect(
+    projectMonitoringRow(m, s, startedSec, idlePane, obsHook, duringRealTurn),
+  ).toMatchObject({
     state: 'working',
     turnStartedAt: new Date(realTurnAt).toISOString(),
   });
@@ -864,6 +909,11 @@ test('native sessions without a JSONL transcript derive lastActivityAt and step 
   expect(row.state).toBe('idle');
   expect(row.startedAt).toBeNull();
   expect(row.lastActivityAt).toBe(toolAt);
-  expect(row.step).toEqual({ kind: 'tool_call', role: 'assistant', toolName: 'Bash', at: toolAt });
+  expect(row.step).toEqual({
+    kind: 'tool_call',
+    role: 'assistant',
+    toolName: 'Bash',
+    at: toolAt,
+  });
   expect(inventoryRow(row, undefined, null).step).toEqual(row.step ?? null);
 });

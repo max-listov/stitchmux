@@ -65,7 +65,8 @@ test('disposable and durable never share a root', () => {
   // reclaim space" starts eating the registry.
   expect(STATE_DIR).not.toBe(CACHE_DIR);
   expect(DATA_DIR).not.toBe(CACHE_DIR);
-  for (const p of [STAGED_BUNDLE, RELEASES_DIR]) expect(p.startsWith(`${CACHE_DIR}/`)).toBe(true);
+  for (const p of [STAGED_BUNDLE, RELEASES_DIR])
+    expect(p.startsWith(`${CACHE_DIR}/`)).toBe(true);
   for (const p of [STATUS_DIR, LOG_FILE, BOOT_ATTEMPTS])
     expect(p.startsWith(`${STATE_DIR}/`)).toBe(true);
 });

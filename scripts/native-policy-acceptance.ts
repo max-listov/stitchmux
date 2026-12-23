@@ -1,17 +1,21 @@
 #!/usr/bin/env bun
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { ApiError } from 'stitchkit';
 import { loadMachineConfig } from '../src/config/machine.ts';
 import type { ControlModel } from '../src/control/schema/model.ts';
 import type { ControlNativeSnapshot } from '../src/control/schema/native.ts';
-import type { ControlCreate, ControlCreateReceipt } from '../src/control/schema/session.ts';
+import type {
+  ControlCreate,
+  ControlCreateReceipt,
+} from '../src/control/schema/session.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { processEnv } from '../src/env.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { loadPendingSessions } from '../src/session/pending.ts';
 import { loadSessions } from '../src/session/registry.ts';
-import { killSession, listSessionNames } from '../src/tmux/tmux.ts';
+import { killTmuxSession, listSessionNames } from '../src/tmux/tmux.ts';
 import type { ManagedPeer, Session } from '../src/types.ts';
 import { atomicWrite } from '../src/util/atomic.ts';
 import {
@@ -19,9 +23,6 @@ import {
   acceptancePositionals,
   readAcceptanceCommunicationAuthorization,
 } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import {
   check,
   createPolicyFixture,
@@ -33,8 +34,11 @@ import {
   until,
 } from './native-policy-fixture.ts';
 
-const [requestedRoot] = acceptancePositionals();
-if (requestedRoot === undefined) {
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
+
+const [requested] = acceptancePositionals();
+if (requested === undefined) {
   const fixture = await createPolicyFixture();
   const env: Record<string, string | undefined> = { ...fixture.env };
   delete env.STITCHMUX_SESSION;
@@ -60,8 +64,11 @@ if (requestedRoot === undefined) {
   });
   process.exit(await child.exited);
 }
-const root = requestedRoot;
-check(basename(root).startsWith('stitchmux-policy-e2e-'), 'Not an isolated policy probe directory');
+const root = realpathSync(requested);
+check(
+  basename(root).startsWith('stitchmux-policy-e2e-'),
+  'Not an isolated policy probe directory',
+);
 retainReports(root);
 const m = loadMachineConfig();
 check(
@@ -81,21 +88,27 @@ const inspect = (value: unknown) => {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   check(!text.includes(secret), 'Private fixture value escaped through public service');
   for (const source of privateSources)
-    check(!text.includes(source.path), 'Private policy source path escaped through public service');
+    check(
+      !text.includes(source.path),
+      'Private policy source path escaped through public service',
+    );
 };
 const service = policyService(m, inspect);
 let local = createControlClient({ socket: controlSocket(m) });
 const cli = join(process.cwd(), 'src/cli.ts');
 const spawnDaemon = () =>
   Bun.spawn([process.execPath, '--no-env-file', cli, 'daemon'], {
-    env: process.env,
+    env: processEnv,
     stdin: 'ignore',
     stdout: Bun.file(join(root, 'daemon.log')),
     stderr: Bun.file(join(root, 'daemon-error.log')),
   });
 let daemon = spawnDaemon();
-const accepted: Array<{ request: ControlCreate; receipt: ControlCreateReceipt; session: Session }> =
-  [];
+const accepted: Array<{
+  request: ControlCreate;
+  receipt: ControlCreateReceipt;
+  session: Session;
+}> = [];
 
 async function ready(target: ManagedPeer) {
   await until('native live idle', async () => {
@@ -142,7 +155,10 @@ async function proof(target: ManagedPeer, variant: string, nativeToken: string) 
       .filter((item) => item.kind === 'assistant')
       .map((item) => item.text ?? '')
       .join('');
-    check(frame.pending.length === 0, 'Text-only policy probe unexpectedly requires native input');
+    check(
+      frame.pending.length === 0,
+      'Text-only policy probe unexpectedly requires native input',
+    );
     const result = await service['session.wait']({ target, timeoutMs: 1000 });
     check(
       result.outcome !== 'failed' && result.outcome !== 'interrupted',
@@ -174,13 +190,17 @@ async function proof(target: ManagedPeer, variant: string, nativeToken: string) 
   );
   const snapshot = readManagedRuntimeStatus(
     m,
-    loadSessions(m).find((item) => item.uuid === target.threadId) ?? fail('Missing registration'),
+    loadSessions(m).find((item) => item.uuid === target.threadId) ??
+      fail('Missing registration'),
   ).snapshot;
   check(snapshot?.providerPid, 'No positive provider PID baseline');
-  const argv = Bun.spawnSync(['ps', '-p', String(snapshot.providerPid), '-o', 'command='], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const argv = Bun.spawnSync(
+    ['ps', '-p', String(snapshot.providerPid), '-o', 'command='],
+    {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   check(
     argv.exitCode === 0 && argv.stdout.length > 0,
     'Provider argv probe has no positive result',
@@ -247,7 +267,9 @@ try {
   const runtimes = await service['runtime.list']({});
   check(
     ['codex', 'opencode'].every((runtime) =>
-      runtimes.runtimes.some((row) => row.runtime === runtime && row.availability === 'configured'),
+      runtimes.runtimes.some(
+        (row) => row.runtime === runtime && row.availability === 'configured',
+      ),
     ),
     'Both native runtimes must be configured',
   );
@@ -286,13 +308,17 @@ try {
         runtime,
       );
       await refusedBeforeSpawn(
-        { ...request, applicationPolicy: { id: `${runtime}-${variant}`, revision: 'different' } },
+        {
+          ...request,
+          applicationPolicy: { id: `${runtime}-${variant}`, revision: 'different' },
+        },
         runtime,
       );
       const receipt = await service['session.create'](request);
       const retry = await service['session.create'](request);
       check(
-        retry.duplicate && JSON.stringify(retry.target) === JSON.stringify(receipt.target),
+        retry.duplicate &&
+          JSON.stringify(retry.target) === JSON.stringify(receipt.target),
         'Create retry changed managed identity',
       );
       check(
@@ -316,7 +342,11 @@ try {
         await atomicWrite(source.path, `${original}\nChanged required source.\n`, 0o600);
         await refusedBeforeSpawn(request, runtime);
         await refusedBeforeSpawn(
-          { ...request, requestId: crypto.randomUUID(), name: `${runtime}-${variant}-changed` },
+          {
+            ...request,
+            requestId: crypto.randomUUID(),
+            name: `${runtime}-${variant}-changed`,
+          },
           runtime,
         );
       } finally {
@@ -329,7 +359,8 @@ try {
         changedAndLateRetryRefused: true,
         noRegistryMutation: true,
         noProviderSpawn: true,
-        oneRegistration: loadSessions(m).filter((row) => row.uuid === session.uuid).length === 1,
+        oneRegistration:
+          loadSessions(m).filter((row) => row.uuid === session.uuid).length === 1,
       });
     }
   }
@@ -345,7 +376,8 @@ try {
   check(
     accepted.every(
       ({ session }, index) =>
-        readManagedRuntimeStatus(m, session).snapshot?.providerPid === prior[index]?.providerPid,
+        readManagedRuntimeStatus(m, session).snapshot?.providerPid ===
+        prior[index]?.providerPid,
     ),
     'Daemon shutdown replaced a native writer',
   );
@@ -365,18 +397,20 @@ try {
   for (const { request, receipt, session } of accepted) {
     await ready(receipt.target);
     check(
-      (await service['session.get']({ target: receipt.target })).applicationPolicy?.state ===
-        'applied',
+      (await service['session.get']({ target: receipt.target })).applicationPolicy
+        ?.state === 'applied',
       'Daemon restart lost applied evidence',
     );
-    const generation = (await service['native.read']({ target: receipt.target })).generation;
-    await killSession(m, session.name);
+    const generation = (await service['native.read']({ target: receipt.target }))
+      .generation;
+    await killTmuxSession(m, session.name);
     const policy = m.agentPolicies[request.applicationPolicy?.id ?? ''];
     check(
       policy && (session.agent === 'codex' || session.agent === 'opencode'),
       'Restart policy missing',
     );
-    const source = policy.runtime === 'codex' ? policy.instructionSources[0] : policy.agent.source;
+    const source =
+      policy.runtime === 'codex' ? policy.instructionSources[0] : policy.agent.source;
     check(source, 'Restart canonical source missing');
     const original = readFileSync(source.path, 'utf8');
     const count = spawnCount(root, session.agent);
@@ -402,7 +436,7 @@ try {
         'Changed source spawned a provider during restart',
       );
     } finally {
-      await killSession(m, session.name);
+      await killTmuxSession(m, session.name);
       await atomicWrite(source.path, original, 0o600);
     }
     await service['session.start']({ target: receipt.target });
@@ -411,7 +445,8 @@ try {
       async () => {
         try {
           return (
-            (await service['native.read']({ target: receipt.target })).generation !== generation
+            (await service['native.read']({ target: receipt.target })).generation !==
+            generation
           );
         } catch {
           return false;
@@ -466,9 +501,15 @@ try {
 } finally {
   for (const row of loadSessions(m).filter((item) => !item.archived)) {
     const entry = accepted.find((item) => item.session.uuid === row.uuid);
-    if (entry) await service['session.archive']({ target: entry.receipt.target }).catch(() => {});
+    if (entry)
+      await service['session.archive']({ target: entry.receipt.target }).catch(() => {
+        // the probe may have archived it already
+      });
   }
-  for (const name of await listSessionNames(m)) await killSession(m, name).catch(() => {});
+  for (const name of await listSessionNames(m))
+    await killTmuxSession(m, name).catch(() => {
+      // the session may already be gone
+    });
   daemon.kill('SIGTERM');
   await daemon.exited;
   await local.close();

@@ -6,7 +6,7 @@ import { ListItemSchema } from '../src/inventory/listSchema.ts';
 
 const baseItem = {
   name: 'agent-a',
-  dir: '/Users/u/work',
+  dir: '/Users/user/work',
   uuid: '11111111-1111-4111-8111-111111111111',
   rc: 'host-a-agent-a',
   running: true,

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { MachineConfigSchema } from '../../src/config/machineSchema.ts';
-import { delegationStopped } from '../../src/delegation/cancel.ts';
+import { delegationStopped } from '../../src/delegation/stopRecord.ts';
 import { registerRuntimeOwnership } from '../../src/runtime/ownership.ts';
 import { SessionSchema } from '../../src/session/schema.ts';
 import { ownerShouldSleep } from '../../src/session/sleep/store.ts';
@@ -10,8 +10,8 @@ if (!path) throw Error('fixture input required');
 const raw: unknown = JSON.parse(readFileSync(path, 'utf8'));
 if (!raw || typeof raw !== 'object' || !('m' in raw) || !('s' in raw))
   throw Error('invalid fixture');
-const m = MachineConfigSchema.parse(raw.m),
-  s = SessionSchema.parse(raw.s);
+const m = MachineConfigSchema.parse(raw.m);
+const s = SessionSchema.parse(raw.s);
 const child = Bun.spawn([process.execPath, '-e', 'setInterval(()=>{},1000)'], {
   stdin: 'ignore',
   stdout: 'ignore',

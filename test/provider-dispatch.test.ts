@@ -33,9 +33,15 @@ test('an interactive Claude session is not a native runtime', () => {
 });
 
 test('the runtimes that already have a native mode are unchanged by the gate', () => {
-  expect(hasNativeRuntime(makeSession({ agent: 'codex', runtime: 'app-server' }))).toBe(true);
-  expect(hasNativeRuntime(makeSession({ agent: 'opencode', runtime: 'native' }))).toBe(true);
-  expect(hasNativeRuntime(makeSession({ agent: 'custom', runtime: 'native' }))).toBe(true);
+  expect(hasNativeRuntime(makeSession({ agent: 'codex', runtime: 'app-server' }))).toBe(
+    true,
+  );
+  expect(hasNativeRuntime(makeSession({ agent: 'opencode', runtime: 'native' }))).toBe(
+    true,
+  );
+  expect(hasNativeRuntime(makeSession({ agent: 'custom', runtime: 'native' }))).toBe(
+    true,
+  );
   // A native-capable agent still in its terminal mode is not native.
   expect(hasNativeRuntime(makeSession({ agent: 'codex', runtime: 'tui' }))).toBe(false);
 });
@@ -84,7 +90,9 @@ test('the heal pass cannot move a native Claude identity', () => {
 });
 
 test('a native Claude row is native to the gate ~35 call sites read', () => {
-  expect(hasNativeRuntime(makeSession({ agent: 'claude', runtime: 'native' }))).toBe(true);
+  expect(hasNativeRuntime(makeSession({ agent: 'claude', runtime: 'native' }))).toBe(
+    true,
+  );
 });
 
 test('its launch stamp argv is stable, so RESTART does not flicker', () => {
@@ -136,7 +144,12 @@ test('declaring the Claude row for the native mode leaves the interactive row un
     rollback: false,
     applicationPolicy: false,
     sleep: true,
+    // Its own: the native mode chooses a model through `modelSelection`.
+    terminalModel: true,
   });
+  expect(
+    runtimeCapabilities({ agent: 'claude', runtime: 'native' }).terminalModel,
+  ).toBeUndefined();
   // A Claude session with no runtime recorded at all is the same interactive answer.
   expect(runtimeCapabilities({ agent: 'claude' })).toEqual(tui);
 });

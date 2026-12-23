@@ -1,14 +1,15 @@
 import { createClient } from 'stitchkit';
 import { externalListContract } from '../control/schema/externalList.ts';
 import { createControlConnection } from '../control/transport/connection.ts';
+import { processEnv } from '../env.ts';
 import { writeOut } from '../util/stdout.ts';
 
 /** The session identity a control call presents: the one the managed launch handed this process. */
 export function controlIdentity(): { session?: string; credential?: string } {
   return {
-    ...(process.env.STITCHMUX_SESSION ? { session: process.env.STITCHMUX_SESSION } : {}),
-    ...(process.env.STITCHMUX_CHAT_CREDENTIAL
-      ? { credential: process.env.STITCHMUX_CHAT_CREDENTIAL }
+    ...(processEnv.STITCHMUX_SESSION ? { session: processEnv.STITCHMUX_SESSION } : {}),
+    ...(processEnv.STITCHMUX_CHAT_CREDENTIAL
+      ? { credential: processEnv.STITCHMUX_CHAT_CREDENTIAL }
       : {}),
   };
 }
@@ -20,7 +21,9 @@ export function controlIdentity(): { session?: string; credential?: string } {
 export async function runControlExternal(): Promise<number> {
   const connection = createControlConnection(controlIdentity());
   try {
-    const answer = await createClient(externalListContract, connection.http)['external.list']();
+    const answer = await createClient(externalListContract, connection.http)[
+      'external.list'
+    ]();
     await writeOut(`${JSON.stringify(answer)}\n`);
     return 0;
   } catch (error) {

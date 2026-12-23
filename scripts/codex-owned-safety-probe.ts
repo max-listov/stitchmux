@@ -19,14 +19,18 @@ import { loadLedger } from '../src/chat/ledger.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { processEnv } from '../src/env.ts';
 import { loadSessions } from '../src/session/registry.ts';
 import { capturePaneStyled, sendKeysLiteral, sendKeysNamed } from '../src/tmux/tmux.ts';
 
 const config = process.argv[2];
-if (config === undefined || !basename(dirname(config)).startsWith('stitchmux-owned-probe-'))
+if (
+  config === undefined ||
+  !basename(dirname(config)).startsWith('stitchmux-owned-probe-')
+)
   throw new Error("Pass the isolated probe's machine.json");
-const root = dirname(config),
-  cli = process.argv[3] ?? join(process.cwd(), 'src/cli.ts');
+const root = dirname(config);
+const cli = process.argv[3] ?? join(process.cwd(), 'src/cli.ts');
 const m = MachineConfigSchema.parse(JSON.parse(readFileSync(config, 'utf8')));
 if (
   m.stateDir !== join(root, 'state') ||
@@ -41,7 +45,7 @@ const env: Record<string, string> = {
   STITCHMUX_STATE_DIR: m.stateDir,
   STITCHMUX_CACHE_DIR: join(root, 'cache'),
 };
-for (const [key, value] of Object.entries(process.env))
+for (const [key, value] of Object.entries(processEnv))
   if (value !== undefined && env[key] === undefined) env[key] = value;
 for (const key of [
   'STITCHMUX_SESSION',
@@ -91,7 +95,10 @@ async function expectCode(run: () => Promise<unknown>, code: string) {
     await run();
   } catch (error) {
     check(
-      typeof error === 'object' && error !== null && 'code' in error && error.code === code,
+      typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === code,
       `Expected ${code}, got ${String(error)}`,
     );
     return;
@@ -100,7 +107,8 @@ async function expectCode(run: () => Promise<unknown>, code: string) {
 }
 check(current()?.state === 'idle', 'Known positive baseline must be live idle');
 check(
-  inspectNativeCodexInput(await capturePaneStyled(m, session.name, 40)).state === 'deliverable',
+  inspectNativeCodexInput(await capturePaneStyled(m, session.name, 40)).state ===
+    'deliverable',
   'Composer must start empty',
 );
 await command(['wait', session.name, '--timeout', '10']);
@@ -110,7 +118,8 @@ const before = current()?.turn?.id;
 await sendKeysLiteral(m, session.name, 'UNSENT_NATIVE_PROBE');
 await Bun.sleep(300);
 check(
-  inspectNativeCodexInput(await capturePaneStyled(m, session.name, 40)).state === 'input-busy',
+  inspectNativeCodexInput(await capturePaneStyled(m, session.name, 40)).state ===
+    'input-busy',
   'Real partial input not observed',
 );
 await command([
@@ -123,7 +132,11 @@ check(current()?.turn?.id === before, 'Partial input was submitted/overwritten')
 check(loadCursors(m).pickups[key] === undefined, 'Partial gate claimed pickup');
 await sendKeysNamed(m, session.name, 'C-u');
 await command(['wait', session.name, '--timeout', '120']);
-progress('partial-input', { preserved: true, completedAfterClear: true, threadId: session.uuid });
+progress('partial-input', {
+  preserved: true,
+  completedAfterClear: true,
+  threadId: session.uuid,
+});
 
 const openProbeSession = () =>
   createCodexSocketDriver(ownedCodexSocket(m, session.name), {
@@ -168,7 +181,10 @@ try {
     (request) => request.kind === 'approval' && request.turnId === approvalTurn,
   );
   check(approval !== undefined, 'Exact native approval request is unavailable');
-  check(approval.decisions.includes('accept'), 'Exact native approval decision is unavailable');
+  check(
+    approval.decisions.includes('accept'),
+    'Exact native approval decision is unavailable',
+  );
   await expectCode(
     () =>
       client['native.respond']({
@@ -268,14 +284,20 @@ try {
     `${token} after interruption: reply INTERRUPT_RECOVERED only.`,
   ]);
   await command(['wait', session.name, '--timeout', '120']);
-  const last = loadLedger(m).find((msg) => msg?.body.includes(`${token} after interruption`));
+  const last = loadLedger(m).find((msg) =>
+    msg?.body.includes(`${token} after interruption`),
+  );
   check(last, 'Missing recovery message');
   check(
-    (await findCodexTurnByClientId(rpc, { threadId: session.uuid, clientId: last.id }))?.status ===
-      'completed',
+    (await findCodexTurnByClientId(rpc, { threadId: session.uuid, clientId: last.id }))
+      ?.status === 'completed',
     'Interrupted pickup did not recover',
   );
-  progress('interrupted-pickup', { interrupted, settled: settled.trim(), recovered: last.id });
+  progress('interrupted-pickup', {
+    interrupted,
+    settled: settled.trim(),
+    recovered: last.id,
+  });
 
   const beforeRestart = current();
   check(beforeRestart !== null, 'Missing restart baseline');
@@ -395,14 +417,20 @@ try {
         kind: 'input',
         decision: null,
         answers: Object.fromEntries(
-          input.questions.map((question) => [question.id, [question.options?.[0]?.label ?? 'Red']]),
+          input.questions.map((question) => [
+            question.id,
+            [question.options?.[0]?.label ?? 'Red'],
+          ]),
         ),
       }),
     'STALE_REQUEST',
   );
   const inputOperation = crypto.randomUUID();
   const answers = Object.fromEntries(
-    input.questions.map((question) => [question.id, [question.options?.[0]?.label ?? 'Red']]),
+    input.questions.map((question) => [
+      question.id,
+      [question.options?.[0]?.label ?? 'Red'],
+    ]),
   );
   const inputReceipt = await client['native.respond']({
     target,

@@ -21,6 +21,8 @@ import {
 import { readSelection } from '../../../runtime/selection.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { HOME } from '../../../util/home.ts';
+import { loadOnDemand } from '../../../util/loadOnDemand.ts';
+import { isRecord } from '../../../util/record.ts';
 import { executorProfileEnv } from '../../launch/sessionEnv.ts';
 import { claudeProfileId } from '../namedProfiles.ts';
 import { claudeProfile } from '../profileRoot.ts';
@@ -40,10 +42,19 @@ export interface AgentSdk {
 export async function loadAgentSdk(m: MachineConfig): Promise<AgentSdk> {
   const resolved = resolveAgentSdk(m);
   if ('unavailable' in resolved) throw new Error(resolved.detail);
-  const sdk = (await import(resolved.path)) as Partial<AgentSdk>;
-  if (typeof sdk.query !== 'function')
+  return agentSdkAt(resolved.path);
+}
+
+const isAgentSdk = (module: unknown): module is AgentSdk =>
+  isRecord(module) && typeof module.query === 'function';
+
+/** The SDK at a path, refused by name when the module there is something else. */
+export async function agentSdkAt(path: string): Promise<AgentSdk> {
+  // load-on-demand: its path is known only when a session runs.
+  const sdk: unknown = await loadOnDemand(() => import(path));
+  if (!isAgentSdk(sdk))
     throw new Error('the agent SDK at this path exposes no query entry point');
-  return sdk as AgentSdk;
+  return sdk;
 }
 
 /** Build the executor profile passed to `stitchkit/agent-executor/claude-sdk`. */
@@ -129,8 +140,12 @@ export function claudeSdkDriverConfig(input: {
     permissionMode: 'default',
     ...(effectiveModel === undefined ? {} : { model: effectiveModel }),
     ...(delegated.tools === undefined ? {} : { tools: delegated.tools }),
-    ...(delegated.allowedTools === undefined ? {} : { allowedTools: delegated.allowedTools }),
-    ...(delegated.settingSources === undefined ? {} : { settingSources: delegated.settingSources }),
+    ...(delegated.allowedTools === undefined
+      ? {}
+      : { allowedTools: delegated.allowedTools }),
+    ...(delegated.settingSources === undefined
+      ? {}
+      : { settingSources: delegated.settingSources }),
     ...(mcpServers === undefined ? {} : { mcpServers }),
     ...(delegated.plugins === undefined ? {} : { plugins: delegated.plugins }),
     ...(delegated.agents === undefined ? {} : { agents: delegated.agents }),

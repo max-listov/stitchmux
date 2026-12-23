@@ -12,6 +12,7 @@ import {
   type VerifiedNpmPackageProvenance,
   verifyTrustedNpmPackages,
 } from 'stitchdevkit/release/npm';
+import { processEnv } from '../src/env.ts';
 import { VERSION } from '../src/util/version.ts';
 import {
   CLIENT_NAME,
@@ -23,7 +24,7 @@ import {
 export const CLIENT_REPOSITORY = 'max-listov/stitchmux';
 export const CLIENT_WORKFLOW_PATH = '.github/workflows/ci.yml';
 
-export function buildClientSubject(archive: ClientArchive): TrustedNpmPackageSubject {
+function buildClientSubject(archive: ClientArchive): TrustedNpmPackageSubject {
   return {
     name: CLIENT_NAME,
     version: archive.manifest.version,
@@ -35,7 +36,7 @@ export function buildClientSubject(archive: ClientArchive): TrustedNpmPackageSub
   };
 }
 
-export function buildClientSource(version: string, commit: string): TrustedNpmSource {
+function buildClientSource(version: string, commit: string): TrustedNpmSource {
   return {
     repository: CLIENT_REPOSITORY,
     tag: `v${version}`,
@@ -111,7 +112,7 @@ if (import.meta.main) {
   const rawArgs = Bun.argv.slice(2);
   const verifyOnly = rawArgs.includes('--verify-only');
   const [path, expected] = rawArgs.filter((arg) => arg !== '--verify-only');
-  const commit = process.env.GITHUB_SHA;
+  const commit = processEnv.GITHUB_SHA;
   if (
     !path ||
     !expected ||

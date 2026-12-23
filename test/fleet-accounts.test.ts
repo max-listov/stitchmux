@@ -1,11 +1,16 @@
 import { expect, test } from 'bun:test';
 import { accountIsEmpty, nativeAccount } from '../src/agent/claude/native/account.ts';
 import { accountLines } from '../src/commands/accounts.ts';
-import { fleetAccounts, fleetMachineProfiles } from '../src/fleet/accounts.ts';
+import {
+  type AccountMachine,
+  fleetAccounts,
+  fleetMachineProfiles,
+} from '../src/fleet/accounts.ts';
 import { peerListMachine } from '../src/fleet/fleetList.ts';
 import { FleetAccountSchema } from '../src/fleet/fleetSchema.ts';
 import { packListAnswer } from '../src/fleet/peerRead.ts';
 import type { PlanLimits } from '../src/runtime/planLimitsSchema.ts';
+import { standIn } from './helpers/present.ts';
 
 /**
  * Which session is spending whose account.
@@ -21,7 +26,7 @@ test('an account is an identity, and never says where a credential lives', () =>
     subscriptionType: 'team',
     apiProvider: 'firstParty',
     // Fields naming where a credential comes from are deliberately not read.
-  } as never);
+  });
   expect(account.label).toBe('agent@example.test');
   expect(account.subscription).toBe('team');
   expect(account.provider).toBe('claude');
@@ -40,17 +45,11 @@ test('an account with no email is labelled by its organization, never invented',
   expect(accountIsEmpty(nativeAccount({ subscriptionType: 'max' }))).toBe(false);
 });
 
-const machine = (name: string, sessions: unknown[]) =>
-  ({
+const machine = (name: string, sessions: AccountMachine['sessions']) =>
+  standIn<AccountMachine>({
     machine: name,
-    alias: null,
-    ok: true,
-    error: null,
-    version: '0',
-    release: null,
-    behind: null,
     sessions,
-  }) as never;
+  });
 const row = (
   name: string,
   label: string | null,
@@ -59,7 +58,8 @@ const row = (
   provider: string | null = null,
 ) => ({
   name,
-  account: label === null ? null : { label, organization: null, subscription: null, provider },
+  account:
+    label === null ? null : { label, organization: null, subscription: null, provider },
   costUsd,
   planLimits,
 });
@@ -84,13 +84,15 @@ const limits = (percent: number, observedAt: string): PlanLimits => ({
 });
 
 test('sessions sharing an account are grouped across machines, with their total', () => {
-  const lines = accountLines([
-    machine('host-a', [
-      row('agent-a', 'one@example.test', 1.5),
-      row('agent-b', 'two@example.test', 2),
+  const lines = accountLines(
+    fleetAccounts([
+      machine('host-a', [
+        row('agent-a', 'one@example.test', 1.5),
+        row('agent-b', 'two@example.test', 2),
+      ]),
+      machine('host-b', [row('agent-c', 'one@example.test', 0.25)]),
     ]),
-    machine('host-b', [row('agent-c', 'one@example.test', 0.25)]),
-  ]);
+  );
   expect(lines[0]).toBe('accounts');
   expect(lines[1]).toBe('  one@example.test  $1.75  host-a:agent-a host-b:agent-c');
   // Nobody asked either session how full the plan is, and that is said rather than left blank.
@@ -99,14 +101,21 @@ test('sessions sharing an account are grouped across machines, with their total'
 });
 
 test('an unmeasured total is unknown, and a session naming no account is not a group', () => {
-  const lines = accountLines([
-    machine('host-a', [row('agent-a', 'one@example.test', null), row('agent-b', null, 5)]),
-  ]);
+  const lines = accountLines(
+    fleetAccounts([
+      machine('host-a', [
+        row('agent-a', 'one@example.test', null),
+        row('agent-b', null, 5),
+      ]),
+    ]),
+  );
   // Zero would claim the sessions cost nothing, which is a different statement from no measurement.
   expect(lines[1]).toBe('  one@example.test  cost unknown  host-a:agent-a');
   expect(lines).toHaveLength(3);
   // Nothing reported at all prints nothing: silence is not a group.
-  expect(accountLines([machine('host-a', [row('agent-a', null, null)])])).toEqual([]);
+  expect(
+    accountLines(fleetAccounts([machine('host-a', [row('agent-a', null, null)])])),
+  ).toEqual([]);
 });
 
 test('sessions on one account share ONE plan window, not one window each', () => {
@@ -120,17 +129,29 @@ test('sessions on one account share ONE plan window, not one window each', () =>
     machine('host-b', [row('agent-c', 'one@example.test', null)]),
   ]);
   expect(rest).toHaveLength(0);
-  expect(account?.sessions).toEqual(['host-a:agent-a', 'host-a:agent-b', 'host-b:agent-c']);
+  expect(account?.sessions).toEqual([
+    'host-a:agent-a',
+    'host-a:agent-b',
+    'host-b:agent-c',
+  ]);
   // Newest, not merged: two sessions describe the SAME window, and combining two readings of one
   // fact can show a window that has since reset beside one that has not.
   expect(account?.limits?.windows[0]?.percent).toBe(77);
   expect(account?.plan).toBe('max');
   const lines = accountLines(
-    [
-      machine('host-a', [
-        row('agent-a', 'one@example.test', null, limits(77, '2026-09-01T09:59:00.000Z')),
-      ]),
-    ],
+    fleetAccounts(
+      [
+        machine('host-a', [
+          row(
+            'agent-a',
+            'one@example.test',
+            null,
+            limits(77, '2026-09-01T09:59:00.000Z'),
+          ),
+        ]),
+      ],
+      NOW,
+    ),
     NOW,
   );
   expect(lines[1]).toBe('  one@example.test [max]  cost unknown  host-a:agent-a');
@@ -143,8 +164,20 @@ test('one address on two providers is two plans, never one row showing the last 
   // limit — a Codex week shown to someone reading it as their Claude session's headroom.
   const accounts = fleetAccounts([
     machine('host-a', [
-      row('agent-a', 'one@example.test', null, limits(91, '2026-09-01T09:59:00.000Z'), 'chatgpt'),
-      row('agent-b', 'one@example.test', null, limits(10, '2026-09-01T09:00:00.000Z'), 'claude'),
+      row(
+        'agent-a',
+        'one@example.test',
+        null,
+        limits(91, '2026-09-01T09:59:00.000Z'),
+        'chatgpt',
+      ),
+      row(
+        'agent-b',
+        'one@example.test',
+        null,
+        limits(10, '2026-09-01T09:00:00.000Z'),
+        'claude',
+      ),
     ]),
   ]);
   expect(accounts).toHaveLength(2);
@@ -155,14 +188,25 @@ test('one address on two providers is two plans, never one row showing the last 
     ['claude', 10],
   ]);
   const lines = accountLines(
-    [
-      machine('host-a', [
-        row('agent-a', 'one@example.test', null, limits(91, '2026-09-01T09:59:00.000Z'), 'chatgpt'),
-      ]),
-    ],
+    fleetAccounts(
+      [
+        machine('host-a', [
+          row(
+            'agent-a',
+            'one@example.test',
+            null,
+            limits(91, '2026-09-01T09:59:00.000Z'),
+            'chatgpt',
+          ),
+        ]),
+      ],
+      NOW,
+    ),
     NOW,
   );
-  expect(lines[1]).toBe('  one@example.test (chatgpt) [max]  cost unknown  host-a:agent-a');
+  expect(lines[1]).toBe(
+    '  one@example.test (chatgpt) [max]  cost unknown  host-a:agent-a',
+  );
 });
 
 test('the JSON answer states what is only true at read time, so a consumer need not use a clock', () => {
@@ -207,10 +251,12 @@ test('FleetAccountSchema rejects raw firstParty and fleetAccounts merges legacy 
     limits: null,
   };
   expect(FleetAccountSchema.safeParse(base).success).toBe(true);
-  expect(FleetAccountSchema.safeParse({ ...base, provider: 'firstParty' }).success).toBe(false);
-  expect(FleetAccountSchema.safeParse({ ...base, id: 'firstParty:one@example.test' }).success).toBe(
+  expect(FleetAccountSchema.safeParse({ ...base, provider: 'firstParty' }).success).toBe(
     false,
   );
+  expect(
+    FleetAccountSchema.safeParse({ ...base, id: 'firstParty:one@example.test' }).success,
+  ).toBe(false);
 
   // One-release rolling window: an un-restarted peer/supervisor still reporting `firstParty`
   // merges cleanly with a current `claude` session under one `claude:<email>` account.
@@ -225,7 +271,13 @@ test('FleetAccountSchema rejects raw firstParty and fleetAccounts merges legacy 
       ),
     ]),
     machine('host-b', [
-      row('agent-new', 'one@example.test', 0.75, limits(55, '2026-09-01T09:30:00.000Z'), 'claude'),
+      row(
+        'agent-new',
+        'one@example.test',
+        0.75,
+        limits(55, '2026-09-01T09:30:00.000Z'),
+        'claude',
+      ),
     ]),
   ]);
   expect(merged).toHaveLength(1);
@@ -255,7 +307,7 @@ test('FleetAccountSchema rejects raw firstParty and fleetAccounts merges legacy 
         checksOverdue: false,
       },
       sessions: [
-        {
+        standIn({
           name: 'agent-old',
           agent: 'claude',
           state: 'idle',
@@ -268,7 +320,7 @@ test('FleetAccountSchema rejects raw firstParty and fleetAccounts merges legacy 
             subscription: 'Claude Max',
             provider: 'firstParty',
           },
-        } as never,
+        }),
       ],
       profiles: [
         {
@@ -381,13 +433,17 @@ test('fleetAccounts never lets a newer frozen statusline downgrade an authoritat
   const [ab] = fleetAccounts(
     [
       machine('host-a', [row('agent-a', 'one@example.test', null, probeHostA, 'claude')]),
-      machine('host-b', [row('agent-b', 'one@example.test', null, staleStatuslineHostB, 'claude')]),
+      machine('host-b', [
+        row('agent-b', 'one@example.test', null, staleStatuslineHostB, 'claude'),
+      ]),
     ],
     NOW,
   );
   const [ba] = fleetAccounts(
     [
-      machine('host-b', [row('agent-b', 'one@example.test', null, staleStatuslineHostB, 'claude')]),
+      machine('host-b', [
+        row('agent-b', 'one@example.test', null, staleStatuslineHostB, 'claude'),
+      ]),
       machine('host-a', [row('agent-a', 'one@example.test', null, probeHostA, 'claude')]),
     ],
     NOW,
@@ -396,7 +452,11 @@ test('fleetAccounts never lets a newer frozen statusline downgrade an authoritat
     expect(account?.limits?.source).toBe('probe');
     expect(account?.limits?.observedAt).toBe(probeHostA.observedAt);
     expect(account?.limits?.plan).toBe('max');
-    expect(account?.limits?.windows.find((w) => w.key === 'seven_day')?.percent).toBe(100);
-    expect(account?.limits?.windows.find((w) => w.key === 'model_scoped:Fable')?.percent).toBe(44);
+    expect(account?.limits?.windows.find((w) => w.key === 'seven_day')?.percent).toBe(
+      100,
+    );
+    expect(
+      account?.limits?.windows.find((w) => w.key === 'model_scoped:Fable')?.percent,
+    ).toBe(44);
   }
 });

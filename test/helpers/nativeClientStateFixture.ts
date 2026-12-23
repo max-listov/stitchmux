@@ -1,9 +1,14 @@
 import type { Key } from 'ink';
 import type { ContentRecord } from '../../src/content/schema.ts';
 import type { ControlNativeSnapshot } from '../../src/control/schema/native.ts';
-import { utf8ByteLength } from '../../src/control/schema/nativeStreamWire.ts';
+import { type ConversationEntry, storedEntries } from '../../src/conversation/entries.ts';
 import type { RuntimeCapabilities } from '../../src/runtime/capabilities.ts';
 import type { SlashCommandContext } from '../../src/tui/native/commands.ts';
+import {
+  storedMessages,
+  unstoredEntries,
+  withoutReasoning,
+} from '../../src/tui/native/timeline.ts';
 import type {
   ControlTranscriptResult,
   ManagedPeerTarget,
@@ -12,6 +17,7 @@ import type {
   NativePendingItem,
 } from '../../src/tui/native/types.ts';
 import type { TranscriptMessage } from '../../src/types.ts';
+import { utf8ByteLength } from '../../src/util/redactText.ts';
 
 export const TARGET: ManagedPeerTarget = {
   kind: 'managed',
@@ -93,7 +99,9 @@ export function makeRecord(overrides: Partial<ContentRecord>): ContentRecord {
   };
 }
 
-export function makeTerminalRecord(overrides: Partial<ContentRecord> = {}): ContentRecord {
+export function makeTerminalRecord(
+  overrides: Partial<ContentRecord> = {},
+): ContentRecord {
   return makeRecord({
     kind: 'terminal',
     operation: 'lifecycle',
@@ -184,13 +192,24 @@ export function makeTranscript(
       name: 'agent-a',
       uuid: TARGET.threadId,
       rc: 'host-a:agent-a',
-      dir: '/Users/u/work',
+      dir: '/Users/user/work',
       machine: 'host-a',
     },
-    source: { kind: 'claude', path: '/Users/u/work/t.jsonl', available: true, error: null },
+    source: {
+      kind: 'claude',
+      path: '/Users/user/work/t.jsonl',
+      available: true,
+      error: null,
+    },
     cursor: { opaque: null, line, byteOffset: null, mtimeMs: null },
     window: { firstLine: 1, lastLine: line ?? 0, reachedStart: true, earlierFiles: 0 },
-    stats: { messages: messages.length, user: 0, assistant: 0, toolCalls: 0, thinking: 0 },
+    stats: {
+      messages: messages.length,
+      user: 0,
+      assistant: 0,
+      toolCalls: 0,
+      thinking: 0,
+    },
     messages,
   };
 }
@@ -295,4 +314,11 @@ export function makeCmdContext(
     },
   };
   return { ctx, notices, slept: () => didSleep, woke: () => didWake };
+}
+
+/** What the client's screen is built from: the stored conversation, then what is not stored yet. */
+export function shownEntries(state: NativeClientState): readonly ConversationEntry[] {
+  const stored = storedEntries(storedMessages(state));
+  const entries = [...stored.entries, ...unstoredEntries(state, stored)];
+  return state.showReasoning ? entries : withoutReasoning(entries);
 }

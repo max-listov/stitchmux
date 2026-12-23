@@ -1,12 +1,20 @@
 #!/usr/bin/env bun
 
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Glob } from 'bun';
 import { z } from 'zod';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
+import { processEnv } from '../src/env.ts';
 import { loadPendingSessions } from '../src/session/pending.ts';
 import { loadSessions } from '../src/session/registry.ts';
 import { readSession } from '../src/session-reader.ts';
@@ -32,7 +40,10 @@ const RpcMessageSchema = z.looseObject({
 
 type CommandResult = { code: number; stdout: string; stderr: string };
 type Rollout = { path: string; id: string; source: unknown; forkedFrom: string | null };
-type PendingRequest = { resolve: (value: unknown) => void; reject: (error: Error) => void };
+type PendingRequest = {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+};
 
 async function withTimeout<T>(
   promise: Promise<T>,
@@ -52,7 +63,8 @@ async function withTimeout<T>(
 
 function cleanEnv(overrides: Record<string, string>): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(processEnv))
+    if (value !== undefined) env[key] = value;
   return { ...env, ...overrides };
 }
 
@@ -145,19 +157,32 @@ function startAppServer(codexBin: string, env: Record<string, string>) {
     } catch {
       // The process may already have closed its input.
     }
-    let code = await Promise.race([child.exited, Bun.sleep(EXIT_TIMEOUT_MS).then(() => null)]);
+    let code = await Promise.race([
+      child.exited,
+      Bun.sleep(EXIT_TIMEOUT_MS).then(() => null),
+    ]);
     if (code === null) {
       child.kill('SIGTERM');
-      code = await Promise.race([child.exited, Bun.sleep(EXIT_TIMEOUT_MS).then(() => null)]);
+      code = await Promise.race([
+        child.exited,
+        Bun.sleep(EXIT_TIMEOUT_MS).then(() => null),
+      ]);
     }
     if (code === null) {
       child.kill('SIGKILL');
-      code = await Promise.race([child.exited, Bun.sleep(EXIT_TIMEOUT_MS).then(() => null)]);
+      code = await Promise.race([
+        child.exited,
+        Bun.sleep(EXIT_TIMEOUT_MS).then(() => null),
+      ]);
     }
     if (code === null) throw new Error('app-server did not terminate');
-    for (const request of pending.values()) request.reject(new Error('app-server terminated'));
+    for (const request of pending.values())
+      request.reject(new Error('app-server terminated'));
     pending.clear();
-    await Promise.race([Promise.allSettled([stdoutDone, stderrDone]), Bun.sleep(EXIT_TIMEOUT_MS)]);
+    await Promise.race([
+      Promise.allSettled([stdoutDone, stderrDone]),
+      Bun.sleep(EXIT_TIMEOUT_MS),
+    ]);
   }
 
   return { initialize, request, terminate };
@@ -166,7 +191,8 @@ function startAppServer(codexBin: string, env: Record<string, string>) {
 async function main(): Promise<void> {
   const codexBin = Bun.which('codex');
   const tmuxBin = Bun.which('tmux');
-  if (codexBin === null || tmuxBin === null) throw new Error('probe requires codex and tmux');
+  if (codexBin === null || tmuxBin === null)
+    throw new Error('probe requires codex and tmux');
   const resolvedCodexBin = codexBin;
   const cli = join(import.meta.dir, '..', 'src', 'cli.ts');
   const allSessions = [
@@ -282,7 +308,14 @@ async function main(): Promise<void> {
         `${name} startup screen`,
         async () => {
           if (tmux === null) return false;
-          const captured = await tmux('capture-pane', '-p', '-t', `=${name}:0.0`, '-S', '-40');
+          const captured = await tmux(
+            'capture-pane',
+            '-p',
+            '-t',
+            `=${name}:0.0`,
+            '-S',
+            '-40',
+          );
           if (captured.code !== 0) return false;
           if (captured.stdout.includes('Do you trust the contents of this directory?')) {
             const approved = await tmux('send-keys', '-t', `=${name}:0.0`, '1', 'Enter');
@@ -301,11 +334,19 @@ async function main(): Promise<void> {
       workspace,
       'Reply exactly SOURCE_READY. Do not use tools.',
     ]);
-    await waitFor('ordinary source TUI rollout', () => rollouts().length === 1, COMMAND_TIMEOUT_MS);
+    await waitFor(
+      'ordinary source TUI rollout',
+      () => rollouts().length === 1,
+      COMMAND_TIMEOUT_MS,
+    );
     const source = rollouts()[0];
     if (source === undefined || source.source !== 'cli')
       throw new Error('source was not an ordinary CLI TUI thread');
-    await waitFor('source turn', () => hasExactAssistant(source, 'SOURCE_READY'), TURN_TIMEOUT_MS);
+    await waitFor(
+      'source turn',
+      () => hasExactAssistant(source, 'SOURCE_READY'),
+      TURN_TIMEOUT_MS,
+    );
     if (!(await hasTmuxSession('source-owner')))
       throw new Error('source owner exited unexpectedly');
     await Bun.sleep(500);
@@ -333,9 +374,14 @@ async function main(): Promise<void> {
       throw new Error('stitchmux adopted a thread whose writer was already held');
     if (loadSessions(machine).some((session) => session.name === 'managed-held'))
       throw new Error('held adopt left a ready registry row');
-    if (loadPendingSessions(machine).some((pending) => pending.session.name === 'managed-held'))
+    if (
+      loadPendingSessions(machine).some(
+        (pending) => pending.session.name === 'managed-held',
+      )
+    )
       throw new Error('held adopt left a pending row');
-    if (await hasTmuxSession('managed-held')) throw new Error('held adopt left a tmux pane');
+    if (await hasTmuxSession('managed-held'))
+      throw new Error('held adopt left a tmux pane');
 
     const stitchmuxFork = await boundedRun(
       ['bun', cli, 'adopt', 'codex', source.id, 'managed-fork', '--fork'],
@@ -354,7 +400,9 @@ async function main(): Promise<void> {
     const fork = rollouts().find((rollout) => rollout.forkedFrom === source.id);
     if (fork === undefined || fork.id === source.id)
       throw new Error('stitchmux native fork did not create a distinct thread');
-    const managedFork = loadSessions(machine).find((session) => session.name === 'managed-fork');
+    const managedFork = loadSessions(machine).find(
+      (session) => session.name === 'managed-fork',
+    );
     if (managedFork?.uuid !== fork.id || managedFork.agent !== 'codex')
       throw new Error('stitchmux fork promotion did not pin the provider UUID');
     const sourceOwnerAliveDuringFork = await hasTmuxSession('source-owner');
@@ -364,7 +412,14 @@ async function main(): Promise<void> {
       'managed fork ready for a follow-up turn',
       async () => {
         if (tmux === null) return false;
-        const pane = await tmux('capture-pane', '-p', '-t', '=managed-fork:0.0', '-S', '-40');
+        const pane = await tmux(
+          'capture-pane',
+          '-p',
+          '-t',
+          '=managed-fork:0.0',
+          '-S',
+          '-40',
+        );
         return pane.code === 0 && pane.stdout.includes('›');
       },
       TURN_TIMEOUT_MS,
@@ -394,19 +449,34 @@ async function main(): Promise<void> {
       'managed fork ready after history check',
       async () => {
         if (tmux === null) return false;
-        const pane = await tmux('capture-pane', '-p', '-t', '=managed-fork:0.0', '-S', '-40');
+        const pane = await tmux(
+          'capture-pane',
+          '-p',
+          '-t',
+          '=managed-fork:0.0',
+          '-S',
+          '-40',
+        );
         return pane.code === 0 && pane.stdout.includes('›');
       },
       TURN_TIMEOUT_MS,
     );
     await Bun.sleep(1_000);
     const forkTurn = await boundedRun(
-      ['bun', cli, 'send', 'managed-fork', 'Reply exactly STITCHMUX_FORK_READY. Do not use tools.'],
+      [
+        'bun',
+        cli,
+        'send',
+        'managed-fork',
+        'Reply exactly STITCHMUX_FORK_READY. Do not use tools.',
+      ],
       env,
       COMMAND_TIMEOUT_MS,
     );
     if (forkTurn.code !== 0)
-      throw new Error(`stitchmux fork follow-up send failed: ${forkTurn.stdout}${forkTurn.stderr}`);
+      throw new Error(
+        `stitchmux fork follow-up send failed: ${forkTurn.stdout}${forkTurn.stderr}`,
+      );
     await waitFor(
       'fork-only assistant turn',
       () => hasExactAssistant(fork, 'STITCHMUX_FORK_READY'),
@@ -435,7 +505,9 @@ async function main(): Promise<void> {
     );
     if (appServerHeldAdopt.code === 0)
       throw new Error('stitchmux adopted a thread held by App Server');
-    if (loadSessions(machine).some((session) => session.name === 'managed-appserver-held')) {
+    if (
+      loadSessions(machine).some((session) => session.name === 'managed-appserver-held')
+    ) {
       throw new Error('App Server conflict left a ready registry row');
     }
     if (
@@ -455,8 +527,12 @@ async function main(): Promise<void> {
       TURN_TIMEOUT_MS,
     );
     if (coldAdopt.code !== 0)
-      throw new Error(`stitchmux cold adopt failed: ${coldAdopt.stdout}${coldAdopt.stderr}`);
-    const managedAdopt = loadSessions(machine).find((session) => session.name === 'managed-adopt');
+      throw new Error(
+        `stitchmux cold adopt failed: ${coldAdopt.stdout}${coldAdopt.stderr}`,
+      );
+    const managedAdopt = loadSessions(machine).find(
+      (session) => session.name === 'managed-adopt',
+    );
     if (managedAdopt?.uuid !== source.id || managedAdopt.agent !== 'codex')
       throw new Error('cold adopt did not preserve the source UUID');
     if (!(await hasTmuxSession('managed-adopt')))
@@ -477,7 +553,7 @@ async function main(): Promise<void> {
       sourceOwnerAliveDuringFork: true,
       sourceUnchangedByFork: true,
       stitchmuxColdAdoptPreservedUuid: true,
-      filesKept: process.env.STITCHMUX_PROBE_KEEP === '1',
+      filesKept: processEnv.STITCHMUX_PROBE_KEEP === '1',
     };
   } catch (error) {
     primaryError = error;
@@ -520,8 +596,10 @@ async function main(): Promise<void> {
   }
   if (root !== null) {
     try {
-      if (process.env.STITCHMUX_PROBE_KEEP !== '1') rmSync(root, { recursive: true, force: true });
-      else if (!existsSync(root)) throw new Error('KEEP requested but probe files are missing');
+      if (processEnv.STITCHMUX_PROBE_KEEP !== '1')
+        rmSync(root, { recursive: true, force: true });
+      else if (!existsSync(root))
+        throw new Error('KEEP requested but probe files are missing');
     } catch (error) {
       cleanupErrors.push(error);
     }

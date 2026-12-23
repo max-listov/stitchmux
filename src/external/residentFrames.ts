@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { jsonEqual } from '../util/jsonEqual.ts';
-import { type ExternalStatusSnapshot, ExternalStatusSnapshotSchema } from './residentSchema.ts';
+import {
+  type ExternalStatusSnapshot,
+  ExternalStatusSnapshotSchema,
+} from './residentSchema.ts';
 
 /**
  * The external status stream, carried by change.
@@ -46,7 +49,11 @@ export function applyExternalStatusFrame(
   frame: ExternalStatusFrame,
 ): ExternalStatusSnapshot | null {
   if (frame.frame === 'snapshot') return frame.snapshot;
-  if (held === null || held.generation !== frame.generation || held.sequence !== frame.after)
+  if (
+    held === null ||
+    held.generation !== frame.generation ||
+    held.sequence !== frame.after
+  )
     return null;
   return {
     ...held,
@@ -54,7 +61,8 @@ export function applyExternalStatusFrame(
     observedAt: frame.observedAt,
     expiresAt: frame.expiresAt,
     sessions: held.sessions.map((row) =>
-      row.turnState.observedAt === held.observedAt && row.turnState.expiresAt === held.expiresAt
+      row.turnState.observedAt === held.observedAt &&
+      row.turnState.expiresAt === held.expiresAt
         ? {
             ...row,
             turnState: {

@@ -10,7 +10,8 @@ import {
   type UsageQuery,
   UsageQuerySchema,
 } from './schema.ts';
-import { isSqliteBusy, type UsageStore } from './store.ts';
+import { isSqliteBusy } from './sqliteBusy.ts';
+import type { UsageStore } from './store.ts';
 
 const CacheSchema = z
   .object({
@@ -25,12 +26,19 @@ const CacheSchema = z
 type Cache = z.infer<typeof CacheSchema>;
 const BodySchema = z.object({ body: z.string() });
 
-function apply(store: UsageStore, key: string, cache: Cache, fact: UsageFact, sign: number) {
+function apply(
+  store: UsageStore,
+  key: string,
+  cache: Cache,
+  fact: UsageFact,
+  sign: number,
+) {
   if (fact.counterAmbiguous) cache.ambiguousCount += sign;
   if (fact.at === null) addUsage(cache.unattributed, fact, sign);
   const q = cache.query;
   if (fact.at === null && (q.since || q.until)) return;
-  if (fact.at && ((q.since && fact.at < q.since) || (q.until && fact.at >= q.until))) return;
+  if (fact.at && ((q.since && fact.at < q.since) || (q.until && fact.at >= q.until)))
+    return;
   addUsage(cache.self, fact, sign);
   const shape = usageBucket(fact, q.timezone);
   const bucketKey = JSON.stringify(shape);
@@ -59,7 +67,9 @@ export function updateUsageCaches(
   next: UsageFact,
   sequence: number,
 ) {
-  const rows = store.db.query("SELECT key,body FROM metadata WHERE key LIKE 'query:%'").all();
+  const rows = store.db
+    .query("SELECT key,body FROM metadata WHERE key LIKE 'query:%'")
+    .all();
   for (const raw of rows) {
     const row = z.object({ key: z.string(), body: z.string() }).parse(raw);
     const cache = CacheSchema.parse(JSON.parse(row.body));
@@ -75,10 +85,21 @@ const CursorSchema = z
   .strict();
 export function queryKey(query: UsageQuery, identity = '') {
   return createHash('sha256')
-    .update(JSON.stringify([identity, query.since ?? null, query.until ?? null, query.timezone]))
+    .update(
+      JSON.stringify([
+        identity,
+        query.since ?? null,
+        query.until ?? null,
+        query.timezone,
+      ]),
+    )
     .digest('hex');
 }
-export function pageOffset(cursor: string | null, key: string, revision: string): number | null {
+export function pageOffset(
+  cursor: string | null,
+  key: string,
+  revision: string,
+): number | null {
   if (!cursor) return 0;
   try {
     const p = CursorSchema.parse(JSON.parse(Buffer.from(cursor, 'base64url').toString()));
@@ -112,9 +133,9 @@ function aggregateUsageImpl(store: UsageStore, query: UsageQuery) {
 
 function aggregate(store: UsageStore, query: UsageQuery, writable: boolean) {
   {
-    const revision = String(store.revision()),
-      key = queryKey(query, store.identity),
-      cacheKey = `query:${key}`;
+    const revision = String(store.revision());
+    const key = queryKey(query, store.identity);
+    const cacheKey = `query:${key}`;
     let cache = store.read(cacheKey, CacheSchema);
     if (!cache && !writable)
       cache = {
@@ -137,7 +158,9 @@ function aggregate(store: UsageStore, query: UsageQuery, writable: boolean) {
       const count = z
         .object({ n: z.number() })
         .parse(
-          store.db.query("SELECT COUNT(*) AS n FROM metadata WHERE key LIKE 'query:%'").get(),
+          store.db
+            .query("SELECT COUNT(*) AS n FROM metadata WHERE key LIKE 'query:%'")
+            .get(),
         ).n;
       if (count >= 32) {
         const victim = store.db
@@ -162,8 +185,8 @@ function aggregate(store: UsageStore, query: UsageQuery, writable: boolean) {
       cache.complete = rows.length <= 500;
       store.write(cacheKey, cache);
     }
-    const offset = pageOffset(query.cursor, key, revision),
-      start = offset ?? 0;
+    const offset = pageOffset(query.cursor, key, revision);
+    const start = offset ?? 0;
     const rows = store.db
       .query('SELECT body FROM buckets WHERE query=? ORDER BY key LIMIT ? OFFSET ?')
       .all(cacheKey, query.limit + 1, start);

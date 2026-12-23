@@ -35,7 +35,10 @@ export type Packed = z.infer<typeof PackedSchema>;
 const DIGEST_HEX = 16;
 
 export function rowDigest(row: unknown): string {
-  return createHash('sha256').update(JSON.stringify(row)).digest('hex').slice(0, DIGEST_HEX);
+  return createHash('sha256')
+    .update(JSON.stringify(row))
+    .digest('hex')
+    .slice(0, DIGEST_HEX);
 }
 
 /** The `--known` value: the digests a reader holds, comma-joined. */
@@ -73,7 +76,9 @@ export function unpack(
 ): unknown[] | null {
   const rows: unknown[] = [];
   for (const [index, digest] of packed.refs.entries()) {
-    const stable = Object.hasOwn(packed.items, digest) ? packed.items[digest] : held[digest];
+    const stable = Object.hasOwn(packed.items, digest)
+      ? packed.items[digest]
+      : held[digest];
     if (stable === undefined) return null;
     rows.push(join === undefined ? stable : join(stable, packed.volatile?.[index]));
   }
@@ -100,13 +105,17 @@ export function peerHeldDir(): string {
   return join(CACHE_DIR, 'peer-reads');
 }
 
-export function loadPeerHeld(machine: string, kind: 'list' | 'identities' | 'chat-log'): PeerHeld {
+export function loadPeerHeld(
+  machine: string,
+  kind: 'list' | 'identities' | 'chat-log',
+): PeerHeld {
   const dir = peerHeldDir();
   const file = join(dir, `${machine}.${kind}.json`);
   let rows: Record<string, unknown> = {};
   try {
     if (existsSync(file))
-      rows = HeldFileSchema.safeParse(JSON.parse(readFileSync(file, 'utf8'))).data?.rows ?? {};
+      rows =
+        HeldFileSchema.safeParse(JSON.parse(readFileSync(file, 'utf8'))).data?.rows ?? {};
   } catch {
     // A cache that cannot be read is a cache that holds nothing: the peer then sends every row.
   }

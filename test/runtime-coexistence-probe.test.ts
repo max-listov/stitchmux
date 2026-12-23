@@ -46,7 +46,11 @@ test('pickup acceptance services approvals arriving after the round trip', async
         expect(input.requestId).toBe('late-approval');
         expect(input.decision).toBe('accept');
         approved = true;
-        return { operationId: input.operationId, requestId: input.requestId, outcome: 'submitted' };
+        return {
+          operationId: input.operationId,
+          requestId: input.requestId,
+          outcome: 'submitted',
+        };
       },
       'session.wait': async ({ target }) => {
         waits++;
@@ -68,7 +72,11 @@ test('pickup acceptance does not turn failure into successful completion', async
         'native.respond': async () => {
           throw new Error('Unexpected approval');
         },
-        'session.wait': async ({ target }) => ({ target, state: null, outcome: 'failed' }),
+        'session.wait': async ({ target }) => ({
+          target,
+          state: null,
+          outcome: 'failed',
+        }),
       },
       targets,
       Date.now() + 1_000,

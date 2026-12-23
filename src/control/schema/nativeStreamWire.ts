@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { managedPeerKey } from '../../chat/identity.ts';
 import { ManagedPeerSchema } from '../../chat/identitySchema.ts';
+import { ContentCursorSchema } from '../../content/schema.ts';
 import { utf8ByteLength } from '../../util/redactText.ts';
-import { ControlNativeCursorSchema } from './native.ts';
 import { refusals } from './refusals.ts';
 
 export const STITCHMUX_NATIVE_STREAM_PROFILE = 'stitchmux-native';
@@ -27,16 +27,15 @@ export const STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES = 4096;
  * to pre-empt a limit we cannot read.
  */
 export const STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES = 32 * 1024;
-export const STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES = STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES * 2;
+export const STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES =
+  STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES * 2;
 export const STITCHMUX_NATIVE_STREAM_HEARTBEAT_MS = 2000;
-
-export { utf8ByteLength };
 
 const ControlNativeStreamCursorPayloadSchema = z
   .object({
     v: z.literal(2),
     target: ManagedPeerSchema,
-    cursor: ControlNativeCursorSchema,
+    cursor: ContentCursorSchema,
   })
   .strict();
 
@@ -52,10 +51,12 @@ export const ControlNativeStreamRequestSchema = z
     cursor: ControlNativeStreamCursorTokenSchema.nullable().default(null),
   })
   .strict();
-export type ControlNativeStreamRequest = z.output<typeof ControlNativeStreamRequestSchema>;
+export type ControlNativeStreamRequest = z.output<
+  typeof ControlNativeStreamRequestSchema
+>;
 
-export const ControlNativeStreamCursorSchema = ControlNativeStreamCursorTokenSchema.transform(
-  (token, ctx) => {
+export const ControlNativeStreamCursorSchema =
+  ControlNativeStreamCursorTokenSchema.transform((token, ctx) => {
     try {
       const encoded = token.slice(4).replace(/-/g, '+').replace(/_/g, '/');
       const padding = '='.repeat((4 - (encoded.length % 4)) % 4);
@@ -68,8 +69,7 @@ export const ControlNativeStreamCursorSchema = ControlNativeStreamCursorTokenSch
       ctx.addIssue({ code: 'custom', message: 'invalid native stream cursor' });
       return z.NEVER;
     }
-  },
-);
+  });
 
 /**
  * The bytes a consumer actually reads: the serialized frame plus the newline that delimits it.
@@ -95,7 +95,8 @@ export const ControlNativeStreamFrameSchema = z
   // received the same line and died again — a retry loop that cannot converge, because a retry
   // makes nothing smaller. A conversation showed as queued for twenty-two hours behind it.
   .refine(
-    (frame) => controlNativeStreamFrameBytes(frame) <= STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
+    (frame) =>
+      controlNativeStreamFrameBytes(frame) <= STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
     'native stream frame exceeds the line budget',
   )
   // And the payload separately, because the transport checks it separately. Two ceilings on two
@@ -109,7 +110,7 @@ export type ControlNativeStreamFrame = z.infer<typeof ControlNativeStreamFrameSc
 
 export function encodeControlNativeStreamCursor(
   target: z.output<typeof ManagedPeerSchema>,
-  cursor: z.output<typeof ControlNativeCursorSchema>,
+  cursor: z.output<typeof ContentCursorSchema>,
 ): string {
   const payload = JSON.stringify(
     ControlNativeStreamCursorPayloadSchema.parse({ v: 2, target, cursor }),
@@ -123,7 +124,7 @@ export function encodeControlNativeStreamCursor(
 export function readControlNativeStreamCursor(
   token: string | null,
   target: z.output<typeof ManagedPeerSchema>,
-): z.output<typeof ControlNativeCursorSchema> | null {
+): z.output<typeof ContentCursorSchema> | null {
   if (token === null) return null;
   const parsed = ControlNativeStreamCursorSchema.safeParse(token);
   if (!parsed.success)
@@ -169,7 +170,9 @@ export const StitchMuxNativeStreamProfileSchema = z
     timeoutMs: z.literal(900_000),
     maxBytes: z.literal(64 * 1024 * 1024),
     concurrency: z.literal(4),
-    format: z.object({ mode: z.literal('ndjson'), stableCursor: z.literal(true) }).strict(),
+    format: z
+      .object({ mode: z.literal('ndjson'), stableCursor: z.literal(true) })
+      .strict(),
   })
   .strict();
 

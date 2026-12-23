@@ -1,170 +1,183 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
-import { generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { CliBuildManifestSchema, verifyCliManifest } from 'stitchkit/cli';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { sealReleaseSet } from '../scripts/installer/releaseSet.ts';
 import { APP_BUNDLE } from '../src/config/paths.ts';
-import { releaseDocument } from '../src/release/document.ts';
-import { RELEASE_KEYS, releaseTrust } from '../src/release/trust.ts';
-import { downloadVerifyApply, type FetchedRelease, restoreBackup } from '../src/release/update.ts';
-import type { MachineConfig } from '../src/types.ts';
+import { product } from '../src/product.ts';
+import { restoreBackup } from '../src/release/installBundle.ts';
+import { folderFiles } from '../src/release/releaseFiles.ts';
+import { type ReleaseSet, readReleaseSet } from '../src/release/releaseSet.ts';
+import { RELEASE_KEY_ID, releaseKeys } from '../src/release/trust.ts';
+import { applyRelease, fetchRelease } from '../src/release/update.ts';
+import { makeMachine } from './helpers.ts';
+import { fakeBundle, releaseKey, sealedRelease, serveRelease } from './releaseFixture.ts';
 
-// The real update path, through stitchkit's `applyCliUpdate`, against a signed release served over
-// HTTP. Loopback is a private host, so the test lifts the SSRF boundary the way a self-hosted feed
-// would, and trusts its own key the way `releaseTrustKeys` lets such a feed.
-function keyPair(): { privateKey: string; publicKey: string } {
-  const pair = generateKeyPairSync('ed25519');
-  return {
-    privateKey: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
-    publicKey: pair.publicKey
-      .export({ type: 'spki', format: 'der' })
-      .subarray(-32)
-      .toString('base64'),
-  };
-}
-const ours = keyPair();
-const theirs = keyPair();
-const trust = { keys: { 'test-key': ours.publicKey } };
+// The real update path against a signed release served over HTTP. Loopback is a private host, so the
+// machine allows it and trusts its own key, the way a self-hosted feed does.
+const ours = releaseKey();
+const theirs = releaseKey();
+let folder = '';
+const feed = serveRelease(() => folder);
+afterAll(() => feed.stop());
 
-const bundles = new Map<string, string>();
-let bundleRequests = 0;
-const server = Bun.serve({
-  hostname: '127.0.0.1',
-  port: 0,
-  fetch: (req) => {
-    bundleRequests++;
-    const body = bundles.get(new URL(req.url).pathname);
-    return body === undefined ? new Response('missing', { status: 404 }) : new Response(body);
-  },
+const machine = makeMachine({
+  releaseUrl: feed.url,
+  releaseAllowPrivateHosts: true,
+  releaseTrustKeys: { 'test-key': ours.publicKey },
 });
-afterAll(() => server.stop(true));
+const live = () => readFileSync(APP_BUNDLE, 'utf8');
+const sha256 = (text: string) =>
+  new Bun.CryptoHasher('sha256').update(text).digest('hex');
 
-const m = {} as MachineConfig;
-const sha256 = (text: string) => new Bun.CryptoHasher('sha256').update(text).digest('hex');
-const bundleFor = (version: string) => `console.log('stitchmux ${version}');\n`;
+async function published(version: string, bundle = fakeBundle(version), key = ours) {
+  folder = await sealedRelease({ version, bundle, key });
+  return await fetchRelease(machine, feed.url);
+}
 
-function release(
-  path: string,
-  body: string,
-  version: string,
-  privateKey: string | null = ours.privateKey,
-): FetchedRelease {
-  bundles.set(path, body);
-  const document = releaseDocument({
-    version,
-    notes: '',
-    url: `http://127.0.0.1:${server.port}${path}`,
-    bundle: new TextEncoder().encode(body),
-    commit: 'test',
-    builtAt: new Date().toISOString(),
-    ...(privateKey === null ? {} : { signing: { keyId: 'test-key', privateKey } }),
-  });
-  return {
-    version,
-    notes: '',
-    url: document.url as string,
-    sha256: document.sha256 as string,
-    manifest: CliBuildManifestSchema.parse(document),
-  };
+function proven(release: ReleaseSet | string): ReleaseSet {
+  if (typeof release === 'string') throw new Error(release);
+  return release;
 }
 
 beforeEach(() => {
   rmSync(dirname(APP_BUNDLE), { recursive: true, force: true });
   mkdirSync(dirname(APP_BUNDLE), { recursive: true });
-  writeFileSync(APP_BUNDLE, bundleFor('1.0.0'));
-  bundleRequests = 0;
+  writeFileSync(APP_BUNDLE, fakeBundle('1.0.0'));
+  feed.requests.length = 0;
 });
-
-const opts = { bounce: false, allowPrivateHosts: true, trust };
 
 test('an update installs the release, keeps the predecessor and rolls back to it', async () => {
-  const next = release('/good.js', bundleFor('1.1.0'), '1.1.0');
-  expect(await downloadVerifyApply(m, next, opts)).toBeNull();
-  expect(readFileSync(APP_BUNDLE, 'utf8')).toBe(bundleFor('1.1.0'));
-  expect(readFileSync(`${APP_BUNDLE}.bak`, 'utf8')).toBe(bundleFor('1.0.0'));
-  expect(readFileSync(`${APP_BUNDLE}.bak.sha256`, 'utf8')).toBe(sha256(bundleFor('1.0.0')));
+  const next = proven(await published('1.1.0'));
+  expect(await applyRelease(next)).toBeNull();
+  expect(live()).toBe(fakeBundle('1.1.0'));
+  expect(readFileSync(`${APP_BUNDLE}.bak`, 'utf8')).toBe(fakeBundle('1.0.0'));
+  expect(readFileSync(`${APP_BUNDLE}.bak.sha256`, 'utf8')).toBe(
+    sha256(fakeBundle('1.0.0')),
+  );
 
   // Installing the same release again must not overwrite the backup with the live bundle.
-  expect(await downloadVerifyApply(m, next, opts)).toBeNull();
-  expect(readFileSync(`${APP_BUNDLE}.bak`, 'utf8')).toBe(bundleFor('1.0.0'));
+  expect(await applyRelease(next)).toBeNull();
+  expect(readFileSync(`${APP_BUNDLE}.bak`, 'utf8')).toBe(fakeBundle('1.0.0'));
 
   expect(await restoreBackup(APP_BUNDLE)).toBe(true);
-  expect(readFileSync(APP_BUNDLE, 'utf8')).toBe(bundleFor('1.0.0'));
+  expect(live()).toBe(fakeBundle('1.0.0'));
 });
 
-test('a release that is not signed by a trusted key is refused before anything is fetched', async () => {
-  const unsigned = release('/unsigned.js', bundleFor('1.1.0'), '1.1.0', null);
-  expect(await downloadVerifyApply(m, unsigned, opts)).toContain('signature missing');
-  const foreign = release('/foreign.js', bundleFor('1.1.0'), '1.1.0', theirs.privateKey);
-  expect(await downloadVerifyApply(m, foreign, opts)).toContain('signature invalid');
-  const legacy = { ...unsigned, manifest: null };
-  expect(await downloadVerifyApply(m, legacy, opts)).toContain('not a signed build manifest');
-  expect(bundleRequests).toBe(0);
-  expect(readFileSync(APP_BUNDLE, 'utf8')).toBe(bundleFor('1.0.0'));
+test('a machine follows a release by any address beside its files', async () => {
+  await published('1.1.0');
+  const release = await fetchRelease(machine, new URL('any-name.json', feed.url).href);
+  expect(proven(release).manifest.version).toBe('1.1.0');
 });
 
-test('a signed manifest whose asset was swapped after signing is refused', async () => {
-  const signed = release('/swapped.js', bundleFor('1.1.0'), '1.1.0');
-  const manifest = signed.manifest;
-  if (manifest === null) throw new Error('unreachable');
-  const swapped = {
-    ...signed,
-    manifest: {
-      ...manifest,
-      assets: manifest.assets.map((a) => ({ ...a, sha256: sha256(bundleFor('6.6.6')) })),
-    },
-  };
-  expect(await downloadVerifyApply(m, swapped, opts)).toContain('signature invalid');
-  expect(bundleRequests).toBe(0);
+test('a release not signed by a trusted key is refused before its bundle is asked for', async () => {
+  expect(await published('1.1.0', fakeBundle('1.1.0'), theirs)).toContain(
+    'its signature is not by a key StitchMux trusts',
+  );
+  rmSync(join(folder, 'SHA256SUMS.sig'));
+  expect(await fetchRelease(machine, feed.url)).toContain(
+    'SHA256SUMS.sig answers HTTP 404',
+  );
+  expect(feed.requests).not.toContain('stitchmux.js');
+});
+
+test('a manifest changed after signing is refused', async () => {
+  await published('1.1.0');
+  const path = join(folder, 'manifest.json');
+  writeFileSync(path, readFileSync(path, 'utf8').replace('1.1.0', '6.6.6'));
+  expect(await fetchRelease(machine, feed.url)).toContain(
+    'manifest.json has the checksum',
+  );
+});
+
+test('a bundle that is not the published one is refused before anything is replaced', async () => {
+  const release = proven(await published('1.1.0'));
+  writeFileSync(join(folder, 'stitchmux.js'), fakeBundle('1.1.1'));
+  expect(await applyRelease(release)).toContain('stitchmux.js has the checksum');
+  expect(live()).toBe(fakeBundle('1.0.0'));
+});
+
+test('a release in a folder is refused for any damaged file in it', async () => {
+  await published('1.1.0');
+  const read = () =>
+    readReleaseSet({ files: folderFiles(folder), publicKeys: [ours.publicKey] });
+  expect((await read()).manifest.version).toBe('1.1.0');
+  writeFileSync(join(folder, 'install.sh'), '#!/bin/sh\necho other\n');
+  await expect(read()).rejects.toThrow('install.sh has the checksum');
 });
 
 test('a bundle that does not report its version never replaces the live one', async () => {
-  const lying = release('/lying.js', bundleFor('6.6.6'), '1.1.0');
-  const err = await downloadVerifyApply(m, lying, opts);
-  expect(err).toContain('preflight failed');
-  expect(readFileSync(APP_BUNDLE, 'utf8')).toBe(bundleFor('1.0.0'));
+  const lying = proven(await published('1.1.0', fakeBundle('6.6.6')));
+  expect(await applyRelease(lying)).toContain('preflight failed');
+  expect(live()).toBe(fakeBundle('1.0.0'));
   expect(existsSync(`${APP_BUNDLE}.bak`)).toBe(false);
   // Nothing of the candidate is left beside the live bundle.
-  expect(readdirSync(dirname(APP_BUNDLE)).filter((f) => !f.endsWith('.update-lock'))).toEqual([
-    'stitchmux.js',
-  ]);
+  expect(
+    readdirSync(dirname(APP_BUNDLE)).filter((f) => !f.endsWith('.update-lock')),
+  ).toEqual(['stitchmux.js']);
 });
 
-test('bytes that are not the published ones are refused before anything is replaced', async () => {
-  const good = release('/tampered.js', bundleFor('1.1.0'), '1.1.0');
-  bundles.set('/tampered.js', bundleFor('1.1.1'));
-  expect(await downloadVerifyApply(m, good, opts)).not.toBeNull();
-  expect(readFileSync(APP_BUNDLE, 'utf8')).toBe(bundleFor('1.0.0'));
+test('an older release is installed only when a person asks for it', async () => {
+  const older = proven(await published('0.9.0'));
+  expect(await applyRelease(older)).toBe('1.0.0 is installed; 0.9.0 is older');
+  expect(live()).toBe(fakeBundle('1.0.0'));
+  expect(await applyRelease(older, true)).toBeNull();
+  expect(live()).toBe(fakeBundle('0.9.0'));
 });
 
 test('a rollback refuses a backup that is not the one it recorded', async () => {
-  expect(
-    await downloadVerifyApply(m, release('/r.js', bundleFor('1.1.0'), '1.1.0'), opts),
-  ).toBeNull();
-  writeFileSync(`${APP_BUNDLE}.bak`, bundleFor('0.0.1'));
-  await expect(restoreBackup(APP_BUNDLE)).rejects.toThrow();
-  expect(readFileSync(APP_BUNDLE, 'utf8')).toBe(bundleFor('1.1.0'));
+  expect(await applyRelease(proven(await published('1.1.0')))).toBeNull();
+  writeFileSync(`${APP_BUNDLE}.bak`, fakeBundle('0.0.1'));
+  await expect(restoreBackup(APP_BUNDLE)).rejects.toThrow(
+    'is not the bundle that was replaced',
+  );
+  expect(live()).toBe(fakeBundle('1.1.0'));
 });
 
-test('compiled release trust accepts stitchmux-2026-11 and rejects unknown key ids', () => {
-  const keys = releaseTrust(m).keys;
-  const active = keys['stitchmux-2026-11'];
-  expect(active).toBe(RELEASE_KEYS['stitchmux-2026-11']);
-  expect(Buffer.from(active ?? '', 'base64').length).toBe(32);
-  expect(Object.keys(keys)).toEqual(['stitchmux-2026-11']);
+test('a machine trusts the compiled keys and only its own beside them', () => {
+  const compiled = Object.values(product.publicKeys);
+  // The one that signs and a spare: with a single key, losing it would end every update.
+  expect(product.publicKeys[RELEASE_KEY_ID]).toBeDefined();
+  expect(new Set(compiled).size).toBe(2);
+  expect(releaseKeys(makeMachine())).toEqual(compiled);
+  expect(releaseKeys(machine)).toEqual([...compiled, ours.publicKey]);
+});
 
-  const untrustedManifest = CliBuildManifestSchema.parse(
-    releaseDocument({
-      version: '1.1.0',
-      notes: 'unknown key check',
-      url: `${server.url}untrusted.js`,
-      bundle: Buffer.from(bundleFor('1.1.0')),
-      commit: '1'.repeat(40),
-      builtAt: '2026-11-28T00:00:00.000Z',
-      signing: { keyId: 'stitchmux-2026-09', privateKey: theirs.privateKey },
-    }),
-  );
-  expect(verifyCliManifest(untrustedManifest, untrustedManifest.signature, releaseTrust(m))).toBe(
-    'unknown-key',
+test('a release signed with either trusted key is accepted, one signed with a third is not', async () => {
+  const spare = releaseKey();
+  const publicKeys = [ours.publicKey, spare.publicKey];
+  const signedWith = async (key: typeof ours) => {
+    folder = await sealedRelease({ version: '1.1.0', bundle: fakeBundle('1.1.0'), key });
+    return await readReleaseSet({ files: folderFiles(folder), publicKeys });
+  };
+  expect((await signedWith(ours)).manifest.version).toBe('1.1.0');
+  expect((await signedWith(spare)).manifest.version).toBe('1.1.0');
+  await expect(signedWith(theirs)).rejects.toThrow('not by a key StitchMux trusts');
+});
+
+test('a release is sealed with the signing key while the private half of the spare is elsewhere', async () => {
+  const publicKeys = { signing: ours.publicKey, spare: theirs.publicKey };
+  const seal = async (signingKey: string) => {
+    folder = mkdtempSync(join(tmpdir(), 'stitchmux-release-'));
+    writeFileSync(join(folder, 'stitchmux.js'), fakeBundle('1.2.0'));
+    writeFileSync(join(folder, 'install.sh'), '#!/bin/sh\n');
+    const trust = { keyId: 'signing', publicKeys };
+    await sealReleaseSet({ folder, version: '1.2.0', signingKey, trust });
+  };
+  await seal(ours.privateKey);
+  const read = (keys: string[]) =>
+    readReleaseSet({ files: folderFiles(folder), publicKeys: keys, version: '1.2.0' });
+  expect((await read(Object.values(publicKeys))).manifest.version).toBe('1.2.0');
+  await expect(read([theirs.publicKey])).rejects.toThrow('not by a key StitchMux trusts');
+  await expect(seal(theirs.privateKey)).rejects.toThrow(
+    'the private key of signing was not given',
   );
 });

@@ -1,16 +1,14 @@
-import { watch } from 'node:fs';
+import { readFileSync, watch } from 'node:fs';
 import { chatLedgerPath, outboxPath } from '../config/paths.ts';
 import { OutboundSchema } from '../fleet/outbox.ts';
 import type { MachineConfig } from '../types.ts';
+import { errnoCode } from '../util/errno.ts';
+import { jsonlReader, UNREADABLE } from '../util/jsonl.ts';
 import type { LogFrame, LogRow } from './feedSchema.ts';
 import { LOG_FRAME_MAX_BYTES } from './feedSchema.ts';
-import { CHAT_GENERATION } from './messageSchema.ts';
-
-export { type LogFrame, LogFrameSchema } from './feedSchema.ts';
-
-import { readJsonl, UNREADABLE } from '../util/jsonl.ts';
 import { rowFromLedgerRecord, rowFromOutbound } from './fleetLog.ts';
 import { type LedgerSlot, parseRecord } from './ledger.ts';
+import { CHAT_GENERATION } from './messageSchema.ts';
 
 /**
  * The chat log as a resumable feed instead of a snapshot you take again and again.
@@ -65,7 +63,8 @@ export type CursorParse = { cursor: LogCursor } | { error: string };
  */
 export function parseCursor(raw: string): CursorParse {
   const parts = raw.split('.');
-  if (parts.length !== 3) return { error: `expected <generation>.<ledger>.<outbox>, got '${raw}'` };
+  if (parts.length !== 3)
+    return { error: `expected <generation>.<ledger>.<outbox>, got '${raw}'` };
   const [gen = Number.NaN, ledger = Number.NaN, outbox = Number.NaN] = parts.map((p) =>
     Number.parseInt(p, 10),
   );
@@ -82,7 +81,7 @@ export function parseCursor(raw: string): CursorParse {
     return {
       error:
         `cursor is for record generation ${gen}, this log is generation ${CHAT_GENERATION}. ` +
-        `Positions do not survive a generation change — start without a cursor to read the current log.`,
+        'Positions do not survive a generation change — start without a cursor to read the current log.',
     };
   }
   return { cursor: { gen, ledger, outbox } };
@@ -146,7 +145,7 @@ export const machineFrame = (
  * — the row says so rather than the position disappearing; an outbox line that does not parse is
  * bookkeeping, not history, and is skipped.
  */
-const FEED_LEDGER = {
+const readFeedLedger = jsonlReader({
   label: 'chat ledger',
   badLine: 'hole',
   decode: (raw: unknown, line: number): { line: number; record: LedgerSlot } => {
@@ -156,16 +155,16 @@ const FEED_LEDGER = {
       return { line, record: null };
     }
   },
-} as const;
+});
 
-const FEED_OUTBOX = {
+const readFeedOutbox = jsonlReader({
   label: 'outbox',
   badLine: 'skip',
   decode: (raw: unknown, line: number) => {
     const parsed = OutboundSchema.safeParse(raw).data;
     return parsed === undefined ? undefined : { line, parsed };
   },
-} as const;
+});
 
 /**
  * Everything after the cursor, in position order: the ledger first, then the outbox.
@@ -184,17 +183,82 @@ export function rowsAfter(
 ): { frames: LogFrame[]; cursor: LogCursor } {
   const frames: LogFrame[] = [];
   let at: LogCursor = { ...cursor };
-  for (const { line, record } of readJsonl(chatLedgerPath(m), FEED_LEDGER)) {
+  for (const { line, record } of readFeedLedger(chatLedgerPath(m))) {
     if (line <= cursor.ledger) continue;
     at = { ...at, ledger: line };
     frames.push(rowFrame(rowFromLedgerRecord(m.rcPrefix, record), at));
   }
-  for (const { line, parsed } of readJsonl(outboxPath(m), FEED_OUTBOX)) {
+  for (const { line, parsed } of readFeedOutbox(outboxPath(m))) {
     if (line <= cursor.outbox) continue;
     at = { ...at, outbox: line };
     frames.push(rowFrame(rowFromOutbound(m.rcPrefix, parsed, settled), at));
   }
   return { frames, cursor: at };
+}
+
+/** Where the log ends now: the lines its two files have. */
+export function endCursor(m: MachineConfig): LogCursor {
+  const lines = (path: string): number => {
+    let data: Buffer;
+    try {
+      data = readFileSync(path);
+    } catch (error) {
+      if (errnoCode(error) === 'ENOENT') return 0;
+      throw error;
+    }
+    let count = 0;
+    for (let at = data.indexOf(0x0a); at !== -1; at = data.indexOf(0x0a, at + 1)) count++;
+    return count;
+  };
+  return {
+    gen: CHAT_GENERATION,
+    ledger: lines(chatLedgerPath(m)),
+    outbox: lines(outboxPath(m)),
+  };
+}
+
+/**
+ * The same follow for a reader that takes frames one by one: the machine, then every row after
+ * `from`, then each as it is written.
+ *
+ * Nothing waits here for a slow reader. A position says exactly where it is, so the rest is read from
+ * the files when it asks; a queue filled with the whole log refused every reader of a log longer than
+ * the queue, before its first frame.
+ */
+export async function* readLog(
+  m: MachineConfig,
+  from: LogCursor,
+  signal: AbortSignal,
+  opts: { intervalMs?: number } = {},
+): AsyncGenerator<LogFrame> {
+  yield machineFrame(m.rcPrefix, from);
+  let cursor = from;
+  let changed = true;
+  let wake = () => {};
+  const notice = () => {
+    changed = true;
+    wake();
+  };
+  const stop = watchLog(m, notice, opts.intervalMs);
+  signal.addEventListener('abort', notice, { once: true });
+  try {
+    while (!signal.aborted) {
+      changed = false;
+      const next = rowsAfter(m, cursor);
+      for (const frame of next.frames) {
+        if (signal.aborted) return;
+        yield frame;
+      }
+      cursor = next.cursor;
+      if (!changed)
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+    }
+  } finally {
+    signal.removeEventListener('abort', notice);
+    stop();
+  }
 }
 
 /**
@@ -219,7 +283,7 @@ export function followLog(
   return followRows(m, from, onFrame);
 }
 
-export function followRows(
+function followRows(
   m: MachineConfig,
   from: LogCursor,
   onFrame: (frame: LogFrame) => void,
@@ -233,14 +297,22 @@ export function followRows(
     for (const frame of next.frames) onFrame(frame);
   };
   drain();
+  return watchLog(m, drain, opts.intervalMs);
+}
+
+function watchLog(
+  m: MachineConfig,
+  onChange: () => void,
+  intervalMs = 2_000,
+): () => void {
   const watchers = [chatLedgerPath(m), outboxPath(m)].map((p) => {
     try {
-      return watch(p.slice(0, p.lastIndexOf('/')), () => drain());
+      return watch(p.slice(0, p.lastIndexOf('/')), () => onChange());
     } catch {
       return null;
     }
   });
-  const timer = setInterval(drain, opts.intervalMs ?? 2_000);
+  const timer = setInterval(onChange, intervalMs);
   return () => {
     clearInterval(timer);
     for (const w of watchers) w?.close();

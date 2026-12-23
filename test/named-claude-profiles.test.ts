@@ -12,7 +12,10 @@ import { dirname, join } from 'node:path';
 import { histFile } from '../src/agent/claude/resume.ts';
 import { lifecycleBlockPath } from '../src/config/paths.ts';
 import { prepareNativeFork } from '../src/context/fork.ts';
-import { listDirectSupervisors, stopDirectSupervisor } from '../src/session/host.ts';
+import {
+  listDirectSupervisors,
+  stopDirectSupervisor,
+} from '../src/session/directHost.ts';
 import { loadSessions } from '../src/session/registry.ts';
 import { makeMachine, makePeer, shortTempDir } from './helpers.ts';
 
@@ -21,7 +24,8 @@ function fixture() {
   const local = join(dir, 'team');
   const imported = join(dir, 'second');
   const registry = join(dir, '.config', 'claude-multiprofile', 'profiles.json');
-  for (const path of [local, imported, dirname(registry)]) mkdirSync(path, { recursive: true });
+  for (const path of [local, imported, dirname(registry)])
+    mkdirSync(path, { recursive: true });
   const config = join(dir, 'machine.json');
   const log = join(dir, 'launches');
   const provider = join(dir, 'claude');
@@ -93,17 +97,16 @@ if (argv[0] === 'auth') {
     return { code, out, err };
   };
   const cli = (...args: string[]) =>
-    run([process.execPath, '--no-env-file', join(import.meta.dir, '../src/cli.ts'), ...args]);
+    run([
+      process.execPath,
+      '--no-env-file',
+      join(import.meta.dir, '../src/cli.ts'),
+      ...args,
+    ]);
   const register = (name = '2', configDir = imported) =>
     writeFileSync(
-      registry,
-      JSON.stringify({
-        version: 1,
-        profiles: [
-          { name, code: { configDir }, extra: true },
-          { name: 'desktop', desktop: {}, code: null },
-        ],
-      }),
+      config,
+      JSON.stringify({ ...m, claudeProfiles: { team: local, [name]: configDir } }),
     );
   const launches = (): {
     mode: string;
@@ -118,19 +121,23 @@ if (argv[0] === 'auth') {
           .split('\n')
           .map((line) => JSON.parse(line))
       : [];
-  return { dir, local, imported, registry, m, config, run, cli, register, launches };
+  return { dir, local, imported, m, config, run, cli, register, launches };
 }
 
 async function until(check: () => boolean) {
-  for (const end = Date.now() + 8_000; !check() && Date.now() < end; ) await Bun.sleep(30);
+  for (const end = Date.now() + 8_000; !check() && Date.now() < end; )
+    await Bun.sleep(30);
   expect(check()).toBe(true);
 }
 
-test('local profiles work without a manager; discovery ignores Desktop-only entries and diagnoses bad registries and ambiguous names', async () => {
+test('the command lists, adds and names the profiles of the machine, and starts nothing', async () => {
   const w = fixture();
   const absent = await w.cli('profiles', 'list', '--json');
   expect(absent.code).toBe(0);
-  expect(JSON.parse(absent.out).map((p: { name: string }) => p.name)).toEqual(['default', 'team']);
+  expect(JSON.parse(absent.out).map((p: { name: string }) => p.name)).toEqual([
+    'default',
+    'team',
+  ]);
   const doctor = await w.cli('profiles', 'doctor', '--profile', 'team', '--json');
   expect(doctor.code).toBe(0);
   expect(JSON.parse(doctor.out)).toEqual({
@@ -145,13 +152,27 @@ test('local profiles work without a manager; discovery ignores Desktop-only entr
   const listed = await w.cli('profiles', 'list', '--json');
   expect(JSON.parse(listed.out).map((p: { name: string }) => p.name)).toEqual([
     'default',
-    'team',
     '2',
+    'team',
   ]);
-  w.register('team');
-  expect((await w.cli('profiles', 'list')).err).toContain('Ambiguous Claude profile name: team');
-  writeFileSync(w.registry, '{');
-  expect((await w.cli('profiles', 'list')).err).toContain('Invalid JSON');
+  const text = async (...args: string[]) => (await w.cli('profiles', ...args)).out;
+  expect(
+    await text('update', '--profile', 'default', '--name', '1', '--label', 'Main'),
+  ).toContain('Main');
+  const added = await w.cli('profiles', 'add', '--profile', 'more', '--json');
+  expect(added.code, added.err).toBe(0);
+  const { directory } = JSON.parse(added.out);
+  expect(existsSync(directory)).toBe(true);
+  const names = JSON.parse(await text('list', '--json')).map(
+    (p: { name: string }) => p.name,
+  );
+  expect(names).toEqual(['1', '2', 'team', 'more']);
+  expect((await w.cli('profiles', 'update', '--profile', 'team')).err).toContain(
+    'a label',
+  );
+  expect(
+    (await w.cli('profiles', 'update', '--profile', 'team', '--name', '2')).err,
+  ).toContain('already exists');
   const def = await w.cli('profiles', 'doctor', '--profile', 'default', '--json');
   expect(def.code).toBe(0);
   expect(w.launches()).toEqual([]);
@@ -182,11 +203,17 @@ test('operator creates and restarts the same conversation in its selected accoun
   assert(session);
   expect(session.profile).toMatchObject({
     name: '2',
-    source: 'claude-multiprofile',
+    source: 'machine',
     configDir: w.imported,
   });
   expect(w.launches()).toEqual([
-    { mode: '--session-id', uuid: session.uuid, dir: w.imported, project: 'kept', override: false },
+    {
+      mode: '--session-id',
+      uuid: session.uuid,
+      dir: w.imported,
+      project: 'kept',
+      override: false,
+    },
   ]);
   expect((await w.cli('stop', 'worker')).code).toBe(0);
   const history = histFile(w.dir, session.uuid, join(w.imported, 'projects'));
@@ -210,7 +237,9 @@ test('operator creates and restarts the same conversation in its selected accoun
   expect((await w.cli('start', 'worker')).code).toBe(0);
   const block = lifecycleBlockPath(w.m, 'worker');
   await until(() => existsSync(block));
-  expect(readFileSync(block, 'utf8')).toContain('no longer identifies the pinned account');
+  expect(readFileSync(block, 'utf8')).toContain(
+    'no longer identifies the pinned account',
+  );
   expect(w.launches()).toHaveLength(2);
   expect(loadSessions(w.m)[0]?.uuid).toBe(session.uuid);
   // Six cold CLI runs against a real tmux server: about nine seconds idle, past 25 on a loaded gate.
@@ -229,6 +258,11 @@ test('new refuses unknown names, unsupported agents and env declarations for a d
   writeFileSync(env, `CLAUDE_CONFIG_DIR=${w.local}\n`);
   expect((await create('--profile', '2', '--env-file', env)).err).toContain(
     'conflicts with CLAUDE_CONFIG_DIR',
+  );
+  // The login of a profile is not to be overridden by a token beside it.
+  writeFileSync(
+    join(w.imported, '.claude.json'),
+    JSON.stringify({ oauthAccount: { accountUuid: 'fixture-account' } }),
   );
   writeFileSync(env, 'CLAUDE_CODE_OAUTH_TOKEN=fixture-value\n');
   const credential = await create('--profile', '2', '--env-file', env);
@@ -281,8 +315,8 @@ console.log(JSON.stringify({id:row.nativeSession.id,profile:row.profile.name}));
     ['team', w.local],
     ['default', join(w.dir, '.claude')],
   ] as const) {
-    const id = crypto.randomUUID(),
-      generation = crypto.randomUUID();
+    const id = crypto.randomUUID();
+    const generation = crypto.randomUUID();
     for (const [root, label] of [
       [selected, 'selected'],
       [w.imported, 'other'],
@@ -311,16 +345,21 @@ console.log(JSON.stringify({id:row.nativeSession.id,profile:row.profile.name}));
       nativeId: id,
       turnId: null,
     });
-    const result = await w.run([process.execPath, '--no-env-file', script, name, generation, id], {
-      CLAUDE_CONFIG_DIR: w.imported,
-    });
+    const result = await w.run(
+      [process.execPath, '--no-env-file', script, name, generation, id],
+      {
+        CLAUDE_CONFIG_DIR: w.imported,
+      },
+    );
     expect(result.code, result.out + result.err).toBe(0);
     const fork = JSON.parse(result.out);
     expect(fork.profile).toBe(name);
     expect(fork.id).not.toBe(id);
-    expect(readFileSync(histFile(w.dir, fork.id, join(selected, 'projects')), 'utf8')).toContain(
-      'fixture selected',
+    expect(
+      readFileSync(histFile(w.dir, fork.id, join(selected, 'projects')), 'utf8'),
+    ).toContain('fixture selected');
+    expect(existsSync(histFile(w.dir, fork.id, join(w.imported, 'projects')))).toBe(
+      false,
     );
-    expect(existsSync(histFile(w.dir, fork.id, join(w.imported, 'projects')))).toBe(false);
   }
 }, 30_000);

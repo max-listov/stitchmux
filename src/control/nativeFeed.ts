@@ -1,10 +1,12 @@
 import { AppError } from 'stitchkit/contract';
 import type { z } from 'zod';
+import { namedChange, stepOf } from '../agent/transcript/step.ts';
 import type { ManagedPeerSchema } from '../chat/identitySchema.ts';
 import { readMessageJournal } from '../chat/messageOperationStore.ts';
+import { type LetterReader, letterReader } from '../chat/transcriptLetters.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { readContent, subscribeContent } from '../content/read.ts';
-import type { ContentRead } from '../content/schema.ts';
+import type { ContentRead, ContentRecord } from '../content/schema.ts';
 import { sessionApplicationPolicy } from '../policy/projection.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
 import {
@@ -84,6 +86,40 @@ function resolveTurnMessageId(
   return turn;
 }
 
+/** Said where the feed is published, so that every runtime's calls are named by one rule. */
+function withStep(record: ContentRecord, lettersOf: LetterReader): ContentRecord {
+  const { tool } = record;
+  if (tool === null || tool.name === null) return record;
+  const step = stepOf(tool.name, tool.input ?? null, tool.title ?? null);
+  const changes =
+    tool.lifecycle === 'completed' && tool.outcome === 'succeeded'
+      ? namedChange(step, tool.summary ?? null, tool.output ?? null)
+      : [];
+  const done = tool.lifecycle === 'completed';
+  const letters =
+    step.kind === 'command'
+      ? lettersOf({
+          input: tool.input ?? null,
+          text: tool.title ?? null,
+          // A record is dated by the last thing that happened to its call.
+          startedAt: done ? null : record.at,
+          endedAt: done ? record.at : null,
+          done,
+          failed: tool.outcome === 'failed' || tool.outcome === 'declined',
+          output: tool.output ?? null,
+        })
+      : [];
+  return {
+    ...record,
+    tool: {
+      ...tool,
+      step,
+      ...(changes.length === 0 ? {} : { changes }),
+      ...(letters.length === 0 ? {} : { letters }),
+    },
+  };
+}
+
 function nativeFrame(
   m: MachineConfig,
   target: Target,
@@ -98,8 +134,12 @@ function nativeFrame(
   if (content.generation !== snapshot.generation)
     throw refusals.errors.UNAVAILABLE({ message: 'Native generation changed' });
   const deliveryHold = session.archived ? null : readDeliveryHold(session.name);
+  const lettersOf = letterReader(m, session.name);
+  const described = (record: ContentRecord) => withStep(record, lettersOf);
   return {
     ...content,
+    records: content.records.map(described),
+    baseline: content.baseline.map(described),
     observedAt: snapshot.observedAt,
     expiresAt: snapshot.expiresAt,
     pending: snapshot.pendingRequests.map(({ rpcId: _rpcId, ...pending }) => pending),
@@ -109,23 +149,35 @@ function nativeFrame(
     ...(session.launchRecipe === undefined ? {} : { launchRecipe: session.launchRecipe }),
     selection: readSelection(m, session),
     nativeSelection: snapshot.nativeSelection ?? null,
-    ...(snapshot.nativeProfile === undefined ? {} : { nativeProfile: snapshot.nativeProfile }),
+    ...(snapshot.nativeProfile === undefined
+      ? {}
+      : { nativeProfile: snapshot.nativeProfile }),
     driverCapabilities: runtimeCapabilities(session),
     state: snapshot.state,
     turn: resolveTurnMessageId(m, session, snapshot.turn),
     chatEnabled: chatEnabledFor(session, m),
-    ...(snapshot.permissionMode === undefined ? {} : { permissionMode: snapshot.permissionMode }),
-    ...(snapshot.contextUsage === undefined ? {} : { contextUsage: snapshot.contextUsage }),
+    ...(snapshot.permissionMode === undefined
+      ? {}
+      : { permissionMode: snapshot.permissionMode }),
+    ...(snapshot.contextUsage === undefined
+      ? {}
+      : { contextUsage: snapshot.contextUsage }),
     ...sessionApplicationPolicy(m, session, session.applicationPolicy, read),
-    ...(snapshot.nativeSession === undefined ? {} : { nativeSession: snapshot.nativeSession }),
+    ...(snapshot.nativeSession === undefined
+      ? {}
+      : { nativeSession: snapshot.nativeSession }),
     ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }),
     ...(snapshot.subagents === undefined ? {} : { subagents: snapshot.subagents }),
     ...(snapshot.backgroundTasks === undefined
       ? {}
       : { backgroundTasks: snapshot.backgroundTasks }),
-    ...(snapshot.scheduledWaits === undefined ? {} : { scheduledWaits: snapshot.scheduledWaits }),
+    ...(snapshot.scheduledWaits === undefined
+      ? {}
+      : { scheduledWaits: snapshot.scheduledWaits }),
     ...(deliveryHold === null ? {} : { deliveryHold }),
-    ...(snapshot.startupPhase === undefined ? {} : { startupPhase: snapshot.startupPhase }),
+    ...(snapshot.startupPhase === undefined
+      ? {}
+      : { startupPhase: snapshot.startupPhase }),
     ...(snapshot.stopState === undefined ? {} : { stopState: snapshot.stopState }),
     ...(snapshot.usageLimit === undefined ? {} : { usageLimit: snapshot.usageLimit }),
     ...(snapshot.threadDisposition === undefined
@@ -208,7 +260,8 @@ export async function respondControlNative(
     });
   if (session.delegation !== undefined && session.agent === 'antigravity')
     throw refusals.errors.DELEGATION_REFUSED({
-      message: 'Delegated read-only Antigravity runtime does not accept interactive responses',
+      message:
+        'Delegated read-only Antigravity runtime does not accept interactive responses',
     });
   if (!hasNativeRuntime(session))
     throw refusals.errors.UNSUPPORTED({
@@ -219,8 +272,13 @@ export async function respondControlNative(
     ?.records.flatMap((record) => record.continuations)
     .find((continuation) => continuation.responseOperationId === input.operationId);
   if (canonical) {
-    if (canonical.responseFingerprint !== fingerprint || canonical.requestId !== input.requestId)
-      throw refusals.errors.IDEMPOTENCY_CONFLICT({ message: 'Native response payload changed' });
+    if (
+      canonical.responseFingerprint !== fingerprint ||
+      canonical.requestId !== input.requestId
+    )
+      throw refusals.errors.IDEMPOTENCY_CONFLICT({
+        message: 'Native response payload changed',
+      });
     return {
       operationId: input.operationId,
       requestId: input.requestId,
@@ -234,9 +292,15 @@ export async function respondControlNative(
   const prior = readNativeReceipt(m, input.target.session);
   if (prior?.operationId === input.operationId) {
     if (prior.fingerprint !== fingerprint)
-      throw refusals.errors.IDEMPOTENCY_CONFLICT({ message: 'Native response payload changed' });
+      throw refusals.errors.IDEMPOTENCY_CONFLICT({
+        message: 'Native response payload changed',
+      });
     if (prior.outcome !== 'rejected')
-      return { operationId: input.operationId, requestId: input.requestId, outcome: prior.outcome };
+      return {
+        operationId: input.operationId,
+        requestId: input.requestId,
+        outcome: prior.outcome,
+      };
     throw refusals.errors.STALE_REQUEST({
       message: prior.reason ?? 'Native response was rejected',
     });
@@ -251,7 +315,9 @@ export async function respondControlNative(
   if (active !== null && active.operationId !== input.operationId)
     throw refusals.errors.BUSY({ message: 'Another native response is pending' });
   if (active !== null && active.fingerprint !== fingerprint)
-    throw refusals.errors.IDEMPOTENCY_CONFLICT({ message: 'Native response payload changed' });
+    throw refusals.errors.IDEMPOTENCY_CONFLICT({
+      message: 'Native response payload changed',
+    });
   if (active === null)
     await writeNativeCommand(m, input.target.session, {
       operationId: input.operationId,

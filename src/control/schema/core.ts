@@ -6,7 +6,10 @@ import {
   ManagedPeerOutputSchema,
   ManagedPeerSchema,
 } from '../../chat/identitySchema.ts';
-import { LaunchRecipeMetadataSchema, NativeSessionSchema } from '../../config/launchSchema.ts';
+import {
+  LaunchRecipeMetadataSchema,
+  NativeSessionSchema,
+} from '../../config/launchSchema.ts';
 import { DelegationEvidenceSchema } from '../../delegation/schema.ts';
 import { ApplicationPolicyEvidenceSchema } from '../../policy/reference.ts';
 import { RuntimeAppliedProfileSchema } from '../../policy/runtimeProfile.ts';
@@ -22,6 +25,7 @@ import {
   AcceptedTurnOptionsOutputSchema,
   NativeSelectionEvidenceSchema,
 } from '../../runtime/selectionSchema.ts';
+import { OngoingWorkSchema } from '../../session/ongoingSchema.ts';
 
 export const CONTROL_MAX_BYTES = 512 * 1024;
 /** The largest answer one call carries. A fleet's sessions with their last messages, or a message
@@ -61,6 +65,8 @@ export const ControlRowSchema = z.object({
   expiresAt: z.iso.datetime(),
   turn: NativeTurnSchema.nullable(),
   model: z.string().max(512).nullable(),
+  /** What runs for the session outside its turn; absent while it is not running. */
+  ongoing: OngoingWorkSchema.optional(),
   launchRecipe: LaunchRecipeMetadataSchema.optional(),
   selection: AcceptedTurnOptionsOutputSchema.nullable(),
   nativeSelection: NativeSelectionEvidenceSchema.nullable(),

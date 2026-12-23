@@ -14,8 +14,8 @@ import {
   ControlNativeStreamFrameSchema,
   NativeStreamFrameUnrepresentable,
   STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
-  utf8ByteLength,
 } from '../../control/schema/nativeStreamWire.ts';
+import { utf8ByteLength } from '../../util/redactText.ts';
 import type { RemoteFailureVerdict, StreamEndVerdict } from './types.ts';
 
 export const REMOTE_COMPLETED_BACKOFF_MS = [500, 1_000, 2_000, 5_000] as const;
@@ -48,7 +48,9 @@ export class BoundedNdjsonSplitter {
     return this.buf.length > 0;
   }
   push(chunk: Uint8Array): string[] {
-    return chunk.byteLength === 0 ? [] : this.consume(this.dec.decode(chunk, { stream: true }));
+    return chunk.byteLength === 0
+      ? []
+      : this.consume(this.dec.decode(chunk, { stream: true }));
   }
   flush(): string[] {
     return this.consume(`${this.dec.decode()}\n`);
@@ -92,7 +94,9 @@ export function parseRemoteNativeStreamFrame(
     };
   }
   const wrapped = ControlNativeStreamFrameSchema.parse(
-    chunkCursor !== null ? { channel: 'data', data: rawLine, cursor: chunkCursor } : parsed,
+    chunkCursor !== null
+      ? { channel: 'data', data: rawLine, cursor: chunkCursor }
+      : parsed,
   );
   return { snapshot: ControlNativeSnapshotSchema.parse(parsed), cursor: wrapped.cursor };
 }
@@ -106,7 +110,8 @@ function verdict(perm: boolean, unsup: boolean, message: string): RemoteFailureV
 export function classifyRemoteWireError(error: unknown): RemoteFailureVerdict {
   const svc = error instanceof WireServiceError ? error : extractWireServiceError(error);
   if (svc) {
-    const perm = PERM_SVC.has(svc.outcome.code) || ['policy', 'request'].includes(svc.refusal);
+    const perm =
+      PERM_SVC.has(svc.outcome.code) || ['policy', 'request'].includes(svc.refusal);
     return verdict(
       perm,
       perm && svc.outcome.code === 'unsupported',
@@ -202,7 +207,11 @@ export function chunkLines(
   splitter: BoundedNdjsonSplitter,
   item: Extract<StreamItem, { kind: 'chunk' }>,
 ): string[] {
-  if (item.frame.channel === 'data' && item.frame.cursor !== null && !splitter.hasPending) {
+  if (
+    item.frame.channel === 'data' &&
+    item.frame.cursor !== null &&
+    !splitter.hasPending
+  ) {
     const text = new TextDecoder('utf-8').decode(item.data);
     if (utf8ByteLength(text) > STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES) {
       throw new NativeStreamFrameUnrepresentable(utf8ByteLength(text));

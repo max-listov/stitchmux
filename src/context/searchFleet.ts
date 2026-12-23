@@ -1,4 +1,9 @@
-import { askPeer, FROM_ANOTHER_MACHINE, NOT_IN_FLEET, type PeerRunner } from '../fleet/askPeer.ts';
+import {
+  askPeer,
+  FROM_ANOTHER_MACHINE,
+  NOT_IN_FLEET,
+  type PeerRunner,
+} from '../fleet/askPeer.ts';
 import { peersOf } from '../fleet/transport.ts';
 import type { MachineConfig, Session, TranscriptRole } from '../types.ts';
 import {
@@ -8,7 +13,11 @@ import {
   olderMatch,
   SEARCH_TEXT_LIMIT,
 } from './corpusSearch.ts';
-import { type CorpusSearchJson, CorpusSearchJsonSchema } from './corpusSearchSchema.ts';
+import {
+  type CorpusSearchJson,
+  CorpusSearchJsonSchema,
+  type FleetDelivery,
+} from './corpusSearchSchema.ts';
 import { searchMachine } from './corpusShards.ts';
 import { conversationSenders } from './messageSender.ts';
 import type { SearchRequest } from './searchRequestSchema.ts';
@@ -38,7 +47,11 @@ const UNIT_MS: Record<string, number> = { h: 3_600_000, d: DAY_MS, w: 7 * DAY_MS
  * A bare day is that whole day in this machine's zone — from its first moment as `--since`, to its
  * last as `--until` — because "until the 3rd" said by a person includes the 3rd.
  */
-export function parseWhen(text: string, edge: 'since' | 'until', now = Date.now()): number {
+export function parseWhen(
+  text: string,
+  edge: 'since' | 'until',
+  now = Date.now(),
+): number {
   if (text === 'today' || text === 'yesterday') {
     const day = new Date(now);
     const start = new Date(
@@ -49,7 +62,8 @@ export function parseWhen(text: string, edge: 'since' | 'until', now = Date.now(
     return edge === 'since' ? start : start + DAY_MS - 1;
   }
   const relative = /^(\d+)([hdw])$/.exec(text);
-  if (relative) return now - Number(relative[1]) * (UNIT_MS[relative[2] as string] as number);
+  const unit = UNIT_MS[relative?.[2] ?? ''];
+  if (relative !== null && unit !== undefined) return now - Number(relative[1]) * unit;
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
   if (day) {
     const start = new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])).getTime();
@@ -77,7 +91,10 @@ export interface SearchPlan {
 
 export function searchPlan(request: SearchRequest, now = Date.now()): SearchPlan {
   const kinds = request.kinds === null ? undefined : new Set(request.kinds);
-  const query: CorpusQuery = { kinds: kinds ?? new Set(['message']), limit: request.limit };
+  const query: CorpusQuery = {
+    kinds: kinds ?? new Set(['message']),
+    limit: request.limit,
+  };
   if (request.pattern !== null)
     query.pattern = compilePattern(request.pattern, {
       fixed: request.fixed,
@@ -86,7 +103,8 @@ export function searchPlan(request: SearchRequest, now = Date.now()): SearchPlan
   // What the two sides said. A `system` record is the harness talking — a hook's output, a reminder
   // — and it names things nobody in the conversation mentioned. A caller who names kinds has said
   // what they want, and a tool result's role is `tool`: no role is then assumed for them.
-  const assumed = kinds === undefined ? new Set<TranscriptRole>(['user', 'assistant']) : undefined;
+  const assumed =
+    kinds === undefined ? new Set<TranscriptRole>(['user', 'assistant']) : undefined;
   const wanted = request.roles === null ? assumed : new Set(request.roles);
   if (wanted !== undefined) query.roles = wanted;
   if (request.providers !== null) query.providers = new Set(request.providers);
@@ -94,7 +112,11 @@ export function searchPlan(request: SearchRequest, now = Date.now()): SearchPlan
   if (request.since !== null) query.since = parseWhen(request.since, 'since', now);
   if (request.until !== null) query.until = parseWhen(request.until, 'until', now);
   // Without a pattern the search is an outline, and an outline of everything ever said is not one.
-  if (query.pattern === undefined && query.project === undefined && query.since === undefined)
+  if (
+    query.pattern === undefined &&
+    query.project === undefined &&
+    query.since === undefined
+  )
     throw new SearchRequestError(
       'without a PATTERN, say which conversations to outline: --project or --since',
     );
@@ -115,10 +137,16 @@ export function searchPlan(request: SearchRequest, now = Date.now()): SearchPlan
     '--limit',
     String(query.limit),
     ...(query.roles === undefined ? [] : ['--role', [...query.roles].join(',')]),
-    ...(query.providers === undefined ? [] : ['--provider', [...query.providers].join(',')]),
+    ...(query.providers === undefined
+      ? []
+      : ['--provider', [...query.providers].join(',')]),
     ...(query.project === undefined ? [] : ['--project', query.project]),
-    ...(query.since === undefined ? [] : ['--since', new Date(query.since).toISOString()]),
-    ...(query.until === undefined ? [] : ['--until', new Date(query.until).toISOString()]),
+    ...(query.since === undefined
+      ? []
+      : ['--since', new Date(query.since).toISOString()]),
+    ...(query.until === undefined
+      ? []
+      : ['--until', new Date(query.until).toISOString()]),
     ...(query.full === true ? ['--full'] : []),
     ...(query.receipts === true ? ['--receipts'] : []),
     // Last and after `--`, so a pattern is never read as a flag.
@@ -133,7 +161,10 @@ export function searchPlan(request: SearchRequest, now = Date.now()): SearchPlan
   return { query, machines: request.machines, peerArgs };
 }
 
-type MachineAnswer = Pick<CorpusSearchJson, 'machines' | 'matches' | 'conversations' | 'receipts'>;
+type MachineAnswer = Pick<
+  CorpusSearchJson,
+  'machines' | 'matches' | 'conversations' | 'receipts'
+>;
 
 const unavailable = (machine: string, error: string): MachineAnswer => ({
   machines: [{ machine, status: 'unavailable', error }],
@@ -222,7 +253,10 @@ export async function searchFleet(
     }),
   );
   const machines = answers.flatMap((answer) => answer.machines);
-  const total = machines.reduce((sum, row) => sum + (row.status === 'searched' ? row.total : 0), 0);
+  const total = machines.reduce(
+    (sum, row) => sum + (row.status === 'searched' ? row.total : 0),
+    0,
+  );
   const matches = answers
     .flatMap((answer) => answer.matches)
     .sort(olderMatch)
@@ -245,10 +279,16 @@ export async function searchFleet(
     machines,
     total,
     truncated: total > matches.length,
-    conversations: answers.flatMap((answer) => answer.conversations).sort(olderConversation),
+    conversations: answers
+      .flatMap((answer) => answer.conversations)
+      .sort(olderConversation),
     matches,
     ...(query.receipts === true
-      ? { receipts: mergeReceipts(answers.map((answer) => answer.receipts)) }
+      ? {
+          receipts: mergeReceipts<FleetDelivery>(
+            answers.map((answer) => answer.receipts),
+          ),
+        }
       : {}),
   };
 }

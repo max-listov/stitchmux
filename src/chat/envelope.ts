@@ -15,7 +15,9 @@ export const TranscriptMessageEnvelopeKindSchema = z.enum([
   'routed-input',
   'application-input',
 ]);
-export type TranscriptMessageEnvelopeKind = z.infer<typeof TranscriptMessageEnvelopeKindSchema>;
+export type TranscriptMessageEnvelopeKind = z.infer<
+  typeof TranscriptMessageEnvelopeKindSchema
+>;
 
 /** Structured peer identity extracted from a StitchMux session or codex-app sender label. */
 export const TranscriptMessageEnvelopePeerSchema = z.object({
@@ -30,7 +32,9 @@ export const TranscriptMessageEnvelopePeerSchema = z.object({
   /** Thread/conversation UUID suffix (`#<threadId>`) when present on the sender label. */
   threadId: z.string().min(1).nullable(),
 });
-export type TranscriptMessageEnvelopePeer = z.infer<typeof TranscriptMessageEnvelopePeerSchema>;
+export type TranscriptMessageEnvelopePeer = z.infer<
+  typeof TranscriptMessageEnvelopePeerSchema
+>;
 
 /**
  * Typed StitchMux chat/input envelope parsed from a framed user message.
@@ -67,14 +71,16 @@ export type TranscriptMessageEnvelope = z.infer<typeof TranscriptMessageEnvelope
 
 const STOP_HOOK_DELIVERY_RE = /^\s*(Stop hook feedback):\s*/;
 /** Antigravity CLI prepends `/plan ` inside `USER_INPUT` when the session is in ACP `plan` mode. */
-const PLAN_MODE_PREFIX_RE = /^\/plan\s+(?=\[(?:chat from |application input via |input via ))/;
+const PLAN_MODE_PREFIX_RE =
+  /^\/plan\s+(?=\[(?:chat from |application input via |input via ))/;
 const BEHALF_RE = /\s+on behalf of\s+(.+)$/i;
 const ATTRIBUTED_ACTOR_RE = /^(human|agent|application)\b/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const STITCHMUX_PEER_RE =
   /^stitchmux\/([a-z0-9-]+)@([A-Za-z0-9._-]+):([A-Za-z0-9._/-]+?)(?:#([A-Za-z0-9-]+))?$/i;
-const CODEX_APP_PEER_RE = /^codex-app@([A-Za-z0-9._-]+):([A-Za-z0-9._/-]+?)(?:#([A-Za-z0-9-]+))?$/i;
+const CODEX_APP_PEER_RE =
+  /^codex-app@([A-Za-z0-9._-]+):([A-Za-z0-9._/-]+?)(?:#([A-Za-z0-9-]+))?$/i;
 const BARE_PEER_RE = /^([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)(?:#([A-Za-z0-9-]+))?$/;
 
 const nonEmpty = (value: string | undefined): string | null => {
@@ -82,7 +88,10 @@ const nonEmpty = (value: string | undefined): string | null => {
   return trimmed === '' ? null : trimmed;
 };
 
-function parseEnvelopePeer(rawFrom: string | null): TranscriptMessageEnvelopePeer | null {
+/** The session or thread a label such as `stitchmux/claude@host-a:agent-a#<thread>` names. */
+export function peerOfLabel(
+  rawFrom: string | null,
+): TranscriptMessageEnvelopePeer | null {
   if (rawFrom === null) return null;
   const sm = STITCHMUX_PEER_RE.exec(rawFrom);
   if (sm?.[1] && sm[2] && sm[3]) {
@@ -145,7 +154,9 @@ function headerFieldValue(segment: string, prefix: string): string | null {
  * with optional leading `Stop hook feedback: `) into its typed envelope and clean body.
  * Returns `null` when `rawText` does not carry a complete StitchMux header.
  */
-export function parseTranscriptMessageEnvelope(rawText: string): TranscriptMessageEnvelope | null {
+export function parseTranscriptMessageEnvelope(
+  rawText: string,
+): TranscriptMessageEnvelope | null {
   if (rawText === '') return null;
   const deliveryMatch = STOP_HOOK_DELIVERY_RE.exec(rawText);
   const delivery = deliveryMatch?.[1] ?? null;
@@ -244,7 +255,12 @@ export function parseTranscriptMessageEnvelope(rawText: string): TranscriptMessa
   }
 
   if (kind === 'application-input') {
-    if (from === null || application === null || channel === null || attributedAuthor === null) {
+    if (
+      from === null ||
+      application === null ||
+      channel === null ||
+      attributedAuthor === null
+    ) {
       return null;
     }
   } else if (kind === 'routed-input') {
@@ -257,7 +273,7 @@ export function parseTranscriptMessageEnvelope(rawText: string): TranscriptMessa
     kind,
     body,
     from,
-    peer: parseEnvelopePeer(from),
+    peer: peerOfLabel(from),
     application,
     channel,
     attributedAuthor,

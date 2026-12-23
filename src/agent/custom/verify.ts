@@ -25,7 +25,7 @@ export const ServedModelSchema = z
     context_length: z.number().int().positive().optional(),
   })
   .loose();
-export const ServedModelsSchema = z.object({ data: z.array(ServedModelSchema) }).loose();
+const ServedModelsSchema = z.object({ data: z.array(ServedModelSchema) }).loose();
 export type ServedModel = z.infer<typeof ServedModelSchema>;
 
 export type ContextVerdict = 'agrees' | 'declared-exceeds-served' | 'unverified';
@@ -112,14 +112,17 @@ export async function verifyCustomRegistry(
       probe: 'not-queryable',
       // Named rather than silently skipped: an aggregator's catalog is a vendor-wide inventory
       // reached by its own API, which is a different question from "does this server serve this".
-      reason: 'this check reads an OpenAI-compatible model list; this provider does not expose one',
+      reason:
+        'this check reads an OpenAI-compatible model list; this provider does not expose one',
       models: compareRegistry(config, null),
     };
   const url = `${config.provider.endpoint.replace(/\/+$/, '')}/models`;
   try {
     const response = await fetchImpl(url, {
       signal: AbortSignal.timeout(timeoutMs),
-      ...(credential === undefined ? {} : { headers: { Authorization: `Bearer ${credential}` } }),
+      ...(credential === undefined
+        ? {}
+        : { headers: { Authorization: `Bearer ${credential}` } }),
     });
     if (!response.ok)
       return {
@@ -166,7 +169,11 @@ export function verdictLines(verdict: RegistryVerdict): string[] {
     head,
     ...verdict.models.map((model) => {
       const served =
-        model.served === 'yes' ? 'served' : model.served === 'no' ? 'NOT SERVED' : 'unknown';
+        model.served === 'yes'
+          ? 'served'
+          : model.served === 'no'
+            ? 'NOT SERVED'
+            : 'unknown';
       const context =
         model.context === 'agrees'
           ? `context ${model.declaredContextWindow} within ${model.servedContextWindow}`

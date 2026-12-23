@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import {
-  buildArgv,
+  buildClaudeArgv,
+  claudeLaunchEnv,
+  claudeLaunchEnvKeys,
   escalationRefusal,
-  launchEnv,
-  launchEnvKeys,
   resolvePermissionMode,
   SANDBOX_ENV,
 } from '../src/agent/claude/launch.ts';
@@ -12,14 +12,14 @@ import { makeMachine, makeSession } from './helpers.ts';
 test('resume branch flips on historyPresent', () => {
   const s = makeSession();
   const m = makeMachine();
-  expect(buildArgv(s, m, 'SELF', true)).toContain('--resume');
-  expect(buildArgv(s, m, 'SELF', true)).not.toContain('--session-id');
-  expect(buildArgv(s, m, 'SELF', false)).toContain('--session-id');
-  expect(buildArgv(s, m, 'SELF', false)).not.toContain('--resume');
+  expect(buildClaudeArgv(s, m, 'SELF', true)).toContain('--resume');
+  expect(buildClaudeArgv(s, m, 'SELF', true)).not.toContain('--session-id');
+  expect(buildClaudeArgv(s, m, 'SELF', false)).toContain('--session-id');
+  expect(buildClaudeArgv(s, m, 'SELF', false)).not.toContain('--resume');
 });
 
 test('default permission-mode is auto, never a bypass token', () => {
-  const argv = buildArgv(makeSession(), makeMachine(), 'SELF', true);
+  const argv = buildClaudeArgv(makeSession(), makeMachine(), 'SELF', true);
   const i = argv.indexOf('--permission-mode');
   expect(argv[i + 1]).toBe('auto');
   expect(argv).not.toContain('--dangerously-skip-permissions');
@@ -29,7 +29,12 @@ test('default permission-mode is auto, never a bypass token', () => {
 test('non-root daemon honors the configured permission mode (incl. escalated)', () => {
   // The test runner is non-root, so escalated modes pass through unchanged.
   for (const mode of ['acceptEdits', 'plan', 'bypassPermissions', 'dontAsk'] as const) {
-    const argv = buildArgv(makeSession(), makeMachine({ permissionMode: mode }), 'SELF', true);
+    const argv = buildClaudeArgv(
+      makeSession(),
+      makeMachine({ permissionMode: mode }),
+      'SELF',
+      true,
+    );
     expect(argv[argv.indexOf('--permission-mode') + 1]).toBe(mode);
   }
 });
@@ -37,42 +42,53 @@ test('non-root daemon honors the configured permission mode (incl. escalated)', 
 test('per-session permissionMode overrides the machine default; undefined inherits it', () => {
   const m = makeMachine({ permissionMode: 'bypassPermissions' });
   // override → the session's mode wins
-  const over = buildArgv(makeSession({ permissionMode: 'auto' }), m, 'SELF', true);
+  const over = buildClaudeArgv(makeSession({ permissionMode: 'auto' }), m, 'SELF', true);
   expect(over[over.indexOf('--permission-mode') + 1]).toBe('auto');
   // no override → machine default
-  const inherit = buildArgv(makeSession(), m, 'SELF', true);
+  const inherit = buildClaudeArgv(makeSession(), m, 'SELF', true);
   expect(inherit[inherit.indexOf('--permission-mode') + 1]).toBe('bypassPermissions');
 });
 
 test('weird flags survive verbatim — the [1m] glob bug class is structurally gone', () => {
   const s = makeSession({ flags: ['--model', 'claude-opus-4-8[1m]'] });
-  const argv = buildArgv(s, makeMachine(), 'SELF', true);
+  const argv = buildClaudeArgv(s, makeMachine(), 'SELF', true);
   expect(argv).toContain('claude-opus-4-8[1m]');
 });
 
 test('rc name and ordering: -n <prefix>-<name>, extraFlags after session flags', () => {
   const s = makeSession({ name: 'cc-api', flags: ['--a'] });
   const m = makeMachine({ rcPrefix: 'prod', extraFlags: ['--z'] });
-  const argv = buildArgv(s, m, 'SELF', true);
+  const argv = buildClaudeArgv(s, m, 'SELF', true);
   expect(argv[argv.indexOf('-n') + 1]).toBe('prod-api');
   expect(argv.indexOf('--a')).toBeLessThan(argv.indexOf('--z'));
 });
 
 test('settings ALWAYS inject status hooks + statusLine; chat stop-hook coexists on Stop', () => {
-  const off = buildArgv(makeSession(), makeMachine(), 'stitchmux', true);
+  const off = buildClaudeArgv(makeSession(), makeMachine(), 'stitchmux', true);
   const offSettings = off[off.indexOf('--settings') + 1] ?? '';
-  for (const t of ['hook-status', 'status-line', 'UserPromptSubmit', 'SessionStart', 'Stop']) {
+  for (const t of [
+    'hook-status',
+    'status-line',
+    'UserPromptSubmit',
+    'SessionStart',
+    'Stop',
+  ]) {
     expect(offSettings).toContain(t);
   }
   expect(offSettings).not.toContain('stop-hook'); // chat off → no chat hook
-  const on = buildArgv(makeSession({ chatEnabled: true }), makeMachine(), 'stitchmux', true);
+  const on = buildClaudeArgv(
+    makeSession({ chatEnabled: true }),
+    makeMachine(),
+    'stitchmux',
+    true,
+  );
   const onSettings = on[on.indexOf('--settings') + 1] ?? '';
   expect(onSettings).toContain('stop-hook'); // chat on → chat hook…
   expect(onSettings).toContain('hook-status'); // …coexists with the status hook (both on Stop)
 });
 
 test('launchEnv guarantees a usable PATH + tags the session for the self-guard', () => {
-  const env = launchEnv(
+  const env = claudeLaunchEnv(
     makeMachine({ claudeBin: '/opt/x/claude', tmuxBin: '/usr/bin/tmux' }),
     makeSession({ name: 'cc-x' }),
   );
@@ -126,8 +142,10 @@ test('the launcher still downgrades — defence in depth for a hand-edited confi
 
 test("a declared machine keeps the mode AND is handed the agent's escape", () => {
   const m = makeMachine({ allowEscalatedUnderRoot: true });
-  expect(resolvePermissionMode('bypassPermissions', true, true)).toBe('bypassPermissions');
-  expect(launchEnvKeys(m, true)).toContain(SANDBOX_ENV);
+  expect(resolvePermissionMode('bypassPermissions', true, true)).toBe(
+    'bypassPermissions',
+  );
+  expect(claudeLaunchEnvKeys(m, true)).toContain(SANDBOX_ENV);
 });
 
 test('half the mechanism is the failure mode — never ship the mode without the escape', () => {
@@ -137,20 +155,22 @@ test('half the mechanism is the failure mode — never ship the mode without the
   const modeSurvives =
     resolvePermissionMode('bypassPermissions', true, m.allowEscalatedUnderRoot) ===
     'bypassPermissions';
-  expect(modeSurvives).toBe(launchEnvKeys(m, true).includes(SANDBOX_ENV));
+  expect(modeSurvives).toBe(claudeLaunchEnvKeys(m, true).includes(SANDBOX_ENV));
 });
 
 test('an UNdeclared machine gets neither, and is told why', () => {
   const m = makeMachine();
   expect(resolvePermissionMode('bypassPermissions', true, false)).toBe('auto');
-  expect(launchEnvKeys(m, true)).not.toContain(SANDBOX_ENV);
-  expect(escalationRefusal('bypassPermissions', true, false)).toContain('allowEscalatedUnderRoot');
+  expect(claudeLaunchEnvKeys(m, true)).not.toContain(SANDBOX_ENV);
+  expect(escalationRefusal('bypassPermissions', true, false)).toContain(
+    'allowEscalatedUnderRoot',
+  );
 });
 
 test('nothing is asserted where nothing needs asserting', () => {
   // A non-root daemon already runs escalated modes. Claiming a sandbox there would be a false
   // statement bought for no benefit.
-  expect(launchEnvKeys(makeMachine({ allowEscalatedUnderRoot: true }), false)).not.toContain(
-    SANDBOX_ENV,
-  );
+  expect(
+    claudeLaunchEnvKeys(makeMachine({ allowEscalatedUnderRoot: true }), false),
+  ).not.toContain(SANDBOX_ENV);
 });

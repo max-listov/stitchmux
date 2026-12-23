@@ -1,0 +1,636 @@
+[
+  {
+    "name": "steps are told in words, and a finished turn ends with its files",
+    "messages": [
+      {},
+      {
+        "role": "assistant",
+        "kind": "thinking",
+        "text": "hm"
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Bash",
+        "text": "x",
+        "step": {
+          "kind": "command",
+          "subject": null
+        },
+        "changes": [
+          {
+            "path": "/w/a.ts",
+            "change": "edited",
+            "added": 3,
+            "removed": 1
+          },
+          {
+            "path": "/w/new.ts",
+            "change": "created",
+            "added": 9,
+            "removed": 0
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Bash",
+        "text": "x",
+        "step": {
+          "kind": "command",
+          "subject": null
+        }
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Read",
+        "text": "x",
+        "step": {
+          "kind": "read",
+          "subject": "/w/shot.png"
+        }
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Edit",
+        "text": "x",
+        "step": {
+          "kind": "edit",
+          "subject": "/w/a.ts"
+        },
+        "changes": [
+          {
+            "path": "/w/a.ts",
+            "change": "edited",
+            "added": 2,
+            "removed": 2
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "text": "Done"
+      },
+      {
+        "text": "Thanks"
+      }
+    ],
+    "rows": [
+      "user: Hello",
+      "steps: Created new.ts, edited a.ts, ran 2 commands, read shot.png",
+      "assistant: Done",
+      "changes: /w/a.ts +5 -3, /w/new.ts +9 -0",
+      "user: Thanks"
+    ]
+  },
+  {
+    "name": "without steps the messages and the files stay",
+    "messages": [
+      {},
+      {
+        "role": "assistant",
+        "kind": "thinking",
+        "text": "hm"
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Bash",
+        "text": "x",
+        "step": {
+          "kind": "command",
+          "subject": null
+        },
+        "changes": [
+          {
+            "path": "/w/a.ts",
+            "change": "edited",
+            "added": 3,
+            "removed": 1
+          },
+          {
+            "path": "/w/new.ts",
+            "change": "created",
+            "added": 9,
+            "removed": 0
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Bash",
+        "text": "x",
+        "step": {
+          "kind": "command",
+          "subject": null
+        }
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Read",
+        "text": "x",
+        "step": {
+          "kind": "read",
+          "subject": "/w/shot.png"
+        }
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Edit",
+        "text": "x",
+        "step": {
+          "kind": "edit",
+          "subject": "/w/a.ts"
+        },
+        "changes": [
+          {
+            "path": "/w/a.ts",
+            "change": "edited",
+            "added": 2,
+            "removed": 2
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "text": "Done"
+      },
+      {
+        "text": "Thanks"
+      }
+    ],
+    "detail": "none",
+    "rows": [
+      "user: Hello",
+      "assistant: Done",
+      "changes: /w/a.ts +5 -3, /w/new.ts +9 -0",
+      "user: Thanks"
+    ]
+  },
+  {
+    "name": "every step is what was recorded",
+    "messages": [
+      {},
+      {
+        "role": "assistant",
+        "kind": "thinking",
+        "text": "hm"
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Bash",
+        "text": "x",
+        "step": {
+          "kind": "command",
+          "subject": null
+        },
+        "changes": [
+          {
+            "path": "/w/a.ts",
+            "change": "edited",
+            "added": 3,
+            "removed": 1
+          },
+          {
+            "path": "/w/new.ts",
+            "change": "created",
+            "added": 9,
+            "removed": 0
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Bash",
+        "text": "x",
+        "step": {
+          "kind": "command",
+          "subject": null
+        }
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Read",
+        "text": "x",
+        "step": {
+          "kind": "read",
+          "subject": "/w/shot.png"
+        }
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Edit",
+        "text": "x",
+        "step": {
+          "kind": "edit",
+          "subject": "/w/a.ts"
+        },
+        "changes": [
+          {
+            "path": "/w/a.ts",
+            "change": "edited",
+            "added": 2,
+            "removed": 2
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "text": "Done"
+      },
+      {
+        "text": "Thanks"
+      }
+    ],
+    "detail": "every",
+    "rows": [
+      "user: Hello",
+      "reasoning: hm",
+      "tool: Bash ok",
+      "tool: Bash ok",
+      "tool: Read ok",
+      "tool: Edit ok",
+      "assistant: Done",
+      "user: Thanks"
+    ]
+  },
+  {
+    "name": "something said in the middle does not end the turn, a note after its last word does not hide its end",
+    "messages": [
+      {},
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Edit",
+        "text": "x",
+        "step": {
+          "kind": "edit",
+          "subject": "/w/a"
+        },
+        "changes": [
+          {
+            "path": "/w/a",
+            "change": "edited",
+            "added": 1,
+            "removed": 0
+          },
+          {
+            "path": "/w/b",
+            "change": "edited",
+            "added": 1,
+            "removed": 0
+          }
+        ]
+      },
+      {
+        "text": "Also"
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Edit",
+        "text": "x",
+        "step": {
+          "kind": "edit",
+          "subject": "/w/c"
+        },
+        "changes": [
+          {
+            "path": "/w/c",
+            "change": "edited",
+            "added": 1,
+            "removed": 0
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "text": "Done"
+      },
+      {
+        "text": "<system-reminder>note</system-reminder>",
+        "parts": [
+          {
+            "type": "note",
+            "note": {
+              "kind": "reminder",
+              "text": "note"
+            },
+            "line": "note"
+          }
+        ]
+      },
+      {
+        "text": "Next"
+      }
+    ],
+    "rows": [
+      "user: Hello",
+      "steps: Edited 2 files",
+      "user: Also",
+      "steps: Edited c",
+      "assistant: Done",
+      "notice: note",
+      "changes: /w/a +1 -0, /w/b +1 -0, /w/c +1 -0",
+      "user: Next"
+    ]
+  },
+  {
+    "name": "a turn that runs has no list of files yet",
+    "messages": [
+      {},
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Edit",
+        "text": "x",
+        "step": {
+          "kind": "edit",
+          "subject": "/w/a"
+        },
+        "changes": [
+          {
+            "path": "/w/a",
+            "change": "edited",
+            "added": 1,
+            "removed": 0
+          },
+          {
+            "path": "/w/b",
+            "change": "edited",
+            "added": 1,
+            "removed": 0
+          }
+        ]
+      },
+      {
+        "text": "Also"
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Edit",
+        "text": "x",
+        "step": {
+          "kind": "edit",
+          "subject": "/w/c"
+        },
+        "changes": [
+          {
+            "path": "/w/c",
+            "change": "edited",
+            "added": 1,
+            "removed": 0
+          }
+        ]
+      }
+    ],
+    "working": true,
+    "rows": ["user: Hello", "steps: Edited 2 files", "user: Also", "steps: Working"]
+  },
+  {
+    "name": "what runs now is the line itself",
+    "messages": [
+      {},
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Read",
+        "text": "x",
+        "step": {
+          "kind": "read",
+          "subject": "/w/a.ts"
+        }
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Bash",
+        "text": "x",
+        "step": {
+          "kind": "command",
+          "subject": null
+        },
+        "done": false
+      }
+    ],
+    "working": true,
+    "rows": ["user: Hello", "steps: Running a command"]
+  },
+  {
+    "name": "opened, the steps come under the line and what runs is said below them",
+    "messages": [
+      {},
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Read",
+        "text": "x",
+        "step": {
+          "kind": "read",
+          "subject": "/w/a.ts"
+        }
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Bash",
+        "text": "x",
+        "step": {
+          "kind": "command",
+          "subject": null
+        },
+        "done": false
+      }
+    ],
+    "working": true,
+    "open": ["steps:1:0"],
+    "rows": [
+      "user: Hello",
+      "steps: Ran a command, read a.ts",
+      "  tool: Read ok",
+      "  tool: Bash running",
+      "activity: Running a command"
+    ]
+  },
+  {
+    "name": "a turn is seen from its start",
+    "messages": [{}],
+    "working": true,
+    "rows": ["user: Hello", "activity: Working"]
+  },
+  {
+    "name": "a note alone is not work",
+    "messages": [
+      {
+        "text": "<system-reminder>note</system-reminder>",
+        "parts": [
+          {
+            "type": "note",
+            "note": {
+              "kind": "reminder",
+              "text": "note"
+            },
+            "line": "note"
+          }
+        ]
+      }
+    ],
+    "rows": ["notice: note"]
+  },
+  {
+    "name": "an edit that failed changed nothing",
+    "messages": [
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Edit",
+        "text": "x",
+        "step": {
+          "kind": "edit",
+          "subject": "/w/a"
+        },
+        "status": "error"
+      }
+    ],
+    "rows": ["steps: Tried to edit a file"]
+  },
+  {
+    "name": "an edit that runs is named by its file",
+    "messages": [
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Edit",
+        "text": "x",
+        "step": {
+          "kind": "edit",
+          "subject": "/w/a.ts"
+        },
+        "done": false
+      }
+    ],
+    "working": true,
+    "rows": ["steps: Editing a.ts"]
+  },
+  {
+    "name": "servers, agents and searches are counted by what they are",
+    "messages": [
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "mcp__maps__find",
+        "text": "x",
+        "step": {
+          "kind": "server",
+          "subject": "maps"
+        }
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "mcp__maps__route",
+        "text": "x",
+        "step": {
+          "kind": "server",
+          "subject": "maps"
+        }
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Task",
+        "text": "x",
+        "step": {
+          "kind": "agent",
+          "subject": null
+        }
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Grep",
+        "text": "x",
+        "step": {
+          "kind": "search",
+          "subject": null
+        }
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Grep",
+        "text": "x",
+        "step": {
+          "kind": "search",
+          "subject": null
+        }
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Skill",
+        "text": "x",
+        "step": {
+          "kind": "other",
+          "subject": null
+        }
+      }
+    ],
+    "rows": ["steps: Searched the files 2 times, ran an agent, used maps, took a skill"]
+  },
+  {
+    "name": "a command that wrote to an agent is a letter",
+    "messages": [
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Bash",
+        "text": "x",
+        "step": {
+          "kind": "command",
+          "subject": null
+        },
+        "letters": [
+          {
+            "state": "accepted",
+            "id": null,
+            "to": "desk:helper",
+            "peer": null,
+            "task": null,
+            "text": "Hi"
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "kind": "tool_call",
+        "toolName": "Bash",
+        "text": "x",
+        "step": {
+          "kind": "command",
+          "subject": null
+        }
+      }
+    ],
+    "rows": ["steps: Wrote to desk:helper, ran a command"]
+  },
+  {
+    "name": "a refusal of the API is not an answer",
+    "messages": [
+      {},
+      { "role": "assistant", "text": "API Error: 529", "status": "error" }
+    ],
+    "rows": ["user: Hello", "notice: API Error: 529"]
+  }
+]

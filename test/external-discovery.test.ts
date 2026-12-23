@@ -10,21 +10,31 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codexOrigin, codexWriterRuntime, isDedicatedCodexCommand } from '../src/external/codex.ts';
+import {
+  claudeLastModel,
+  claudeUsedTokens,
+  parseClaudeTranscript,
+} from '../src/agent/claude/transcript.ts';
+import {
+  codexOrigin,
+  codexWriterRuntime,
+  isDedicatedCodexCommand,
+} from '../src/external/codex.ts';
 import {
   codexThreadLockPath,
   codexThreadLockState,
   groupLsofHolders,
   inspectCodexThreadLocks,
   lockHeldByDescendant,
-  lsofPathChunks,
-  MAX_LSOF_ARG_BYTES,
   parseLsofHolders,
 } from '../src/external/codexLocks.ts';
 import { discoverOne } from '../src/external/discover.ts';
 import { externalSessionKey, managedSessionKey } from '../src/external/keys.ts';
 import { isDescendantProcess, parseProcessSnapshot } from '../src/external/processes.ts';
 import { ExternalSessionSchema } from '../src/external/sessionSchema.ts';
+import { readExternalTail } from '../src/external/tail.ts';
+import { unknownTurnState } from '../src/external/turnSchema.ts';
+import { lsofPathChunks, MAX_LSOF_ARG_BYTES } from '../src/external/writableFds.ts';
 import { makeMachine } from './helpers.ts';
 
 const THREAD_A = '11111111-1111-4111-8111-111111111111';
@@ -37,8 +47,8 @@ describe('external discovery DTO', () => {
     provider: 'codex',
     host: 'host-a',
     threadId: THREAD_A,
-    dir: '/Users/u/project',
-    path: '/Users/u/.codex/sessions/rollout.jsonl',
+    dir: '/Users/user/project',
+    path: '/Users/user/.codex/sessions/rollout.jsonl',
     origin: 'desktop',
     storage: 'stored',
     writerEvidence: 'observed',
@@ -56,7 +66,9 @@ describe('external discovery DTO', () => {
       fork: true,
       terminateAndAdopt: false,
       releaseAtSource: true,
-      reasons: ['the live writer is shared, managed, self-owned, or has unknown ancestry'],
+      reasons: [
+        'the live writer is shared, managed, self-owned, or has unknown ancestry',
+      ],
     },
     lastActivityMs: 1,
     lastModel: 'model-a',
@@ -69,9 +81,9 @@ describe('external discovery DTO', () => {
   });
 
   test('rejects undeclared fields', () => {
-    expect(ExternalSessionSchema.safeParse({ ...row, sessionName: 'private-name' }).success).toBe(
-      false,
-    );
+    expect(
+      ExternalSessionSchema.safeParse({ ...row, sessionName: 'private-name' }).success,
+    ).toBe(false);
   });
 
   test('represents a held pre-turn writer without pretending a transcript exists', () => {
@@ -86,7 +98,9 @@ describe('external discovery DTO', () => {
         usedTokens: null,
       }).success,
     ).toBe(true);
-    expect(ExternalSessionSchema.safeParse({ ...row, storage: 'missing' }).success).toBe(false);
+    expect(ExternalSessionSchema.safeParse({ ...row, storage: 'missing' }).success).toBe(
+      false,
+    );
   });
 
   test('exports the fresh exact lookup API', () => {
@@ -101,12 +115,12 @@ describe('stable keys', () => {
     );
   });
 
-  test('managed identity includes provider, host, registry name and thread', () => {
+  test('managed identity is provider, host and registry name, whatever conversation it is in', () => {
     expect(
       managedSessionKey(
         {
           name: 'agent-a',
-          dir: '/Users/u/project',
+          dir: '/Users/user/project',
           uuid: THREAD_B,
           flags: [],
           archived: false,
@@ -117,19 +131,19 @@ describe('stable keys', () => {
         },
         'host-a',
       ),
-    ).toBe(`managed:claude:host-a:agent-a#${THREAD_B}`);
+    ).toBe('managed:claude:host-a:agent-a');
   });
 });
 
 describe('writer lock evidence', () => {
-  const lock = `/Users/u/.codex/thread-writer-locks/${THREAD_A}.lock`;
+  const lock = `/Users/user/.codex/thread-writer-locks/${THREAD_A}.lock`;
 
   test('lsof parser binds a holder only to the exact lock path', () => {
     const output = [
       'p41',
       'cshared-runtime',
       'f7',
-      `n/Users/u/.codex/thread-writer-locks/${THREAD_B}.lock`,
+      `n/Users/user/.codex/thread-writer-locks/${THREAD_B}.lock`,
       'p42',
       'ccodex',
       'f8',
@@ -230,7 +244,7 @@ describe('Codex session metadata', () => {
         timestamp: '2026-08-10T00:00:00.000Z',
         payload: {
           id: THREAD_A,
-          cwd: '/Users/u/project',
+          cwd: '/Users/user/project',
           originator: 'codex_exec',
           source: { subagent: { thread_spawn: { parent_thread_id: THREAD_B } } },
         },
@@ -255,36 +269,38 @@ describe('Codex session metadata', () => {
 
   test('normalizes App Server spellings and keeps unknown source shapes readable', () => {
     expect(
-      codexOrigin({ type: 'session_meta', payload: { id: THREAD_A, source: 'appServer' } }),
+      codexOrigin({
+        type: 'session_meta',
+        payload: { id: THREAD_A, source: 'appServer' },
+      }),
     ).toBe('app-server');
-    expect(codexOrigin({ type: 'session_meta', payload: { id: THREAD_A, source: 42 } })).toBe(
-      'unknown',
-    );
+    expect(
+      codexOrigin({ type: 'session_meta', payload: { id: THREAD_A, source: 42 } }),
+    ).toBe('unknown');
   });
 
   test('recognizes only the configured Codex executable as a dedicated CLI', () => {
-    expect(isDedicatedCodexCommand('/opt/tools/codex resume thread', '/opt/tools/codex')).toBe(
-      true,
+    expect(
+      isDedicatedCodexCommand('/opt/tools/codex resume thread', '/opt/tools/codex'),
+    ).toBe(true);
+    expect(isDedicatedCodexCommand('codex resume thread', '/opt/tools/codex')).toBe(
+      false,
     );
-    expect(isDedicatedCodexCommand('codex resume thread', '/opt/tools/codex')).toBe(false);
-    expect(isDedicatedCodexCommand('/tmp/codex resume thread', '/opt/tools/codex')).toBe(false);
-    expect(isDedicatedCodexCommand('/opt/tools/codex-host resume thread', '/opt/tools/codex')).toBe(
+    expect(isDedicatedCodexCommand('/tmp/codex resume thread', '/opt/tools/codex')).toBe(
       false,
     );
     expect(
-      isDedicatedCodexCommand('wrapper /opt/tools/codex resume thread', '/opt/tools/codex'),
+      isDedicatedCodexCommand('/opt/tools/codex-host resume thread', '/opt/tools/codex'),
+    ).toBe(false);
+    expect(
+      isDedicatedCodexCommand(
+        'wrapper /opt/tools/codex resume thread',
+        '/opt/tools/codex',
+      ),
     ).toBe(false);
     expect(isDedicatedCodexCommand('code', '/opt/tools/codex')).toBe(false);
   });
 });
-
-import {
-  lastModel as claudeLastModel,
-  usedTokens as claudeUsedTokens,
-  parse as parseClaude,
-} from '../src/agent/claude/transcript.ts';
-import { readExternalTail } from '../src/external/tail.ts';
-import { unknownTurnState } from '../src/external/turnSchema.ts';
 
 describe('external tail activity', () => {
   test('widens past 120 trailing bookkeeping lines instead of falling back to file mtime', () => {
@@ -309,7 +325,7 @@ describe('external tail activity', () => {
       ];
       writeFileSync(path, `${lines.join('\n')}\n`);
       const tail = readExternalTail(path, 2000, {
-        parse: parseClaude,
+        parse: parseClaudeTranscript,
         lastModel: claudeLastModel,
         usedTokens: claudeUsedTokens,
       });
@@ -322,8 +338,8 @@ describe('external tail activity', () => {
 });
 
 describe('lsof batching', () => {
-  const lockA = '/Users/u/.codex/thread-writer-locks/a.lock';
-  const lockB = '/Users/u/.codex/thread-writer-locks/b.lock';
+  const lockA = '/Users/user/.codex/thread-writer-locks/a.lock';
+  const lockB = '/Users/user/.codex/thread-writer-locks/b.lock';
   const output = [
     'p42',
     'ccodex',
@@ -353,8 +369,12 @@ describe('lsof batching', () => {
 
   test('a process naming one lock twice is still one holder of it', () => {
     const repeated = ['p42', 'ccodex', `n${lockA}`, `n${lockA}`, ''].join('\n');
-    expect(groupLsofHolders(repeated).get(lockA)).toEqual([{ pid: 42, command: 'codex' }]);
-    expect(groupLsofHolders(repeated).get(lockA)).toEqual(parseLsofHolders(repeated, lockA));
+    expect(groupLsofHolders(repeated).get(lockA)).toEqual([
+      { pid: 42, command: 'codex' },
+    ]);
+    expect(groupLsofHolders(repeated).get(lockA)).toEqual(
+      parseLsofHolders(repeated, lockA),
+    );
   });
 
   test('paths are batched by argument bytes, so one system scan covers many locks', () => {
@@ -376,7 +396,10 @@ describe('lsof batching', () => {
 
   test('one path longer than the whole budget is still asked about, not dropped', () => {
     const huge = `/locks/${'x'.repeat(300)}.lock`;
-    expect(lsofPathChunks([huge, '/locks/b.lock'], 100)).toEqual([[huge], ['/locks/b.lock']]);
+    expect(lsofPathChunks([huge, '/locks/b.lock'], 100)).toEqual([
+      [huge],
+      ['/locks/b.lock'],
+    ]);
   });
 });
 
@@ -428,7 +451,10 @@ describe('thread lock inspection cost', () => {
       const asked = join(home, 'asked');
       mkdirSync(bin);
       // lsof exits 1 for a valid query with no open file — the answer for an unheld lock.
-      writeFileSync(join(bin, 'lsof'), `#!/bin/sh\nprintf '%s\\n' "$@" >> '${asked}'\nexit 1\n`);
+      writeFileSync(
+        join(bin, 'lsof'),
+        `#!/bin/sh\nprintf '%s\\n' "$@" >> '${asked}'\nexit 1\n`,
+      );
       chmodSync(join(bin, 'lsof'), 0o755);
       process.env.PATH = `${bin}:${previousPath ?? ''}`;
       const m = makeMachine({ codexHome: home });

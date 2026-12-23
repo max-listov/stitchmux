@@ -39,7 +39,9 @@ test('wait: --timeout parses seconds; a missing one is the default and a bad one
   );
   expect(() => parseWaitOpts(['agent-a', '--timeout', '0'])).toThrow('--timeout expects');
   expect(() => parseWaitOpts(['agent-a', '--timeout', '-5'])).toThrow("got '-5'");
-  expect(() => parseWaitOpts(['agent-a', '--tiemout', '5'])).toThrow("Unknown option '--tiemout'");
+  expect(() => parseWaitOpts(['agent-a', '--tiemout', '5'])).toThrow(
+    "Unknown option '--tiemout'",
+  );
   expect(() => parseWaitOpts([])).toThrow('missing argument');
 });
 
@@ -62,7 +64,9 @@ test('transcript: --last-message is recognized and independent of --json', () =>
   // A window is one answer and is served at its documented cap; a search is not capped.
   expect(parseOpts(['agent-a', '--json', '--tail', '5000']).tail).toBe(1000);
   expect(parseOpts(['agent-a', '--grep', 'x', '--tail', '5000']).tail).toBe(5000);
-  expect(() => parseOpts(['agent-a', '--json', '--tail', 'abc'])).toThrow('--tail expects');
+  expect(() => parseOpts(['agent-a', '--json', '--tail', 'abc'])).toThrow(
+    '--tail expects',
+  );
 });
 
 test('lastAssistantText takes the newest assistant TEXT, skipping tool calls and results', () => {

@@ -15,16 +15,13 @@ import { parseEnvFile } from '../launch/sessionEnv.ts';
  * name (`~/.claude/.claude.json` exists and holds no account). So "not set" and "set to the default
  * directory" are different answers, and `configDir: null` is the first one.
  *
- * The profile is read from what the SESSION declared (its env file) and from the machine's
- * `projectsDir`, never from the environment of whichever process asks. The daemon, a `stitchmux list`
- * typed inside another profile's session, and the supervisor loop all have different environments;
- * a session whose profile depended on who looked would be a different session to each of them. The
- * launch recipe applies the same declared file, so what is computed here is what the agent got.
- * A machine whose daemon environment itself carries `CLAUDE_CONFIG_DIR` declares that profile as
- * its `projectsDir`.
+ * The profile is the one the session is REGISTERED with, never the environment of whichever process
+ * asks: the daemon, a `stitchmux list` typed inside another profile's session, and the supervisor
+ * loop all have different environments, and a session whose profile depended on who looked would be
+ * a different session to each of them. The launch applies this same answer.
  */
 export interface ClaudeProfile {
-  /** The declared `CLAUDE_CONFIG_DIR`, or null when the session declares none. */
+  /** The profile's directory, or null for the login Claude uses by itself. */
   configDir: string | null;
   /** Where the agent writes this session's conversations. */
   projectsDir: string;
@@ -42,7 +39,7 @@ export interface ClaudeProfile {
 }
 
 /** Variables that put a session on something other than the profile's stored login. */
-export const CREDENTIAL_KEYS = [
+const CREDENTIAL_KEYS = [
   'ANTHROPIC_AUTH_TOKEN',
   'CLAUDE_CODE_OAUTH_TOKEN',
   'CLAUDE_CODE_USE_BEDROCK',
@@ -62,43 +59,32 @@ export const CLAUDE_PROFILE_AUTH_ENV = [
   'ANTHROPIC_IDENTITY_TOKEN_FILE',
 ] as const;
 
-interface Declared {
-  configDir: string | null;
-  ownCredentials: boolean;
-}
+const declared = new Map<string, { stamp: string; ownCredentials: boolean }>();
 
-const declared = new Map<string, { stamp: string; value: Declared }>();
-const NONE: Declared = { configDir: null, ownCredentials: false };
-
-/** What one env file declares about the profile, cached by the file's mtime and size so the answer
- *  costs a stat — it is asked on every history lookup, and those run in the daemon's hot loops.
- *  Values other than the profile directory are reduced to a yes/no here and never kept. */
-function declaredProfile(path: string): Declared {
+/** Whether an env file brings a login of its own, cached by the file's mtime and size so the answer
+ *  costs a stat: it is asked on every history lookup, and those run in the daemon's hot loops. Its
+ *  values are reduced to a yes/no here and never kept. */
+function bringsCredentials(path: string): boolean {
   let stamp: string;
   try {
     const stat = statSync(path);
     stamp = `${stat.mtimeMs}:${stat.size}`;
   } catch {
     declared.delete(path);
-    return NONE;
+    return false;
   }
   const cached = declared.get(path);
-  if (cached !== undefined && cached.stamp === stamp) return cached.value;
-  let value = NONE;
+  if (cached !== undefined && cached.stamp === stamp) return cached.ownCredentials;
   try {
     const env = parseEnvFile(readFileSync(path, 'utf8'), { HOME });
-    const dir = env.CLAUDE_CONFIG_DIR;
-    value = {
-      configDir: dir !== undefined && dir.trim() !== '' ? dir.trim().replace(/\/+$/, '') : null,
-      ownCredentials: CREDENTIAL_KEYS.some((key) => (env[key] ?? '').trim() !== ''),
-    };
+    const ownCredentials = CREDENTIAL_KEYS.some((key) => (env[key] ?? '').trim() !== '');
+    declared.set(path, { stamp, ownCredentials });
+    return ownCredentials;
   } catch {
     // Not remembered: an unreadable file (permissions change only the inode's ctime, not the stamp)
     // must be read again, not answered from the failure.
-    return NONE;
+    return false;
   }
-  declared.set(path, { stamp, value });
-  return value;
 }
 
 export function claudeProfile(
@@ -107,17 +93,13 @@ export function claudeProfile(
 ): ClaudeProfile {
   const path = envFilePath(session);
   const binding = isClaudeProfileBinding(session.profile) ? session.profile : undefined;
-  const { configDir, ownCredentials } =
-    binding === undefined
-      ? path === null
-        ? NONE
-        : declaredProfile(path)
-      : { configDir: binding.configDir, ownCredentials: false };
+  const configDir = binding?.configDir ?? null;
+  const ownCredentials = path !== null && bringsCredentials(path);
   if (configDir === null)
     return {
       configDir: null,
       projectsDir:
-        binding?.source === 'default' ? join(HOME, '.claude', 'projects') : m.projectsDir,
+        binding === undefined ? m.projectsDir : join(HOME, '.claude', 'projects'),
       globalConfigFile: `${HOME}/.claude.json`,
       userDir: `${HOME}/.claude`,
       ownCredentials,
@@ -132,10 +114,12 @@ export function claudeProfile(
 }
 
 /** Every projects root this machine's sessions write to: the machine's own plus one per distinct
- *  declared profile. Where a conversation that is not at its expected path can still be found. */
+ *  profile. Where a conversation that is not at its expected path can still be found. */
 export function knownProjectsDirs(
   sessions: readonly Pick<Session, 'dir' | 'envFile' | 'profile'>[],
   m: Pick<MachineConfig, 'projectsDir'>,
 ): string[] {
-  return [...new Set([m.projectsDir, ...sessions.map((s) => claudeProfile(s, m).projectsDir)])];
+  return [
+    ...new Set([m.projectsDir, ...sessions.map((s) => claudeProfile(s, m).projectsDir)]),
+  ];
 }

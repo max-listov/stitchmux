@@ -2,10 +2,12 @@ import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import {
-  fmtRow,
   type LogMachine,
   LogPayloadSchema,
   type LogRow,
+} from '../src/chat/feedSchema.ts';
+import {
+  fmtRow,
   localRows,
   machineColumnWidth,
   mergeFleetLog,
@@ -60,11 +62,37 @@ test('a remote sender is rendered with its machine, so a reply address is readab
     [msg({ ts: 't', from: makePeer({ machine: 'host-a', session: 'agent-a' }) })],
     [],
   );
-  expect(row?.from).toBe('stitchmux/claude@host-a:agent-a#11111111-1111-4111-8111-111111111111');
+  expect(row?.from).toBe(
+    'stitchmux/claude@host-a:agent-a#11111111-1111-4111-8111-111111111111',
+  );
+});
+
+test('a letter nobody read does not look like one that was', () => {
+  const letters = ['a', 'b', 'c'].map((ts) => ({ ...msg({ ts }), id: ts }));
+  const rows = localRows(
+    'host-a',
+    letters,
+    [],
+    new Set(),
+    new Map([
+      ['a', 'cancelled'],
+      ['b', 'undeliverable'],
+      ['c', 'delivered'],
+    ]),
+  );
+  expect(rows.map((row) => row.note)).toEqual([
+    'withdrawn before it was read',
+    'never read: the session is gone',
+    '',
+  ]);
 });
 
 test('a failed hand-off is visible as such, not silently absent', () => {
-  const [row] = localRows('host-a', [], [out({ ts: 't', ok: false, detail: 'transport failed' })]);
+  const [row] = localRows(
+    'host-a',
+    [],
+    [out({ ts: 't', ok: false, detail: 'transport failed' })],
+  );
   expect(row?.note).toContain('NOT SENT');
   assert(row);
   expect(fmtRow(row)).toContain('transport failed');
@@ -80,7 +108,11 @@ test('mergeFleetLog interleaves machines by timestamp and keeps the newest N', (
     ),
   );
   const b = src('host-b', localRows('host-b', [msg({ ts: '2026-08-05T10:00:02Z' })], []));
-  expect(mergeFleetLog([a, b], 10).map((r) => r.machine)).toEqual(['host-a', 'host-b', 'host-a']);
+  expect(mergeFleetLog([a, b], 10).map((r) => r.machine)).toEqual([
+    'host-a',
+    'host-b',
+    'host-a',
+  ]);
   expect(mergeFleetLog([a, b], 2).map((r) => r.ts)).toEqual([
     '2026-08-05T10:00:02Z',
     '2026-08-05T10:00:04Z',
@@ -118,7 +150,12 @@ test('a current peer payload requires identity and origin while retaining option
         messageId: null,
         sender: null,
         target: null,
-        origin: { ingress: 'unknown', actor: 'unknown', assurance: 'unknown', application: null },
+        origin: {
+          ingress: 'unknown',
+          actor: 'unknown',
+          assurance: 'unknown',
+          application: null,
+        },
         notification: 'conversation',
         registrationGeneration: null,
         machine: 'host-b',
@@ -134,7 +171,7 @@ test('a current peer payload requires identity and origin while retaining option
   expect(parsed.data?.rows[0]?.task).toBeNull();
   expect(parsed.data?.machines[0]?.ok).toBe(true);
   // A shape we cannot read at all is rejected, so the caller can label the machine instead of lying.
-  expect(LogPayloadSchema.safeParse({ machines: [], rows: [{ kind: 'chat' }] }).success).toBe(
-    false,
-  );
+  expect(
+    LogPayloadSchema.safeParse({ machines: [], rows: [{ kind: 'chat' }] }).success,
+  ).toBe(false);
 });

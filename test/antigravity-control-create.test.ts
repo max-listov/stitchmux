@@ -38,8 +38,16 @@ test.skipIf(!Bun.which('tmux'))(
       STITCHMUX_CACHE_DIR: join(f.dir, 'cache'),
       STITCHMUX_DATA_DIR: join(f.dir, 'data'),
     };
-    const cli = [process.execPath, '--no-env-file', join(import.meta.dir, '../src/cli.ts')];
-    const daemon = Bun.spawn([...cli, 'daemon'], { env, stdout: 'ignore', stderr: 'pipe' });
+    const cli = [
+      process.execPath,
+      '--no-env-file',
+      join(import.meta.dir, '../src/cli.ts'),
+    ];
+    const daemon = Bun.spawn([...cli, 'daemon'], {
+      env,
+      stdout: 'ignore',
+      stderr: 'pipe',
+    });
     const diagnostics = new Response(daemon.stderr).text();
     const client = createControlClient({ socket: controlSocket(m), timeoutMs: 12_000 });
     try {
@@ -59,7 +67,11 @@ test.skipIf(!Bun.which('tmux'))(
         workspace: f.workspace,
         runtime: 'antigravity',
         mode: 'native',
-        modelSelection: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'low' },
+        modelSelection: {
+          provider: 'antigravity',
+          model: 'gemini-4-neon',
+          effort: 'low',
+        },
       });
       // Immediately after session.create resolves, session.get returns `live` on the first call
       // without waiting for the periodic daemon observation tick (no 503 UNAVAILABLE window).
@@ -102,7 +114,10 @@ test.skipIf(!Bun.which('tmux'))(
       daemon.kill();
       await daemon.exited;
       await stopSessionHost(m, 'agent-a').catch(() => undefined);
-      Bun.spawnSync([tmux, '-L', socket, 'kill-server'], { stdout: 'ignore', stderr: 'ignore' });
+      Bun.spawnSync([tmux, '-L', socket, 'kill-server'], {
+        stdout: 'ignore',
+        stderr: 'ignore',
+      });
       rmSync(f.dir, { recursive: true, force: true });
     }
   },

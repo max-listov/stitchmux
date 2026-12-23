@@ -1,6 +1,11 @@
 import { z } from 'zod';
 
-export const ControlDirectoryEntryKindSchema = z.enum(['dir', 'file', 'symlink', 'other']);
+export const ControlDirectoryEntryKindSchema = z.enum([
+  'dir',
+  'file',
+  'symlink',
+  'other',
+]);
 export type ControlDirectoryEntryKind = z.infer<typeof ControlDirectoryEntryKindSchema>;
 
 export const ControlDirectoryReadSchema = z
@@ -12,7 +17,7 @@ export const ControlDirectoryReadSchema = z
     kind: ControlDirectoryEntryKindSchema.optional(),
   })
   .strict();
-export const ControlDirectoryEntrySchema = z.object({
+const ControlDirectoryEntrySchema = z.object({
   name: z.string().max(1024),
   kind: ControlDirectoryEntryKindSchema,
   path: z.string().max(4096),

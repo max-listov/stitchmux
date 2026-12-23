@@ -1,5 +1,12 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createClient } from 'stitchkit';
 import { z } from 'zod';
@@ -34,8 +41,8 @@ test.skipIf(!Bun.which('tmux'))(
       autoUpdate: false,
       ensureInterval: 3600,
     });
-    const a = makeSession({ name: 'agent-a', dir: root }),
-      b = makeSession({ name: 'agent-b', dir: root, uuid: crypto.randomUUID() });
+    const a = makeSession({ name: 'agent-a', dir: root });
+    const b = makeSession({ name: 'agent-b', dir: root, uuid: crypto.randomUUID() });
     const config = join(root, 'machine.json');
     writeFileSync(config, JSON.stringify(m));
     const view = join(root, 'view');
@@ -79,7 +86,12 @@ test.skipIf(!Bun.which('tmux'))(
     command('set-option', '-t', `=${a.name}:`, AGENT_PANE_OPTION, pane);
     command('new-window', '-d', '-t', `=${a.name}:`, 'sleep', '600');
     const daemon = Bun.spawn(
-      [process.execPath, '--no-env-file', join(import.meta.dir, '../src/cli.ts'), 'daemon'],
+      [
+        process.execPath,
+        '--no-env-file',
+        join(import.meta.dir, '../src/cli.ts'),
+        'daemon',
+      ],
       {
         env: {
           ...process.env,
@@ -95,13 +107,20 @@ test.skipIf(!Bun.which('tmux'))(
     );
     const log = new Response(daemon.stderr).text();
     const client = createControlClient({ socket: controlSocket(m), timeoutMs: 1000 });
-    const peerConnection = createControlConnection({ socket: controlSocket(m), timeoutMs: 1000 });
+    const peerConnection = createControlConnection({
+      socket: controlSocket(m),
+      timeoutMs: 1000,
+    });
     const peer = createClient(peerReadContract, peerConnection.http);
     const peerAnswer = z.object({
       sessions: z.object({
         items: z.record(
           z.string(),
-          z.object({ name: z.string(), state: z.string(), atPrompt: z.string().nullable() }),
+          z.object({
+            name: z.string(),
+            state: z.string(),
+            atPrompt: z.string().nullable(),
+          }),
         ),
       }),
     });
@@ -116,7 +135,9 @@ test.skipIf(!Bun.which('tmux'))(
           last = row?.state ?? 'missing';
           if (last === expected) {
             const answer = peerAnswer.parse(await peer.list({ known: [] }));
-            const peerRow = Object.values(answer.sessions.items).find((item) => item.name === name);
+            const peerRow = Object.values(answer.sessions.items).find(
+              (item) => item.name === name,
+            );
             if (
               (expected === 'prompt' &&
                 peerRow?.atPrompt !== null &&
@@ -145,7 +166,12 @@ test.skipIf(!Bun.which('tmux'))(
         `${name}: expected ${expected}, observed ${last}; pane: ${frame}; lifecycle: ${readFileSync(join(root, 'status', `${name}.lifecycle.json`), 'utf8')}`,
       );
     }
-    const lifecycle = (s: typeof a, state: 'working' | 'idle', event: string, ts = Date.now()) => {
+    const lifecycle = (
+      s: typeof a,
+      state: 'working' | 'idle',
+      event: string,
+      ts = Date.now(),
+    ) => {
       mkdirSync(join(root, 'status'), { recursive: true });
       writeFileSync(
         join(root, 'status', `${s.name}.lifecycle.json`),
@@ -200,9 +226,9 @@ test.skipIf(!Bun.which('tmux'))(
         )
       )
         await Bun.sleep(50);
-      expect(readFileSync(join(root, 'status', `${b.name}.lifecycle.json`), 'utf8')).toContain(
-        'stitchmux:turn-closed',
-      );
+      expect(
+        readFileSync(join(root, 'status', `${b.name}.lifecycle.json`), 'utf8'),
+      ).toContain('stitchmux:turn-closed');
       command('kill-pane', '-t', pane);
       const stopped = await state(a.name, 'stopped');
       expect(stopped?.state).toBe('stopped');

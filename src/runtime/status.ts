@@ -10,7 +10,7 @@ import {
   ManagedRuntimeSnapshotSchema,
 } from './schema.ts';
 import { RuntimeStatusWriter, validateRuntimeLiveness } from './statusFile.ts';
-import { readPrivateJson, readPrivateJsonState } from './store.ts';
+import { readPrivateJson, sharedPrivateJson } from './store.ts';
 
 export function managedRuntimeRoot(
   m: Pick<MachineConfig, 'stateDir'>,
@@ -62,17 +62,18 @@ export function readPriorManagedRuntimeSnapshot(
     : { ...snapshot, account };
 }
 
+const readSnapshot = sharedPrivateJson(
+  ManagedRuntimeSnapshotSchema,
+  NATIVE_RUNTIME_MAX_BYTES,
+);
+
 export function readManagedRuntimeStatus(
   m: MachineConfig,
   s: Session,
   now?: number,
 ): ManagedRuntimeRead {
   if (s.agent === 'codex') return readOwnedCodexStatus(m, s, now);
-  const read = readPrivateJsonState(
-    join(managedRuntimeRoot(m, s), 'status.json'),
-    ManagedRuntimeSnapshotSchema,
-    NATIVE_RUNTIME_MAX_BYTES,
-  );
+  const read = readSnapshot(join(managedRuntimeRoot(m, s), 'status.json'));
   if (read.status !== 'value')
     return {
       protocol: 1,
@@ -112,6 +113,9 @@ export function readManagedRuntimeStatus(
 /** The status writer for the runtimes whose state lives under `managedRuntimeRoot`. */
 export class ManagedRuntimeStatusWriter extends RuntimeStatusWriter<ManagedRuntimeSnapshot> {
   constructor(m: MachineConfig, session: Session) {
-    super(join(managedRuntimeRoot(m, session), 'status.json'), ManagedRuntimeSnapshotSchema);
+    super(
+      join(managedRuntimeRoot(m, session), 'status.json'),
+      ManagedRuntimeSnapshotSchema,
+    );
   }
 }

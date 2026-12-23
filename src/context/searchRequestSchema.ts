@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { TranscriptKindSchema, TranscriptRoleSchema } from '../agent/transcript/messageSchema.ts';
+import {
+  TranscriptKindSchema,
+  TranscriptRoleSchema,
+} from '../agent/transcript/messageSchema.ts';
 
 /** Matches shown when the caller does not say. The newest are kept and the count says how many more. */
 export const DEFAULT_MATCHES = 50;

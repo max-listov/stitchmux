@@ -66,5 +66,8 @@ test('loadMachineConfig: a runtime installed in its usual place resolves without
     { env: { HOME: home, PATH: '/usr/bin:/bin', STITCHMUX_CONFIG: cfg }, stderr: 'pipe' },
   );
   expect(probe.stderr.toString()).toBe('');
-  expect(JSON.parse(probe.stdout.toString())).toEqual([join(bin, 'opencode'), join(bin, 'codex')]);
+  expect(JSON.parse(probe.stdout.toString())).toEqual([
+    join(bin, 'opencode'),
+    join(bin, 'codex'),
+  ]);
 });

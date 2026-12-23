@@ -2,9 +2,14 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import manifest from '../package.json' with { type: 'json' };
+import { processEnv } from '../src/env.ts';
 import { VERSION } from '../src/util/version.ts';
 import { serveClientCandidate } from './client-consumer-registry.ts';
-import { CLIENT_NAME, inspectClientArchive, NPM_REGISTRY } from './control-client-archive.ts';
+import {
+  CLIENT_NAME,
+  inspectClientArchive,
+  NPM_REGISTRY,
+} from './control-client-archive.ts';
 import { proveInstalledClientRoot } from './installed-client-browser.ts';
 import { packageClient } from './package-client.ts';
 import { settleNamedTasks } from './settle-tasks.ts';
@@ -18,7 +23,7 @@ async function run(command: string, args: string[]): Promise<void> {
     cwd: consumer,
     stdout: 'inherit',
     stderr: 'inherit',
-    env: { ...process.env, BUN_INSTALL_CACHE_DIR: join(directory, 'cache') },
+    env: { ...processEnv, BUN_INSTALL_CACHE_DIR: join(directory, 'cache') },
   });
   const code = await child.exited;
   if (code !== 0)
@@ -32,7 +37,7 @@ try {
     throw new Error('Usage: verify-client.ts [--from-npm]');
   let built: Awaited<ReturnType<typeof packageClient>> | undefined;
   if (!args.length) {
-    let artifactPath = process.env.STITCHMUX_PACKED_CLIENT_ARTIFACT;
+    let artifactPath = processEnv.STITCHMUX_PACKED_CLIENT_ARTIFACT;
     if (artifactPath === undefined) {
       built = await packageClient(packageDir);
       artifactPath = built.artifact;
@@ -55,9 +60,11 @@ try {
     `registry=${NPM_REGISTRY}/\n@stitchmux:registry=${candidate?.url.origin ?? NPM_REGISTRY}/\n`,
   );
   const repoRoot = resolve(import.meta.dir, '..');
-  const stitchkitDependency = manifest.devDependencies.stitchkit.startsWith('file:')
-    ? `file:${resolve(repoRoot, manifest.devDependencies.stitchkit.slice('file:'.length))}`
-    : manifest.devDependencies.stitchkit;
+  // A build from a tree stands in `vendor/` here, and the consumer is another folder.
+  const fromHere = (dependency: string) =>
+    dependency.startsWith('file:')
+      ? `file:${resolve(repoRoot, dependency.slice('file:'.length))}`
+      : dependency;
   await Bun.write(
     join(consumer, 'package.json'),
     `${JSON.stringify({
@@ -66,9 +73,9 @@ try {
       type: 'module',
       dependencies: {
         [CLIENT_NAME]: VERSION,
-        stitchkit: stitchkitDependency,
+        stitchkit: fromHere(manifest.devDependencies.stitchkit),
         zod: manifest.dependencies.zod,
-        '@stitchwire/client': manifest.dependencies['@stitchwire/client'],
+        '@stitchwire/client': fromHere(manifest.dependencies['@stitchwire/client']),
       },
     })}\n`,
   );
@@ -413,12 +420,17 @@ assert.throws(
     const versionCopies = distScripts
       .map(
         (file) =>
-          readFileSync(join(consumer, file), 'utf8').split(JSON.stringify(VERSION)).length - 1,
+          readFileSync(join(consumer, file), 'utf8').split(JSON.stringify(VERSION))
+            .length - 1,
       )
       .reduce((sum, count) => sum + count, 0);
     if (versionCopies !== 1)
-      throw new Error(`the module both entries import is emitted ${versionCopies} times, not once`);
-    const copies = [...new Bun.Glob('**/node_modules/stitchkit/package.json').scanSync(consumer)];
+      throw new Error(
+        `the module both entries import is emitted ${versionCopies} times, not once`,
+      );
+    const copies = [
+      ...new Bun.Glob('**/node_modules/stitchkit/package.json').scanSync(consumer),
+    ];
     if (copies.length !== 1)
       throw new Error(
         `consumer holds ${copies.length} physical stitchkit copies: ${copies.join(', ')}`,
@@ -432,7 +444,7 @@ assert.throws(
     ['node check.mjs', run('node', ['check.mjs'])],
     ['node wire.mjs', run('node', ['wire.mjs'])],
     ['layout', verifyLayout()],
-  ] as const);
+  ]);
 
   console.log(
     JSON.stringify({

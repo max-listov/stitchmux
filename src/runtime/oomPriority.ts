@@ -91,7 +91,10 @@ export function procOomAccess(rows: ProcRow[], procRoot = '/proc'): OomAccess {
     },
     write(pid, value) {
       // An open procfs fd belongs to that process even when its numeric PID is subsequently reused.
-      const fd = openSync(join(procRoot, String(pid), 'oom_score_adj'), constants.O_WRONLY);
+      const fd = openSync(
+        join(procRoot, String(pid), 'oom_score_adj'),
+        constants.O_WRONLY,
+      );
       try {
         if (!sameProcess(pid))
           throw Object.assign(new Error('Process identity changed'), { code: 'ESRCH' });

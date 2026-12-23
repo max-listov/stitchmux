@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { buildAntigravitySavedHistory } from '../src/agent/antigravity/savedHistory.ts';
 import { buildClaudeSavedHistory } from '../src/agent/claude/savedHistory.ts';
-import { savedHistory as createCodexSavedHistory } from '../src/agent/codex/savedHistory.ts';
+import { codexSavedHistory } from '../src/agent/codex/savedHistory.ts';
 import { buildOpenCodeSavedHistory } from '../src/agent/opencode/savedHistory.ts';
 import {
   baseSavedRecord,
@@ -97,8 +97,12 @@ test('antigravity savedHistory replays multi-turn replies, tool results, usage, 
     'terminal',
   ]);
   expect(turn1Records.find((r) => r.kind === 'tool')?.tool?.outcome).toBe('succeeded');
-  expect(turn1Records.find((r) => r.kind === 'assistant')?.text).toBe('First reply after steer');
-  const turn1Usage = JSON.parse(turn1Records.find((r) => r.kind === 'usage')?.text ?? '{}');
+  expect(turn1Records.find((r) => r.kind === 'assistant')?.text).toBe(
+    'First reply after steer',
+  );
+  const turn1Usage = JSON.parse(
+    turn1Records.find((r) => r.kind === 'usage')?.text ?? '{}',
+  );
   expect(turn1Usage).toMatchObject({
     scope: 'run',
     inputTokens: 4200,
@@ -108,7 +112,9 @@ test('antigravity savedHistory replays multi-turn replies, tool results, usage, 
   });
   expect(turn1Records.find((r) => r.kind === 'terminal')?.itemId).toBe(`${turn1}:end`);
   // Active turn must NOT emit a premature completed terminal.
-  expect(out.records.some((r) => r.turnId === turn2 && r.kind === 'terminal')).toBe(false);
+  expect(out.records.some((r) => r.turnId === turn2 && r.kind === 'terminal')).toBe(
+    false,
+  );
 });
 
 test('claude savedHistory replays turns, tools, results, deduplicated usage, turnModels, and bindings cleanly', () => {
@@ -136,7 +142,12 @@ test('claude savedHistory replays turns, tools, results, deduplicated usage, tur
         },
         content: [
           { type: 'thinking', thinking: 'Running test command' },
-          { type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'bun test' } },
+          {
+            type: 'tool_use',
+            id: 'toolu_1',
+            name: 'Bash',
+            input: { command: 'bun test' },
+          },
         ],
       },
     }),
@@ -146,7 +157,14 @@ test('claude savedHistory replays turns, tools, results, deduplicated usage, tur
       timestamp: '2026-12-21T09:01:03Z',
       message: {
         role: 'user',
-        content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'boom', is_error: true }],
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_1',
+            content: 'boom',
+            is_error: true,
+          },
+        ],
       },
     }),
     JSON.stringify({
@@ -177,7 +195,9 @@ test('claude savedHistory replays turns, tools, results, deduplicated usage, tur
 
   const out = RecordedNativeHistorySchema.parse(buildClaudeSavedHistory(lines));
   expect(out.bindings).toEqual([{ messageId: turn1, turnId: turn1 }]);
-  expect(out.turnModels).toEqual([{ turnId: turn1, model: 'claude-opus-5-5', provider: 'claude' }]);
+  expect(out.turnModels).toEqual([
+    { turnId: turn1, model: 'claude-opus-5-5', provider: 'claude' },
+  ]);
   expect(out.records.map((r) => r.kind)).toEqual([
     'reasoning-summary',
     'tool',
@@ -201,7 +221,7 @@ test('claude savedHistory replays turns, tools, results, deduplicated usage, tur
 });
 
 test('codex savedHistory captures turn_context models and token_count session usage', () => {
-  const h = createCodexSavedHistory();
+  const h = codexSavedHistory();
   const at = '2026-12-21T09:10:00.000Z';
   h.visit({
     timestamp: at,
@@ -248,7 +268,9 @@ test('codex savedHistory captures turn_context models and token_count session us
     payload: { turn_id: 'turn-1', type: 'task_complete' },
   });
   const out = RecordedNativeHistorySchema.parse(h.read());
-  expect(out.turnModels).toEqual([{ turnId: 'turn-1', model: 'gpt-5.4', provider: 'openai' }]);
+  expect(out.turnModels).toEqual([
+    { turnId: 'turn-1', model: 'gpt-5.4', provider: 'openai' },
+  ]);
   const usageRecord = out.records.find((r) => r.kind === 'usage');
   expect(usageRecord?.itemId).toBe('turn-1:usage');
   expect(JSON.parse(usageRecord?.text ?? '{}')).toMatchObject({

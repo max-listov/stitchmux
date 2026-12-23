@@ -99,7 +99,9 @@ export function buildElicitationPendingRequest(
 }
 
 function choiceValue(field: AcpElicitationFormField, answer: string): string | undefined {
-  return field.options?.find((option) => option.value === answer || option.label === answer)?.value;
+  return field.options?.find(
+    (option) => option.value === answer || option.label === answer,
+  )?.value;
 }
 
 /**
@@ -115,7 +117,8 @@ export function elicitationAnswer(
   for (const field of fields) {
     const given = answers[field.id] ?? [];
     const first = given[0];
-    if (first === undefined) throw new Error(`Elicitation field ${field.id} has no answer`);
+    if (first === undefined)
+      throw new Error(`Elicitation field ${field.id} has no answer`);
     switch (field.kind) {
       case 'choice': {
         const value = choiceValue(field, first);
@@ -147,7 +150,8 @@ export function elicitationAnswer(
           : /^(false|no)$/i.test(first)
             ? false
             : null;
-        if (value === null) throw new Error(`Elicitation field ${field.id} needs yes or no`);
+        if (value === null)
+          throw new Error(`Elicitation field ${field.id} needs yes or no`);
         content[field.id] = value;
         break;
       }
@@ -158,7 +162,8 @@ export function elicitationAnswer(
           first.trim() !== '' &&
           Number.isFinite(value) &&
           (field.kind === 'number' || Number.isInteger(value));
-        if (!valid) throw new Error(`Elicitation field ${field.id} needs a ${field.kind}`);
+        if (!valid)
+          throw new Error(`Elicitation field ${field.id} needs a ${field.kind}`);
         content[field.id] = value;
         break;
       }

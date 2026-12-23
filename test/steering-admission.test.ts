@@ -30,15 +30,25 @@ test('explicit steering persists intent then supplies exact active turn and clie
       input: [{ type: 'text', text: f.input.body }],
     },
   ]);
-  expect(f.calls).toEqual(['connect', 'gate', 'thread/read', 'turn/steer', 'ungate', 'close']);
+  expect(f.calls).toEqual([
+    'connect',
+    'gate',
+    'thread/read',
+    'turn/steer',
+    'ungate',
+    'close',
+  ]);
   expect(await f.run()).toEqual(receipt);
   expect(f.submissions).toHaveLength(1);
 });
 
 test('idle, disconnected, stale generation or turn and pending approvals/input fail before native submission', async () => {
-  for (const state of ['idle', 'waiting-approval', 'waiting-input', 'unknown'] satisfies Array<
-    ManagedRuntimeSnapshot['state']
-  >) {
+  for (const state of [
+    'idle',
+    'waiting-approval',
+    'waiting-input',
+    'unknown',
+  ] satisfies Array<ManagedRuntimeSnapshot['state']>) {
     const f = await steeringFixture();
     f.setState({
       protocol: 1,
@@ -158,9 +168,9 @@ test('steering shape has one bounded text/image input and rejects policy, paths,
   ])
     expect(SteeringInputSchema.safeParse({ ...f.input, ...extra }).success).toBe(false);
   expect(SteeringInputSchema.safeParse({ ...f.input, body: '' }).success).toBe(false);
-  expect(SteeringInputSchema.safeParse({ ...f.input, body: '🙂'.repeat(10_000) }).success).toBe(
-    false,
-  );
+  expect(
+    SteeringInputSchema.safeParse({ ...f.input, body: '🙂'.repeat(10_000) }).success,
+  ).toBe(false);
 });
 
 test('a verified application can steer as a person, a forged origin cannot enter the turn', async () => {

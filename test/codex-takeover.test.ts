@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ExternalSessionSchema } from '../src/external/sessionSchema.ts';
+import { unknownTurnState } from '../src/external/turnSchema.ts';
 import {
   type CodexTakeoverDependencies,
   takeoverCodexExternalWithDependencies,
@@ -53,7 +54,9 @@ function external(
   });
 }
 
-function dependencies(overrides: Partial<CodexTakeoverDependencies>): CodexTakeoverDependencies {
+function dependencies(
+  overrides: Partial<CodexTakeoverDependencies>,
+): CodexTakeoverDependencies {
   let now = 0;
   return {
     resolve: () => {
@@ -233,5 +236,3 @@ describe('Codex external takeover', () => {
     expect(signals).toBe(1);
   });
 });
-
-import { unknownTurnState } from '../src/external/turnSchema.ts';

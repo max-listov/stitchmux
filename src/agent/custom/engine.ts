@@ -81,7 +81,9 @@ export async function openCustomEngine(input: {
     ),
     // Keyed by the configured kind so a model's declared provider and the adapter that serves it
     // are the same word; the registry refuses a model whose provider it cannot resolve.
-    providers: { [host.config.provider.kind]: input.provider ?? customLanguageModelProvider(host) },
+    providers: {
+      [host.config.provider.kind]: input.provider ?? customLanguageModelProvider(host),
+    },
   });
   models.preflight(session.modelSelection?.model ?? host.config.defaultModel.model);
   const artifacts = customArtifactStore(join(root, 'outputs'));
@@ -121,7 +123,8 @@ export async function openCustomEngine(input: {
       const service = await mountCustomService(row, host.serviceCredentials[row.id]);
       services.push(service);
       mounted.push(...service.tools);
-      for (const item of service.refused) unreadable.push(`${item.name} (${item.reason})`);
+      for (const item of service.refused)
+        unreadable.push(`${item.name} (${item.reason})`);
     }
   } catch (error) {
     await closeServices();
@@ -139,7 +142,9 @@ export async function openCustomEngine(input: {
     // publishes it" and "the recipe named it and its shape could not be read" are different repairs.
     throw new Error(
       `Custom tool composition is missing: ${[...new Set(missing)].sort().join(', ')}${
-        unreadable.length === 0 ? '' : `; unreadable operations: ${unreadable.sort().join(', ')}`
+        unreadable.length === 0
+          ? ''
+          : `; unreadable operations: ${unreadable.sort().join(', ')}`
       }`,
     );
   const context = z.object({ registration: z.literal(registration) }).strict();
@@ -156,7 +161,8 @@ export async function openCustomEngine(input: {
         ? (input.diagnose ?? input.onError)(event.internalCause)
         : undefined,
     onSinkError: ({ error }) => input.onError(error),
-    onDrop: () => input.onError(new Error('Custom private diagnostic sink refused an event')),
+    onDrop: () =>
+      input.onError(new Error('Custom private diagnostic sink refused an event')),
   });
   try {
     const harness = createHeadlessAgentHarness({
@@ -186,13 +192,18 @@ export async function openCustomEngine(input: {
       },
       resources: { load: () => resources.load() },
       tools: (run) =>
-        mountAgentTools({ runtimeTools: tools, access: { gate: run.toolFenceLifecycle } }),
+        mountAgentTools({
+          runtimeTools: tools,
+          access: { gate: run.toolFenceLifecycle },
+        }),
       promptBudget: ({ contextWindow }) => ({
         contextWindow,
         reservedOutput: Math.min(4096, Math.floor(contextWindow / 4)),
         toolSchemas: {
           value: Math.ceil(
-            Buffer.byteLength(JSON.stringify(tools.map((tool) => z.toJSONSchema(tool.input)))) / 3,
+            Buffer.byteLength(
+              JSON.stringify(tools.map((tool) => z.toJSONSchema(tool.input))),
+            ) / 3,
           ),
           provenance: 'estimated',
         },

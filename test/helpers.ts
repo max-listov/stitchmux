@@ -34,6 +34,13 @@ export function makeMachine(over: Record<string, unknown> = {}): MachineConfig {
   });
 }
 
+/** A session registered with the profile of this directory. */
+export const inProfile = (configDir: string, name = 'team') => ({
+  source: 'machine' as const,
+  name,
+  configDir,
+});
+
 export function makeSession(over: Record<string, unknown> = {}): Session {
   return SessionSchema.parse({
     name: 'cc-x',
@@ -87,7 +94,8 @@ export function makeChatMessage(over: Partial<ChatMessage> = {}): ChatMessage {
     to,
     origin: principalOrigin(from),
     communicationAuthorization,
-    notification: to.kind === 'owner' || to.kind === 'external' ? 'owner' : 'conversation',
+    notification:
+      to.kind === 'owner' || to.kind === 'external' ? 'owner' : 'conversation',
     body: 'hello',
     task: null,
     defer: false,
@@ -118,8 +126,15 @@ export function shortTempDir(prefix: string): string {
  * every pty the machine allows (511 on macOS), and from then on no test and no real session could
  * open a terminal. A survivor fails the test and is killed.
  */
-export async function killTmuxServer(tmuxBin: string, socket: string, root: string): Promise<void> {
-  Bun.spawnSync([tmuxBin, '-L', socket, 'kill-server'], { stdout: 'ignore', stderr: 'ignore' });
+export async function killTmuxServer(
+  tmuxBin: string,
+  socket: string,
+  root: string,
+): Promise<void> {
+  Bun.spawnSync([tmuxBin, '-L', socket, 'kill-server'], {
+    stdout: 'ignore',
+    stderr: 'ignore',
+  });
   const roots = new Set([root]);
   try {
     roots.add(realpathSync(root));
@@ -128,13 +143,16 @@ export async function killTmuxServer(tmuxBin: string, socket: string, root: stri
   }
   const survivors = () =>
     new TextDecoder()
-      .decode(Bun.spawnSync(['ps', '-axww', '-o', 'pid=,command='], { stdout: 'pipe' }).stdout)
+      .decode(
+        Bun.spawnSync(['ps', '-axww', '-o', 'pid=,command='], { stdout: 'pipe' }).stdout,
+      )
       .split('\n')
       .map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
       .filter((match) => match !== null)
       .map((match) => ({ pid: Number(match[1]), command: match[2] ?? '' }))
       .filter(
-        ({ pid, command }) => pid !== process.pid && [...roots].some((r) => command.includes(r)),
+        ({ pid, command }) =>
+          pid !== process.pid && [...roots].some((r) => command.includes(r)),
       );
   const deadline = Date.now() + 10_000;
   let left = survivors();

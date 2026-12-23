@@ -80,7 +80,9 @@ export const OpenCodeQuestionSchema = z.object({
         custom: z.boolean().optional(),
         multiple: z.boolean().optional(),
         options: z
-          .array(z.object({ label: z.string().max(256), description: z.string().max(1_024) }))
+          .array(
+            z.object({ label: z.string().max(256), description: z.string().max(1_024) }),
+          )
           .max(32),
       }),
     )
@@ -88,7 +90,10 @@ export const OpenCodeQuestionSchema = z.object({
     .max(3),
   tool: z.object({ messageID: Id, callID: Id }).optional(),
 });
-export const OpenCodeEventSchema = z.object({ type: z.string(), properties: z.unknown() });
+const OpenCodeEventSchema = z.object({
+  type: z.string(),
+  properties: z.unknown(),
+});
 export type OpenCodeDelta = z.infer<typeof OpenCodeDeltaSchema>;
 
 /**

@@ -1,20 +1,8 @@
 import { z } from 'zod';
 import {
   ApplicationPolicyMetadataRecordSchema,
-  PolicyDigestSchema as DigestSchema,
-  PolicyIdSchema as IdSchema,
-} from './reference.ts';
-
-export type {
-  ApplicationPolicyEvidence,
-  ApplicationPolicyMetadata,
-  ApplicationPolicyReference,
-} from './reference.ts';
-export {
-  ApplicationPolicyEvidenceSchema,
-  ApplicationPolicyMetadataRecordSchema,
-  ApplicationPolicyMetadataSchema,
-  ApplicationPolicyReferenceSchema,
+  PolicyDigestSchema,
+  PolicyIdSchema,
 } from './reference.ts';
 
 const PathSchema = z
@@ -35,11 +23,14 @@ const PathSchema = z
 
 /** Host configuration only. Public requests carry a reference, never these paths or source text. */
 export const PolicySourceSchema = z
-  .object({ id: IdSchema, path: PathSchema, sha256: DigestSchema })
+  .object({ id: PolicyIdSchema, path: PathSchema, sha256: PolicyDigestSchema })
   .strict();
-const NativeSkillSchema = PolicySourceSchema.extend({ name: IdSchema }).strict();
-const hostFields = { revision: IdSchema, trustedRoots: z.array(PathSchema).min(1).max(16) };
-export const CodexAgentPolicySchema = z
+const NativeSkillSchema = PolicySourceSchema.extend({ name: PolicyIdSchema }).strict();
+const hostFields = {
+  revision: PolicyIdSchema,
+  trustedRoots: z.array(PathSchema).min(1).max(16),
+};
+const CodexAgentPolicySchema = z
   .object({
     ...hostFields,
     runtime: z.literal('codex'),
@@ -51,19 +42,21 @@ export const CodexAgentPolicySchema = z
     (value) => value.instructionSources.length + value.skills.length > 0,
     'policy requires a canonical source',
   );
-export const OpenCodeAgentPolicySchema = z
+const OpenCodeAgentPolicySchema = z
   .object({
     ...hostFields,
     runtime: z.literal('opencode'),
-    agent: z.object({ name: IdSchema, source: PolicySourceSchema }).strict(),
-    denyTools: z.array(IdSchema).max(64).default([]),
+    agent: z.object({ name: PolicyIdSchema, source: PolicySourceSchema }).strict(),
+    denyTools: z.array(PolicyIdSchema).max(64).default([]),
   })
   .strict();
-export const HostAgentPolicySchema = z.discriminatedUnion('runtime', [
+const HostAgentPolicySchema = z.discriminatedUnion('runtime', [
   CodexAgentPolicySchema,
   OpenCodeAgentPolicySchema,
 ]);
-export const AgentPoliciesSchema = z.record(IdSchema, HostAgentPolicySchema).default({});
+export const AgentPoliciesSchema = z
+  .record(PolicyIdSchema, HostAgentPolicySchema)
+  .default({});
 export type AgentPolicies = z.infer<typeof AgentPoliciesSchema>;
 export type PolicySource = z.infer<typeof PolicySourceSchema>;
 
@@ -74,15 +67,17 @@ export const MaterializedPolicySchema = z.discriminatedUnion('runtime', [
       runtime: z.literal('codex'),
       metadata: ApplicationPolicyMetadataRecordSchema,
       instructionSources: z.array(PrivateSourceSchema),
-      skills: z.array(PrivateSourceSchema.extend({ name: IdSchema }).strict()),
+      skills: z.array(PrivateSourceSchema.extend({ name: PolicyIdSchema }).strict()),
     })
     .strict(),
   z
     .object({
       runtime: z.literal('opencode'),
       metadata: ApplicationPolicyMetadataRecordSchema,
-      agent: z.object({ name: IdSchema, source: PrivateSourceSchema, prompt: z.string() }).strict(),
-      denyTools: z.array(IdSchema),
+      agent: z
+        .object({ name: PolicyIdSchema, source: PrivateSourceSchema, prompt: z.string() })
+        .strict(),
+      denyTools: z.array(PolicyIdSchema),
     })
     .strict(),
 ]);

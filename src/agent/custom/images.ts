@@ -24,7 +24,8 @@ export function customImageResolver(
       AbortSignal.timeout(5000),
     );
     const image = images.find(
-      ({ reference }) => reference.id === part.reference && reference.mediaType === part.mediaType,
+      ({ reference }) =>
+        reference.id === part.reference && reference.mediaType === part.mediaType,
     );
     if (image === undefined) throw new Error('Custom attachment is not retained');
     return { type: 'data', data: new Uint8Array(image.bytes) };

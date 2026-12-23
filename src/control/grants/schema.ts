@@ -24,7 +24,6 @@ import {
 /** Dedicated local IPC header carrying a scoped App Grant capability token. */
 export const APP_GRANT_HEADER = 'x-stitchmux-grant';
 
-export { AppIdSchema, AppNamespaceSchema };
 export type AppId = z.infer<typeof AppIdSchema>;
 export type AppNamespace = z.infer<typeof AppNamespaceSchema>;
 
@@ -40,13 +39,13 @@ export type AppNamespace = z.infer<typeof AppNamespaceSchema>;
 export const GrantScopeModeSchema = z.enum(['owned-only', 'explicit-bindings', 'all']);
 export type GrantScopeMode = z.infer<typeof GrantScopeModeSchema>;
 
-export const GrantProfilePatternSchema = z
+const GrantProfilePatternSchema = z
   .string()
   .min(1)
   .max(128)
   .regex(/^(?:\*|(?:claude|codex|opencode|antigravity|custom):(?:\*|[a-zA-Z0-9._-]+))$/);
 
-export const GrantOperationNameSchema = z
+const GrantOperationNameSchema = z
   .string()
   .min(1)
   .max(128)
@@ -136,7 +135,11 @@ export const GrantIssueInputSchema = z
      * Empty/omitted forbids those operations (and `grant.request` rejects requests that include them);
      * `null` permits any workspace and requires `scope: 'all'`.
      */
-    allowedWorkspaces: z.array(z.string().startsWith('/').max(4_096)).max(64).nullable().optional(),
+    allowedWorkspaces: z
+      .array(z.string().startsWith('/').max(4_096))
+      .max(64)
+      .nullable()
+      .optional(),
     sandbox: SandboxPolicySchema.optional(),
     resourceLimits: SessionResourceLimitsSchema.optional(),
     /** Optional per-grant message origin binding for this grant's own `appId` (local host only, `ownerNotifications: false`). */
@@ -205,7 +208,11 @@ export const GrantRequestInputSchema = z
      * Empty/omitted forbids those operations (and `grant.request` rejects requests that include them);
      * `null` permits any workspace and requires `scope: 'all'`.
      */
-    allowedWorkspaces: z.array(z.string().startsWith('/').max(4_096)).max(64).nullable().optional(),
+    allowedWorkspaces: z
+      .array(z.string().startsWith('/').max(4_096))
+      .max(64)
+      .nullable()
+      .optional(),
     sandbox: SandboxPolicySchema.optional(),
     resourceLimits: SessionResourceLimitsSchema.optional(),
     messageOrigin: GrantMessageOriginInputSchema.optional(),
@@ -261,7 +268,6 @@ export const GrantPairingRequestRecordSchema = z
     messageOrigin: GrantMessageOriginInputSchema.optional(),
   })
   .strict();
-export type GrantPairingRequestRecord = z.infer<typeof GrantPairingRequestRecordSchema>;
 
 export const GrantRequestListResultSchema = z.object({
   requests: z.array(GrantPairingRequestSchema).max(256),

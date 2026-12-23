@@ -13,6 +13,8 @@ export function measureCpu<T>(run: () => T): T {
 }
 
 /** `fn`, measured as a synchronous span of whichever operation calls it. */
-export function measured<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+export function measured<A extends unknown[], R>(
+  fn: (...args: A) => R,
+): (...args: A) => R {
   return (...args) => measureCpu(() => fn(...args));
 }

@@ -5,12 +5,8 @@ import type { MachineConfig, PendingSession } from '../types.ts';
 import { SELF_ARGV_NO_ENV_FILE } from '../util/env.ts';
 import { log } from '../util/log.ts';
 import { launchInBoundary } from './boundary.ts';
-import {
-  isDirectSessionRunning,
-  isSessionHostRunning,
-  startDirectSupervisor,
-  startTmuxHostSession,
-} from './host.ts';
+import { isDirectSessionRunning, startDirectSupervisor } from './directHost.ts';
+import { isSessionHostRunning, startTmuxHostSession } from './host.ts';
 import { usesDirectSessionHost } from './hostKind.ts';
 import { findSession, loadSessions } from './registry.ts';
 import { tuiBootstrapWrapperArgv, tuiWrapperArgv } from './tuiWrapper.ts';
@@ -43,7 +39,9 @@ export async function startSession(
       dir,
       sessionId: session?.uuid ?? name,
       cmd: command,
-      ...(session?.resourceLimits === undefined ? {} : { limits: session.resourceLimits }),
+      ...(session?.resourceLimits === undefined
+        ? {}
+        : { limits: session.resourceLimits }),
       ...(signal === undefined ? {} : { signal }),
     });
   } else {
@@ -72,7 +70,8 @@ export async function startBootstrapSession(
     ? await isDirectSessionRunning(m, name)
     : await isSessionHostRunning(m, name);
   if (alreadyRunning) throw new Error(`${name} already running`);
-  const usePosixCodexBootstrap = !direct && session.agent === 'codex' && !hasNativeRuntime(session);
+  const usePosixCodexBootstrap =
+    !direct && session.agent === 'codex' && !hasNativeRuntime(session);
   const command = usePosixCodexBootstrap
     ? tuiBootstrapWrapperArgv(m, generation, name)
     : [...SELF_ARGV_NO_ENV_FILE, '_bootstrap', generation];
@@ -115,7 +114,10 @@ export async function startBootstrapSession(
   await startTmuxHostSession(m, {
     name,
     dir,
-    cmd: launchInBoundary({ uuid: generation, resourceLimits: session.resourceLimits }, command),
+    cmd: launchInBoundary(
+      { uuid: generation, resourceLimits: session.resourceLimits },
+      command,
+    ),
     extraEnv: tmuxEnv,
   });
 }

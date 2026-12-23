@@ -33,7 +33,11 @@ test('a LIVE forwarded socket is never removed — it may be the only credential
   // authenticate between machines only through a forwarded identity, and dropping a working socket
   // would take that away.
   const sock = liveSocket();
-  const env = { SSH_AUTH_SOCK: sock, SSH_CONNECTION: '1.2.3.4 22 5.6.7.8 22', PATH: '/bin' };
+  const env = {
+    SSH_AUTH_SOCK: sock,
+    SSH_CONNECTION: '1.2.3.4 22 5.6.7.8 22',
+    PATH: '/bin',
+  };
   const out = withoutDeadAgentEnv(env);
   expect(out.SSH_AUTH_SOCK).toBe(sock);
   expect(out.SSH_CONNECTION).toBe('1.2.3.4 22 5.6.7.8 22');
@@ -47,7 +51,10 @@ test('an environment with no agent at all is returned unchanged', () => {
 
 test('what was dropped is reportable, so the reason survives in the log', () => {
   expect(
-    droppedDeadAgentKeys({ SSH_AUTH_SOCK: '/tmp/ssh-gone/a', SSH_TTY: '/dev/pts/0' }).sort(),
+    droppedDeadAgentKeys({
+      SSH_AUTH_SOCK: '/tmp/ssh-gone/a',
+      SSH_TTY: '/dev/pts/0',
+    }).sort(),
   ).toEqual(['SSH_AUTH_SOCK', 'SSH_TTY']);
   expect(droppedDeadAgentKeys({ SSH_AUTH_SOCK: liveSocket() })).toEqual([]);
 });

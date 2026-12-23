@@ -6,6 +6,7 @@ import { sessionEnvRecipe } from '../agent/launch/sessionEnv.ts';
 import { preflightOpenCode } from '../agent/opencode/server.ts';
 import { isAntigravityProfileBinding } from '../config/antigravityProfileSchema.ts';
 import { delegatedAntigravityOptions } from '../delegation/antigravity.ts';
+import { processEnv } from '../env.ts';
 import { mergeStricterSandboxPolicy } from './sandboxSchema.ts';
 
 /** Native runtimes have no JSONL/pane parser. Their observations use the prepared native feed. */
@@ -27,7 +28,10 @@ export function nativeProvider(
         const binding = isAntigravityProfileBinding(s.profile) ? s.profile : undefined;
         const launch = antigravityLaunchOptions(m, binding);
         const delegated = delegatedAntigravityOptions(s);
-        const sandboxProfile = mergeStricterSandboxPolicy(s.sandbox, delegated?.sandboxProfile);
+        const sandboxProfile = mergeStricterSandboxPolicy(
+          s.sandbox,
+          delegated?.sandboxProfile,
+        );
         return [
           bin,
           ...antigravityAcpArgs(launch.dirFlags, {
@@ -40,10 +44,17 @@ export function nativeProvider(
       }
       if (id !== 'opencode' || m.opencodeBin === undefined)
         throw new Error('Native executable is unavailable');
-      return [m.opencodeBin, 'serve', '--hostname', '127.0.0.1', '--port', '<owned-ephemeral>'];
+      return [
+        m.opencodeBin,
+        'serve',
+        '--hostname',
+        '127.0.0.1',
+        '--port',
+        '<owned-ephemeral>',
+      ];
     },
     launchEnv: (m, s) =>
-      pinIdentity(sessionEnvRecipe(s, process.env, process.env.NODE_ENV).env, m, s),
+      pinIdentity(sessionEnvRecipe(s, processEnv, processEnv.NODE_ENV).env, m, s),
     launchEnvKeys: () => [
       ...IDENTITY_ENV_KEYS,
       'OPENCODE_SERVER_USERNAME',

@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { EXECUTOR_ENV_KEY_PATTERN } from 'stitchkit/agent-executor';
 import { CHAT_CREDENTIAL_ENV } from '../../chat/auth.ts';
+import { processEnv } from '../../env.ts';
 import type { Session } from '../../types.ts';
 import { ensurePath, ensureUtf8Locale, loginShellPath } from '../../util/envPath.ts';
 import { log } from '../../util/log.ts';
 import { envFilePath, envFiles, fileDigest } from './launchInputs.ts';
-import type { LaunchStamp } from './launchStamp.ts';
+import type { LaunchStamp } from './launchStampSchema.ts';
 
 /**
  * The environment a session gets is a RECIPE, not an inheritance.
@@ -123,7 +124,7 @@ export function readEnvFile(
  * from a file that is often not even in version control. The recipe grants a session variables; it
  * does not let a project reconfigure its supervisor.
  */
-export const RESERVED_ENV_PREFIX = 'STITCHMUX_';
+const RESERVED_ENV_PREFIX = 'STITCHMUX_';
 export const isReservedEnvKey = (key: string): boolean =>
   key.startsWith(RESERVED_ENV_PREFIX) || key === CHAT_CREDENTIAL_ENV;
 
@@ -234,8 +235,11 @@ export function inheritsUndeclaredEnv(
  * agent shells out to git, rg and node. The locale is forced because without LANG a TUI draws its
  * box rules as ASCII. Names an env file tried to set that stitchmux controls are dropped, and said so.
  */
-export function providerLaunchEnv(session: Session, binDirs: string[]): Record<string, string> {
-  const { env, refused } = sessionEnvRecipe(session, process.env, process.env.NODE_ENV);
+export function providerLaunchEnv(
+  session: Session,
+  binDirs: string[],
+): Record<string, string> {
+  const { env, refused } = sessionEnvRecipe(session, processEnv, processEnv.NODE_ENV);
   if (refused.length > 0)
     log.warn({
       msg: 'env file tried to set stitchmux-controlled names — ignored',

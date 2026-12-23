@@ -36,7 +36,8 @@ function killFixture(pid: number) {
   try {
     process.kill(pid, 'SIGKILL');
   } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+    if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH'))
+      throw error;
   }
 }
 
@@ -56,13 +57,21 @@ for (const phase of ['before-listen', 'after-initialize', 'hanging-rpc']) {
         );
       }
       chmodSync(executable, 0o700);
-      const neighbor = Bun.spawn([process.execPath, '-e', 'setInterval(() => {}, 1000)'], {
-        env: process.env,
-        stdout: 'ignore',
-        stderr: 'ignore',
-      });
+      const neighbor = Bun.spawn(
+        [process.execPath, '-e', 'setInterval(() => {}, 1000)'],
+        {
+          env: process.env,
+          stdout: 'ignore',
+          stderr: 'ignore',
+        },
+      );
       const owner = Bun.spawn(
-        [process.execPath, join(import.meta.dir, 'fixtures/catalog-owner.ts'), root, executable],
+        [
+          process.execPath,
+          join(import.meta.dir, 'fixtures/catalog-owner.ts'),
+          root,
+          executable,
+        ],
         { env: process.env, stdout: 'ignore', stderr: 'pipe' },
       );
       const tracked: {
@@ -70,7 +79,10 @@ for (const phase of ['before-listen', 'after-initialize', 'hanging-rpc']) {
         observation: Awaited<ReturnType<typeof observeProcessInstance>>;
       }[] = [];
       try {
-        await until(() => existsSync(join(root, 'member.pid')), 'provider descendant started');
+        await until(
+          () => existsSync(join(root, 'member.pid')),
+          'provider descendant started',
+        );
         for (const name of ['guard.pid', 'target.pid', 'member.pid']) {
           const pid = Number(readFileSync(join(root, name), 'utf8'));
           tracked.push({ pid, observation: await observeProcessInstance(pid) });
@@ -93,16 +105,18 @@ for (const phase of ['before-listen', 'after-initialize', 'hanging-rpc']) {
         await until(async () => {
           const results = await Promise.all(
             tracked.map(async ({ pid, observation }) => {
-              if (observation.state !== 'observed') throw new Error('Missing fixture identity');
+              if (observation.state !== 'observed')
+                throw new Error('Missing fixture identity');
               return probeProcessOwner(pid, observation.instance);
             }),
           );
           return results.every((result) => result.liveness === 'gone');
         }, 'provider and descendant death');
-        if (neighborIdentity.state !== 'observed') throw new Error('Missing neighbor identity');
-        expect((await probeProcessOwner(neighbor.pid, neighborIdentity.instance)).identity).toBe(
-          'matched',
-        );
+        if (neighborIdentity.state !== 'observed')
+          throw new Error('Missing neighbor identity');
+        expect(
+          (await probeProcessOwner(neighbor.pid, neighborIdentity.instance)).identity,
+        ).toBe('matched');
       } finally {
         owner.kill('SIGKILL');
         neighbor.kill('SIGKILL');
@@ -136,8 +150,12 @@ test('the next catalog read removes the socket directory of a killed one, and on
       foreign: 'stitchmux-catalog-test-p0QrS4',
     };
     for (const name of Object.values(names)) mkdirSync(join(parent, name));
-    expect(sweepAbandonedCatalogRoots(parent, (pid) => pid === 202)).toEqual([names.dead]);
-    expect(readdirSync(parent).sort()).toEqual([names.foreign, names.live, names.self].sort());
+    expect(sweepAbandonedCatalogRoots(parent, (pid) => pid === 202)).toEqual([
+      names.dead,
+    ]);
+    expect(readdirSync(parent).sort()).toEqual(
+      [names.foreign, names.live, names.self].sort(),
+    );
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }

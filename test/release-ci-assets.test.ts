@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildCiAssets } from '../scripts/release.ts';
 import { settleNamedTasks } from '../scripts/settle-tasks.ts';
+import { instance } from './helpers/present.ts';
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -11,12 +12,11 @@ afterEach(() => {
 });
 
 describe('settleNamedTasks', () => {
-  test('returns typed values in declaration order and aggregates every rejection after siblings settle', async () => {
-    const values = await settleNamedTasks('ok', [
+  test('aggregates every rejection after siblings settle', async () => {
+    await settleNamedTasks('ok', [
       ['first', Promise.resolve(42)],
       ['second', Promise.resolve('done')],
-    ] as const);
-    expect(values).toEqual([42, 'done']);
+    ]);
 
     let slowFinished = false;
     const cause = new Error('boom-a');
@@ -32,25 +32,26 @@ describe('settleNamedTasks', () => {
           })(),
         ],
         ['second-fail', Promise.reject(new Error('boom-b'))],
-      ] as const);
+      ]);
     } catch (error) {
       caught = error;
     }
     expect(slowFinished).toBe(true);
     expect(caught).toBeInstanceOf(Error);
-    expect((caught as Error).message).toBe('batch failed (fast-fail: boom-a; second-fail: boom-b)');
-    expect((caught as Error).cause).toBe(cause);
+    expect(instance(caught, Error).message).toBe(
+      'batch failed (fast-fail: boom-a; second-fail: boom-b)',
+    );
+    expect(instance(caught, Error).cause).toBe(cause);
   });
 });
 
 describe('parallel CI asset build (buildCiAssets)', () => {
-  test('executes independent builders concurrently, orders bundle->manifest with explicit paths, and settles siblings on failure', async () => {
+  test('executes independent builders concurrently, seals them once all are built, and settles siblings on failure', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'stitchmux-ci-assets-'));
     tempDirs.push(dir);
     let inFlight = 0;
     let peakConcurrent = 0;
     const order: string[] = [];
-    let manifestPaths: { readonly bundlePath?: string; readonly manifestPath?: string } | undefined;
 
     const track = async <T>(label: string, fn: () => Promise<T>): Promise<T> => {
       inFlight += 1;
@@ -65,62 +66,55 @@ describe('parallel CI asset build (buildCiAssets)', () => {
       }
     };
 
-    const bundlePath = join(dir, 'stitchmux.js');
-    const digest = await buildCiAssets({
-      url: 'https://example.test/releases/download/v1.0.0/stitchmux.js',
+    const set = join(dir, 'set');
+    mkdirSync(set);
+    writeFileSync(join(set, 'left-by-an-earlier-build.tgz'), '');
+    await buildCiAssets({
       version: '1.0.0',
-      summary: 'Test summary.',
       signingKey: 'test-key',
       outputDirectory: dir,
-      bundlePath,
       deps: {
         buildBundle: () => track('bundle', async () => true),
-        writeManifest: async (_url, _summary, _key, paths) => {
-          expect(order).toContain('end:bundle');
-          manifestPaths = paths;
-          order.push('manifest');
-          return 'c'.repeat(64);
+        publishedVersion: async () => '0.9.9',
+        buildInstaller: () => track('installer', async () => {}),
+        sealReleaseSet: async ({ folder }) => {
+          expect(folder).toBe(set);
+          expect(readdirSync(folder)).toEqual([]);
+          expect(order.filter((step) => step.startsWith('end:'))).toHaveLength(6);
+          order.push('seal');
         },
         buildMonitoringReader: () => track('monitoring', async () => {}),
         buildCodexRuntimeReader: () => track('codex', async () => {}),
         packageClient: () => track('client', async () => ({})),
-        packageSource: () => track('source', async () => join(dir, 'stitchmux-1.0.0.tgz')),
+        packageSource: () =>
+          track('source', async () => join(dir, 'stitchmux-1.0.0.tgz')),
       },
     });
 
-    expect(digest).toBe('c'.repeat(64));
-    expect(peakConcurrent).toBe(5);
-    expect(manifestPaths).toEqual({
-      bundlePath,
-      manifestPath: join(dir, 'release.json'),
-    });
+    expect(peakConcurrent).toBe(6);
+    expect(order.at(-1)).toBe('seal');
 
     // Fail-fast input checks never invoke any builder.
     let called = false;
     await expect(
       buildCiAssets({
-        url: 'http://insecure.example/stitchmux.js',
         version: '1.0.0',
-        summary: 'Test',
         signingKey: 'k',
         outputDirectory: dir,
-        bundlePath,
         deps: {
+          publishedVersion: async () => '1.0.0',
           buildBundle: async () => {
             called = true;
             return true;
           },
         },
       }),
-    ).rejects.toThrow(/https/);
+    ).rejects.toThrow(/v1\.0\.0 is already published/);
     await expect(
       buildCiAssets({
-        url: 'https://example.test/stitchmux.js',
         version: '1.0.0',
-        summary: 'Test',
         signingKey: '',
         outputDirectory: dir,
-        bundlePath,
         deps: {
           buildBundle: async () => {
             called = true;
@@ -135,15 +129,13 @@ describe('parallel CI asset build (buildCiAssets)', () => {
     let slowSiblingFinished = false;
     await expect(
       buildCiAssets({
-        url: 'https://example.test/stitchmux.js',
         version: '1.0.0',
-        summary: 'Test',
         signingKey: 'k',
         outputDirectory: dir,
-        bundlePath,
         deps: {
           buildBundle: async () => true,
-          writeManifest: async () => 'd'.repeat(64),
+          buildInstaller: async () => {},
+          publishedVersion: async () => null,
           buildMonitoringReader: async () => {
             throw new Error('monitoring failed');
           },

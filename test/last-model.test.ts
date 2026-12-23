@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { lastModel as claudeLastModel } from '../src/agent/claude/transcript.ts';
-import { lastModel as codexLastModel } from '../src/agent/codex/transcript.ts';
+import { claudeLastModel } from '../src/agent/claude/transcript.ts';
+import { codexLastModel } from '../src/agent/codex/transcript.ts';
 
 const line = (o: unknown): string => JSON.stringify(o);
 
@@ -25,7 +25,10 @@ test('claude: ignores model ids that live in non-assistant lines (tool payloads)
   const lines = [
     line({ type: 'assistant', message: { role: 'assistant', model: 'claude-fable-5' } }),
     // an image-gen tool result carries its own model — must NOT be picked up
-    line({ type: 'user', message: { role: 'user', model: 'nano-banana-2', content: 'x' } }),
+    line({
+      type: 'user',
+      message: { role: 'user', model: 'nano-banana-2', content: 'x' },
+    }),
   ];
   expect(claudeLastModel(lines)).toBe('claude-fable-5');
 });

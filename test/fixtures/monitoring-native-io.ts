@@ -2,6 +2,7 @@
 import { expect, mock } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
+import { loadOnDemand } from '../../src/util/loadOnDemand.ts';
 
 const originalOpen = fs.open;
 let calls = 0;
@@ -22,14 +23,17 @@ mock.module('node:fs/promises', () => ({
     if (mode === 'migration' && calls === 3) {
       writeFileSync(
         config,
-        JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), rcPrefix: 'host-b' }),
+        JSON.stringify({
+          ...JSON.parse(readFileSync(config, 'utf8')),
+          rcPrefix: 'host-b',
+        }),
       );
     }
     return originalOpen(...args);
   },
 }));
-const { MONITORING_MAX_TIMEOUT_MS, readMonitoringStatus } = await import(
-  '../../src/monitoring-reader.ts'
+const { MONITORING_MAX_TIMEOUT_MS, readMonitoringStatus } = await loadOnDemand(
+  () => import('../../src/monitoring-reader.ts'),
 );
 /**
  * A read whose subject is not its deadline gets the longest one the reader allows. The default of

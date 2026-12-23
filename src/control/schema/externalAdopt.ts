@@ -47,7 +47,9 @@ export const ExternalDiscoverRequestSchema = z
   })
   .strict();
 export type ExternalDiscoverRequest = z.input<typeof ExternalDiscoverRequestSchema>;
-export type ExternalDiscoverRequestOutput = z.output<typeof ExternalDiscoverRequestSchema>;
+export type ExternalDiscoverRequestOutput = z.output<
+  typeof ExternalDiscoverRequestSchema
+>;
 
 /**
  * Bounded external discovery row projected over the control wire.

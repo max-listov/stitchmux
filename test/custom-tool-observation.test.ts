@@ -48,6 +48,10 @@ test('tool qualification never accepts an unexpected exception as a typed refusa
     'probe',
     {},
   );
-  expect(result).toEqual({ kind: 'rejected', mounted: false, code: 'unexpected-rejection' });
+  expect(result).toEqual({
+    kind: 'rejected',
+    mounted: false,
+    code: 'unexpected-rejection',
+  });
   expect(refused(result)).toBe(false);
 });

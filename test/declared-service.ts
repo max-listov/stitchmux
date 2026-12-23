@@ -14,18 +14,23 @@ export function declaredServiceConfig(directory: string) {
   return {
     remoteTransport: {
       kind: 'stitchwire' as const,
-      peers: [] as string[],
+      peers: [],
       serviceDirectory: directory,
     },
   };
 }
 
 /** Write the operator's grants the service reads on `start()`/`refresh()`. */
-export function grantCallers(directory: string, callers: ServiceDeclaration['callers']): void {
+export function grantCallers(
+  directory: string,
+  callers: ServiceDeclaration['callers'],
+): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  writeFileSync(join(directory, 'stitchmux.control.callers.json'), JSON.stringify(callers), {
-    mode: 0o600,
-  });
+  writeFileSync(
+    join(directory, 'stitchmux.control.callers.json'),
+    JSON.stringify(callers),
+    {
+      mode: 0o600,
+    },
+  );
 }
-
-export { declaredServiceFetch } from '../scripts/control-client.ts';

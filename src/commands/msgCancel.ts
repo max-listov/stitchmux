@@ -1,15 +1,106 @@
 import { appendAck, loadAcks } from '../chat/ackLog.ts';
 import { loadCursors } from '../chat/cursors.ts';
-import { principalLabel, sameSender } from '../chat/identity.ts';
+import { principalLabel, sameSender, targetLabel } from '../chat/identity.ts';
 import { loadLedger } from '../chat/ledger.ts';
+import { sentRecords } from '../chat/sentLetters.ts';
 import { pendingConditional, pendingImmediate } from '../chat/store.ts';
-import { loadOutbox } from '../fleet/outbox.ts';
-import type { ChatPrincipal, MachineConfig } from '../types.ts';
+import { createControlClient } from '../control/transport/client.ts';
+import type { ChatMessage, ChatPrincipal, MachineConfig } from '../types.ts';
 import { promptInvocation } from '../util/env.ts';
+import { preview } from '../util/preview.ts';
+import { controlIdentity } from './controlExternal.ts';
+import { type ControlClient, stillWaiting, toSession } from './lettersWaiting.ts';
 
-/**
- *
- */
+/** What a withdrawal came to, for the person who asked for it. */
+interface Said {
+  readonly line: string;
+  readonly ok: boolean;
+}
+
+/** Have the daemon that holds a letter take it back; one on another machine is named by its session. */
+async function withdraw(
+  client: ControlClient,
+  letter: ChatMessage,
+  isAbroad: boolean,
+): Promise<Said> {
+  const to = targetLabel(letter.to);
+  try {
+    const { outcome } = await client['message.cancel']({
+      messageId: letter.id,
+      ...(isAbroad && letter.to.kind === 'managed' ? { target: letter.to } : {}),
+    });
+    if (outcome === 'cancelled')
+      return { ok: true, line: `cancelled the letter to ${to}: ${preview(letter.body)}` };
+    if (outcome === 'delivered')
+      return { ok: true, line: `too late: ${to} already has the letter` };
+    if (outcome === 'undeliverable')
+      return { ok: true, line: `${to} was removed before it read the letter` };
+    return {
+      ok: false,
+      line:
+        outcome === 'unknown'
+          ? `${to} has no such letter in its machine’s ledger`
+          : `the letter to ${to} is not yours to withdraw`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      line: `the letter to ${to} is still on its way, it was not withdrawn: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+/** The letters of a task this machine cannot take back by itself: the ones that break in, which only
+ *  the daemon can stop between two steps of a delivery, and the ones that wait on another machine. */
+async function withdrawTheRest(
+  machine: MachineConfig,
+  from: ChatPrincipal,
+  task: string,
+  immediate: readonly ChatMessage[],
+): Promise<Said[]> {
+  const abroad = sentRecords(machine).filter(
+    ({ message }) =>
+      message.task === task &&
+      sameSender(message.from, from) &&
+      (message.to.kind === 'managed' || message.to.kind === 'codex-app') &&
+      message.to.machine !== machine.rcPrefix,
+  );
+  const said: Said[] = [];
+  for (const { message, state } of abroad) {
+    const to = targetLabel(message.to);
+    if (state === 'held')
+      said.push({
+        ok: false,
+        line: `the letter to ${to} has not reached its machine yet and is sent again until it does; withdraw it once it has`,
+      });
+    else if (state === 'accepted' && !toSession(message))
+      said.push({
+        ok: false,
+        line: `the letter to ${to} went to another machine, and a letter to a Codex App thread is not withdrawn there`,
+      });
+  }
+  const accepted = abroad
+    .filter(({ state }) => state === 'accepted')
+    .map(({ message }) => message)
+    .filter(toSession);
+  if (immediate.length === 0 && accepted.length === 0) return said;
+  const client = createControlClient(controlIdentity());
+  try {
+    for (const letter of immediate) said.push(await withdraw(client, letter, false));
+    const { waiting, unknown } = await stillWaiting(client, accepted);
+    for (const { to, reason } of unknown)
+      said.push({
+        ok: false,
+        line: `whether the letter to ${to} still waits is unknown, it was not withdrawn: ${reason}`,
+      });
+    for (const letter of waiting) said.push(await withdraw(client, letter, true));
+  } finally {
+    await client.close();
+  }
+  return said;
+}
+
+/** `stitchmux msg cancel <task>` — take back this sender's letters of a task that nobody has read. */
 export async function msgCancel(
   machine: MachineConfig,
   from: ChatPrincipal,
@@ -26,56 +117,36 @@ export async function msgCancel(
     task: cancelTask,
   });
   for (const message of pending) appendAck(machine, message.id, 'cancel', message.to);
+  const rest = await withdrawTheRest(
+    machine,
+    from,
+    cancelTask,
+    pendingImmediate(ledger, loadCursors(machine), { from, task: cancelTask }, acked),
+  );
   if (pending.length > 0)
     console.log(
       `cancelled ${pending.length} undelivered message(s) from ${principalLabel(from)} for task '${cancelTask}'`,
     );
-  else {
-    // Zero used to be the whole answer, and it covered four different states at once: nothing of
-    // mine is waiting, someone else's is, the task name is a typo, and — before `sameSender` —
-    // "the life of this session that sent it is gone". Each needs a different next move, so each
-    // is said.
-    const others = pendingConditional(ledger, acked, { task: cancelTask });
-    // The outbox counts as knowing the name. Without it a task whose only letters went to another
-    // machine was announced as a typo — one line above the line saying where those letters went.
-    const known =
-      ledger.some((slot) => slot?.task === cancelTask) ||
-      loadOutbox(machine).some((record) => record.envelope.task === cancelTask);
-    if (others.length > 0) {
-      const senders = [...new Set(others.map((msg) => principalLabel(msg.from)))].join(', ');
-      console.log(
-        `nothing of yours is waiting for '${cancelTask}': ${others.length} message(s) under that task belong to ${senders}, and only their own sender can retract them`,
-      );
-    } else if (known) {
-      console.log(
-        `nothing to cancel for '${cancelTask}': every message under that task has been delivered or already retracted`,
-      );
-    } else {
-      console.log(
-        `no task '${cancelTask}' in this machine’s ledger — check the name, or run ${promptInvocation()} msg pending to see what is waiting`,
-      );
-    }
-  }
-  const carried = pendingImmediate(ledger, loadCursors(machine), { from, task: cancelTask }, acked);
-  if (carried.length > 0) {
-    console.log(
-      `${carried.length} immediate message(s) for '${cancelTask}' are still on their way — immediate mail has no withdrawal, it is handed over at the recipient's next opportunity`,
+  for (const { line, ok } of rest) (ok ? console.log : console.error)(line);
+  if (pending.length > 0 || rest.length > 0) return rest.some(({ ok }) => !ok) ? 1 : 0;
+
+  // Zero covers three states: someone else's letters are waiting, the task name is a typo, or every
+  // letter has been read. Each needs a different next move, so each is said.
+  const others = pendingConditional(ledger, acked, { task: cancelTask });
+  if (others.length > 0) {
+    const senders = [...new Set(others.map((msg) => principalLabel(msg.from)))].join(
+      ', ',
     );
-  }
-  // Cancel is local-only, exactly as `--after` is, and for the same reason: a letter to another
-  // machine lives in THAT machine's ledger, so there is nothing here to tombstone. Saying it is
-  // the whole point — "cancelled 0" is otherwise read as "nothing of mine is waiting", which is
-  // the opposite of the truth for the one kind of mail a sender cannot see from here.
-  const away = loadOutbox(machine).filter(
-    (record) =>
-      record.envelope.task === cancelTask &&
-      sameSender(record.envelope.from, from) &&
-      (record.envelope.to.kind === 'managed' || record.envelope.to.kind === 'codex-app') &&
-      record.envelope.to.machine !== machine.rcPrefix,
-  );
-  if (away.length > 0) {
     console.log(
-      `${away.length} message(s) for '${cancelTask}' went to another machine — cancel is local-only and cannot withdraw them there`,
+      `nothing of yours is waiting for '${cancelTask}': ${others.length} message(s) under that task belong to ${senders}, and only their own sender can retract them`,
+    );
+  } else if (sentRecords(machine).some(({ message }) => message.task === cancelTask)) {
+    console.log(
+      `nothing to cancel for '${cancelTask}': no letter under that task is waiting`,
+    );
+  } else {
+    console.log(
+      `no task '${cancelTask}' in this machine’s ledger — check the name, or run ${promptInvocation()} msg pending to see what is waiting`,
     );
   }
   return 0;

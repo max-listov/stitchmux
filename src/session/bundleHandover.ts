@@ -1,4 +1,7 @@
-import { currentRuntimeBundleInfo, type RuntimeBundleInfo } from '../agent/launch/launchStamp.ts';
+import {
+  currentRuntimeBundleInfo,
+  type RuntimeBundleInfo,
+} from '../agent/launch/launchStamp.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { promptInvocation } from '../util/env.ts';
@@ -19,7 +22,7 @@ import { restartSession } from './lifecycle.ts';
 import { loadSessions } from './registry.ts';
 
 /** Continuous clean-idle quiet window before a stale native owner automatically hands over. */
-export const DEFAULT_RUNTIME_BUNDLE_HANDOVER_QUIET_MS = 4_000;
+const DEFAULT_RUNTIME_BUNDLE_HANDOVER_QUIET_MS = 4_000;
 
 /** Daemon poll interval for clean-idle runtime-bundle handover. */
 export const RUNTIME_BUNDLE_HANDOVER_INTERVAL_MS = 2_000;
@@ -55,7 +58,8 @@ export type PreDeliveryHandoverOutcome =
   | { readonly status: 'skipped'; readonly reason: RuntimeBundleHandoverSkipReason }
   | { readonly status: 'failed'; readonly targetBundle: string; readonly error: string };
 
-const sessionKey = (s: Session): string => `${s.name}:${s.registrationGeneration ?? s.uuid}`;
+const sessionKey = (s: Session): string =>
+  `${s.name}:${s.registrationGeneration ?? s.uuid}`;
 
 /**
  * Stateful coordinator owned by the daemon that smoothly hands over stale native owners onto the
@@ -69,7 +73,8 @@ export class RuntimeBundleHandoverCoordinator {
   private readonly defaultProbeProviderReady: ProviderHandoverReadinessProbe;
 
   constructor(options: RuntimeBundleHandoverCoordinatorOptions = {}) {
-    this.defaultProbeProviderReady = options.probeProviderReady ?? probeProviderHandoverReadiness;
+    this.defaultProbeProviderReady =
+      options.probeProviderReady ?? probeProviderHandoverReadiness;
   }
 
   private async isProviderReady(
@@ -222,11 +227,28 @@ export class RuntimeBundleHandoverCoordinator {
       return { status: 'skipped', reason: 'already-attempted' };
     }
     const probe = options.probeProviderReady ?? this.defaultProbeProviderReady;
-    if (!(await this.isProviderReady(m, s, key, verdict.targetBundle, 'pre-delivery', probe))) {
+    if (
+      !(await this.isProviderReady(
+        m,
+        s,
+        key,
+        verdict.targetBundle,
+        'pre-delivery',
+        probe,
+      ))
+    ) {
       return { status: 'skipped', reason: 'provider-unreachable' };
     }
     const restart = options.restart ?? restartSession;
-    const result = await this.executeHandover(m, s, key, verdict, now, restart, 'pre-delivery');
+    const result = await this.executeHandover(
+      m,
+      s,
+      key,
+      verdict,
+      now,
+      restart,
+      'pre-delivery',
+    );
     if (result.ok) {
       return { status: 'restarted', targetBundle: verdict.targetBundle };
     }
@@ -245,7 +267,8 @@ export class RuntimeBundleHandoverCoordinator {
     }
 
     const now = options.now ?? Date.now();
-    const quietWindowMs = options.quietWindowMs ?? DEFAULT_RUNTIME_BUNDLE_HANDOVER_QUIET_MS;
+    const quietWindowMs =
+      options.quietWindowMs ?? DEFAULT_RUNTIME_BUNDLE_HANDOVER_QUIET_MS;
     const maxRestartsPerPass = options.maxRestartsPerPass ?? 1;
     const restart = options.restart ?? restartSession;
     const cli = options.cli ?? promptInvocation();
@@ -280,7 +303,12 @@ export class RuntimeBundleHandoverCoordinator {
 
     for (const s of nativeCandidates) {
       const key = sessionKey(s);
-      const verdict = isSafeForRuntimeBundleHandover(m, s, { now, cli, bundleInfo, chat });
+      const verdict = isSafeForRuntimeBundleHandover(m, s, {
+        now,
+        cli,
+        bundleInfo,
+        chat,
+      });
       if (!verdict.eligible) {
         this.cleanIdleSince.delete(key);
         skipped.push({ name: s.name, reason: verdict.reason });
@@ -310,12 +338,29 @@ export class RuntimeBundleHandoverCoordinator {
       }
 
       const probe = options.probeProviderReady ?? this.defaultProbeProviderReady;
-      if (!(await this.isProviderReady(m, s, key, verdict.targetBundle, 'clean-idle', probe))) {
+      if (
+        !(await this.isProviderReady(
+          m,
+          s,
+          key,
+          verdict.targetBundle,
+          'clean-idle',
+          probe,
+        ))
+      ) {
         skipped.push({ name: s.name, reason: 'provider-unreachable' });
         continue;
       }
 
-      const result = await this.executeHandover(m, s, key, verdict, now, restart, 'clean-idle');
+      const result = await this.executeHandover(
+        m,
+        s,
+        key,
+        verdict,
+        now,
+        restart,
+        'clean-idle',
+      );
       if (result.ok) {
         restarted.push(s.name);
       } else {

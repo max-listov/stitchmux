@@ -47,7 +47,9 @@ test('null native effort stays absent rather than becoming an invented default',
       threadSettings: { ...settings.params.threadSettings, effort: null },
     },
   };
-  expect(codexSelectionEvent(event, 'native-thread', null)?.options).not.toHaveProperty('effort');
+  expect(codexSelectionEvent(event, 'native-thread', null)?.options).not.toHaveProperty(
+    'effort',
+  );
 });
 
 test('foreign native thread settings do not update the managed identity', () => {

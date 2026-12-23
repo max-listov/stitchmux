@@ -1,21 +1,29 @@
 import type { AgentProvider } from '../index.ts';
-import { buildArgv, launchEnv, launchEnvKeys, launchInputs, preflight } from './launch.ts';
+import {
+  buildCodexArgv,
+  codexLaunchEnv,
+  codexLaunchEnvKeys,
+  launchInputs,
+  preflight,
+} from './launch.ts';
 import { inspectChatPane, scanPane } from './pane.ts';
 import { historyFile } from './resume.ts';
-import { lastModel, parse, usedTokens } from './transcript.ts';
+import { codexLastModel, codexUsedTokens, parseCodexTranscript } from './transcript.ts';
+import { codexTurns } from './turns.ts';
 
 /** Codex provider — fresh identity is promoted by the pending bootstrap transaction. */
 export const codexProvider: AgentProvider = {
   id: 'codex',
   preflight,
-  buildArgv,
-  launchEnv,
-  launchEnvKeys,
+  buildArgv: buildCodexArgv,
+  launchEnv: codexLaunchEnv,
+  launchEnvKeys: codexLaunchEnvKeys,
   launchInputs,
   historyFile,
-  parse,
-  usedTokens,
-  lastModel,
+  parse: parseCodexTranscript,
+  turns: codexTurns,
+  usedTokens: codexUsedTokens,
+  lastModel: codexLastModel,
   scanPane,
   inspectChatPane,
   chatPickup: 'transcript',

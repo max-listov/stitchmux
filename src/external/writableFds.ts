@@ -7,16 +7,18 @@ import {
   statSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { processEnv } from '../env.ts';
+import { errnoCode } from '../util/errno.ts';
 import { run } from '../util/spawn.ts';
 
 /** True only for missing-path filesystem errors (`ENOENT` / `ENOTDIR`), never `EACCES`/`EPERM`. */
 export const isMissingFsError = (error: unknown): boolean => {
-  const code = (error as NodeJS.ErrnoException).code;
+  const code = errnoCode(error);
   return code === 'ENOENT' || code === 'ENOTDIR';
 };
 
 /** Resolve an existing path via `realpathSync`, distinguishing missing (`path: null`) from `EACCES`/error (`ok: false`). */
-export function resolveExistingPath(
+function resolveExistingPath(
   path: string,
 ): { ok: true; path: string | null } | { ok: false } {
   try {
@@ -35,7 +37,8 @@ export function canonicalPath(path: string): string {
   }
 }
 
-const trimTrailingSlash = (p: string) => (p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p);
+const trimTrailingSlash = (p: string) =>
+  p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p;
 
 /**
  * Compile a matcher for exact `<dir>/<sub>/<id><ext>` paths across multiple roots.
@@ -88,7 +91,10 @@ export function collectMatchingDirs(
       if (!res.ok) return { ok: false, dirs: [] };
       if (!res.path || seen.has(res.path)) continue;
       try {
-        if (statSync(res.path).isDirectory() && readdirSync(res.path).some((f) => f.endsWith(ext)))
+        if (
+          statSync(res.path).isDirectory() &&
+          readdirSync(res.path).some((f) => f.endsWith(ext))
+        )
           seen.add(res.path);
       } catch (error) {
         if (!isMissingFsError(error)) return { ok: false, dirs: [] };
@@ -148,7 +154,7 @@ export interface WritableFdProbeInput<T> {
 
 export type WritableFdHit<T> = { pid: number; command: string | null; match: T };
 
-export const LSOF_ERROR_RE =
+const LSOF_ERROR_RE =
   /usage:|status error|cannot|can't|permission denied|illegal option|invalid option/i;
 
 const NUMERIC_PROC_RE = /^\d+$/;
@@ -166,7 +172,7 @@ export const MAX_LSOF_ARG_BYTES = 128 * 1024;
 
 export function lsofBin(): string | null {
   // The PATH the process has now, not the one it started with.
-  const detected = Bun.which('lsof', { PATH: process.env.PATH ?? '' });
+  const detected = Bun.which('lsof', { PATH: processEnv.PATH ?? '' });
   if (detected) return detected;
   if (existsSync('/usr/sbin/lsof')) return '/usr/sbin/lsof';
   if (existsSync('/usr/bin/lsof')) return '/usr/bin/lsof';
@@ -205,7 +211,7 @@ function readProcAccessContext(
     const state = close >= 0 ? stat.slice(close + 1).trimStart()[0] : undefined;
     if (state === 'Z' || state === 'X' || state === 'x') return { gone: true };
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = errnoCode(error);
     if ((code === 'ENOENT' || code === 'ESRCH') && !existsSync(join(procRoot, pidStr)))
       return { gone: true };
   }
@@ -215,7 +221,7 @@ function readProcAccessContext(
       .trim();
     return raw ? { gone: false, command: raw } : { gone: false };
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = errnoCode(error);
     if ((code === 'ENOENT' || code === 'ESRCH') && !existsSync(join(procRoot, pidStr)))
       return { gone: true };
     return { gone: false };
@@ -262,9 +268,13 @@ export function scanLinuxProcWritableFds<T>(
     try {
       fdNames = readdirSync(join(procRoot, pidStr, 'fd'));
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
+      const code = errnoCode(error);
       if (code === 'ENOENT' || code === 'ESRCH') continue;
-      if ((code === 'EACCES' || code === 'EPERM') && myUid !== undefined && procUid !== myUid)
+      if (
+        (code === 'EACCES' || code === 'EPERM') &&
+        myUid !== undefined &&
+        procUid !== myUid
+      )
         continue;
       const live = readProcAccessContext(procRoot, pidStr);
       if (live.gone) continue;
@@ -277,10 +287,14 @@ export function scanLinuxProcWritableFds<T>(
       try {
         target = readlinkSync(join(procRoot, pidStr, 'fd', fdStr));
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if ((code === 'EACCES' || code === 'EPERM') && (myUid === undefined || procUid === myUid)) {
+        const code = errnoCode(error);
+        if (
+          (code === 'EACCES' || code === 'EPERM') &&
+          (myUid === undefined || procUid === myUid)
+        ) {
           const live = readProcAccessContext(procRoot, pidStr);
-          if (!live.gone && isSensitivePid(pid, live.command)) return { ok: false, matches: [] };
+          if (!live.gone && isSensitivePid(pid, live.command))
+            return { ok: false, matches: [] };
         }
         continue;
       }
@@ -289,18 +303,22 @@ export function scanLinuxProcWritableFds<T>(
       const match = matchPath(cleaned);
       if (match === null) continue;
       try {
-        const flagMatch = readFileSync(join(procRoot, pidStr, 'fdinfo', fdStr), 'utf8').match(
-          /^flags:\s*([0-7]+)/m,
-        );
+        const flagMatch = readFileSync(
+          join(procRoot, pidStr, 'fdinfo', fdStr),
+          'utf8',
+        ).match(/^flags:\s*([0-7]+)/m);
         if (!flagMatch?.[1]) {
           if (!existsSync(join(procRoot, pidStr, 'fd', fdStr))) continue;
           return { ok: false, matches: [] };
         }
         if ((Number.parseInt(flagMatch[1], 8) & 0o3) === 0) continue;
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
+        const code = errnoCode(error);
         if (code === 'ENOENT' || code === 'ESRCH') continue;
-        if ((code === 'EACCES' || code === 'EPERM') && readProcAccessContext(procRoot, pidStr).gone)
+        if (
+          (code === 'EACCES' || code === 'EPERM') &&
+          readProcAccessContext(procRoot, pidStr).gone
+        )
           continue;
         return { ok: false, matches: [] };
       }
@@ -345,7 +363,9 @@ export function parseLsofFdEntries(output: string): LsofFdEntry[] {
 
 function prepareWritableFdProbe<T>(
   input: WritableFdProbeInput<T>,
-): { resolved: { ok: boolean; hits: WritableFdHit<T>[] } } | { lsof: string; batches: string[][] } {
+):
+  | { resolved: { ok: boolean; hits: WritableFdHit<T>[] } }
+  | { lsof: string; batches: string[][] } {
   const { mode } = input;
   if (
     (mode.kind === 'dirs' && mode.dirs.length === 0) ||
@@ -365,7 +385,11 @@ function prepareWritableFdProbe<T>(
       return {
         resolved: {
           ok: procRes.ok,
-          hits: procRes.matches.map((m) => ({ pid: m.pid, command: null, match: m.match })),
+          hits: procRes.matches.map((m) => ({
+            pid: m.pid,
+            command: null,
+            match: m.match,
+          })),
         },
       };
     }
@@ -409,7 +433,10 @@ export function probeWritableFdsSync<T>(input: WritableFdProbeInput<T>): {
         stderr: 'pipe',
         timeout: input.timeoutMs ?? 10_000,
       });
-      if ((res.exitCode !== 0 && res.exitCode !== 1) || LSOF_ERROR_RE.test(res.stderr.toString())) {
+      if (
+        (res.exitCode !== 0 && res.exitCode !== 1) ||
+        LSOF_ERROR_RE.test(res.stderr.toString())
+      ) {
         return { ok: false, hits: [] };
       }
       hits.push(...filterLsofWritable(res.stdout.toString(), input.matchPath));
@@ -435,7 +462,11 @@ export async function probeWritableFdsAsync<T>(
         timeoutMs: input.timeoutMs ?? 10_000,
         signal: input.signal,
       });
-      if (res.timedOut || (res.code !== 0 && res.code !== 1) || LSOF_ERROR_RE.test(res.stderr)) {
+      if (
+        res.timedOut ||
+        (res.code !== 0 && res.code !== 1) ||
+        LSOF_ERROR_RE.test(res.stderr)
+      ) {
         return { ok: false, hits: [] };
       }
       hits.push(...filterLsofWritable(res.stdout, input.matchPath));

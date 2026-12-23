@@ -32,7 +32,8 @@ export function resolveAgentSdk(m: MachineConfig): SdkResolution {
       unavailable: 'not-configured',
       // Named separately from "not enabled" because the actions differ: one is a decision to make,
       // the other is an install to point at.
-      detail: 'claudeNativeSdk is not set; install the agent SDK and give its package root',
+      detail:
+        'claudeNativeSdk is not set; install the agent SDK and give its package root',
     };
   const entry = join(root, 'sdk.mjs');
   if (!existsSync(entry))

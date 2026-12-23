@@ -32,6 +32,8 @@ that cannot be tuned away:
 **The turn hook** (`stitchmux hook-status`) writes `turn-start`, `turn-end` and `session-start`. It runs
 inside the agent's own lifecycle, so its boundaries are exact, and `turn-end` carries the duration
 measured from the `working` stamp the previous hook left — nobody keeps a timer.
+A `SessionStart` whose source is `compact` writes nothing: the context was compacted inside a turn, and
+the turn goes on.
 
 **The daemon's observation pass** writes what a hook structurally cannot, because the agent is not
 running when these happen:
@@ -170,6 +172,23 @@ anybody subscribed to; `list`, the TUI, `wait` and chat delivery read them wheth
 exists, and gating them on a publication toggle would let switching off a feed quietly weaken
 delivery.
 
+**Claude says it itself, and silence decides only where nobody does.** Each Claude process in a terminal
+keeps `sessions/<pid>.json` in its profile and rewrites `status` within a tenth of a second: `busy`,
+`idle`, `shell` (the turn is over, a command it left still runs) or `waiting` with `waitingFor`
+(`permission prompt`, `input needed`, `dialog open`). `src/agent/claude/reportedTurn.ts` reads the file of
+the live process whose tmux session bears the name, and `turnState` takes it as `reported`:
+
+- `idle` ends a turn after one second, or after three when the conversation does not end in words, where
+  silence takes six and sixty. The delay is for the last words, which reach the conversation file later.
+- `busy` is work, however long nothing is drawn or written.
+- `waiting` holds what would be typed, also over a dialog the pane is not recognised by. A permission or a
+  question is told as `atPrompt`; a dialog a person opened asks nothing of anybody.
+
+The format is undocumented, so an unknown shape or word says nothing, and everything above decides. The same
+holds for a report of another moment than the hooks know of (`reportInForce`): a session is `busy` to itself
+while its subagents work after the turn, although it takes a message like any idle one. The pane is asked
+first in any case, since only it knows of words in the composer.
+
 **A late `Stop` on an already-closed turn says nothing.** Both writers would be describing the same
 ending, and the second one carries no duration. The hook recognises `stitchmux:turn-closed` in the record
 it is replacing and stays quiet.
@@ -202,6 +221,47 @@ usable:
 `fleet --json` carries it for remote machines too, from their own `list --json`. A peer on an older
 build simply omits the field and it reads as null — which is why `version` sits on the machine row
 beside the sessions.
+
+## What runs when no turn does
+
+An agent often ends its turn on "the tests are running" and is woken when they end. By `state` such a
+session is `idle`, like one that has nothing to do. So a running session's row carries `ongoing`, in
+`list --json`, `fleet --json`, `session.list`, `session.get` and `watch`:
+
+- `background` — what the agent left running: `command`, `watch`, `agent` or `workflow`, with the title
+  the agent gave it, its command line and when it began. A native runtime that follows its background
+  tasks is asked; for Claude Code the conversation is: the result of a call names the work it left, a
+  later `<task-notification>` with a status ends it. A notification without one is an event of a watch
+  that goes on. Work older than the process that ran it is over. `background` is null when it is not
+  known, which is not "none": a long conversation is not read to its end yet, or the runtime tells
+  nobody what it leaves running, as Codex in a terminal.
+- `runs` — named runs of this machine that the session started: a gate, a build, as
+  DevKit records them. A `running` one has the step, the steps done, the percent and `expectedAt`, the
+  instant it should end by the durations of its last success; each is null when the run does not
+  measure it. A `waiting` one stands in the machine's line at `place`. A `failed` one names the step and
+  is told for ten minutes, or until it is run again. `runs` is null when the records could not be read.
+- `releases` — releases the session conducts, in the same shape with the kind `release`, read from
+  DevKit's journal of publications (`src/session/ongoingReleases.ts`): the package and the version, the
+  stage and how many of the planned ones are done. There is no percent: its stages last from a second to
+  an hour. One that stopped, or whose publisher is gone, is told like a failed run until the next attempt
+  at the same package. A release that another registry repeats is one. A release of an application to a
+  machine is not in that journal. `releases` is null when the journal could not be read.
+
+`steps` of a run or a release is its plan in order, each step `pending`, `running`, `passed`, `failed`
+or `skipped` with when it began and ended. A stage of a release is `unrecorded` when the release went
+further and its journal says nothing of that stage. A command line longer than 1000 characters is cut, and ends
+with `…`.
+
+`workId` of a run is the background work it runs in. It is told by the processes: one of those the run
+was started within has the command line of that work. Without that proof it is null, and the two are
+shown apart. A run that failed is over, so a session with nothing else is idle.
+
+None of it changes `state`: a session with work in the background takes a message like any idle one. The
+terminal screen and the macOS app count it among those that work.
+
+The place a conversation was read to is kept beside its transcript index, in a record of its own
+(`src/agent/claude/backgroundFile.ts`). The index is one strict record shared by every version on the
+machine: a field added to it makes each version rebuild the other's.
 
 ## The inventory travels as changes too
 

@@ -15,7 +15,7 @@ import { computeStamp } from '../launch/launchStamp.ts';
 import { customModel, prepareCustomHost } from './host.ts';
 import { CustomOwner } from './owner.ts';
 
-export const CUSTOM_ENGINE_VERSION = `stitchkit-${devDependencies.stitchkit}`;
+const CUSTOM_ENGINE_VERSION = `stitchkit-${devDependencies.stitchkit}`;
 
 export async function runCustomProcess(
   m: MachineConfig,
@@ -29,7 +29,9 @@ export async function runCustomProcess(
     async () => {
       const host = prepareCustomHost(m, initial);
       if (!initial.registrationGeneration || initial.applicationPolicy !== undefined)
-        throw new Error('Custom requires a managed registration and a host composition recipe');
+        throw new Error(
+          'Custom requires a managed registration and a host composition recipe',
+        );
       const session: Session = {
         ...initial,
         nativeSession: initial.nativeSession ?? {

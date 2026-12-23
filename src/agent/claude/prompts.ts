@@ -1,4 +1,5 @@
 import type { MachineConfig } from '../../types.ts';
+import { permissionMenu } from './permissionMenu.ts';
 
 /**
  * Claude's blocking selection menus, as a table rather than one hard-coded case.
@@ -15,7 +16,12 @@ import type { MachineConfig } from '../../types.ts';
  * `.claude/settings.local.json` its permissions unread.
  */
 export type PromptKind =
-  'resume-picker' | 'folder-trust' | 'declared-permissions' | 'external-imports' | 'unrecognised';
+  | 'resume-picker'
+  | 'folder-trust'
+  | 'declared-permissions'
+  | 'external-imports'
+  | 'permission'
+  | 'unrecognised';
 
 export type PanePrompt = {
   kind: PromptKind;
@@ -98,13 +104,27 @@ export function detectPrompt(paneText: string): PanePrompt | null {
   }
   if (tail.includes('No, disable external imports') && tail.includes('Yes, allow'))
     return { kind: 'external-imports', title: 'allow external imports' };
+  const permission = permissionMenu(paneText);
+  if (permission) return { kind: 'permission', title: permission.question };
   return { kind: 'unrecognised', title: "a choice we don't recognise" };
 }
 
-/** Only complete known option sets are actionable. Numbered and unnumbered menus share labels. */
+/** Only complete known option sets are actionable. Numbered and unnumbered menus share labels. A menu
+ *  that is not read comes with the text of the screen, so a person can tell what waits there. */
 export function terminalMenu(paneText: string) {
   const prompt = detectPrompt(paneText);
   if (!prompt) return null;
+  const permission = prompt.kind === 'permission' ? permissionMenu(paneText) : null;
+  if (permission) {
+    const { options, selected, detail, hiddenLines, autoDenySeconds } = permission;
+    return {
+      ...prompt,
+      options,
+      selected,
+      detail,
+      permission: { hiddenLines, autoDenySeconds },
+    };
+  }
   const labels =
     prompt.kind === 'resume-picker'
       ? [PICKER_SUMMARY, PICKER_FULL]
@@ -127,7 +147,12 @@ export function terminalMenu(paneText: string) {
     options.length === labels.length &&
     new Set(options.map((o) => o.id)).size === labels.length &&
     selected !== null;
-  return { ...prompt, options: actionable ? options : [], selected: actionable ? selected : null };
+  return {
+    ...prompt,
+    options: actionable ? options : [],
+    selected: actionable ? selected : null,
+    ...(prompt.kind === 'unrecognised' ? { detail: paneTail(paneText, 40) } : {}),
+  };
 }
 
 /** Whether the machine's policy covers this prompt. The levels escalate, so a machine that accepts

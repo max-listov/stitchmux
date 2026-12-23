@@ -18,6 +18,7 @@ import { CHAT_GENERATION, ChatMessageSchema } from '../src/chat/messageSchema.ts
 import { formatForTg } from '../src/chat/telegram.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import type { ChatMessage, ChatPrincipal, ChatTarget } from '../src/types.ts';
+import { record } from './helpers/present.ts';
 
 // The route to a component owner outside the fleet is a PERSON, and that is the design: one hop
 // through a human is cheaper than integrating with somebody else's product. What was missing is that
@@ -80,15 +81,18 @@ test('the address says the route and cannot be a fleet address', () => {
 test('an undeclared name is refused, not invented', () => {
   // The failure being removed is a message that went somewhere real and WRONG, so an address
   // resolving to nothing must stop rather than improvise.
-  const out = lookupExternal(machine({ 'contract-owner': 'another product' }), 'owner/nobody');
+  const out = lookupExternal(
+    machine({ 'contract-owner': 'another product' }),
+    'owner/nobody',
+  );
   expect('error' in out).toBe(true);
-  expect((out as { error: string }).error).toContain('declared here: owner/contract-owner');
+  expect(record(out).error).toContain('declared here: owner/contract-owner');
 });
 
 test('with nothing declared, the refusal says how to declare it', () => {
   const out = lookupExternal(machine(), 'owner/contract-owner');
-  expect((out as { error: string }).error).toContain('"externals"');
-  expect((out as { error: string }).error).toContain('contract-owner');
+  expect(record(out).error).toContain('"externals"');
+  expect(record(out).error).toContain('contract-owner');
 });
 
 test('a declared name resolves to where a person takes it', () => {
@@ -96,7 +100,10 @@ test('a declared name resolves to where a person takes it', () => {
     machine({ 'contract-owner': 'another product, ping them there' }),
     'owner/contract-owner',
   );
-  expect(out).toEqual({ name: 'contract-owner', where: 'another product, ping them there' });
+  expect(out).toEqual({
+    name: 'contract-owner',
+    where: 'another product, ping them there',
+  });
 });
 
 test('the external target has its own key and label — it is not a session and not the owner', () => {
@@ -181,12 +188,19 @@ test('a record this build cannot read never becomes a phantom letter', () => {
 });
 
 test('what the courier is handed carries the route and the way back', () => {
-  const note = courierNote('contract-owner', 'another product', 'please cut a release', 'release');
+  const note = courierNote(
+    'contract-owner',
+    'another product',
+    'please cut a release',
+    'release',
+  );
   expect(note).toContain('another product');
   expect(note).toContain('task: release');
   expect(note).toContain('please cut a release');
   // Without this line an answer has nowhere to be recorded, and the letter waits forever.
-  expect(note).toContain('stitchmux relay owner/contract-owner --task release "<their answer>"');
+  expect(note).toContain(
+    'stitchmux relay owner/contract-owner --task release "<their answer>"',
+  );
 });
 
 test('the mirror renders an errand, not a notification', () => {

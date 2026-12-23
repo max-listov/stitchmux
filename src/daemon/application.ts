@@ -42,7 +42,10 @@ import { watchLogins } from '../quota/loginWatch.ts';
 import { refreshQuota } from '../quota/refresh.ts';
 import { autoUpdateOnce } from '../release/update.ts';
 import { sweepFiniteWorkloadDirectories } from '../runtime/finiteWorkload.ts';
-import { type OwnedRuntimeJournal, openOwnedRuntimeJournal } from '../runtime/journalOwner.ts';
+import {
+  type OwnedRuntimeJournal,
+  openOwnedRuntimeJournal,
+} from '../runtime/journalOwner.ts';
 import {
   applyOomPriority,
   isPermissionRefusal,
@@ -56,10 +59,12 @@ import {
 } from '../session/bundleHandover.ts';
 import { healOnce } from '../session/heal.ts';
 import { restartSession } from '../session/lifecycle.ts';
+import { refreshRuns } from '../session/ongoingRuns.ts';
 import { loadSessions } from '../session/registry.ts';
 import { runAutoSleepPass } from '../session/sleep/autoSleep.ts';
 import type { MachineConfig } from '../types.ts';
 import { createUsageObservation } from '../usage/observation.ts';
+import { PriceBook } from '../usage/pricing/prices.ts';
 import { proveBootBundle } from '../util/bootGuard.ts';
 import { IS_DEV } from '../util/env.ts';
 import { PLATFORM } from '../util/home.ts';
@@ -149,9 +154,8 @@ export function createDaemonApplication(
   const externalObserver = new ExternalStatusObserver(initial, external);
   const previous = new Map<string, Observed>();
   const peerRows = new PeerRows();
-  const machine = loadMachineConfig;
   const usageObservation = createUsageObservation(
-    machine,
+    loadMachineConfig,
     external,
     measuredClock('usage-observation'),
     measure,
@@ -184,7 +188,8 @@ export function createDaemonApplication(
     start: async (ctx) => {
       try {
         const removed = await pruneStoredCreateReceipts(initial);
-        if (removed > 0) log.info({ msg: 'stale create receipts pruned on startup', removed });
+        if (removed > 0)
+          log.info({ msg: 'stale create receipts pruned on startup', removed });
       } catch (error) {
         log.warn({ msg: 'startup create receipt prune failed', err: String(error) });
       }
@@ -192,25 +197,36 @@ export function createDaemonApplication(
         initial,
         ctx.use(projection),
         application.admission,
-        machine,
+        loadMachineConfig,
         external,
         {
           measure,
           performance,
-          peerRows: () => peerRows.read(machine()),
+          peerRows: () => peerRows.read(loadMachineConfig()),
           wakeObservation: () => observation.wake(),
           wakeDelivery: () => delivery.wake(),
+          prices: new PriceBook({ refresh: true }),
         },
         { accounts },
       );
       // Read once at start, so the first caller after a restart finds a catalog instead of a cold
       // metadata process; later reads happen when a caller finds the copy old.
       if (initial.codexBin && initial.codexHome)
-        void owned.controls.catalog.refresh(ControlModelsReadSchema.parse({})).catch(() => {});
-      if (initial.antigravityBin && antigravityAuthPresent(initial) && !freshHostCatalog(initial))
+        void owned.controls.catalog
+          .refresh(ControlModelsReadSchema.parse({}))
+          .catch(() => {
+            // the first caller reads it itself and is told why it failed
+          });
+      if (
+        initial.antigravityBin &&
+        antigravityAuthPresent(initial) &&
+        !freshHostCatalog(initial)
+      )
         void owned.controls.catalog
           .refresh(ControlModelsReadSchema.parse({ runtime: 'antigravity' }))
-          .catch(() => {});
+          .catch(() => {
+            // the first caller reads it itself and is told why it failed
+          });
       closeAudit = async () => {
         closeActiveAuthProcesses();
         closeClaudeHostProbes();
@@ -248,7 +264,7 @@ export function createDaemonApplication(
     startAfterMs: 0,
     overlap: { mode: 'queue-one' },
     run: async ({ signal }) => {
-      const m = machine();
+      const m = loadMachineConfig();
       monitoring.begin(m);
       inventory.begin(m);
       await observeOnce(
@@ -280,7 +296,10 @@ export function createDaemonApplication(
       // cannot change its address in place: its clients must reconnect after a restart.
       if (m.stateDir !== initial.stateDir || m.rcPrefix !== initial.rcPrefix)
         publisher.unavailable('config-changed');
-      else publisher.publish(m, snapshot);
+      else {
+        await refreshRuns();
+        publisher.publish(m, snapshot);
+      }
     },
     onError: (error) => {
       journal?.submit({
@@ -309,7 +328,7 @@ export function createDaemonApplication(
     everyMs: EXTERNAL_INTERVAL_MS,
     startAfterMs: 0,
     overlap: { mode: 'skip' },
-    run: ({ signal }) => externalObserver.refresh(machine(), signal),
+    run: ({ signal }) => externalObserver.refresh(loadMachineConfig(), signal),
     onError: (error) => {
       external.unavailable('invalid-response');
       scheduleLog.warn('external observation failed', { err: String(error) });
@@ -327,7 +346,7 @@ export function createDaemonApplication(
     startAfterMs: 0,
     overlap: { mode: 'queue-one' },
     run: async ({ signal }) => {
-      const m = machine();
+      const m = loadMachineConfig();
       signal.throwIfAborted();
       let held: string | null = null;
       try {
@@ -350,7 +369,8 @@ export function createDaemonApplication(
       // Outbound mail does not depend on the cursors, so a held inbound side does not hold it.
       await flushOutbox(m);
     },
-    onError: (error) => scheduleLog.warn('chat delivery pass failed', { err: String(error) }),
+    onError: (error) =>
+      scheduleLog.warn('chat delivery pass failed', { err: String(error) }),
   });
   let nextEnsureAt = 0;
   let lastUpdateCheck = 0;
@@ -362,7 +382,7 @@ export function createDaemonApplication(
     overlap: { mode: 'skip' },
     run: async ({ signal }) => {
       if (Date.now() < nextEnsureAt) return;
-      const m = machine();
+      const m = loadMachineConfig();
       setLogLevel(m.logLevel);
       try {
         try {
@@ -375,7 +395,10 @@ export function createDaemonApplication(
           scheduleLog.error('ensure pass failed', { err: String(error) });
         }
         signal.throwIfAborted();
-        if (m.autoUpdate && Date.now() - lastUpdateCheck >= m.updateCheckInterval * 1000) {
+        if (
+          m.autoUpdate &&
+          Date.now() - lastUpdateCheck >= m.updateCheckInterval * 1000
+        ) {
           lastUpdateCheck = Date.now();
           if (await autoUpdateOnce(m)) {
             // The next event-loop turn follows this schedule's promise settlement. Signal the
@@ -396,7 +419,11 @@ export function createDaemonApplication(
     start: () => {
       performance.start(false);
       stopLoopWatch = watchLoopStalls((stall) =>
-        log.warn({ msg: 'daemon event loop blocked', ...stall, work: performance.stallWork() }),
+        log.warn({
+          msg: 'daemon event loop blocked',
+          ...stall,
+          work: performance.stallWork(),
+        }),
       );
       return { value: null };
     },
@@ -418,7 +445,7 @@ export function createDaemonApplication(
     overlap: { mode: 'skip' },
     run: async () => {
       if (PLATFORM !== 'linux' || oomRefused) return;
-      const m = machine();
+      const m = loadMachineConfig();
       const target = m.oomScoreAdj;
       if (target === null) return;
       try {
@@ -433,7 +460,8 @@ export function createDaemonApplication(
         });
       }
     },
-    onError: (error) => scheduleLog.warn('oom priority pass failed', { err: String(error) }),
+    onError: (error) =>
+      scheduleLog.warn('oom priority pass failed', { err: String(error) }),
   });
   const cachePrune = schedule({
     id: 'cache-prune',
@@ -442,7 +470,7 @@ export function createDaemonApplication(
     overlap: { mode: 'skip' },
     run: async () => {
       try {
-        const prunedReceipts = await pruneStoredCreateReceipts(machine());
+        const prunedReceipts = await pruneStoredCreateReceipts(loadMachineConfig());
         if (prunedReceipts > 0)
           log.info({ msg: 'stale create receipts pruned', removed: prunedReceipts });
       } catch (error) {
@@ -450,9 +478,10 @@ export function createDaemonApplication(
       }
       // Request directories of finite workloads whose owner died hold the declared environment,
       // chat credential included. Ten minutes is past every workload deadline plus its grace.
-      if (machine().finiteWorkloads) {
+      if (loadMachineConfig().finiteWorkloads) {
         const swept = sweepFiniteWorkloadDirectories(10 * 60 * 1000);
-        if (swept > 0) log.info({ msg: 'abandoned finite workload requests removed', swept });
+        if (swept > 0)
+          log.info({ msg: 'abandoned finite workload requests removed', swept });
       }
       const { removed, bytes } = await pruneTranscriptIndexes();
       if (removed > 0)
@@ -462,7 +491,8 @@ export function createDaemonApplication(
           megabytes: Math.round(bytes / 2 ** 20),
         });
     },
-    onError: (error) => scheduleLog.warn('transcript index prune failed', { err: String(error) }),
+    onError: (error) =>
+      scheduleLog.warn('transcript index prune failed', { err: String(error) }),
   });
   // The account quota behind `list`, `fleet` and `accounts`. A terminal session's status line only
   // reports while the session works, so an account whose sessions are quiet is re-read from the
@@ -474,7 +504,7 @@ export function createDaemonApplication(
     startAfterMs: 30_000,
     overlap: { mode: 'skip' },
     run: async ({ signal }) => {
-      const m = machine();
+      const m = loadMachineConfig();
       if (m.quota.probe === 'off') return;
       await refreshQuota(m, loadSessions(m), { signal });
       accounts.refresh(m);
@@ -498,10 +528,11 @@ export function createDaemonApplication(
     startAfterMs: 1_000,
     overlap: { mode: 'skip' },
     run: async () => {
-      const m = machine();
+      const m = loadMachineConfig();
       await memorySampler.refresh(m, loadSessions(m), observedSessionPanePids(m));
     },
-    onError: (error) => scheduleLog.warn('memory sample pass failed', { err: String(error) }),
+    onError: (error) =>
+      scheduleLog.warn('memory sample pass failed', { err: String(error) }),
   });
   const runtimeBundleHandover = schedule({
     id: 'runtime-bundle-handover',
@@ -510,7 +541,7 @@ export function createDaemonApplication(
     startAfterMs: 3_000,
     overlap: { mode: 'skip' },
     run: async () => {
-      await bundleHandoverCoordinator.pass(machine());
+      await bundleHandoverCoordinator.pass(loadMachineConfig());
     },
     onError: (error) =>
       scheduleLog.warn('runtime-bundle handover pass failed', { err: String(error) }),
@@ -523,7 +554,7 @@ export function createDaemonApplication(
     startAfterMs: 15_000,
     overlap: { mode: 'skip' },
     run: async ({ signal }) => {
-      const m = machine();
+      const m = loadMachineConfig();
       if (!m.idleSleep.enabled) return;
       const now = Date.now();
       if (now < nextAutoSleepAt) return;
@@ -534,7 +565,8 @@ export function createDaemonApplication(
       }
       await runAutoSleepPass(m, { now, signal, paneWorkingMs });
     },
-    onError: (error) => scheduleLog.warn('auto-sleep pass failed', { err: String(error) }),
+    onError: (error) =>
+      scheduleLog.warn('auto-sleep pass failed', { err: String(error) }),
   });
   const application: ApplicationHandle = createApplication({
     id: 'stitchmux-daemon',

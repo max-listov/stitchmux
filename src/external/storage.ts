@@ -15,7 +15,7 @@ import {
 } from '../agent/codex/rolloutFiles.ts';
 import type { MachineConfig } from '../types.ts';
 import { fileStamp } from '../util/fileStamp.ts';
-import { type ExternalContentTarget, EXTERNAL_CONTENT_LIMITS as limits } from './contentSchema.ts';
+import { EXTERNAL_CONTENT_LIMITS, type ExternalContentTarget } from './contentSchema.ts';
 
 const CodexMetaSchema = z.object({
   type: z.literal('session_meta'),
@@ -40,10 +40,8 @@ export class ExternalStorageCompressedError extends Error {
 export const STORAGE_MISS_RESCAN_MS = 250;
 /** The shared walk belongs to no single caller, so it carries its own bound. */
 const STORAGE_SCAN_DEADLINE_MS = 10_000;
-/** One file of a thread's Codex history (see `agent/codex/rolloutFiles.ts`). */
-export type CodexSegment = CodexRolloutFile;
 type StorageIndex = {
-  segments: Map<string, CodexSegment[] | null>;
+  segments: Map<string, CodexRolloutFile[] | null>;
   directories: Map<string, string>;
   scannedAt: number;
   expiresAt: number;
@@ -70,7 +68,10 @@ function awaitFor<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 /** A root-wide index shares a bounded ambiguity check across all threads in the same pass. */
-async function codexStorageIndex(root: string, signal: AbortSignal): Promise<StorageIndex> {
+async function codexStorageIndex(
+  root: string,
+  signal: AbortSignal,
+): Promise<StorageIndex> {
   const cached = indexes.get(root);
   if (cached) {
     const index = await awaitFor(cached, signal);
@@ -90,7 +91,7 @@ async function codexStorageIndex(root: string, signal: AbortSignal): Promise<Sto
 }
 
 async function scanStorage(root: string, signal: AbortSignal): Promise<StorageIndex> {
-  const segments = new Map<string, CodexSegment[] | null>();
+  const segments = new Map<string, CodexRolloutFile[] | null>();
   const directories = new Map<string, string>();
   const seen = new Set<string>();
   await walkStorage(
@@ -115,7 +116,12 @@ async function scanStorage(root: string, signal: AbortSignal): Promise<StorageIn
   );
   for (const list of segments.values()) if (list) sortRolloutFiles(list);
   const scannedAt = Date.now();
-  return { segments, directories, scannedAt, expiresAt: scannedAt + STORAGE_LOOKUP_MAX_AGE_MS };
+  return {
+    segments,
+    directories,
+    scannedAt,
+    expiresAt: scannedAt + STORAGE_LOOKUP_MAX_AGE_MS,
+  };
 }
 
 /** All files of one Codex thread, oldest first; null when the thread has no history here. */
@@ -123,10 +129,13 @@ export async function locateCodexSegments(
   root: string,
   threadId: string,
   signal: AbortSignal,
-): Promise<CodexSegment[] | null> {
+): Promise<CodexRolloutFile[] | null> {
   let index = await codexStorageIndex(root, signal);
   let list = index.segments.get(threadId);
-  const parents = new Set([root, ...(list ? list.map((segment) => dirname(segment.path)) : [])]);
+  const parents = new Set([
+    root,
+    ...(list ? list.map((segment) => dirname(segment.path)) : []),
+  ]);
   for (const directory of parents) {
     if (index.directories.get(directory) === directoryRevision(directory)) continue;
     indexes.delete(root);
@@ -181,15 +190,18 @@ async function walkStorage(
     const item = queue.shift();
     if (!item) break;
     signal.throwIfAborted();
-    if (!(await lstat(item.path)).isDirectory()) throw new Error('Storage directory changed');
+    if (!(await lstat(item.path)).isDirectory())
+      throw new Error('Storage directory changed');
     directories?.set(item.path, directoryRevision(item.path));
     for await (const entry of await opendir(item.path)) {
       signal.throwIfAborted();
-      if (++seen > limits.lookupEntries) throw new Error('External lookup budget exceeded');
+      if (++seen > EXTERNAL_CONTENT_LIMITS.lookupEntries)
+        throw new Error('External lookup budget exceeded');
       if (entry.isSymbolicLink()) continue;
       const path = join(item.path, entry.name);
       if (entry.isDirectory()) {
-        if (item.depth >= limits.lookupDepth) throw new Error('External lookup depth exceeded');
+        if (item.depth >= EXTERNAL_CONTENT_LIMITS.lookupDepth)
+          throw new Error('External lookup depth exceeded');
         queue.push({ path, depth: item.depth + 1 });
       } else if (entry.isFile()) visit(entry.name, path);
     }
@@ -201,27 +213,32 @@ const directoryRevision = (path: string) => fileStamp(path, { follow: false });
 
 export async function validateExternalPath(root: string, path: string) {
   const local = relative(root, path);
-  if (local.startsWith(`..${sep}`) || local === '..') throw new Error('Storage containment failed');
+  if (local.startsWith(`..${sep}`) || local === '..')
+    throw new Error('Storage containment failed');
   let current = root;
   for (const segment of local.split(sep)) {
     current = join(current, segment);
-    if ((await lstat(current)).isSymbolicLink()) throw new Error('Storage symlink refused');
+    if ((await lstat(current)).isSymbolicLink())
+      throw new Error('Storage symlink refused');
   }
   if ((await realpath(path)) !== path) throw new Error('Storage path changed');
 }
 
 async function metadataLines(file: FileHandle) {
   const stat = await file.stat();
-  const head = Buffer.alloc(Math.min(limits.metadataBytes, stat.size));
+  const head = Buffer.alloc(Math.min(EXTERNAL_CONTENT_LIMITS.metadataBytes, stat.size));
   const { bytesRead } = await file.read(head, 0, head.length, 0);
   const end = head.subarray(0, bytesRead).indexOf(10);
-  if (end < 0) throw new Error('External metadata is unpublished or exceeds its byte budget');
+  if (end < 0)
+    throw new Error('External metadata is unpublished or exceeds its byte budget');
   const last = head.subarray(0, bytesRead).lastIndexOf(10);
   return head.toString('utf8', 0, last).split('\n');
 }
 
 export async function readExternalCodexMetadata(file: FileHandle, threadId: string) {
-  const meta = CodexMetaSchema.safeParse(JSON.parse((await metadataLines(file))[0] ?? ''));
+  const meta = CodexMetaSchema.safeParse(
+    JSON.parse((await metadataLines(file))[0] ?? ''),
+  );
   if (!meta.success || meta.data.payload.id !== threadId)
     throw new Error('External metadata identity differs');
   return meta.data.payload;
@@ -242,7 +259,8 @@ export async function readExternalClaudeMetadata(file: FileHandle, threadId: str
     }
     const meta = ClaudeMetaSchema.safeParse(value);
     if (!meta.success) continue;
-    if (meta.data.sessionId !== threadId) throw new Error('External metadata identity differs');
+    if (meta.data.sessionId !== threadId)
+      throw new Error('External metadata identity differs');
     return meta.data;
   }
   throw new Error('External metadata is unpublished or exceeds its byte budget');

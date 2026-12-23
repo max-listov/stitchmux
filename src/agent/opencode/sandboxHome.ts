@@ -2,6 +2,7 @@ import { realpathSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { DATA_DIR, xdgRoot } from '../../config/paths.ts';
+import { processEnv } from '../../env.ts';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
 import type { Session } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
@@ -30,7 +31,9 @@ export function openCodeSandboxHomeRoot(session: Pick<Session, 'uuid'>): string 
  * Lives under `DATA_DIR` (durable across process restarts, outside `m.stateDir` which sits in
  * `denyPaths`). Never alters `DATA_DIR` itself so stock `0o755` share roots remain valid.
  */
-export function prepareOpenCodeSandboxHome(session: Pick<Session, 'uuid'>): OpenCodeSandboxHome {
+export function prepareOpenCodeSandboxHome(
+  session: Pick<Session, 'uuid'>,
+): OpenCodeSandboxHome {
   const parent = join(DATA_DIR, SANDBOX_OPENCODE_DIRNAME);
   privateRuntimeDirectory(parent);
   const root = openCodeSandboxHomeRoot(session);
@@ -88,7 +91,7 @@ function absolutePath(value: string | undefined): string | null {
  * or enclosing `excludeRoots` (such as the session's workspace or isolated sandbox home).
  */
 export function hostOpenCodeDenyPaths(
-  hostEnv: Readonly<Record<string, string | undefined>> = process.env,
+  hostEnv: Readonly<Record<string, string | undefined>> = processEnv,
   hostHome: string = HOME,
   opencodeDataDir?: string,
   excludeRoots: readonly string[] = [],

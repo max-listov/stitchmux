@@ -31,8 +31,12 @@ const spies: { mockRestore(): void }[] = [];
 beforeEach(() => {
   out = [];
   err = [];
-  spies.push(spyOn(console, 'log').mockImplementation((line: unknown) => out.push(String(line))));
-  spies.push(spyOn(console, 'error').mockImplementation((line: unknown) => err.push(String(line))));
+  spies.push(
+    spyOn(console, 'log').mockImplementation((line: unknown) => out.push(String(line))),
+  );
+  spies.push(
+    spyOn(console, 'error').mockImplementation((line: unknown) => err.push(String(line))),
+  );
 });
 afterEach(() => {
   for (const spy of spies.splice(0)) spy.mockRestore();
@@ -96,7 +100,12 @@ test('a refused model change restarts nothing', async () => {
 
 test('--model on a session without a native runtime is refused before anything restarts', async () => {
   const f = antigravityFixture();
-  const tui: Session = { ...f.session, name: 'cc-tui', agent: 'claude', runtime: undefined };
+  const tui: Session = {
+    ...f.session,
+    name: 'cc-tui',
+    agent: 'claude',
+    runtime: undefined,
+  };
   try {
     await appendSession(f.m, tui);
     const restart = recordingRestart();
@@ -119,9 +128,13 @@ test('restart --model/--effort on another machine forwards both flags with the s
   const root = mkdtempSync(join(tmpdir(), 'stitchmux-restart-forward-'));
   try {
     const argv = join(root, 'argv');
-    writeFileSync(join(root, 'ssh'), `#!/bin/sh\nprintf '%s\\n' "$@" > ${shellQuote(argv)}\n`, {
-      mode: 0o700,
-    });
+    writeFileSync(
+      join(root, 'ssh'),
+      `#!/bin/sh\nprintf '%s\\n' "$@" > ${shellQuote(argv)}\n`,
+      {
+        mode: 0o700,
+      },
+    );
     const module = join(import.meta.dir, '..', 'src', 'commands', 'lifecycle.ts');
     const m = makeMachine({ rcPrefix: 'host-a', fleet: { 'host-b': 'alias-b' } });
     const script = `import { cmdRestart } from ${JSON.stringify(module)};
@@ -148,7 +161,13 @@ test('restart --all refuses --model and --effort before restarting anything', as
     ['--effort', 'high'],
   ]) {
     const proc = Bun.spawn(
-      [process.execPath, join(import.meta.dir, '..', 'src', 'cli.ts'), 'restart', '--all', ...flag],
+      [
+        process.execPath,
+        join(import.meta.dir, '..', 'src', 'cli.ts'),
+        'restart',
+        '--all',
+        ...flag,
+      ],
       { stdout: 'pipe', stderr: 'pipe' },
     );
     const stderr = await new Response(proc.stderr).text();

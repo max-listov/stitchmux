@@ -101,7 +101,10 @@ function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function sameIdentity(expected: MessageOperationRead, actual: MessageOperationResult): boolean {
+function sameIdentity(
+  expected: MessageOperationRead,
+  actual: MessageOperationResult,
+): boolean {
   return (
     actual.messageId === expected.messageId &&
     actual.registrationGeneration === expected.registrationGeneration &&
@@ -134,7 +137,10 @@ export async function reconcileUnknownDelivery(
   input: MessageOperationRead,
   options?: ReconcileUnknownDeliveryOptions,
 ): Promise<UnknownDeliveryOutcome> {
-  const maxAttempts = Math.max(1, Math.floor(options?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS));
+  const maxAttempts = Math.max(
+    1,
+    Math.floor(options?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS),
+  );
   const deadlineMs = Math.max(0, options?.deadlineMs ?? DEFAULT_DEADLINE_MS);
   const pollIntervalMs = Math.max(0, options?.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS);
   const signal = options?.signal;
@@ -154,8 +160,10 @@ export async function reconcileUnknownDelivery(
   const deadlineAt = now() + deadlineMs;
   let attempts = 0;
   let lastResult: MessageOperationResult | undefined;
-  let lastPending: { result: MessageOperationResult; evidence: MessageOperationEvidence } | null =
-    null;
+  let lastPending: {
+    result: MessageOperationResult;
+    evidence: MessageOperationEvidence;
+  } | null = null;
   let lastError: unknown;
   let lastClassification: ControlFailureClassification | undefined;
 

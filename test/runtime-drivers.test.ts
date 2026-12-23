@@ -12,7 +12,10 @@ import { runtimeCapabilities } from '../src/runtime/capabilities.ts';
 import { readRuntimeCatalog } from '../src/runtime/catalog.ts';
 import { openCodeMessageId } from '../src/runtime/input.ts';
 import { hasNativeRuntime } from '../src/runtime/modes.ts';
-import { ManagedRuntimeStatusWriter, readManagedRuntimeStatus } from '../src/runtime/status.ts';
+import {
+  ManagedRuntimeStatusWriter,
+  readManagedRuntimeStatus,
+} from '../src/runtime/status.ts';
 import type { CreateManagedInput } from '../src/session/create.ts';
 import { createManagedSession } from '../src/session/create.ts';
 import { loadSessions, writeSessionsUnlocked } from '../src/session/registry.ts';
@@ -100,14 +103,29 @@ test('native create retries keep one registration and reject a changed runtime',
     workspace,
     runtime: 'opencode',
   } satisfies Parameters<typeof createControlSession>[1];
-  const first = await createControlSession(m, input, new AbortController().signal, create);
-  const second = await createControlSession(m, input, new AbortController().signal, create);
+  const first = await createControlSession(
+    m,
+    input,
+    new AbortController().signal,
+    create,
+  );
+  const second = await createControlSession(
+    m,
+    input,
+    new AbortController().signal,
+    create,
+  );
   expect(first.target).toEqual(second.target);
   expect(second.duplicate).toBe(true);
   expect(calls).toBe(1);
   expect(first.nativeSession?.id).toBe('ses_one_writer');
   await expect(
-    createControlSession(m, { ...input, runtime: 'codex' }, new AbortController().signal, create),
+    createControlSession(
+      m,
+      { ...input, runtime: 'codex' },
+      new AbortController().signal,
+      create,
+    ),
   ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
   const registered = loadSessions(m)[0];
   expect(registered).toBeDefined();
@@ -172,9 +190,9 @@ test('native completion requires correlated assistant evidence, never idle or tr
     kind: 'terminal',
     turnId: 'msg_a',
   });
-  expect(openCodeTerminal({ ...message, error: { name: 'MessageAbortedError', data: {} } })).toBe(
-    'interrupted',
-  );
+  expect(
+    openCodeTerminal({ ...message, error: { name: 'MessageAbortedError', data: {} } }),
+  ).toBe('interrupted');
 });
 
 test('native projection retains causal tool order, bounded data and exact input IDs', () => {
@@ -231,7 +249,8 @@ test('prepared native reader verifies registry, provider, lease and continuation
   await writer.write(projection.snapshot());
   expect(readManagedRuntimeStatus(m, s).status).toBe('live');
   expect(
-    readManagedRuntimeStatus(m, { ...s, registrationGeneration: crypto.randomUUID() }).reason,
+    readManagedRuntimeStatus(m, { ...s, registrationGeneration: crypto.randomUUID() })
+      .reason,
   ).toBe('identity-mismatch');
   expect(
     readManagedRuntimeStatus(m, {
@@ -250,5 +269,7 @@ test('OpenCode native input IDs are deterministic and preserve native timestamp 
   expect(openCodeMessageId(id, 1000)).toMatch(/^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
   expect(openCodeMessageId(id, 1000)).toBe(openCodeMessageId(id, 1000));
   expect(openCodeMessageId(id, 1000) < openCodeMessageId(id, 1001)).toBe(true);
-  expect(openCodeMessageId(id, 1000)).not.toBe(openCodeMessageId(crypto.randomUUID(), 1000));
+  expect(openCodeMessageId(id, 1000)).not.toBe(
+    openCodeMessageId(crypto.randomUUID(), 1000),
+  );
 });

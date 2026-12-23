@@ -14,18 +14,22 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
+import { declaredServiceFetch } from '../scripts/control-client.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
-import { readExternalContent, readExternalContentCapabilities } from '../src/external/content.ts';
+import {
+  readExternalContent,
+  readExternalContentCapabilities,
+} from '../src/external/content.ts';
 import {
   ExternalContentReadSchema,
   type ExternalContentTarget,
 } from '../src/external/contentSchema.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
-import { declaredServiceConfig, declaredServiceFetch, grantCallers } from './declared-service.ts';
+import { declaredServiceConfig, grantCallers } from './declared-service.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -33,7 +37,8 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 const signal = () => new AbortController().signal;
-const meta = (id: string) => `${JSON.stringify({ type: 'session_meta', payload: { id } })}\n`;
+const meta = (id: string) =>
+  `${JSON.stringify({ type: 'session_meta', payload: { id } })}\n`;
 const message = (text: string, role = 'assistant') =>
   `${JSON.stringify({
     type: 'response_item',
@@ -59,9 +64,13 @@ async function fixture(provider: 'codex' | 'claude' = 'codex') {
   const path = join(
     storage,
     'nested',
-    provider === 'codex' ? `rollout-fixture-${target.threadId}.jsonl` : `${target.threadId}.jsonl`,
+    provider === 'codex'
+      ? `rollout-fixture-${target.threadId}.jsonl`
+      : `${target.threadId}.jsonl`,
   );
-  await writeFile(path, provider === 'codex' ? meta(target.threadId) : '', { mode: 0o600 });
+  await writeFile(path, provider === 'codex' ? meta(target.threadId) : '', {
+    mode: 0o600,
+  });
   const read = (cursor: string | null = null, limit = 32) =>
     readExternalContent(m, { target, cursor, limit }, signal());
   return { root, storage, m, target, path, read };
@@ -115,7 +124,11 @@ test('backward pagination crosses byte windows without losing the boundary recor
 
 test('empty, absent, changed and malformed cursors are distinct', async () => {
   const p = await fixture();
-  expect(await p.read()).toMatchObject({ outcome: 'available', entries: [], nextCursor: null });
+  expect(await p.read()).toMatchObject({
+    outcome: 'available',
+    entries: [],
+    nextCursor: null,
+  });
   const missing = { ...p.target, threadId: crypto.randomUUID() };
   expect(
     await readExternalContent(p.m, { target: missing, cursor: null, limit: 1 }, signal()),
@@ -129,10 +142,18 @@ test('empty, absent, changed and malformed cursors are distinct', async () => {
     entries: [{ text: 'one' }],
     revision: page.revision,
   });
-  expect((await p.read()).entries.map((row) => row.text)).toEqual(['one', 'two', 'three']);
+  expect((await p.read()).entries.map((row) => row.text)).toEqual([
+    'one',
+    'two',
+    'three',
+  ]);
   await expect(p.read('broken')).rejects.toMatchObject({ code: 'INVALID_CURSOR' });
   await expect(
-    readExternalContent(p.m, { target: missing, cursor: page.nextCursor, limit: 1 }, signal()),
+    readExternalContent(
+      p.m,
+      { target: missing, cursor: page.nextCursor, limit: 1 },
+      signal(),
+    ),
   ).rejects.toMatchObject({ code: 'IDENTITY_MISMATCH' });
 });
 
@@ -166,7 +187,9 @@ test('external reads refuse managed identities, foreign hosts, disabled access a
   await chmod(p.path, 0o666);
   await expect(p.read()).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
   await chmod(p.path, 0o600);
-  await writeSessionsUnlocked(p.m, [makeSession({ agent: 'codex', uuid: p.target.threadId })]);
+  await writeSessionsUnlocked(p.m, [
+    makeSession({ agent: 'codex', uuid: p.target.threadId }),
+  ]);
   await expect(p.read()).rejects.toMatchObject({ code: 'IDENTITY_MISMATCH' });
   expect(
     ExternalContentReadSchema.safeParse({ target: p.target, path: '/arbitrary' }).success,
@@ -208,7 +231,8 @@ test('sparse snapshots return useful pages and never mix appended generations', 
       provider === 'codex'
         ? message(text)
         : `${JSON.stringify({ type: 'assistant', sessionId: p.target.threadId, message: { role: 'assistant', content: text } })}\n`;
-    const noise = `${JSON.stringify({ type: 'tool', data: 'x'.repeat(200000) })}\n`.repeat(8);
+    const noise =
+      `${JSON.stringify({ type: 'tool', data: 'x'.repeat(200000) })}\n`.repeat(8);
     await appendFile(p.path, row('older') + noise + row('middle') + noise + row('newer'));
     const first = await p.read(null, 2);
     expect(first.entries.map((r) => r.text)).toEqual(['middle', 'newer']);
@@ -232,7 +256,10 @@ test('sparse snapshots return useful pages and never mix appended generations', 
 test('snapshots reject replacement, truncate and same-inode middle rewrites including append', async () => {
   for (const mutation of ['replace', 'truncate', 'rewrite', 'rewrite-append']) {
     const p = await fixture();
-    await appendFile(p.path, message('a'.repeat(8000)) + message('middle') + message('last'));
+    await appendFile(
+      p.path,
+      message('a'.repeat(8000)) + message('middle') + message('last'),
+    );
     const first = await p.read(null, 1);
     const original = await readFile(p.path, 'utf8');
     if (mutation === 'replace') {
@@ -245,7 +272,10 @@ test('snapshots reject replacement, truncate and same-inode middle rewrites incl
         original.replace('middle', 'MIDDLE') +
           (mutation === 'rewrite-append' ? message('appended') : ''),
       );
-    expect(await p.read(first.nextCursor)).toMatchObject({ outcome: 'stale', entries: [] });
+    expect(await p.read(first.nextCursor)).toMatchObject({
+      outcome: 'stale',
+      entries: [],
+    });
   }
 });
 
@@ -295,7 +325,9 @@ test('Claude content uses record identity and excludes synthetic context', async
     })}\n`;
   await appendFile(
     p.path,
-    row(p.target.threadId, false) + row(p.target.threadId, true) + row(crypto.randomUUID(), false),
+    row(p.target.threadId, false) +
+      row(p.target.threadId, true) +
+      row(crypto.randomUUID(), false),
   );
   const page = await p.read();
   expect(page.entries.map((entry) => entry.text)).toEqual(['authored']);
@@ -321,20 +353,29 @@ test('real local and declared-service readers share one nonmutating external ope
     publisher.close();
     await owned.observability.close();
   });
-  const service = createInjectedControlClient(declaredServiceFetch(controlSocket(m), 'host-b'));
+  const service = createInjectedControlClient(
+    declaredServiceFetch(controlSocket(m), 'host-b'),
+  );
   const before = await readFile(p.path, 'utf8');
   const page = await service['external.history']({ target: p.target });
   expect(page.entries[0]?.text).toBe('live transcript');
-  expect((await local['external.history']({ target: p.target })).revision).toBe(page.revision);
+  expect((await local['external.history']({ target: p.target })).revision).toBe(
+    page.revision,
+  );
   expect(
-    (await service['external.capabilities']({ target: p.target })).control.message.supported,
+    (await service['external.capabilities']({ target: p.target })).control.message
+      .supported,
   ).toBe(false);
   expect(await readFile(p.path, 'utf8')).toBe(before);
   await appendFile(p.path, message('second'));
   const snapshot = await service['external.history']({ target: p.target, limit: 1 });
   await appendFile(p.path, message('third'));
   expect(
-    await local['external.history']({ target: p.target, cursor: snapshot.nextCursor, limit: 1 }),
+    await local['external.history']({
+      target: p.target,
+      cursor: snapshot.nextCursor,
+      limit: 1,
+    }),
   ).toMatchObject({
     outcome: 'available',
     entries: [{ text: 'live transcript' }],
@@ -345,7 +386,9 @@ test('real local and declared-service readers share one nonmutating external ope
   await expect(service['external.history']({ target: p.target })).rejects.toMatchObject({
     code: 'CONFIG_CHANGED',
   });
-  await expect(local['external.capabilities']({ target: p.target })).rejects.toMatchObject({
+  await expect(
+    local['external.capabilities']({ target: p.target }),
+  ).rejects.toMatchObject({
     code: 'CONFIG_CHANGED',
   });
   expect(await service['runtime.list']({})).toBeDefined();
@@ -354,7 +397,9 @@ test('real local and declared-service readers share one nonmutating external ope
     code: 'CONFIG_CHANGED',
   });
   current = m;
-  expect((await service['external.history']({ target: p.target })).outcome).toBe('available');
+  expect((await service['external.history']({ target: p.target })).outcome).toBe(
+    'available',
+  );
 });
 
 test('concurrent history reads past the build capacity wait their turn instead of failing', async () => {
@@ -367,14 +412,20 @@ test('concurrent history reads past the build capacity wait their turn instead o
   for (const [i, target] of targets.entries())
     await writeFile(
       join(p.storage, 'nested', `rollout-fixture-${target.threadId}.jsonl`),
-      meta(target.threadId) + message(`hello ${i}`, 'user') + message('x'.repeat(200_000)),
+      meta(target.threadId) +
+        message(`hello ${i}`, 'user') +
+        message('x'.repeat(200_000)),
       { mode: 0o600 },
     );
   const results = await Promise.allSettled(
-    targets.map((target) => readExternalContent(p.m, { target, cursor: null, limit: 4 }, signal())),
+    targets.map((target) =>
+      readExternalContent(p.m, { target, cursor: null, limit: 4 }, signal()),
+    ),
   );
   expect(results.map((result) => result.status)).toEqual(Array(6).fill('fulfilled'));
   expect(
-    results.map((result) => (result.status === 'fulfilled' ? result.value.outcome : null)),
+    results.map((result) =>
+      result.status === 'fulfilled' ? result.value.outcome : null,
+    ),
   ).toEqual(Array(6).fill('available'));
 });

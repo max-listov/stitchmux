@@ -39,7 +39,8 @@ export function buildEnvelope(
     from,
     to,
     origin: principalOrigin(from),
-    notification: to.kind === 'owner' || to.kind === 'external' ? 'owner' : 'conversation',
+    notification:
+      to.kind === 'owner' || to.kind === 'external' ? 'owner' : 'conversation',
     body,
     ...(opts?.communicationAuthorization == null
       ? {}

@@ -10,7 +10,7 @@ import type { ControlHostServiceOptions } from '../grants/hostService.ts';
 import { enforceAppGrantOperation } from '../grants/policy.ts';
 import { GrantStreamRegistry } from '../grants/streams.ts';
 import { AccountPublisher } from '../host/accountPublisher.ts';
-import { effectiveMachineConfig } from '../host/profiles.ts';
+import { effectiveMachineConfig } from '../host/profileConfig.ts';
 import type { ControlOperationDependencies } from '../operations/context.ts';
 import type { ControlPublisher } from '../publisher.ts';
 import { refusals } from '../schema/refusals.ts';
@@ -50,7 +50,9 @@ export function createControlServer(
           current.codexSessionsDir !== m.codexSessionsDir ||
           current.projectsDir !== m.projectsDir
         )
-          throw refusals.errors.CONFIG_CHANGED({ message: 'External content requires a restart' });
+          throw refusals.errors.CONFIG_CHANGED({
+            message: 'External content requires a restart',
+          });
         dependencies.assertExternalConfig?.();
       },
     },
@@ -63,7 +65,9 @@ export function createControlServer(
   );
   const authorize = controlAuth(m);
   const directory = m.remoteTransport?.serviceDirectory;
-  const wire = directory ? new WireControlService(directory, controlSocket(m)) : undefined;
+  const wire = directory
+    ? new WireControlService(directory, controlSocket(m))
+    : undefined;
   const observability = createObservability({
     request: {
       includePayload: false,
@@ -105,7 +109,9 @@ export function createControlServer(
       authorize: async (ctx, endpoint) => {
         const current = currentMachine();
         if (current.stateDir !== m.stateDir || current.rcPrefix !== m.rcPrefix) {
-          throw refusals.errors.CONFIG_CHANGED({ message: 'Control runtime requires a restart' });
+          throw refusals.errors.CONFIG_CHANGED({
+            message: 'Control runtime requires a restart',
+          });
         }
         if (ctx.req?.headers.has('origin'))
           throw refusals.errors.FORBIDDEN({
@@ -115,7 +121,12 @@ export function createControlServer(
         refuseOutsideService(ctx.principal, endpoint.serviceName, endpoint.key);
         const parsedPrincipal = ChatPrincipalSchema.safeParse(ctx.principal);
         if (parsedPrincipal.success) {
-          enforceAppGrantOperation(m, parsedPrincipal.data, endpoint.serviceName, endpoint.key);
+          enforceAppGrantOperation(
+            m,
+            parsedPrincipal.data,
+            endpoint.serviceName,
+            endpoint.key,
+          );
         }
       },
       // An operation that declares its refusals answers an undeclared code as a bare 500; the

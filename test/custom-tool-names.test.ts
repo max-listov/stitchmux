@@ -15,7 +15,10 @@ const built = (executables: Record<string, string>) =>
     authorize: () => true,
     executables,
     environment: {},
-    artifacts: { write: async () => ({ id: 'probe' }) } as never,
+    artifacts: {
+      write: async () => ({ reference: 'probe' }),
+      read: async () => ({ data: new Uint8Array() }),
+    },
     limits: { maxArtifactBytes: 1024, maxShellOutputBytes: 1024, maxReadBytes: 1024 },
   })
     .map((tool) => tool.name)
@@ -41,5 +44,7 @@ test('the two config-dependent names are the ones the recipe check treats as con
   expect(built({ probe: '/bin/ls' })).toContain('run_command');
   // Nothing else in the set moves with that config; a name appearing or vanishing here means the
   // recipe check is judging the wrong ones.
-  expect(built({ probe: '/bin/ls' }).filter((name) => name !== 'run_command')).toEqual(built({}));
+  expect(built({ probe: '/bin/ls' }).filter((name) => name !== 'run_command')).toEqual(
+    built({}),
+  );
 });

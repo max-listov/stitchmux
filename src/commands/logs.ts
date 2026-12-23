@@ -1,16 +1,16 @@
 import { forwardIfRemote } from '../fleet/forward.ts';
 import { readRuntimeDiagnostics } from '../runtime/diagnostics.ts';
-import { isDirectSessionRunning } from '../session/host.ts';
+import { isDirectSessionRunning } from '../session/directHost.ts';
 import { hasTmuxHost } from '../session/hostKind.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
-import { capturePane, hasSession } from '../tmux/tmux.ts';
+import { capturePane, hasTmuxSession } from '../tmux/tmux.ts';
 import { printLine } from '../util/stdout.ts';
 import { parseFlags, UsageError } from './flags.ts';
 import { usageLine } from './help.ts';
 
 export async function cmdLogs(args: string[]): Promise<number> {
   const flags = parseFlags('logs', args, [1, 2]);
-  let name = flags.positionals[0] as string;
+  let name = flags.required(0);
   const lineArg = flags.positionals[1];
   if (lineArg !== undefined && !/^[1-9]\d*$/.test(lineArg))
     throw new UsageError(
@@ -37,7 +37,7 @@ export async function cmdLogs(args: string[]): Promise<number> {
   // this die" — two facts that look identical and mean opposite things. The recorded diagnostic is
   // the answer, it is on this machine already, and until now nothing could reach it: the files are
   // named by a hash of session and stage, and the stage was never printed anywhere.
-  const hasPane = hasTmuxHost(m) && (await hasSession(m, name));
+  const hasPane = hasTmuxHost(m) && (await hasTmuxSession(m, name));
   const running = hasPane || (await isDirectSessionRunning(m, name));
   const text = hasPane ? await capturePane(m, name, lines) : '';
   const diagnostics = hasPane

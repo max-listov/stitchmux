@@ -1,7 +1,10 @@
 import type { CodexControlClient } from 'stitchkit/agent-executor/codex';
 import { z } from 'zod';
 import type { CodexRpcEvent } from '../agent/codex/owned/rpc.ts';
-import { CodexToolFieldsSchema, codexToolObservation } from '../agent/codex/toolObservation.ts';
+import {
+  CodexToolFieldsSchema,
+  codexToolObservation,
+} from '../agent/codex/toolObservation.ts';
 import { toolHistoryStatus } from '../content/toolSchema.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import type { MachineConfig, Session } from '../types.ts';
@@ -75,7 +78,10 @@ const CompletionSchema = z.object({
 });
 
 /** Current native lifecycle: the completed item follows replacement of the compacted history. */
-export function isCodexContextCompletion(event: CodexRpcEvent, threadId: string): boolean {
+export function isCodexContextCompletion(
+  event: CodexRpcEvent,
+  threadId: string,
+): boolean {
   if (event.method !== 'item/completed') return false;
   const parsed = CompletionSchema.safeParse(event.params);
   return parsed.success && parsed.data.threadId === threadId;
@@ -108,10 +114,10 @@ export function codexContextApi(
       for (const { turnId, item } of page.data) {
         signal.throwIfAborted();
         const tool = codexToolObservation(item);
-        let text: string | null = null,
-          kind: NativeHistoryEntry['kind'] = 'other',
-          pointers: string[] = [],
-          images = 0;
+        let text: string | null = null;
+        let kind: NativeHistoryEntry['kind'] = 'other';
+        let pointers: string[] = [];
+        let images = 0;
         if (item.type === 'userMessage') {
           kind = 'user';
           const inputs = z.array(InputSchema).max(256).parse(item.content);

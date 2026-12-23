@@ -2,11 +2,13 @@ import type { Database } from 'bun:sqlite';
 import { lstatSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { RuntimeSubagentState } from '../../runtime/projectionSchema.ts';
+import { errnoCode } from '../../util/errno.ts';
 import { withReadOnlySqlite } from '../../util/sqliteReadOnly.ts';
 import { antigravityManagedPath } from './managedPath.ts';
 import { normalizeIsoTimestamp } from './subagentTelemetry.ts';
 
-export const ANTIGRAVITY_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const ANTIGRAVITY_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export const MAX_SUBAGENTS = 32;
 const MAX_LINEAGE_DEPTH = 8;
@@ -33,7 +35,7 @@ export function summariesDbPresence(dbPath: string): 'present' | 'absent' | 'unr
     if (stat.isSymbolicLink() || !stat.isFile()) return 'unreadable';
     return 'present';
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = errnoCode(error);
     return code === 'ENOENT' || code === 'ENOTDIR' ? 'absent' : 'unreadable';
   }
 }
@@ -47,7 +49,7 @@ function resolveNonSymlinkDbPath(dbPath: string): string | null {
     const walStat = lstatSync(`${resolved}-wal`);
     if (walStat.isSymbolicLink() || !walStat.isFile()) return null;
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = errnoCode(error);
     if (code !== 'ENOENT' && code !== 'ENOTDIR') return null;
   }
   return resolved;
@@ -57,7 +59,10 @@ function resolveNonSymlinkDbPath(dbPath: string): string | null {
  * Open a live WAL-mode Antigravity SQLite database strictly read-only via the shared zero-mutation
  * helper. Returns `null` when the file is absent, symlinked, or cannot be read.
  */
-export function withReadOnlySummariesDb<T>(dbPath: string, fn: (db: Database) => T): T | null {
+export function withReadOnlySummariesDb<T>(
+  dbPath: string,
+  fn: (db: Database) => T,
+): T | null {
   const safePath = resolveNonSymlinkDbPath(dbPath);
   if (safePath === null) return null;
   try {
@@ -67,12 +72,12 @@ export function withReadOnlySummariesDb<T>(dbPath: string, fn: (db: Database) =>
   }
 }
 
-export function isTruthyFlag(value: unknown): boolean {
+function isTruthyFlag(value: unknown): boolean {
   return value === 1 || value === true || value === '1' || value === 'true';
 }
 
 /** Map `conversation_summaries` row columns onto the honest subagent state vocabulary. */
-export function mapSubagentState(row: {
+function mapSubagentState(row: {
   status?: unknown;
   not_fully_idle?: unknown;
   killed?: unknown;
@@ -99,7 +104,10 @@ interface RawSummaryRow {
 function toDbRow(raw: RawSummaryRow): SubagentDbRow | null {
   const conversationId = raw.conversation_id?.toLowerCase() ?? '';
   const parentConversationId = raw.parent_conversation_id?.toLowerCase() ?? '';
-  if (!ANTIGRAVITY_UUID_RE.test(conversationId) || !ANTIGRAVITY_UUID_RE.test(parentConversationId))
+  if (
+    !ANTIGRAVITY_UUID_RE.test(conversationId) ||
+    !ANTIGRAVITY_UUID_RE.test(parentConversationId)
+  )
     return null;
   const agentNameRaw = typeof raw.agent_name === 'string' ? raw.agent_name.trim() : '';
   return {
@@ -114,7 +122,9 @@ function toDbRow(raw: RawSummaryRow): SubagentDbRow | null {
     agentName: agentNameRaw === '' ? null : agentNameRaw.slice(0, 128),
     state: mapSubagentState(raw),
     stepCount:
-      typeof raw.step_count === 'number' && Number.isInteger(raw.step_count) && raw.step_count >= 0
+      typeof raw.step_count === 'number' &&
+      Number.isInteger(raw.step_count) &&
+      raw.step_count >= 0
         ? raw.step_count
         : null,
     lastModifiedTime: normalizeIsoTimestamp(raw.last_modified_time),
@@ -205,7 +215,9 @@ export function querySubagentStatesById(
 ): Map<string, SubagentDbRow> {
   const result = new Map<string, SubagentDbRow>();
   const valid = [
-    ...new Set(ids.map((id) => id.toLowerCase()).filter((id) => ANTIGRAVITY_UUID_RE.test(id))),
+    ...new Set(
+      ids.map((id) => id.toLowerCase()).filter((id) => ANTIGRAVITY_UUID_RE.test(id)),
+    ),
   ];
   if (valid.length === 0) return result;
   const dbPath = antigravityManagedPath(dataDir, ['conversation_summaries.db'], 'file');
@@ -229,7 +241,8 @@ export function querySubagentStatesById(
     for (const id of valid) {
       const raw = stmt.get(id);
       if (!raw) continue;
-      const agentNameRaw = typeof raw.agent_name === 'string' ? raw.agent_name.trim() : '';
+      const agentNameRaw =
+        typeof raw.agent_name === 'string' ? raw.agent_name.trim() : '';
       result.set(id, {
         conversationId: id,
         parentConversationId: raw.parent_conversation_id?.toLowerCase() ?? '',
@@ -255,8 +268,13 @@ export function querySubagentStatesById(
 }
 
 /** Check whether `childId` is a confirmed descendant of `parentId` in `conversation_summaries.db`. */
-export function isDescendantInDb(dbPath: string, parentId: string, childId: string): boolean {
-  if (!ANTIGRAVITY_UUID_RE.test(parentId) || !ANTIGRAVITY_UUID_RE.test(childId)) return false;
+export function isDescendantInDb(
+  dbPath: string,
+  parentId: string,
+  childId: string,
+): boolean {
+  if (!ANTIGRAVITY_UUID_RE.test(parentId) || !ANTIGRAVITY_UUID_RE.test(childId))
+    return false;
   if (parentId === childId) return false;
   const confirmed = withReadOnlySummariesDb(dbPath, (db) => {
     const stmt = db.query<{ parent_conversation_id: string | null }, [string]>(
@@ -377,7 +395,8 @@ export function inspectAntigravityConversationIdle(
       if (isRowActive(child)) activeChildren++;
     }
     return {
-      status: notFullyIdle || activeChildren > 0 ? ('active' as const) : ('idle' as const),
+      status:
+        notFullyIdle || activeChildren > 0 ? ('active' as const) : ('idle' as const),
       notFullyIdle,
       activeChildren,
       observedDescendantIds,
@@ -437,7 +456,8 @@ export function normalizeConversationSummaryRow(
     workspaceUris: typeof raw.workspace_uris === 'string' ? raw.workspace_uris : '',
     status: typeof raw.status === 'string' ? raw.status : '',
     source: typeof raw.source === 'string' ? raw.source : '',
-    lastModifiedTime: typeof raw.last_modified_time === 'string' ? raw.last_modified_time : '',
+    lastModifiedTime:
+      typeof raw.last_modified_time === 'string' ? raw.last_modified_time : '',
     notFullyIdle: isTruthyFlag(raw.not_fully_idle),
     killed: isTruthyFlag(raw.killed),
     title: conversationTitle(raw.title),

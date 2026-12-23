@@ -32,7 +32,12 @@ test('pre-service recipes resume unchanged, but actual capability changes still 
   expect(() => verifyManagedLaunchRecipe(m, s)).toThrow('Launch recipe is unavailable');
   expect(() => prepareCustomHost(m, s)).toThrow('Launch recipe is unavailable');
   recipe.custom.tools.pop();
-  recipe.custom.services.push({ id: 'service', command: '/bin/echo', args: [], tools: ['read'] });
+  recipe.custom.services.push({
+    id: 'service',
+    command: '/bin/echo',
+    args: [],
+    tools: ['read'],
+  });
   expect(() => verifyManagedLaunchRecipe(m, s)).toThrow('Launch recipe is unavailable');
   expect(() => prepareCustomHost(m, s)).toThrow('Launch recipe is unavailable');
 });

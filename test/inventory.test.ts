@@ -5,11 +5,16 @@ import { join } from 'node:path';
 import { formatEvent } from '../src/commands/events.ts';
 import { inventoryPath } from '../src/config/paths.ts';
 import { readEvents } from '../src/events/feed.ts';
-import { InventoryPublisher, inventoryRow, readInventory } from '../src/events/inventory.ts';
+import {
+  InventoryPublisher,
+  inventoryRow,
+  readInventory,
+} from '../src/events/inventory.ts';
 import type { InventoryRow, InventorySnapshot } from '../src/events/schema.ts';
 import { peerListMachine } from '../src/fleet/fleetList.ts';
 import type { MonitoringRow } from '../src/monitoring/schema.ts';
 import type { SessionEvent } from '../src/types.ts';
+import { present, standIn } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 const dirs: string[] = [];
@@ -29,7 +34,10 @@ const UUIDS = {
   c: '33333333-3333-4333-8333-333333333333',
 } as const;
 
-function monitoring(name: keyof typeof UUIDS, patch: Partial<MonitoringRow> = {}): MonitoringRow {
+function monitoring(
+  name: keyof typeof UUIDS,
+  patch: Partial<MonitoringRow> = {},
+): MonitoringRow {
   return {
     plane: 'managed',
     name,
@@ -72,7 +80,12 @@ async function pass(
 ) {
   publisher.begin(m);
   for (const row of rows)
-    publisher.sample(m, makeSession({ name: row.name, uuid: row.uuid }), row, 1_700_000_000);
+    publisher.sample(
+      m,
+      makeSession({ name: row.name, uuid: row.uuid }),
+      row,
+      1_700_000_000,
+    );
   return publisher.publish(m, publishEvents);
 }
 
@@ -85,7 +98,10 @@ function follow(
   events: SessionEvent[],
   reread: () => InventorySnapshot,
 ) {
-  let held = { ...snapshot, sessions: new Map(snapshot.sessions.map((row) => [row.name, row])) };
+  let held = {
+    ...snapshot,
+    sessions: new Map(snapshot.sessions.map((row) => [row.name, row])),
+  };
   let rereads = 0;
   for (const event of events) {
     if (event.event !== 'inventory' || event.inventory === undefined) continue;
@@ -93,7 +109,7 @@ function follow(
     if (generation === held.generation && sequence <= held.sequence) continue;
     if (generation === held.generation && sequence === held.sequence + 1) {
       if (event.row == null) held.sessions.delete(event.session);
-      else held.sessions.set(event.session, event.row as InventoryRow);
+      else held.sessions.set(event.session, event.row);
       held.sequence = sequence;
       continue;
     }
@@ -129,13 +145,17 @@ test('clocks that move by themselves are not changes, and uptime is a start inst
   expect(first.startedAt).toBe('2023-11-14T22:13:20.000Z');
   expect(inventoryRow(later, 1_700_000_000, null).contextPercent).toBe(40);
   // The step carries the entry's shape, never its words.
-  const step = inventoryRow(quiet, undefined, {
-    kind: 'tool_call',
-    role: 'assistant',
-    toolName: 'Bash',
-    createdAt: '2026-01-01T00:00:58.000Z',
-    text: 'secret words',
-  } as never).step;
+  const step = inventoryRow(
+    quiet,
+    undefined,
+    standIn({
+      kind: 'tool_call',
+      role: 'assistant',
+      toolName: 'Bash',
+      createdAt: '2026-01-01T00:00:58.000Z',
+      text: 'secret words',
+    }),
+  ).step;
   expect(step).toEqual({
     kind: 'tool_call',
     role: 'assistant',
@@ -158,10 +178,17 @@ test('each change is the next sequence of the generation, and an unchanged pass 
   ]);
   expect(same.sequence).toBe(2);
   expect(Bun.file(inventoryPath(m)).lastModified).toBe(mtime);
-  await pass(publisher, m, [monitoring('a', { running: true, state: 'working' }), monitoring('c')]);
+  await pass(publisher, m, [
+    monitoring('a', { running: true, state: 'working' }),
+    monitoring('c'),
+  ]);
   const events = readEvents(m).filter((event) => event.event === 'inventory');
   expect(
-    events.map((event) => [event.session, event.inventory?.sequence, event.row?.state ?? null]),
+    events.map((event) => [
+      event.session,
+      event.inventory?.sequence,
+      event.row?.state ?? null,
+    ]),
   ).toEqual([
     ['a', 1, 'stopped'],
     ['b', 2, 'stopped'],
@@ -169,7 +196,9 @@ test('each change is the next sequence of the generation, and an unchanged pass 
     ['b', 4, null],
     ['c', 5, 'stopped'],
   ]);
-  expect(events.every((event) => event.inventory?.generation === publisher.generation)).toBe(true);
+  expect(
+    events.every((event) => event.inventory?.generation === publisher.generation),
+  ).toBe(true);
   expect(readInventory(m)?.sequence).toBe(5);
 });
 
@@ -211,7 +240,10 @@ test('a new daemon generation re-announces its rows and makes a consumer re-read
   if (start === null) throw new Error('no inventory published');
   const since = new Date().toISOString();
   const restarted = new InventoryPublisher();
-  await pass(restarted, m, [monitoring('a'), monitoring('b', { running: true, state: 'idle' })]);
+  await pass(restarted, m, [
+    monitoring('a'),
+    monitoring('b', { running: true, state: 'idle' }),
+  ]);
   // `since` can share a millisecond with the old run's last event, so the old run may be read back
   // too: at-least-once, and exactly what the consumer below must tolerate.
   const events = readEvents(m, { since });
@@ -223,7 +255,7 @@ test('a new daemon generation re-announces its rows and makes a consumer re-read
     ['a', 1],
     ['b', 2],
   ]);
-  const held = follow(start, events, () => readInventory(m) as InventorySnapshot);
+  const held = follow(start, events, () => present(readInventory(m), 'readInventory(m)'));
   expect(held.rereads).toBe(1);
   expect(held.generation).toBe(restarted.generation);
   expect(byName(held.sessions)).toEqual(byName(readInventory(m)?.sessions ?? []));
@@ -270,7 +302,9 @@ test('a peer that publishes no inventory, or an unreadable one, costs only that 
   expect(answer({ generation: 'not-a-uuid' }).inventory).toBeNull();
   expect(answer({ generation: 'not-a-uuid' }).ok).toBe(true);
   const valid = { generation: UUIDS.b, sequence: 3, pid: 42, sessions: [] };
-  expect(answer({ ...valid, sessions: { refs: [], items: {} } }).inventory).toEqual(valid);
+  expect(answer({ ...valid, sessions: { refs: [], items: {} } }).inventory).toEqual(
+    valid,
+  );
 });
 
 test('an inventory event reads as the state it moved to', () => {

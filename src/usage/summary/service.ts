@@ -1,9 +1,12 @@
 import type { MachineConfig } from '../../types.ts';
 import { log } from '../../util/log.ts';
+import { type MachineUsagePace, USAGE_PACE_MINUTES } from '../paceSchema.ts';
+import { PriceBook } from '../pricing/prices.ts';
 import {
   type MachineUsageSummary,
   type MachineUsageSummaryInput,
   MachineUsageSummaryInputSchema,
+  type MachineUsageSummaryQuery,
   USAGE_SUMMARY_DEFAULT_DAY_WINDOW_MS,
   USAGE_SUMMARY_DEFAULT_HOUR_WINDOW_MS,
   USAGE_SUMMARY_MAX_DAY_WINDOW_MS,
@@ -13,6 +16,7 @@ import {
 } from '../summarySchema.ts';
 import { aggregateMachineUsage, type SourceScanState } from './aggregate.ts';
 import { UsageSummaryCache, usageSummaryCachePath } from './cache.ts';
+import { type PaceSession, usagePace } from './pace.ts';
 import { type DiscoverRootsOptions, discoverUsageRoots } from './roots.ts';
 import {
   classifyScanError,
@@ -97,6 +101,9 @@ export class MachineUsageService {
   private readonly lastOutcomeByRoot = new Map<string, RootRefreshOutcome>();
   private closed = false;
 
+  /** Without a price book of its own the service prices by the table that came with the build. */
+  constructor(private readonly prices: PriceBook = new PriceBook({ refresh: false })) {}
+
   /** Stop accepting new scans, abort active refreshes, and close SQLite caches once unwound. */
   close(): void {
     if (this.closed) return;
@@ -139,7 +146,11 @@ export class MachineUsageService {
     if (existing) return existing;
 
     // Never allow background refresh promises to reject unhandled when `awaitRefresh: false`.
-    const work: Promise<RootRefreshOutcome> = runRootRefresh(cache, walk, this.shutdown.signal)
+    const work: Promise<RootRefreshOutcome> = runRootRefresh(
+      cache,
+      walk,
+      this.shutdown.signal,
+    )
       .then((outcome) => {
         if (!this.closed) this.lastOutcomeByRoot.set(key, outcome);
         return outcome;
@@ -194,38 +205,13 @@ export class MachineUsageService {
     return false;
   }
 
-  async readSummary(
+  /** Walk the roots a question is about and bring the cache up to them, as far as it wants to wait. */
+  private async refreshRoots(
     m: MachineConfig,
-    rawInput: MachineUsageSummaryInput = {},
-    options: ReadMachineUsageOptions = {},
-  ): Promise<MachineUsageSummary> {
-    if (this.closed) throw new MachineUsageClosedError();
-    options.signal?.throwIfAborted();
-
-    const startedMs = performance.now();
-    const query = MachineUsageSummaryInputSchema.parse(rawInput);
-    const nowMs = options.now?.() ?? Date.now();
-    const defaultSpan =
-      query.resolution === 'hour'
-        ? USAGE_SUMMARY_DEFAULT_HOUR_WINDOW_MS
-        : USAGE_SUMMARY_DEFAULT_DAY_WINDOW_MS;
-    const untilMs = query.until ? Date.parse(query.until) : nowMs;
-    const sinceMs = query.since ? Date.parse(query.since) : untilMs - defaultSpan;
-    const maxSpan =
-      query.resolution === 'hour'
-        ? USAGE_SUMMARY_MAX_HOUR_WINDOW_MS
-        : USAGE_SUMMARY_MAX_DAY_WINDOW_MS;
-    if (sinceMs >= untilMs) {
-      throw new Error('Expected since < until');
-    }
-    if (untilMs - sinceMs > maxSpan) {
-      throw new Error(
-        'Requested window exceeds resolution limit (7 days for hour, 366 days for day)',
-      );
-    }
-    const sinceIso = new Date(sinceMs).toISOString();
-    const untilIso = new Date(untilMs).toISOString();
-
+    query: Pick<MachineUsageSummaryQuery, 'providers' | 'awaitRefresh'>,
+    options: ReadMachineUsageOptions,
+    startedMs: number,
+  ) {
     const roots = discoverUsageRoots(m, {
       ...options.discover,
       ...(query.providers ? { providers: query.providers } : {}),
@@ -233,7 +219,9 @@ export class MachineUsageService {
 
     const cache = this.getCache(m.stateDir);
     const rootFps = roots.map((r) => r.fingerprint);
-    const walks = await Promise.all(roots.map((r) => listFilesForRoot(r, options.signal)));
+    const walks = await Promise.all(
+      roots.map((r) => listFilesForRoot(r, options.signal)),
+    );
     if (this.closed) throw new MachineUsageClosedError();
 
     const wallNowMs = Date.now();
@@ -248,7 +236,11 @@ export class MachineUsageService {
       const fp = walk.root.fingerprint;
       const inflightKey = `${cache.dbPath}\0${fp}`;
       if (this.inflightByRoot.has(inflightKey)) {
-        pendingWorks.push({ walk, work: this.startRootRefresh(cache, walk), joined: true });
+        pendingWorks.push({
+          walk,
+          work: this.startRootRefresh(cache, walk),
+          joined: true,
+        });
         continue;
       }
       if (!walk.root.exists) {
@@ -262,7 +254,11 @@ export class MachineUsageService {
         continue;
       }
       if (this.isWalkStale(walk, cachedBefore, wallNowMs)) {
-        pendingWorks.push({ walk, work: this.startRootRefresh(cache, walk), joined: false });
+        pendingWorks.push({
+          walk,
+          work: this.startRootRefresh(cache, walk),
+          joined: false,
+        });
       } else {
         // Clear sticky file scan errors once every previously failing path has vanished or settled.
         const prev = this.lastOutcomeByRoot.get(inflightKey);
@@ -318,10 +314,48 @@ export class MachineUsageService {
     const refreshingRoots = new Set<string>();
     for (const walk of walks) {
       const inflightKey = `${cache.dbPath}\0${walk.root.fingerprint}`;
-      if (this.inflightByRoot.has(inflightKey)) refreshingRoots.add(walk.root.fingerprint);
+      if (this.inflightByRoot.has(inflightKey))
+        refreshingRoots.add(walk.root.fingerprint);
     }
     const refreshing = refreshingRoots.size > 0;
     if (refreshing) provisional = true;
+    return { cache, rootFps, walks, provisional, refreshing, refreshingRoots };
+  }
+
+  async readSummary(
+    m: MachineConfig,
+    rawInput: MachineUsageSummaryInput = {},
+    options: ReadMachineUsageOptions = {},
+  ): Promise<MachineUsageSummary> {
+    if (this.closed) throw new MachineUsageClosedError();
+    options.signal?.throwIfAborted();
+
+    const startedMs = performance.now();
+    const query = MachineUsageSummaryInputSchema.parse(rawInput);
+    const nowMs = options.now?.() ?? Date.now();
+    const defaultSpan =
+      query.resolution === 'hour'
+        ? USAGE_SUMMARY_DEFAULT_HOUR_WINDOW_MS
+        : USAGE_SUMMARY_DEFAULT_DAY_WINDOW_MS;
+    const untilMs = query.until ? Date.parse(query.until) : nowMs;
+    const sinceMs = query.since ? Date.parse(query.since) : untilMs - defaultSpan;
+    const maxSpan =
+      query.resolution === 'hour'
+        ? USAGE_SUMMARY_MAX_HOUR_WINDOW_MS
+        : USAGE_SUMMARY_MAX_DAY_WINDOW_MS;
+    if (sinceMs >= untilMs) {
+      throw new Error('Expected since < until');
+    }
+    if (untilMs - sinceMs > maxSpan) {
+      throw new Error(
+        'Requested window exceeds resolution limit (7 days for hour, 366 days for day)',
+      );
+    }
+    const sinceIso = new Date(sinceMs).toISOString();
+    const untilIso = new Date(untilMs).toISOString();
+
+    const { cache, rootFps, walks, provisional, refreshing, refreshingRoots } =
+      await this.refreshRoots(m, query, options, startedMs);
 
     const cachedAfter = cache.listFilesForRoots(rootFps);
     const malformedByRoot = new Map<string, number>();
@@ -373,7 +407,7 @@ export class MachineUsageService {
       };
     });
 
-    const records = cache.iterateRecords({
+    const pages = cache.recordPages({
       rootFingerprints: rootFps,
       sinceMs,
       untilMs,
@@ -396,8 +430,48 @@ export class MachineUsageService {
       retryAfterMs: provisional ? PROVISIONAL_RETRY_AFTER_MS : null,
       scanDurationMs: Math.max(0, Math.round(performance.now() - startedMs)),
       sources: sourceStates,
-      records,
+      pages,
+      signal: options.signal
+        ? AbortSignal.any([options.signal, this.shutdown.signal])
+        : this.shutdown.signal,
+      prices: this.prices.current(m.refreshModelPrices),
       ...(options.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {}),
+    });
+  }
+
+  /** The last hour by the minute and by who spent it, always read up to now. */
+  async readPace(
+    m: MachineConfig,
+    sessions: readonly PaceSession[],
+    options: ReadMachineUsageOptions = {},
+  ): Promise<MachineUsagePace> {
+    if (this.closed) throw new MachineUsageClosedError();
+    options.signal?.throwIfAborted();
+    const query = { awaitRefresh: true };
+    const { cache, rootFps, refreshing } = await this.refreshRoots(
+      m,
+      query,
+      options,
+      performance.now(),
+    );
+    const untilMs = options.now?.() ?? Date.now();
+    const sinceMs = untilMs - USAGE_PACE_MINUTES * 60_000;
+    return usagePace({
+      machine: m.rcPrefix,
+      sinceMs,
+      untilMs,
+      refreshing,
+      pages: cache.recordPages({
+        rootFingerprints: rootFps,
+        sinceMs,
+        untilMs,
+        includeUnattributed: false,
+      }),
+      prices: this.prices.current(m.refreshModelPrices),
+      sessions,
+      signal: options.signal
+        ? AbortSignal.any([options.signal, this.shutdown.signal])
+        : this.shutdown.signal,
     });
   }
 }

@@ -4,9 +4,20 @@ import { parseLifecycle } from '../src/commands/hookStatus.ts';
 const L = (o: unknown): string => JSON.stringify(o);
 
 test('maps turn-boundary events to authoritative working/idle', () => {
-  expect(parseLifecycle(L({ hook_event_name: 'UserPromptSubmit' }), 1)?.state).toBe('working');
+  expect(parseLifecycle(L({ hook_event_name: 'UserPromptSubmit' }), 1)?.state).toBe(
+    'working',
+  );
   expect(parseLifecycle(L({ hook_event_name: 'Stop' }), 1)?.state).toBe('idle');
   expect(parseLifecycle(L({ hook_event_name: 'SessionStart' }), 1)?.state).toBe('idle'); // resume/restart clears stale working
+  const started = (source: string) =>
+    parseLifecycle(L({ hook_event_name: 'SessionStart', source }), 1)?.state;
+  expect(['startup', 'resume', 'clear', 'fork'].map(started)).toEqual([
+    'idle',
+    'idle',
+    'idle',
+    'idle',
+  ]);
+  expect(started('compact')).toBeUndefined(); // the turn it happened in goes on
 });
 
 test('unmapped event / bad JSON → null (leave current status untouched)', () => {

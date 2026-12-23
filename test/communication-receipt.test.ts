@@ -23,7 +23,12 @@ function fixture() {
   const root = mkdtempSync('/tmp/stitchmux-receipt-');
   roots.push(root);
   const machine = makeMachine({ stateDir: root, rcPrefix: 'host-a', chatEnabled: true });
-  const session = makeSession({ uuid: crypto.randomUUID(), name: 'worker', chat: true, dir: root });
+  const session = makeSession({
+    uuid: crypto.randomUUID(),
+    name: 'worker',
+    chat: true,
+    dir: root,
+  });
   const from = codexAppPeer('host-a', crypto.randomUUID(), 'source');
   const to = managedPeer('host-a', session);
   const letter = buildEnvelope(
@@ -42,15 +47,13 @@ function fixture() {
   return { machine, session, from, to, letter, peer };
 }
 
-test('peer evidence is pinned to both endpoints, exact thread, task and verbatim text', () => {
+test('peer evidence is pinned to its reader, exact thread, task and verbatim text', () => {
   const f = fixture();
   const lookup = (id: string) =>
     id === f.letter.id ? { message: f.letter, reachedRecipient: true } : null;
   const receipt = resolveCommunicationBasis(f.from, f.to, 'review', f.peer, lookup);
   expect(receipt?.sourceLetter?.body).toBe(f.letter.body);
   const rejects = [
-    () =>
-      resolveCommunicationBasis(f.from, { ...f.to, machine: 'host-b' }, 'review', f.peer, lookup),
     () =>
       resolveCommunicationBasis(
         { ...f.from, threadId: crypto.randomUUID() },
@@ -112,7 +115,9 @@ test('control records the source snapshot and reuses a constant-size root throug
     });
     const next = { ...input, messageId: crypto.randomUUID(), communicationAuthorization };
     await acceptControlMessage(f.machine, f.from, next, signal);
-    expect((await acceptControlMessage(f.machine, f.from, next, signal)).duplicate).toBe(true);
+    expect((await acceptControlMessage(f.machine, f.from, next, signal)).duplicate).toBe(
+      true,
+    );
     const recorded = loadLedger(f.machine).at(-1);
     expect(recorded?.communicationReceipt).toEqual(first?.communicationReceipt);
     expect(recorded?.communicationAuthorization).toEqual(communicationAuthorization);
@@ -190,7 +195,9 @@ test('feed preserves source evidence or explicitly omits it whole without trunca
   const row = rowFromLedgerRecord('host-a', message);
   expect(row.communicationReceipt?.sourceLetter?.body).toBe(body);
   const bounded = boundFrame({ kind: 'row', cursor: '2.1.0', row });
-  expect(Buffer.byteLength(JSON.stringify(bounded))).toBeLessThanOrEqual(LOG_FRAME_MAX_BYTES);
+  expect(Buffer.byteLength(JSON.stringify(bounded))).toBeLessThanOrEqual(
+    LOG_FRAME_MAX_BYTES,
+  );
   if (bounded.kind !== 'row') throw new Error('expected row');
   expect(bounded.row.communicationReceipt).toBeUndefined();
   expect(bounded.row.note).toContain('communication authorization omitted');

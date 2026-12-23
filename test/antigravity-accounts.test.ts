@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import {
   antigravityAuthoritativeFileAccount,
   antigravityCanProbeUsage,
@@ -33,10 +34,11 @@ import {
   parseAntigravityLogIdentity,
   parseAntigravityUsage,
 } from '../src/quota/antigravityUsage.ts';
-import { probeAntigravity } from '../src/quota/probe.ts';
+import { probeAntigravity } from '../src/quota/probeAntigravity.ts';
 import { writeQuotaRecord } from '../src/quota/store.ts';
 import { antigravityProfileEmail, profileViews } from '../src/quota/view.ts';
 import { planWindowLabel } from '../src/runtime/planLimits.ts';
+import { standIn } from './helpers/present.ts';
 import { makeMachine } from './helpers.ts';
 
 const NOW = Date.parse('2026-11-28T00:00:00.000Z');
@@ -137,15 +139,21 @@ test('parseAntigravityUsage inverts remaining_fraction, normalizes epoch-0 reset
   // Negative controls: model turn, wrong command, failed status must all be refused.
   const modelTurn = JSON.parse(sample);
   modelTurn.num_turns = 1;
-  expect(parseAntigravityUsage(JSON.stringify(modelTurn), NOW)).toMatchObject({ ok: false });
+  expect(parseAntigravityUsage(JSON.stringify(modelTurn), NOW)).toMatchObject({
+    ok: false,
+  });
 
   const otherCmd = JSON.parse(sample);
   otherCmd.command.name = 'status';
-  expect(parseAntigravityUsage(JSON.stringify(otherCmd), NOW)).toMatchObject({ ok: false });
+  expect(parseAntigravityUsage(JSON.stringify(otherCmd), NOW)).toMatchObject({
+    ok: false,
+  });
 
   const failedStatus = JSON.parse(sample);
   failedStatus.status = 'ERROR';
-  expect(parseAntigravityUsage(JSON.stringify(failedStatus), NOW)).toMatchObject({ ok: false });
+  expect(parseAntigravityUsage(JSON.stringify(failedStatus), NOW)).toMatchObject({
+    ok: false,
+  });
 });
 
 test('parseAntigravityLogIdentity reads authenticated email without touching credentials', () => {
@@ -163,8 +171,15 @@ test('parseAntigravityLogIdentity reads authenticated email without touching cre
     authMethod: null,
   });
   expect(
-    antigravityTierName({ antigravity: { tier: { name: 'Google AI Ultra', id: 'g1-ultra' } } }),
+    antigravityTierName({
+      antigravity: { tier: { name: 'Google AI Ultra', id: 'g1-ultra' } },
+    }),
   ).toBe('Google AI Ultra');
+  // Two plans have this name, and only the id tells which one it is.
+  const ultra = (id: string) =>
+    antigravityTierName({ antigravity: { tier: { name: 'Google AI Ultra', id } } });
+  expect(ultra('g1-ultra-lite-tier')).toBe('Google AI Ultra 5x');
+  expect(ultra('g1-ultra-tier')).toBe('Google AI Ultra 20x');
   expect(antigravityTierName(undefined)).toBeNull();
 });
 
@@ -188,7 +203,9 @@ test('antigravityCanProbeUsage refuses unauthenticated profiles before spawning 
 
   try {
     // Named/file-backed profile without token file is refused fail-closed.
-    expect(await antigravityCanProbeUsage(emptyDir, { forceFileStorage: true })).toMatchObject({
+    expect(
+      await antigravityCanProbeUsage(emptyDir, { forceFileStorage: true }),
+    ).toMatchObject({
       ok: false,
     });
     // macOS default profile with negative metadata Keychain probe is refused fail-closed.
@@ -202,13 +219,18 @@ test('antigravityCanProbeUsage refuses unauthenticated profiles before spawning 
     ).toMatchObject({ ok: false });
     // Linux default profile without token file is refused fail-closed.
     expect(
-      await antigravityCanProbeUsage(emptyDir, { forceFileStorage: false, platform: 'linux' }),
+      await antigravityCanProbeUsage(emptyDir, {
+        forceFileStorage: false,
+        platform: 'linux',
+      }),
     ).toMatchObject({ ok: false });
     // Signed file-backed profile passes the gate with source='file' and reads only email metadata.
-    expect(await antigravityCanProbeUsage(signedDir, { forceFileStorage: true })).toEqual({
-      ok: true,
-      source: 'file',
-    });
+    expect(await antigravityCanProbeUsage(signedDir, { forceFileStorage: true })).toEqual(
+      {
+        ok: true,
+        source: 'file',
+      },
+    );
     // macOS default checks Keychain before any fallback token file, distinguishing source='keychain'
     // from source='file'.
     let keychainChecked = false;
@@ -236,7 +258,10 @@ test('antigravityCanProbeUsage refuses unauthenticated profiles before spawning 
     ).toEqual({ ok: true, source: 'file' });
     expect(fallbackChecked).toBe(true);
     expect(
-      await antigravityCanProbeUsage(signedDir, { forceFileStorage: false, platform: 'linux' }),
+      await antigravityCanProbeUsage(signedDir, {
+        forceFileStorage: false,
+        platform: 'linux',
+      }),
     ).toEqual({ ok: true, source: 'file' });
     expect(antigravityFileAccount(signedDir)).toEqual({
       label: 'agent-file@example.test',
@@ -263,11 +288,12 @@ test('antigravityCanProbeUsage refuses unauthenticated profiles before spawning 
 test('antigravityDirFlags uses relative --app_data_dir under ~/.gemini and adds --gemini_dir outside', () => {
   const root = mkdtempSync(join(tmpdir(), 'stitchmux-agy-flags-'));
   try {
-    expect(antigravityDirFlags(join(root, '.gemini', 'antigravity-cli'), root)).toEqual([]);
-    expect(antigravityDirFlags(join(root, '.gemini', 'antigravity-cli-2'), root)).toEqual([
-      '--app_data_dir',
-      'antigravity-cli-2',
-    ]);
+    expect(antigravityDirFlags(join(root, '.gemini', 'antigravity-cli'), root)).toEqual(
+      [],
+    );
+    expect(antigravityDirFlags(join(root, '.gemini', 'antigravity-cli-2'), root)).toEqual(
+      ['--app_data_dir', 'antigravity-cli-2'],
+    );
     expect(antigravityDirFlags(join(root, 'custom', 'profile-a'), root)).toEqual([
       '--gemini_dir',
       join(root, 'custom'),
@@ -310,6 +336,10 @@ test('fleetAccounts keeps unlabelled measured profiles separate per machine and 
         error: null,
         attemptedAt: new Date(NOW).toISOString(),
         home: null,
+        name: 'default',
+        label: null,
+        subscribedAt: null,
+        paidUntil: null,
         sessions: [],
         identityChanged: false,
         loginExpiresAt: null,
@@ -326,6 +356,10 @@ test('fleetAccounts keeps unlabelled measured profiles separate per machine and 
         error: null,
         attemptedAt: new Date(NOW).toISOString(),
         home: null,
+        name: 'default',
+        label: null,
+        subscribedAt: null,
+        paidUntil: null,
         sessions: [],
         identityChanged: false,
         loginExpiresAt: null,
@@ -398,6 +432,8 @@ test('fleetAccounts keeps unlabelled measured profiles separate per machine and 
       attemptedAt: new Date(NOW).toISOString(),
       loginExpiresAt: null,
       signedOutAt: null,
+      name: 'default',
+      label: null,
     },
   ]);
 });
@@ -543,16 +579,19 @@ console.log(JSON.stringify({
       stdout: 'pipe',
       stderr: 'pipe',
     });
-    const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    const [stdout, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      proc.exited,
+    ]);
     expect(code).toBe(0);
-    const answer = JSON.parse(stdout) as {
+    const answer = standIn<{
       accounts: {
         id: string;
         provider: string | null;
         limits: { source: string; windows: { key: string; percent: number }[] } | null;
       }[];
       problems: unknown[];
-    };
+    }>(JSON.parse(stdout));
     const ag = answer.accounts.find((a) => a.id === 'antigravity:ag-user@example.test');
     const agTwo = answer.accounts.find((a) => a.id === 'antigravity:ag-two@example.test');
     const agExt = answer.accounts.find((a) => a.id === 'antigravity:ag-ext@example.test');
@@ -569,14 +608,23 @@ console.log(JSON.stringify({
     const invocations = readFileSync(invocationsFile, 'utf8')
       .trim()
       .split('\n')
-      .map((line) => JSON.parse(line) as { args: string[]; forceFile: string | null });
+      .map((line) =>
+        z
+          .looseObject({ args: z.array(z.string()), forceFile: z.string().nullable() })
+          .parse(JSON.parse(line)),
+      );
     expect(invocations).toHaveLength(3);
     const defaultCall = invocations.find((c) => !c.args.includes('--app_data_dir'));
     const twoCall = invocations.find((c) => c.args.includes('antigravity-cli-two'));
     const extCall = invocations.find((c) => c.args.includes('profile-ext'));
     expect(defaultCall).toBeDefined();
     expect(defaultCall?.forceFile).toBeNull();
-    expect(defaultCall?.args).toEqual(['--log-file', expect.any(String), 'usage', '--json']);
+    expect(defaultCall?.args).toEqual([
+      '--log-file',
+      expect.any(String),
+      'usage',
+      '--json',
+    ]);
     expect(twoCall).toBeDefined();
     expect(twoCall?.forceFile).toBe('1');
     expect(twoCall?.args).toEqual([
@@ -700,7 +748,9 @@ console.log(JSON.stringify({
     expect(defaultProbe.ok).toBe(true);
     if (!defaultProbe.ok) return;
     expect(defaultProbe.label).toBe('account-b@example.com');
-    expect(defaultProbe.limits.windows).toMatchObject([{ key: 'gemini-weekly', percent: 60 }]);
+    expect(defaultProbe.limits.windows).toMatchObject([
+      { key: 'gemini-weekly', percent: 60 },
+    ]);
 
     // 2. default profile when --log-file has no email: darwin returns null (never attributes quota
     // to a stale fallback token file), while non-darwin reads the authoritative token file.
@@ -750,10 +800,16 @@ console.log(JSON.stringify({
       })?.label,
     ).toBe('account-a@example.com');
     expect(
-      antigravityFileAccountDigest(defaultDir, { forceFileStorage: false, platform: 'darwin' }),
+      antigravityFileAccountDigest(defaultDir, {
+        forceFileStorage: false,
+        platform: 'darwin',
+      }),
     ).toBeUndefined();
     expect(
-      antigravityFileAccountDigest(defaultDir, { forceFileStorage: false, platform: 'linux' }),
+      antigravityFileAccountDigest(defaultDir, {
+        forceFileStorage: false,
+        platform: 'linux',
+      }),
     ).toBeDefined();
 
     // 5. Legacy persisted macOS default binding with a MISMATCHED accountDigest still verifies on
@@ -766,7 +822,9 @@ console.log(JSON.stringify({
       storage: 'default' as const,
       accountDigest: '0'.repeat(64),
     };
-    expect(() => verifyAntigravityProfile(m, legacyBinding, root, 'darwin')).not.toThrow();
+    expect(() =>
+      verifyAntigravityProfile(m, legacyBinding, root, 'darwin'),
+    ).not.toThrow();
     expect(() => verifyAntigravityProfile(m, legacyBinding, root, 'linux')).toThrow(
       /no longer identifies the pinned account/,
     );
@@ -804,7 +862,9 @@ console.log(JSON.stringify({
     expect(darwinViews).toHaveLength(1);
     expect(darwinViews[0]?.identityChanged).toBe(false);
     expect(darwinViews[0]?.account?.label).toBe('account-b@example.com');
-    expect(darwinViews[0]?.limits?.windows).toMatchObject([{ key: 'gemini-weekly', percent: 60 }]);
+    expect(darwinViews[0]?.limits?.windows).toMatchObject([
+      { key: 'gemini-weekly', percent: 60 },
+    ]);
 
     const linuxViews = profileViews(m, [session], { scan: false, platform: 'linux' });
     expect(linuxViews).toHaveLength(1);
@@ -814,7 +874,10 @@ console.log(JSON.stringify({
 
     // 7. Shared antigravityProfileEmail helper handles darwin/linux, authSource, and allowQuotaFallback.
     expect(
-      antigravityProfileEmail(defaultDir, { forceFileStorage: false, platform: 'darwin' }),
+      antigravityProfileEmail(defaultDir, {
+        forceFileStorage: false,
+        platform: 'darwin',
+      }),
     ).toBe('account-b@example.com');
     expect(
       antigravityProfileEmail(defaultDir, {
@@ -844,9 +907,9 @@ console.log(JSON.stringify({
     expect(
       antigravityProfileEmail(defaultDir, { forceFileStorage: false, platform: 'linux' }),
     ).toBe('account-a@example.com');
-    expect(antigravityProfileEmail(namedDir, { forceFileStorage: true, platform: 'darwin' })).toBe(
-      'account-a@example.com',
-    );
+    expect(
+      antigravityProfileEmail(namedDir, { forceFileStorage: true, platform: 'darwin' }),
+    ).toBe('account-a@example.com');
 
     // 8. Host profiles list, authStatus (signed in + signed out), and CLI profiles list/doctor.
     const unsignedDir = join(root, 'unsigned-default');
@@ -947,7 +1010,9 @@ console.log(JSON.stringify({
       expect(defEntry?.email).toBe('account-b@example.com');
       expect(namedEntry?.email).toBe('account-a@example.com');
 
-      const defaultGate = await antigravityCanProbeUsage(defaultDir, { forceFileStorage: false });
+      const defaultGate = await antigravityCanProbeUsage(defaultDir, {
+        forceFileStorage: false,
+      });
       const expectedDoctorEmail =
         defaultGate.ok && defaultGate.source === 'keychain'
           ? 'account-b@example.com'
@@ -960,9 +1025,17 @@ console.log(JSON.stringify({
       expect(authStatus.loggedIn).toBe(true);
       expect(authStatus.email).toBe(expectedDoctorEmail);
 
-      const cliList = await runProfilesCli(cliConfig, 'list', '--agent', 'antigravity', '--json');
+      const cliList = await runProfilesCli(
+        cliConfig,
+        'list',
+        '--agent',
+        'antigravity',
+        '--json',
+      );
       expect(cliList.code).toBe(0);
-      const cliListed = JSON.parse(cliList.stdout) as { name: string; email: string | null }[];
+      const cliListed = z
+        .array(z.looseObject({ name: z.string(), email: z.string().nullable() }))
+        .parse(JSON.parse(cliList.stdout));
       expect(cliListed.map((p) => [p.name, p.email])).toEqual([
         ['default', 'account-b@example.com'],
         ['two', 'account-a@example.com'],

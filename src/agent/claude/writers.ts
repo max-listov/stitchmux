@@ -1,3 +1,4 @@
+import { processEnv } from '../../env.ts';
 // Live-WRITER detection for a conversation uuid. A session is not just a jsonl — it may
 // have 0..N running processes holding it in memory. Two simultaneous writers FORK the
 // conversation at the experience level (each keeps its own in-memory state; appends
@@ -108,11 +109,18 @@ function ancestorsOf(procs: PsProc[], fromPid: number): Set<number> {
 /** Pure classification: ps snapshot + uuid → unique logical writers. The desktop launcher
  *  (`Helpers/disclaimer`) wraps the real desktop process — it's the SAME logical writer, so
  *  it's dropped. `selfPid` (this process) marks ancestor-writers as "self". */
-export function classifyWriters(procs: PsProc[], uuid: string, selfPid: number): Writer[] {
+export function classifyWriters(
+  procs: PsProc[],
+  uuid: string,
+  selfPid: number,
+): Writer[] {
   const ancestors = ancestorsOf(procs, selfPid);
   const out: Writer[] = [];
   for (const p of procs) {
-    if (!p.command.includes(`--resume ${uuid}`) && !p.command.includes(`--session-id ${uuid}`))
+    if (
+      !p.command.includes(`--resume ${uuid}`) &&
+      !p.command.includes(`--session-id ${uuid}`)
+    )
       continue;
     if (p.command.includes('Helpers/disclaimer')) continue; // launcher = dup of the app process
     const kind: WriterKind = ancestors.has(p.pid)
@@ -156,7 +164,7 @@ export async function liveWriters(uuid: string): Promise<Writer[]> {
   const out = await new Response(proc.stdout).text();
   await proc.exited;
   const writers = classifyWriters(parsePs(out), uuid, process.pid);
-  return addEnvSelf(writers, uuid, process.env.CLAUDE_CODE_SESSION_ID, process.pid);
+  return addEnvSelf(writers, uuid, processEnv.CLAUDE_CODE_SESSION_ID, process.pid);
 }
 
 /** One-line human description for a confirm prompt: "desktop app (pid 13457)" etc. */

@@ -2,10 +2,12 @@ import { afterEach, expect, test } from 'bun:test';
 import { acceptControlMessage } from '../src/control/message.ts';
 import { respondControlNative } from '../src/control/nativeFeed.ts';
 import { updateApplicationAuthority } from '../src/delegation/application.ts';
-import { cancelDelegation, delegationStopped } from '../src/delegation/cancel.ts';
+import { cancelDelegation } from '../src/delegation/cancel.ts';
+import { delegationStopped } from '../src/delegation/stopRecord.ts';
 import { runtimeCapabilities } from '../src/runtime/capabilities.ts';
-import { sleepSession, wakeSession } from '../src/session/sleep/operations.ts';
+import { sleepSession } from '../src/session/sleep/operations.ts';
 import { idleProof } from '../src/session/sleep/proof.ts';
+import { wakeSession } from '../src/session/sleep/wake.ts';
 import { steerNativeTurn } from '../src/steering/service.ts';
 import { communicationAuthorization } from './communication-fixture.ts';
 import { cleanup, ownedFixture, signal } from './fixtures/applicationAuthority.ts';
@@ -123,7 +125,9 @@ test('application message input pins the human reference before enqueue; steerin
   const accepted = await acceptControlMessage(f.m, f.principal, input, signal());
   expect(accepted.accepted).toBe(true);
   expect(accepted.duplicate).toBe(false);
-  expect((await acceptControlMessage(f.m, f.principal, input, signal())).duplicate).toBe(true);
+  expect((await acceptControlMessage(f.m, f.principal, input, signal())).duplicate).toBe(
+    true,
+  );
   expect(runtimeCapabilities(f.s)).toMatchObject({
     turnSteering: false,
     approval: false,

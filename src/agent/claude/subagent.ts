@@ -6,7 +6,6 @@ import type { TranscriptUsage } from '../transcript/messageSchema.ts';
 import { rec, str } from '../transcript/normalize.ts';
 import { indexTranscript } from '../transcript/transcriptIndex.ts';
 import { countStats } from '../transcript/transcriptRead.ts';
-import { parse } from './transcript.ts';
 
 // What a Claude subagent left behind, read from its own transcript.
 //
@@ -28,7 +27,9 @@ const AGENT_ID = /^[0-9a-f]{1,64}$/;
 
 /** The transcript of one spawned agent, or null when the id is not one Claude would have issued. */
 export function subagentFile(historyPath: string, agentId: string): string | null {
-  return AGENT_ID.test(agentId) ? join(subagentsDir(historyPath), `agent-${agentId}.jsonl`) : null;
+  return AGENT_ID.test(agentId)
+    ? join(subagentsDir(historyPath), `agent-${agentId}.jsonl`)
+    : null;
 }
 
 export interface SubagentFacts {
@@ -44,6 +45,8 @@ export interface SubagentFacts {
   model: string | null;
 }
 
+type ParseClaude = Parameters<typeof countStats>[0]['parse'];
+
 const EMPTY_USAGE: TranscriptUsage = {
   inputTokens: null,
   outputTokens: null,
@@ -51,7 +54,7 @@ const EMPTY_USAGE: TranscriptUsage = {
   cacheCreationTokens: null,
 };
 
-function compute(path: string, lines: string[]): SubagentFacts {
+function compute(path: string, lines: string[], parse: ParseClaude): SubagentFacts {
   const facts: SubagentFacts = {
     startedAt: null,
     lastAt: null,
@@ -93,7 +96,9 @@ function compute(path: string, lines: string[]): SubagentFacts {
     // Idle is a property of the LAST line: an answer with no tool call after it. A later tool_use
     // or tool_result line flips it back to working.
     facts.idle =
-      assistant && blocks.length > 0 && blocks.every((block) => str(block.type) === 'text');
+      assistant &&
+      blocks.length > 0 &&
+      blocks.every((block) => str(block.type) === 'text');
   }
   indexTranscript(path, 'claude', (batch) => countStats({ id: 'claude', parse }, batch));
   const usage = indexedUsage(path, 'claude')?.values;
@@ -109,8 +114,14 @@ function compute(path: string, lines: string[]): SubagentFacts {
 
 const cache = new MtimeCache<SubagentFacts>(2 * 1024 * 1024, 128);
 
-/** Facts about one spawned agent, or null when its transcript does not exist (yet, or any more). */
-export function readSubagentFacts(path: string): SubagentFacts | null {
+/** Facts about one spawned agent, or null when its transcript does not exist (yet, or any more).
+ *  The parser is the caller's: it asks for these facts while it reads the session above the agent. */
+export function readSubagentFacts(
+  path: string,
+  parse: ParseClaude,
+): SubagentFacts | null {
   if (!existsSync(path)) return null;
-  return cache.get(path, () => compute(path, readFileSync(path, 'utf8').split('\n')));
+  return cache.get(path, () =>
+    compute(path, readFileSync(path, 'utf8').split('\n'), parse),
+  );
 }

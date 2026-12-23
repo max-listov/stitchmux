@@ -5,8 +5,8 @@ import { managedRuntimeRoot } from '../../runtime/status.ts';
 import {
   privateRuntimeDirectory,
   readPrivateJsonGeneration,
-  readPrivateJsonState,
   removePrivateJsonIf,
+  sharedPrivateJson,
 } from '../../runtime/store.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { atomicWrite } from '../../util/atomic.ts';
@@ -15,7 +15,9 @@ import { type SleepRecord, SleepRecordSchema } from './schema.ts';
 import { clearStaleWakeOperations, WAKE_OPERATIONS_FILE } from './wakeStore.ts';
 
 const SLEEP_MAX_BYTES = 65536;
-const path = (m: MachineConfig, s: Session) => join(managedRuntimeRoot(m, s), 'sleep.json');
+const readSleepRecord = sharedPrivateJson(SleepRecordSchema, SLEEP_MAX_BYTES);
+const path = (m: MachineConfig, s: Session) =>
+  join(managedRuntimeRoot(m, s), 'sleep.json');
 
 export type SleepRecordInspection =
   | { readonly kind: 'missing' }
@@ -25,7 +27,7 @@ export type SleepRecordInspection =
   | { readonly kind: 'corrupt'; readonly error: Error };
 
 export function inspectSleepRecord(m: MachineConfig, s: Session): SleepRecordInspection {
-  const result = readPrivateJsonState(path(m, s), SleepRecordSchema, SLEEP_MAX_BYTES);
+  const result = readSleepRecord(path(m, s));
   if (result.status === 'missing') return { kind: 'missing' };
   if (result.status === 'invalid') {
     return {
@@ -68,12 +70,18 @@ export function readSleepSafe(m: MachineConfig, s: Session): SleepRecord | null 
   const state = inspectSleepRecord(m, s);
   if (state.kind === 'current') return state.record;
   if (state.kind === 'corrupt') {
-    log.warn({ msg: 'ignoring unreadable sleep record', name: s.name, err: String(state.error) });
+    log.warn({
+      msg: 'ignoring unreadable sleep record',
+      name: s.name,
+      err: String(state.error),
+    });
   } else if (state.kind === 'mismatch') {
     log.warn({
       msg: 'ignoring unreadable sleep record',
       name: s.name,
-      err: String(refusals.errors.IDENTITY_MISMATCH({ message: 'Sleep registration changed' })),
+      err: String(
+        refusals.errors.IDENTITY_MISMATCH({ message: 'Sleep registration changed' }),
+      ),
     });
   }
   return null;
@@ -96,7 +104,10 @@ export interface ClearStaleSleepResult {
  * different registration. Never deletes corrupt files, never touches current-registration state,
  * and is a no-op until `s.registrationGeneration` is assigned.
  */
-export function clearStaleSleepState(m: MachineConfig, s: Session): ClearStaleSleepResult {
+export function clearStaleSleepState(
+  m: MachineConfig,
+  s: Session,
+): ClearStaleSleepResult {
   const currentGeneration = s.registrationGeneration;
   if (currentGeneration === undefined) {
     return { removedSleep: false, removedWake: false, staleGeneration: null };
@@ -132,7 +143,11 @@ export function clearStaleSleepState(m: MachineConfig, s: Session): ClearStaleSl
   return { removedSleep, removedWake, staleGeneration };
 }
 
-export async function writeSleep(m: MachineConfig, s: Session, row: SleepRecord): Promise<void> {
+export async function writeSleep(
+  m: MachineConfig,
+  s: Session,
+  row: SleepRecord,
+): Promise<void> {
   privateRuntimeDirectory(managedRuntimeRoot(m, s));
   await atomicWrite(path(m, s), JSON.stringify(SleepRecordSchema.parse(row)), 0o600);
 }
@@ -160,7 +175,11 @@ export function showsAsSleepingForRecord(
  * is held under its own kind until it is awake. A process still tearing down keeps reporting live
  * state rather than a premature sleep.
  */
-export function showsAsSleeping(m: MachineConfig, s: Session, running: boolean | null): boolean {
+export function showsAsSleeping(
+  m: MachineConfig,
+  s: Session,
+  running: boolean | null,
+): boolean {
   if (s.archived || running === true) return false;
   return showsAsSleepingForRecord(s, running, readSleepSafe(m, s));
 }
@@ -175,6 +194,7 @@ export function sleepUnsettled(m: MachineConfig, s: Session): boolean {
 export function ownerShouldSleep(m: MachineConfig, s: Session): boolean {
   const row = readSleepSafe(m, s);
   return (
-    row?.phase === 'requested' && row.proof.processes.some((entry) => entry.pid === process.pid)
+    row?.phase === 'requested' &&
+    row.proof.processes.some((entry) => entry.pid === process.pid)
   );
 }

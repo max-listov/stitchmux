@@ -6,6 +6,7 @@ import {
 import { CLAUDE_PROFILE_AUTH_ENV } from '../agent/claude/profileRoot.ts';
 import { isReservedEnvKey, readEnvFile } from '../agent/launch/sessionEnv.ts';
 import { STATE_DIR } from '../config/paths.ts';
+import { processEnv } from '../env.ts';
 import type { PlanLimits } from '../runtime/planLimitsSchema.ts';
 import type { QuotaProvider } from './store.ts';
 
@@ -57,7 +58,7 @@ const STRIPPED = [
 
 export function childEnv(target: ProbeTarget): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
+  for (const [key, value] of Object.entries(processEnv)) {
     if (value === undefined || STRIPPED.includes(key) || isReservedEnvKey(key)) continue;
     if (target.provider === 'antigravity' && isAntigravityStrippedEnvKey(key)) continue;
     env[key] = value;
@@ -78,7 +79,8 @@ export function childEnv(target: ProbeTarget): Record<string, string> {
   if (target.home !== null) {
     if (target.provider === 'claude') env.CLAUDE_CONFIG_DIR = target.home;
     else if (target.provider === 'codex') env.CODEX_HOME = target.home;
-    else if (target.provider === 'antigravity') env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
+    else if (target.provider === 'antigravity')
+      env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1';
   } else {
     // A default-profile probe must never inherit a redirected profile directory from an env file:
     // on macOS setting CLAUDE_CONFIG_DIR selects a different Keychain entry than the stock profile.

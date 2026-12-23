@@ -26,18 +26,25 @@ import { ControlPublisher } from '../src/control/publisher.ts';
 import { CONTROL_MAX_BYTES, CONTROL_MAX_READERS } from '../src/control/schema/core.ts';
 import { CONTROL_MESSAGE_MAX_JSON_BODY_BYTES } from '../src/control/schema/message.ts';
 import { currentControlSnapshot } from '../src/control/schema/runtimeOps.ts';
-import { createControlClient, createControlProxy } from '../src/control/transport/client.ts';
+import {
+  createControlClient,
+  createControlProxy,
+} from '../src/control/transport/client.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
-import { controlSocket, prepareControlDirectory } from '../src/control/transport/socketPath.ts';
+import {
+  controlSocket,
+  prepareControlDirectory,
+} from '../src/control/transport/socketPath.ts';
 import { UNSEEN } from '../src/events/observe.ts';
 import { MonitoringPublisher } from '../src/monitoring/publish.ts';
 import '../src/monitoring/tmux.ts';
+import { declaredServiceFetch } from '../scripts/control-client.ts';
 import { readNativeCommand, writeNativeReceipt } from '../src/runtime/response.ts';
 import { seedNativeSelection } from '../src/runtime/selection.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
 import { withSessionRegistryLock } from '../src/session/registryLock.ts';
 import { communicationAuthorization } from './communication-fixture.ts';
-import { declaredServiceConfig, declaredServiceFetch, grantCallers } from './declared-service.ts';
+import { declaredServiceConfig, grantCallers } from './declared-service.ts';
 import { nativeCatalogFixture } from './fixtures/native-catalog.ts';
 import { makeMachine, makeSession, producerMetric } from './helpers.ts';
 
@@ -55,7 +62,9 @@ async function fixture(native = false) {
     chatEnabled: true,
     ...declaredServiceConfig(join(root, 'services')),
   });
-  grantCallers(join(root, 'services'), [{ caller: 'host-b', scope: { kind: 'service-read' } }]);
+  grantCallers(join(root, 'services'), [
+    { caller: 'host-b', scope: { kind: 'service-read' } },
+  ]);
   const s = makeSession({
     name: 'agent-a',
     dir: root,
@@ -105,9 +114,14 @@ test('Unix HTTP, CLI and peer-free tools share contract output and auth; no publ
   const read = await f.client['session.list']();
   expect(read.status).toBe('live');
   expect(read.sessions[0]?.identity).toEqual(f.target);
-  expect(await f.client['session.get']({ target: f.target })).toMatchObject({ identity: f.target });
+  expect(await f.client['session.get']({ target: f.target })).toMatchObject({
+    identity: f.target,
+  });
   const proxy = createControlProxy({ socket: f.socket });
-  const invoker = createToolInvoker(proxy, { transport: 'MCP', access: { open: 'remote' } });
+  const invoker = createToolInvoker(proxy, {
+    transport: 'MCP',
+    access: { open: 'remote' },
+  });
   expect(await invoker.invokeOrThrow('sessions', {})).toEqual(read);
   const lines: string[] = [];
   let exitCode = -1;
@@ -130,12 +144,16 @@ test('Unix HTTP, CLI and peer-free tools share contract output and auth; no publ
   });
   expect(exitCode).toBe(0);
   expect(JSON.stringify(lines)).toContain(f.s.uuid);
-  const bad = createControlProxy({ socket: f.socket, session: f.s.name, credential: 'wrong' });
+  const bad = createControlProxy({
+    socket: f.socket,
+    session: f.s.name,
+    credential: 'wrong',
+  });
   await expect(
-    createToolInvoker(bad, { transport: 'MCP', access: { open: 'remote' } }).invokeOrThrow(
-      'sessions',
-      {},
-    ),
+    createToolInvoker(bad, {
+      transport: 'MCP',
+      access: { open: 'remote' },
+    }).invokeOrThrow('sessions', {}),
   ).rejects.toThrow();
 });
 
@@ -153,7 +171,11 @@ test('authorization precedes body handling, managed credentials rotate, and exac
   });
   expect(invalid.status).toBe(401);
   const credential = rotateChatCredential(f.m, f.s);
-  const managed = createControlClient({ socket: f.socket, session: f.s.name, credential });
+  const managed = createControlClient({
+    socket: f.socket,
+    session: f.s.name,
+    credential,
+  });
   expect((await managed['session.list']()).status).toBe('live');
   rotateChatCredential(f.m, f.s);
   await expect(managed['session.list']()).rejects.toMatchObject({
@@ -253,7 +275,9 @@ test('message acceptance is durable, identity-authenticated and idempotent witho
     notification: 'conversation',
     registrationGeneration: f.s.registrationGeneration ?? null,
   });
-  await expect(client['message.send']({ ...input, body: 'different' })).rejects.toMatchObject({
+  await expect(
+    client['message.send']({ ...input, body: 'different' }),
+  ).rejects.toMatchObject({
     code: 'IDEMPOTENCY_CONFLICT',
   });
   await expect(f.client['message.send'](input)).rejects.toMatchObject({
@@ -291,12 +315,15 @@ test('100 reads and resident subscribers reuse the producer; baseline, cancel an
     controllers.map((c) => f.client.watch.withOptions({ signal: c.signal })),
   );
   for (const stream of streams) expect((await stream.next()).value).toEqual(f.p.read());
-  const reads = await Promise.all(Array.from({ length: 100 }, () => f.client['session.list']()));
+  const reads = await Promise.all(
+    Array.from({ length: 100 }, () => f.client['session.list']()),
+  );
   expect(reads.every((s) => s.sequence === f.p.read().sequence)).toBe(true);
   expect(producerMetric('observation').execCount ?? 0).toBe(before);
   const pending = streams.map((stream) => stream.next());
   await f.publish();
-  for (const next of pending) expect((await next).value.sequence).toBe(f.p.read().sequence);
+  for (const next of pending)
+    expect((await next).value.sequence).toBe(f.p.read().sequence);
   for (const c of controllers) c.abort();
   for (const stream of streams) await stream.return?.();
   for (let i = 0; i < 500 && f.p.subscribers; i++) await Bun.sleep(10);
@@ -310,7 +337,10 @@ test('100 reads and resident subscribers reuse the producer; baseline, cancel an
 
 test('slow readers retain only the latest revision; capacity and abort-before-read do not leak', async () => {
   const f = await fixture();
-  const controllers = Array.from({ length: CONTROL_MAX_READERS }, () => new AbortController());
+  const controllers = Array.from(
+    { length: CONTROL_MAX_READERS },
+    () => new AbortController(),
+  );
   const streams = controllers.map((c) => f.p.subscribe(c.signal)[Symbol.asyncIterator]());
   expect(() => f.p.subscribe(new AbortController().signal)).toThrow('limit');
   for (let i = 0; i < 200; i++) await f.publish();
@@ -333,7 +363,8 @@ test.each(['abort', 'return-unread', 'return-baseline'] as const)(
       const stop = new AbortController();
       const stream = await f.client.watch.withOptions({ signal: stop.signal });
       expect(f.p.subscribers).toBe(1);
-      if (terminal === 'return-baseline') expect((await stream.next()).value).toEqual(f.p.read());
+      if (terminal === 'return-baseline')
+        expect((await stream.next()).value).toEqual(f.p.read());
       if (terminal === 'abort') stop.abort();
       else await stream.return?.();
       for (let i = 0; i < 100 && f.p.subscribers; i++) await Bun.sleep(10);
@@ -384,7 +415,9 @@ test.each(['client', 'proxy'] as const)(
       unix: f.socket,
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ body: 'x'.repeat(CONTROL_MESSAGE_MAX_JSON_BODY_BYTES + 1024) }),
+      body: JSON.stringify({
+        body: 'x'.repeat(CONTROL_MESSAGE_MAX_JSON_BODY_BYTES + 1024),
+      }),
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({
@@ -403,8 +436,8 @@ test.each(['client', 'proxy'] as const)(
     expect(await otherEndpointResponse.json()).toMatchObject({
       error: { code: 'BAD_REQUEST', message: 'JSON body exceeds the 65536-byte limit' },
     });
-    const entered = Promise.withResolvers<void>(),
-      release = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const lock = withSessionRegistryLock(f.m, async () => {
       entered.resolve();
       await release.promise;
@@ -430,7 +463,11 @@ test.each(['client', 'proxy'] as const)(
               context: { signal: stop.signal },
             });
       const rejected = request.catch((error: unknown) => error);
-      for (let i = 0; i < 50 && f.owned.controls.mutations.getSnapshot().active === 0; i++)
+      for (
+        let i = 0;
+        i < 50 && f.owned.controls.mutations.getSnapshot().active === 0;
+        i++
+      )
         await Bun.sleep(10);
       expect(f.owned.controls.mutations.getSnapshot().active).toBe(1);
       stop.abort();
@@ -473,9 +510,9 @@ test('native approval/input/working states remain distinct; interruption cannot 
         turnId: 'unrelated',
       }),
     ).rejects.toMatchObject({ code: 'TURN_MISMATCH' });
-    expect((await f.client['session.wait']({ target: f.target, timeoutMs: 20 })).outcome).toBe(
-      'timeout',
-    );
+    expect(
+      (await f.client['session.wait']({ target: f.target, timeoutMs: 20 })).outcome,
+    ).toBe('timeout');
   }
   p.event({
     method: 'thread/status/changed',
@@ -513,9 +550,9 @@ test('native approval/input/working states remain distinct; interruption cannot 
   cursors.read[managedPeerKey(f.target)] = loadLedger(f.m).length;
   await saveCursors(f.m, cursors);
   expect(blockingInbound(f.m, f.s, Date.now())).toHaveLength(1);
-  expect((await f.client['session.wait']({ target: f.target, timeoutMs: 20 })).outcome).toBe(
-    'timeout',
-  );
+  expect(
+    (await f.client['session.wait']({ target: f.target, timeoutMs: 20 })).outcome,
+  ).toBe('timeout');
   const retained = f.p.read();
   const stale = currentControlSnapshot(retained, Date.parse(retained.expiresAt) + 1);
   expect(stale).toMatchObject({
@@ -523,7 +560,10 @@ test('native approval/input/working states remain distinct; interruption cannot 
     sessions: [{ state: 'unknown', availability: 'stale' }],
   });
   f.p.unavailable('producer-stopped');
-  expect(f.p.read().sessions[0]).toMatchObject({ state: 'unknown', availability: 'unavailable' });
+  expect(f.p.read().sessions[0]).toMatchObject({
+    state: 'unknown',
+    availability: 'unavailable',
+  });
 });
 
 test('native feed is bounded, cursored and exact responses expose submission uncertainty honestly', async () => {
@@ -543,7 +583,11 @@ test('native feed is bounded, cursored and exact responses expose submission unc
     params: {
       threadId: f.s.uuid,
       turnId: 'turn-a',
-      item: { id: 'user-a', type: 'userMessage', content: [{ type: 'text', text: 'hello' }] },
+      item: {
+        id: 'user-a',
+        type: 'userMessage',
+        content: [{ type: 'text', text: 'hello' }],
+      },
     },
   });
   p.event({
@@ -611,7 +655,11 @@ test('native feed is bounded, cursored and exact responses expose submission unc
     { target: f.target, cursor },
     { signal: stop.signal },
   );
-  expect((await stream.next()).value).toMatchObject({ reset: null, records: [], baseline: [] });
+  expect((await stream.next()).value).toMatchObject({
+    reset: null,
+    records: [],
+    baseline: [],
+  });
   p.event({
     method: 'item/completed',
     params: {
@@ -645,7 +693,11 @@ test('native feed is bounded, cursored and exact responses expose submission unc
     command = readNativeCommand(f.m, f.s.name);
     await Bun.sleep(5);
   }
-  expect(command).toMatchObject({ operationId, requestId: 's:approval-a', decision: 'decline' });
+  expect(command).toMatchObject({
+    operationId,
+    requestId: 's:approval-a',
+    decision: 'decline',
+  });
   assert(command);
   await writeNativeReceipt(f.m, f.s.name, {
     operationId,
@@ -654,7 +706,11 @@ test('native feed is bounded, cursored and exact responses expose submission unc
     outcome: 'submitted',
     reason: null,
   });
-  expect(await response).toEqual({ operationId, requestId: 's:approval-a', outcome: 'submitted' });
+  expect(await response).toEqual({
+    operationId,
+    requestId: 's:approval-a',
+    outcome: 'submitted',
+  });
   p.resolveRequest('s:approval-a');
   await writer.write(p.snapshot());
   await f.publish();
@@ -712,9 +768,9 @@ test('wait never returns a cached idle observation from before the call', async 
   await writer.write(p.snapshot());
   await f.publish();
   await Bun.sleep(5);
-  expect((await f.client['session.wait']({ target: f.target, timeoutMs: 30 })).outcome).toBe(
-    'timeout',
-  );
+  expect(
+    (await f.client['session.wait']({ target: f.target, timeoutMs: 30 })).outcome,
+  ).toBe('timeout');
   const pending = f.client['session.wait']({ target: f.target, timeoutMs: 500 });
   await Bun.sleep(20);
   p.event({

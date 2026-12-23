@@ -14,8 +14,8 @@ export const UsageMetricsSchema = z.object({
   totalTokens: z.int().nonnegative().nullable(),
 });
 export type UsageMetrics = z.infer<typeof UsageMetricsSchema>;
-export const UsageProvenanceSchema = z.record(UsageMetricsSchema.keyof(), z.string().max(64));
-export const UsageDetailsSchema = z.object({
+const UsageProvenanceSchema = z.record(UsageMetricsSchema.keyof(), z.string().max(64));
+const UsageDetailsSchema = z.object({
   canonicalModel: z.string().max(256).nullable(),
   costBasis: z.enum(['list', 'managed', 'unknown']).nullable(),
   webSearchRequests: z.int().nonnegative().nullable(),
@@ -81,7 +81,10 @@ export const UsageQuerySchema = z
   .strict()
   .refine((q) => !q.since || !q.until || q.since < q.until, 'Expected since < until')
   .refine(
-    (q) => !q.since || !q.until || Date.parse(q.until) - Date.parse(q.since) <= 366 * 86_400_000,
+    (q) =>
+      !q.since ||
+      !q.until ||
+      Date.parse(q.until) - Date.parse(q.since) <= 366 * 86_400_000,
     'Explicit intervals are limited to 366 days',
   );
 export type UsageQuery = z.output<typeof UsageQuerySchema>;
@@ -103,7 +106,10 @@ export const UsageAggregateSchema = z.object({
   values: UsageMetricsSchema,
   observations: z.int().nonnegative(),
   measured: z.record(UsageMetricsSchema.keyof(), z.int().nonnegative()),
-  fieldCoverage: z.record(UsageMetricsSchema.keyof(), z.enum(['full', 'partial', 'unknown'])),
+  fieldCoverage: z.record(
+    UsageMetricsSchema.keyof(),
+    z.enum(['full', 'partial', 'unknown']),
+  ),
   coverage: z.enum(['full', 'partial', 'unknown']),
   costs: z
     .array(
@@ -127,7 +133,6 @@ export const UsageBucketSchema = z.object({
   provenance: UsageProvenanceSchema.optional(),
   ...UsageAggregateSchema.shape,
 });
-export type UsageBucket = z.infer<typeof UsageBucketSchema>;
 const UsageEventRangeSchema = z.object({
   first: z.iso.datetime().nullable(),
   last: z.iso.datetime().nullable(),
@@ -135,7 +140,10 @@ const UsageEventRangeSchema = z.object({
 export const UsageSummarySchema = z.object({
   address: z.string(),
   runtime: z.string(),
-  identity: z.object({ sessionId: z.string().nullable(), nativeSessionId: z.string().nullable() }),
+  identity: z.object({
+    sessionId: z.string().nullable(),
+    nativeSessionId: z.string().nullable(),
+  }),
   additivity: z.literal('session-only'),
   source: z.enum(['readable', 'missing', 'unreadable', 'unsupported']),
   state: z.enum(['building', 'ready', 'stale', 'failed']),

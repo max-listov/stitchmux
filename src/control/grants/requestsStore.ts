@@ -37,17 +37,19 @@ const RequestsFileSchema = z
 export const grantRequestsPath = (m: Pick<MachineConfig, 'stateDir'>) =>
   join(m.stateDir, 'control', 'grant-requests.json');
 
-export const grantRequestsLockPath = (m: Pick<MachineConfig, 'stateDir'>) =>
+const grantRequestsLockPath = (m: Pick<MachineConfig, 'stateDir'>) =>
   join(m.stateDir, 'control', 'grant-requests.lock');
 
-export function loadGrantRequests(m: Pick<MachineConfig, 'stateDir'>): GrantPairingRequest[] {
+function loadGrantRequests(m: Pick<MachineConfig, 'stateDir'>): GrantPairingRequest[] {
   const path = grantRequestsPath(m);
   if (!existsSync(path)) return [];
   try {
     assertPrivateStoreFile(path, 'grant requests');
     return RequestsFileSchema.parse(JSON.parse(readFileSync(path, 'utf8'))).requests;
   } catch {
-    throw refusals.errors.CORRUPT_STATE({ message: 'Grant request store is unavailable' });
+    throw refusals.errors.CORRUPT_STATE({
+      message: 'Grant request store is unavailable',
+    });
   }
 }
 
@@ -68,11 +70,22 @@ export async function createGrantPairingRequest(
 ): Promise<GrantPairingRequest> {
   const input = GrantRequestInputSchema.parse(rawInput);
   const operations = normalizeGrantOperations(input.operations);
-  const allowedWorkspaces = normalizeAllowedWorkspaces(input.allowedWorkspaces, input.scope);
-  const messageOrigin = normalizeGrantMessageOrigin(input.appId, operations, input.messageOrigin);
+  const allowedWorkspaces = normalizeAllowedWorkspaces(
+    input.allowedWorkspaces,
+    input.scope,
+  );
+  const messageOrigin = normalizeGrantMessageOrigin(
+    input.appId,
+    operations,
+    input.messageOrigin,
+  );
   const sessionEnvironment = normalizeGrantSessionEnvironment(input.sessionEnvironment);
   const workspaceOps = workspaceRequiredOperations(operations);
-  if (workspaceOps.length > 0 && allowedWorkspaces !== null && allowedWorkspaces.length === 0) {
+  if (
+    workspaceOps.length > 0 &&
+    allowedWorkspaces !== null &&
+    allowedWorkspaces.length === 0
+  ) {
     throw refusals.errors.INVALID_INPUT({
       message: `A grant requesting ${workspaceOps.join(', ')} requires allowedWorkspaces (or scope "all" with allowedWorkspaces: null); omit those operations for a grant without workspace access`,
     });
@@ -84,14 +97,20 @@ export async function createGrantPairingRequest(
       const now = Date.now();
       let current = loadGrantRequests(m).map((item) =>
         item.status === 'pending' && now >= Date.parse(item.expiresAt)
-          ? { ...item, status: 'expired' as const, resolvedAt: new Date(now).toISOString() }
+          ? {
+              ...item,
+              status: 'expired' as const,
+              resolvedAt: new Date(now).toISOString(),
+            }
           : item,
       );
       if (current.length >= REQUESTS_MAX_ITEMS) {
         current = current.filter((item) => item.status === 'pending');
       }
       if (current.length >= REQUESTS_MAX_ITEMS)
-        throw refusals.errors.CAPACITY({ message: 'Grant pairing request capacity reached' });
+        throw refusals.errors.CAPACITY({
+          message: 'Grant pairing request capacity reached',
+        });
       const request = GrantPairingRequestRecordSchema.parse({
         requestId: randomUUID(),
         appId: input.appId,
@@ -102,7 +121,9 @@ export async function createGrantPairingRequest(
         profiles: input.profiles ?? [],
         allowedWorkspaces,
         ...(input.sandbox === undefined ? {} : { sandbox: input.sandbox }),
-        ...(input.resourceLimits === undefined ? {} : { resourceLimits: input.resourceLimits }),
+        ...(input.resourceLimits === undefined
+          ? {}
+          : { resourceLimits: input.resourceLimits }),
         ...(messageOrigin === undefined ? {} : { messageOrigin }),
         sessionEnvironment,
         ttlSeconds: input.ttlSeconds ?? null,
@@ -143,7 +164,8 @@ export async function approveGrantPairingRequest(
     async () => {
       const current = loadGrantRequests(m);
       const found = current.find((item) => item.requestId === requestId);
-      if (!found) throw refusals.errors.NOT_FOUND({ message: 'Grant pairing request not found' });
+      if (!found)
+        throw refusals.errors.NOT_FOUND({ message: 'Grant pairing request not found' });
       const now = Date.now();
       if (found.status !== 'pending')
         throw refusals.errors.PRECONDITION_FAILED({
@@ -152,11 +174,17 @@ export async function approveGrantPairingRequest(
       if (now >= Date.parse(found.expiresAt)) {
         const expired = current.map((item) =>
           item.requestId === requestId
-            ? { ...item, status: 'expired' as const, resolvedAt: new Date(now).toISOString() }
+            ? {
+                ...item,
+                status: 'expired' as const,
+                resolvedAt: new Date(now).toISOString(),
+              }
             : item,
         );
         await saveGrantRequests(m, expired);
-        throw refusals.errors.PRECONDITION_FAILED({ message: 'Grant pairing request has expired' });
+        throw refusals.errors.PRECONDITION_FAILED({
+          message: 'Grant pairing request has expired',
+        });
       }
       const issued = await issueAppGrant(
         m,
@@ -169,8 +197,12 @@ export async function approveGrantPairingRequest(
           profiles: found.profiles,
           allowedWorkspaces: found.allowedWorkspaces,
           ...(found.sandbox === undefined ? {} : { sandbox: found.sandbox }),
-          ...(found.resourceLimits === undefined ? {} : { resourceLimits: found.resourceLimits }),
-          ...(found.messageOrigin === undefined ? {} : { messageOrigin: found.messageOrigin }),
+          ...(found.resourceLimits === undefined
+            ? {}
+            : { resourceLimits: found.resourceLimits }),
+          ...(found.messageOrigin === undefined
+            ? {}
+            : { messageOrigin: found.messageOrigin }),
           ...(found.sessionEnvironment.length === 0
             ? {}
             : { sessionEnvironment: found.sessionEnvironment }),
@@ -208,7 +240,8 @@ export async function denyGrantPairingRequest(
     async () => {
       const current = loadGrantRequests(m);
       const found = current.find((item) => item.requestId === requestId);
-      if (!found) throw refusals.errors.NOT_FOUND({ message: 'Grant pairing request not found' });
+      if (!found)
+        throw refusals.errors.NOT_FOUND({ message: 'Grant pairing request not found' });
       if (found.status !== 'pending')
         throw refusals.errors.PRECONDITION_FAILED({
           message: `Grant pairing request is already ${found.status}`,

@@ -1,5 +1,12 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -14,7 +21,10 @@ import { parseSearch, receiptLines } from '../src/commands/search.ts';
 import { answerLines } from '../src/commands/whois.ts';
 import { sessionsPath } from '../src/config/paths.ts';
 import { mergeReceipts } from '../src/context/corpusSearch.ts';
-import { CorpusSearchJsonSchema, RECEIPT_MARKS_MAX } from '../src/context/corpusSearchSchema.ts';
+import {
+  CorpusSearchJsonSchema,
+  RECEIPT_MARKS_MAX,
+} from '../src/context/corpusSearchSchema.ts';
 import { searchMachine } from '../src/context/corpusShards.ts';
 import { readExactMessage } from '../src/context/exactMessage.ts';
 import { searchFleet } from '../src/context/searchFleet.ts';
@@ -44,13 +54,14 @@ import {
   type WhoisEvent,
   WhoisEventSchema,
 } from '../src/session/identitySchema.ts';
+import { directoryProject } from '../src/session/project.ts';
 import { loadSessions, writeSessionsUnlocked } from '../src/session/registry.ts';
-import { projectOf, repositoryKey, repositoryOf } from '../src/session/repository.ts';
 import { sentKeysOf } from '../src/session/sentKeys.ts';
 import { readQuestion } from '../src/session/whois.ts';
 import { followIdentities, whoisAll, whoisFleet } from '../src/session/whoisFleet.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { atomicWrite } from '../src/util/atomic.ts';
+import { present } from './helpers/present.ts';
 import { makeChatMessage, makeMachine, makeSession } from './helpers.ts';
 
 /**
@@ -67,8 +78,15 @@ const FOREIGN = '44444444-4444-4444-8444-444444444444';
 const REMOVED = '55555555-5555-4555-8555-555555555555';
 
 /** A conversation file as the provider writes it: the title first, then dated records. */
-const conversation = (id: string, title: string | null, cwd: string, said: [string, string][]) => [
-  ...(title === null ? [] : [L({ type: 'custom-title', customTitle: title, sessionId: id })]),
+const conversation = (
+  id: string,
+  title: string | null,
+  cwd: string,
+  said: [string, string][],
+) => [
+  ...(title === null
+    ? []
+    : [L({ type: 'custom-title', customTitle: title, sessionId: id })]),
   ...said.map(([text, at], index) =>
     L({
       type: 'user',
@@ -107,7 +125,11 @@ async function fleet(run: (f: Fleet) => Promise<void>): Promise<void> {
       'git@example.com:acme/api.git',
     ]);
     expect([init.exitCode, remote.exitCode]).toEqual([0, 0]);
-    const m = makeMachine({ projectsDir, rcPrefix: 'host-a', stateDir: join(root, 'state') });
+    const m = makeMachine({
+      projectsDir,
+      rcPrefix: 'host-a',
+      stateDir: join(root, 'state'),
+    });
     const write = (id: string, lines: string[]): void => {
       const path = histFile(api, id, projectsDir);
       mkdirSync(join(path, '..'), { recursive: true });
@@ -116,22 +138,33 @@ async function fleet(run: (f: Fleet) => Promise<void>): Promise<void> {
     // agent-a has lived in two conversations: the one before a `/clear`, and the one it reads now.
     write(
       BEFORE,
-      conversation(BEFORE, 'host-a-agent-a', api, [['the heron plan', '2026-09-01T10:00:00.000Z']]),
+      conversation(BEFORE, 'host-a-agent-a', api, [
+        ['the heron plan', '2026-09-01T10:00:00.000Z'],
+      ]),
     );
     write(
       NOW,
-      conversation(NOW, 'host-a-agent-a', api, [['and the kestrel', '2026-09-02T10:00:00.000Z']]),
+      conversation(NOW, 'host-a-agent-a', api, [
+        ['and the kestrel', '2026-09-02T10:00:00.000Z'],
+      ]),
     );
     // In the same directory: another session's conversation, one a person started by hand, and one
     // left by a session that has since been removed.
     write(
       OTHER,
-      conversation(OTHER, 'host-a-agent-a-two', api, [['unrelated', '2026-09-03T10:00:00.000Z']]),
+      conversation(OTHER, 'host-a-agent-a-two', api, [
+        ['unrelated', '2026-09-03T10:00:00.000Z'],
+      ]),
     );
-    write(FOREIGN, conversation(FOREIGN, null, api, [['by hand', '2026-08-01T10:00:00.000Z']]));
+    write(
+      FOREIGN,
+      conversation(FOREIGN, null, api, [['by hand', '2026-08-01T10:00:00.000Z']]),
+    );
     write(
       REMOVED,
-      conversation(REMOVED, 'host-a-retired', api, [['old work', '2026-07-01T10:00:00.000Z']]),
+      conversation(REMOVED, 'host-a-retired', api, [
+        ['old work', '2026-07-01T10:00:00.000Z'],
+      ]),
     );
     const sessions = [
       makeSession({ name: 'agent-a', uuid: NOW, dir: api }),
@@ -143,21 +176,10 @@ async function fleet(run: (f: Fleet) => Promise<void>): Promise<void> {
   }
 }
 
-test('an origin address names its repository whichever way it is written', () => {
-  expect(repositoryKey('git@example.com:acme/api.git\n')).toBe('acme/api');
-  expect(repositoryKey('https://example.com/acme/api')).toBe('acme/api');
-  expect(repositoryKey('ssh://git@example.com:22/acme/api.git/')).toBe('acme/api');
-  expect(repositoryKey('https://example.com/group/sub/api.git')).toBe('sub/api');
-  // No owner in it: not half an answer.
-  expect(repositoryKey('/srv/git/api.git')).toBe('git/api');
-  expect(repositoryKey('api')).toBeNull();
-  expect(repositoryKey('')).toBeNull();
-});
-
 test('a session is everything it has lived in, and nothing its neighbours have', async () => {
   await fleet(async ({ m, sessions, api }) => {
     const [a, two] = await sessionIdentities(m, sessions);
-    expect(SessionIdentitySchema.parse(a)).toEqual(a as never);
+    expect(SessionIdentitySchema.parse(a)).toEqual(present(a, 'an identity'));
     expect(a).toMatchObject({
       address: 'host-a:agent-a',
       machine: 'host-a',
@@ -189,11 +211,13 @@ test('a session is everything it has lived in, and nothing its neighbours have',
     expect(two?.conversations.map((life) => life.id)).toEqual([OTHER]);
     // An id another session reads now is that session's, whatever title its file opens with.
     const [alone] = await sessionIdentities(m, [
-      sessions[0] as Session,
+      present(sessions[0], 'sessions[0]'),
       makeSession({ name: 'agent-z', uuid: BEFORE, dir: api }),
     ]);
     expect(alone?.conversations.map((life) => life.id)).toEqual([NOW]);
-    expect(await repositoryOf(join(api, 'no-such-directory'))).toBeNull();
+    expect(
+      (await directoryProject(join(api, 'no-such-directory'))).repository,
+    ).toBeNull();
   });
 });
 
@@ -206,7 +230,9 @@ test('a session made again under a removed name takes none of the removed conver
     const all = [...sessions, again];
     // Its own conversation is not written yet: every older file reads as "newer" than none.
     expect(forkedUuid(again, m, all)).toBeNull();
-    const [identity] = (await sessionIdentities(m, all)).filter((row) => row.name === 'retired');
+    const [identity] = (await sessionIdentities(m, all)).filter(
+      (row) => row.name === 'retired',
+    );
     expect(identity?.conversations).toEqual([
       { id: NEW, current: true, firstAt: null, lastAt: null },
     ]);
@@ -223,14 +249,17 @@ test('a session made again under a removed name takes none of the removed conver
     );
     expect(forkedUuid(again, m, all)).toBe(MOVED);
     expect(ofSession(MOVED)).toBe('retired');
-    const [moved] = (await sessionIdentities(m, all)).filter((row) => row.name === 'retired');
+    const [moved] = (await sessionIdentities(m, all)).filter(
+      (row) => row.name === 'retired',
+    );
     expect(moved?.conversations.map((life) => life.id)).toEqual([NEW, MOVED]);
 
     // A row registered before stitchmux recorded the time has no bound: the old file is its life.
     const unbounded = makeSession({ name: 'retired', uuid: NEW, dir: api });
     expect(
-      storedConversations(m, [...sessions, unbounded]).find((row) => row.threadId === REMOVED)
-        ?.ofSession,
+      storedConversations(m, [...sessions, unbounded]).find(
+        (row) => row.threadId === REMOVED,
+      )?.ofSession,
     ).toBe('retired');
   });
 });
@@ -265,9 +294,18 @@ test('a window title is matched as a whole word, never by the nearest name', asy
       'host-a:agent-a-two',
     );
     // Somebody else's window: a prefix of a title, a title with more after it, a similar name.
-    for (const title of ['host-a-agent - Claude Code', 'host-a-agent-a-three', 'Agent-A notes']) {
+    for (const title of [
+      'host-a-agent - Claude Code',
+      'host-a-agent-a-three',
+      'Agent-A notes',
+    ]) {
       const none = await ask(title);
-      expect([title, none.found, none.session, none.candidates]).toEqual([title, 'none', null, []]);
+      expect([title, none.found, none.session, none.candidates]).toEqual([
+        title,
+        'none',
+        null,
+        [],
+      ]);
     }
     expect(answerLines(await ask('Agent-A notes'), 0)).toEqual([
       "'Agent-A notes' is not a stitchmux session",
@@ -297,7 +335,11 @@ test('an address and a provider id — the current one or an earlier one — rea
     expect((await ask('host-b:agent-a')).found).toBe('none');
     // An id no session reads or has read: the conversation itself, and whose it says it was.
     const stray = await ask(REMOVED);
-    expect([stray.found, stray.by, stray.session]).toEqual(['conversation', 'conversation', null]);
+    expect([stray.found, stray.by, stray.session]).toEqual([
+      'conversation',
+      'conversation',
+      null,
+    ]);
     expect(stray.conversation).toEqual({
       provider: 'claude',
       id: REMOVED,
@@ -333,7 +375,12 @@ test('every machine is asked, and one that did not answer is not read as having 
     const asked: string[][] = [];
     const peer =
       (answer: (argv: string[]) => Promise<unknown>) =>
-      async (_m: MachineConfig, _machine: string, _alias: string | null, argv: string[]) => {
+      async (
+        _m: MachineConfig,
+        _machine: string,
+        _alias: string | null,
+        argv: string[],
+      ) => {
         asked.push(argv);
         return {
           code: 0,
@@ -346,7 +393,10 @@ test('every machine is asked, and one that did not answer is not read as having 
     const remote = peer((argv) =>
       argv.includes('--all')
         ? whoisAll(there, { local: true, sessions })
-        : whoisFleet(there, argv.at(-1) as string, { local: true, sessions }),
+        : whoisFleet(there, present(argv.at(-1), 'argv.at(-1)'), {
+            local: true,
+            sessions,
+          }),
     );
 
     // The title of a session on the other machine.
@@ -369,7 +419,11 @@ test('every machine is asked, and one that did not answer is not read as having 
       { machine: 'host-b', status: 'asked' },
     ]);
     // A bare name both machines have: both, and no choice between them.
-    const both = await whoisFleet(here, 'agent-a', { local: false, sessions, runPeer: remote });
+    const both = await whoisFleet(here, 'agent-a', {
+      local: false,
+      sessions,
+      runPeer: remote,
+    });
     expect([both.found, both.session]).toEqual(['ambiguous', null]);
     expect(both.candidates.map((row) => row.session.address)).toEqual([
       'host-a:agent-a',
@@ -423,7 +477,9 @@ test('every machine is asked, and one that did not answer is not read as having 
     const wrong = await whoisFleet(here, 'agent-a-two', {
       local: false,
       sessions,
-      runPeer: peer((argv) => whoisFleet(m, argv.at(-1) as string, { local: true, sessions })),
+      runPeer: peer((argv) =>
+        whoisFleet(m, present(argv.at(-1), 'argv.at(-1)'), { local: true, sessions }),
+      ),
     });
     expect(wrong.machines[1]).toEqual({
       machine: 'host-b',
@@ -458,10 +514,9 @@ test('the stream opens with every session and then says only what changed about 
     });
     try {
       await until('both sessions announced', () => events.length === 2);
-      expect(events.map((event) => event.event === 'session' && event.session.address)).toEqual([
-        'host-a:agent-a',
-        'host-a:agent-a-two',
-      ]);
+      expect(
+        events.map((event) => event.event === 'session' && event.session.address),
+      ).toEqual(['host-a:agent-a', 'host-a:agent-a-two']);
 
       // The session talks: its activity moves, its identity does not. Several re-reads pass and
       // nothing is said.
@@ -477,9 +532,14 @@ test('the stream opens with every session and then says only what changed about 
       const CLEARED = '66666666-6666-4666-8666-666666666666';
       write(
         CLEARED,
-        conversation(CLEARED, 'host-a-agent-a', api, [['afresh', '2026-09-04T10:00:00.000Z']]),
+        conversation(CLEARED, 'host-a-agent-a', api, [
+          ['afresh', '2026-09-04T10:00:00.000Z'],
+        ]),
       );
-      registry = [{ ...(sessions[0] as Session), uuid: CLEARED }, sessions[1] as Session];
+      registry = [
+        { ...present(sessions[0], 'sessions[0]'), uuid: CLEARED },
+        present(sessions[1], 'sessions[1]'),
+      ];
       await until('the new id announced', () => events.length === 3);
       const moved = events[2];
       expect(moved?.event === 'session' && moved.session.conversation).toBe(CLEARED);
@@ -494,7 +554,10 @@ test('the stream opens with every session and then says only what changed about 
       // The checkout moved.
       const elsewhere = join(root, 'work', 'api-moved');
       mkdirSync(elsewhere, { recursive: true });
-      registry = [registry[0] as Session, { ...(sessions[1] as Session), dir: elsewhere }];
+      registry = [
+        present(registry[0], 'registry[0]'),
+        { ...present(sessions[1], 'sessions[1]'), dir: elsewhere },
+      ];
       await until('the new directory announced', () => events.length === 4);
       const redirected = events[3];
       expect(
@@ -505,7 +568,7 @@ test('the stream opens with every session and then says only what changed about 
         ],
       ).toEqual(['host-a:agent-a-two', elsewhere, null]);
 
-      registry = [registry[0] as Session];
+      registry = [present(registry[0], 'registry[0]')];
       await until('the removal announced', () => events.length === 5);
       expect(events[4]).toEqual({
         event: 'gone',
@@ -524,7 +587,7 @@ test('the stream opens with every session and then says only what changed about 
 
 test('a registry change is heard from the file, not only from the slow re-read', async () => {
   await fleet(async ({ m, sessions }) => {
-    let registry: Session[] = [sessions[0] as Session];
+    let registry: Session[] = [present(sessions[0], 'sessions[0]')];
     const events: WhoisEvent[] = [];
     // A re-read that never comes within the test: only the watcher can deliver the change.
     const stop = followIdentities(m, sessionsOnly(events), {
@@ -551,7 +614,15 @@ test('everything the user wrote, with the session and repository it was written 
   await fleet(async ({ m, sessions, api }) => {
     const said = await searchFleet(
       m,
-      parseSearch(['--since', '2026-01-01', '--role', 'user', '--json', '--full', '--local']),
+      parseSearch([
+        '--since',
+        '2026-01-01',
+        '--role',
+        'user',
+        '--json',
+        '--full',
+        '--local',
+      ]),
       undefined,
       sessions,
     );
@@ -579,8 +650,12 @@ test('everything the user wrote, with the session and repository it was written 
       undefined,
       sessions,
     );
-    expect(outline.matches.map((match) => match.text)).toEqual(outline.matches.map(() => null));
-    expect(() => parseSearch(['--since', '1d', '--full'])).toThrow('--full is each message');
+    expect(outline.matches.map((match) => match.text)).toEqual(
+      outline.matches.map(() => null),
+    );
+    expect(() => parseSearch(['--since', '1d', '--full'])).toThrow(
+      '--full is each message',
+    );
   });
 });
 
@@ -588,19 +663,22 @@ test('the published schemas describe the answers this build gives', async () => 
   await fleet(async ({ m, sessions }) => {
     const schemas = COMMAND_SCHEMAS.whois();
     expect(Object.keys(schemas)).toEqual(['answer', 'list', 'event']);
-    const answer = z.fromJSONSchema(schemas.answer as never);
+    const answer = z.fromJSONSchema(schemas.answer);
     expect(
       answer.safeParse(await whoisFleet(m, 'agent-a', { local: true, sessions })).success,
     ).toBe(true);
     expect(answer.safeParse({ query: 'agent-a', found: 'nearest' }).success).toBe(false);
-    const list = z.fromJSONSchema(schemas.list as never);
-    expect(list.safeParse(await whoisAll(m, { local: true, sessions })).success).toBe(true);
+    const list = z.fromJSONSchema(schemas.list);
+    expect(list.safeParse(await whoisAll(m, { local: true, sessions })).success).toBe(
+      true,
+    );
   });
 });
 
 const passport = (dir: string, text: string): void =>
   writeFileSync(join(dir, '.passport.json'), text);
-const declares = (project: unknown): string => L({ schemaVersion: 1, identity: { project } });
+const declares = (project: unknown): string =>
+  L({ schemaVersion: 1, identity: { project } });
 
 test('a project is what the checkout declares, never what a name suggests', async () => {
   await fleet(async ({ m, sessions, api, root }) => {
@@ -609,13 +687,14 @@ test('a project is what the checkout declares, never what a name suggests', asyn
     mkdirSync(core, { recursive: true });
     mkdirSync(plain, { recursive: true });
     const registry = [
-      sessions[0] as Session,
+      present(sessions[0], 'sessions[0]'),
       makeSession({ name: 'agent-core', uuid: OTHER, dir: core }),
       makeSession({ name: 'agent-plain', uuid: FOREIGN, dir: plain }),
     ];
     const identities = async () => {
       const all = await sessionIdentities(m, registry);
-      for (const identity of all) expect(SessionIdentitySchema.parse(identity)).toEqual(identity);
+      for (const identity of all)
+        expect(SessionIdentitySchema.parse(identity)).toEqual(identity);
       return all;
     };
     const projects = async () => (await identities()).map((identity) => identity.project);
@@ -627,15 +706,26 @@ test('a project is what the checkout declares, never what a name suggests', asyn
       false,
       false,
     ]);
-    expect(await projectOf(join(api, 'no-such-directory'))).toBeNull();
+    expect(
+      (await directoryProject(join(api, 'no-such-directory'))).project,
+    ).toBeUndefined();
 
     // The root of the checkout declares it, for every directory inside.
     passport(api, declares('atlas'));
     expect(await projects()).toEqual(['atlas', 'atlas', undefined]);
-    expect((await identities())[0]).toMatchObject({ repository: 'acme/api', project: 'atlas' });
+    expect((await identities())[0]).toMatchObject({
+      repository: 'acme/api',
+      project: 'atlas',
+    });
 
     // A declaration that names no project names none.
-    for (const text of [declares(''), declares(7), L({ identity: {} }), L([]), '{ not json']) {
+    for (const text of [
+      declares(''),
+      declares(7),
+      L({ identity: {} }),
+      L([]),
+      '{ not json',
+    ]) {
       passport(api, text);
       expect(await projects()).toEqual([undefined, undefined, undefined]);
     }
@@ -643,14 +733,20 @@ test('a project is what the checkout declares, never what a name suggests', asyn
     passport(api, declares('borealis'));
     expect(await projects()).toEqual(['borealis', 'borealis', undefined]);
 
-    const ask = (query: string) => whoisFleet(m, query, { local: true, sessions: registry });
+    const ask = (query: string) =>
+      whoisFleet(m, query, { local: true, sessions: registry });
     const answer = await ask('host-a:agent-core');
     expect(WhoisAnswerSchema.parse(answer)).toEqual(answer);
     expect(answer.session?.project).toBe('borealis');
     expect(answerLines(answer, Date.now())).toContain('  project       borealis');
-    expect(answerLines(await ask('host-a:agent-plain'), Date.now())).toContain('  project       -');
+    expect(answerLines(await ask('host-a:agent-plain'), Date.now())).toContain(
+      '  project       -',
+    );
     // A conversation no session reads is in a directory too.
-    expect((await ask(REMOVED)).conversation).toMatchObject({ dir: api, project: 'borealis' });
+    expect((await ask(REMOVED)).conversation).toMatchObject({
+      dir: api,
+      project: 'borealis',
+    });
   });
 });
 
@@ -659,11 +755,13 @@ test('the stream says a session again when its repository declares another proje
     const events: WhoisEvent[] = [];
     const stop = followIdentities(m, sessionsOnly(events), {
       recheckMs: 20,
-      sessions: () => [sessions[0] as Session],
+      sessions: () => [present(sessions[0], 'sessions[0]')],
     });
     try {
       await until('the session announced', () => events.length === 1);
-      expect(events[0]?.event === 'session' && 'project' in events[0].session).toBe(false);
+      expect(events[0]?.event === 'session' && 'project' in events[0].session).toBe(
+        false,
+      );
       passport(api, declares('atlas'));
       await until('the project announced', () => events.length === 2);
       expect(events[1]?.event === 'session' && events[1].session.project).toBe('atlas');
@@ -680,7 +778,15 @@ test('what the user wrote carries the project, and --project finds it by that na
     const search = (...args: string[]) =>
       searchFleet(
         m,
-        parseSearch(['--since', '2026-01-01', '--role', 'user', '--json', '--full', ...args]),
+        parseSearch([
+          '--since',
+          '2026-01-01',
+          '--role',
+          'user',
+          '--json',
+          '--full',
+          ...args,
+        ]),
         undefined,
         sessions,
       );
@@ -698,12 +804,17 @@ test('what the user wrote carries the project, and --project finds it by that na
     expect(said.matches.map((match) => [match.repository, match.project])).toEqual(
       said.matches.map(() => ['acme/api', 'atlas']),
     );
-    expect(said.conversations.map((entry) => [entry.project, entry.sample.project])).toEqual(
-      said.conversations.map(() => ['atlas', 'atlas']),
-    );
+    expect(
+      said.conversations.map((entry) => [entry.project, entry.sample.project]),
+    ).toEqual(said.conversations.map(() => ['atlas', 'atlas']));
     expect((await search('--local', '--project', 'ATLAS')).total).toBe(5);
     expect((await search('--local', '--project', 'borealis')).total).toBe(0);
   });
+});
+
+const ObjectShape = z.looseObject({
+  properties: z.record(z.string(), z.unknown()),
+  required: z.array(z.string()),
 });
 
 test('both published schemas describe the project as a field that may be absent', () => {
@@ -712,24 +823,23 @@ test('both published schemas describe the project as a field that may be absent'
     minLength: 1,
     description: expect.stringContaining('identity.project'),
   };
-  const shape = (schema: unknown) => schema as { properties: never; required: string[] };
-  const answer = shape(COMMAND_SCHEMAS.whois().answer);
+  const shape = (schema: unknown) => ObjectShape.parse(schema);
+  const items = (schema: unknown) =>
+    shape(z.looseObject({ items: z.unknown() }).parse(schema).items);
   const session = shape(
-    (answer.properties as { session: { anyOf: unknown[] } }).session.anyOf.find(
-      (option) => (option as { type: string }).type === 'object',
-    ),
+    z
+      .looseObject({ anyOf: z.array(z.looseObject({ type: z.string() })) })
+      .parse(shape(COMMAND_SCHEMAS.whois().answer).properties.session)
+      .anyOf.find((option) => option.type === 'object'),
   );
-  expect((session.properties as { project: object }).project).toMatchObject(field);
+  expect(session.properties.project).toMatchObject(field);
   expect(session.required).toContain('repository');
   expect(session.required).not.toContain('project');
   const search = shape(z.toJSONSchema(CorpusSearchJsonSchema));
-  const match = shape((search.properties as { matches: { items: unknown } }).matches.items);
-  expect((match.properties as { project: object }).project).toMatchObject(field);
+  const match = items(search.properties.matches);
+  expect(match.properties.project).toMatchObject(field);
   expect(match.required).not.toContain('project');
-  const talk = shape(
-    (search.properties as { conversations: { items: unknown } }).conversations.items,
-  );
-  expect((talk.properties as { project: object }).project).toMatchObject(field);
+  expect(items(search.properties.conversations).properties.project).toMatchObject(field);
 });
 
 test('a source that says nothing is named by the working half beside it', async () => {
@@ -742,7 +852,10 @@ test('a source that says nothing is named by the working half beside it', async 
     mkdirSync(other, { recursive: true });
     const project = async () => (await sessionIdentities(m, sessions))[0]?.project;
     const halfDeclares = (source: string, name: unknown) =>
-      passport(half, L({ identity: { project: name }, source: { repositoryId: source } }));
+      passport(
+        half,
+        L({ identity: { project: name }, source: { repositoryId: source } }),
+      );
 
     // A neighbour by name only is not a half of anything.
     expect(await project()).toBeUndefined();
@@ -787,7 +900,11 @@ test('a source that says nothing is named by the working half beside it', async 
     // A session opened on the folder the halves sit in belongs to what both of them resolve to;
     // a folder is not a checkout, so it has no repository.
     const onFolder = async () =>
-      (await sessionIdentities(m, [makeSession({ name: 'agent-f', uuid: FOREIGN, dir: work })]))[0];
+      (
+        await sessionIdentities(m, [
+          makeSession({ name: 'agent-f', uuid: FOREIGN, dir: work }),
+        ])
+      )[0];
     rmSync(other, { recursive: true });
     expect(await onFolder()).toMatchObject({ repository: null, project: 'atlas' });
     expect(Bun.spawnSync(['git', 'init', '-q', half]).exitCode).toBe(0);
@@ -824,7 +941,10 @@ test('a source that says nothing is named by the working half beside it', async 
     expect(Bun.spawnSync(['git', 'init', '-q', stranger]).exitCode).toBe(0);
     passport(stranger, declares('borealis'));
     expect(
-      (await sessionIdentities(m, sessions))[0]?.checkouts?.map((row) => [row.dir, row.role]),
+      (await sessionIdentities(m, sessions))[0]?.checkouts?.map((row) => [
+        row.dir,
+        row.role,
+      ]),
     ).toEqual([
       [api, 'source'],
       [half, 'product-companion'],
@@ -834,7 +954,9 @@ test('a source that says nothing is named by the working half beside it', async 
     expect(
       'checkouts' in
         ((
-          await sessionIdentities(m, [makeSession({ name: 'agent-p', uuid: FOREIGN, dir: root })])
+          await sessionIdentities(m, [
+            makeSession({ name: 'agent-p', uuid: FOREIGN, dir: root }),
+          ])
         )[0] ?? {}),
     ).toBe(false);
 
@@ -845,7 +967,9 @@ test('a source that says nothing is named by the working half beside it', async 
       undefined,
       sessions,
     );
-    expect(new Set(said.matches.map((match) => match.project))).toEqual(new Set(['atlas']));
+    expect(new Set(said.matches.map((match) => match.project))).toEqual(
+      new Set(['atlas']),
+    );
   });
 });
 
@@ -853,12 +977,20 @@ test('a remote added to a checkout is seen without starting again', async () => 
   await fleet(async ({ root }) => {
     const fresh = join(root, 'work', 'fresh');
     mkdirSync(fresh, { recursive: true });
-    expect(await repositoryOf(fresh)).toBeNull();
+    expect((await directoryProject(fresh)).repository).toBeNull();
     expect(Bun.spawnSync(['git', 'init', '-q', fresh]).exitCode).toBe(0);
-    expect(await repositoryOf(fresh)).toBeNull();
-    const add = ['git', '-C', fresh, 'remote', 'add', 'origin', 'git@example.com:acme/fresh.git'];
+    expect((await directoryProject(fresh)).repository).toBeNull();
+    const add = [
+      'git',
+      '-C',
+      fresh,
+      'remote',
+      'add',
+      'origin',
+      'git@example.com:acme/fresh.git',
+    ];
     expect(Bun.spawnSync(add).exitCode).toBe(0);
-    expect(await repositoryOf(join(fresh))).toBe('acme/fresh');
+    expect((await directoryProject(join(fresh))).repository).toBe('acme/fresh');
     // A worktree's root holds a `.git` file, and is a checkout of the same repository.
     const tree = join(root, 'work', 'fresh-tree');
     const env = {
@@ -869,11 +1001,15 @@ test('a remote added to a checkout is seen without starting again', async () => 
       GIT_COMMITTER_EMAIL: 'a@example.com',
     };
     expect(
-      Bun.spawnSync(['git', '-C', fresh, 'commit', '-q', '--allow-empty', '-m', 'first'], { env })
-        .exitCode,
+      Bun.spawnSync(
+        ['git', '-C', fresh, 'commit', '-q', '--allow-empty', '-m', 'first'],
+        { env },
+      ).exitCode,
     ).toBe(0);
-    expect(Bun.spawnSync(['git', '-C', fresh, 'worktree', 'add', '-q', tree]).exitCode).toBe(0);
-    expect(await repositoryOf(tree)).toBe('acme/fresh');
+    expect(
+      Bun.spawnSync(['git', '-C', fresh, 'worktree', 'add', '-q', tree]).exitCode,
+    ).toBe(0);
+    expect((await directoryProject(tree)).repository).toBe('acme/fresh');
     // Its remotes are the repository's: a change there is seen from the worktree too.
     const moved = [
       'git',
@@ -885,13 +1021,19 @@ test('a remote added to a checkout is seen without starting again', async () => 
       'git@example.com:acme/moved.git',
     ];
     expect(Bun.spawnSync(moved).exitCode).toBe(0);
-    expect(await repositoryOf(tree)).toBe('acme/moved');
+    expect((await directoryProject(tree)).repository).toBe('acme/moved');
   });
 });
 
 const MARK = 'ticket ([a-z0-9]{8})\\s*$';
 /** A user message as the provider writes it, under an id the test chooses. */
-const said = (uuid: string, sessionId: string, cwd: string, text: string, at: string): string =>
+const said = (
+  uuid: string,
+  sessionId: string,
+  cwd: string,
+  text: string,
+  at: string,
+): string =>
   L({
     type: 'user',
     uuid,
@@ -953,7 +1095,12 @@ test('a marked message is answered with every place it arrived, and when it firs
     expect(answer.matches.length).toBe(1);
     const places = answer.receipts?.marks.map(({ mark, deliveries }) => [
       mark,
-      ...deliveries.map((row) => [row.ofSession, row.session, row.receivedAt, row.messageId]),
+      ...deliveries.map((row) => [
+        row.ofSession,
+        row.session,
+        row.receivedAt,
+        row.messageId,
+      ]),
     ]);
     expect(places).toEqual([
       // The first message that carries it, not the repeat; the copy is the same delivery, kept
@@ -989,7 +1136,7 @@ test('a marked message is answered with every place it arrived, and when it firs
       stored,
       1,
     );
-    expect(dealt.receipts).toEqual(alone.receipts as never);
+    expect(dealt.receipts).toEqual(alone.receipts);
     expect(dealt.receipts?.marks.map((entry) => entry.deliveries.length)).toEqual([2, 1]);
     // A pattern without a group is its own mark; without the mode there are no receipts at all.
     const whole = await searchFleet(
@@ -1001,10 +1148,16 @@ test('a marked message is answered with every place it arrived, and when it firs
     expect(whole.receipts?.marks.map((entry) => entry.mark)).toEqual(['ticket cccc3333']);
     expect('receipts' in (await search('--json'))).toBe(false);
     const lines = receiptLines(answer, Date.parse('2026-09-02T12:00:00.000Z'));
-    expect(lines.filter((line) => /^(aaaa1111|bbbb2222|\s+\S)/.test(line)).length).toBe(3);
+    expect(lines.filter((line) => /^(aaaa1111|bbbb2222|\s+\S)/.test(line)).length).toBe(
+      3,
+    );
     expect(lines).toContain('2 mark(s), 3 place(s)');
-    expect(() => parseSearch(['--since', '1d', '--receipts'])).toThrow('--receipts is where');
-    expect(() => parseSearch([MARK, '--map', '--receipts'])).toThrow('--receipts is where');
+    expect(() => parseSearch(['--since', '1d', '--receipts'])).toThrow(
+      '--receipts is where',
+    );
+    expect(() => parseSearch([MARK, '--map', '--receipts'])).toThrow(
+      '--receipts is where',
+    );
   });
 });
 
@@ -1063,9 +1216,9 @@ test('a delivery says who sent the marked message: a person, a letter that quote
       storedConversations(m, sessions),
       1,
     );
-    expect(blind.receipts?.marks.every((entry) => !('sender' in (entry.deliveries[0] ?? {})))).toBe(
-      true,
-    );
+    expect(
+      blind.receipts?.marks.every((entry) => !('sender' in (entry.deliveries[0] ?? {}))),
+    ).toBe(true);
   });
 });
 
@@ -1079,7 +1232,14 @@ test('receipts are bounded, say so, and merge across machines that may not know 
       L({ type: 'custom-title', customTitle: 'host-a-agent-a', sessionId: NOW }),
       said('m-1', NOW, api, many.join(' '), '2026-09-02T10:00:00.000Z'),
     ]);
-    const opts = parseSearch(['k(\\d{6})', '--role', 'user', '--receipts', '--json', '--local']);
+    const opts = parseSearch([
+      'k(\\d{6})',
+      '--role',
+      'user',
+      '--receipts',
+      '--json',
+      '--local',
+    ]);
     const bounded = await searchFleet(m, opts, undefined, sessions);
     expect([bounded.receipts?.marks.length, bounded.receipts?.truncated]).toEqual([
       RECEIPT_MARKS_MAX,
@@ -1096,7 +1256,7 @@ test('receipts are bounded, say so, and merge across machines that may not know 
       sessions,
     );
     const from = (machine: string, receipts: boolean) => {
-      const moved = JSON.parse(JSON.stringify(here).replaceAll('host-a', machine)) as typeof here;
+      const moved = JSON.parse(JSON.stringify(here).replaceAll('host-a', machine));
       if (!receipts) {
         delete moved.receipts;
         delete moved.query.receipts;
@@ -1120,7 +1280,11 @@ test('receipts are bounded, say so, and merge across machines that may not know 
       sessions,
     );
     expect(asked.every((argv) => argv.includes('--receipts'))).toBe(true);
-    expect(answer.machines.map((row) => row.status)).toEqual(['searched', 'searched', 'searched']);
+    expect(answer.machines.map((row) => row.status)).toEqual([
+      'searched',
+      'searched',
+      'searched',
+    ]);
     expect(
       answer.receipts?.marks.map((entry) => entry.deliveries.map((row) => row.machine)),
     ).toEqual([['host-a', 'host-b']]);
@@ -1131,11 +1295,14 @@ test('the stream follows every machine, and one that stops answering loses no se
   await fleet(async ({ m, sessions }) => {
     const fleetOf = { ...m, fleet: { 'host-b': 'b.example' } };
     const there = async (name: string, dir: string) =>
-      (
-        await sessionIdentities({ ...m, rcPrefix: 'host-b' }, [
-          makeSession({ name, uuid: FOREIGN, dir }),
-        ])
-      )[0] as SessionIdentity;
+      present(
+        (
+          await sessionIdentities({ ...m, rcPrefix: 'host-b' }, [
+            makeSession({ name, uuid: FOREIGN, dir }),
+          ])
+        )[0],
+        '( await sessionIdentities({ ...m, rcPref',
+      );
     // The other machine has a session of the same NAME as one here, and one of its own.
     let remote: SessionIdentity[] | null = [
       await there('agent-a', '/srv/api'),
@@ -1146,7 +1313,7 @@ test('the stream follows every machine, and one that stops answering loses no se
     const stop = followIdentities(fleetOf, (event) => events.push(event), {
       recheckMs: 20,
       peerEveryMs: 20,
-      sessions: () => [sessions[0] as Session],
+      sessions: () => [present(sessions[0], 'sessions[0]')],
       runPeer: async (_m, machine, _alias, argv) => {
         asked.push(argv);
         const known = parseKnown(argv[argv.indexOf('--known') + 1]);
@@ -1198,13 +1365,12 @@ test('the stream follows every machine, and one that stops answering loses no se
       expect(events.length).toBe(5);
 
       // The other machine's session moves; this machine's session of the same name does not.
-      remote = [await there('agent-a', '/srv/moved'), remote[1] as SessionIdentity];
+      remote = [await there('agent-a', '/srv/moved'), present(remote[1], 'remote[1]')];
       await until('the move announced', () => events.length === 6);
       const moved = events[5];
-      expect(moved?.event === 'session' && [moved.session.address, moved.session.dir]).toEqual([
-        'host-b:agent-a',
-        '/srv/moved',
-      ]);
+      expect(
+        moved?.event === 'session' && [moved.session.address, moved.session.dir],
+      ).toEqual(['host-b:agent-a', '/srv/moved']);
 
       // It stops answering: said once, with the reason, and none of its sessions is called gone.
       const whenUp = remote;
@@ -1220,7 +1386,7 @@ test('the stream follows every machine, and one that stops answering loses no se
       expect(events.length).toBe(7);
 
       // It answers again without one session: that one is gone, and the machine is read again.
-      remote = [whenUp[0] as SessionIdentity];
+      remote = [present(whenUp[0], 'whenUp[0]')];
       await until('the return announced', () => events.length === 9);
       expect(said().slice(7)).toEqual(['gone host-b:agent-b', 'machine host-b asked']);
     } finally {
@@ -1234,7 +1400,7 @@ test('the stream follows every machine, and one that stops answering loses no se
       local: true,
       recheckMs: 20,
       peerEveryMs: 20,
-      sessions: () => [sessions[0] as Session],
+      sessions: () => [present(sessions[0], 'sessions[0]')],
       runPeer: async () => {
         throw new Error('a local follower asked another machine');
       },
@@ -1257,15 +1423,25 @@ test('a machine answers another about its sessions by change', async () => {
     const first = Answer.parse(await peerIdentitiesAnswer(m, []));
     expect(first.machine).toBe('host-a');
     const rows = z.array(SessionIdentitySchema).parse(unpack(first.sessions, {}));
-    expect(rows.map((row) => row.address)).toEqual(['host-a:agent-a', 'host-a:agent-a-two']);
+    expect(rows.map((row) => row.address)).toEqual([
+      'host-a:agent-a',
+      'host-a:agent-a-two',
+    ]);
     // Asked again by a reader that holds them, it sends the names of the rows and no row.
     const again = Answer.parse(await peerIdentitiesAnswer(m, first.sessions.refs));
-    expect([again.sessions.refs, again.sessions.items]).toEqual([first.sessions.refs, {}]);
+    expect([again.sessions.refs, again.sessions.items]).toEqual([
+      first.sessions.refs,
+      {},
+    ]);
   });
 });
 
 test('only a continued Claude session carries copies: a Codex line number is not a message', () => {
-  const at = (provider: 'claude' | 'codex', address: string, ofSession: string | null) => ({
+  const at = (
+    provider: 'claude' | 'codex',
+    address: string,
+    ofSession: string | null,
+  ) => ({
     address,
     provider,
     threadId: address,
@@ -1288,23 +1464,28 @@ test('only a continued Claude session carries copies: a Codex line number is not
     'thread-1',
     'thread-2',
   ]);
-  expect(merged([at('codex', 'thread-1', 'agent-a'), at('codex', 'thread-2', 'agent-a')])).toEqual([
-    'thread-1',
-    'thread-2',
-  ]);
+  expect(
+    merged([at('codex', 'thread-1', 'agent-a'), at('codex', 'thread-2', 'agent-a')]),
+  ).toEqual(['thread-1', 'thread-2']);
   // Two conversations nobody owns are two, whatever their ids; one session's copy is one.
-  expect(merged([at('claude', 'c-1', null), at('claude', 'c-2', null)])).toEqual(['c-1', 'c-2']);
-  expect(merged([at('claude', 'c-1', 'agent-a'), at('claude', 'c-2', 'agent-b')])).toEqual([
+  expect(merged([at('claude', 'c-1', null), at('claude', 'c-2', null)])).toEqual([
     'c-1',
     'c-2',
   ]);
-  expect(merged([at('claude', 'c-1', 'agent-a'), at('claude', 'c-2', 'agent-a')])).toEqual(['c-1']);
+  expect(
+    merged([at('claude', 'c-1', 'agent-a'), at('claude', 'c-2', 'agent-b')]),
+  ).toEqual(['c-1', 'c-2']);
+  expect(
+    merged([at('claude', 'c-1', 'agent-a'), at('claude', 'c-2', 'agent-a')]),
+  ).toEqual(['c-1']);
 });
 
 /** The answers with the times a read takes left out: two reads of one store differ in nothing else. */
 const timeless = <T extends { machines: readonly object[] }>(answer: T): T => ({
   ...answer,
-  machines: answer.machines.map((row) => ('elapsedMs' in row ? { ...row, elapsedMs: 0 } : row)),
+  machines: answer.machines.map((row) =>
+    'elapsedMs' in row ? { ...row, elapsedMs: 0 } : row,
+  ),
 });
 
 test('a program asks the daemon by name and gets the object the command prints', async () => {
@@ -1334,9 +1515,9 @@ test('a program asks the daemon by name and gets the object the command prints',
     const client = createControlClient({ socket: controlSocket(m) });
     try {
       // Each answer is the one the command builds, by the same function.
-      expect(await client['identity.whois']({ query: 'host-a-agent-a', local: true })).toEqual(
-        await whoisFleet(m, 'host-a-agent-a', { local: true }),
-      );
+      expect(
+        await client['identity.whois']({ query: 'host-a-agent-a', local: true }),
+      ).toEqual(await whoisFleet(m, 'host-a-agent-a', { local: true }));
       expect(await client['identity.list']({ local: true })).toEqual(
         await whoisAll(m, { local: true }),
       );
@@ -1370,7 +1551,9 @@ test('a program asks the daemon by name and gets the object the command prints',
         ['control', 'receipts', streamed.total, 'stitchmux/service@host-a'],
       ]);
       // A stream that stops before its last frame is not an answer, and is not read as one.
-      await expect(collectSearch(frames.slice(0, -1))).rejects.toBeInstanceOf(SearchStreamCutError);
+      await expect(collectSearch(frames.slice(0, -1))).rejects.toBeInstanceOf(
+        SearchStreamCutError,
+      );
       // A caller that leaves ends the process that was reading for it.
       const searching = (): string[] =>
         Bun.spawnSync(['pgrep', '-P', String(process.pid), '-f', '_operation'])
@@ -1398,7 +1581,10 @@ test('a program asks the daemon by name and gets the object the command prints',
       const identity = await client.identity();
       expect(identity.server).toBeDefined();
       for (const [operation, digest] of Object.entries(identity.client.operations))
-        expect([operation, identity.server?.operations[operation]]).toEqual([operation, digest]);
+        expect([operation, identity.server?.operations[operation]]).toEqual([
+          operation,
+          digest,
+        ]);
       expect(Object.keys(identity.client.operations)).toEqual(
         expect.arrayContaining(['control.identity.whois', 'control-events.search']),
       );
@@ -1410,9 +1596,12 @@ test('a program asks the daemon by name and gets the object the command prints',
         })(),
       ).rejects.toBeDefined();
 
-      const message = await client['message.read']({ address: 'host-a:agent-a', messageId: 'p-1' });
+      const message = await client['message.read']({
+        address: 'host-a:agent-a',
+        messageId: 'p-1',
+      });
       expect(message).toEqual({
-        ...(await readExactMessage(m, sessions[0] as Session, 'p-1')),
+        ...(await readExactMessage(m, present(sessions[0], 'sessions[0]'), 'p-1')),
         observedAt: message.observedAt,
       });
       expect(message.message?.sender.verdict).toBe('person');
@@ -1427,7 +1616,10 @@ test('a program asks the daemon by name and gets the object the command prints',
         ['host-a', null, true],
       ]);
       expect(fleetNow.machines[0]?.sessions.map((row) => row.name).sort()).toEqual(
-        (await fleetAnswer(m)).machines[0]?.sessions.map((row) => row.name).sort() as string[],
+        present(
+          (await fleetAnswer(m)).machines[0]?.sessions.map((row) => row.name).sort(),
+          '(await fleetAnswer(m)).machines[0]?.sess',
+        ),
       );
       expect(fleetNow.machines[0]?.sessions.length).toBe(sessions.length);
 
@@ -1453,17 +1645,25 @@ test('a program asks the daemon by name and gets the object the command prints',
         if (event.event === 'machine') break;
       }
       abort.abort();
-      expect(events.filter((event) => event.event === 'session').length).toBe(sessions.length);
-      expect(events.at(-1)).toEqual({ event: 'machine', machine: 'host-a', status: 'asked' });
+      expect(events.filter((event) => event.event === 'session').length).toBe(
+        sessions.length,
+      );
+      expect(events.at(-1)).toEqual({
+        event: 'machine',
+        machine: 'host-a',
+        status: 'asked',
+      });
 
       // Managing a session by name: keys are typed and recorded as stitchmux's, a stop says what it
       // found, a removal takes the session out of the registry and leaves its history.
-      const target = managedPeer(m.rcPrefix, sessions[0] as Session);
+      const target = managedPeer(m.rcPrefix, present(sessions[0], 'sessions[0]'));
       expect(await client['session.keys']({ target, text: '/compact' })).toEqual({
         target,
         accepted: true,
       });
-      expect(sentKeysOf(m, 'agent-a').map((row) => row.by)).toEqual(['stitchmux:host-a:cli']);
+      expect(sentKeysOf(m, 'agent-a').map((row) => row.by)).toEqual([
+        'stitchmux:host-a:cli',
+      ]);
       expect(await client['session.stop']({ target })).toMatchObject({ accepted: true });
       expect(await client['session.remove']({ target })).toMatchObject({
         accepted: true,
@@ -1509,12 +1709,16 @@ test("while a search reads gigabytes, the daemon's session list answers in its o
     const server = createControlServer(m, publisher);
     const client = createControlClient({ socket: controlSocket(m) });
     const searching = (): boolean =>
-      Bun.spawnSync(['pgrep', '-P', String(process.pid), '-f', '_operation']).stdout.length > 0;
+      Bun.spawnSync(['pgrep', '-P', String(process.pid), '-f', '_operation']).stdout
+        .length > 0;
     try {
       let ended = false;
       const search = (async () => {
         const frames: SearchFrame[] = [];
-        for await (const frame of await client.search({ pattern: 'zz-never-said', machines: [] }))
+        for await (const frame of await client.search({
+          pattern: 'zz-never-said',
+          machines: [],
+        }))
           frames.push(frame);
         ended = true;
         return frames;

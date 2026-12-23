@@ -5,10 +5,11 @@ import { join } from 'node:path';
 import { observeProcessInstance } from 'stitchkit/process';
 import { processSnapshot } from '../src/external/processes.ts';
 import { holdProcess, terminateProcesses } from '../src/external/terminate.ts';
-import { startDirectSupervisor, stopSessionHost } from '../src/session/host.ts';
+import { startDirectSupervisor } from '../src/session/directHost.ts';
+import { stopSessionHost } from '../src/session/host.ts';
 import { appendSession } from '../src/session/registry.ts';
 import { tmuxArgv } from '../src/tmux/argv.ts';
-import { hasSession, killSession, newSession } from '../src/tmux/tmux.ts';
+import { hasTmuxSession, killTmuxSession, newTmuxSession } from '../src/tmux/tmux.ts';
 import { run } from '../src/util/spawn.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
@@ -27,7 +28,10 @@ test('a replaced PID and the calling process are never signalled', async () => {
     const self = await observeProcessInstance(process.pid);
     if (!held || self.state !== 'observed') throw new Error('missing process identity');
     const result = await terminateProcesses([
-      { pid: held.pid, instance: { ...held.instance, startId: `${held.instance.startId}0` } },
+      {
+        pid: held.pid,
+        instance: { ...held.instance, startId: `${held.instance.startId}0` },
+      },
       { pid: process.pid, instance: self.instance },
     ]);
     expect(result).toEqual({ killedPids: [], remainingPids: [] });
@@ -42,7 +46,11 @@ test('a monitor in the original group is reaped when its leader finishes closing
   const dir = mkdtempSync(join(tmpdir(), 'smx-closing-'));
   const tmuxBin = Bun.which('tmux');
   if (!tmuxBin) throw new Error('tmux is required');
-  const m = makeMachine({ stateDir: dir, tmuxBin, tmuxSocket: `smx-closing-${process.pid}` });
+  const m = makeMachine({
+    stateDir: dir,
+    tmuxBin,
+    tmuxSocket: `smx-closing-${process.pid}`,
+  });
   const script = join(dir, 'owner.ts');
   const file = join(dir, 'monitor.log');
   writeFileSync(file, '');
@@ -56,15 +64,21 @@ test('a monitor in the original group is reaped when its leader finishes closing
     setInterval(() => {}, 1000);
   `,
   );
-  const watcher = () => processSnapshot()?.find((r) => r.command.includes(`tail -n +1 -F ${file}`));
+  const watcher = () =>
+    processSnapshot()?.find((r) => r.command.includes(`tail -n +1 -F ${file}`));
   try {
-    await newSession(m, 'agent-a', dir, [process.execPath, script, file]);
+    await newTmuxSession(m, 'agent-a', dir, [process.execPath, script, file]);
     await waitFor('monitor in original group', () => {
       const row = watcher();
       return row !== undefined && row.ppid > 1 && row.processGroup === row.ppid;
     });
-    expect(await killSession(m, 'agent-a', 2000)).toEqual({ killed: true, lingering: null });
-    expect(processSnapshot()?.some((r) => r.command.includes(`tail -n +1 -F ${file}`))).toBe(false);
+    expect(await killTmuxSession(m, 'agent-a', 2000)).toEqual({
+      killed: true,
+      lingering: null,
+    });
+    expect(
+      processSnapshot()?.some((r) => r.command.includes(`tail -n +1 -F ${file}`)),
+    ).toBe(false);
   } finally {
     Bun.spawnSync(tmuxArgv(m, 'kill-server'), { stderr: 'ignore' });
     const row = watcher();
@@ -120,15 +134,21 @@ for (const host of ['tmux', 'direct']) {
     try {
       await appendSession(m, session);
       if (host === 'direct') {
-        await startDirectSupervisor(m, { name: session.name, dir, sessionId: session.uuid, cmd });
+        await startDirectSupervisor(m, {
+          name: session.name,
+          dir,
+          sessionId: session.uuid,
+          cmd,
+        });
       } else {
-        await newSession(m, session.name, dir, cmd);
+        await newTmuxSession(m, session.name, dir, cmd);
       }
       await waitFor('detached tail', () => {
         if (!existsSync(pidFile)) return false;
         monitor = Number(readFileSync(pidFile, 'utf8').trim());
         const row = processSnapshot()?.find((r) => r.pid === monitor);
-        if (!row?.command.includes(file) || !row.command.includes('tail -n +1 -F')) return false;
+        if (!row?.command.includes(file) || !row.command.includes('tail -n +1 -F'))
+          return false;
         shell = row.ppid;
         return shell > 1 && shell === row.processGroup;
       });
@@ -136,7 +156,12 @@ for (const host of ['tmux', 'direct']) {
         expect((await stopSessionHost(m, session.name)).killed).toBe(true);
       } else {
         const result = await run(
-          [process.execPath, join(import.meta.dir, '../src/cli.ts'), 'restart', session.name],
+          [
+            process.execPath,
+            join(import.meta.dir, '../src/cli.ts'),
+            'restart',
+            session.name,
+          ],
           {
             env: { ...process.env, STITCHMUX_CONFIG: config, STITCHMUX_STATE_DIR: dir },
             timeoutMs: 15_000,
@@ -145,7 +170,8 @@ for (const host of ['tmux', 'direct']) {
         expect(result.code, result.stderr).toBe(0);
         expect(result.stdout).toContain('restarting agent-a');
         await waitFor('replacement session', async () => {
-          if (!existsSync(replacement) || !(await hasSession(m, session.name))) return false;
+          if (!existsSync(replacement) || !(await hasTmuxSession(m, session.name)))
+            return false;
           const pid = Number(readFileSync(replacement, 'utf8'));
           return (
             processSnapshot()?.some(
@@ -158,7 +184,9 @@ for (const host of ['tmux', 'direct']) {
       expect(after).not.toBeNull();
       expect(after?.some((row) => row.pid === neighbor.pid)).toBe(true);
       expect(
-        after?.filter((row) => row.pid === monitor || row.pid === shell).map((row) => row.pid),
+        after
+          ?.filter((row) => row.pid === monitor || row.pid === shell)
+          .map((row) => row.pid),
       ).toEqual([]);
     } finally {
       neighbor.kill();
@@ -176,7 +204,8 @@ for (const host of ['tmux', 'direct']) {
           }
         }
       }
-      if (host === 'tmux') Bun.spawnSync(tmuxArgv(m, 'kill-server'), { stderr: 'ignore' });
+      if (host === 'tmux')
+        Bun.spawnSync(tmuxArgv(m, 'kill-server'), { stderr: 'ignore' });
       else await stopSessionHost(m, session.name);
       rmSync(dir, { recursive: true, force: true });
     }

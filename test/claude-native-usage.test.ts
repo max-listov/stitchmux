@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test';
-import { NativeProjection, nativeUsageFromTurn } from '../src/agent/claude/native/projection.ts';
+import {
+  ClaudeNativeProjection,
+  nativeUsageFromTurn,
+} from '../src/agent/claude/native/projection.ts';
+import { standIn } from './helpers/present.ts';
 
 test('turn usage sums per-model additive deltas from stitchkit without fabricating absent counters', () => {
   const mapped = nativeUsageFromTurn({
@@ -27,7 +31,9 @@ test('a genuine zero survives, while absent modelUsageDelta returns null', () =>
   expect(
     nativeUsageFromTurn({
       turnId: 'turn-1',
-      modelUsageDelta: { sonnet: { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 500 } },
+      modelUsageDelta: {
+        sonnet: { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 500 },
+      },
     }),
   ).toMatchObject({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 500 });
   expect(nativeUsageFromTurn({ turnId: 'turn-1' })).toBeNull();
@@ -35,15 +41,15 @@ test('a genuine zero survives, while absent modelUsageDelta returns null', () =>
 
 test('a completed turn reports its per-turn spend into the content stream and keeps terminal usage null', () => {
   const calls: unknown[][] = [];
-  const projection = new NativeProjection();
+  const projection = new ClaudeNativeProjection();
   projection.turnId = 'turn-1';
-  projection.content = {
+  projection.content = standIn({
     buffer: {
       lifecycle: (...args: unknown[]) => calls.push(args),
       completeText: () => undefined,
     },
     publish: () => undefined,
-  } as never;
+  });
   projection.applyTurnUsage({
     turnId: 'turn-1',
     modelUsageDelta: { 'claude-x': { inputTokens: 10, outputTokens: 4 } },
@@ -64,5 +70,7 @@ test('a completed turn reports its per-turn spend into the content stream and ke
     inputTokens: 10,
     outputTokens: 4,
   });
-  expect(projection.items.filter((item) => item.kind === 'terminal')[0]?.usage).toBeNull();
+  expect(
+    projection.items.filter((item) => item.kind === 'terminal')[0]?.usage,
+  ).toBeNull();
 });

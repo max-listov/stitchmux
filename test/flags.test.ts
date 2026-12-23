@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { parseFlags, UsageError } from '../src/commands/flags.ts';
+import { instance } from './helpers/present.ts';
 
 /**
  * The one reader of command lines. What it must never do is the thing the per-command parsers did:
@@ -38,23 +39,33 @@ test('flags, values and positionals come apart the same way for every command', 
 test('a word starting with a single dash is an argument unless it is a declared short flag', () => {
   const flags = parseFlags('wait', ['agent-a', '-q']);
   expect(flags.bool('quiet')).toBe(true);
-  expect(() => parseFlags('wait', ['agent-a', '-x'], [1, 1])).toThrow("unexpected argument '-x'");
+  expect(() => parseFlags('wait', ['agent-a', '-x'], [1, 1])).toThrow(
+    "unexpected argument '-x'",
+  );
   expect(parseFlags('logs', ['--', '--json']).positionals).toEqual(['--json']);
 });
 
 test('what cannot be read is refused by name, never answered', () => {
-  const refused = (args: string[], verb = 'transcript', arity: [number, number] = [0, 9]) => {
+  const refused = (
+    args: string[],
+    verb = 'transcript',
+    arity: [number, number] = [0, 9],
+  ) => {
     try {
       parseFlags(verb, args, arity);
     } catch (error) {
       expect(error).toBeInstanceOf(UsageError);
-      return (error as Error).message.split('\n')[0];
+      return instance(error, Error).message.split('\n')[0];
     }
     return 'accepted';
   };
   expect(refused(['a', '--tial', '5'])).toBe("Unknown option '--tial'");
-  expect(refused(['a', '--tail', 'abc'])).toBe("--tail expects a whole number from 1, got 'abc'");
-  expect(refused(['a', '--limit', '0'])).toBe("--limit expects a whole number from 1, got '0'");
+  expect(refused(['a', '--tail', 'abc'])).toBe(
+    "--tail expects a whole number from 1, got 'abc'",
+  );
+  expect(refused(['a', '--limit', '0'])).toBe(
+    "--limit expects a whole number from 1, got '0'",
+  );
   expect(refused(['a', '--grep'])).toBe('--grep needs a value');
   expect(refused(['a', '--grep', '--json'])).toBe('--grep needs a value');
   expect(refused(['a', '--json=yes'])).toBe("Option '--json' does not take an argument");

@@ -1,4 +1,8 @@
-import { CONTENT_FILE_MAX_BYTES, CONTENT_MAX_RECORDS, type ContentRecord } from './schema.ts';
+import {
+  CONTENT_FILE_MAX_BYTES,
+  CONTENT_MAX_RECORDS,
+  type ContentRecord,
+} from './schema.ts';
 
 export interface SavedHistoryBinding {
   readonly messageId: string;
@@ -106,7 +110,12 @@ export function createSavedHistoryCollector() {
   function recordTurnModel(turnId: string, model: string, provider?: string): void {
     const trimmedTurn = turnId.trim();
     const trimmedModel = model.trim();
-    if (!trimmedTurn || trimmedTurn.length > 256 || !trimmedModel || trimmedModel.length > 256) {
+    if (
+      !trimmedTurn ||
+      trimmedTurn.length > 256 ||
+      !trimmedModel ||
+      trimmedModel.length > 256
+    ) {
       return;
     }
     const trimmedProvider = provider?.trim();
@@ -114,7 +123,9 @@ export function createSavedHistoryCollector() {
     turnModels.set(trimmedTurn, {
       turnId: trimmedTurn,
       model: trimmedModel,
-      ...(trimmedProvider && trimmedProvider.length <= 128 ? { provider: trimmedProvider } : {}),
+      ...(trimmedProvider && trimmedProvider.length <= 128
+        ? { provider: trimmedProvider }
+        : {}),
     });
     while (turnModels.size > CONTENT_MAX_RECORDS) {
       const oldest = turnModels.keys().next().value;

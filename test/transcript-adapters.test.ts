@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parse as parseClaude } from '../src/agent/claude/transcript.ts';
-import { parse as parseCodex } from '../src/agent/codex/transcript.ts';
+import { parseClaudeTranscript } from '../src/agent/claude/transcript.ts';
+import { parseCodexTranscript } from '../src/agent/codex/transcript.ts';
 
 const L = (o: unknown): string => JSON.stringify(o);
 
@@ -26,7 +26,7 @@ test('claude adapter folds a tool_result into its tool_call (one request→outco
       },
     }),
   ];
-  const msgs = parseClaude(lines, 1);
+  const msgs = parseClaudeTranscript(lines, 1);
   const calls = msgs.filter((m) => m.kind === 'tool_call');
   expect(calls).toHaveLength(1);
   expect(calls[0]?.done).toBe(true);
@@ -36,7 +36,7 @@ test('claude adapter folds a tool_result into its tool_call (one request→outco
 });
 
 test('claude adapter surfaces assistant text as a message', () => {
-  const msgs = parseClaude(
+  const msgs = parseClaudeTranscript(
     [
       L({
         type: 'assistant',
@@ -51,8 +51,26 @@ test('claude adapter surfaces assistant text as a message', () => {
   expect(msgs[0]?.text).toBe('hi there');
 });
 
+test('a refusal of the API that Claude stores as an answer is an error', () => {
+  const said = (uuid: string, over: object) =>
+    L({
+      type: 'assistant',
+      uuid,
+      message: { role: 'assistant', content: [{ type: 'text', text: uuid }] },
+      ...over,
+    });
+  const msgs = parseClaudeTranscript(
+    [said('refused', { isApiErrorMessage: true }), said('answered', {})],
+    1,
+  );
+  expect(msgs.map((m) => [m.text, m.status])).toEqual([
+    ['refused', 'error'],
+    ['answered', null],
+  ]);
+});
+
 test("codex adapter parses a response_item message's output_text", () => {
-  const msgs = parseCodex(
+  const msgs = parseCodexTranscript(
     [
       L({
         type: 'response_item',
@@ -91,13 +109,15 @@ test('codex reasoning: an encrypted item carries no text, a published summary ca
       },
     }),
   ];
-  const thinking = parseCodex(lines, 1).filter((m) => m.kind === 'thinking');
+  const thinking = parseCodexTranscript(lines, 1).filter((m) => m.kind === 'thinking');
   expect(thinking).toHaveLength(2);
   // The absence is a fact in the field that carries text, not a string a consumer has to recognize.
   expect(thinking[0]?.text).toBeNull();
   expect(thinking[0]?.rawType).toBe('reasoning');
   expect(thinking[1]?.text).toBe('Checked the config\n\nThen the socket');
-  expect(parseCodex(lines, 1).some((m) => m.text?.includes('[reasoning]') === true)).toBe(false);
+  expect(
+    parseCodexTranscript(lines, 1).some((m) => m.text?.includes('[reasoning]') === true),
+  ).toBe(false);
 });
 
 // A spawned agent's story lives beside the session file; the `Agent` call is expected to tell it.
@@ -124,7 +144,9 @@ function spawnFixture(opts: { notify: boolean; agentIdle: boolean }) {
         role: 'assistant',
         model: 'claude-opus-5',
         usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 1000 },
-        content: [{ type: 'tool_use', id: 'inner-1', name: 'Bash', input: { command: 'ls' } }],
+        content: [
+          { type: 'tool_use', id: 'inner-1', name: 'Bash', input: { command: 'ls' } },
+        ],
       },
     }),
     L({
@@ -215,7 +237,9 @@ function spawnFixture(opts: { notify: boolean; agentIdle: boolean }) {
       timestamp: '2026-09-08T03:27:35.000Z',
       message: {
         role: 'assistant',
-        content: [{ type: 'tool_use', id: 'call-bash', name: 'Bash', input: { command: 'pwd' } }],
+        content: [
+          { type: 'tool_use', id: 'call-bash', name: 'Bash', input: { command: 'pwd' } },
+        ],
       },
     }),
     L({
@@ -248,7 +272,7 @@ function spawnFixture(opts: { notify: boolean; agentIdle: boolean }) {
 
 test('claude adapter keeps an async Agent call open while its agent works, and reads the agent beside the session', () => {
   const { lines, sessionPath } = spawnFixture({ notify: false, agentIdle: false });
-  const msgs = parseClaude(lines, 1, 6000, undefined, 1, { path: sessionPath });
+  const msgs = parseClaudeTranscript(lines, 1, 6000, undefined, 1, { path: sessionPath });
   const call = msgs.find((m) => m.toolName === 'Agent');
   expect(call?.done).toBe(false);
   expect(call?.result).toBeNull();
@@ -279,13 +303,16 @@ test('claude adapter keeps an async Agent call open while its agent works, and r
 
 test('claude adapter closes the Agent call on the task notification, with the report and the call id on the notification', () => {
   const { lines, sessionPath } = spawnFixture({ notify: true, agentIdle: true });
-  const msgs = parseClaude(lines, 1, 6000, undefined, 1, { path: sessionPath });
+  const msgs = parseClaudeTranscript(lines, 1, 6000, undefined, 1, { path: sessionPath });
   const call = msgs.find((m) => m.toolName === 'Agent');
   expect(call?.done).toBe(true);
   expect(call?.doneAt).toBe('2026-09-08T03:31:00.936Z');
   expect(call?.result).toBe('1 tool call');
   expect(call?.resultText?.startsWith('RRRR')).toBe(true);
-  expect(call?.agent).toMatchObject({ state: 'finished', finishedAt: '2026-09-08T03:31:00.936Z' });
+  expect(call?.agent).toMatchObject({
+    state: 'finished',
+    finishedAt: '2026-09-08T03:31:00.936Z',
+  });
   const notice = msgs.find((m) => m.title === 'task-notification');
   expect(notice?.role).toBe('user');
   expect(notice?.toolCallId).toBe('call-agent');
@@ -295,7 +322,7 @@ test('claude adapter closes the Agent call on the task notification, with the re
 
 test('claude adapter treats an agent whose transcript ends on its own answer as finished, even before the notification is in the window', () => {
   const { lines, sessionPath } = spawnFixture({ notify: false, agentIdle: true });
-  const msgs = parseClaude(lines, 1, 6000, undefined, 1, { path: sessionPath });
+  const msgs = parseClaudeTranscript(lines, 1, 6000, undefined, 1, { path: sessionPath });
   const call = msgs.find((m) => m.toolName === 'Agent');
   expect(call?.done).toBe(true);
   expect(call?.doneAt).toBe('2026-09-08T03:31:00.873Z');
@@ -305,7 +332,7 @@ test('claude adapter treats an agent whose transcript ends on its own answer as 
 });
 
 test('claude adapter marks batched orphan-shell task-notifications even without tool-use-id', () => {
-  const msgs = parseClaude(
+  const msgs = parseClaudeTranscript(
     [
       L({
         type: 'user',
@@ -328,7 +355,7 @@ test('claude adapter marks batched orphan-shell task-notifications even without 
 
 test('claude adapter without a source path still marks the spawn, and says the agent file was not available', () => {
   const { lines } = spawnFixture({ notify: false, agentIdle: true });
-  const msgs = parseClaude(lines, 1);
+  const msgs = parseClaudeTranscript(lines, 1);
   const call = msgs.find((m) => m.toolName === 'Agent');
   expect(call?.done).toBe(false);
   expect(call?.agent).toMatchObject({

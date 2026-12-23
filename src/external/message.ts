@@ -1,20 +1,21 @@
 import { lstat, realpath } from 'node:fs/promises';
 import { AppError } from 'stitchkit';
 import { z } from 'zod';
+import type { CodexRolloutFile } from '../agent/codex/rolloutFiles.ts';
 import { uuidV7Time } from '../agent/codex/rolloutFiles.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import type { MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
 import { fileIdentity, scan, scanCompressed } from './contentSnapshot.ts';
 import {
+  EXTERNAL_MESSAGE_LIMITS,
   type ExternalMessageAuthorship,
   type ExternalMessageReadSchema,
   type ExternalMessageResult,
   ExternalMessageResultSchema,
-  EXTERNAL_MESSAGE_LIMITS as limits,
 } from './messageSchema.ts';
 import { authorizeExternalRead, openExternalPath } from './source.ts';
-import { type CodexSegment, locateCodexSegments, validateExternalPath } from './storage.ts';
+import { locateCodexSegments, validateExternalPath } from './storage.ts';
 
 /**
  * Codex records who started a turn as `task_started.turn_attribution.turn_trigger`, written by the
@@ -22,7 +23,12 @@ import { type CodexSegment, locateCodexSegments, validateExternalPath } from './
  * `queue` is NOT among them: a letter an agent sends to a busy thread is queued too, and opens a
  * turn with the same trigger (observed in real histories).
  */
-const PERSON_TRIGGERS = new Set(['composer', 'edit_user_message', 'remote_android', 'remote_ios']);
+const PERSON_TRIGGERS = new Set([
+  'composer',
+  'edit_user_message',
+  'remote_android',
+  'remote_ios',
+]);
 /** Turns started by an agent, an automation or the client itself. */
 const NON_PERSON_TRIGGERS = new Set([
   'app_tool_send_message',
@@ -52,7 +58,12 @@ export function attributeAuthorship(
       reason: 'the turn has no recorded trigger',
     };
   if (PERSON_TRIGGERS.has(trigger))
-    return { verdict: 'person', trigger, position, reason: 'a person started the turn it opened' };
+    return {
+      verdict: 'person',
+      trigger,
+      position,
+      reason: 'a person started the turn it opened',
+    };
   if (NON_PERSON_TRIGGERS.has(trigger))
     return {
       verdict: 'not-person',
@@ -89,7 +100,9 @@ const TurnStartSchema = z.object({
   payload: z.object({
     type: z.literal('task_started'),
     turn_id: z.string(),
-    turn_attribution: z.object({ turn_trigger: z.string().max(64).optional() }).optional(),
+    turn_attribution: z
+      .object({ turn_trigger: z.string().max(64).optional() })
+      .optional(),
   }),
 });
 
@@ -129,11 +142,14 @@ type Found = {
  * of a split history starts at a known time, so the message is in the last file that started
  * before it. Null when there are several files and either side carries no time.
  */
-export function segmentHolding(segments: CodexSegment[], messageId: string): CodexSegment | null {
+function segmentHolding(
+  segments: CodexRolloutFile[],
+  messageId: string,
+): CodexRolloutFile | null {
   if (segments.length === 1) return segments[0] ?? null;
   const at = uuidV7Time(messageId);
   if (at === null || segments.some((segment) => segment.start === null)) return null;
-  let holding: CodexSegment | null = null;
+  let holding: CodexRolloutFile | null = null;
   for (const segment of segments) if ((segment.start ?? 0) <= at) holding = segment;
   return holding;
 }
@@ -143,12 +159,19 @@ function codexMessageScanner(threadId: string, messageId: string) {
   const needle = Buffer.from(messageId);
   const turns = new Map<string, string | null>();
   const turnsWithInput = new Set<string>();
-  const state = {
+  const state: {
+    metadata: 'unseen' | 'thread' | 'other';
+    itemsSeen: boolean;
+    found: Found | null;
+    ambiguous: boolean;
+    notUserInput: boolean;
+    oversizedMatch: boolean;
+  } = {
     /** The first record must be the thread's own `session_meta`; for a compressed file this is the
      *  only place that can be checked. */
-    metadata: 'unseen' as 'unseen' | 'thread' | 'other',
+    metadata: 'unseen',
     itemsSeen: false,
-    found: null as Found | null,
+    found: null,
     ambiguous: false,
     notUserInput: false,
     oversizedMatch: false,
@@ -161,12 +184,13 @@ function codexMessageScanner(threadId: string, messageId: string) {
   const record = (buffer: Buffer) => {
     if (state.metadata === 'unseen') {
       const meta = SessionMetaSchema.safeParse(parse(buffer));
-      state.metadata = meta.success && meta.data.payload.id === threadId ? 'thread' : 'other';
+      state.metadata =
+        meta.success && meta.data.payload.id === threadId ? 'thread' : 'other';
       return;
     }
     if (buffer.includes('"task_started"')) {
       const start = TurnStartSchema.safeParse(parse(buffer));
-      if (start.success && turns.size < limits.turns)
+      if (start.success && turns.size < EXTERNAL_MESSAGE_LIMITS.turns)
         turns.set(
           start.data.payload.turn_id,
           start.data.payload.turn_attribution?.turn_trigger ?? null,
@@ -219,7 +243,10 @@ function codexMessageScanner(threadId: string, messageId: string) {
       authorship: attributeAuthorship(turns.get(payload.turn_id) ?? null, position),
     };
     if (state.found === null) state.found = candidate;
-    else if (state.found.text !== candidate.text || state.found.turnId !== candidate.turnId)
+    else if (
+      state.found.text !== candidate.text ||
+      state.found.turnId !== candidate.turnId
+    )
       state.ambiguous = true;
   };
 
@@ -232,7 +259,7 @@ function codexMessageScanner(threadId: string, messageId: string) {
         // Look for the id across the chunk boundary without keeping the record.
         if (Buffer.concat([tail, piece]).includes(needle)) state.oversizedMatch = true;
         tail = Buffer.from(piece.subarray(Math.max(0, piece.length - needle.length)));
-      } else if (lineBytes + piece.length > limits.recordBytes) {
+      } else if (lineBytes + piece.length > EXTERNAL_MESSAGE_LIMITS.recordBytes) {
         oversized = true;
         const held = Buffer.concat([...line, piece]);
         if (held.includes(needle)) state.oversizedMatch = true;
@@ -286,17 +313,27 @@ export async function readExternalMessage(
     const segment = segmentHolding(segments, input.messageId);
     // An unplaceable file of a split history cannot be chosen; that is not a missing message.
     if (segment === null) return { ...result, outcome: 'unsupported' };
-    const source = await openExternalPath(root, segment.path, input.target, segment.compressed);
+    const source = await openExternalPath(
+      root,
+      segment.path,
+      input.target,
+      segment.compressed,
+    );
     if (source === 'changed') return { ...result, outcome: 'unavailable' };
     const { file, stat, path } = source;
     try {
       const scanner = codexMessageScanner(input.target.threadId, input.messageId);
       let revision: string | null;
       if (segment.compressed) {
-        revision = await scanCompressed(file, limits.sourceBytes, signal, scanner.consume);
+        revision = await scanCompressed(
+          file,
+          EXTERNAL_MESSAGE_LIMITS.sourceBytes,
+          signal,
+          scanner.consume,
+        );
         if (revision === null) return { ...result, outcome: 'too-large' };
       } else {
-        if (stat.size > limits.sourceBytes)
+        if (stat.size > EXTERNAL_MESSAGE_LIMITS.sourceBytes)
           throw refusals.errors.TOO_LARGE({
             message: 'External history source exceeds the read budget',
           });
@@ -318,7 +355,8 @@ export async function readExternalMessage(
         return { ...read, outcome: state.itemsSeen ? 'not-found' : 'unsupported' };
       }
       if (found.foreignParts) return { ...read, outcome: 'unsupported' };
-      if (found.textBytes > limits.textBytes) return { ...read, outcome: 'too-large' };
+      if (found.textBytes > EXTERNAL_MESSAGE_LIMITS.textBytes)
+        return { ...read, outcome: 'too-large' };
       return ExternalMessageResultSchema.parse({
         ...read,
         outcome: 'resolved',

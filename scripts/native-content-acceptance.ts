@@ -7,9 +7,6 @@ import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { loadSessions } from '../src/session/registry.ts';
 import type { ManagedPeer } from '../src/types.ts';
 import { readAcceptanceCommunicationAuthorization } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import {
   check,
   modelCatalog,
@@ -20,7 +17,16 @@ import {
   until,
 } from './native-image-steering-fixture.ts';
 
-type Item = { text: string; offset: number; revision: number; complete: boolean; omitted: number };
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
+
+type Item = {
+  text: string;
+  offset: number;
+  revision: number;
+  complete: boolean;
+  omitted: number;
+};
 function apply(items: Map<string, Item>, record: ContentRecord) {
   if (record.kind !== 'assistant') return;
   const key = JSON.stringify([record.turnId, record.itemId]);
@@ -60,7 +66,10 @@ function cpu(pid: number): number {
   });
   check(result.exitCode === 0, 'Observer CPU probe failed');
   const fields = result.stdout.toString().trim().split(':').map(Number);
-  check(fields.length === 2 && fields.every(Number.isFinite), 'Observer CPU format differs');
+  check(
+    fields.length === 2 && fields.every(Number.isFinite),
+    'Observer CPU format differs',
+  );
   return (fields[0] ?? 0) * 60 + (fields[1] ?? 0);
 }
 async function run(
@@ -79,19 +88,20 @@ async function run(
   const before = await p.service['native.read']({ target });
   const client = createControlClient({ socket: controlSocket(p.machine) });
   const abort = new AbortController();
-  const started = performance.now(),
-    ownCpu = process.cpuUsage();
+  const started = performance.now();
+  const ownCpu = process.cpuUsage();
   const session = loadSessions(p.machine).find((row) => row.uuid === target.threadId);
   check(session, 'Content probe registration missing');
   const snapshot = readManagedRuntimeStatus(p.machine, session).snapshot;
   check(snapshot, 'Content observer is unavailable');
   const observerCpu = cpu(snapshot.pid);
+  const noLatencies = (): number[] => [];
   const stats = Array.from({ length: readers }, () => ({
     frames: 0,
     bytes: 0,
     updates: 0,
     resets: 0,
-    latencyMs: [] as number[],
+    latencyMs: noLatencies(),
     terminal: false,
     items: new Map<string, Item>(),
     sequence: before.sequence,
@@ -158,7 +168,11 @@ async function run(
       },
       240_000,
     );
-    const history = await p.service['history.read']({ target, registrationGeneration, limit: 8 });
+    const history = await p.service['history.read']({
+      target,
+      registrationGeneration,
+      limit: 8,
+    });
     const final = history.entries.find((row) => row.kind === 'assistant');
     check(final?.text, 'Native final text missing');
     for (const stat of stats) {
@@ -186,7 +200,8 @@ async function run(
         updates: stat.updates,
         resets: stat.resets,
         maximumLatencyMs: Math.max(...stat.latencyMs),
-        averageLatencyMs: stat.latencyMs.reduce((a, b) => a + b, 0) / stat.latencyMs.length,
+        averageLatencyMs:
+          stat.latencyMs.reduce((a, b) => a + b, 0) / stat.latencyMs.length,
       })),
       slowReader: readers > 1,
       completeNativeMatch: true,
@@ -195,7 +210,9 @@ async function run(
     report('content-stream-failed', {
       runtime: target.agent,
       readers,
-      readersEvidence: stats.map(({ items: _items, latencyMs: _latency, ...stat }) => stat),
+      readersEvidence: stats.map(
+        ({ items: _items, latencyMs: _latency, ...stat }) => stat,
+      ),
     });
     throw error;
   } finally {

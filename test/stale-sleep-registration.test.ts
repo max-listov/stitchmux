@@ -16,7 +16,8 @@ import { deliverPending } from '../src/chat/deliver.ts';
 import { cliPrincipal, managedPeer } from '../src/chat/identity.ts';
 import { appendMessage } from '../src/chat/ledger.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
-import { cancelDelegation, delegationStopped } from '../src/delegation/cancel.ts';
+import { cancelDelegation } from '../src/delegation/cancel.ts';
+import { delegationStopped } from '../src/delegation/stopRecord.ts';
 import { observeOnce } from '../src/events/observe.ts';
 import { MonitoringPublisher } from '../src/monitoring/publish.ts';
 import { managedRuntimeRoot } from '../src/runtime/status.ts';
@@ -35,11 +36,7 @@ import {
 import { renameRegisteredSession } from '../src/session/rename.ts';
 import { PendingSessionSchema } from '../src/session/schema.ts';
 import { runAutoSleepPass, sleepIdleSessions } from '../src/session/sleep/autoSleep.ts';
-import {
-  reconcileSleepRecord,
-  wakeSession,
-  wakeSessionByName,
-} from '../src/session/sleep/operations.ts';
+import { reconcileSleepRecord } from '../src/session/sleep/reconcile.ts';
 import { type SleepRecord, SleepRecordSchema } from '../src/session/sleep/schema.ts';
 import {
   clearStaleSleepState,
@@ -48,6 +45,7 @@ import {
   readSleepSafe,
   writeSleep,
 } from '../src/session/sleep/store.ts';
+import { wakeSession, wakeSessionByName } from '../src/session/sleep/wake.ts';
 import {
   inspectWakeOperations,
   readWakeOperations,
@@ -57,9 +55,10 @@ import {
 import { startSession } from '../src/session/start.ts';
 import { writeLifecycle } from '../src/session/status.ts';
 import { tmuxArgv } from '../src/tmux/argv.ts';
-import { capturePane, hasSession } from '../src/tmux/tmux.ts';
+import { capturePane, hasTmuxSession } from '../src/tmux/tmux.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { log } from '../src/util/log.ts';
+import { present } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 const cleanups: Array<() => void> = [];
@@ -156,7 +155,11 @@ setInterval(() => {}, 1000);
   return fakeClaude;
 }
 
-async function waitForPane(m: MachineConfig, name: string, needle: string): Promise<boolean> {
+async function waitForPane(
+  m: MachineConfig,
+  name: string,
+  needle: string,
+): Promise<boolean> {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
     const out = await capturePane(m, name, 40);
@@ -253,11 +256,16 @@ describe('stale sleep state of a replaced registration', () => {
     // Non-empty ledger so `deliverPending` actually traverses sessions rather than returning early.
     appendMessage(
       m,
-      buildEnvelope(cliPrincipal(m.rcPrefix), managedPeer(m.rcPrefix, archivedSession), 'hi', {
-        defer: true,
-        notBefore: null,
-        task: null,
-      }),
+      buildEnvelope(
+        cliPrincipal(m.rcPrefix),
+        managedPeer(m.rcPrefix, archivedSession),
+        'hi',
+        {
+          defer: true,
+          notBefore: null,
+          task: null,
+        },
+      ),
     );
 
     const warnSpy = spyOn(log, 'warn');
@@ -272,9 +280,14 @@ describe('stale sleep state of a replaced registration', () => {
     const previous = new Map();
     const runDaemonReadPass = async () => {
       monitoring.begin(m);
-      await observeOnce(m, previous, Date.now(), (mc, s, startedAt, pane, seen, inputs) => {
-        monitoring.sample(mc, s, startedAt, pane, seen, undefined, undefined, inputs);
-      });
+      await observeOnce(
+        m,
+        previous,
+        Date.now(),
+        (mc, s, startedAt, pane, seen, inputs) => {
+          monitoring.sample(mc, s, startedAt, pane, seen, undefined, undefined, inputs);
+        },
+      );
       const snapshot = await monitoring.publish(m);
       publisher.publish(m, snapshot);
       await deliverPending(m);
@@ -283,9 +296,9 @@ describe('stale sleep state of a replaced registration', () => {
     // Simulate observation/delivery firing before the first healOnce (daemon startup race).
     await runDaemonReadPass();
     expect(existsSync(liveStale.sleepPath)).toBe(true);
-    expect(warnSpy.mock.calls.filter(([fields]) => fields.name === liveSession.name)).toHaveLength(
-      0,
-    );
+    expect(
+      warnSpy.mock.calls.filter(([fields]) => fields.name === liveSession.name),
+    ).toHaveLength(0);
     expect(
       warnSpy.mock.calls.filter(([fields]) => fields.name === archivedSession.name),
     ).toHaveLength(0);
@@ -303,9 +316,13 @@ describe('stale sleep state of a replaced registration', () => {
     await runDaemonReadPass();
     expect(readSleepSafe(m, liveSession)).toBeNull();
 
-    const liveWarns = warnSpy.mock.calls.filter(([fields]) => fields.name === liveSession.name);
+    const liveWarns = warnSpy.mock.calls.filter(
+      ([fields]) => fields.name === liveSession.name,
+    );
     expect(liveWarns).toHaveLength(1);
-    expect(liveWarns[0]?.[0]?.msg).toBe('removed stale sleep state of a prior registration');
+    expect(liveWarns[0]?.[0]?.msg).toBe(
+      'removed stale sleep state of a prior registration',
+    );
     expect(
       warnSpy.mock.calls.filter(([fields]) => fields.name === archivedSession.name),
     ).toHaveLength(0);
@@ -315,7 +332,9 @@ describe('stale sleep state of a replaced registration', () => {
     expect(existsSync(corruptPath)).toBe(true);
     expect(existsSync(corruptWakePath)).toBe(true);
     expect(() => readSleep(m, corruptSession)).toThrow('Private journal is unreadable');
-    expect(() => readWakeOperations(m, corruptSession)).toThrow('Private journal is unreadable');
+    expect(() => readWakeOperations(m, corruptSession)).toThrow(
+      'Private journal is unreadable',
+    );
     await expect(wakeSessionByName(m, corruptSession.name)).rejects.toThrow(
       'Private journal is unreadable',
     );
@@ -323,7 +342,11 @@ describe('stale sleep state of a replaced registration', () => {
 
   test('same-generation threadId mismatch is fail-closed (not deleted as prior registration) and cancelDelegation clears stale sleep.json', async () => {
     const root = mkRoot('stitchmux-stale-invariants-');
-    const m = makeMachine({ stateDir: join(root, 'state'), rcPrefix: 'host-a', pluginMode: true });
+    const m = makeMachine({
+      stateDir: join(root, 'state'),
+      rcPrefix: 'host-a',
+      pluginMode: true,
+    });
     const gen = crypto.randomUUID();
     const s = makeSession({
       name: 'agent-invariant',
@@ -409,7 +432,11 @@ describe('stale sleep state of a replaced registration', () => {
 
   test('reconcileSleepRecord with a stale Session snapshot never deletes a newer registration sleep record', async () => {
     const root = mkRoot('stitchmux-stale-snap-');
-    const m = makeMachine({ stateDir: join(root, 'state'), rcPrefix: 'host-a', pluginMode: true });
+    const m = makeMachine({
+      stateDir: join(root, 'state'),
+      rcPrefix: 'host-a',
+      pluginMode: true,
+    });
     const sharedUuid = crypto.randomUUID();
     const oldSnapshot = makeSession({
       name: 'agent-raced',
@@ -442,7 +469,11 @@ describe('stale sleep state of a replaced registration', () => {
 
   test('strict wake paths clear stale sleep/wake state once and return awake/NOT_SLEEPING rather than IDENTITY_MISMATCH', async () => {
     const root = mkRoot('stitchmux-stale-wake-');
-    const m = makeMachine({ stateDir: join(root, 'state'), rcPrefix: 'host-a', pluginMode: true });
+    const m = makeMachine({
+      stateDir: join(root, 'state'),
+      rcPrefix: 'host-a',
+      pluginMode: true,
+    });
     const s = makeSession({
       name: 'agent-wake',
       agent: 'claude',
@@ -464,7 +495,10 @@ describe('stale sleep state of a replaced registration', () => {
         m,
         {
           target: managedPeer(m.rcPrefix, s),
-          registrationGeneration: s.registrationGeneration as string,
+          registrationGeneration: present(
+            s.registrationGeneration,
+            's.registrationGeneration',
+          ),
           operationId: crypto.randomUUID(),
         },
         new AbortController().signal,
@@ -495,7 +529,11 @@ describe('stale sleep state of a replaced registration', () => {
 
   test('registration replacement and identity re-pin paths clear stale sleep state', async () => {
     const root = mkRoot('stitchmux-stale-paths-');
-    const m = makeMachine({ stateDir: join(root, 'state'), rcPrefix: 'host-a', pluginMode: true });
+    const m = makeMachine({
+      stateDir: join(root, 'state'),
+      rcPrefix: 'host-a',
+      pluginMode: true,
+    });
 
     // 1. updateSessionUuid (followFork back onto a prior uuid that still has old sleep.json + wake-operations.json)
     const oldUuid = crypto.randomUUID();
@@ -654,19 +692,37 @@ describe('stale sleep state of a replaced registration', () => {
     await seedStaleSleepAndWake(m, targetStub);
     // Simulate a corrupt sleep.json + non-journal leftovers (status, models, delegation) from
     // removed registration A plus an existing admission.lock under newRenameRoot.
-    writeFileSync(join(newRenameRoot, 'sleep.json'), '{corrupt-from-removed-A', { mode: 0o600 });
-    writeFileSync(join(newRenameRoot, 'status.json'), JSON.stringify({ owner: 'removed-A' }), {
+    writeFileSync(join(newRenameRoot, 'sleep.json'), '{corrupt-from-removed-A', {
       mode: 0o600,
     });
-    writeFileSync(join(newRenameRoot, 'models.json'), JSON.stringify({ owner: 'removed-A' }), {
-      mode: 0o600,
-    });
-    writeFileSync(join(newRenameRoot, 'delegation.json'), JSON.stringify({ stopped: true }), {
-      mode: 0o600,
-    });
+    writeFileSync(
+      join(newRenameRoot, 'status.json'),
+      JSON.stringify({ owner: 'removed-A' }),
+      {
+        mode: 0o600,
+      },
+    );
+    writeFileSync(
+      join(newRenameRoot, 'models.json'),
+      JSON.stringify({ owner: 'removed-A' }),
+      {
+        mode: 0o600,
+      },
+    );
+    writeFileSync(
+      join(newRenameRoot, 'delegation.json'),
+      JSON.stringify({ stopped: true }),
+      {
+        mode: 0o600,
+      },
+    );
     writeFileSync(join(newRenameRoot, 'admission.lock'), '', { mode: 0o600 });
 
-    const renamed = await renameRegisteredSession(m, sleepingSession.name, 'agent-rename-dst');
+    const renamed = await renameRegisteredSession(
+      m,
+      sleepingSession.name,
+      'agent-rename-dst',
+    );
     expect(existsSync(oldRenameRoot)).toBe(false);
     expect(readSleep(m, renamed.renamed)?.operationId).toBe(ownSleep.operationId);
     expect(readSleep(m, renamed.renamed)?.phase).toBe('sleeping');
@@ -692,10 +748,18 @@ describe('stale sleep state of a replaced registration', () => {
     const cleanDstRoot = managedRuntimeRoot(m, { ...cleanSrc, name: 'agent-clean-dst' });
     privateRuntimeDirectory(cleanDstRoot);
     writeFileSync(join(cleanDstRoot, 'sleep.json'), '{corrupt-old-dst', { mode: 0o600 });
-    writeFileSync(join(cleanDstRoot, 'delegation.json'), JSON.stringify({ stopped: true }), {
-      mode: 0o600,
-    });
-    const renamedClean = await renameRegisteredSession(m, cleanSrc.name, 'agent-clean-dst');
+    writeFileSync(
+      join(cleanDstRoot, 'delegation.json'),
+      JSON.stringify({ stopped: true }),
+      {
+        mode: 0o600,
+      },
+    );
+    const renamedClean = await renameRegisteredSession(
+      m,
+      cleanSrc.name,
+      'agent-clean-dst',
+    );
     expect(existsSync(cleanDstRoot)).toBe(false);
     expect(readSleep(m, renamedClean.renamed)).toBeNull();
 
@@ -711,7 +775,9 @@ describe('stale sleep state of a replaced registration', () => {
     expect(inspectSleepRecord(m, legacyMissingGen).kind).toBe('mismatch');
     expect(inspectWakeOperations(m, legacyMissingGen).kind).toBe('mismatch');
     expect(() => readSleep(m, legacyMissingGen)).toThrow('Sleep registration changed');
-    expect(() => readWakeOperations(m, legacyMissingGen)).toThrow('Wake registration changed');
+    expect(() => readWakeOperations(m, legacyMissingGen)).toThrow(
+      'Wake registration changed',
+    );
     expect(clearStaleSleepState(m, legacyMissingGen)).toEqual({
       removedSleep: false,
       removedWake: false,
@@ -750,7 +816,11 @@ describe('stale sleep state of a replaced registration', () => {
     await writeSessionsUnlocked(m, [session]);
     await startSession(m, session.name, session.dir);
     expect(await waitForPane(m, session.name, '? for shortcuts')).toBe(true);
-    writeLifecycle(session.name, { state: 'idle', ts: Date.now() - 20 * 60_000, event: 'Stop' });
+    writeLifecycle(session.name, {
+      state: 'idle',
+      ts: Date.now() - 20 * 60_000,
+      event: 'Stop',
+    });
 
     const stale = await seedStaleSleepAndWake(m, session);
     const futureNow = Date.now() + 30 * 60_000;
@@ -773,19 +843,25 @@ describe('stale sleep state of a replaced registration', () => {
       },
     ]);
     expect(existsSync(stale.sleepPath)).toBe(true);
-    expect(warnSpy.mock.calls.filter(([fields]) => fields.name === session.name)).toHaveLength(0);
+    expect(
+      warnSpy.mock.calls.filter(([fields]) => fields.name === session.name),
+    ).toHaveLength(0);
 
     // Real auto-sleep pass without a preceding healOnce cleans the stale state and sleeps the session.
     const pass = await runAutoSleepPass(m, { now: futureNow });
     expect(pass.slept).toEqual([session.name]);
-    expect(await hasSession(m, session.name)).toBe(false);
+    expect(await hasTmuxSession(m, session.name)).toBe(false);
     const currentSleep = readSleep(m, session);
     expect(currentSleep?.phase).toBe('sleeping');
     expect(currentSleep?.registrationGeneration).toBe(session.registrationGeneration);
     expect(readWakeOperations(m, session)).toEqual([]);
 
-    const sessionWarns = warnSpy.mock.calls.filter(([fields]) => fields.name === session.name);
+    const sessionWarns = warnSpy.mock.calls.filter(
+      ([fields]) => fields.name === session.name,
+    );
     expect(sessionWarns).toHaveLength(1);
-    expect(sessionWarns[0]?.[0]?.msg).toBe('removed stale sleep state of a prior registration');
+    expect(sessionWarns[0]?.[0]?.msg).toBe(
+      'removed stale sleep state of a prior registration',
+    );
   }, 40_000);
 });

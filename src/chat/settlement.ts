@@ -93,6 +93,7 @@ export function pickPendingDelivery(
     }
   }
   const safeCursor = firstSkipped ?? ledger.length;
+  let waitsForTurn: { msg: ChatMessage; idx: number } | null = null;
   for (let idx = 0; idx < ledger.length; idx++) {
     const msg = ledger[idx];
     if (
@@ -103,10 +104,12 @@ export function pickPendingDelivery(
       isDue(msg, now) &&
       (allow === undefined || allow(msg))
     ) {
-      return { pick: { msg, idx }, cursor: safeCursor };
+      // One that waits for the turn to end does not stand in the way of one that does not.
+      if (!msg.defer) return { pick: { msg, idx }, cursor: safeCursor };
+      waitsForTurn ??= { msg, idx };
     }
   }
-  return { pick: null, cursor: safeCursor };
+  return { pick: waitsForTurn, cursor: safeCursor };
 }
 
 /**

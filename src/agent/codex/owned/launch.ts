@@ -11,7 +11,10 @@ import { buildPrompt } from '../../prompt/managePrompt.ts';
 import { ownedCodexSocket } from './paths.ts';
 
 /** Only explicit native configuration flags; routing and identity cannot be overridden by flags. */
-export function ownedCodexFlags(flags: readonly string[]): { server: string[]; client: string[] } {
+export function ownedCodexFlags(flags: readonly string[]): {
+  server: string[];
+  client: string[];
+} {
   const server: string[] = [];
   const client: string[] = [];
   const configKeys: Record<string, string> = {
@@ -31,8 +34,15 @@ export function ownedCodexFlags(flags: readonly string[]): { server: string[]; c
     }
     if (flag === '--dangerously-bypass-approvals-and-sandbox') {
       if (UID === 0)
-        throw new Error('An owned root runtime cannot bypass approval and sandbox policy');
-      server.push('-c', 'approval_policy="never"', '-c', 'sandbox_mode="danger-full-access"');
+        throw new Error(
+          'An owned root runtime cannot bypass approval and sandbox policy',
+        );
+      server.push(
+        '-c',
+        'approval_policy="never"',
+        '-c',
+        'sandbox_mode="danger-full-access"',
+      );
       continue;
     }
     if (
@@ -46,7 +56,8 @@ export function ownedCodexFlags(flags: readonly string[]): { server: string[]; c
       if (value === undefined || value.startsWith('--'))
         throw new Error(`Missing value for ${flag}`);
       if (flag === '--config' || flag === '-c') {
-        if (!value.includes('=')) throw new Error('Native config overrides require key=value');
+        if (!value.includes('='))
+          throw new Error('Native config overrides require key=value');
         server.push('-c', value);
       } else if (flag === '--enable' || flag === '--disable') {
         server.push(flag, value);
@@ -60,7 +71,11 @@ export function ownedCodexFlags(flags: readonly string[]): { server: string[]; c
   return { server, client };
 }
 
-export function ownedCodexArgv(s: Session, m: MachineConfig, cli = promptInvocation()): string[] {
+export function ownedCodexArgv(
+  s: Session,
+  m: MachineConfig,
+  cli = promptInvocation(),
+): string[] {
   if (!m.codexBin) throw new Error('codexBin is not configured');
   return [
     m.codexBin,
@@ -116,7 +131,10 @@ export function ownedCodexClientArgv(s: Session, m: MachineConfig): string[] {
   ];
 }
 
-export function ownedCodexThreadParams(s: Session, m: MachineConfig): Record<string, unknown> {
+export function ownedCodexThreadParams(
+  s: Session,
+  m: MachineConfig,
+): Record<string, unknown> {
   const selected = readSelection(m, s)?.options.model ?? s.modelSelection;
   return {
     cwd: s.dir,
@@ -190,7 +208,10 @@ export function preflightOwnedCodex(m: MachineConfig, flags: readonly string[]):
     stderr: 'pipe',
     timeout: 5_000,
   });
-  if (versionResult.exitCode !== 0 || !supportsOwnedCodexVersion(versionResult.stdout.toString())) {
+  if (
+    versionResult.exitCode !== 0 ||
+    !supportsOwnedCodexVersion(versionResult.stdout.toString())
+  ) {
     throw new Error('Native ownership requires Codex CLI 0.151.0 or newer');
   }
   for (const args of [

@@ -158,9 +158,9 @@ Each row carries:
 | pinned | Optional boolean: true when marked pinned against automatic and unforced sleep |
 | memoryBytes | Optional measured process-tree memory in bytes (`0` when stopped or sleeping; `null` when unavailable for a live session — never `0`). Sampled every 20 s without subprocesses (`bun:ffi` `libproc` `ri_phys_footprint` on macOS, `/proc/<pid>/smaps_rollup` `Pss + SwapPss` on Linux) using observed tmux pane PIDs and native runtime PIDs. Deliberately omitted from `InventoryRow` so memory fluctuations do not flood `events.jsonl` |
 | registrationGeneration | Optional UUID identifying the active session registration required by exact lifecycle controls (`session.idle`/`sleep`/`wake`) |
-| model | Raw provider model ID from native selection or transcript, falling back to fresh status-line metrics (`modelId`, or `model` for older metrics files) for running interactive Claude sessions before their first assistant turn, or null |
+| model | Raw provider model ID from native selection; for an interactive Claude session from status-line metrics drawn after its last turn moved (a model chosen between turns is in no answer yet); else from the transcript, falling back to fresh status-line metrics (`modelId`, or `model` for older metrics files) before the first assistant turn, or null |
 | modelReason | Typed reason why `model` is null (`stopped`, `blocked`, `metrics-unavailable`, or `no-assistant-turn`), or null whenever `model` is known. Optional in `MonitoringRowReadSchema` for older daemons; unknown future values read as `unknown` |
-| contextPercent | Hook metrics, then pane context; unknown is null, never invented zero |
+| contextPercent | Status-line metrics, then the conversation file, then the pane; null when unknown, before the first answer and between a compaction and the next answer (`context.fresh` of `list --json` tells these apart), never an invented zero |
 | statusLineRendersPerMinute | How often the agent asks this session's status line to render, over a rolling five-minute window; null until a window exists. Counted where the tee already writes, because the process is too short-lived for a sampler to count |
 | uptimeSeconds | Age of the observed tmux session at observation, or null |
 | startedAt | Optional start/restart instant of the observed running session process (ISO), or null when stopped or unknown |
@@ -169,7 +169,7 @@ Each row carries:
 | step | Optional structural shape of the last transcript or live native entry (`kind`, `role`, `toolName`, `at` — never message text), or null |
 | atPrompt | Optional title of an active blocking prompt the session is sitting at, or null |
 | waitingFor | Optional fleet address of the session this one is waiting for, or null |
-| profile | Optional provider profile the session runs in (`src/monitoring/profile.ts`): `name` and `source` — `machine` or `claude-multiprofile` from its registered binding, `env-file` when its env file declares `CLAUDE_CONFIG_DIR` (named by the last component of that directory, the same profile the launch applies), otherwise `{ name: "default", source: "default" }`. Never the profile's directory or account digest. An unknown future `source` reads as `unknown` |
+| profile | Optional provider profile the session runs in (`src/monitoring/profile.ts`): `name` is what this machine calls the profile now, and `source` is `default` for the login the agent uses by itself, whatever its name, and `machine` for a profile with a directory. Never the profile's directory or account digest. An unknown future `source` reads as `unknown` |
 | observedAt | Time this row was projected |
 
 No transcript message, prompt text, environment value or launch configuration is returned.
@@ -262,8 +262,8 @@ the same `accounts[]`, and every session row (`list --json`, the fleet slice) ca
 **Profiles.** A profile is a directory the vendor's program keeps a login in: a Claude config
 directory, a Codex home, or an Antigravity data directory (the default `antigravityDataDir` plus
 configured `antigravityProfiles`; see [the profile layer](launch-recipe.md)). They are found from
-the registered sessions (their declared env files or session profile bindings), from the default
-profiles, from configured `antigravityProfiles`, and from sibling directories in the home folder
+the registered sessions, from the default profiles, from configured `claudeProfiles` and
+`antigravityProfiles`, and from sibling directories in the home folder
 (`.claude-*`, `.codex-*`) that hold a login — so an account signed in by hand, with no session, is
 found too. The per-row view uses only what sessions name; the full scan runs for `accounts`,
 `fleet`, `_peer-read list` (`profiles[]`), and the refresh pass, with the large login file cached by
@@ -306,7 +306,7 @@ after five.
   --mcp-config '{"mcpServers":{}}' --settings '{"disableAllHooks":true}'` in a scratch directory
   under the state root. No conversation file is left behind. The environment is the profile's, not
   the caller's: tokens, keys, cloud switches, gateways and `STITCHMUX_*` are removed from what the
-  daemon or a shell carries, then the profile's declared env file is applied (and only a session
+  daemon or a shell carries, then the env file a session of the profile declares is applied (and only a session
   signed in on the profile's own login lends its env file, while default-profile probes strip any
   redirected `CLAUDE_CONFIG_DIR`). Both paths normalize windows into `five_hour`, `seven_day` and
   `model_scoped:<model>` (excluding `extra_usage` from quota windows); a confirmed `claude.ai`

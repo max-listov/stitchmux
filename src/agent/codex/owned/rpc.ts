@@ -28,7 +28,7 @@ export type CodexAppFailureKind =
   'endpoint-absent' | 'endpoint-not-listening' | 'upgrade-refused' | 'connection-lost';
 
 /** Map StitchKit's Unix socket error kinds to stitchmux's public diagnostic classification. */
-export function codexFailureKind(kind: CodexUnixSocketErrorKind): CodexAppFailureKind {
+function codexFailureKind(kind: CodexUnixSocketErrorKind): CodexAppFailureKind {
   return kind === 'target-refused' ? 'endpoint-not-listening' : kind;
 }
 
@@ -79,9 +79,15 @@ export function connectCodexSocketControl(
   options: CodexControlConnectOptions = {},
 ): Promise<CodexControlConnection> {
   const driver = createCodexSocketDriver(socketPath, {
-    ...(options.maxFrameBytes === undefined ? {} : { maxFrameBytes: options.maxFrameBytes }),
-    ...(options.onNotification === undefined ? {} : { onNotification: options.onNotification }),
-    ...(options.onServerRequest === undefined ? {} : { onServerRequest: options.onServerRequest }),
+    ...(options.maxFrameBytes === undefined
+      ? {}
+      : { maxFrameBytes: options.maxFrameBytes }),
+    ...(options.onNotification === undefined
+      ? {}
+      : { onNotification: options.onNotification }),
+    ...(options.onServerRequest === undefined
+      ? {}
+      : { onServerRequest: options.onServerRequest }),
     ...(options.onDisconnect === undefined ? {} : { onDisconnect: options.onDisconnect }),
   });
   return driver.connectControl({
@@ -96,10 +102,15 @@ export function connectOwnedCodex(
   s: Pick<Session, 'name' | 'dir' | 'envFile'>,
   options: CodexControlConnectOptions = {},
 ): Promise<CodexControlConnection> {
-  return connectCodexSocketControl(ownedCodexSocket(m, s.name), codexExecutorProfile(m, s), s.dir, {
-    ...options,
-    maxFrameBytes: options.maxFrameBytes ?? OWNED_CODEX_MAX_FRAME_BYTES,
-  });
+  return connectCodexSocketControl(
+    ownedCodexSocket(m, s.name),
+    codexExecutorProfile(m, s),
+    s.dir,
+    {
+      ...options,
+      maxFrameBytes: options.maxFrameBytes ?? OWNED_CODEX_MAX_FRAME_BYTES,
+    },
+  );
 }
 
 export function codexAppServerSocket(m: MachineConfig): string {
@@ -112,5 +123,10 @@ export async function connectCodexAppServerControl(
   options: CodexControlConnectOptions = {},
 ): Promise<CodexControlConnection> {
   const profile = codexExecutorProfile(m);
-  return connectCodexSocketControl(codexAppServerSocket(m), profile, profile.home, options);
+  return connectCodexSocketControl(
+    codexAppServerSocket(m),
+    profile,
+    profile.home,
+    options,
+  );
 }

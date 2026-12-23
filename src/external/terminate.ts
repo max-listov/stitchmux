@@ -39,7 +39,10 @@ export function pidExists(pid: number): boolean {
 }
 
 /** A disappeared instance is gone even if the kernel has assigned its PID to another process. */
-async function inspect(held: HeldProcess, signal?: 'SIGTERM' | 'SIGKILL'): Promise<boolean> {
+async function inspect(
+  held: HeldProcess,
+  signal?: 'SIGTERM' | 'SIGKILL',
+): Promise<boolean> {
   if (held.pid <= 1 || held.pid === process.pid || !pidExists(held.pid)) return false;
   const reading = await observeProcessInstance(held.pid);
   if (reading.state !== 'observed') return pidExists(held.pid); // unverified: keep visible, never signal
@@ -48,7 +51,8 @@ async function inspect(held: HeldProcess, signal?: 'SIGTERM' | 'SIGKILL'): Promi
     try {
       process.kill(held.pid, signal);
     } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ESRCH') return false;
+      if (error instanceof Error && 'code' in error && error.code === 'ESRCH')
+        return false;
       log.warn({
         msg: 'cannot signal session process',
         pid: held.pid,
@@ -83,12 +87,22 @@ async function signalAndWait(
   return { initial, remaining };
 }
 
-export async function terminateProcesses(held: readonly HeldProcess[], signal?: AbortSignal) {
-  const { initial, remaining: stubborn } = await signalAndWait(held, 'SIGTERM', 1500, signal);
+export async function terminateProcesses(
+  held: readonly HeldProcess[],
+  signal?: AbortSignal,
+) {
+  const { initial, remaining: stubborn } = await signalAndWait(
+    held,
+    'SIGTERM',
+    1500,
+    signal,
+  );
   const { remaining } = stubborn.length
     ? await signalAndWait(stubborn, 'SIGKILL', 500, signal)
     : { remaining: stubborn };
   const remainingPids = remaining.map((proc) => proc.pid);
-  const killedPids = initial.filter((proc) => !remaining.includes(proc)).map((proc) => proc.pid);
+  const killedPids = initial
+    .filter((proc) => !remaining.includes(proc))
+    .map((proc) => proc.pid);
   return { killedPids, remainingPids };
 }

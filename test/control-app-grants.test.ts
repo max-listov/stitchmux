@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ApiError } from 'stitchkit';
+import { z } from 'zod';
 import { managedPeer, servicePrincipal } from '../src/chat/identity.ts';
 import { controlHostContract } from '../src/control/grants/hostContract.ts';
 import {
@@ -33,6 +34,7 @@ import { MonitoringSnapshotSchema } from '../src/monitoring/schema.ts';
 import { appendSession } from '../src/session/registry.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { VERSION } from '../src/util/version.ts';
+import { makeMachine } from './helpers.ts';
 
 function makeEnv() {
   const root = mkdtempSync(join(tmpdir(), 'stitchmux-app-grants-'));
@@ -44,15 +46,18 @@ function makeEnv() {
   mkdirSync(outsideDir, { recursive: true });
   const escapeLink = join(allowedDir, 'escape-link');
   symlinkSync(outsideDir, escapeLink);
-  const m: MachineConfig = {
+  const m: MachineConfig = makeMachine({
     rcPrefix: 'host-a',
     stateDir,
+    projectsDir: join(stateDir, 'projects'),
     fleet: { 'host-b': 'ssh-host-b' },
-  } as unknown as MachineConfig;
+  });
   return { root, stateDir, allowedDir, outsideDir, escapeLink, m };
 }
 
-function makeSession(overrides: Partial<Session> & { name: string; dir: string }): Session {
+function makeSession(
+  overrides: Partial<Session> & { name: string; dir: string },
+): Session {
   return {
     name: overrides.name,
     dir: overrides.dir,
@@ -150,9 +155,9 @@ test('controlHostContract operations never leak into wireControlDescriptor and d
   const wireCaller = servicePrincipal('host-b', 'declared-service');
   for (const hostOp of Object.keys(controlHostContract.endpoints)) {
     expect(wireOps.has(hostOp)).toBe(false);
-    expect(() => refuseOutsideService(wireCaller, controlHostContract.meta.prefix, hostOp)).toThrow(
-      /not part of the declared service/,
-    );
+    expect(() =>
+      refuseOutsideService(wireCaller, controlHostContract.meta.prefix, hostOp),
+    ).toThrow(/not part of the declared service/);
   }
   expect(wireOps.has('session.list')).toBe(true);
   expect(() => refuseOutsideService(wireCaller, 'control', 'session.list')).not.toThrow();
@@ -184,19 +189,28 @@ test('x-stitchmux-grant rejects conflicting managed headers and accepts pre-seed
       ]),
       { mode: 0o600 },
     );
-    const principal = controlPrincipal(m, new Headers({ 'x-stitchmux-grant': preseededToken }));
+    const principal = controlPrincipal(
+      m,
+      new Headers({ 'x-stitchmux-grant': preseededToken }),
+    );
     expect(principal.kind).toBe('app-grant');
     if (principal.kind === 'app-grant') expect(principal.appId).toBe('plugin-app');
     expect(() =>
       controlPrincipal(
         m,
-        new Headers({ 'x-stitchmux-grant': preseededToken, 'x-stitchmux-session': 'agent-a' }),
+        new Headers({
+          'x-stitchmux-grant': preseededToken,
+          'x-stitchmux-session': 'agent-a',
+        }),
       ),
     ).toThrow(/Conflicting caller authentication headers/);
     expect(() =>
       controlPrincipal(
         m,
-        new Headers({ 'x-stitchmux-grant': preseededToken, authorization: 'Bearer secret' }),
+        new Headers({
+          'x-stitchmux-grant': preseededToken,
+          authorization: 'Bearer secret',
+        }),
       ),
     ).toThrow(/Conflicting caller authentication headers/);
   } finally {
@@ -310,7 +324,9 @@ test('App Grants isolate two apps, prevent existence oracle, block forwarding & 
         session: 'does-not-exist',
         threadId: crypto.randomUUID(),
       };
-      const foreignGet = await catchApiError(() => alpha['session.get']({ target: betaPeer }));
+      const foreignGet = await catchApiError(() =>
+        alpha['session.get']({ target: betaPeer }),
+      );
       const missingGet = await catchApiError(() =>
         alpha['session.get']({ target: nonexistentPeer }),
       );
@@ -453,7 +469,10 @@ test('App Grants isolate two apps, prevent existence oracle, block forwarding & 
       // 7. Explicit session.bind / session.unbind grants and revokes visibility of owner session,
       // including attachment.chunk / attachment.finalize / attachment.cancel after unbind!
       const ownerPeer = managedPeer(m.rcPrefix, ownerSession);
-      const bound = await owner['session.bind']({ target: ownerPeer, appId: 'app-alpha' });
+      const bound = await owner['session.bind']({
+        target: ownerPeer,
+        appId: 'app-alpha',
+      });
       expect(bound.bindings).toEqual(['app-alpha']);
       const alphaAfterBind = await alpha['session.list']();
       expect(alphaAfterBind.sessions.map((s) => s.identity.session).sort()).toEqual([
@@ -467,10 +486,15 @@ test('App Grants isolate two apps, prevent existence oracle, block forwarding & 
         totalBytes: 5,
         digest: '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824',
       });
-      const unbound = await owner['session.unbind']({ target: ownerPeer, appId: 'app-alpha' });
+      const unbound = await owner['session.unbind']({
+        target: ownerPeer,
+        appId: 'app-alpha',
+      });
       expect(unbound.bindings).toEqual([]);
       const alphaAfterUnbind = await alpha['session.list']();
-      expect(alphaAfterUnbind.sessions.map((s) => s.identity.session)).toEqual(['alpha-one']);
+      expect(alphaAfterUnbind.sessions.map((s) => s.identity.session)).toEqual([
+        'alpha-one',
+      ]);
       for (const call of [
         () =>
           alpha['attachment.chunk']({
@@ -479,8 +503,10 @@ test('App Grants isolate two apps, prevent existence oracle, block forwarding & 
             offset: 0,
             data: Buffer.from('hello').toString('base64'),
           }),
-        () => alpha['attachment.finalize']({ target: ownerPeer, uploadId: upload.uploadId }),
-        () => alpha['attachment.cancel']({ target: ownerPeer, uploadId: upload.uploadId }),
+        () =>
+          alpha['attachment.finalize']({ target: ownerPeer, uploadId: upload.uploadId }),
+        () =>
+          alpha['attachment.cancel']({ target: ownerPeer, uploadId: upload.uploadId }),
       ]) {
         const err = await catchApiError(call);
         expect(err.code).toBe('IDENTITY_MISMATCH');
@@ -565,7 +591,9 @@ test('App Grants isolate two apps, prevent existence oracle, block forwarding & 
       expect(idleRace.kind).toBe('quiet');
 
       // Now revoke alpha's grant → active watch stream terminates immediately!
-      const revokeReceipt = await owner['grant.revoke']({ grantId: alphaIssued.grant.grantId });
+      const revokeReceipt = await owner['grant.revoke']({
+        grantId: alphaIssued.grant.grantId,
+      });
       expect(revokeReceipt.revokedGrantIds).toEqual([alphaIssued.grant.grantId]);
       expect(revokeReceipt.abortedStreams).toBe(1);
       const afterRevoke = await Promise.race([
@@ -605,7 +633,11 @@ test('CLI control grant requests, approve, and --help surface workspaces, profil
   env.STITCHMUX_STATE_DIR = stateDir;
 
   const runCli = async (...args: string[]) => {
-    const proc = Bun.spawn(['bun', cli, ...args], { env, stdout: 'pipe', stderr: 'pipe' });
+    const proc = Bun.spawn(['bun', cli, ...args], {
+      env,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
     const [stdout, stderr, code] = await Promise.all([
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
@@ -646,10 +678,12 @@ test('CLI control grant requests, approve, and --help surface workspaces, profil
     });
     const legacyId = crypto.randomUUID();
     const reqFile = grantRequestsPath(m);
-    const existing = JSON.parse(readFileSync(reqFile, 'utf8')) as {
-      version: 1;
-      requests: Record<string, unknown>[];
-    };
+    const existing = z
+      .looseObject({
+        version: z.literal(1),
+        requests: z.array(z.record(z.string(), z.unknown())),
+      })
+      .parse(JSON.parse(readFileSync(reqFile, 'utf8')));
     const nowIso = new Date().toISOString();
     const expiresIso = new Date(Date.now() + 10 * 60_000).toISOString();
     existing.requests.push({
@@ -689,7 +723,9 @@ test('CLI control grant requests, approve, and --help surface workspaces, profil
     expect(approvedValid.stdout).toContain('scope=owned-only');
     expect(approvedValid.stdout).toContain(`ops=${validReq.operations.length}`);
     expect(approvedValid.stdout).toContain('profiles: claude:work');
-    expect(approvedValid.stdout).toContain(`workspaces: ${validReq.allowedWorkspaces?.[0]}`);
+    expect(approvedValid.stdout).toContain(
+      `workspaces: ${validReq.allowedWorkspaces?.[0]}`,
+    );
     expect(approvedValid.stdout).not.toContain('warning:');
 
     const approvedAll = await runCli('control', 'grant', 'approve', allReq.requestId);
@@ -698,7 +734,12 @@ test('CLI control grant requests, approve, and --help surface workspaces, profil
     expect(approvedAll.stdout).toContain('workspaces: any (*)');
     expect(approvedAll.stdout).not.toContain('warning:');
 
-    const approvedReadOnly = await runCli('control', 'grant', 'approve', readOnlyReq.requestId);
+    const approvedReadOnly = await runCli(
+      'control',
+      'grant',
+      'approve',
+      readOnlyReq.requestId,
+    );
     expect(approvedReadOnly.code).toBe(0);
     expect(approvedReadOnly.stdout).toContain('ops=1');
     expect(approvedReadOnly.stdout).toContain('workspaces: none (no create)');
@@ -774,7 +815,11 @@ test('same-user local app self-scopes via grant.issue on owner IPC, drops host-a
       // Negative controls: self-issued App Grant cannot re-escalate, issue/revoke grants, or read fleet.
       for (const forbidden of [
         () =>
-          scoped['grant.issue']({ appId: 'desktop-app', scope: 'all', allowedWorkspaces: null }),
+          scoped['grant.issue']({
+            appId: 'desktop-app',
+            scope: 'all',
+            allowedWorkspaces: null,
+          }),
         () => scoped['grant.list']({}),
         () => scoped['grant.revoke']({ grantId: firstIssued.grant.grantId }),
         () =>
@@ -852,7 +897,9 @@ test('same-user local app self-scopes via grant.issue on owner IPC, drops host-a
         allowedWorkspaces: [allowedDir, outsideDir],
         profiles: ['*'],
       });
-      const revoked = await ownerIpc['grant.revoke']({ grantId: firstIssued.grant.grantId });
+      const revoked = await ownerIpc['grant.revoke']({
+        grantId: firstIssued.grant.grantId,
+      });
       expect(revoked.revokedGrantIds).toEqual([firstIssued.grant.grantId]);
       expect(revoked.abortedStreams).toBe(1);
 
@@ -869,9 +916,9 @@ test('same-user local app self-scopes via grant.issue on owner IPC, drops host-a
 
       // Replacement token retains access to existing appNamespace session and expanded workspace.
       rotated = createControlClient({ socket, grantToken: secondIssued.token });
-      expect((await rotated['session.list']()).sessions.map((s) => s.identity.session)).toEqual([
-        'desktop-worker-1',
-      ]);
+      expect(
+        (await rotated['session.list']()).sessions.map((s) => s.identity.session),
+      ).toEqual(['desktop-worker-1']);
       const createdInExpanded = await rotated['session.create']({
         requestId: crypto.randomUUID(),
         name: 'desktop-worker-2',

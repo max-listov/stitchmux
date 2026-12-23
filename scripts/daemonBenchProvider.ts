@@ -41,7 +41,10 @@ export function createDaemonBenchProvider(home: string, ids: string[]) {
             result === undefined
               ? {
                   id: request.id,
-                  error: { code: -32601, message: 'Read-only benchmark operation unavailable' },
+                  error: {
+                    code: -32601,
+                    message: 'Read-only benchmark operation unavailable',
+                  },
                 }
               : { id: request.id, result },
           ),

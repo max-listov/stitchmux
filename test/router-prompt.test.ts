@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
 import { buildPrompt } from '../src/agent/prompt/managePrompt.ts';
-import { knownPromptModules, resolvePromptModules } from '../src/agent/prompt/promptModules.ts';
+import {
+  knownPromptModules,
+  resolvePromptModules,
+} from '../src/agent/prompt/promptModules.ts';
 
 test('router is a known module; unknown keys fail loud', () => {
   expect(knownPromptModules()).toContain('router');
@@ -12,7 +15,11 @@ test('router is a known module; unknown keys fail loud', () => {
     }),
   ).not.toThrow();
   expect(() =>
-    resolvePromptModules(['nope'], { name: 'cc-r', cli: 'stitchmux', selfAddress: 'm:' + 'cc-r' }),
+    resolvePromptModules(['nope'], {
+      name: 'cc-r',
+      cli: 'stitchmux',
+      selfAddress: 'm:' + 'cc-r',
+    }),
   ).toThrow(/unknown prompt module 'nope'/);
 });
 
@@ -52,7 +59,9 @@ test('the router protocol teaches the self-watchdog liveness loop', () => {
 });
 
 test('buildPrompt composes the router module INTO one string only when requested', () => {
-  const withRouter = buildPrompt('cc-r', 'stitchmux', 'claude', 'stitchmux', true, ['router']);
+  const withRouter = buildPrompt('cc-r', 'stitchmux', 'claude', 'stitchmux', true, [
+    'router',
+  ]);
   const plain = buildPrompt('cc-r', 'stitchmux', 'claude', 'stitchmux', true, []);
   expect(withRouter).toContain('ROUTER MODE');
   expect(plain).not.toContain('ROUTER MODE');
@@ -64,10 +73,18 @@ test('buildPrompt composes the router module INTO one string only when requested
 test('owner-language guidance: mirror by default, explicit override when ownerLang set', () => {
   const mirror = buildPrompt('cc-a', 'stitchmux', 'claude', 'stitchmux', true, []);
   expect(mirror).toContain('Reply to the owner in the same language the owner used.');
-  const forced = buildPrompt('cc-a', 'stitchmux', 'claude', 'stitchmux', true, [], 'Russian');
+  const forced = buildPrompt(
+    'cc-a',
+    'stitchmux',
+    'claude',
+    'stitchmux',
+    true,
+    [],
+    'Russian',
+  );
   expect(forced).toContain('Reply to the owner in Russian.');
   // language guidance is chat-scoped — absent when chat is off
-  expect(buildPrompt('cc-a', 'stitchmux', 'claude', 'stitchmux', false, [])).not.toContain(
-    'Reply to the owner',
-  );
+  expect(
+    buildPrompt('cc-a', 'stitchmux', 'claude', 'stitchmux', false, []),
+  ).not.toContain('Reply to the owner');
 });

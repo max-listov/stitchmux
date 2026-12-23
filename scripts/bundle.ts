@@ -4,11 +4,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import type { BunPlugin } from 'bun';
+import { appIcon } from '../src/boot/macos/appIcon.ts';
 import { ROUTED_PROGRAMS } from '../src/boot/routedPrograms.ts';
 import { buildRoutedProgram } from './build-routed-programs.ts';
-import { customBundlePlugin } from './bundle-custom.ts';
+import { customBundlePlugin, REAL_NODE_ENV } from './bundle-custom.ts';
+import { desktopSources } from './desktop/sources.ts';
 import {
   nativeCompanion,
+  nativePlugins,
   requireUniversalNativePackaging,
   type UniversalNativePackaging,
 } from './native-companion.ts';
@@ -32,7 +35,7 @@ const SRC_CLI = join(ROOT, 'src', 'cli.ts');
  * ink calls on the default export (`initialize` + `connectToDevTools`), so even a DEV-mode run
  * wouldn't throw.
  */
-export const STUB_REACT_DEVTOOLS = 'export default { initialize() {}, connectToDevTools() {} };';
+const STUB_REACT_DEVTOOLS = 'export default { initialize() {}, connectToDevTools() {} };';
 
 /**
  * Carry the compiled routed programs inside the bundle.
@@ -96,6 +99,70 @@ function nativeBackendPlugin(packaging: UniversalNativePackaging): BunPlugin {
   };
 }
 
+/** Carry the macOS app's sources inside the bundle; `stitchmux app install` compiles them. */
+async function desktopSourcesPlugin(): Promise<BunPlugin> {
+  const bytes = Buffer.from(JSON.stringify(await desktopSources()));
+  const artifact = {
+    data: gzipSync(bytes, { level: 9 }).toString('base64'),
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  };
+  return {
+    name: 'packaged-desktop-sources',
+    setup(build) {
+      build.onResolve(
+        { filter: /desktop\/artifact\.ts$|^\.\/artifact\.ts$/ },
+        ({ importer }) =>
+          importer.includes('/boot/desktop/')
+            ? { path: 'desktop-artifact', namespace: 'packaged-desktop-sources' }
+            : undefined,
+      );
+      build.onLoad({ filter: /.*/, namespace: 'packaged-desktop-sources' }, () => ({
+        loader: 'ts',
+        contents: `export const DESKTOP_ARTIFACT = ${JSON.stringify(artifact)};`,
+      }));
+    },
+  };
+}
+
+/** Carry the icon of the macOS apps inside the bundle: an installed StitchMux has no `docs/`. */
+function appIconPlugin(): BunPlugin {
+  return {
+    name: 'packaged-app-icon',
+    setup(build) {
+      build.onResolve({ filter: /(^|\/)appIcon\.ts$/ }, () => ({
+        path: 'app-icon',
+        namespace: 'packaged-app-icon',
+      }));
+      build.onLoad({ filter: /.*/, namespace: 'packaged-app-icon' }, () => ({
+        loader: 'ts',
+        contents: `export const appIcon = () => Buffer.from(${JSON.stringify(Buffer.from(appIcon()).toString('base64'))}, 'base64');`,
+      }));
+    },
+  };
+}
+
+/** React's own switch between its two builds, thrown here for React alone. A NODE_ENV defined for the
+ *  whole bundle would also answer for stitchmux, which reads the real one to choose env files. */
+const productionReactPlugin: Bun.BunPlugin = {
+  name: 'production-react',
+  setup(build) {
+    const entry =
+      /[\\/]node_modules[\\/](?:react|react-reconciler|scheduler)[\\/][\w.-]+\.js$/;
+    build.onLoad({ filter: entry }, async ({ path }) => ({
+      loader: 'js',
+      // The bundler compiles JSX for the development runtime, whose production build is empty.
+      contents: path.endsWith('jsx-dev-runtime.js')
+        ? `const { Fragment, jsx, jsxs } = require('./cjs/react-jsx-runtime.production.js');
+           exports.Fragment = Fragment;
+           exports.jsxDEV = (type, props, key, isStatic) => (isStatic ? jsxs : jsx)(type, props, key);`
+        : (await Bun.file(path).text()).replaceAll(
+            'process.env.NODE_ENV',
+            '"production"',
+          ),
+    }));
+  },
+};
+
 /** Build the single-file prod bundle. The ONE build path — the release ceremony, stage, CI assets,
  *  and the self-contained guard test all go through here, so what the test checks is exactly what
  *  ships. Returns false (and logs) on failure. */
@@ -106,12 +173,16 @@ export async function buildBundle(outfile: string): Promise<boolean> {
     entrypoints: [SRC_CLI],
     target: 'bun',
     naming: { entry: 'app/stitchmux.js' },
+    define: REAL_NODE_ENV,
     splitting: false,
     plugins: [
-      native.plugin,
+      ...nativePlugins(native),
+      productionReactPlugin,
       await customBundlePlugin(),
       await routedProgramsPlugin(),
       nativeBackendPlugin(native),
+      await desktopSourcesPlugin(),
+      appIconPlugin(),
       {
         name: 'stub-react-devtools',
         setup(build) {

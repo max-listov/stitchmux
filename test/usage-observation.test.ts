@@ -30,8 +30,8 @@ test('daemon observation yields between sources and cancels its timer at lifecyc
     projectsDir: join(root, 'projects'),
     rcPrefix: 'host-a',
   });
-  const a = makeSession({ name: 'agent-a', dir: root }),
-    b = makeSession({ name: 'agent-b', dir: root, uuid: crypto.randomUUID() });
+  const a = makeSession({ name: 'agent-a', dir: root });
+  const b = makeSession({ name: 'agent-b', dir: root, uuid: crypto.randomUUID() });
   await writeSessionsUnlocked(m, [a, b]);
   const directory = join(m.projectsDir, encodeDir(root));
   mkdirSync(directory, { recursive: true });
@@ -80,9 +80,9 @@ test('daemon observation yields between sources and cancels its timer at lifecyc
     await tick();
     await tick();
     for (const path of paths)
-      expect(readUsageFile('agent', path, 'claude', UsageQuerySchema.parse({})).indexedBytes).toBe(
-        statSync(path).size,
-      );
+      expect(
+        readUsageFile('agent', path, 'claude', UsageQuerySchema.parse({})).indexedBytes,
+      ).toBe(statSync(path).size);
     expect(observer.status.active).toBe(0);
     expect(observer.status.runsCompleted).toBe(2);
     await app.shutdown();
@@ -118,7 +118,11 @@ test('external compressed storage does not warn, unreadable warnings deduplicate
       payload: {
         type: 'token_count',
         info: {
-          total_token_usage: { input_tokens: input, output_tokens: 5, total_tokens: input + 5 },
+          total_token_usage: {
+            input_tokens: input,
+            output_tokens: 5,
+            total_tokens: input + 5,
+          },
         },
       },
     })}\n`;
@@ -170,7 +174,11 @@ test('external compressed storage does not warn, unreadable warnings deduplicate
       remedy: null,
     },
   });
-  external.publish([row(compressedId), row(brokenId), row(readableId)], false, Date.now());
+  external.publish(
+    [row(compressedId), row(brokenId), row(readableId)],
+    false,
+    Date.now(),
+  );
   const observer = createUsageObservation(() => m, external, clock);
   const app = createApplication({ id: 'usage-external-test', resources: [observer] });
   const warnSpy = spyOn(log, 'warn').mockImplementation(() => {});
@@ -182,7 +190,10 @@ test('external compressed storage does not warn, unreadable warnings deduplicate
     const before = observer.status.runsCompleted;
     now = timer.at;
     timer.callback();
-    for (const deadline = Date.now() + 5_000; observer.status.runsCompleted === before; ) {
+    for (
+      const deadline = Date.now() + 5_000;
+      observer.status.runsCompleted === before;
+    ) {
       if (Date.now() > deadline) throw new Error('Scheduled usage tick did not complete');
       await Bun.sleep(5);
     }
@@ -203,9 +214,9 @@ test('external compressed storage does not warn, unreadable warnings deduplicate
       .filter((entry) => entry.msg === 'external transcript storage is compressed');
 
     // Compressed storage is normal Codex CLI lifecycle: zero warnings, one deduplicated debug line.
-    expect(externalWarns.filter((entry) => String(entry.reason).includes('compressed'))).toEqual(
-      [],
-    );
+    expect(
+      externalWarns.filter((entry) => String(entry.reason).includes('compressed')),
+    ).toEqual([]);
     expect(compressedDebugs).toHaveLength(1);
     expect(compressedDebugs[0]?.threadId).toBe(compressedId);
 
@@ -272,7 +283,9 @@ test('external compressed storage does not warn, unreadable warnings deduplicate
     chmodSync(brokenPath, 0o622);
     for (let i = 0; i < 3; i++) await tick();
     expect(
-      warnSpy.mock.calls.filter((call) => call[0].msg === 'external transcript read unavailable'),
+      warnSpy.mock.calls.filter(
+        (call) => call[0].msg === 'external transcript read unavailable',
+      ),
     ).toHaveLength(2);
 
     // Once Codex appends a new uncompressed segment to a compressed thread, observation indexes it.

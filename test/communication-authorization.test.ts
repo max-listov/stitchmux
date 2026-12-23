@@ -13,7 +13,11 @@ import {
 } from '../src/chat/communicationAuthorizationSchema.ts';
 import { LOG_FRAME_MAX_BYTES, LogFrameSchema } from '../src/chat/feedSchema.ts';
 import { rowFromLedgerRecord, rowFromOutbound } from '../src/chat/fleetLog.ts';
-import { appGrantPrincipal, managedPeer, servicePrincipal } from '../src/chat/identity.ts';
+import {
+  appGrantPrincipal,
+  managedPeer,
+  servicePrincipal,
+} from '../src/chat/identity.ts';
 import { appendMessage, loadLedger } from '../src/chat/ledger.ts';
 import { boundFrame } from '../src/chat/logFeed.ts';
 import { ChatMessageSchema } from '../src/chat/messageSchema.ts';
@@ -101,12 +105,21 @@ test('contract requires the object; bounds reject empty claims and preserve the 
 });
 
 test('agent, App and unclassified callers cannot omit evidence', () => {
-  for (const from of [makePeer(), makeAppPeer(), makeCli(), servicePrincipal('host-a', 'local')]) {
-    expect(() => requireCommunicationAuthorization(from, principalOrigin(from), null)).toThrow(
-      'communicationAuthorization is required',
-    );
+  for (const from of [
+    makePeer(),
+    makeAppPeer(),
+    makeCli(),
+    servicePrincipal('host-a', 'local'),
+  ]) {
     expect(() =>
-      requireCommunicationAuthorization(from, principalOrigin(from), communicationAuthorization),
+      requireCommunicationAuthorization(from, principalOrigin(from), null),
+    ).toThrow('communicationAuthorization is required');
+    expect(() =>
+      requireCommunicationAuthorization(
+        from,
+        principalOrigin(from),
+        communicationAuthorization,
+      ),
     ).not.toThrow();
   }
 });
@@ -146,10 +159,17 @@ test('control refuses before append and immutable evidence survives accepted ret
   const f = await fixture();
   const from = makeCli('host-b');
   await expect(
-    acceptControlMessage(f.m, from, { ...f.input, communicationAuthorization: null }, f.signal),
+    acceptControlMessage(
+      f.m,
+      from,
+      { ...f.input, communicationAuthorization: null },
+      f.signal,
+    ),
   ).rejects.toMatchObject({ code: 'COMMUNICATION_AUTHORIZATION_REQUIRED' });
   expect(loadLedger(f.m)).toEqual([]);
-  expect((await acceptControlMessage(f.m, from, f.input, f.signal)).duplicate).toBe(false);
+  expect((await acceptControlMessage(f.m, from, f.input, f.signal)).duplicate).toBe(
+    false,
+  );
   expect((await acceptControlMessage(f.m, from, f.input, f.signal)).duplicate).toBe(true);
   for (const field of [
     'userAuthorizationQuote',
@@ -172,7 +192,10 @@ test('control refuses before append and immutable evidence survives accepted ret
     ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
   }
   expect(loadLedger(f.m)).toHaveLength(1);
-  expect(loadLedger(f.m)[0]).toMatchObject({ body: 'message text', communicationAuthorization });
+  expect(loadLedger(f.m)[0]).toMatchObject({
+    body: 'message text',
+    communicationAuthorization,
+  });
 });
 
 test('only a bound human service channel can submit explicit null', async () => {
@@ -182,11 +205,18 @@ test('only a bound human service channel can submit explicit null', async () => 
     communicationAuthorization: null,
     origin: { applicationId: 'app', channelId: 'chat', actor: 'human' },
   } satisfies Parameters<typeof acceptControlMessage>[2];
-  await expect(acceptControlMessage(f.m, makePeer(), humanInput, f.signal)).rejects.toMatchObject({
+  await expect(
+    acceptControlMessage(f.m, makePeer(), humanInput, f.signal),
+  ).rejects.toMatchObject({
     code: 'ORIGIN_REFUSED',
   });
   await expect(
-    acceptControlMessage(f.m, servicePrincipal('host-c', 'declared-service'), humanInput, f.signal),
+    acceptControlMessage(
+      f.m,
+      servicePrincipal('host-c', 'declared-service'),
+      humanInput,
+      f.signal,
+    ),
   ).rejects.toMatchObject({ code: 'ORIGIN_REFUSED' });
   const service = servicePrincipal('host-b', 'declared-service');
   await expect(
@@ -198,7 +228,9 @@ test('only a bound human service channel can submit explicit null', async () => 
     ),
   ).rejects.toMatchObject({ code: 'COMMUNICATION_AUTHORIZATION_REQUIRED' });
   expect(loadLedger(f.m)).toHaveLength(0);
-  expect((await acceptControlMessage(f.m, service, humanInput, f.signal)).accepted).toBe(true);
+  expect((await acceptControlMessage(f.m, service, humanInput, f.signal)).accepted).toBe(
+    true,
+  );
   expect(loadLedger(f.m)[0]?.origin?.actor).toBe('human');
 });
 
@@ -228,11 +260,15 @@ test('history absence stays absent; projections retain complete evidence without
     communicationAuthorization: {
       ...communicationAuthorization,
       userAuthorizationQuote: '\u0000'.repeat(4000),
-      whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope: '\u0000'.repeat(4000),
+      whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope: '\u0000'.repeat(
+        4000,
+      ),
     },
   };
   const frame = boundFrame({ kind: 'row', cursor: 'unchanged', row: large });
-  expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(LOG_FRAME_MAX_BYTES);
+  expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(
+    LOG_FRAME_MAX_BYTES,
+  );
   expect(LogFrameSchema.safeParse(frame).success).toBe(true);
   expect(frame).toMatchObject({
     cursor: 'unchanged',
@@ -375,7 +411,12 @@ test('requireCommunicationAuthorization exempts bound human app-grant input and 
     appNamespace: 'other-ns',
     scope: 'owned-only',
   });
-  const grant = appGrantPrincipal('host-a', issuedSample.grant.grantId, 'sample-app', 'sample-ns');
+  const grant = appGrantPrincipal(
+    'host-a',
+    issuedSample.grant.grantId,
+    'sample-app',
+    'sample-ns',
+  );
   const humanOrigin = admitMessageOrigin(
     m,
     grant,
@@ -386,7 +427,12 @@ test('requireCommunicationAuthorization exempts bound human app-grant input and 
 
   // Negative controls: unknown/pruned grantId, unattributed, non-human actor, mismatched appId,
   // and non-application-attested assurance all refuse fail-closed.
-  const unknownGrant = appGrantPrincipal('host-a', crypto.randomUUID(), 'sample-app', 'sample-ns');
+  const unknownGrant = appGrantPrincipal(
+    'host-a',
+    crypto.randomUUID(),
+    'sample-app',
+    'sample-ns',
+  );
   expect(() =>
     admitMessageOrigin(
       m,
@@ -395,9 +441,9 @@ test('requireCommunicationAuthorization exempts bound human app-grant input and 
       'conversation',
     ),
   ).toThrow('Message origin or audience is not authorized');
-  expect(() => requireCommunicationAuthorization(grant, principalOrigin(grant), null)).toThrow(
-    'communicationAuthorization is required',
-  );
+  expect(() =>
+    requireCommunicationAuthorization(grant, principalOrigin(grant), null),
+  ).toThrow('communicationAuthorization is required');
   const agentOrigin = admitMessageOrigin(
     m,
     grant,
@@ -423,7 +469,11 @@ test('requireCommunicationAuthorization exempts bound human app-grant input and 
     'communicationAuthorization is required',
   );
   expect(() =>
-    requireCommunicationAuthorization(grant, { ...humanOrigin, assurance: 'unknown' }, null),
+    requireCommunicationAuthorization(
+      grant,
+      { ...humanOrigin, assurance: 'unknown' },
+      null,
+    ),
   ).toThrow('communicationAuthorization is required');
 });
 
@@ -516,7 +566,11 @@ test('owned-only App Grant sends human-origin message to its own session over lo
           messageId: crypto.randomUUID(),
           body: 'agent actor without justification',
           communicationAuthorization: null,
-          origin: { applicationId: 'sample-app', channelId: 'space-sessions', actor: 'agent' },
+          origin: {
+            applicationId: 'sample-app',
+            channelId: 'space-sessions',
+            actor: 'agent',
+          },
         }),
       ).rejects.toMatchObject({ code: 'COMMUNICATION_AUTHORIZATION_REQUIRED' });
       await expect(
@@ -526,7 +580,11 @@ test('owned-only App Grant sends human-origin message to its own session over lo
           messageId: crypto.randomUUID(),
           body: 'wrong app id',
           communicationAuthorization: null,
-          origin: { applicationId: 'other-app', channelId: 'space-sessions', actor: 'human' },
+          origin: {
+            applicationId: 'other-app',
+            channelId: 'space-sessions',
+            actor: 'human',
+          },
         }),
       ).rejects.toMatchObject({ code: 'ORIGIN_REFUSED' });
       expect(loadLedger(m)).toHaveLength(0);
@@ -539,7 +597,11 @@ test('owned-only App Grant sends human-origin message to its own session over lo
         messageId: crypto.randomUUID(),
         body: 'hello from space member',
         communicationAuthorization: null,
-        origin: { applicationId: 'sample-app', channelId: 'space-sessions', actor: 'human' },
+        origin: {
+          applicationId: 'sample-app',
+          channelId: 'space-sessions',
+          actor: 'human',
+        },
       });
       expect(sent.accepted).toBe(true);
       expect(sent.origin.actor).toBe('human');

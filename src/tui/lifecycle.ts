@@ -2,9 +2,6 @@ import { TERMINAL_MODES_RESET } from '../tmux/attach.ts';
 import { log } from '../util/log.ts';
 import { ignoreTerminalStops } from './terminalStops.ts';
 
-export { TERMINAL_MODES_RESET } from '../tmux/attach.ts';
-export { ignoreTerminalStops } from './terminalStops.ts';
-
 /** Alternate-screen exit sequence; written ONLY when the active surface entered alt-screen. */
 export const ALT_SCREEN_EXIT = '\x1b[?1049l';
 
@@ -59,7 +56,9 @@ function onFatalError(kind: string): (err: unknown) => void {
  * Idempotent last-resort crash trail shared across `runTui` and `runNativeClient`.
  * Calling repeatedly across TUI transitions never duplicates process listeners.
  */
-export function installCrashTrail(options: { readonly clearAltScreen?: boolean } = {}): () => void {
+export function installCrashTrail(
+  options: { readonly clearAltScreen?: boolean } = {},
+): () => void {
   if (options.clearAltScreen === true) crashAltScreenDepth += 1;
   if (!crashTrailInstalled) {
     crashTrailInstalled = true;

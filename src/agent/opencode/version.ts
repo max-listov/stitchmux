@@ -9,10 +9,10 @@ import { compareSemver } from '../../util/version.ts';
 export const OPENCODE_MIN_VERSION = '1.18.20';
 
 /** First major version with no protocol adapter: 1.x speaks the classic API, 2.x the `/api` one. */
-export const OPENCODE_MAX_EXCLUSIVE_MAJOR = 3;
+const OPENCODE_MAX_EXCLUSIVE_MAJOR = 3;
 
 /** The supported range, as every refusal names it. */
-export const OPENCODE_SUPPORTED_RANGE = `${OPENCODE_MIN_VERSION}–2.x`;
+const OPENCODE_SUPPORTED_RANGE = `${OPENCODE_MIN_VERSION}–2.x`;
 
 /** Which native HTTP API a supported OpenCode serves: 1.x the classic one, 2.x `/api` (`v2/`). */
 export type OpenCodeProtocol = 'classic' | 'v2';
@@ -56,7 +56,11 @@ export class OpenCodeVersionError extends Error {
   readonly reason: OpenCodeVersionErrorReason;
   readonly version: string | null;
 
-  constructor(reason: OpenCodeVersionErrorReason, message: string, version: string | null = null) {
+  constructor(
+    reason: OpenCodeVersionErrorReason,
+    message: string,
+    version: string | null = null,
+  ) {
     super(message);
     this.name = 'OpenCodeVersionError';
     this.reason = reason;
@@ -96,7 +100,9 @@ export function parseOpenCodeVersion(rawOutput: string): ParsedOpenCodeVersion |
 }
 
 /** Classify raw OpenCode `--version` output against the supported `1.18.20–2.x` range. */
-export function classifyOpenCodeVersion(rawOutput: string): OpenCodeVersionClassification {
+export function classifyOpenCodeVersion(
+  rawOutput: string,
+): OpenCodeVersionClassification {
   const parsed = parseOpenCodeVersion(rawOutput);
   if (parsed === null) {
     return {
@@ -172,7 +178,11 @@ function writeCachedRawOutput(executable: string, rawOutput: string): void {
 function assertClassification(rawOutput: string): string {
   const classified = classifyOpenCodeVersion(rawOutput);
   if (!classified.ok) {
-    throw new OpenCodeVersionError(classified.reason, classified.message, classified.version);
+    throw new OpenCodeVersionError(
+      classified.reason,
+      classified.message,
+      classified.version,
+    );
   }
   return classified.version;
 }
@@ -241,7 +251,11 @@ export async function probeOpenCodeVersionAsync(
   try {
     const res = await run([executable, '--version'], { timeoutMs, signal });
     if (res.timedOut) {
-      return { ok: false, reason: 'timeout', message: 'OpenCode version check timed out' };
+      return {
+        ok: false,
+        reason: 'timeout',
+        message: 'OpenCode version check timed out',
+      };
     }
     if (res.code !== 0) {
       return {
@@ -287,7 +301,8 @@ export async function openCodeAvailability(
     return { availability: 'unavailable', reason: 'runtime-not-configured' };
   }
   const probe = await probeOpenCodeVersionAsync(m.opencodeBin, timeoutMs);
-  if (!probe.ok) return { availability: 'unavailable', reason: 'runtime-version-probe-failed' };
+  if (!probe.ok)
+    return { availability: 'unavailable', reason: 'runtime-version-probe-failed' };
   if (!probe.classification.ok) {
     return { availability: 'unavailable', reason: 'runtime-version-unsupported' };
   }

@@ -18,7 +18,10 @@ import {
 } from '../src/external/antigravityWriters.ts';
 import { discoverOne } from '../src/external/discover.ts';
 import { ExternalSessionSchema } from '../src/external/sessionSchema.ts';
-import { parseLsofFdEntries, scanLinuxProcWritableFds } from '../src/external/writableFds.ts';
+import {
+  parseLsofFdEntries,
+  scanLinuxProcWritableFds,
+} from '../src/external/writableFds.ts';
 import { adoptAntigravityExternal } from '../src/session/adoptAntigravity.ts';
 import {
   createAdoptHarness,
@@ -38,27 +41,29 @@ afterEach(async () => {
 describe('Antigravity FD probing, SQLite point lookup, and live writer detection', () => {
   test('lsof parser (normal and reversed f/n/a order) and path matcher accept only numeric rw FDs on exact .lock/.db', () => {
     const ID = '11111111-1111-4111-8111-111111111111';
-    const profiles = [{ profile: 'default', dataDir: '/Users/u/.gemini/antigravity-cli' }];
+    const profiles = [
+      { profile: 'default', dataDir: '/Users/user/.gemini/antigravity-cli' },
+    ];
     const sample = [
       'p400',
       'cagy',
       'ftxt',
       'a ',
-      `n/Users/u/.gemini/antigravity-cli/conversations/${ID}.db`,
+      `n/Users/user/.gemini/antigravity-cli/conversations/${ID}.db`,
       'f3',
       'ar',
-      `n/Users/u/.gemini/antigravity-cli/conversations/${ID}.db`,
+      `n/Users/user/.gemini/antigravity-cli/conversations/${ID}.db`,
       'f4',
       'au',
-      `n/Users/u/.gemini/antigravity-cli/conversations/${ID}.db-shm`,
+      `n/Users/user/.gemini/antigravity-cli/conversations/${ID}.db-shm`,
       'f5',
       'au',
-      `n/Users/u/.gemini/antigravity-cli/conversations/${ID}.db-wal`,
+      `n/Users/user/.gemini/antigravity-cli/conversations/${ID}.db-wal`,
       'f6',
       'au',
-      `n/Users/u/.gemini/antigravity-cli/conversations/${ID}.db`,
+      `n/Users/user/.gemini/antigravity-cli/conversations/${ID}.db`,
       'f7',
-      `n/Users/u/.gemini/antigravity-cli/presence/${ID}.lock`,
+      `n/Users/user/.gemini/antigravity-cli/presence/${ID}.lock`,
       'aw',
     ].join('\n');
     const parsed = parseLsofFdEntries(sample);
@@ -68,7 +73,7 @@ describe('Antigravity FD probing, SQLite point lookup, and live writer detection
       command: 'agy',
       fd: '7',
       access: 'w',
-      name: `/Users/u/.gemini/antigravity-cli/presence/${ID}.lock`,
+      name: `/Users/user/.gemini/antigravity-cli/presence/${ID}.lock`,
     });
     const valid = parsed.filter(
       (e) =>
@@ -79,7 +84,7 @@ describe('Antigravity FD probing, SQLite point lookup, and live writer detection
     expect(valid.map((e) => e.fd)).toEqual(['6', '7']);
     expect(
       matchAntigravityWriterPath(
-        `/Users/u/.gemini/antigravity-cli/conversations/${ID}.db-shm`,
+        `/Users/user/.gemini/antigravity-cli/conversations/${ID}.db-shm`,
         profiles,
       ),
     ).toBeNull();
@@ -95,11 +100,20 @@ describe('Antigravity FD probing, SQLite point lookup, and live writer detection
     // PID 100: rw conversation .db + readonly lock + .db-shm
     mkdirSync(join(procRoot, '100', 'fd'), { recursive: true });
     mkdirSync(join(procRoot, '100', 'fdinfo'), { recursive: true });
-    symlinkSync(join(dataDir, 'conversations', `${ID}.db`), join(procRoot, '100', 'fd', '3'));
+    symlinkSync(
+      join(dataDir, 'conversations', `${ID}.db`),
+      join(procRoot, '100', 'fd', '3'),
+    );
     writeFileSync(join(procRoot, '100', 'fdinfo', '3'), 'pos:\t0\nflags:\t0100002\n');
-    symlinkSync(join(dataDir, 'presence', `${ID}.lock`), join(procRoot, '100', 'fd', '4'));
+    symlinkSync(
+      join(dataDir, 'presence', `${ID}.lock`),
+      join(procRoot, '100', 'fd', '4'),
+    );
     writeFileSync(join(procRoot, '100', 'fdinfo', '4'), 'pos:\t0\nflags:\t0100000\n');
-    symlinkSync(join(dataDir, 'conversations', `${ID}.db-shm`), join(procRoot, '100', 'fd', '5'));
+    symlinkSync(
+      join(dataDir, 'conversations', `${ID}.db-shm`),
+      join(procRoot, '100', 'fd', '5'),
+    );
     writeFileSync(join(procRoot, '100', 'fdinfo', '5'), 'pos:\t0\nflags:\t0100002\n');
 
     const res = scanLinuxProcWritableFds(
@@ -143,7 +157,10 @@ describe('Antigravity FD probing, SQLite point lookup, and live writer detection
       );
       expect(nonAgyCmdOk?.ok).toBe(true);
 
-      writeFileSync(join(procRoot, '200', 'cmdline'), '/usr/local/bin/agy\0--conversation=x\0');
+      writeFileSync(
+        join(procRoot, '200', 'cmdline'),
+        '/usr/local/bin/agy\0--conversation=x\0',
+      );
       const agyCmdFail = scanLinuxProcWritableFds(
         (p) => matchAntigravityWriterPath(p, profiles),
         (_pid, liveCmd) => liveCmd === undefined || /agy|antigravity/i.test(liveCmd),
@@ -257,7 +274,9 @@ describe('Antigravity FD probing, SQLite point lookup, and live writer detection
     expect(ambigAdopt.code).toBe('AMBIGUOUS_PROFILE');
 
     // Explicit profile resolves cleanly.
-    const disambiguated = await discoverAntigravityOneAsync(m, SHARED_ID, { profile: 'work' });
+    const disambiguated = await discoverAntigravityOneAsync(m, SHARED_ID, {
+      profile: 'work',
+    });
     expect(disambiguated?.profile).toBe('work');
     expect(disambiguated?.writerEvidence).toBe('none-observed');
     expect(disambiguated?.capabilities.attemptAdopt).toBe(true);
@@ -276,7 +295,12 @@ describe('Antigravity FD probing, SQLite point lookup, and live writer detection
     const OTHER_ID = '66663333-3333-4333-8333-333333333333';
     const db = createSummariesDb(dataDir);
     insertConversation(db, { id: ROOT_ID, workspaceDir: ws });
-    insertConversation(db, { id: CHILD_ID, parentId: ROOT_ID, depth: 1, workspaceDir: ws });
+    insertConversation(db, {
+      id: CHILD_ID,
+      parentId: ROOT_ID,
+      depth: 1,
+      workspaceDir: ws,
+    });
     insertConversation(db, { id: OTHER_ID, workspaceDir: ws });
     db.close();
     writeTranscript(dataDir, ROOT_ID);
@@ -331,7 +355,9 @@ describe('Antigravity FD probing, SQLite point lookup, and live writer detection
     const otherDb = join(dataDir, 'conversations', `${OTHER_ID}.db`);
     writeFileSync(otherDb, 'db');
     const roReady = join(root, 'ro-ready');
-    await spawnDetachedExternalHolder(harness, agyBin, roReady, [otherDb], { readonly: true });
+    await spawnDetachedExternalHolder(harness, agyBin, roReady, [otherDb], {
+      readonly: true,
+    });
     const otherWithRo = await discoverAntigravityOneAsync(m, OTHER_ID);
     expect(otherWithRo?.writerEvidence).toBe('none-observed');
     expect(otherWithRo?.capabilities.attemptAdopt).toBe(true);

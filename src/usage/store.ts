@@ -7,6 +7,7 @@ import { producerMetrics } from '../util/producerMetrics.ts';
 import { updateUsageCaches } from './aggregate.ts';
 import { usageContribution } from './contribution.ts';
 import { type UsageFact, UsageFactSchema } from './schema.ts';
+import { isSqliteBusy } from './sqliteBusy.ts';
 
 const RowSchema = z.object({ body: z.string() });
 const RevisionSchema = z.object({ value: z.number() });
@@ -35,11 +36,6 @@ const SCHEMA_OBJECTS = [
   'buckets',
   'revision',
 ];
-
-/** Another connection held the write lock past the busy timeout. */
-export function isSqliteBusy(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'SQLITE_BUSY';
-}
 
 /** Checkpoints and facts commit together. Live-only facts belong in durable state, not cache. */
 export class UsageStore {
@@ -131,7 +127,9 @@ export class UsageStore {
     return row === null ? null : schema.parse(JSON.parse(RowSchema.parse(row).body));
   }
   write(key: string, value: unknown) {
-    this.db.query('INSERT OR REPLACE INTO metadata VALUES (?,?)').run(key, JSON.stringify(value));
+    this.db
+      .query('INSERT OR REPLACE INTO metadata VALUES (?,?)')
+      .run(key, JSON.stringify(value));
   }
   put(input: UsageFact) {
     this.transaction(() => this.putFact(input));
@@ -142,7 +140,10 @@ export class UsageStore {
     const previous = this.db.query('SELECT body FROM facts WHERE id=?').get(key);
     if (previous !== null) {
       const old = UsageFactSchema.parse(JSON.parse(RowSchema.parse(previous).body));
-      if (JSON.stringify({ ...old, observedAt: fact.observedAt }) === JSON.stringify(fact)) return;
+      if (
+        JSON.stringify({ ...old, observedAt: fact.observedAt }) === JSON.stringify(fact)
+      )
+        return;
     }
     this.db
       .query(`INSERT INTO facts VALUES (?,?,(SELECT COALESCE(MAX(seq),0)+1 FROM facts))
@@ -155,7 +156,11 @@ export class UsageStore {
       if (next) this.materialize(`${next.epoch}:${next.id}`, next);
     }
   }
-  private neighbor(key: string, fact: UsageFact, direction: 'previous' | 'next'): UsageFact | null {
+  private neighbor(
+    key: string,
+    fact: UsageFact,
+    direction: 'previous' | 'next',
+  ): UsageFact | null {
     const compare = direction === 'previous' ? '<' : '>';
     const order = direction === 'previous' ? 'DESC' : 'ASC';
     const row = this.db
@@ -163,11 +168,14 @@ export class UsageStore {
       AND json_extract(body,'$.epoch')=? AND json_extract(body,'$.mode')='cumulative'
       AND (? != 'claude' OR json_extract(body,'$.model') IS ?) ORDER BY seq ${order} LIMIT 1`)
       .get(key, fact.epoch, fact.runtime, fact.model);
-    return row === null ? null : UsageFactSchema.parse(JSON.parse(RowSchema.parse(row).body));
+    return row === null
+      ? null
+      : UsageFactSchema.parse(JSON.parse(RowSchema.parse(row).body));
   }
   private materialize(key: string, fact: UsageFact) {
     const row = this.db.query('SELECT body FROM contributions WHERE id=?').get(key);
-    const old = row === null ? null : UsageFactSchema.parse(JSON.parse(RowSchema.parse(row).body));
+    const old =
+      row === null ? null : UsageFactSchema.parse(JSON.parse(RowSchema.parse(row).body));
     const next = usageContribution(
       fact,
       fact.mode === 'cumulative' ? this.neighbor(key, fact, 'previous') : null,
@@ -186,7 +194,10 @@ export class UsageStore {
     for (const row of this.db.query('SELECT body FROM facts ORDER BY seq').iterate())
       yield UsageFactSchema.parse(JSON.parse(RowSchema.parse(row).body));
   }
-  contributionPage(after: number, limit: number): { sequence: number; fact: UsageFact }[] {
+  contributionPage(
+    after: number,
+    limit: number,
+  ): { sequence: number; fact: UsageFact }[] {
     return this.db
       .query(`SELECT facts.seq,contributions.body FROM contributions JOIN facts USING(id)
       WHERE facts.seq>? ORDER BY facts.seq LIMIT ?`)

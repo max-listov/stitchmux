@@ -53,9 +53,9 @@ plus delegated `codex --runtime app-server` sessions (`delegation !== undefined`
 ## 3. Official signed plugin artifact and macOS Hardened Runtime contract
 
 The single official artifact format for on-demand host-app plugins is the **Ed25519-signed
-`stitchmux.js` bundle plus `release.json`** (signed with key `stitchmux-2026-11`, verified via
-`stitchkit/cli` `verifyCliManifest` / `applyCliUpdate` and `src/release/pluginArtifact.ts`
-`verifyPluginArtifact`).
+release set** every machine installs from ([installation.md](installation.md)): `manifest.json`,
+`SHA256SUMS`, its signature and `stitchmux.js`. A host application proves it with
+`stitchkit/products` and the keys of `@stitchmux/client/product`.
 
 ### Running under a host app's Bun runner (`BUN_BE_BUN=1`)
 
@@ -91,5 +91,5 @@ its embedded Bun runtime **must** include:
 ```
 
 Without `disable-library-validation`, macOS AMFI rejects `dlopen` of the extracted `.node` addon
-under Hardened Runtime. Host applications must also verify `release.json` (Ed25519 signature +
-SHA-256 + `preflightBundle`) before activating any downloaded plugin bundle.
+under Hardened Runtime. Host applications must also verify the release set (its signature, then the SHA-256 of
+the bundle) before activating any downloaded plugin bundle.

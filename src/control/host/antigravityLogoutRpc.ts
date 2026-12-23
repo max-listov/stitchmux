@@ -2,12 +2,14 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { z } from 'zod';
 import { buildAntigravityProcessEnv } from '../../agent/antigravity/envHygiene.ts';
 import { antigravityProfileDataDir } from '../../agent/antigravity/namedProfiles.ts';
 import { isAntigravityProfileBinding } from '../../config/antigravityProfileSchema.ts';
 import { nativeOwnerLockPath, readManagedRuntimeStatus } from '../../runtime/status.ts';
 import { loadSessions } from '../../session/registry.ts';
 import type { MachineConfig, Session } from '../../types.ts';
+import { isRecord } from '../../util/record.ts';
 import { VERSION } from '../../util/version.ts';
 import { refusals } from '../schema/refusals.ts';
 import {
@@ -21,12 +23,17 @@ import {
 const DEFAULT_LOGOUT_TIMEOUT_MS = 15_000;
 const MAX_RPC_LINE_BYTES = 1024 * 1024;
 
-interface JsonRpcMessage {
-  id?: number | string | null;
-  result?: unknown;
-  error?: { code?: number; message?: string };
-  method?: string;
-}
+const RpcErrorSchema = z.object({
+  code: z.number().optional(),
+  message: z.string().optional(),
+});
+const JsonRpcMessageSchema = z.object({
+  id: z.union([z.number(), z.string()]).nullish(),
+  result: z.unknown(),
+  error: RpcErrorSchema.optional(),
+  method: z.string().optional(),
+});
+type JsonRpcMessage = z.output<typeof JsonRpcMessageSchema>;
 
 interface PendingRpcWaiter {
   resolve: (msg: JsonRpcMessage) => void;
@@ -50,12 +57,16 @@ function sessionUsesAntigravityProfile(
   if (session.archived || session.agent !== 'antigravity') return false;
   if (session.profile === undefined) {
     if (profile === 'default') return true;
-    return canonicalDir(antigravityProfileDataDir(m, undefined)) === canonicalDir(targetDataDir);
+    return (
+      canonicalDir(antigravityProfileDataDir(m, undefined)) ===
+      canonicalDir(targetDataDir)
+    );
   }
   if (!isAntigravityProfileBinding(session.profile)) return false;
   if (session.profile.name === profile) return true;
   return (
-    canonicalDir(antigravityProfileDataDir(m, session.profile)) === canonicalDir(targetDataDir)
+    canonicalDir(antigravityProfileDataDir(m, session.profile)) ===
+    canonicalDir(targetDataDir)
   );
 }
 
@@ -88,8 +99,8 @@ function isNativeOwnerLockHeld(m: MachineConfig, session: Session): boolean {
   } catch {
     return true;
   }
-  if (typeof parsed !== 'object' || parsed === null) return true;
-  const pid = (parsed as { pid?: unknown }).pid;
+  if (!isRecord(parsed)) return true;
+  const { pid } = parsed;
   if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return true;
   try {
     process.kill(pid, 0);
@@ -104,18 +115,16 @@ function isAntigravitySessionActive(m: MachineConfig, session: Session): boolean
   if (read.status === 'live') return true;
   if (read.status === 'stale' && read.transient === true) return true;
   if (read.reason === 'starting') return true;
-  if (read.retained?.startupPhase !== undefined && read.retained.startupPhase !== null) return true;
+  if (read.retained?.startupPhase !== undefined && read.retained.startupPhase !== null)
+    return true;
   return isNativeOwnerLockHeld(m, session);
 }
 
 function hasLogoutCapability(initializeResult: unknown): boolean {
-  if (typeof initializeResult !== 'object' || initializeResult === null) return false;
-  const caps = (initializeResult as { agentCapabilities?: unknown }).agentCapabilities;
-  if (typeof caps !== 'object' || caps === null) return false;
-  const auth = (caps as { auth?: unknown }).auth;
-  if (typeof auth !== 'object' || auth === null) return false;
-  const logout = (auth as { logout?: unknown }).logout;
-  return logout === true || (typeof logout === 'object' && logout !== null);
+  if (!isRecord(initializeResult)) return false;
+  const caps = initializeResult.agentCapabilities;
+  if (!isRecord(caps) || !isRecord(caps.auth)) return false;
+  return caps.auth.logout === true || isRecord(caps.auth.logout);
 }
 
 function waitBounded(target: Promise<unknown>, ms: number): Promise<boolean> {
@@ -135,7 +144,7 @@ function waitBounded(target: Promise<unknown>, ms: number): Promise<boolean> {
   });
 }
 
-function rpcErrorText(err: { code?: number; message?: string }, fallback: string): string {
+function rpcErrorText(err: z.output<typeof RpcErrorSchema>, fallback: string): string {
   return typeof err.message === 'string' && err.message.length > 0
     ? err.message.slice(0, 200)
     : `${fallback} (code ${err.code ?? 'unknown'})`;
@@ -163,8 +172,8 @@ function handleRpcLine(
   } catch {
     return;
   }
-  if (typeof parsed !== 'object' || parsed === null) return;
-  const msg = parsed as JsonRpcMessage;
+  const msg = JsonRpcMessageSchema.safeParse(parsed).data;
+  if (msg === undefined) return;
   if (typeof msg.id === 'number' && msg.method === undefined) {
     const waiter = pending.get(msg.id);
     if (waiter !== undefined) {
@@ -364,13 +373,24 @@ export async function logoutAntigravityProfile(
     });
 
     const deadlineAt = Date.now() + timeoutMs;
-    const initResp = await sendRpcRequest(proc, pending, deadlineAt, opts.signal, 1, 'initialize', {
-      protocolVersion: 1,
-      clientCapabilities: {},
-      clientInfo: { name: 'stitchmux', version: VERSION },
-    });
+    const initResp = await sendRpcRequest(
+      proc,
+      pending,
+      deadlineAt,
+      opts.signal,
+      1,
+      'initialize',
+      {
+        protocolVersion: 1,
+        clientCapabilities: {},
+        clientInfo: { name: 'stitchmux', version: VERSION },
+      },
+    );
     if (initResp.error !== undefined) {
-      return { outcome: 'failed', reason: rpcErrorText(initResp.error, 'ACP initialize failed') };
+      return {
+        outcome: 'failed',
+        reason: rpcErrorText(initResp.error, 'ACP initialize failed'),
+      };
     }
     if (!hasLogoutCapability(initResp.result)) {
       return {
@@ -395,16 +415,24 @@ export async function logoutAntigravityProfile(
           reason: 'Installed Antigravity CLI rejected ACP logout as unsupported',
         };
       }
-      return { outcome: 'failed', reason: rpcErrorText(logoutResp.error, 'ACP logout failed') };
+      return {
+        outcome: 'failed',
+        reason: rpcErrorText(logoutResp.error, 'ACP logout failed'),
+      };
     }
     return { outcome: 'logged-out', detail: 'Signed out of Antigravity profile' };
   } catch (error) {
     return {
       outcome: 'failed',
-      reason: error instanceof Error ? error.message.slice(0, 200) : 'Antigravity logout failed',
+      reason:
+        error instanceof Error
+          ? error.message.slice(0, 200)
+          : 'Antigravity logout failed',
     };
   } finally {
     await stopChild();
-    await rm(cwd, { recursive: true, force: true }).catch(() => {});
+    await rm(cwd, { recursive: true, force: true }).catch(() => {
+      // a leftover temporary folder must not hide the answer
+    });
   }
 }

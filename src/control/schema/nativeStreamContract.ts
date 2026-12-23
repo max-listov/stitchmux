@@ -1,4 +1,5 @@
 import type { ContentRecord } from '../../content/schema.ts';
+import { utf8ByteLength } from '../../util/redactText.ts';
 import { type ControlNativeSnapshot, ControlNativeSnapshotSchema } from './native.ts';
 import {
   type CompactedRecord,
@@ -17,28 +18,6 @@ import {
   NativeStreamFrameUnrepresentable,
   STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
   STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
-  utf8ByteLength,
-} from './nativeStreamWire.ts';
-
-export { compactContentRecords } from './nativeStreamCompaction.ts';
-export {
-  ControlNativeStreamCursorSchema,
-  type ControlNativeStreamFrame,
-  ControlNativeStreamFrameSchema,
-  type ControlNativeStreamRequest,
-  ControlNativeStreamRequestSchema,
-  controlNativeStreamFrameBytes,
-  createStitchMuxNativeStreamProfile,
-  encodeControlNativeStreamCursor,
-  NativeStreamFrameUnrepresentable,
-  readControlNativeStreamCursor,
-  STITCHMUX_NATIVE_STREAM_COMMAND,
-  STITCHMUX_NATIVE_STREAM_HEARTBEAT_MS,
-  STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
-  STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
-  STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES,
-  STITCHMUX_NATIVE_STREAM_PROFILE,
-  StitchMuxNativeStreamProfileSchema,
 } from './nativeStreamWire.ts';
 
 function frameFits(frame: { channel: 'data'; data: string; cursor: string }): boolean {
@@ -87,10 +66,16 @@ function buildStreamFrame(
       pending: fields.pending,
       ...(fields.plan === undefined ? {} : { plan: fields.plan }),
       ...(fields.subagents === undefined ? {} : { subagents: fields.subagents }),
-      ...(fields.backgroundTasks === undefined ? {} : { backgroundTasks: fields.backgroundTasks }),
-      ...(fields.scheduledWaits === undefined ? {} : { scheduledWaits: fields.scheduledWaits }),
-      omittedRecords: native.omittedRecords + fields.droppedRecords + fields.droppedBaseline,
-      omittedPending: native.omittedPending + (native.pending.length - fields.pending.length),
+      ...(fields.backgroundTasks === undefined
+        ? {}
+        : { backgroundTasks: fields.backgroundTasks }),
+      ...(fields.scheduledWaits === undefined
+        ? {}
+        : { scheduledWaits: fields.scheduledWaits }),
+      omittedRecords:
+        native.omittedRecords + fields.droppedRecords + fields.droppedBaseline,
+      omittedPending:
+        native.omittedPending + (native.pending.length - fields.pending.length),
     }),
     cursor,
   };
@@ -212,7 +197,11 @@ export function controlNativeStreamFrame(snapshot: unknown): ControlNativeStream
     scheduledWaits = keepOldest(scheduledWaits, keepWaits);
     ({ records, baseline } = shedObservation(pending));
   }
-  if (!fits(records, baseline, pending) && backgroundTasks && backgroundTasks.length > 0) {
+  if (
+    !fits(records, baseline, pending) &&
+    backgroundTasks &&
+    backgroundTasks.length > 0
+  ) {
     const keepTasks = largestFitting(backgroundTasks.length, (count) =>
       fits(
         [],
@@ -255,7 +244,10 @@ export function controlNativeStreamFrame(snapshot: unknown): ControlNativeStream
         scheduledWaits,
       ),
     );
-    plan = keepSteps > 0 ? { ...activePlan, steps: keepOldest(activePlan.steps, keepSteps) } : null;
+    plan =
+      keepSteps > 0
+        ? { ...activePlan, steps: keepOldest(activePlan.steps, keepSteps) }
+        : null;
     ({ records, baseline } = shedObservation(pending));
   }
   if (!fits(records, baseline, pending)) {
@@ -275,7 +267,9 @@ export function controlNativeStreamFrame(snapshot: unknown): ControlNativeStream
   if (!frameFits(finalCandidate))
     // The size of the frame that could not be reduced further — not of the empty one, which is a
     // different quantity and would name a number nothing in this path ever measured.
-    throw new NativeStreamFrameUnrepresentable(controlNativeStreamFrameBytes(finalCandidate));
+    throw new NativeStreamFrameUnrepresentable(
+      controlNativeStreamFrameBytes(finalCandidate),
+    );
   return ControlNativeStreamFrameSchema.parse(finalCandidate);
 }
 
@@ -321,7 +315,8 @@ export function controlNativeStreamFrames(snapshot: unknown): ControlNativeStrea
       droppedRecords: 0,
       droppedBaseline: 0,
     });
-    if (frameFits(singleCompacted)) return [ControlNativeStreamFrameSchema.parse(singleCompacted)];
+    if (frameFits(singleCompacted))
+      return [ControlNativeStreamFrameSchema.parse(singleCompacted)];
 
     const frames: ControlNativeStreamFrame[] = [];
     let index = 0;
@@ -339,8 +334,10 @@ export function controlNativeStreamFrames(snapshot: unknown): ControlNativeStrea
           pending: deferOptionalMetadata && !isLast ? [] : native.pending,
           plan: deferOptionalMetadata && !isLast ? undefined : native.plan,
           subagents: deferOptionalMetadata && !isLast ? undefined : native.subagents,
-          backgroundTasks: deferOptionalMetadata && !isLast ? undefined : native.backgroundTasks,
-          scheduledWaits: deferOptionalMetadata && !isLast ? undefined : native.scheduledWaits,
+          backgroundTasks:
+            deferOptionalMetadata && !isLast ? undefined : native.backgroundTasks,
+          scheduledWaits:
+            deferOptionalMetadata && !isLast ? undefined : native.scheduledWaits,
           droppedRecords: 0,
           droppedBaseline: 0,
           reset: null,
@@ -391,8 +388,10 @@ export function controlNativeStreamFrames(snapshot: unknown): ControlNativeStrea
           pending: deferOptionalMetadata && !isLast ? [] : native.pending,
           plan: deferOptionalMetadata && !isLast ? undefined : native.plan,
           subagents: deferOptionalMetadata && !isLast ? undefined : native.subagents,
-          backgroundTasks: deferOptionalMetadata && !isLast ? undefined : native.backgroundTasks,
-          scheduledWaits: deferOptionalMetadata && !isLast ? undefined : native.scheduledWaits,
+          backgroundTasks:
+            deferOptionalMetadata && !isLast ? undefined : native.backgroundTasks,
+          scheduledWaits:
+            deferOptionalMetadata && !isLast ? undefined : native.scheduledWaits,
           droppedRecords: 0,
           droppedBaseline: 0,
           reset: pageReset,

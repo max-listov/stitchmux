@@ -9,9 +9,9 @@ import { isConditional, isDue } from './settlement.ts';
  * Bounded because a session that was busy for an hour must not come back to a wall: the rest stay
  * queued and arrive at the next boundary, which is the same promise repeated rather than a new one.
  */
-export const MAX_BATCH = 8;
+const MAX_BATCH = 8;
 
-export const MAX_BATCH_BYTES = 16_000;
+const MAX_BATCH_BYTES = 16_000;
 
 /**
  * A letter an application says a person wrote.
@@ -22,7 +22,7 @@ export const MAX_BATCH_BYTES = 16_000;
  * any. Deciding it by principal was the trap: `cli` means "a person or an agent at a shell" by its
  * own definition, so preferring it would prefer half the agent traffic.
  */
-export const fromPerson = (msg: ChatMessage): boolean => msg.origin?.actor === 'human';
+const fromPerson = (msg: ChatMessage): boolean => msg.origin?.actor === 'human';
 
 /**
  * Every letter now waiting for this recipient's boundary, in the order they were written.
@@ -46,21 +46,33 @@ export function coalesce(
   recipientKey: string,
   acked: ReadonlySet<string>,
   now: number,
+  /** The turn has not ended: only the letters that do not wait for that. */
+  midTurn = false,
 ): ChatMessage[] {
   const waiting: ChatMessage[] = [];
   for (const msg of ledger) {
-    if (msg === null || msg.to.kind !== 'managed' || managedPeerKey(msg.to) !== recipientKey)
+    if (
+      msg === null ||
+      msg.to.kind !== 'managed' ||
+      managedPeerKey(msg.to) !== recipientKey
+    )
       continue;
     if (!isConditional(msg) || acked.has(msg.id) || !isDue(msg, now)) continue;
+    if (midTurn && msg.defer) continue;
     waiting.push(msg);
   }
   const [oldest, ...rest] = waiting;
   if (oldest === undefined) return [];
   const selected = new Set<string>();
   let bytes = 0;
-  for (const msg of [oldest, ...rest.filter(fromPerson), ...rest.filter((m) => !fromPerson(m))]) {
+  for (const msg of [
+    oldest,
+    ...rest.filter(fromPerson),
+    ...rest.filter((m) => !fromPerson(m)),
+  ]) {
     bytes += Buffer.byteLength(msg.body);
-    if (selected.size >= MAX_BATCH || (selected.size > 0 && bytes > MAX_BATCH_BYTES)) break;
+    if (selected.size >= MAX_BATCH || (selected.size > 0 && bytes > MAX_BATCH_BYTES))
+      break;
     selected.add(msg.id);
   }
   return waiting.filter((msg) => selected.has(msg.id));

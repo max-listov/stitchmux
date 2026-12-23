@@ -30,7 +30,12 @@ export function parseTestTimingsMap(raw: string): Record<string, number> | null 
   }
   const out: Record<string, number> = {};
   for (const [key, value] of Object.entries(parsed)) {
-    if (key.length > 0 && typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+    if (
+      key.length > 0 &&
+      typeof value === 'number' &&
+      Number.isFinite(value) &&
+      value >= 0
+    ) {
       out[key] = value;
     }
   }

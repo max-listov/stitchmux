@@ -1,8 +1,19 @@
 import { afterEach, expect, test } from 'bun:test';
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CursorsUnreadableError, loadCursors, markRead, saveCursors } from '../src/chat/cursors.ts';
+import {
+  CursorsUnreadableError,
+  loadCursors,
+  markRead,
+  saveCursors,
+} from '../src/chat/cursors.ts';
 import { managedPeerKey } from '../src/chat/identity.ts';
 import { appendMessage, loadLedger } from '../src/chat/ledger.ts';
 import { chatPaths } from '../src/chat/store.ts';
@@ -39,7 +50,10 @@ test('unreadable cursors refuse to answer instead of answering "nothing delivere
   writeFileSync(cursors, '{ "delivered": {'); // torn by something other than this program
   expect(() => loadCursors(m)).toThrow(CursorsUnreadableError);
   // A shape this build does not accept is the same answer, not an empty one.
-  writeFileSync(cursors, JSON.stringify({ delivered: { [managedPeerKey(worker)]: 'three' } }));
+  writeFileSync(
+    cursors,
+    JSON.stringify({ delivered: { [managedPeerKey(worker)]: 'three' } }),
+  );
   expect(() => loadCursors(m)).toThrow(CursorsUnreadableError);
   expect(() => loadCursors(m)).toThrow('delivery is held');
 });
@@ -104,7 +118,9 @@ await Bun.sleep(Number(process.argv[3]));
 console.log(await appendMessageOnce(m, msg));`,
   );
   const runs = Array.from({ length: 6 }, (_, i) =>
-    Bun.spawn(['bun', script, JSON.stringify([m, letter(7)]), String(i % 2)], { stdout: 'pipe' }),
+    Bun.spawn(['bun', script, JSON.stringify([m, letter(7)]), String(i % 2)], {
+      stdout: 'pipe',
+    }),
   );
   const said = await Promise.all(
     runs.map(async (run) => (await new Response(run.stdout).text()).trim()),
@@ -120,6 +136,9 @@ test('a record still being written is not a record yet; damage in the middle sti
   const whole = JSON.stringify(letter(2));
   appendFileSync(ledger, whole.slice(0, 40)); // a reader that overtook the writer sees this much
   expect(loadLedger(m).map((slot) => slot?.body)).toEqual(['letter 1']);
-  writeFileSync(ledger, `${readFileSync(ledger, 'utf8')}\n${JSON.stringify(letter(3))}\n`);
+  writeFileSync(
+    ledger,
+    `${readFileSync(ledger, 'utf8')}\n${JSON.stringify(letter(3))}\n`,
+  );
   expect(() => loadLedger(m)).toThrow('chat ledger:2 — invalid JSON');
 });

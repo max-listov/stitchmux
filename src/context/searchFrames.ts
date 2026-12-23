@@ -27,7 +27,10 @@ const Summary = CorpusSearchJsonSchema.pick({
 
 export const SearchFrameSchema = z.discriminatedUnion('frame', [
   z.object({ frame: z.literal('match'), match: FleetMatchSchema }),
-  z.object({ frame: z.literal('conversation'), conversation: FleetConversationHitsSchema }),
+  z.object({
+    frame: z.literal('conversation'),
+    conversation: FleetConversationHitsSchema,
+  }),
   z.object({
     frame: z.literal('mark'),
     mark: z.string(),
@@ -43,7 +46,8 @@ export type SearchFrame = z.infer<typeof SearchFrameSchema>;
 
 /** The answer in the order a reader can use it as it arrives: what was found, then what was asked. */
 export function* searchFrames(result: CorpusSearchJson): Generator<SearchFrame> {
-  for (const conversation of result.conversations) yield { frame: 'conversation', conversation };
+  for (const conversation of result.conversations)
+    yield { frame: 'conversation', conversation };
   for (const match of result.matches) yield { frame: 'match', match };
   for (const { mark, deliveries } of result.receipts?.marks ?? [])
     yield { frame: 'mark', mark, deliveries };
@@ -53,14 +57,18 @@ export function* searchFrames(result: CorpusSearchJson): Generator<SearchFrame> 
     machines: result.machines,
     total: result.total,
     truncated: result.truncated,
-    ...(result.receipts === undefined ? {} : { marksTruncated: result.receipts.truncated }),
+    ...(result.receipts === undefined
+      ? {}
+      : { marksTruncated: result.receipts.truncated }),
   };
 }
 
 /** A stream that ended before its last frame: the reader was not told what was searched. */
 export class SearchStreamCutError extends Error {
   constructor() {
-    super('the search stream ended before its last frame; what arrived is not the whole answer');
+    super(
+      'the search stream ended before its last frame; what arrived is not the whole answer',
+    );
   }
 }
 
@@ -74,14 +82,17 @@ export async function collectSearch(
   for await (const frame of frames) {
     if (frame.frame === 'conversation') conversations.push(frame.conversation);
     else if (frame.frame === 'match') matches.push(frame.match);
-    else if (frame.frame === 'mark') marks.push({ mark: frame.mark, deliveries: frame.deliveries });
+    else if (frame.frame === 'mark')
+      marks.push({ mark: frame.mark, deliveries: frame.deliveries });
     else {
       const { frame: _end, marksTruncated, ...summary } = frame;
       return {
         ...summary,
         conversations,
         matches,
-        ...(marksTruncated === undefined ? {} : { receipts: { truncated: marksTruncated, marks } }),
+        ...(marksTruncated === undefined
+          ? {}
+          : { receipts: { truncated: marksTruncated, marks } }),
       };
     }
   }

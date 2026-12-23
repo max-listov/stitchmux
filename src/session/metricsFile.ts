@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { STATUS_DIR } from '../config/paths.ts';
 import type { RateLimitsReport, RateLimitWindow } from '../runtime/rateLimitsReport.ts';
 import { atomicWrite } from '../util/atomic.ts';
+import { isRecord } from '../util/record.ts';
 
 /**
  * The status-line metrics file, and nothing else in the module graph.
@@ -21,8 +22,14 @@ import { atomicWrite } from '../util/atomic.ts';
 
 export interface MetricsStatus {
   ts: number;
-  /** context_window.used_percentage */
-  pct: number | null;
+  /**
+   * What the last response was answered over: the input, cache-written and cache-read tokens of
+   * `context_window.current_usage`; null before a session's first response.
+   *
+   * Not `used_percentage`: Claude counts that against the window it compacts at, which may be
+   * narrower than the `context_window_size` beside it, so the two do not multiply into tokens.
+   */
+  usedTokens: number | null;
   /** context_window.context_window_size */
   contextSizeTokens: number | null;
   /** model.display_name (or model.id fallback when display_name is absent) */
@@ -30,6 +37,8 @@ export interface MetricsStatus {
   /** model.id as reported by Claude Code statusLine JSON; optional for backwards compatibility with
    *  existing records written before this field existed. */
   modelId?: string | null;
+  /** effort.level: what the session is set to; null when the model takes no effort. */
+  effort?: string | null;
   costUsd: number | null;
   /** How often the agent asks for this line, counted where it is already writing. */
   renders: number;
@@ -45,8 +54,13 @@ export interface MetricsStatus {
   rateLimits: RateLimitsReport | null;
 }
 
+/** How full a window is, as the whole percent a reader sees; a count over the window is 100. */
+export const windowPercent = (used: number, limit: number): number =>
+  Math.min(100, Math.round((used / limit) * 100));
+
 const safe = (name: string): string => name.replace(/[^\w.-]/g, '_');
-export const metricsPath = (name: string): string => `${STATUS_DIR}/${safe(name)}.metrics.json`;
+export const metricsPath = (name: string): string =>
+  `${STATUS_DIR}/${safe(name)}.metrics.json`;
 
 const numberOrNull = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -58,19 +72,17 @@ const stringOrNull = (value: unknown): string | null => {
 };
 
 function readWindow(value: unknown): RateLimitWindow | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const row = value as Record<string, unknown>;
-  const pct = numberOrNull(row.pct);
-  return pct === null ? null : { pct, resetsAt: numberOrNull(row.resetsAt) };
+  if (!isRecord(value)) return null;
+  const pct = numberOrNull(value.pct);
+  return pct === null ? null : { pct, resetsAt: numberOrNull(value.resetsAt) };
 }
 
 function readRateLimits(value: unknown): RateLimitsReport | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const row = value as Record<string, unknown>;
-  const at = numberOrNull(row.at);
+  if (!isRecord(value)) return null;
+  const at = numberOrNull(value.at);
   if (at === null) return null;
-  const fiveHour = readWindow(row.fiveHour);
-  const sevenDay = readWindow(row.sevenDay);
+  const fiveHour = readWindow(value.fiveHour);
+  const sevenDay = readWindow(value.sevenDay);
   return fiveHour === null && sevenDay === null ? null : { at, fiveHour, sevenDay };
 }
 
@@ -84,16 +96,16 @@ export function readMetricsFile(name: string): MetricsStatus | null {
   const path = metricsPath(name);
   try {
     if (!existsSync(path)) return null;
-    const raw: unknown = JSON.parse(readFileSync(path, 'utf8'));
-    if (typeof raw !== 'object' || raw === null) return null;
-    const row = raw as Record<string, unknown>;
+    const row: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    if (!isRecord(row)) return null;
     if (typeof row.ts !== 'number' || !Number.isFinite(row.ts)) return null;
     return {
       ts: row.ts,
-      pct: numberOrNull(row.pct),
+      usedTokens: numberOrNull(row.usedTokens),
       contextSizeTokens: numberOrNull(row.contextSizeTokens),
       model: stringOrNull(row.model),
       modelId: stringOrNull(row.modelId),
+      effort: stringOrNull(row.effort),
       costUsd: numberOrNull(row.costUsd),
       renders: numberOrNull(row.renders) ?? 0,
       rendersSince: numberOrNull(row.rendersSince) ?? 0,

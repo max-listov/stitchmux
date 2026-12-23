@@ -72,10 +72,29 @@ export function createControlEventsService({
         return subscribeControlNative(m, input.target, input.cursor, signal);
       }
       const tracked = grantStreams.track(caller.grantId, signal);
-      const stream = subscribeControlNative(m, input.target, input.cursor, tracked.signal);
+      const stream = subscribeControlNative(
+        m,
+        input.target,
+        input.cursor,
+        tracked.signal,
+      );
       return (async function* () {
         try {
           for await (const frame of stream) yield frame;
+        } finally {
+          tracked.release();
+        }
+      })();
+    },
+    watchTranscript: ({ input, signal, principal }) => {
+      const caller = scopeTarget(principal, input.target);
+      if (caller.kind !== 'app-grant')
+        return operations.followTranscript(input, caller, signal);
+      const tracked = grantStreams.track(caller.grantId, signal);
+      const stream = operations.followTranscript(input, caller, tracked.signal);
+      return (async function* () {
+        try {
+          yield* stream;
         } finally {
           tracked.release();
         }

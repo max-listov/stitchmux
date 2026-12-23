@@ -107,7 +107,9 @@ test('legacy firstParty in on-disk status.json is normalized to claude while liv
   const liveRead = readManagedRuntimeStatus(live.m, live.session, live.now);
   expect(liveRead.status).toBe('live');
   expect(liveRead.snapshot?.account?.provider).toBe('claude');
-  expect(readPriorManagedRuntimeSnapshot(live.m, live.session)?.account?.provider).toBe('claude');
+  expect(readPriorManagedRuntimeSnapshot(live.m, live.session)?.account?.provider).toBe(
+    'claude',
+  );
 
   const expired = fixture(60_000, legacyAccount);
   const expiredRead = readManagedRuntimeStatus(expired.m, expired.session, expired.now);

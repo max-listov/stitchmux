@@ -1,5 +1,6 @@
+import { loadAcks } from '../chat/ackLog.ts';
 import { LogPayloadSchema } from '../chat/feedSchema.ts';
-import { localRows, mergeFleetLog } from '../chat/fleetLog.ts';
+import { type LogSelection, localRows, selectRows } from '../chat/fleetLog.ts';
 import { loadLedger } from '../chat/ledger.ts';
 import { readInventory } from '../events/inventory.ts';
 import { collectRows, type ListRow, toListItem } from '../inventory/rows.ts';
@@ -49,7 +50,10 @@ export function listAnswer(m: MachineConfig, rows: readonly ListRow[]): ListJson
  * names by digest comes back as that digest. Uptime travels beside the rows, because it moves every
  * second while nothing happens.
  */
-export function packListAnswer(answer: ListJson, known: ReadonlySet<string>): unknown {
+export function packListAnswer(
+  answer: ListJson,
+  known: ReadonlySet<string>,
+): Record<string, unknown> {
   return {
     ...answer,
     sessions: pack(answer.sessions, known, ({ uptime, ...stable }) => ({
@@ -64,10 +68,16 @@ export function packListAnswer(answer: ListJson, known: ReadonlySet<string>): un
 }
 
 /** Both halves of this machine's exchange — what arrived and what it sent — newest `limit` kept. */
-export function localLogPayload(m: MachineConfig, limit: number) {
+function localLogPayload(m: MachineConfig, selection: LogSelection) {
   const machines = [{ machine: m.rcPrefix, ok: true, error: null }];
-  const rows = localRows(m.rcPrefix, loadLedger(m), loadOutbox(m), loadOutboxAcked(m));
-  return LogPayloadSchema.parse({ machines, rows: mergeFleetLog([{ rows }], limit) });
+  const rows = localRows(
+    m.rcPrefix,
+    loadLedger(m),
+    loadOutbox(m),
+    loadOutboxAcked(m),
+    loadAcks(m),
+  );
+  return LogPayloadSchema.parse({ machines, rows: selectRows(rows, selection) });
 }
 
 export async function peerListAnswer(
@@ -75,10 +85,7 @@ export async function peerListAnswer(
   known: readonly string[],
   rows?: readonly ListRow[],
 ): Promise<Record<string, unknown>> {
-  return packListAnswer(listAnswer(m, rows ?? (await collectRows(m))), new Set(known)) as Record<
-    string,
-    unknown
-  >;
+  return packListAnswer(listAnswer(m, rows ?? (await collectRows(m))), new Set(known));
 }
 
 /** What was read from each conversation file, kept between questions: the daemon is asked again
@@ -96,9 +103,9 @@ export async function peerIdentitiesAnswer(
 
 export function peerChatLogAnswer(
   m: MachineConfig,
-  limit: number,
+  selection: LogSelection,
   known: readonly string[],
 ): Record<string, unknown> {
-  const payload = localLogPayload(m, limit);
+  const payload = localLogPayload(m, selection);
   return { ...payload, rows: pack(payload.rows, new Set(known)) };
 }

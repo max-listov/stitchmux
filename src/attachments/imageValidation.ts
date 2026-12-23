@@ -59,28 +59,38 @@ function pngInflatedBytes(
 
 function png(data: Buffer): DecodedImage {
   assertAttachment(
-    data.length >= 45 && data.readUInt32BE(8) === 13 && data.toString('ascii', 12, 16) === 'IHDR',
+    data.length >= 45 &&
+      data.readUInt32BE(8) === 13 &&
+      data.toString('ascii', 12, 16) === 'IHDR',
     'png-header',
   );
-  const width = data.readUInt32BE(16),
-    height = data.readUInt32BE(20);
+  const width = data.readUInt32BE(16);
+  const height = data.readUInt32BE(20);
   dimensions(width, height);
-  const depth = data[24],
-    color = data[25],
-    interlace = data[28];
+  const depth = data[24];
+  const color = data[25];
+  const interlace = data[28];
   assertAttachment(
     depth !== undefined && [1, 2, 4, 8, 16].includes(depth) && interlace !== undefined,
     'png-format',
   );
   const channels =
-    color === 0 || color === 3 ? 1 : color === 2 ? 3 : color === 4 ? 2 : color === 6 ? 4 : 0;
+    color === 0 || color === 3
+      ? 1
+      : color === 2
+        ? 3
+        : color === 4
+          ? 2
+          : color === 6
+            ? 4
+            : 0;
   assertAttachment(channels > 0, 'png-color');
   const chunks: Buffer[] = [];
-  let offset = 8,
-    ended = false;
+  let offset = 8;
+  let ended = false;
   while (offset + 12 <= data.length) {
-    const length = data.readUInt32BE(offset),
-      name = data.toString('ascii', offset + 4, offset + 8);
+    const length = data.readUInt32BE(offset);
+    const name = data.toString('ascii', offset + 4, offset + 8);
     assertAttachment(offset + 12 + length <= data.length, 'png-truncated-chunk');
     if (name === 'IDAT') chunks.push(data.subarray(offset + 8, offset + 8 + length));
     offset += length + 12;
@@ -110,9 +120,9 @@ function jpeg(data: Buffer): DecodedImage {
     data.length >= 4 && data.readUInt16BE(data.length - 2) === 0xffd9,
     'jpeg-incomplete',
   );
-  let offset = 2,
-    width = 0,
-    height = 0;
+  let offset = 2;
+  let width = 0;
+  let height = 0;
   while (offset + 4 <= data.length) {
     assertAttachment(data[offset] === 0xff, 'jpeg-marker');
     while (data[offset] === 0xff) offset++;
@@ -123,7 +133,10 @@ function jpeg(data: Buffer): DecodedImage {
     );
     assertAttachment(offset + 2 <= data.length, 'jpeg-truncated-length');
     const length = data.readUInt16BE(offset);
-    assertAttachment(length >= 2 && offset + length <= data.length, 'jpeg-truncated-segment');
+    assertAttachment(
+      length >= 2 && offset + length <= data.length,
+      'jpeg-truncated-segment',
+    );
     if ([0xc0, 0xc1, 0xc2].includes(marker)) {
       assertAttachment(length >= 8, 'jpeg-frame');
       height = data.readUInt16BE(offset + 3);
@@ -155,7 +168,8 @@ export function validateImageBytes(data: Buffer): DecodedImage {
     data.length > 0 && data.length <= ATTACHMENT_LIMITS.imageBytes,
     'image-byte-budget',
   );
-  if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return png(data);
+  if (data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
+    return png(data);
   if (data.length >= 2 && data.readUInt16BE(0) === 0xffd8) return jpeg(data);
   throw new Error('unsupported-image');
 }

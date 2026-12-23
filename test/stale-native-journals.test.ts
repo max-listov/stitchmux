@@ -12,9 +12,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { loadCatalog } from '../src/agent/claude/native/discovery.ts';
-import { NativeProjection } from '../src/agent/claude/native/projection.ts';
+import { ClaudeNativeProjection } from '../src/agent/claude/native/projection.ts';
 import { cliPrincipal, managedPeer } from '../src/chat/identity.ts';
-import { prepareMessageOperation, readMessageJournal } from '../src/chat/messageOperationStore.ts';
+import {
+  prepareMessageOperation,
+  readMessageJournal,
+} from '../src/chat/messageOperationStore.ts';
 import { readContextJournal, withContextJournal } from '../src/context/store.ts';
 import { acceptControlMessage } from '../src/control/message.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
@@ -22,7 +25,11 @@ import { observeOnce } from '../src/events/observe.ts';
 import { MonitoringPublisher } from '../src/monitoring/publish.ts';
 import { readEnvOverlay, writeEnvOverlay } from '../src/runtime/envOverlay.ts';
 import { readMcpOverlay, writeMcpOverlay } from '../src/runtime/mcpOverlay.ts';
-import { readSelection, readSelectionSafe, seedNativeSelection } from '../src/runtime/selection.ts';
+import {
+  readSelection,
+  readSelectionSafe,
+  seedNativeSelection,
+} from '../src/runtime/selection.ts';
 import { ManagedRuntimeStatusWriter, managedRuntimeRoot } from '../src/runtime/status.ts';
 import {
   privateRuntimeDirectory,
@@ -37,7 +44,7 @@ import {
 } from '../src/session/registrationState.ts';
 import { appendSession, writeSessionsUnlocked } from '../src/session/registry.ts';
 import { PendingSessionSchema } from '../src/session/schema.ts';
-import { reconcileSleepRecord } from '../src/session/sleep/operations.ts';
+import { reconcileSleepRecord } from '../src/session/sleep/reconcile.ts';
 import { type SleepRecord, SleepRecordSchema } from '../src/session/sleep/schema.ts';
 import { readSleep, writeSleep } from '../src/session/sleep/store.ts';
 import {
@@ -49,6 +56,7 @@ import { readSteeringJournal, writeSteeringJournal } from '../src/steering/store
 import type { MachineConfig, Session } from '../src/types.ts';
 import { atomicWrite } from '../src/util/atomic.ts';
 import { communicationAuthorization } from './communication-fixture.ts';
+import { present, standIn } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 const cleanups: Array<() => void> = [];
@@ -119,9 +127,15 @@ async function seedAllNativeJournals(m: MachineConfig, s: Session): Promise<stri
   await withContextJournal(m, s, async (_journal, persist) => {
     await persist();
   });
-  prepareMessageOperation(m, s, cliPrincipal(m.rcPrefix), crypto.randomUUID(), 'a'.repeat(64));
+  prepareMessageOperation(
+    m,
+    s,
+    cliPrincipal(m.rcPrefix),
+    crypto.randomUUID(),
+    'a'.repeat(64),
+  );
   writeSteeringJournal(m, s, {
-    registration: s.registrationGeneration as string,
+    registration: present(s.registrationGeneration, 's.registrationGeneration'),
     threadId: s.uuid,
     operations: [],
   });
@@ -142,9 +156,14 @@ async function publishControlSnapshot(m: MachineConfig, publisher: ControlPublis
   const monitoring = new MonitoringPublisher();
   try {
     monitoring.begin(m);
-    await observeOnce(m, new Map(), Date.now(), (mc, s, startedAt, pane, seen, inputs) => {
-      monitoring.sample(mc, s, startedAt, pane, seen, undefined, undefined, inputs);
-    });
+    await observeOnce(
+      m,
+      new Map(),
+      Date.now(),
+      (mc, s, startedAt, pane, seen, inputs) => {
+        monitoring.sample(mc, s, startedAt, pane, seen, undefined, undefined, inputs);
+      },
+    );
     const source = await monitoring.publish(m);
     publisher.publish(m, source);
     return publisher.read();
@@ -156,7 +175,11 @@ async function publishControlSnapshot(m: MachineConfig, publisher: ControlPublis
 describe('stale native journals across rm and registration reuse', () => {
   test('removeRegisteredSession clears all six native journals and promotePendingSession clears leftover stale journals', async () => {
     const root = mkRoot('stitchmux-native-rm-');
-    const m = makeMachine({ stateDir: join(root, 'state'), rcPrefix: 'host-a', pluginMode: true });
+    const m = makeMachine({
+      stateDir: join(root, 'state'),
+      rcPrefix: 'host-a',
+      pluginMode: true,
+    });
     const sharedUuid = crypto.randomUUID();
     const gen1 = crypto.randomUUID();
     const first = nativeCodexSession(root, 'agent-native', sharedUuid, gen1);
@@ -205,10 +228,19 @@ describe('stale native journals across rm and registration reuse', () => {
 
   test('ControlPublisher, seedNativeSelection, reconcileSleepRecord, and acceptControlMessage survive pre-existing stale native journals', async () => {
     const root = mkRoot('stitchmux-native-live-');
-    const m = makeMachine({ stateDir: join(root, 'state'), rcPrefix: 'host-a', pluginMode: true });
+    const m = makeMachine({
+      stateDir: join(root, 'state'),
+      rcPrefix: 'host-a',
+      pluginMode: true,
+    });
     const sharedUuid = crypto.randomUUID();
     const currentGen = crypto.randomUUID();
-    const prior = nativeClaudeSession(root, 'agent-reused', sharedUuid, crypto.randomUUID());
+    const prior = nativeClaudeSession(
+      root,
+      'agent-reused',
+      sharedUuid,
+      crypto.randomUUID(),
+    );
     const current = nativeClaudeSession(root, 'agent-reused', sharedUuid, currentGen);
     const sibling = nativeClaudeSession(
       root,
@@ -229,7 +261,8 @@ describe('stale native journals across rm and registration reuse', () => {
       'agent-sibling',
     ]);
     expect(
-      published.sessions.find((row) => row.identity.session === 'agent-reused')?.selection,
+      published.sessions.find((row) => row.identity.session === 'agent-reused')
+        ?.selection,
     ).toBeNull();
 
     // 2. seedNativeSelection replaces stale selection.json without throwing IDENTITY_MISMATCH, and
@@ -247,11 +280,11 @@ describe('stale native journals across rm and registration reuse', () => {
       }),
     ).rejects.toMatchObject({ code: 'IDENTITY_MISMATCH' });
     expect(readSelection(m, current)?.options.model.model).toBe('default');
-    const projection = new NativeProjection();
+    const projection = new ClaudeNativeProjection();
     await loadCatalog({
       m,
       session: current,
-      sdkSession: {
+      sdkSession: standIn({
         supportedModels: async () => [
           {
             value: 'default',
@@ -261,7 +294,7 @@ describe('stale native journals across rm and registration reuse', () => {
             supportedEffortLevels: [],
           },
         ],
-      } as never,
+      }),
       projection,
       report: async (error: unknown) => {
         throw error;
@@ -365,8 +398,17 @@ describe('stale native journals across rm and registration reuse', () => {
 
   test('corrupt native journals are never deleted by stale cleanup and still fail closed on strict reads', async () => {
     const root = mkRoot('stitchmux-native-corrupt-');
-    const m = makeMachine({ stateDir: join(root, 'state'), rcPrefix: 'host-a', pluginMode: true });
-    const s = nativeCodexSession(root, 'agent-corrupt', crypto.randomUUID(), crypto.randomUUID());
+    const m = makeMachine({
+      stateDir: join(root, 'state'),
+      rcPrefix: 'host-a',
+      pluginMode: true,
+    });
+    const s = nativeCodexSession(
+      root,
+      'agent-corrupt',
+      crypto.randomUUID(),
+      crypto.randomUUID(),
+    );
     await writeSessionsUnlocked(m, [s]);
 
     const runtimeRoot = managedRuntimeRoot(m, s);
@@ -417,7 +459,12 @@ describe('stale native journals across rm and registration reuse', () => {
     const sameGen = crypto.randomUUID();
     const sameGenUuid = crypto.randomUUID();
     const codexSameGen = nativeCodexSession(root, 'agent-mismatch', sameGenUuid, sameGen);
-    const claudeSameGen = nativeClaudeSession(root, 'agent-mismatch', sameGenUuid, sameGen);
+    const claudeSameGen = nativeClaudeSession(
+      root,
+      'agent-mismatch',
+      sameGenUuid,
+      sameGen,
+    );
     await writeSessionsUnlocked(m, [s, codexSameGen]);
     await seedNativeSelection(m, codexSameGen, {
       runtime: 'codex',
@@ -425,8 +472,13 @@ describe('stale native journals across rm and registration reuse', () => {
       mode: 'default',
     });
     await writeSessionsUnlocked(m, [s, claudeSameGen]);
-    const mismatchSelectionPath = join(managedRuntimeRoot(m, claudeSameGen), 'selection.json');
-    expect(clearStaleRegistrationState(m, claudeSameGen).removedNativeJournals).toEqual([]);
+    const mismatchSelectionPath = join(
+      managedRuntimeRoot(m, claudeSameGen),
+      'selection.json',
+    );
+    expect(clearStaleRegistrationState(m, claudeSameGen).removedNativeJournals).toEqual(
+      [],
+    );
     expect(await reconcileSleepRecord(m, claudeSameGen)).toBeNull();
     expect(existsSync(mismatchSelectionPath)).toBe(true);
     expect(() => readSelection(m, claudeSameGen)).toThrow(/another registration/i);
@@ -451,14 +503,24 @@ describe('stale native journals across rm and registration reuse', () => {
     await Bun.sleep(65);
 
     expect(
-      readPrivateJsonGeneration(file, CountingSchema, 4096, (row) => row.registrationGeneration),
+      readPrivateJsonGeneration(
+        file,
+        CountingSchema,
+        4096,
+        (row) => row.registrationGeneration,
+      ),
     ).toEqual({ status: 'value', generation: gen1 });
     expect(parseCalls).toBe(1);
 
     // Repeated sweeps on the unchanged settled file hit the statStamp cache without re-parsing.
     for (let i = 0; i < 10; i++) {
       expect(
-        readPrivateJsonGeneration(file, CountingSchema, 4096, (row) => row.registrationGeneration),
+        readPrivateJsonGeneration(
+          file,
+          CountingSchema,
+          4096,
+          (row) => row.registrationGeneration,
+        ),
       ).toEqual({ status: 'value', generation: gen1 });
     }
     expect(parseCalls).toBe(1);
@@ -466,18 +528,33 @@ describe('stale native journals across rm and registration reuse', () => {
     // Atomic replacement changes inode/stamp -> immediately re-parsed with new generation.
     await atomicWrite(file, JSON.stringify({ registrationGeneration: gen2 }), 0o600);
     expect(
-      readPrivateJsonGeneration(file, CountingSchema, 4096, (row) => row.registrationGeneration),
+      readPrivateJsonGeneration(
+        file,
+        CountingSchema,
+        4096,
+        (row) => row.registrationGeneration,
+      ),
     ).toEqual({ status: 'value', generation: gen2 });
     expect(parseCalls).toBe(2);
 
     // Corruption -> invalid; removal -> missing.
     await atomicWrite(file, '{corrupt', 0o600);
     expect(
-      readPrivateJsonGeneration(file, CountingSchema, 4096, (row) => row.registrationGeneration),
+      readPrivateJsonGeneration(
+        file,
+        CountingSchema,
+        4096,
+        (row) => row.registrationGeneration,
+      ),
     ).toEqual({ status: 'invalid' });
     rmSync(file, { force: true });
     expect(
-      readPrivateJsonGeneration(file, CountingSchema, 4096, (row) => row.registrationGeneration),
+      readPrivateJsonGeneration(
+        file,
+        CountingSchema,
+        4096,
+        (row) => row.registrationGeneration,
+      ),
     ).toEqual({ status: 'missing' });
   });
 
@@ -495,7 +572,9 @@ describe('stale native journals across rm and registration reuse', () => {
     const raced = removePrivateJsonIf(file, SimpleSchema, 4096, (row) => {
       if (row.registrationGeneration === staleGen) {
         const tmp = join(root, '.tmp-race');
-        writeFileSync(tmp, JSON.stringify({ registrationGeneration: freshGen }), { mode: 0o600 });
+        writeFileSync(tmp, JSON.stringify({ registrationGeneration: freshGen }), {
+          mode: 0o600,
+        });
         renameSync(tmp, file);
         return true;
       }
@@ -503,7 +582,9 @@ describe('stale native journals across rm and registration reuse', () => {
     });
     expect(raced).toEqual({ removed: false, value: null });
     expect(existsSync(file)).toBe(true);
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ registrationGeneration: freshGen });
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
+      registrationGeneration: freshGen,
+    });
 
     // Positive control: without a concurrent replacement, the stale file is unlinked.
     const removed = removePrivateJsonIf(
@@ -512,7 +593,10 @@ describe('stale native journals across rm and registration reuse', () => {
       4096,
       (row) => row.registrationGeneration === freshGen,
     );
-    expect(removed).toEqual({ removed: true, value: { registrationGeneration: freshGen } });
+    expect(removed).toEqual({
+      removed: true,
+      value: { registrationGeneration: freshGen },
+    });
     expect(existsSync(file)).toBe(false);
   });
 });

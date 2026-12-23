@@ -13,16 +13,16 @@ import {
 import { join } from 'node:path';
 import { buildEnvelope } from '../src/chat/compose.ts';
 import { loadCursors } from '../src/chat/cursors.ts';
-import {
-  deliverPending,
-  resetWakeCoordinator,
-  selectSleepingWakeMessage,
-} from '../src/chat/deliver.ts';
+import { deliverPending } from '../src/chat/deliver.ts';
 import { holdReason } from '../src/chat/holdReason.ts';
 import { cliPrincipal, managedPeer, managedPeerKey } from '../src/chat/identity.ts';
 import { appendMessage, loadLedger } from '../src/chat/ledger.ts';
 import { sendLetter } from '../src/chat/sendLetter.ts';
 import { chatPaths } from '../src/chat/store.ts';
+import {
+  resetWakeCoordinator,
+  selectSleepingWakeMessage,
+} from '../src/chat/wakeDelivery.ts';
 import { restartAllOnce } from '../src/commands/restartAll.ts';
 import { cmdPin } from '../src/commands/sleep.ts';
 import { cmdWait } from '../src/commands/wait.ts';
@@ -30,16 +30,18 @@ import { acceptControlMessage } from '../src/control/message.ts';
 import { withNativeAdmission } from '../src/runtime/admission.ts';
 import { ensureOnce } from '../src/session/heal.ts';
 import { readLifecycleBlockForSession } from '../src/session/lifecycleBlocks.ts';
-import { loadSessions, setSessionPinned, writeSessionsUnlocked } from '../src/session/registry.ts';
-import { runAutoSleepPass } from '../src/session/sleep/autoSleep.ts';
 import {
-  reconcileSleepRecord,
-  sleepSessionByName,
-  wakeSessionByName,
-} from '../src/session/sleep/operations.ts';
+  loadSessions,
+  setSessionPinned,
+  writeSessionsUnlocked,
+} from '../src/session/registry.ts';
+import { runAutoSleepPass } from '../src/session/sleep/autoSleep.ts';
+import { sleepSessionByName } from '../src/session/sleep/operations.ts';
 import { idleProof } from '../src/session/sleep/proof.ts';
+import { reconcileSleepRecord } from '../src/session/sleep/reconcile.ts';
 import { type SleepRecord, SleepRecordSchema } from '../src/session/sleep/schema.ts';
 import { readSleep, sleepBlocksStart, writeSleep } from '../src/session/sleep/store.ts';
+import { wakeSessionByName } from '../src/session/sleep/wake.ts';
 import { startSession } from '../src/session/start.ts';
 import {
   clearWaiting,
@@ -49,7 +51,7 @@ import {
   writeWaiting,
 } from '../src/session/status.ts';
 import { tmuxArgv } from '../src/tmux/argv.ts';
-import { capturePane, hasSession } from '../src/tmux/tmux.ts';
+import { capturePane, hasTmuxSession } from '../src/tmux/tmux.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { communicationAuthorization } from './communication-fixture.ts';
 import { killTmuxServer, makeMachine, makeSession } from './helpers.ts';
@@ -66,7 +68,9 @@ function mkRoot(prefix: string): string {
 afterEach(async () => {
   const leaks: unknown[] = [];
   for (const { tmuxBin, socket, root } of socketsToKill.splice(0)) {
-    await killTmuxServer(tmuxBin, socket, root).catch((error: unknown) => leaks.push(error));
+    await killTmuxServer(tmuxBin, socket, root).catch((error: unknown) =>
+      leaks.push(error),
+    );
   }
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
@@ -116,11 +120,16 @@ describe('wake-on-demand selection, control/message, heal, restart --all, inbox 
       chatEnabled: true,
       registrationGeneration: crypto.randomUUID(),
     });
-    const msg = buildEnvelope(cliPrincipal('host-a'), managedPeer('host-a', s), 'wake up', {
-      defer: true,
-      notBefore: null,
-      task: null,
-    });
+    const msg = buildEnvelope(
+      cliPrincipal('host-a'),
+      managedPeer('host-a', s),
+      'wake up',
+      {
+        defer: true,
+        notBefore: null,
+        task: null,
+      },
+    );
     const sleep = fakeSleepRecord(m, s, 'sleeping');
 
     // Positive control: due mail for healthy sleeping Claude TUI triggers wake.
@@ -261,9 +270,9 @@ describe('wake-on-demand selection, control/message, heal, restart --all, inbox 
       new AbortController().signal,
     );
     expect(accepted.accepted).toBe(true);
-    expect(loadLedger(m).some((row) => row !== null && row.body === 'hello sleeping agent')).toBe(
-      true,
-    );
+    expect(
+      loadLedger(m).some((row) => row !== null && row.body === 'hello sleeping agent'),
+    ).toBe(true);
 
     const letterOutcome = await sendLetter(m, cliPrincipal('host-a'), {
       to: s.name,
@@ -320,16 +329,26 @@ describe('wake-on-demand selection, control/message, heal, restart --all, inbox 
   test('holdReason explains sleeping and scheduled sleeping mail honestly', () => {
     const s = makeSession({ name: 'agent-a', agent: 'claude', chatEnabled: true });
     const now = Date.UTC(2026, 10, 27, 10, 0, 0);
-    const dueMsg = buildEnvelope(cliPrincipal('host-a'), managedPeer('host-a', s), 'now', {
-      defer: true,
-      notBefore: null,
-      task: null,
-    });
-    const futureMsg = buildEnvelope(cliPrincipal('host-a'), managedPeer('host-a', s), 'later', {
-      defer: true,
-      notBefore: new Date(now + 120_000).toISOString(),
-      task: null,
-    });
+    const dueMsg = buildEnvelope(
+      cliPrincipal('host-a'),
+      managedPeer('host-a', s),
+      'now',
+      {
+        defer: true,
+        notBefore: null,
+        task: null,
+      },
+    );
+    const futureMsg = buildEnvelope(
+      cliPrincipal('host-a'),
+      managedPeer('host-a', s),
+      'later',
+      {
+        defer: true,
+        notBefore: new Date(now + 120_000).toISOString(),
+        task: null,
+      },
+    );
 
     expect(
       holdReason(dueMsg, {
@@ -427,7 +446,12 @@ setInterval(() => {}, 1000);
     return fakeClaude;
   }
 
-  async function waitForPane(m: MachineConfig, name: string, needle: string, timeoutMs = 10_000) {
+  async function waitForPane(
+    m: MachineConfig,
+    name: string,
+    needle: string,
+    timeoutMs = 10_000,
+  ) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const pane = await capturePane(m, name, 20);
@@ -470,7 +494,11 @@ setInterval(() => {}, 1000);
       await startSession(m, session.name, session.dir);
       expect(await waitForPane(m, session.name, '? for shortcuts')).toBe(true);
 
-      writeLifecycle(session.name, { state: 'idle', ts: Date.now() - 5_000, event: 'Stop' });
+      writeLifecycle(session.name, {
+        state: 'idle',
+        ts: Date.now() - 5_000,
+        event: 'Stop',
+      });
       const currentBefore = loadSessions(m)[0];
       if (currentBefore === undefined) throw new Error('expected registered session');
       // Direct idleProof refuses legacy sessions before registrationGeneration backfill.
@@ -508,10 +536,13 @@ setInterval(() => {}, 1000);
       clearWaiting(session.name);
 
       // Live negative control: auxiliary tmux window blocks idleProof.
-      Bun.spawnSync(tmuxArgv(m, 'new-window', '-d', '-t', `=${session.name}`, 'sleep 30'), {
-        stdout: 'ignore',
-        stderr: 'ignore',
-      });
+      Bun.spawnSync(
+        tmuxArgv(m, 'new-window', '-d', '-t', `=${session.name}`, 'sleep 30'),
+        {
+          stdout: 'ignore',
+          stderr: 'ignore',
+        },
+      );
       expect((await idleProof(m, backfilled)).reason).toBe('auxiliary-panes');
       Bun.spawnSync(tmuxArgv(m, 'kill-window', '-t', `=${session.name}:1`), {
         stdout: 'ignore',
@@ -549,7 +580,12 @@ setInterval(() => {}, 1000);
       await writeSleep(
         m,
         backfilled,
-        fakeSleepRecord(m, backfilled, 'requested', new Date(Date.now() - 60_000).toISOString()),
+        fakeSleepRecord(
+          m,
+          backfilled,
+          'requested',
+          new Date(Date.now() - 60_000).toISOString(),
+        ),
       );
       const rolled = await reconcileSleepRecord(m, backfilled);
       expect(rolled?.phase).toBe('awake');
@@ -563,7 +599,7 @@ setInterval(() => {}, 1000);
       expect(receipt.release).toBe('processReleased');
 
       // Verify tmux is gone, status cleared, NO LifecycleBlock, uuid preserved.
-      expect(await hasSession(m, session.name)).toBe(false);
+      expect(await hasTmuxSession(m, session.name)).toBe(false);
       expect(readLifecycle(session.name)).toBeNull();
       const afterSleep = loadSessions(m)[0];
       if (afterSleep === undefined) throw new Error('expected session after sleep');
@@ -578,7 +614,7 @@ setInterval(() => {}, 1000);
       // Wake reversibly via wakeSessionByName.
       const woken = await wakeSessionByName(m, session.name);
       expect(woken.woke).toBe(true);
-      expect(await hasSession(m, session.name)).toBe(true);
+      expect(await hasTmuxSession(m, session.name)).toBe(true);
       expect(readSleep(m, afterSleep)?.phase).toBe('awake');
       expect(sleepBlocksStart(m, afterSleep)).toBe(false);
       expect(loadSessions(m)[0]?.uuid).toBe(session.uuid);
@@ -628,7 +664,11 @@ setInterval(() => {}, 1000);
       await writeSessionsUnlocked(m, [session]);
       await startSession(m, session.name, session.dir);
       expect(await waitForPane(m, session.name, '2 shells')).toBe(true);
-      writeLifecycle(session.name, { state: 'idle', ts: Date.now() - 5_000, event: 'Stop' });
+      writeLifecycle(session.name, {
+        state: 'idle',
+        ts: Date.now() - 5_000,
+        event: 'Stop',
+      });
       const proof = await idleProof(m, session);
       expect(proof.eligible).toBe(false);
       expect(proof.reason).toBe('background-processes');
@@ -648,8 +688,14 @@ setInterval(() => {}, 1000);
       });
       await writeSessionsUnlocked(draftMachine, [session, draftSession]);
       await startSession(draftMachine, draftSession.name, draftSession.dir);
-      expect(await waitForPane(draftMachine, draftSession.name, 'half typed draft')).toBe(true);
-      writeLifecycle(draftSession.name, { state: 'idle', ts: Date.now() - 5_000, event: 'Stop' });
+      expect(await waitForPane(draftMachine, draftSession.name, 'half typed draft')).toBe(
+        true,
+      );
+      writeLifecycle(draftSession.name, {
+        state: 'idle',
+        ts: Date.now() - 5_000,
+        event: 'Stop',
+      });
       const draftProof = await idleProof(draftMachine, draftSession);
       expect(draftProof.eligible).toBe(false);
       expect(draftProof.reason).toBe('pane-busy');
@@ -695,35 +741,49 @@ setInterval(() => {}, 1000);
       await writeSessionsUnlocked(m, [session]);
       await startSession(m, session.name, session.dir);
       expect(await waitForPane(m, session.name, '? for shortcuts')).toBe(true);
-      writeLifecycle(session.name, { state: 'idle', ts: Date.now() - 5_000, event: 'Stop' });
+      writeLifecycle(session.name, {
+        state: 'idle',
+        ts: Date.now() - 5_000,
+        event: 'Stop',
+      });
 
       // Put session to sleep cleanly.
       const slept = await sleepSessionByName(m, session.name, { forcePolicy: true });
       expect(slept.state).toBe('sleeping');
-      expect(await hasSession(m, session.name)).toBe(false);
+      expect(await hasTmuxSession(m, session.name)).toBe(false);
 
       const recipient = managedPeer(m.rcPrefix, session);
       const recipientKey = managedPeerKey(recipient);
 
       // Negative control 1: future notBefore letter must NOT wake session or advance cursor.
-      const futureMsg = buildEnvelope(cliPrincipal('host-a'), recipient, 'DO_NOT_WAKE_YET', {
-        defer: false,
-        notBefore: new Date(Date.now() + 300_000).toISOString(),
-        task: null,
-      });
+      const futureMsg = buildEnvelope(
+        cliPrincipal('host-a'),
+        recipient,
+        'DO_NOT_WAKE_YET',
+        {
+          defer: false,
+          notBefore: new Date(Date.now() + 300_000).toISOString(),
+          task: null,
+        },
+      );
       appendMessage(m, futureMsg);
       await deliverPending(m);
       await Bun.sleep(200);
-      expect(await hasSession(m, session.name)).toBe(false);
+      expect(await hasTmuxSession(m, session.name)).toBe(false);
       expect(readSleep(m, session)?.phase).toBe('sleeping');
       expect(loadCursors(m).delivered[recipientKey] ?? 0).toBe(0);
 
       // Enqueue an immediate due letter.
-      const dueMsg = buildEnvelope(cliPrincipal('host-a'), recipient, 'WAKE_AND_DELIVER_ONCE', {
-        defer: false,
-        notBefore: null,
-        task: null,
-      });
+      const dueMsg = buildEnvelope(
+        cliPrincipal('host-a'),
+        recipient,
+        'WAKE_AND_DELIVER_ONCE',
+        {
+          defer: false,
+          notBefore: null,
+          task: null,
+        },
+      );
       appendMessage(m, dueMsg);
 
       // Negative control 2: aborted shutdown signal must NOT write 'wake failed' to chatHold.
@@ -731,7 +791,7 @@ setInterval(() => {}, 1000);
       aborted.abort();
       await deliverPending(m, aborted.signal);
       expect(readChatHold(session.name)?.reason ?? '').not.toContain('wake failed');
-      expect(await hasSession(m, session.name)).toBe(false);
+      expect(await hasTmuxSession(m, session.name)).toBe(false);
 
       // Positive control: real deliverPending triggers wake-on-demand; repeated ticks stay single-flight.
       await deliverPending(m);
@@ -741,7 +801,7 @@ setInterval(() => {}, 1000);
         await Bun.sleep(150);
       }
       expect(readSleep(m, session)?.phase).toBe('awake');
-      expect(await hasSession(m, session.name)).toBe(true);
+      expect(await hasTmuxSession(m, session.name)).toBe(true);
 
       // Run deliverPending twice after wake: due letter is injected ONCE, never duplicated.
       await deliverPending(m);
@@ -806,7 +866,11 @@ setInterval(() => {}, 1000);
     await writeSessionsUnlocked(m, [session]);
     await startSession(m, session.name, session.dir);
     expect(await waitForPane(m, session.name, '? for shortcuts')).toBe(true);
-    writeLifecycle(session.name, { state: 'idle', ts: Date.now() - 10_000, event: 'Stop' });
+    writeLifecycle(session.name, {
+      state: 'idle',
+      ts: Date.now() - 10_000,
+      event: 'Stop',
+    });
     const recipient = managedPeer(m.rcPrefix, session);
     const send = (body: string) =>
       appendMessage(
@@ -818,7 +882,14 @@ setInterval(() => {}, 1000);
         }),
       );
     const received = () => (existsSync(stdinLog) ? readFileSync(stdinLog, 'utf8') : '');
-    return { m, session, recipientKey: managedPeerKey(recipient), send, received, restore };
+    return {
+      m,
+      session,
+      recipientKey: managedPeerKey(recipient),
+      send,
+      received,
+      restore,
+    };
   }
 
   test('a letter that arrives while the TUI session is being put to sleep is held, then delivered once after wake', async () => {
@@ -968,7 +1039,10 @@ setInterval(() => {}, 1000);
       });
       // Ready Codex TUI sessions require an existing rollout file in codexSessionsDir; backdate
       // mtime so turnProgress sees a settled idle conversation while elapsed uptime stays < 5s.
-      const rolloutPath = join(codexSessions, `rollout-2026-11-27T00-00-00-${session.uuid}.jsonl`);
+      const rolloutPath = join(
+        codexSessions,
+        `rollout-2026-11-27T00-00-00-${session.uuid}.jsonl`,
+      );
       writeFileSync(
         rolloutPath,
         `${JSON.stringify({ type: 'session_meta', payload: { id: session.uuid, cwd: root } })}\n`,
@@ -978,11 +1052,15 @@ setInterval(() => {}, 1000);
       await writeSessionsUnlocked(m, [session]);
       await startSession(m, session.name, session.dir);
       expect(await waitForPane(m, session.name, '100% context left')).toBe(true);
-      writeLifecycle(session.name, { state: 'idle', ts: Date.now() - 5_000, event: 'Stop' });
+      writeLifecycle(session.name, {
+        state: 'idle',
+        ts: Date.now() - 5_000,
+        event: 'Stop',
+      });
 
       const receipt = await sleepSessionByName(m, session.name, { forcePolicy: true });
       expect(receipt.state).toBe('sleeping');
-      expect(await hasSession(m, session.name)).toBe(false);
+      expect(await hasTmuxSession(m, session.name)).toBe(false);
       // Must NOT record a Codex fast-fail LifecycleBlock even though elapsed < 5s!
       expect(readLifecycleBlockForSession(m, session)).toBeNull();
     } finally {
@@ -1043,7 +1121,9 @@ setInterval(() => {}, 1000);
 
       // Disabled -> no-op even far in the future.
       const futureNow = Date.now() + 2 * 60 * 60_000;
-      expect(await runAutoSleepPass(disabledMachine, { now: futureNow })).toEqual({ slept: [] });
+      expect(await runAutoSleepPass(disabledMachine, { now: futureNow })).toEqual({
+        slept: [],
+      });
 
       // Enabled with minAwakePerProfile=1 -> sleeps exactly ONE session and preserves one healthy peer.
       const enabledMachine: MachineConfig = {
@@ -1054,13 +1134,15 @@ setInterval(() => {}, 1000);
       await setSessionPinned(enabledMachine, s2.name, true);
       const pass = await runAutoSleepPass(enabledMachine, { now: futureNow });
       expect(pass.slept).toEqual(['agent-old']);
-      expect(await hasSession(enabledMachine, 'agent-old')).toBe(false);
-      expect(await hasSession(enabledMachine, 'agent-keep')).toBe(true);
+      expect(await hasTmuxSession(enabledMachine, 'agent-old')).toBe(false);
+      expect(await hasTmuxSession(enabledMachine, 'agent-keep')).toBe(true);
 
       // Unpin agent-keep: auto-sleep STILL refuses because minAwakePerProfile=1 requires 1 awake peer.
       await setSessionPinned(enabledMachine, s2.name, false);
-      expect(await runAutoSleepPass(enabledMachine, { now: futureNow })).toEqual({ slept: [] });
-      expect(await hasSession(enabledMachine, 'agent-keep')).toBe(true);
+      expect(await runAutoSleepPass(enabledMachine, { now: futureNow })).toEqual({
+        slept: [],
+      });
+      expect(await hasTmuxSession(enabledMachine, 'agent-keep')).toBe(true);
     } finally {
       if (prevConfig === undefined) delete process.env.STITCHMUX_CONFIG;
       else process.env.STITCHMUX_CONFIG = prevConfig;

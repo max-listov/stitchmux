@@ -5,11 +5,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { INTERRUPTED_MS, turnState } from '../src/chat/turnState.ts';
-import { formatEvent, framedLine, resolveSince, resumeCursor } from '../src/commands/events.ts';
+import {
+  formatEvent,
+  framedLine,
+  resolveSince,
+  resumeCursor,
+} from '../src/commands/events.ts';
 import { eventForLifecycle, lifecycleToWrite } from '../src/commands/hookStatus.ts';
 import { eventsEnabledFor } from '../src/config/events.ts';
 import { eventsPath } from '../src/config/paths.ts';
-import { appendEvent, buildEvent, feedFiles, parseEvent, readEvents } from '../src/events/feed.ts';
+import {
+  appendEvent,
+  buildEvent,
+  feedFiles,
+  parseEvent,
+  readEvents,
+} from '../src/events/feed.ts';
 import {
   lastSignOfLife,
   type Observed,
@@ -85,7 +96,10 @@ test('a torn line costs that line, never the read', () => {
 test('appending never throws, even with nowhere to write', () => {
   // Both callers are places where a throw is unaffordable: a hook the agent waits on, and the daemon
   // tick that heals the fleet. A lost line is a lost notification; a thrown error is a stalled turn.
-  const broken = makeMachine({ rcPrefix: 'host-a', stateDir: '/proc/definitely/not/writable' });
+  const broken = makeMachine({
+    rcPrefix: 'host-a',
+    stateDir: '/proc/definitely/not/writable',
+  });
   expect(() => appendEvent(broken, session(), { event: 'turn-start' })).not.toThrow();
 });
 
@@ -116,16 +130,24 @@ test('--since is a TIME, because a byte offset is meaningless the moment the fee
 test('filters by session, and -n keeps the tail', () => {
   const m = machine();
   appendEvent(m, session(), { event: 'turn-start' });
-  appendEvent(m, makeSession({ name: 'agent-b', uuid: '44444444-4444-4444-8444-444444444444' }), {
-    event: 'turn-start',
-  });
+  appendEvent(
+    m,
+    makeSession({ name: 'agent-b', uuid: '44444444-4444-4444-8444-444444444444' }),
+    {
+      event: 'turn-start',
+    },
+  );
   expect(readEvents(m, { session: 'agent-b' }).length).toBe(1);
   expect(readEvents(m, { limit: 1 })[0]?.session).toBe('agent-b');
 });
 
 // ── the hook half: turn boundaries ───────────────────────────────────────────────────────────────
 
-const status = (event: string, state: 'working' | 'idle', ts: number): LifecycleStatus => ({
+const status = (
+  event: string,
+  state: 'working' | 'idle',
+  ts: number,
+): LifecycleStatus => ({
   state,
   ts,
   event,
@@ -134,13 +156,20 @@ const status = (event: string, state: 'working' | 'idle', ts: number): Lifecycle
 test("a turn's duration comes from the status the previous hook left — nobody keeps a timer", () => {
   const started = status('UserPromptSubmit', 'working', 1_000_000);
   const ended = status('Stop', 'idle', 1_000_000 + 1_800_000);
-  expect(eventForLifecycle(ended, started)).toEqual({ event: 'turn-end', durationMs: 1_800_000 });
+  expect(eventForLifecycle(ended, started)).toEqual({
+    event: 'turn-end',
+    durationMs: 1_800_000,
+  });
   expect(eventForLifecycle(started, null)).toEqual({ event: 'turn-start' });
 });
 
 test('a turn we never saw start still ends — without an invented duration', () => {
-  expect(eventForLifecycle(status('Stop', 'idle', 5), null)).toEqual({ event: 'turn-end' });
-  expect(eventForLifecycle(status('Stop', 'idle', 5), status('SessionStart', 'idle', 1))).toEqual({
+  expect(eventForLifecycle(status('Stop', 'idle', 5), null)).toEqual({
+    event: 'turn-end',
+  });
+  expect(
+    eventForLifecycle(status('Stop', 'idle', 5), status('SessionStart', 'idle', 1)),
+  ).toEqual({
     event: 'turn-end',
   });
 });
@@ -150,10 +179,15 @@ test('a prompt landing INSIDE a running turn does not start another one', () => 
   // apart, no end between them. A delivered chat message, a watcher's notification or a second
   // question typed after the first all arrive as prompts, and none of them begins a turn.
   const running = status('UserPromptSubmit', 'working', 1_000);
-  expect(eventForLifecycle(status('UserPromptSubmit', 'working', 1_050), running)).toBeNull();
+  expect(
+    eventForLifecycle(status('UserPromptSubmit', 'working', 1_050), running),
+  ).toBeNull();
   // …and after the turn ends, the next prompt starts a real one again.
   expect(
-    eventForLifecycle(status('UserPromptSubmit', 'working', 9_000), status('Stop', 'idle', 8_000)),
+    eventForLifecycle(
+      status('UserPromptSubmit', 'working', 9_000),
+      status('Stop', 'idle', 8_000),
+    ),
   ).toEqual({ event: 'turn-start' });
 });
 
@@ -179,8 +213,10 @@ test('a genuinely new turn keeps its own start instant', () => {
   expect(fresh.ts).toBe(5_000);
   // …and ending is never rewritten by this rule.
   expect(
-    lifecycleToWrite(status('Stop', 'idle', 9_000), status('UserPromptSubmit', 'working', 5_000))
-      .ts,
+    lifecycleToWrite(
+      status('Stop', 'idle', 9_000),
+      status('UserPromptSubmit', 'working', 5_000),
+    ).ts,
   ).toBe(9_000);
 });
 
@@ -203,10 +239,14 @@ test("a supervisor-closed turn does not swallow the NEXT turn's start", () => {
   // The stamp is `idle` again, so the following prompt is a new turn rather than one that joins a
   // turn already running — which is what a stamp left at `working` made it look like.
   const closed = status(SUPERVISOR_CLOSED_EVENT, 'idle', 8_000);
-  expect(eventForLifecycle(status('UserPromptSubmit', 'working', 9_000), closed)).toEqual({
-    event: 'turn-start',
-  });
-  expect(lifecycleToWrite(status('UserPromptSubmit', 'working', 9_000), closed).ts).toBe(9_000);
+  expect(eventForLifecycle(status('UserPromptSubmit', 'working', 9_000), closed)).toEqual(
+    {
+      event: 'turn-start',
+    },
+  );
+  expect(lifecycleToWrite(status('UserPromptSubmit', 'working', 9_000), closed).ts).toBe(
+    9_000,
+  );
 });
 
 test('closing a turn keeps what describes the SESSION rather than the turn', () => {
@@ -259,7 +299,9 @@ test('in a turn whose start nobody recorded, the instant is null and the state s
   // A provider without turn hooks, or a turn already under way when stitchmux started. "Working, start
   // unknown" must stay distinguishable from "not working" — the state answers the first half.
   expect(turnStartedAt('working', null)).toBeNull();
-  expect(turnStartedAt('working', { state: 'idle', ts: 1_000, event: 'Stop' })).toBeNull();
+  expect(
+    turnStartedAt('working', { state: 'idle', ts: 1_000, event: 'Stop' }),
+  ).toBeNull();
 });
 
 // ── the observed half: what the hook cannot see ──────────────────────────────────────────────────
@@ -326,7 +368,9 @@ test('a turn already over the first time we looked is closed silently', () => {
   // The daemon's memory is per-process. A turn that ended while nothing was watching was not
   // witnessed ending, and dating it to the instant a daemon happened to start would publish a
   // two-day-old event as news. The stamp is still closed — see `observeOnce` — just not announced.
-  expect(transitions(UNSEEN, observed({ turnStartedMs: 1_000, turnOverMs: 2_000 }))).toEqual([]);
+  expect(
+    transitions(UNSEEN, observed({ turnStartedMs: 1_000, turnOverMs: 2_000 })),
+  ).toEqual([]);
 });
 
 test('ONE abandoned turn is announced once, however much the signal flickers', () => {
@@ -335,7 +379,11 @@ test('ONE abandoned turn is announced once, however much the signal flickers', (
   // transcript has been quiet, so it drops to false the moment the file stirs and rises again after
   // the next silence — deduping on "was it true last pass" therefore re-announced the same turn.
   const turn = 1_000;
-  const announced = observed({ turnStartedMs: turn, turnOverMs: 5_000, turnClosedFor: turn });
+  const announced = observed({
+    turnStartedMs: turn,
+    turnOverMs: 5_000,
+    turnClosedFor: turn,
+  });
   // it flickered off…
   expect(
     transitions(
@@ -354,7 +402,11 @@ test('ONE abandoned turn is announced once, however much the signal flickers', (
 
 test('a NEW turn abandoned the same way is announced again', () => {
   // The mark is identity, not a permanent silence: a different turn is a different event.
-  const prev = observed({ turnStartedMs: 1_000, turnOverMs: 5_000, turnClosedFor: 1_000 });
+  const prev = observed({
+    turnStartedMs: 1_000,
+    turnOverMs: 5_000,
+    turnClosedFor: 1_000,
+  });
   const out = transitions(
     prev,
     observed({ turnStartedMs: 90_000, turnOverMs: 100_000, turnInterrupted: true }),
@@ -434,9 +486,15 @@ test('the first look at a session closes nothing — it has no baseline to be a 
 
 test('a turn already closed is not closed again, and a different turn is', () => {
   const prev = observed({ turnClosedFor: 1_000 });
-  expect(shouldCloseTurn(prev, observed({ turnStartedMs: 1_000, turnOverMs: 2_000 }))).toBe(false);
-  expect(shouldCloseTurn(prev, observed({ turnStartedMs: 9_000, turnOverMs: 9_500 }))).toBe(true);
-  expect(shouldCloseTurn(prev, observed({ turnStartedMs: 9_000, turnOverMs: null }))).toBe(false);
+  expect(
+    shouldCloseTurn(prev, observed({ turnStartedMs: 1_000, turnOverMs: 2_000 })),
+  ).toBe(false);
+  expect(
+    shouldCloseTurn(prev, observed({ turnStartedMs: 9_000, turnOverMs: 9_500 })),
+  ).toBe(true);
+  expect(
+    shouldCloseTurn(prev, observed({ turnStartedMs: 9_000, turnOverMs: null })),
+  ).toBe(false);
 });
 
 test('a not-yet-proven quiet turn is NOT reported as interrupted', () => {
@@ -454,9 +512,14 @@ test('the two-level switch defaults ON, and a session can opt out', () => {
   const m = makeMachine({ rcPrefix: 'host-a' });
   expect(eventsEnabledFor(makeSession(), m)).toBe(true);
   expect(eventsEnabledFor(makeSession({ eventsEnabled: false }), m)).toBe(false);
-  expect(eventsEnabledFor(makeSession(), makeMachine({ sessionEvents: false }))).toBe(false);
+  expect(eventsEnabledFor(makeSession(), makeMachine({ sessionEvents: false }))).toBe(
+    false,
+  );
   expect(
-    eventsEnabledFor(makeSession({ eventsEnabled: true }), makeMachine({ sessionEvents: false })),
+    eventsEnabledFor(
+      makeSession({ eventsEnabled: true }),
+      makeMachine({ sessionEvents: false }),
+    ),
   ).toBe(true);
 });
 
@@ -527,7 +590,9 @@ test('a plain --json line is NOT a framed chunk — the reason the mode exists',
 // promise cannot be declared until this is read.
 
 test("the transport's resume point is used when no --since was given", () => {
-  expect(resolveSince(undefined, '2026-08-25T09:00:00.000Z')).toBe('2026-08-25T09:00:00.000Z');
+  expect(resolveSince(undefined, '2026-08-25T09:00:00.000Z')).toBe(
+    '2026-08-25T09:00:00.000Z',
+  );
 });
 
 test("an explicit --since wins — a person's question outranks a transport's mechanism", () => {
@@ -544,7 +609,10 @@ test('no variable and no flag leaves the behaviour exactly as it was', () => {
 });
 
 test('the resume point is read from the variable the profile names, and from no other', () => {
-  const env = { RESUME_AT: '2026-08-25T09:00:00.000Z', STITCHMUX_REMOTE_STREAM_CURSOR: 'x' };
+  const env = {
+    RESUME_AT: '2026-08-25T09:00:00.000Z',
+    STITCHMUX_REMOTE_STREAM_CURSOR: 'x',
+  };
   expect(resumeCursor('RESUME_AT', env)).toBe('2026-08-25T09:00:00.000Z');
   // No name, no resume: a fixed name the transport never sets is how every reopen started from "now".
   expect(resumeCursor(undefined, env)).toBeUndefined();
@@ -574,7 +642,11 @@ test('a follower run with --cursor-env resumes from that variable, end to end', 
     const config = join(state, 'machine.json');
     writeFileSync(
       config,
-      JSON.stringify({ ...m, claudeBin: '/nonexistent/claude', tmuxBin: '/nonexistent/tmux' }),
+      JSON.stringify({
+        ...m,
+        claudeBin: '/nonexistent/claude',
+        tmuxBin: '/nonexistent/tmux',
+      }),
     );
     const run = (args: string[], extra: Record<string, string>) =>
       Bun.spawnSync(
@@ -594,7 +666,9 @@ test('a follower run with --cursor-env resumes from that variable, end to end', 
           },
         },
       );
-    const resumed = run(['--cursor-env', 'RESUME_AT'], { RESUME_AT: '2026-08-25T08:30:00.000Z' });
+    const resumed = run(['--cursor-env', 'RESUME_AT'], {
+      RESUME_AT: '2026-08-25T08:30:00.000Z',
+    });
     expect(resumed.stderr.toString()).toBe('');
     expect(
       resumed.stdout

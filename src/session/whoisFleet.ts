@@ -12,7 +12,10 @@ import {
 import { loadPeerHeld, PackedSchema, unpack } from '../fleet/peerDelta.ts';
 import { type Peer, peersOf } from '../fleet/transport.ts';
 import type { MachineConfig, Session } from '../types.ts';
-import { classifyAtomicWatchEvent, createAtomicWatchController } from '../util/atomicWatch.ts';
+import {
+  classifyAtomicWatchEvent,
+  createAtomicWatchController,
+} from '../util/atomicWatch.ts';
 import { type IdentityCache, sessionIdentities, stableIdentity } from './identity.ts';
 import {
   type SessionIdentity,
@@ -25,7 +28,13 @@ import {
   type WhoisMachine,
 } from './identitySchema.ts';
 import { loadSessions } from './registry.ts';
-import { type MachineWhois, machineAsked, readQuestion, settleWhois, whoisHere } from './whois.ts';
+import {
+  type MachineWhois,
+  machineAsked,
+  readQuestion,
+  settleWhois,
+  whoisHere,
+} from './whois.ts';
 
 /**
  * Which session a window title, a provider's conversation id or an address is, across the fleet.
@@ -41,7 +50,11 @@ const PEER_CONNECT_SECONDS = 5;
 /** How long after one machine's answer it is asked again by a follower. */
 const PEER_EVERY_MS = 15_000;
 
-export type WhoisAskOpts = { local: boolean; sessions?: readonly Session[]; runPeer?: PeerRunner };
+export type WhoisAskOpts = {
+  local: boolean;
+  sessions?: readonly Session[];
+  runPeer?: PeerRunner;
+};
 
 /** One machine's part of an answer, with the machine as the answer reports it. */
 type Part<T> = { machine: WhoisMachine; answer: T | null };
@@ -163,7 +176,10 @@ export async function whoisAll(
   };
 }
 
-const PeerIdentitiesSchema = z.object({ machine: z.string().min(1), sessions: PackedSchema });
+const PeerIdentitiesSchema = z.object({
+  machine: z.string().min(1),
+  sessions: PackedSchema,
+});
 
 /** One machine's sessions as its daemon keeps them, asked by change: what this reader already holds
  *  comes back as a digest, so a question every few seconds carries almost nothing. */
@@ -182,7 +198,8 @@ async function peerIdentities(
       (stdout) => {
         const answer = PeerIdentitiesSchema.parse(JSON.parse(stdout));
         const rows = unpack(answer.sessions, held.rows);
-        if (rows === null) throw new Error('a row the reader does not hold came back as a digest');
+        if (rows === null)
+          throw new Error('a row the reader does not hold came back as a digest');
         held.save([answer.sessions]);
         return z.array(SessionIdentitySchema).parse(rows);
       },
@@ -275,7 +292,11 @@ export function followIdentities(
       do {
         again = false;
         try {
-          const now = await sessionIdentities(m, opts.sessions?.() ?? loadSessions(m), cache);
+          const now = await sessionIdentities(
+            m,
+            opts.sessions?.() ?? loadSessions(m),
+            cache,
+          );
           if (stopped) return;
           settle(m.rcPrefix, now);
           stand({ machine: m.rcPrefix, status: 'asked' });
@@ -295,7 +316,9 @@ export function followIdentities(
   };
   const watchedPaths = [sessionsPath(m), inventoryPath(m)];
   const watched = new Set(watchedPaths.map((path) => basename(path)));
-  const watchController = createAtomicWatchController(() => void pass(), { watchedPaths });
+  const watchController = createAtomicWatchController(() => void pass(), {
+    watchedPaths,
+  });
   let watcher: Pick<FSWatcher, 'close'> | null = null;
   try {
     mkdirSync(m.stateDir, { recursive: true });
@@ -305,7 +328,9 @@ export function followIdentities(
     // writes in `stateDir` never churn `pass()`.
     const watchDir = opts.watchDirectory ?? watch;
     watcher = watchDir(m.stateDir, (_event, filename) => {
-      watchController.handle(classifyAtomicWatchEvent(filename, (name) => watched.has(name)));
+      watchController.handle(
+        classifyAtomicWatchEvent(filename, (name) => watched.has(name)),
+      );
     });
   } catch {
     watcher = null;

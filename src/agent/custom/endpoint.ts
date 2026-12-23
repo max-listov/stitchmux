@@ -29,7 +29,9 @@ const V4_LOCAL = [
 function v4Octets(hostname: string): number[] | null {
   const parts = hostname.split('.');
   if (parts.length !== 4) return null;
-  const octets = parts.map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : Number.NaN));
+  const octets = parts.map((part) =>
+    /^\d{1,3}$/.test(part) ? Number(part) : Number.NaN,
+  );
   return octets.every((octet) => Number.isInteger(octet) && octet >= 0 && octet <= 255)
     ? octets
     : null;
@@ -66,17 +68,21 @@ export type EndpointRefusal =
   'not-a-url' | 'protocol' | 'embedded-credentials' | 'query-or-fragment' | 'not-local';
 
 /** Parse a declared local endpoint, naming the exact reason it is refused. */
-export function parseLocalEndpoint(raw: string): { url: URL } | { refused: EndpointRefusal } {
+export function parseLocalEndpoint(
+  raw: string,
+): { url: URL } | { refused: EndpointRefusal } {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
     return { refused: 'not-a-url' };
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return { refused: 'protocol' };
+  if (url.protocol !== 'http:' && url.protocol !== 'https:')
+    return { refused: 'protocol' };
   // A credential in the URL would be configuration that travels inside a value the catalog and
   // diagnostics may echo. Authentication belongs in the host's environment, named separately.
-  if (url.username !== '' || url.password !== '') return { refused: 'embedded-credentials' };
+  if (url.username !== '' || url.password !== '')
+    return { refused: 'embedded-credentials' };
   if (url.search !== '' || url.hash !== '') return { refused: 'query-or-fragment' };
   if (!isLocalAddress(url.hostname)) return { refused: 'not-local' };
   return { url };

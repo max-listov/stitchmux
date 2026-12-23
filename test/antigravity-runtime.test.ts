@@ -60,7 +60,10 @@ test('antigravity preflight & negative controls: missing binary, old version, mi
   try {
     // Missing binary
     expect(
-      await antigravityAvailability({ antigravityBin: undefined, antigravityDataDir: f.dataDir }),
+      await antigravityAvailability({
+        antigravityBin: undefined,
+        antigravityDataDir: f.dataDir,
+      }),
     ).toEqual({ availability: 'unavailable', reason: 'runtime-not-configured' });
     await expect(
       preflightAntigravity({ antigravityBin: undefined, antigravityDataDir: f.dataDir }),
@@ -70,7 +73,10 @@ test('antigravity preflight & negative controls: missing binary, old version, mi
     const emptyAuth = join(f.dir, 'no-auth');
     mkdirSync(emptyAuth, { recursive: true });
     expect(
-      await antigravityAvailability({ antigravityBin: f.binPath, antigravityDataDir: emptyAuth }),
+      await antigravityAvailability({
+        antigravityBin: f.binPath,
+        antigravityDataDir: emptyAuth,
+      }),
     ).toEqual({ availability: 'unavailable', reason: 'runtime-auth-unavailable' });
     await expect(
       preflightAntigravity({ antigravityBin: f.binPath, antigravityDataDir: emptyAuth }),
@@ -198,7 +204,8 @@ test('a fresh host catalog answers the next host read without starting the CLI a
   const f = antigravityFixture();
   const spawns = () => {
     try {
-      return readFileSync(join(f.dir, 'acp-spawns.log'), 'utf8').trim().split('\n').length;
+      return readFileSync(join(f.dir, 'acp-spawns.log'), 'utf8').trim().split('\n')
+        .length;
     } catch {
       return 0;
     }
@@ -233,12 +240,14 @@ test('catalog rows carry the image modality only when the agent declared it', ()
       currentValue: 'a',
       options: [{ value: 'a', name: 'A' }],
     },
-  ] as Parameters<typeof antigravityModelsFromConfigOptions>[0];
+  ];
   expect(antigravityModelsFromConfigOptions(options, true)[0]?.inputModalities).toEqual([
     'text',
     'image',
   ]);
-  expect(antigravityModelsFromConfigOptions(options, false)[0]?.inputModalities).toEqual(['text']);
+  expect(antigravityModelsFromConfigOptions(options, false)[0]?.inputModalities).toEqual([
+    'text',
+  ]);
 });
 
 test('a live session catalog gives reasoning efforts to the active model only', () => {
@@ -262,10 +271,12 @@ test('a live session catalog gives reasoning efforts to the active model only', 
       currentValue: 'low',
       options: [{ value: 'low', name: 'Low' }],
     },
-  ] as Parameters<typeof antigravityModelsFromConfigOptions>[0];
+  ];
   // Without each model's own answer, the active model's levels say nothing about another model.
   expect(
-    antigravityModelsFromConfigOptions(options, false).map((m) => m.supportedReasoningEfforts),
+    antigravityModelsFromConfigOptions(options, false).map(
+      (m) => m.supportedReasoningEfforts,
+    ),
   ).toEqual([[{ reasoningEffort: 'low', description: 'Low' }], undefined]);
   // With them, a model answered without thought_level gets none, even the active one.
   expect(
@@ -295,7 +306,10 @@ test('antigravity host catalog & unknown model refusal before session creation',
     expect(catalog.data[0]?.inputModalities).toEqual(['text', 'image']);
     // Each model's own levels, read with that model selected; none for a model without them.
     expect(
-      catalog.data.map((m) => [m.id, m.supportedReasoningEfforts?.map((e) => e.reasoningEffort)]),
+      catalog.data.map((m) => [
+        m.id,
+        m.supportedReasoningEfforts?.map((e) => e.reasoningEffort),
+      ]),
     ).toEqual([
       ['gemini-4-neon', ['low', 'high']],
       ['claude-opus-5-5', ['low', 'medium', 'high']],
@@ -373,7 +387,9 @@ test('antigravity owner full lifecycle: approval, selection update, permission m
     });
     await owner.tick();
     expect(readRuntimeMode(f.m, admitted)?.phase).toBe('complete');
-    expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.permissionMode).toBe('acceptEdits');
+    expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.permissionMode).toBe(
+      'acceptEdits',
+    );
 
     // 2. Selection update + turn with approval
     await writeSelection(
@@ -433,15 +449,23 @@ test('antigravity owner full lifecycle: approval, selection update, permission m
     // Wait for turn completion
     for (let i = 0; i < 40; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      if (snap?.turn?.id === turn1Id && snap.turn.status === 'completed' && snap.state === 'idle')
+      if (
+        snap?.turn?.id === turn1Id &&
+        snap.turn.status === 'completed' &&
+        snap.state === 'idle'
+      )
         break;
       await Bun.sleep(25);
     }
     const afterTurn1 = readManagedRuntimeStatus(f.m, admitted).snapshot;
     expect(afterTurn1?.turn?.status).toBe('completed');
     expect(afterTurn1?.contextUsage?.usedTokens).toBe(1200);
-    const assistantText = afterTurn1?.nativeItems.find((i) => i.kind === 'assistant')?.text;
-    expect(assistantText).toBe('model=claude-opus-5-5;effort=low;mode=accept-edits;images=0');
+    const assistantText = afterTurn1?.nativeItems.find(
+      (i) => i.kind === 'assistant',
+    )?.text;
+    expect(assistantText).toBe(
+      'model=claude-opus-5-5;effort=low;mode=accept-edits;images=0',
+    );
     const observed = new Set<string>();
     for await (const frame of stream) {
       expect(frame.nativeId).toBe(admitted.nativeSession.id);
@@ -475,17 +499,21 @@ test('antigravity owner full lifecycle: approval, selection update, permission m
       if (snap?.turn?.id === turn2Id && snap.turn.status === 'interrupted') break;
       await Bun.sleep(25);
     }
-    expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.turn?.status).toBe('interrupted');
+    expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.turn?.status).toBe(
+      'interrupted',
+    );
 
     // 4. Transcript read with cursor and no duplicates
     expect(antigravityTranscriptPath(admitted, f.m)).not.toBeNull();
     const tr = await readTranscriptWindow(f.m, admitted, { tail: 20 });
     expect(tr.available).toBe(true);
-    expect(tr.messages.some((m) => m.role === 'user' && m.text?.includes('NEED_APPROVAL'))).toBe(
-      true,
-    );
     expect(
-      tr.messages.some((m) => m.role === 'assistant' && m.text?.includes('model=claude-opus-5-5')),
+      tr.messages.some((m) => m.role === 'user' && m.text?.includes('NEED_APPROVAL')),
+    ).toBe(true);
+    expect(
+      tr.messages.some(
+        (m) => m.role === 'assistant' && m.text?.includes('model=claude-opus-5-5'),
+      ),
     ).toBe(true);
     const parsedDirect = parseAntigravityTranscript(
       [
@@ -516,9 +544,9 @@ test('antigravity owner full lifecycle: approval, selection update, permission m
         status: 'live',
         nativeId: admitted.nativeSession.id,
       });
-      expect(readManagedRuntimeStatus(f.m, owner2.identity).snapshot?.permissionMode).toBe(
-        'acceptEdits',
-      );
+      expect(
+        readManagedRuntimeStatus(f.m, owner2.identity).snapshot?.permissionMode,
+      ).toBe('acceptEdits');
     } finally {
       await owner2.close();
     }
@@ -594,7 +622,11 @@ test('AntigravityOwner.tick survives native admission lock contention and idle d
     await owner.tick();
     for (let i = 0; i < 60; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      if (snap?.turn?.id === turnId && snap.turn.status === 'completed' && snap.state === 'idle') {
+      if (
+        snap?.turn?.id === turnId &&
+        snap.turn.status === 'completed' &&
+        snap.state === 'idle'
+      ) {
         break;
       }
       await Bun.sleep(25);

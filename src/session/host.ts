@@ -1,10 +1,10 @@
 import { listAgentLiveness } from '../tmux/agentPane.ts';
 import {
   applySessionOptionsBatch,
-  hasSession as hasTmuxSession,
-  killSession as killTmuxSession,
-  killSessionIfGeneration as killTmuxSessionIfGeneration,
-  newSession as newTmuxSession,
+  hasTmuxSession,
+  killTmuxSession,
+  killTmuxSessionIfGeneration,
+  newTmuxSession,
 } from '../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import {
@@ -14,20 +14,6 @@ import {
   stopDirectSupervisorIfGeneration,
 } from './directHost.ts';
 import { hasTmuxHost, usesDirectSessionHost } from './hostKind.ts';
-
-export { pidExists } from '../external/terminate.ts';
-export {
-  buildDirectChildEnv,
-  type DirectSupervisorInventory,
-  type DirectSupervisorRecord,
-  directSupervisorPath,
-  directSupervisorsDir,
-  isDirectSessionRunning,
-  listDirectSupervisors,
-  startDirectSupervisor,
-  stopDirectSupervisor,
-  stopDirectSupervisorIfGeneration,
-} from './directHost.ts';
 
 /** Check whether a session is running under either `DirectSessionHost` or `TmuxSessionHost`. */
 export async function isSessionHostRunning(
@@ -124,7 +110,14 @@ export async function startTmuxHostSession(
     signal?: AbortSignal;
   },
 ): Promise<void> {
-  await newTmuxSession(m, input.name, input.dir, input.cmd, input.extraEnv ?? {}, input.signal);
+  await newTmuxSession(
+    m,
+    input.name,
+    input.dir,
+    input.cmd,
+    input.extraEnv ?? {},
+    input.signal,
+  );
   await applySessionOptionsBatch(
     m,
     input.name,

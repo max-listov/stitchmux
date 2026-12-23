@@ -7,6 +7,7 @@ import { appResolveFailureText, resolveAppOutcome } from '../src/chat/appResolve
 import type { CodexAppResolveClient } from '../src/chat/codexApp.ts';
 import { resolveRemoteCodexAppPeer } from '../src/chat/letterParties.ts';
 import type { RemoteResult } from '../src/fleet/transport.ts';
+import { offTheWire } from './helpers/present.ts';
 import { makeAppPeer, makeMachine, UUID } from './helpers.ts';
 
 const machine = () => makeMachine({ rcPrefix: 'host-b', codexHome: '/tmp/codex' });
@@ -22,7 +23,7 @@ const thread = (id = UUID) => ({
 const rpc = (read: () => unknown): CodexAppResolveClient => ({
   readThread: async (params) => {
     expect(params).toEqual({ threadId: UUID, includeTurns: false });
-    return read() as Awaited<ReturnType<CodexAppResolveClient['readThread']>>;
+    return offTheWire(read());
   },
   close: async () => {},
 });
@@ -67,7 +68,11 @@ test('endpoint refusals retain the source kind, phase and exact diagnostic', asy
     'connection-lost',
   ];
   for (const kind of kinds) {
-    const error = new CodexUnixSocketError(kind, '/tmp/codex.sock', `Owner endpoint: ${kind}`);
+    const error = new CodexUnixSocketError(
+      kind,
+      '/tmp/codex.sock',
+      `Owner endpoint: ${kind}`,
+    );
     expect(
       await resolveAppOutcome(machine(), UUID, async () => {
         throw error;
@@ -178,7 +183,12 @@ test('remote resolve carries the complete typed refusal instead of only exit 1',
       code: 1,
       stdout: JSON.stringify({
         ok: false,
-        failure: { kind: 'provider-refused', phase: 'thread/read', providerCode: -32600, message },
+        failure: {
+          kind: 'provider-refused',
+          phase: 'thread/read',
+          providerCode: -32600,
+          message,
+        },
       }),
     }),
   );
@@ -190,7 +200,9 @@ test('remote resolve carries the complete typed refusal instead of only exit 1',
 
 test('remote resolution pins machine and UUID and refuses inconsistent exits', async () => {
   const peer = makeAppPeer({ machine: 'host-b' });
-  expect(await remote(answer({ stdout: JSON.stringify({ ok: true, peer }) }))).toEqual(peer);
+  expect(await remote(answer({ stdout: JSON.stringify({ ok: true, peer }) }))).toEqual(
+    peer,
+  );
   for (const altered of [
     { ...peer, machine: 'host-c' },
     { ...peer, threadId: randomUUID() },
@@ -206,7 +218,11 @@ test('remote resolution pins machine and UUID and refuses inconsistent exits', a
       answer({
         stdout: JSON.stringify({
           ok: false,
-          failure: { phase: 'connect', kind: 'endpoint-absent', message: 'missing endpoint' },
+          failure: {
+            phase: 'connect',
+            kind: 'endpoint-absent',
+            message: 'missing endpoint',
+          },
         }),
       }),
     ),

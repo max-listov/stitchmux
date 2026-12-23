@@ -32,7 +32,10 @@ function load(m: MachineConfig): Record<string, string> {
 
 async function remember(m: MachineConfig, machine: string, route: string): Promise<void> {
   try {
-    await atomicWrite(routeStatePath(m), JSON.stringify({ ...load(m), [machine]: route }));
+    await atomicWrite(
+      routeStatePath(m),
+      JSON.stringify({ ...load(m), [machine]: route }),
+    );
   } catch {
     // Advisory: failing to record costs a repeated warning, never a call.
   }
@@ -51,7 +54,10 @@ export async function fallbackIsNew(
 }
 
 /** True when this peer was last seen on the fallback and has now come back to the remote route. */
-export async function routeRecovered(m: MachineConfig, machine: string): Promise<boolean> {
+export async function routeRecovered(
+  m: MachineConfig,
+  machine: string,
+): Promise<boolean> {
   const previous = load(m)[machine];
   const recovered = previous?.startsWith('ssh:') === true;
   if (previous !== 'remote') await remember(m, machine, 'remote');

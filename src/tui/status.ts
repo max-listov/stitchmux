@@ -1,4 +1,5 @@
-import { toolCategory, toolDisplayName } from '../agent/transcript/toolMeta.ts';
+import { stepKind } from '../agent/transcript/step.ts';
+import { toolDisplayName } from '../agent/transcript/toolMeta.ts';
 import type { TranscriptMessage } from '../types.ts';
 
 // Unified, agent-agnostic activity status — derived from the last transcript message +
@@ -13,15 +14,22 @@ export type StatusKey =
   | 'editing'
   | 'running'
   | 'tool'
-  | 'waiting'
+  | 'background'
   | 'idle'
   | 'sleeping'
   | 'stopped'
+  | 'archived'
   | 'blocked'
   | 'prompt';
 
+/** What a person can do about a session, whatever its agent is busy with: the groups a fleet is
+ *  counted, ordered and searched by. */
+export type Presence =
+  'asks' | 'blocked' | 'working' | 'idle' | 'sleeping' | 'stopped' | 'archived';
+
 export interface AgentStatus {
   key: StatusKey;
+  presence: Presence;
   label: string;
   color: string;
   icon: string; // distinct per-status glyph (single-width)
@@ -35,23 +43,41 @@ const ICON: Record<StatusKey, string> = {
   editing: '✐',
   running: '▸',
   tool: '✱',
-  waiting: '◔',
-  idle: '○',
+  background: '◔',
+  idle: '●',
   sleeping: '◌',
-  stopped: '▪',
-  blocked: '!',
+  stopped: '○',
+  archived: '▫',
+  blocked: '✖',
   prompt: '?',
 };
 
+const RESTING: Partial<Record<StatusKey, Presence>> = {
+  idle: 'idle',
+  sleeping: 'sleeping',
+  stopped: 'stopped',
+  archived: 'archived',
+  blocked: 'blocked',
+  prompt: 'asks',
+};
+
 function st(key: StatusKey, label: string, color: string, active: boolean): AgentStatus {
-  return { key, label, color, icon: ICON[key], active };
+  return {
+    key,
+    presence: RESTING[key] ?? 'working',
+    label,
+    color,
+    icon: ICON[key],
+    active,
+  };
 }
 
 function fromTool(name: string): AgentStatus {
-  const cat = toolCategory(name);
-  if (cat === 'read' || cat === 'search') return st('reading', 'reading', 'blue', true);
-  if (cat === 'edit' || cat === 'write') return st('editing', 'editing', 'yellow', true);
-  if (cat === 'run') return st('running', 'running', 'cyan', true);
+  const kind = stepKind(name);
+  if (kind === 'read' || kind === 'search' || kind === 'web')
+    return st('reading', 'reading', 'blue', true);
+  if (kind === 'edit') return st('editing', 'editing', 'yellow', true);
+  if (kind === 'command') return st('running', 'running', 'cyan', true);
   return st('tool', toolDisplayName(name) || 'tool', 'cyan', true);
 }
 
@@ -71,26 +97,26 @@ export function deriveStatus(opts: {
   isWorking: boolean;
   lastMessage: TranscriptMessage | null;
   blocked?: boolean;
+  archived?: boolean;
   sleeping?: boolean;
   atPrompt?: string | null;
+  /** What it started and waits for, in a word or two. */
+  ongoing?: string | null;
 }): AgentStatus {
+  // Out of service first: why it was blocked when somebody parked it needs nobody's attention now.
+  if (opts.archived === true && !opts.running)
+    return st('archived', 'archived', 'gray', false);
   if (opts.blocked === true) return st('blocked', 'blocked', 'red', false);
   // Before anything else that could read as calm: a session at a menu looks idle to every other
   // signal and is the opposite of it. The label carries the QUESTION, so the fleet says what it
   // needs rather than only that it needs something.
   if (opts.atPrompt != null && opts.atPrompt !== '')
     return st('prompt', `needs answer: ${opts.atPrompt}`, 'yellow', false);
-  if (!opts.running && opts.sleeping === true) return st('sleeping', 'sleeping', 'blue', false);
+  if (!opts.running && opts.sleeping === true)
+    return st('sleeping', 'sleeping', 'blue', false);
   if (!opts.running) return st('stopped', 'stopped', 'gray', false);
   if (opts.isWorking) return working(opts.lastMessage);
-  // not actively working → waiting for our input if the assistant finished its turn, else idle
-  const lm = opts.lastMessage;
-  if (lm && lm.role === 'assistant' && lm.kind === 'message')
-    return st('waiting', 'waiting', 'yellow', false);
-  return st('idle', 'idle', 'gray', false);
-}
-
-/** Display mark: per-status icon, prefixed with the spinner when the agent is active. */
-export function statusMark(status: AgentStatus, spin: string): string {
-  return status.active ? `${spin} ${status.icon}` : status.icon;
+  // Its turn is over and its tests are not: that is not a session with nothing to do.
+  if (opts.ongoing) return st('background', opts.ongoing, 'cyan', true);
+  return st('idle', 'idle', 'green', false);
 }

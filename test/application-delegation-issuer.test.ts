@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { declaredServiceFetch } from '../scripts/control-client.ts';
 import { managedPeer, servicePrincipal } from '../src/chat/identity.ts';
 import { createControlSession } from '../src/control/lifecycle.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
@@ -9,7 +10,7 @@ import { controlSocket } from '../src/control/transport/socketPath.ts';
 import { openApplicationAuthority } from '../src/delegation/application.ts';
 import { resolveDelegation } from '../src/delegation/resolve.ts';
 import { loadSessions, writeSessionsUnlocked } from '../src/session/registry.ts';
-import { declaredServiceConfig, declaredServiceFetch, grantCallers } from './declared-service.ts';
+import { declaredServiceConfig, grantCallers } from './declared-service.ts';
 import { cleanup, fixture, signal } from './fixtures/applicationAuthority.ts';
 import { makeSession } from './helpers.ts';
 
@@ -18,8 +19,8 @@ afterEach(async () => {
 });
 
 test('foreign service cannot inherit, resume create receipts or cancel through a managed application parent', async () => {
-  const f = fixture(),
-    authority = await openApplicationAuthority(f.m, f.principal, f.input);
+  const f = fixture();
+  const authority = await openApplicationAuthority(f.m, f.principal, f.input);
   const delegation = resolveDelegation(
     f.m,
     'codex',
@@ -101,7 +102,10 @@ test('foreign service cannot inherit, resume create receipts or cancel through a
       'session.wake',
       'turn.interrupt',
       'delegation.cancel',
-    ].map((operation) => ({ caller: foreign.machine, scope: { kind: 'operation', operation } })),
+    ].map((operation) => ({
+      caller: foreign.machine,
+      scope: { kind: 'operation', operation },
+    })),
   );
   const served = { ...f.m, ...declaredServiceConfig(services) };
   const p = new ControlPublisher(served);
@@ -116,11 +120,13 @@ test('foreign service cannot inherit, resume create receipts or cancel through a
     await owned.server.shutdown({ gracePeriodMs: 100, forceTimeoutMs: 100 });
     await owned.observability.close();
   });
-  await expect(client['session.create'](request)).rejects.toMatchObject({ code: 'ORIGIN_REFUSED' });
+  await expect(client['session.create'](request)).rejects.toMatchObject({
+    code: 'ORIGIN_REFUSED',
+  });
   const child = loadSessions(f.m).find((session) => session.name === 'grandchild');
   if (!child) throw Error('accepted child missing');
-  const target = managedPeer(f.m.rcPrefix, child),
-    registrationGeneration = child.registrationGeneration ?? '';
+  const target = managedPeer(f.m.rcPrefix, child);
+  const registrationGeneration = child.registrationGeneration ?? '';
   for (const attempt of [
     () => client['session.archive']({ target }),
     () => client['session.start']({ target }),
@@ -132,12 +138,22 @@ test('foreign service cannot inherit, resume create receipts or cancel through a
         revision: '0'.repeat(64),
       }),
     () =>
-      client['session.wake']({ target, registrationGeneration, operationId: crypto.randomUUID() }),
+      client['session.wake']({
+        target,
+        registrationGeneration,
+        operationId: crypto.randomUUID(),
+      }),
     () =>
-      client['turn.interrupt']({ target, generation: crypto.randomUUID(), turnId: 'fixture-turn' }),
+      client['turn.interrupt']({
+        target,
+        generation: crypto.randomUUID(),
+        turnId: 'fixture-turn',
+      }),
   ])
     await expect(attempt()).rejects.toMatchObject({ code: 'ORIGIN_REFUSED' });
-  expect(loadSessions(f.m).find((session) => session.name === child.name)?.archived).not.toBe(true);
+  expect(
+    loadSessions(f.m).find((session) => session.name === child.name)?.archived,
+  ).not.toBe(true);
   await expect(
     client['delegation.cancel']({
       parent: reference,

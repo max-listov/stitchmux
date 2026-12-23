@@ -1,5 +1,9 @@
 import { prepareCustomHost } from '../agent/custom/host.ts';
-import { registrySettled, verdictLines, verifyCustomRegistry } from '../agent/custom/verify.ts';
+import {
+  registrySettled,
+  verdictLines,
+  verifyCustomRegistry,
+} from '../agent/custom/verify.ts';
 import { resolveControlLaunchRecipe } from '../config/launchRecipes.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { printLine } from '../util/stdout.ts';
@@ -15,7 +19,7 @@ import { parseFlags } from './flags.ts';
 export async function cmdModels(args: string[]): Promise<number> {
   const flags = parseFlags('models', args, [1, 1]);
   const json = flags.bool('json');
-  const recipeId = flags.positionals[0] as string;
+  const recipeId = flags.required(0);
   const m = loadMachineConfig();
   const recipe = m.launchRecipes[recipeId];
   if (!recipe?.custom) {

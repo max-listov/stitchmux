@@ -30,7 +30,10 @@ export interface CustomControlContext {
 export async function applyCustomResponse(context: CustomControlContext): Promise<void> {
   const command = readNativeCommand(context.m, context.session.name);
   if (!command) return;
-  const receipt = (outcome: 'submitted' | 'rejected' | 'uncertain', reason: string | null) =>
+  const receipt = (
+    outcome: 'submitted' | 'rejected' | 'uncertain',
+    reason: string | null,
+  ) =>
     writeNativeReceipt(context.m, context.session.name, {
       operationId: command.operationId,
       requestId: command.requestId,
@@ -62,7 +65,9 @@ export async function applyCustomResponse(context: CustomControlContext): Promis
     clearNativeCommand(context.m, context.session.name);
     return;
   }
-  const request = context.correlation.pending.find((p) => p.approvalId === command.requestId);
+  const request = context.correlation.pending.find(
+    (p) => p.approvalId === command.requestId,
+  );
   if (
     !request ||
     command.generation !== context.projection.snapshot().generation ||
@@ -103,16 +108,27 @@ export async function applyCustomResponse(context: CustomControlContext): Promis
 export async function applyCustomInterrupt(context: CustomControlContext): Promise<void> {
   const command = readRuntimeInterrupt(context.m, context.session);
   if (!command || !['queued', 'uncertain'].includes(command.phase)) return;
-  if (!isCancellableTurn(context.projection.snapshot(), command.generation, command.turnId)) {
-    await writeRuntimeInterrupt(context.m, context.session, { ...command, phase: 'rejected' });
+  if (
+    !isCancellableTurn(context.projection.snapshot(), command.generation, command.turnId)
+  ) {
+    await writeRuntimeInterrupt(context.m, context.session, {
+      ...command,
+      phase: 'rejected',
+    });
     return;
   }
-  await writeRuntimeInterrupt(context.m, context.session, { ...command, phase: 'uncertain' });
+  await writeRuntimeInterrupt(context.m, context.session, {
+    ...command,
+    phase: 'uncertain',
+  });
   context.chronology?.record('interrupt-requested', command.turnId);
   await context.runtime.harness.interrupt({
     conversationId: context.runtime.conversationId,
     runId: command.turnId,
   });
-  await writeRuntimeInterrupt(context.m, context.session, { ...command, phase: 'accepted' });
+  await writeRuntimeInterrupt(context.m, context.session, {
+    ...command,
+    phase: 'accepted',
+  });
   context.changed();
 }

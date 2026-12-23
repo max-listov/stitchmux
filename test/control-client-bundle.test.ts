@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { z } from 'zod';
 import { packageClient } from '../scripts/package-client.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
 import { CONTROL_MAX_READERS } from '../src/control/schema/core.ts';
@@ -45,14 +46,20 @@ function rootStitchkitImports(pkgDir: string): string[] {
 test('packed @stitchmux/client discovers IPC without provider binaries and streams offline with no process spawn', async () => {
   const root = mkdtempSync('/tmp/stitchmux-control-asset-');
   const m = makeMachine({ stateDir: root, rcPrefix: 'host-a' });
-  const p = new ControlPublisher(m),
-    owned = createControlServer(m, p);
+  const p = new ControlPublisher(m);
+  const owned = createControlServer(m, p);
   try {
     const config = join(root, 'machine.json');
     writeFileSync(config, JSON.stringify({ stateDir: root, rcPrefix: m.rcPrefix }));
     const packed = await packageClient(root);
-    expect(packed.browser).toEqual({ entries: ['.'], target: 'browser', execution: 'node:vm' });
-    const hash = new Bun.CryptoHasher('sha256').update(readFileSync(packed.artifact)).digest('hex');
+    expect(packed.browser).toEqual({
+      entries: ['.', './product'],
+      target: 'browser',
+      execution: 'node:vm',
+    });
+    const hash = new Bun.CryptoHasher('sha256')
+      .update(readFileSync(packed.artifact))
+      .digest('hex');
     expect(readFileSync(join(root, 'client.sha256'), 'utf8')).toBe(
       `${hash}  stitchmux-client-${VERSION}.tgz\n`,
     );
@@ -69,7 +76,10 @@ test('packed @stitchmux/client discovers IPC without provider binaries and strea
     );
     expect(untar.exitCode).toBe(0);
     expect(rootStitchkitImports(pkgDir)).toEqual([]);
-    symlinkSync(join(REPO_ROOT, 'node_modules', 'zod'), join(consumer, 'node_modules', 'zod'));
+    symlinkSync(
+      join(REPO_ROOT, 'node_modules', 'zod'),
+      join(consumer, 'node_modules', 'zod'),
+    );
     symlinkSync(
       join(REPO_ROOT, 'node_modules', 'stitchkit'),
       join(consumer, 'node_modules', 'stitchkit'),
@@ -109,17 +119,20 @@ test('packed @stitchmux/client discovers IPC without provider binaries and strea
       } finally { await client.close(); }
       console.log("control package OK");
     `;
-    const child = Bun.spawn([process.execPath, '--no-env-file', '--no-install', '--eval', source], {
-      cwd: consumer,
-      env: {
-        ...process.env,
-        STITCHMUX_CONFIG: config,
-        BUN_INSTALL_CACHE_DIR: join(root, 'empty-cache'),
-        BUN_CONFIG_REGISTRY: 'http://127.0.0.1:1',
+    const child = Bun.spawn(
+      [process.execPath, '--no-env-file', '--no-install', '--eval', source],
+      {
+        cwd: consumer,
+        env: {
+          ...process.env,
+          STITCHMUX_CONFIG: config,
+          BUN_INSTALL_CACHE_DIR: join(root, 'empty-cache'),
+          BUN_CONFIG_REGISTRY: 'http://127.0.0.1:1',
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
       },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
+    );
     const [out, err, code] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
@@ -149,7 +162,9 @@ test('packageClient supports strict SemVer prerelease version override without m
     const packed = await packageClient(root, { version: devVersion });
     expect(packed.version).toBe(devVersion);
     expect(packed.artifact).toEndWith(`stitchmux-client-${devVersion}.tgz`);
-    expect(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).toBe(rootManifestBefore);
+    expect(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).toBe(
+      rootManifestBefore,
+    );
 
     const consumer = join(root, 'consumer');
     const pkgDir = join(consumer, 'node_modules', '@stitchmux', 'client');
@@ -159,11 +174,14 @@ test('packageClient supports strict SemVer prerelease version override without m
       { stdout: 'pipe', stderr: 'pipe' },
     );
     expect(untar.exitCode).toBe(0);
-    const pkgJson = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')) as {
-      version: string;
-    };
+    const pkgJson = z
+      .looseObject({ version: z.string() })
+      .parse(JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')));
     expect(pkgJson.version).toBe(devVersion);
-    symlinkSync(join(REPO_ROOT, 'node_modules', 'zod'), join(consumer, 'node_modules', 'zod'));
+    symlinkSync(
+      join(REPO_ROOT, 'node_modules', 'zod'),
+      join(consumer, 'node_modules', 'zod'),
+    );
     symlinkSync(
       join(REPO_ROOT, 'node_modules', 'stitchkit'),
       join(consumer, 'node_modules', 'stitchkit'),
@@ -194,11 +212,14 @@ test('packageClient supports strict SemVer prerelease version override without m
 
 test('package-client CLI rejects empty --version= and repeated --version flags', () => {
   const script = join(REPO_ROOT, 'scripts', 'package-client.ts');
-  const empty = Bun.spawnSync([process.execPath, script, '/tmp/unused-dir', '--version='], {
-    cwd: REPO_ROOT,
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const empty = Bun.spawnSync(
+    [process.execPath, script, '/tmp/unused-dir', '--version='],
+    {
+      cwd: REPO_ROOT,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   expect(empty.exitCode).not.toBe(0);
   expect(empty.stderr.toString()).toContain('--version requires a SemVer value');
 

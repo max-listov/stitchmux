@@ -8,6 +8,7 @@ import {
   ExternalInventoryJsonSchema,
   ExternalSessionSchema,
 } from '../src/external/sessionSchema.ts';
+import { unknownTurnState } from '../src/external/turnSchema.ts';
 
 const THREAD = '11111111-1111-4111-8111-111111111111';
 const CLI = join(import.meta.dir, '..', 'src', 'cli.ts');
@@ -29,8 +30,8 @@ const session = ExternalSessionSchema.parse({
   provider: 'codex',
   host: 'host-a',
   threadId: THREAD,
-  dir: '/Users/u/project',
-  path: '/Users/u/.codex/sessions/rollout.jsonl',
+  dir: '/Users/user/project',
+  path: '/Users/user/.codex/sessions/rollout.jsonl',
   origin: 'desktop',
   storage: 'stored',
   writerEvidence: 'none-observed',
@@ -52,7 +53,11 @@ const session = ExternalSessionSchema.parse({
 
 describe('external inventory command', () => {
   test('JSON preserves the strict external plane and every independent evidence axis', () => {
-    const output = externalInventoryJson('host-a', [session], new Date('2026-08-27T00:00:00.000Z'));
+    const output = externalInventoryJson(
+      'host-a',
+      [session],
+      new Date('2026-08-27T00:00:00.000Z'),
+    );
     expect(ExternalInventoryJsonSchema.parse(output)).toEqual(output);
     expect(output.sessions[0]).toMatchObject({
       plane: 'external',
@@ -90,12 +95,15 @@ describe('external inventory command', () => {
         type: 'session_meta',
         payload: {
           id: threadId,
-          cwd: '/Users/u/project',
+          cwd: '/Users/user/project',
           originator: 'Codex Desktop',
           source: 'vscode',
         },
       };
-      writeFileSync(join(sessionsDir, `rollout-${index}.jsonl`), `${JSON.stringify(record)}\n`);
+      writeFileSync(
+        join(sessionsDir, `rollout-${index}.jsonl`),
+        `${JSON.stringify(record)}\n`,
+      );
     }
     writeFileSync(
       config,
@@ -152,7 +160,9 @@ describe('external inventory command', () => {
         elapsedMs: exitCode === 0 ? 'ok' : Math.round(performance.now() - started),
       }).toEqual({ exitCode: 0, signal: null, stderr: '', elapsedMs: 'ok' });
       expect(stdout.length).toBeGreaterThan(1024 * 1024);
-      expect(ExternalInventoryJsonSchema.parse(JSON.parse(stdout)).sessions).toHaveLength(rowCount);
+      expect(ExternalInventoryJsonSchema.parse(JSON.parse(stdout)).sessions).toHaveLength(
+        rowCount,
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -167,9 +177,10 @@ describe('external inventory command', () => {
       stdout: 'pipe',
       stderr: 'pipe',
     });
-    await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
     expect(await proc.exited).toBe(1);
   });
 });
-
-import { unknownTurnState } from '../src/external/turnSchema.ts';

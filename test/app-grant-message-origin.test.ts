@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { z } from 'zod';
 import { stableJson } from '../src/agent/launch/launchInputs.ts';
 import { OpenCodeProjection } from '../src/agent/opencode/projection.ts';
 import { appGrantPrincipal, managedPeer } from '../src/chat/identity.ts';
@@ -102,7 +103,11 @@ test('grant.issue binds human channels without machine.json or daemon restart, e
     chatEnabled: false,
     messageApplications: {},
   });
-  const { session, registrationGeneration } = await seedHeadlessNativeSession(m, dir, 'desktop-ns');
+  const { session, registrationGeneration } = await seedHeadlessNativeSession(
+    m,
+    dir,
+    'desktop-ns',
+  );
   const target = managedPeer(m.rcPrefix, session);
 
   const publisher = new ControlPublisher(m);
@@ -139,7 +144,10 @@ test('grant.issue binds human channels without machine.json or daemon restart, e
       appId: 'desktop-app',
       appNamespace: 'desktop-ns',
       scope: 'owned-only',
-      messageOrigin: { channels: ['desktop', 'relay', 'desktop'], actors: ['human', 'human'] },
+      messageOrigin: {
+        channels: ['desktop', 'relay', 'desktop'],
+        actors: ['human', 'human'],
+      },
     });
     const expectedRevision = grantOriginRevision(bound.grant.grantId);
     expect(bound.grant.messageOrigin).toEqual({
@@ -234,7 +242,11 @@ test('grant.issue binds human channels without machine.json or daemon restart, e
           messageId: crypto.randomUUID(),
           body: 'unbound channel',
           communicationAuthorization: null,
-          origin: { applicationId: 'desktop-app', channelId: 'other-channel', actor: 'human' },
+          origin: {
+            applicationId: 'desktop-app',
+            channelId: 'other-channel',
+            actor: 'human',
+          },
         }),
       ).rejects.toMatchObject({ code: 'ORIGIN_REFUSED' });
       await expect(
@@ -318,7 +330,11 @@ test('grant.issue binds human channels without machine.json or daemon restart, e
             messageId: firstMessageId,
             body: 'hello from desktop UI',
             communicationAuthorization: null,
-            origin: { applicationId: 'desktop-app', channelId: 'desktop', actor: 'human' },
+            origin: {
+              applicationId: 'desktop-app',
+              channelId: 'desktop',
+              actor: 'human',
+            },
           }),
         ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
 
@@ -352,7 +368,11 @@ test('grant.request -> approve propagates messageOrigin live and rejects reserve
     chatEnabled: false,
     messageApplications: {},
   });
-  const { session, registrationGeneration } = await seedHeadlessNativeSession(m, dir, 'paired-ns');
+  const { session, registrationGeneration } = await seedHeadlessNativeSession(
+    m,
+    dir,
+    'paired-ns',
+  );
   const target = managedPeer(m.rcPrefix, session);
 
   const publisher = new ControlPublisher(m);
@@ -429,15 +449,22 @@ test('grant.request -> approve propagates messageOrigin live and rejects reserve
       operations: ['session.list', 'message.send'],
       messageOrigin: { channels: ['chat', 'chat'], actors: ['human', 'agent', 'human'] },
     });
-    expect(pending.messageOrigin).toEqual({ channels: ['chat'], actors: ['human', 'agent'] });
-
-    const listed = await owner['grant.request.list']({});
-    expect(listed.requests.find((r) => r.requestId === pending.requestId)?.messageOrigin).toEqual({
+    expect(pending.messageOrigin).toEqual({
       channels: ['chat'],
       actors: ['human', 'agent'],
     });
 
-    const approved = await owner['grant.request.approve']({ requestId: pending.requestId });
+    const listed = await owner['grant.request.list']({});
+    expect(
+      listed.requests.find((r) => r.requestId === pending.requestId)?.messageOrigin,
+    ).toEqual({
+      channels: ['chat'],
+      actors: ['human', 'agent'],
+    });
+
+    const approved = await owner['grant.request.approve']({
+      requestId: pending.requestId,
+    });
     expect(approved.grant.messageOrigin).toEqual({
       revision: grantOriginRevision(approved.grant.grantId),
       channels: ['chat'],
@@ -456,7 +483,9 @@ test('grant.request -> approve propagates messageOrigin live and rejects reserve
         origin: { applicationId: 'paired-app', channelId: 'chat', actor: 'human' },
       });
       expect(sent.accepted).toBe(true);
-      expect(sent.origin.application?.revision).toBe(grantOriginRevision(approved.grant.grantId));
+      expect(sent.origin.application?.revision).toBe(
+        grantOriginRevision(approved.grant.grantId),
+      );
     } finally {
       await pairedClient.close();
     }
@@ -540,7 +569,9 @@ test('grant.messageOrigin takes precedence over wider machine.messageApplication
     { applicationId: 'sample-app', channelId: 'a', actor: 'human' },
     'conversation',
   );
-  expect(admittedNarrow.application?.revision).toBe(grantOriginRevision(narrow.grant.grantId));
+  expect(admittedNarrow.application?.revision).toBe(
+    grantOriginRevision(narrow.grant.grantId),
+  );
 
   // Channel 'b', actor 'agent', and notification 'owner' are all refused for Grant 1 despite machine.json allowing them.
   expect(() =>
@@ -625,7 +656,9 @@ test('grant.messageOrigin takes precedence over wider machine.messageApplication
   ).toThrow('Message origin or audience is not authorized');
 
   // Pruning Grant 2 completely from grants.json STILL refuses fail-closed (never resurrects via machine.json).
-  const remaining = loadGrantRecords(m).filter((r) => r.grantId !== hostBound.grant.grantId);
+  const remaining = loadGrantRecords(m).filter(
+    (r) => r.grantId !== hostBound.grant.grantId,
+  );
   await atomicWrite(
     grantsStorePath(m),
     `${JSON.stringify({ version: 1, grants: remaining }, null, 2)}\n`,
@@ -774,7 +807,7 @@ test('CLI control grant issue, list, requests, approve and --help handle --messa
   // 2. Flag validation negative controls:
   const missingCh = await runCli('issue', 'cli-app', '--message-channel');
   expect(missingCh.code).not.toBe(0);
-  expect(missingCh.stderr).toContain('Missing value for --message-channel');
+  expect(missingCh.stderr).toContain('--message-channel needs a value');
 
   const badCh = await runCli('issue', 'cli-app', '--message-channel', 'bad channel');
   expect(badCh.code).not.toBe(0);
@@ -782,7 +815,7 @@ test('CLI control grant issue, list, requests, approve and --help handle --messa
 
   const missingActor = await runCli('issue', 'cli-app', '--message-actor');
   expect(missingActor.code).not.toBe(0);
-  expect(missingActor.stderr).toContain('Missing value for --message-actor');
+  expect(missingActor.stderr).toContain('--message-actor needs a value');
 
   const badActor = await runCli(
     'issue',
@@ -797,11 +830,13 @@ test('CLI control grant issue, list, requests, approve and --help handle --messa
 
   const actorOnly = await runCli('issue', 'cli-app', '--message-actor', 'human');
   expect(actorOnly.code).not.toBe(0);
-  expect(actorOnly.stderr).toContain('--message-actor requires at least one --message-channel');
+  expect(actorOnly.stderr).toContain(
+    '--message-actor requires at least one --message-channel',
+  );
 
   const wrongSub = await runCli('list', '--message-channel', 'chat');
   expect(wrongSub.code).not.toBe(0);
-  expect(wrongSub.stderr).toContain('only valid with control grant issue');
+  expect(wrongSub.stderr).toContain("Unknown option '--message-channel'");
 
   // 3. issue with repeatable --message-channel prints origin in human and JSON output.
   const humanIssue = await runCli(
@@ -827,17 +862,21 @@ test('CLI control grant issue, list, requests, approve and --help handle --messa
     '--json',
   );
   expect(jsonIssue.code).toBe(0);
-  const jsonReceipt = JSON.parse(jsonIssue.stdout) as {
-    grant: {
-      grantId: string;
-      messageOrigin?: {
-        revision: string;
-        channels: string[];
-        actors: string[];
-        ownerNotifications: boolean;
-      };
-    };
-  };
+  const jsonReceipt = z
+    .looseObject({
+      grant: z.looseObject({
+        grantId: z.string(),
+        messageOrigin: z
+          .looseObject({
+            revision: z.string(),
+            channels: z.array(z.string()),
+            actors: z.array(z.string()),
+            ownerNotifications: z.boolean(),
+          })
+          .optional(),
+      }),
+    })
+    .parse(JSON.parse(jsonIssue.stdout));
   expect(jsonReceipt.grant.messageOrigin).toEqual({
     revision: grantOriginRevision(jsonReceipt.grant.grantId),
     channels: ['chat'],

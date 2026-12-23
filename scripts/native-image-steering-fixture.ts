@@ -4,17 +4,21 @@ import { join, resolve } from 'node:path';
 import { encode } from 'jpeg-js';
 import { PNG } from 'pngjs';
 import { parseNDJSON } from 'stitchkit';
-import { ATTACHMENT_LIMITS, type AttachmentReference } from '../src/attachments/reference.ts';
+import {
+  ATTACHMENT_LIMITS,
+  type AttachmentReference,
+} from '../src/attachments/reference.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { loadMachineConfig } from '../src/config/machine.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import type { ControlModel } from '../src/control/schema/model.ts';
-import { ControlNativeStreamFrameSchema } from '../src/control/schema/nativeStreamContract.ts';
+import { ControlNativeStreamFrameSchema } from '../src/control/schema/nativeStreamWire.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { processEnv } from '../src/env.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { loadSessions } from '../src/session/registry.ts';
-import { killSession, listSessionNames } from '../src/tmux/tmux.ts';
+import { killTmuxSession, listSessionNames } from '../src/tmux/tmux.ts';
 import type { ManagedPeer } from '../src/types.ts';
 import { atomicWrite } from '../src/util/atomic.ts';
 import { declaredServiceFetch } from './control-client.ts';
@@ -23,14 +27,19 @@ import { hasExited } from './process-state.ts';
 export function check(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
 }
-export const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
+export const sha = (bytes: Uint8Array | string) =>
+  createHash('sha256').update(bytes).digest('hex');
 let evidencePath: string | null = null;
 export const report = (phase: string, evidence: unknown) => {
   const line = JSON.stringify({ phase, evidence });
   console.log(line);
   if (evidencePath !== null) appendFileSync(evidencePath, `${line}\n`, { mode: 0o600 });
 };
-export async function until(label: string, read: () => Promise<boolean>, timeoutMs = 120_000) {
+export async function until(
+  label: string,
+  read: () => Promise<boolean>,
+  timeoutMs = 120_000,
+) {
   const deadline = Date.now() + timeoutMs;
   while (!(await read())) {
     check(Date.now() < deadline, `Deadline: ${label}`);
@@ -42,7 +51,10 @@ export async function refusal(call: () => Promise<unknown>, expected: string) {
     await call();
   } catch (error) {
     check(
-      typeof error === 'object' && error !== null && 'code' in error && error.code === expected,
+      typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === expected,
       `Expected ${expected}`,
     );
     return;
@@ -99,14 +111,17 @@ export async function nativeImageProbe(
   options: {
     cli?: string;
     makeClient?: typeof createInjectedControlClient;
-    configure?: (root: string, machine: ReturnType<typeof loadMachineConfig>) => Promise<void>;
+    configure?: (
+      root: string,
+      machine: ReturnType<typeof loadMachineConfig>,
+    ) => Promise<void>;
   } = {},
 ) {
   const root = realpathSync(mkdtempSync('/tmp/stitchmux-image-steering-'));
   chmodSync(root, 0o700);
   evidencePath = join(root, 'evidence.ndjson');
-  const config = join(root, 'machine.json'),
-    cli = resolve(options.cli ?? 'src/cli.ts');
+  const config = join(root, 'machine.json');
+  const cli = resolve(options.cli ?? 'src/cli.ts');
   const machine = MachineConfigSchema.parse({
     ...loadMachineConfig(),
     stateDir: join(root, 'state'),
@@ -142,7 +157,7 @@ export async function nativeImageProbe(
   await options.configure?.(root, machine);
   await atomicWrite(config, JSON.stringify(machine), 0o600);
   const env: Record<string, string | undefined> = {
-    ...process.env,
+    ...processEnv,
     STITCHMUX_CONFIG: config,
     STITCHMUX_STATE_DIR: machine.stateDir,
     STITCHMUX_CACHE_DIR: join(root, 'cache'),
@@ -200,8 +215,8 @@ export async function nativeImageProbe(
       return { pid, code };
     },
     async cleanup() {
-      const sessions = loadSessions(machine),
-        pids = new Set([daemon.pid]);
+      const sessions = loadSessions(machine);
+      const pids = new Set([daemon.pid]);
       for (const session of sessions) {
         const snapshot = readManagedRuntimeStatus(machine, session).snapshot;
         if (snapshot) {
@@ -213,7 +228,9 @@ export async function nativeImageProbe(
       try {
         for (const session of sessions) {
           try {
-            await service['session.archive']({ target: managedPeer(machine.rcPrefix, session) });
+            await service['session.archive']({
+              target: managedPeer(machine.rcPrefix, session),
+            });
           } catch {
             archiveFailures++;
           }
@@ -221,7 +238,8 @@ export async function nativeImageProbe(
       } finally {
         daemon.kill('SIGTERM');
         await daemon.exited;
-        for (const name of await listSessionNames(machine)) await killSession(machine, name);
+        for (const name of await listSessionNames(machine))
+          await killTmuxSession(machine, name);
       }
       await until(
         'all isolated processes exited',
@@ -255,14 +273,21 @@ export async function uploadImage(
   mediaType: 'image/png' | 'image/jpeg',
 ) {
   const selector = { target, uploadId: crypto.randomUUID() };
-  const request = { ...selector, mediaType, totalBytes: bytes.length, digest: sha(bytes) };
+  const request = {
+    ...selector,
+    mediaType,
+    totalBytes: bytes.length,
+    digest: sha(bytes),
+  };
   await p.service['attachment.begin'](request);
   await p.service['attachment.begin'](request);
   for (let offset = 0; offset < bytes.length; offset += ATTACHMENT_LIMITS.chunkBytes)
     await p.service['attachment.chunk']({
       ...selector,
       offset,
-      data: bytes.subarray(offset, offset + ATTACHMENT_LIMITS.chunkBytes).toString('base64'),
+      data: bytes
+        .subarray(offset, offset + ATTACHMENT_LIMITS.chunkBytes)
+        .toString('base64'),
     });
   const reference = await p.service['attachment.finalize'](selector);
   check(
@@ -310,12 +335,15 @@ export async function modelCatalog(
   throw new Error('Native catalog exceeds acceptance bound');
 }
 export async function streamFrame(p: NativeImageProbe, target: ManagedPeer) {
-  const child = Bun.spawn([process.execPath, '--no-env-file', p.cli, 'control-native-stream'], {
-    env: p.env,
-    stdin: Buffer.from(JSON.stringify({ target, cursor: null })),
-    stdout: 'pipe',
-    stderr: Bun.file(join(p.root, 'stream-error.log')),
-  });
+  const child = Bun.spawn(
+    [process.execPath, '--no-env-file', p.cli, 'control-native-stream'],
+    {
+      env: p.env,
+      stdin: Buffer.from(JSON.stringify({ target, cursor: null })),
+      stdout: 'pipe',
+      stderr: Bun.file(join(p.root, 'stream-error.log')),
+    },
+  );
   const timer = setTimeout(() => child.kill('SIGKILL'), 10_000);
   try {
     for await (const raw of parseNDJSON<unknown>(new Response(child.stdout), {

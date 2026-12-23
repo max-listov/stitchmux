@@ -7,6 +7,7 @@ import {
 import { ExternalSessionSchema } from '../src/external/sessionSchema.ts';
 import { ExternalTurnStateSchema, unknownTurnState } from '../src/external/turnSchema.ts';
 import { nativeTurnState, observeExternalTurns } from '../src/external/turnState.ts';
+import { offTheWire } from './helpers/present.ts';
 import { makeMachine, UUID } from './helpers.ts';
 
 const active = () => nativeTurnState({ type: 'active', activeFlags: [] }, Date.now());
@@ -24,9 +25,9 @@ const page = (startedAt: number | null = 1_000) => ({
 });
 
 test('metadata reads are bounded in concurrency and count, never request history or resume', async () => {
-  let inFlight = 0,
-    peak = 0,
-    count = 0;
+  let inFlight = 0;
+  let peak = 0;
+  let count = 0;
   const turns = await readNativeTurns(
     {
       userAgent: 'codex/0.151.0',
@@ -62,7 +63,7 @@ test('missing, failed, malformed and non-metadata reads do not manufacture a tur
     { ...page(), data: [...page().data, ...page().data] },
   ]) {
     const turns = await readNativeTurns(
-      { userAgent: 'codex/0.151.0', listTurns: async () => result as never },
+      { userAgent: 'codex/0.151.0', listTurns: async () => offTheWire(result) },
       [UUID],
       new AbortController().signal,
     );

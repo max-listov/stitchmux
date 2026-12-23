@@ -19,6 +19,7 @@ import {
   writeMachineConfigFile,
   writeTranscript,
 } from './helpers/antigravityAdoptFixture.ts';
+import { offTheWire } from './helpers/present.ts';
 import { makeMachine } from './helpers.ts';
 
 const harness = createAdoptHarness();
@@ -71,7 +72,12 @@ describe('Antigravity takeover preflight, isolation, errors, timeout, and drain 
       sleep: async () => {},
       now: Date.now,
       bootstrap: async () =>
-        SessionSchema.parse({ name: 'unused', dir: ws, uuid: TAKEOVER_ID, agent: 'antigravity' }),
+        SessionSchema.parse({
+          name: 'unused',
+          dir: ws,
+          uuid: TAKEOVER_ID,
+          agent: 'antigravity',
+        }),
     };
 
     // Preflight fails (invalid name with ':') BEFORE SIGTERM!
@@ -159,10 +165,16 @@ describe('Antigravity takeover preflight, isolation, errors, timeout, and drain 
       expect(observed?.writerRuntime?.startTime).toBeTruthy();
 
       // Real takeover terminates holder, verifies none-observed, and adopts cleanly!
-      const taken = await takeoverAntigravityExternal(m, TAKEOVER_ID, holder.pid, 'taken-over', {
-        confirmWriterStartTime: observed?.writerRuntime?.startTime ?? undefined,
-        requireStartTimeMatch: true,
-      });
+      const taken = await takeoverAntigravityExternal(
+        m,
+        TAKEOVER_ID,
+        holder.pid,
+        'taken-over',
+        {
+          confirmWriterStartTime: observed?.writerRuntime?.startTime ?? undefined,
+          requireStartTimeMatch: true,
+        },
+      );
       expect(taken).toMatchObject({ ok: true });
       expect(taken.terminatedPid).toBe(holder.pid);
       expect(taken.session?.name).toBe('taken-over');
@@ -183,7 +195,9 @@ describe('Antigravity takeover preflight, isolation, errors, timeout, and drain 
     writeFileSync(join(dataDir, 'installation_id'), 'test-id\n');
 
     const ID = 'ffff1111-1111-4111-8111-111111111111';
-    const agyBin = createFakeAgyBinary(root, { logPath: join(root, 'unit-takeover.log') });
+    const agyBin = createFakeAgyBinary(root, {
+      logPath: join(root, 'unit-takeover.log'),
+    });
     const m = makeMachine({
       stateDir: join(root, 'state'),
       rcPrefix: 'host-a',
@@ -212,7 +226,12 @@ describe('Antigravity takeover preflight, isolation, errors, timeout, and drain 
       now: Date.now,
       bootstrap: async () => {
         bootstrapCalls++;
-        return SessionSchema.parse({ name: 'unused', dir: ws, uuid: ID, agent: 'antigravity' });
+        return SessionSchema.parse({
+          name: 'unused',
+          dir: ws,
+          uuid: ID,
+          agent: 'antigravity',
+        });
       },
     };
 
@@ -222,7 +241,7 @@ describe('Antigravity takeover preflight, isolation, errors, timeout, and drain 
       ID,
       4242,
       'ok-name',
-      { sandbox: 'bogus-sandbox' as never },
+      { sandbox: offTheWire('bogus-sandbox') },
       baseDeps,
     );
     expect(badSandbox.ok).toBe(false);
@@ -235,7 +254,7 @@ describe('Antigravity takeover preflight, isolation, errors, timeout, and drain 
       ID,
       4242,
       'ok-name',
-      { resourceLimits: { memoryMaxMb: 1 } as never },
+      { resourceLimits: { memoryMaxMb: 1 } },
       baseDeps,
     );
     expect(badLimits.ok).toBe(false);

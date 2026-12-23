@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { OperationEffectSchema } from 'stitchkit/contract';
+import { type EndpointDef, OperationEffectSchema } from 'stitchkit/contract';
 import { z } from 'zod';
 import * as packageRoot from '../src/client.ts';
 import { controlContract } from '../src/control/schema/contract.ts';
@@ -21,12 +21,12 @@ test('every operation is a POST with a static JSON route and a unary JSON answer
   // refused by the projection, and with it the whole service.
   const unfit = endpoints
     .filter(([, endpoint]) => {
-      const shape = endpoint as Record<string, unknown>;
+      const shape: EndpointDef = endpoint;
       return (
         endpoint.method !== 'POST' ||
         /[:*]/.test(endpoint.path) ||
         shape.params !== undefined ||
-        shape.stream !== undefined ||
+        'stream' in shape ||
         shape.multipart !== undefined ||
         shape.rawBody === true ||
         shape.rawResponse === true ||
@@ -79,7 +79,9 @@ test('createInjectedControlClient performs no retry on failing idempotent operat
     throw new Error('simulated transport uncertainty');
   }, 5_000);
 
-  await expect(client['directory.list']({})).rejects.toThrow('simulated transport uncertainty');
+  await expect(client['directory.list']({})).rejects.toThrow(
+    'simulated transport uncertainty',
+  );
   expect(calls).toBe(1);
 });
 

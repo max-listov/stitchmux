@@ -15,7 +15,9 @@ export function isCancellableTurn(
     snapshot.generation === generation &&
     snapshot.turn?.id === turnId &&
     snapshot.turn.status === 'inProgress' &&
-    ['working', 'compacting', 'waiting-approval', 'waiting-input'].includes(snapshot.state)
+    ['working', 'compacting', 'waiting-approval', 'waiting-input'].includes(
+      snapshot.state,
+    )
   );
 }
 
@@ -54,12 +56,16 @@ const mailbox = defineMailbox<RuntimeInterrupt, true>({
     // below is what turns that into an honest 503 rather than a made-up answer.
     return receipt.phase === 'accepted' ? true : undefined;
   },
-  mismatch: () => refusals.errors.TURN_MISMATCH({ message: 'Interrupt identity changed' }),
+  mismatch: () =>
+    refusals.errors.TURN_MISMATCH({ message: 'Interrupt identity changed' }),
 });
 
 export const readRuntimeInterrupt = (m: MachineConfig, s: Session) => mailbox.read(m, s);
-export const writeRuntimeInterrupt = (m: MachineConfig, s: Session, value: RuntimeInterrupt) =>
-  mailbox.write(m, s, value);
+export const writeRuntimeInterrupt = (
+  m: MachineConfig,
+  s: Session,
+  value: RuntimeInterrupt,
+) => mailbox.write(m, s, value);
 
 export async function requestRuntimeInterrupt(
   m: MachineConfig,
@@ -88,6 +94,14 @@ export async function requestRuntimeInterrupt(
       refusals.errors.TURN_MISMATCH({ message: 'The exact active turn is unavailable' })
     );
   if (!isCancellableTurn(read.snapshot, generation, turnId))
-    throw refusals.errors.TURN_MISMATCH({ message: 'The exact active turn is unavailable' });
-  await mailbox.request(m, s, turnId, () => ({ turnId, generation, phase: 'queued' }), signal);
+    throw refusals.errors.TURN_MISMATCH({
+      message: 'The exact active turn is unavailable',
+    });
+  await mailbox.request(
+    m,
+    s,
+    turnId,
+    () => ({ turnId, generation, phase: 'queued' }),
+    signal,
+  );
 }

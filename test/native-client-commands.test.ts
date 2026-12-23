@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { executeSlashCommand, type SlashCommandContext } from '../src/tui/native/commands.ts';
+import {
+  executeSlashCommand,
+  type SlashCommandContext,
+} from '../src/tui/native/commands.ts';
 import { createInitialNativeClientState } from '../src/tui/native/state.ts';
 import type { NativeClientState } from '../src/tui/native/types.ts';
 import {
@@ -97,7 +100,11 @@ describe('slash commands — lifecycle, controls & capabilities (src/tui/native/
     const r2 = makeCmdContext(baseState, tEligible);
     await executeSlashCommand({ name: 'sleep', args: '' }, r2.ctx);
     expect(sleepCalls).toEqual([
-      { registrationGeneration: REG_1, revision: IDLE_REV, operationId: expect.any(String) },
+      {
+        registrationGeneration: REG_1,
+        revision: IDLE_REV,
+        operationId: expect.any(String),
+      },
     ]);
     expect(r2.slept()).toBe(true);
   });
@@ -236,7 +243,9 @@ describe('slash commands — lifecycle, controls & capabilities (src/tui/native/
     const viewCtx: SlashCommandContext = {
       transport,
       state: baseState,
-      nativeCommands: [{ name: 'review', description: 'Review', argumentHint: '', aliases: [] }],
+      nativeCommands: [
+        { name: 'review', description: 'Review', argumentHint: '', aliases: [] },
+      ],
       actions: {
         ...baseCtx.ctx.actions,
         addNotice: (t) => viewNotices.push(t),

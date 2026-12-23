@@ -1,21 +1,32 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { zstdCompressSync } from 'node:zlib';
 import { UsageStore } from '../src/usage/store.ts';
-import { ANTIGRAVITY_MODEL_IDS, rememberModel } from '../src/usage/summary/antigravityProto.ts';
 import {
+  ANTIGRAVITY_MODEL_IDS,
   decodeProtoFields,
   normalizeAntigravityRateModel,
-  scanAntigravityDb,
-} from '../src/usage/summary/antigravityScanner.ts';
+  rememberModel,
+} from '../src/usage/summary/antigravityProto.ts';
+import { scanAntigravityDb } from '../src/usage/summary/antigravityScanner.ts';
 import { scanClaudeFile } from '../src/usage/summary/claudeScanner.ts';
 import { scanCodexFile } from '../src/usage/summary/codexScanner.ts';
 import { scanCustomLedgerDb } from '../src/usage/summary/customScanner.ts';
-import { scanOpenCodeDb, scanOpenCodeLegacyFile } from '../src/usage/summary/opencodeScanner.ts';
+import {
+  scanOpenCodeDb,
+  scanOpenCodeLegacyFile,
+} from '../src/usage/summary/opencodeScanner.ts';
 import { iterateStreamLines } from '../src/util/readLines.ts';
 
 const tempDirs: string[] = [];
@@ -75,7 +86,10 @@ test('claude scanner handles 1h cache subset, speed, advisor_message, streaming 
           input_tokens: 100,
           cache_read_input_tokens: 5000,
           cache_creation_input_tokens: 1000,
-          cache_creation: { ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 800 },
+          cache_creation: {
+            ephemeral_5m_input_tokens: 200,
+            ephemeral_1h_input_tokens: 800,
+          },
           output_tokens: 12,
           speed: 'fast',
         },
@@ -95,7 +109,10 @@ test('claude scanner handles 1h cache subset, speed, advisor_message, streaming 
           input_tokens: 100,
           cache_read_input_tokens: 5000,
           cache_creation_input_tokens: 1000,
-          cache_creation: { ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 800 },
+          cache_creation: {
+            ephemeral_5m_input_tokens: 200,
+            ephemeral_1h_input_tokens: 800,
+          },
           output_tokens: 250,
           output_tokens_details: { thinking_tokens: 90 },
           speed: 'fast',
@@ -186,7 +203,10 @@ test('codex scanner streams .jsonl.zst, avoids 2x double-count with token_count,
     JSON.stringify({
       type: 'event_msg',
       timestamp: '2026-12-01T10:00:10.000Z',
-      payload: { type: 'thread_settings_applied', thread_settings: { service_tier: 'priority' } },
+      payload: {
+        type: 'thread_settings_applied',
+        thread_settings: { service_tier: 'priority' },
+      },
     }),
     JSON.stringify({
       type: 'turn_context',
@@ -304,7 +324,9 @@ test('antigravity scanner decodes protobuf gen_metadata + steps, guards int64 se
   // Negative int64 sentinel (2^64 - 1) must decode as 0 without throwing
   const sentinelBytes = pbVarint(2, (1n << 64n) - 1n);
   expect(decodeProtoFields(sentinelBytes).get(2)?.[0]).toBe(0);
-  expect(normalizeAntigravityRateModel('gemini-pro-orchestrator-neon')).toBe('gemini-4-neon');
+  expect(normalizeAntigravityRateModel('gemini-pro-orchestrator-neon')).toBe(
+    'gemini-4-neon',
+  );
   expect(normalizeAntigravityRateModel('claude-opus-5-5-high')).toBe('claude-opus-5-5');
 
   const dir = makeTempDir();
@@ -542,7 +564,12 @@ test('opencode scanner captures compaction rows, skips v2 fork copies, refreshes
     ts2,
     JSON.stringify({
       model: { id: 'claude-opus-5-5', providerID: 'anthropic' },
-      tokens: { input: 1000, output: 200, reasoning: 50, cache: { read: 0, write: 5000 } },
+      tokens: {
+        input: 1000,
+        output: 200,
+        reasoning: 50,
+        cache: { read: 0, write: 5000 },
+      },
       cost: 3.76,
       time: { created: ts2 },
     }),
@@ -573,7 +600,9 @@ test('opencode scanner captures compaction rows, skips v2 fork copies, refreshes
   db.close();
 
   const pass1 = await scanOpenCodeDb(dbPath, null);
-  expect(pass1.records.find((r) => r.dedupeKey === 'opencode:msg-copied')).toBeUndefined();
+  expect(
+    pass1.records.find((r) => r.dedupeKey === 'opencode:msg-copied'),
+  ).toBeUndefined();
   const compact = pass1.records.find((r) => r.dedupeKey === 'opencode:msg-compact');
   expect(compact?.totals.cacheCreationTokens).toBe(5000);
   expect(compact?.totals.outputTokens).toBe(250);
@@ -664,7 +693,10 @@ test('claude empty message.id does not collide and codex fork rebase + unidentif
   );
   const cRes = await scanClaudeFile(claudeFile);
   expect(cRes.records).toHaveLength(2);
-  expect(cRes.records.map((r) => r.dedupeKey).sort()).toEqual(['claude:uuid:u1', 'claude:uuid:u2']);
+  expect(cRes.records.map((r) => r.dedupeKey).sort()).toEqual([
+    'claude:uuid:u1',
+    'claude:uuid:u2',
+  ]);
 
   // Codex: forked rollout with out-of-order parent timestamp + rebase + unidentified token_usage_record + repeated last-only
   const codexFile = join(dir, 'rollout-2026-12-05T10-00-00-forked.jsonl');
@@ -688,7 +720,11 @@ test('claude empty message.id does not collide and codex fork rebase + unidentif
         payload: {
           type: 'token_count',
           info: {
-            total_token_usage: { input_tokens: 1000, output_tokens: 100, total_tokens: 1100 },
+            total_token_usage: {
+              input_tokens: 1000,
+              output_tokens: 100,
+              total_tokens: 1100,
+            },
           },
         },
       }),
@@ -699,7 +735,11 @@ test('claude empty message.id does not collide and codex fork rebase + unidentif
         payload: {
           type: 'token_count',
           info: {
-            total_token_usage: { input_tokens: 1500, output_tokens: 150, total_tokens: 1650 },
+            total_token_usage: {
+              input_tokens: 1500,
+              output_tokens: 150,
+              total_tokens: 1650,
+            },
           },
         },
       }),
@@ -710,7 +750,11 @@ test('claude empty message.id does not collide and codex fork rebase + unidentif
         payload: {
           type: 'token_count',
           info: {
-            total_token_usage: { input_tokens: 1700, output_tokens: 200, total_tokens: 1900 },
+            total_token_usage: {
+              input_tokens: 1700,
+              output_tokens: 200,
+              total_tokens: 1900,
+            },
           },
         },
       }),
@@ -728,7 +772,11 @@ test('claude empty message.id does not collide and codex fork rebase + unidentif
         payload: {
           type: 'token_count',
           info: {
-            total_token_usage: { input_tokens: 2000, output_tokens: 240, total_tokens: 2240 },
+            total_token_usage: {
+              input_tokens: 2000,
+              output_tokens: 240,
+              total_tokens: 2240,
+            },
             last_token_usage: { input_tokens: 300, output_tokens: 40, total_tokens: 340 },
           },
         },
@@ -739,7 +787,9 @@ test('claude empty message.id does not collide and codex fork rebase + unidentif
         timestamp: '2026-12-05T10:00:15.000Z',
         payload: {
           type: 'token_count',
-          info: { last_token_usage: { input_tokens: 70, output_tokens: 10, total_tokens: 80 } },
+          info: {
+            last_token_usage: { input_tokens: 70, output_tokens: 10, total_tokens: 80 },
+          },
         },
       }),
       JSON.stringify({
@@ -747,7 +797,9 @@ test('claude empty message.id does not collide and codex fork rebase + unidentif
         timestamp: '2026-12-05T10:00:15.100Z',
         payload: {
           type: 'token_count',
-          info: { last_token_usage: { input_tokens: 70, output_tokens: 10, total_tokens: 80 } },
+          info: {
+            last_token_usage: { input_tokens: 70, output_tokens: 10, total_tokens: 80 },
+          },
         },
       }),
     ].join('\n'),
@@ -852,10 +904,16 @@ test('custom ledger scanner includes strictly runtime=custom rows, USD-only cost
 test('antigravity rateModel strips -xhigh and chained suffixes iteratively and rememberModel avoids poisoning modelId 1535', async () => {
   expect(ANTIGRAVITY_MODEL_IDS[1535]).toBe('gemini-4-neon');
   expect(normalizeAntigravityRateModel('gemini-4-neon-xhigh')).toBe('gemini-4-neon');
-  expect(normalizeAntigravityRateModel('gemini-4-hydrogen-tiered-xhigh')).toBe('gemini-4-hydrogen');
-  expect(normalizeAntigravityRateModel('gemini-4-hydrogen-tiered-high')).toBe('gemini-4-hydrogen');
+  expect(normalizeAntigravityRateModel('gemini-4-hydrogen-tiered-xhigh')).toBe(
+    'gemini-4-hydrogen',
+  );
+  expect(normalizeAntigravityRateModel('gemini-4-hydrogen-tiered-high')).toBe(
+    'gemini-4-hydrogen',
+  );
   expect(normalizeAntigravityRateModel('gemini-4-neon-minimal')).toBe('gemini-4-neon');
-  expect(normalizeAntigravityRateModel('gemini-pro-orchestrator-neon-xhigh')).toBe('gemini-4-neon');
+  expect(normalizeAntigravityRateModel('gemini-pro-orchestrator-neon-xhigh')).toBe(
+    'gemini-4-neon',
+  );
   expect(normalizeAntigravityRateModel('gemini-3-flash-tiered-xhigh')).toBe(
     'gemini-3-flash-preview',
   );
@@ -892,7 +950,12 @@ test('antigravity rateModel strips -xhigh and chained suffixes iteratively and r
   `);
   const ts = Date.parse('2026-12-06T12:00:00.000Z');
   const mkUsage = (id: number, input: number, out: number, respId: string) =>
-    Buffer.concat([pbVarint(1, id), pbVarint(2, input), pbVarint(3, out), pbBytes(11, respId)]);
+    Buffer.concat([
+      pbVarint(1, id),
+      pbVarint(2, input),
+      pbVarint(3, out),
+      pbBytes(11, respId),
+    ]);
   const mkGen = (id: number, model: string, usage: Uint8Array) =>
     pbBytes(
       1,
@@ -932,7 +995,9 @@ test('antigravity rateModel strips -xhigh and chained suffixes iteratively and r
   const out = await scanAntigravityDb(dbPath, ts);
   expect(out.malformed).toBe(0);
   expect(out.records.some((r) => r.model === 'antigravity-model-1535')).toBe(false);
-  const stepOnly = out.records.find((r) => r.dedupeKey === 'antigravity:11:resp-neon-step-only');
+  const stepOnly = out.records.find(
+    (r) => r.dedupeKey === 'antigravity:11:resp-neon-step-only',
+  );
   expect(stepOnly?.model).toBe('gemini-4-neon');
   expect(stepOnly?.rateModel).toBeNull();
   const xhigh = out.records.find((r) => r.dedupeKey === 'antigravity:11:resp-neon-2');
@@ -945,7 +1010,7 @@ test('antigravity rateModel strips -xhigh and chained suffixes iteratively and r
 
 test('claude and codex scanners preserve unescaped U+2028/U+2029 in RFC 8259 JSONL and handle .zst errors cleanly', async () => {
   const dir = makeTempDir();
-  const sepText = `before\u2028middle\u2029after`;
+  const sepText = 'before\u2028middle\u2029after';
 
   // Claude JSONL with CRLF, blank line, and unescaped U+2028/U+2029 inside message content.
   const claudeFile = join(dir, 'u2028-claude.jsonl');
@@ -989,7 +1054,12 @@ test('claude and codex scanners preserve unescaped U+2028/U+2029 in RFC 8259 JSO
       payload: {
         response_id: 'resp-codex-u2028',
         note: sepText,
-        usage: { input_tokens: 80, cached_input_tokens: 20, output_tokens: 30, total_tokens: 110 },
+        usage: {
+          input_tokens: 80,
+          cached_input_tokens: 20,
+          output_tokens: 30,
+          total_tokens: 110,
+        },
       },
     }),
   ].join('\r\n');
@@ -1022,7 +1092,10 @@ test('claude and codex scanners preserve unescaped U+2028/U+2029 in RFC 8259 JSO
     `{"type":"compacted","payload":{"blob":"${bigPad}","note":"token_count"}}`,
     `{"type":"event_msg","payload":{"type":"token_count","blob":"${bigPad}"}}`,
   ].join('\n');
-  writeFileSync(bigCodexZst, zstdCompressSync(Buffer.from(`${bigCodexPayload}\n`, 'utf8')));
+  writeFileSync(
+    bigCodexZst,
+    zstdCompressSync(Buffer.from(`${bigCodexPayload}\n`, 'utf8')),
+  );
   const bigCodexOut = await scanCodexFile(bigCodexZst);
   expect(bigCodexOut.malformed).toBe(1);
   expect(bigCodexOut.records).toEqual([]);
@@ -1077,7 +1150,9 @@ test('iterateStreamLines handles split UTF-8 U+2028, split CRLF, empty lines, ov
   if (bounded[1]?.oversized) {
     expect(bounded[1].head).toBe('{"type":"other",');
     expect(bounded[1].matchedMarkers.has('"usage"')).toBe(true);
-    expect(bounded[1].bytes).toBe(overHead.length + overMid1.length + overMid2.length - 2);
+    expect(bounded[1].bytes).toBe(
+      overHead.length + overMid1.length + overMid2.length - 2,
+    );
   }
 
   // Pre-aborted signal throws signal.reason immediately.

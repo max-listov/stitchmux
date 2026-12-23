@@ -1,14 +1,22 @@
 import { expect, test } from 'bun:test';
-import { chmodSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { setControlPermissionMode } from '../src/control/command.ts';
 import { createControlSession } from '../src/control/lifecycle.ts';
 import { readControlNative, respondControlNative } from '../src/control/nativeFeed.ts';
 import { openApplicationAuthority } from '../src/delegation/application.ts';
-import { stopDelegationRequest } from '../src/delegation/cancel.ts';
 import { readDelegationEvidence } from '../src/delegation/evidence.ts';
+import { stopDelegationRequest } from '../src/delegation/stopRecord.ts';
 import { runtimeCapabilities } from '../src/runtime/capabilities.ts';
 import { readRuntimeCatalog } from '../src/runtime/catalog.ts';
 import { writeRuntimeInput } from '../src/runtime/input.ts';
@@ -144,7 +152,9 @@ test('delegated Antigravity session creates without inference, blocks workspace 
   };
   const m = {
     ...f.m,
-    antigravityMcpServers: [{ name: 'host-mcp', command: '/bin/echo', args: ['hi'], env: [] }],
+    antigravityMcpServers: [
+      { name: 'host-mcp', command: '/bin/echo', args: ['hi'], env: [] },
+    ],
     messageApplications: {
       'host-app': {
         revision: 'r1',
@@ -338,7 +348,7 @@ test('delegated Antigravity session creates without inference, blocks workspace 
 
     // Verify `--include-default-customizations=false` was passed to `agy acp`.
     const argvLines = readFileSync(capturedArgsFile, 'utf8').trim().split('\n');
-    const argv = JSON.parse(argvLines.at(-1) ?? '[]') as string[];
+    const argv = z.array(z.string()).parse(JSON.parse(argvLines.at(-1) ?? '[]'));
     expect(argv).toContain('--include-default-customizations=false');
 
     // Negative control 3: permission.mode escalation is refused at the control API.
@@ -438,7 +448,9 @@ test('delegated Antigravity session creates without inference, blocks workspace 
       if (snap?.turn?.id === cancelTurnId && snap.turn.status !== 'inProgress') break;
       await Bun.sleep(25);
     }
-    expect(readManagedRuntimeStatus(m, admitted).snapshot?.turn?.status).toBe('interrupted');
+    expect(readManagedRuntimeStatus(m, admitted).snapshot?.turn?.status).toBe(
+      'interrupted',
+    );
 
     // Negative control 6: delegation stop blocks new turns from being dispatched.
     const delegationReqId = admitted.delegation?.requestId;
@@ -452,7 +464,9 @@ test('delegated Antigravity session creates without inference, blocks workspace 
       phase: 'queued',
     });
     await owner.tick();
-    expect(readManagedRuntimeStatus(m, admitted).snapshot?.turn?.id).not.toBe(blockedTurnId);
+    expect(readManagedRuntimeStatus(m, admitted).snapshot?.turn?.id).not.toBe(
+      blockedTurnId,
+    );
     expect(errors).toEqual([]);
 
     // Non-delegated sandboxed Antigravity create receipt matches runtimeCapabilities(session)

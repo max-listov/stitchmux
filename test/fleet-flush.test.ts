@@ -29,7 +29,9 @@ function tempConfig() {
 }
 
 const NOW = Date.parse('2026-08-05T12:00:00.000Z');
-const rec = (o: { id?: string; ts?: string; ok?: boolean; detail?: string } = {}): Outbound => {
+const rec = (
+  o: { id?: string; ts?: string; ok?: boolean; detail?: string } = {},
+): Outbound => {
   const id = o.id ?? randomUUID();
   const ts = o.ts ?? new Date(NOW - 60_000).toISOString();
   const from = makePeer({ session: 'agent-a' });
@@ -44,7 +46,9 @@ const rec = (o: { id?: string; ts?: string; ok?: boolean; detail?: string } = {}
 
 test('a recent failed message is a retry candidate', () => {
   const record = rec();
-  expect(retryCandidates([record], new Set(), NOW).map(outboundId)).toEqual([outboundId(record)]);
+  expect(retryCandidates([record], new Set(), NOW).map(outboundId)).toEqual([
+    outboundId(record),
+  ]);
 });
 
 test('what must never be retried: successes, stale rows, already-settled ids', () => {
@@ -54,11 +58,16 @@ test('what must never be retried: successes, stale rows, already-settled ids', (
     rec({ id: 'settled' }),
     rec({ id: 'live' }),
   ];
-  expect(retryCandidates(rows, new Set(['settled']), NOW).map(outboundId)).toEqual(['live']);
+  expect(retryCandidates(rows, new Set(['settled']), NOW).map(outboundId)).toEqual([
+    'live',
+  ]);
 });
 
 test('the same id is offered once, however many attempts it has on record', () => {
-  const rows = [rec({ id: 'same' }), rec({ id: 'same', ts: new Date(NOW - 30_000).toISOString() })];
+  const rows = [
+    rec({ id: 'same' }),
+    rec({ id: 'same', ts: new Date(NOW - 30_000).toISOString() }),
+  ];
   expect(retryCandidates(rows, new Set(), NOW)).toHaveLength(1);
 });
 

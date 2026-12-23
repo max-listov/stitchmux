@@ -64,14 +64,18 @@ test('bounded query construction resumes with concurrent append/correction and w
     expect(ready.building).toBe(false);
     expect(ready.self.values.inputTokens).toBe(1205);
     const changes = () =>
-      z.object({ n: z.number() }).parse(store.db.query('SELECT total_changes() AS n').get()).n;
+      z
+        .object({ n: z.number() })
+        .parse(store.db.query('SELECT total_changes() AS n').get()).n;
     const before = changes();
     let cursor: string | null = null;
     const names = new Set<string | null>();
     let pages = 0;
     do {
       const page = aggregateUsage(store, { ...query, cursor });
-      expect(Buffer.byteLength(JSON.stringify(page.buckets))).toBeLessThanOrEqual(64 * 1024);
+      expect(Buffer.byteLength(JSON.stringify(page.buckets))).toBeLessThanOrEqual(
+        64 * 1024,
+      );
       expect(page.buckets.length).toBeGreaterThan(0);
       for (const bucket of page.buckets) {
         expect(names.has(bucket.model)).toBe(false);
@@ -83,7 +87,11 @@ test('bounded query construction resumes with concurrent append/correction and w
     expect(names.size).toBe(1201);
     expect(changes()).toBe(before);
     expect(
-      aggregateUsage(store, { ...query, timezone: 'Asia/Tokyo', cursor: ready.nextCursor }).reset,
+      aggregateUsage(store, {
+        ...query,
+        timezone: 'Asia/Tokyo',
+        cursor: ready.nextCursor,
+      }).reset,
     ).toBe(true);
   } finally {
     store.close();
@@ -99,7 +107,7 @@ test('cold file work is byte bounded, survives UTF-8 and partial writes; warm us
     message: {
       id: 'one',
       role: 'assistant',
-      content: [{ type: 'text', text: 'я'.repeat(USAGE_SLICE_BYTES * 0.75) }],
+      content: [{ type: 'text', text: 'é'.repeat(USAGE_SLICE_BYTES * 0.75) }],
       usage: { input_tokens: 10, output_tokens: 5 },
     },
   });
@@ -125,7 +133,9 @@ test('cold file work is byte bounded, survives UTF-8 and partial writes; warm us
   fs.renameSync(path, old);
   fs.writeFileSync(path, `${record.replace('"input_tokens":10', '"input_tokens":20')}\n`);
   readUsageFile('agent', path, 'claude', q, true);
-  expect(readUsageFile('agent', path, 'claude', q, true).self.values.inputTokens).toBe(20);
+  expect(readUsageFile('agent', path, 'claude', q, true).self.values.inputTokens).toBe(
+    20,
+  );
 });
 
 test('persistence failure is visible and a failed scan commits neither counts nor checkpoint', () => {
@@ -156,7 +166,13 @@ test('persistence failure is visible and a failed scan commits neither counts no
     '{"type":"assistant","message":{"id":"two","usage":{"input_tokens":20}}}\n',
   );
   try {
-    const result = readUsageFile('agent', path, 'claude', UsageQuerySchema.parse({}), true);
+    const result = readUsageFile(
+      'agent',
+      path,
+      'claude',
+      UsageQuerySchema.parse({}),
+      true,
+    );
     expect(result.state).toBe('failed');
     expect(result.reason).toBe('accounting-unavailable');
   } finally {
@@ -199,7 +215,9 @@ test('independent processes serialize the same cold checkpoint and restart from 
   // with "database is locked". That only one checkpoint was committed is what the next two scans
   // show: each starts from the committed offset.
   expect(results.map((r) => r.total)).toEqual([600, 600]);
-  expect(results.map((r) => r.count).sort((a, b) => a - b)).toEqual(expect.arrayContaining([600]));
+  expect(results.map((r) => r.count).sort((a, b) => a - b)).toEqual(
+    expect.arrayContaining([600]),
+  );
   for (const { count } of results) expect([0, 600]).toContain(count);
   fs.appendFileSync(
     path,
@@ -235,7 +253,9 @@ test('a reader behind a writer that has committed nothing yet reads the file its
   }
   const reader = new UsageStore(index);
   try {
-    expect(reader.db.query("SELECT 1 FROM sqlite_master WHERE name='facts'").get()).not.toBeNull();
+    expect(
+      reader.db.query("SELECT 1 FROM sqlite_master WHERE name='facts'").get(),
+    ).not.toBeNull();
     expect(reader.read('index', z.unknown())).toBeNull();
   } finally {
     reader.close();

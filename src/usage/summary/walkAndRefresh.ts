@@ -81,10 +81,19 @@ export async function listFilesForRoot(
     return { root, files: [], skipped: 0, walkError: root.reason };
   }
   if (root.provider === 'claude') {
-    const walk = await walkRegularFiles(root.rootPath, (name) => name.endsWith('.jsonl'), {
-      signal,
-    });
-    return { root, files: walk.files, skipped: walk.skipped, walkError: walk.errorReason };
+    const walk = await walkRegularFiles(
+      root.rootPath,
+      (name) => name.endsWith('.jsonl'),
+      {
+        signal,
+      },
+    );
+    return {
+      root,
+      files: walk.files,
+      skipped: walk.skipped,
+      walkError: walk.errorReason,
+    };
   }
   if (root.provider === 'codex') {
     const walk = await walkRegularFiles(
@@ -92,7 +101,12 @@ export async function listFilesForRoot(
       (name) => name.endsWith('.jsonl') || name.endsWith('.jsonl.zst'),
       { signal },
     );
-    return { root, files: walk.files, skipped: walk.skipped, walkError: walk.errorReason };
+    return {
+      root,
+      files: walk.files,
+      skipped: walk.skipped,
+      walkError: walk.errorReason,
+    };
   }
   if (root.provider === 'antigravity') {
     const walk = await walkRegularFiles(root.rootPath, (name) => name.endsWith('.db'), {
@@ -101,16 +115,30 @@ export async function listFilesForRoot(
       maxDepth: 0,
       signal,
     });
-    return { root, files: walk.files, skipped: walk.skipped, walkError: walk.errorReason };
+    return {
+      root,
+      files: walk.files,
+      skipped: walk.skipped,
+      walkError: walk.errorReason,
+    };
   }
   if (root.provider === 'custom') {
-    const walk = await walkRegularFiles(root.rootPath, (name) => name.endsWith('.sqlite'), {
-      includeWal: true,
-      ctime: false,
-      maxDepth: 0,
-      signal,
-    });
-    return { root, files: walk.files, skipped: walk.skipped, walkError: walk.errorReason };
+    const walk = await walkRegularFiles(
+      root.rootPath,
+      (name) => name.endsWith('.sqlite'),
+      {
+        includeWal: true,
+        ctime: false,
+        maxDepth: 0,
+        signal,
+      },
+    );
+    return {
+      root,
+      files: walk.files,
+      skipped: walk.skipped,
+      walkError: walk.errorReason,
+    };
   }
 
   // OpenCode: root-level `opencode*.db` + optional recursive `storage/message/**/*.json`.
@@ -127,7 +155,9 @@ export async function listFilesForRoot(
   try {
     const stat = lstatSync(legacyDir);
     if (stat.isDirectory()) {
-      const walk = await walkRegularFiles(legacyDir, (name) => name.endsWith('.json'), { signal });
+      const walk = await walkRegularFiles(legacyDir, (name) => name.endsWith('.json'), {
+        signal,
+      });
       legacyFiles = walk.files;
       legacySkipped = walk.skipped;
       legacyError = walk.errorReason;
@@ -157,7 +187,8 @@ export function isFileFreshInCache(
 ): boolean {
   if (!cached) return false;
   if (cached.parserVersion !== parserVersion) return false;
-  if (cached.stamp !== candidate.stamp || cached.walStamp !== candidate.walStamp) return false;
+  if (cached.stamp !== candidate.stamp || cached.walStamp !== candidate.walStamp)
+    return false;
   if (!settled(candidate.stat, wallNowMs)) return false;
   if (candidate.walStat !== null && !settled(candidate.walStat, wallNowMs)) return false;
   return true;
@@ -197,9 +228,10 @@ export async function runRootRefresh(
     if (isFileFreshInCache(file, cached, version, wallNowMs)) continue;
 
     try {
+      const cursor = cached?.parserVersion === version ? cached.cursorJson : null;
       let write: CacheFileWrite;
       if (root.provider === 'claude') {
-        const res = await scanClaudeFile(file.path, signal);
+        const res = await scanClaudeFile(file.path, cursor, signal);
         signal.throwIfAborted();
         write = {
           provider: 'claude',
@@ -209,11 +241,12 @@ export async function runRootRefresh(
           stamp: file.stamp,
           walStamp: file.walStamp,
           malformed: res.malformed,
-          cursorJson: null,
+          cursorJson: res.cursorJson ?? null,
           records: res.records,
+          ...(res.appended ? { incremental: 'merge' as const } : {}),
         };
       } else if (root.provider === 'codex') {
-        const res = await scanCodexFile(file.path, signal);
+        const res = await scanCodexFile(file.path, cursor, signal);
         signal.throwIfAborted();
         write = {
           provider: 'codex',
@@ -223,8 +256,9 @@ export async function runRootRefresh(
           stamp: file.stamp,
           walStamp: file.walStamp,
           malformed: res.malformed,
-          cursorJson: null,
+          cursorJson: res.cursorJson ?? null,
           records: res.records,
+          ...(res.appended ? { incremental: 'merge' as const } : {}),
         };
       } else if (root.provider === 'antigravity') {
         const res = await scanAntigravityDb(file.path, file.mtimeMs, signal);
@@ -256,8 +290,7 @@ export async function runRootRefresh(
             records: res.records,
           };
         } else {
-          const prevCursor = cached && cached.parserVersion === version ? cached.cursorJson : null;
-          const res = await scanOpenCodeDb(file.path, prevCursor, signal);
+          const res = await scanOpenCodeDb(file.path, cursor, signal);
           signal.throwIfAborted();
           write = {
             provider: 'opencode',
@@ -269,7 +302,7 @@ export async function runRootRefresh(
             malformed: res.malformed,
             cursorJson: res.cursorJson ?? null,
             records: res.records,
-            incremental: res.incremental,
+            ...(res.incremental ? { incremental: 'replace' as const } : {}),
           };
         }
       } else {

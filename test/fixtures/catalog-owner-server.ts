@@ -35,11 +35,15 @@ const server = Bun.serve({
   websocket: {
     message(ws, raw) {
       const request = JSON.parse(String(raw));
-      if (request.method === 'initialize') ws.send(JSON.stringify({ id: request.id, result: {} }));
+      if (request.method === 'initialize')
+        ws.send(JSON.stringify({ id: request.id, result: {} }));
       else if (request.method === 'initialized') publish('initialized', 'ready');
       else if (request.method === 'config/read')
         ws.send(
-          JSON.stringify({ id: request.id, result: { config: { model_provider: 'openai' } } }),
+          JSON.stringify({
+            id: request.id,
+            result: { config: { model_provider: 'openai' } },
+          }),
         );
       else if (request.method === 'model/list') publish('rpc', 'pending');
     },

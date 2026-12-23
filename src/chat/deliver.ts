@@ -1,6 +1,6 @@
 import { type AgentProvider, providerFor } from '../agent/index.ts';
 import { chatEnabledFor } from '../config/chat.ts';
-import { delegationStopped } from '../delegation/cancel.ts';
+import { delegationStopped } from '../delegation/stopRecord.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
 import { hasNativeRuntime, hasNoComposer } from '../runtime/modes.ts';
 import { sessionHostRunningNames } from '../session/host.ts';
@@ -32,23 +32,19 @@ import { deliverAppPending } from './deliverApp.ts';
 import { formatChatInjection } from './format.ts';
 import { isHeadlessHumanMessage } from './headlessHuman.ts';
 import { type ChatHoldKind, holdKindOf } from './holdKind.ts';
+import { breaksIn, loadHurried, withHurried } from './hurry.ts';
 import { managedPeer, managedPeerKey, principalLabel } from './identity.ts';
 import { loadLedger } from './ledger.ts';
-import { deliverNativeRuntimePending, type NativeDeliveryOptions } from './nativeRuntime.ts';
+import {
+  deliverNativeRuntimePending,
+  type NativeDeliveryOptions,
+} from './nativeRuntime.ts';
 import { allowsRawHumanPrompt } from './origin.ts';
 import { recordPaneSubmission } from './paneSubmission.ts';
+import { sendOnLater, sendOnNow } from './programQueue.ts';
 import { RATE_MAX_INBOUND, recentInboundCount } from './rateGuard.ts';
 import { replyRouteToSender } from './replyRoute.ts';
 import { isConditional, nextDelivery, pickPendingDelivery } from './settlement.ts';
-import {
-  clearWakeBackoff,
-  resetWakeCoordinator,
-  selectSleepingWakeMessage,
-  triggerSleepingWake,
-} from './wakeDelivery.ts';
-
-export { resetWakeCoordinator, selectSleepingWakeMessage };
-
 import {
   armPickup,
   chatTurnProgress,
@@ -57,6 +53,11 @@ import {
   transcriptLineCount,
 } from './turnProgress.ts';
 import { WHY_TEXT } from './turnState.ts';
+import {
+  clearWakeBackoff,
+  selectSleepingWakeMessage,
+  triggerSleepingWake,
+} from './wakeDelivery.ts';
 
 // Backstop against a runaway (e.g. an A→B→A loop): a single pass delivers at most this many
 // messages fleet-wide. Combined with one-message-per-recipient-per-pass, chat can't flood a tick.
@@ -86,7 +87,8 @@ async function deliverToPane(
       formatChatInjection(msg, {
         cli: promptInvocation(),
         reply: replyRouteToSender(m, msg.from),
-        rawHumanPrompt: !transcriptPickup && batch.length === 1 && allowsRawHumanPrompt(m, msg),
+        rawHumanPrompt:
+          !transcriptPickup && batch.length === 1 && allowsRawHumanPrompt(m, msg),
       }),
     )
     .join('\n\n');
@@ -177,14 +179,13 @@ const TYPING_WINDOW_SEC = 3;
  * one delivery per recipient per pass.
  * Cheap when idle: only recipients with something to deliver ever capture a pane.
  */
-export type DeliverPendingOptions = NativeDeliveryOptions;
-
 export async function deliverPending(
   m: MachineConfig,
   signal?: AbortSignal,
-  options?: DeliverPendingOptions,
+  options?: NativeDeliveryOptions,
 ): Promise<void> {
-  const ledger = loadLedger(m);
+  const hurried = loadHurried(m);
+  const ledger = withHurried(loadLedger(m), hurried);
   if (ledger.length === 0) return;
   const sessions = loadSessions(m);
   const running = await sessionHostRunningNames(m);
@@ -219,11 +220,13 @@ export async function deliverPending(
       const decision = selectSleepingWakeMessage({
         session: s,
         chatEnabled,
-        supportsManagedInput: hasNativeRuntime(s) || provider.inspectChatPane !== undefined,
+        supportsManagedInput:
+          hasNativeRuntime(s) || provider.inspectChatPane !== undefined,
         delegationEnded: delegationStopped(m, s),
         blocked: readLifecycleBlockForSession(m, s) !== null,
         sleepPhase: sleep?.phase ?? null,
-        rateLimited: due !== null && recentInboundCount(recipient, ledger, now) > RATE_MAX_INBOUND,
+        rateLimited:
+          due !== null && recentInboundCount(recipient, ledger, now) > RATE_MAX_INBOUND,
         duePick: due,
       });
       if (decision.action === 'hold-rate-limit') {
@@ -250,7 +253,7 @@ export async function deliverPending(
           acked,
           recentInboundCount(recipient, ledger, now) > RATE_MAX_INBOUND,
           now,
-          options,
+          { ...options, hurried, ...(signal === undefined ? {} : { signal }) },
         );
       } catch (error) {
         // The hold itself is recorded by the deliverer, which already knows which letter the pass
@@ -260,6 +263,7 @@ export async function deliverPending(
       continue;
     }
     if (!provider.inspectChatPane) continue; // agent has no readiness detector → never inject (safe)
+    await sendOnLater(m, s.name, provider);
 
     const activePickup = cursors.pickups[recipientKey];
     if (provider.chatPickup === 'transcript' && activePickup !== undefined) {
@@ -323,7 +327,12 @@ export async function deliverPending(
     const styled = await capturePaneStyled(m, s.name, 40);
     const inspection = provider.inspectChatPane(styled);
     if (inspection.state !== 'deliverable') {
-      await writeChatHold(s.name, pick.msg.id, inspection.reason, holdKindOf(inspection.state));
+      await writeChatHold(
+        s.name,
+        pick.msg.id,
+        inspection.reason,
+        holdKindOf(inspection.state),
+      );
       continue;
     }
     // WATCHING a session must not block its chat — only actively TYPING does. Injection appends a
@@ -378,7 +387,7 @@ export async function deliverPending(
     // transcript, and a batch has no single id to prove.
     const batch =
       isConditional(pick.msg) && !transcriptPickup
-        ? coalesce(ledger, recipientKey, acked, now)
+        ? coalesce(ledger, recipientKey, acked, now, !ts.settled)
         : [pick.msg];
     const delivery = await deliverUnlessSleeping(
       m,
@@ -406,7 +415,10 @@ export async function deliverPending(
     if (!delivery.submitted) {
       // Nothing was typed (the session died mid-write). Acking here would bury the letter forever;
       // leaving it alone lets the next pass try again.
-      log.warn({ msg: 'chat delivery failed — target vanished mid-write, not acked', to: s.name });
+      log.warn({
+        msg: 'chat delivery failed — target vanished mid-write, not acked',
+        to: s.name,
+      });
       continue;
     }
     clearChatHold(s.name);
@@ -420,9 +432,14 @@ export async function deliverPending(
     } else {
       cursors.delivered[recipientKey] = pick.idx + 1;
       // mark read so `stitchmux inbox` won't re-show a pushed message
-      cursors.read[recipientKey] = Math.max(cursors.read[recipientKey] ?? 0, pick.idx + 1);
+      cursors.read[recipientKey] = Math.max(
+        cursors.read[recipientKey] ?? 0,
+        pick.idx + 1,
+      );
       dirtyKeys.add(recipientKey);
     }
+    // After the record above: the turn may end while this looks, and its Stop hook reads that record.
+    if (!ts.settled && breaksIn(pick.msg, hurried)) await sendOnNow(m, s.name, provider);
     deliveries += 1;
     log.info({
       msg: 'chat delivered',
@@ -432,7 +449,14 @@ export async function deliverPending(
     });
   }
 
-  const app = await deliverAppPending(m, ledger, cursors, acked, now, MAX_PER_PASS - deliveries);
+  const app = await deliverAppPending(
+    m,
+    ledger,
+    cursors,
+    acked,
+    now,
+    MAX_PER_PASS - deliveries,
+  );
   deliveries += app.deliveries;
   for (const key of app.dirtyKeys) dirtyKeys.add(key);
 

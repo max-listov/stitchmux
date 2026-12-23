@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { inspectChatPane, inspectNativeCodexInput, scanPane } from '../src/agent/codex/pane.ts';
+import {
+  inspectChatPane,
+  inspectNativeCodexInput,
+  scanPane,
+} from '../src/agent/codex/pane.ts';
 import frames from './fixtures/codex-pane/v0.147.0.json';
 import currentFrames from './fixtures/codex-pane/v0.159.1.json';
 import frames0174 from './fixtures/codex-pane/v0.174.0.json';
@@ -10,9 +14,13 @@ test('the current styled Codex footer admits only an empty composer', () => {
     expect(inspect(idle).state).toBe('deliverable');
     expect(inspect(idle.replace('GPT-6.1-Sol', 'gpt-6.1-sol')).state).toBe('deliverable');
     expect(
-      inspect(idle.replace('Ask Codex to do anything', 'suggestion').replace('›', '› typed')).state,
+      inspect(
+        idle.replace('Ask Codex to do anything', 'suggestion').replace('›', '› typed'),
+      ).state,
     ).toBe('input-busy');
-    expect(inspect(idle.replace('GPT-6.1-Sol xhigh fast', 'unknown model')).state).toBe('unknown');
+    expect(inspect(idle.replace('GPT-6.1-Sol xhigh fast', 'unknown model')).state).toBe(
+      'unknown',
+    );
     expect(
       inspect(
         idle
@@ -29,7 +37,11 @@ test('the current styled Codex footer admits only an empty composer', () => {
 describe('Codex pane state machine from real 0.147.0 frame shapes', () => {
   test('only the structural idle composer is deliverable', () => {
     expect(inspectChatPane(frames.idle).state).toBe('deliverable');
-    expect(scanPane(frames.idle)).toMatchObject({ ready: true, state: 'idle', atPrompt: null });
+    expect(scanPane(frames.idle)).toMatchObject({
+      ready: true,
+      state: 'idle',
+      atPrompt: null,
+    });
   });
 
   test('a running turn is held even though the composer shows an empty suggestion', () => {
@@ -44,7 +56,9 @@ describe('Codex pane state machine from real 0.147.0 frame shapes', () => {
 
   test('real undimmed composer input is held byte-for-byte', () => {
     expect(inspectChatPane(frames.partial)).toMatchObject({ state: 'input-busy' });
-    expect(inspectChatPane(frames.partialWithDimCompletion)).toMatchObject({ state: 'input-busy' });
+    expect(inspectChatPane(frames.partialWithDimCompletion)).toMatchObject({
+      state: 'input-busy',
+    });
     expect(scanPane(frames.partial)).toMatchObject({ ready: true, state: 'idle' });
   });
 
@@ -68,7 +82,10 @@ describe('Codex pane state machine from real 0.147.0 frame shapes', () => {
     expect(inspectChatPane(frames.notDrawn).state).toBe('not-drawn');
     expect(inspectChatPane(frames.reconnectOverlay).state).toBe('unknown');
     expect(inspectChatPane(frames.unknown).state).toBe('unknown');
-    expect(scanPane(frames.unknown)).toMatchObject({ ready: false, state: 'indeterminate' });
+    expect(scanPane(frames.unknown)).toMatchObject({
+      ready: false,
+      state: 'indeterminate',
+    });
   });
 
   test('prompt-like scrollback without bottom confirmation is not a live menu', () => {
@@ -175,7 +192,9 @@ describe('Codex CLI 0.174.0 framed composer with » marker and horizontal rules'
     expect(inspectChatPane(frames0174.queued).state).toBe('queued-input');
     expect(inspectNativeCodexInput(frames0174.working).state).toBe('deliverable');
     expect(inspectNativeCodexInput(frames0174.queued).state).toBe('input-busy');
-    expect(inspectChatPane(`${frames.menu}\n${frames0174.idle}`).state).toBe('deliverable');
+    expect(inspectChatPane(`${frames.menu}\n${frames0174.idle}`).state).toBe(
+      'deliverable',
+    );
     expect(inspectChatPane(`${frames0174.idle}\n${frames.menu}`).state).toBe('menu');
     const guillemetMenu = [
       'Approve command?',

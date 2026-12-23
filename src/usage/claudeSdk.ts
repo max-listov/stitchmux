@@ -38,7 +38,9 @@ export function recordClaudeSdkUsage(
         reasoningTokens: token(usage.thinkingTokens),
       },
       cost:
-        usage.costUsd !== undefined && Number.isFinite(usage.costUsd) && usage.costUsd >= 0
+        usage.costUsd !== undefined &&
+        Number.isFinite(usage.costUsd) &&
+        usage.costUsd >= 0
           ? { value: usage.costUsd, currency: 'USD', provenance: 'estimated' }
           : null,
       details: {

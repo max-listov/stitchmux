@@ -36,23 +36,31 @@ const mailbox = defineMailbox<RuntimeRewindRequest, RewindResult>({
   deadlineMs: 60_000,
   precondition: (snapshot) => {
     if (snapshot.fileCheckpoints !== true)
-      throw refusals.errors.UNSUPPORTED({ message: 'This session does not keep file checkpoints' });
+      throw refusals.errors.UNSUPPORTED({
+        message: 'This session does not keep file checkpoints',
+      });
   },
   // Answered from the receipt, unlike the mailboxes that re-read the snapshot: what a rewind did
   // exists nowhere else. There is nothing in a published snapshot to check it against.
   settle: (receipt) => {
     if (receipt.phase === 'failed')
-      throw refusals.errors.UNAVAILABLE({ message: receipt.reason ?? 'The rewind failed' });
+      throw refusals.errors.UNAVAILABLE({
+        message: receipt.reason ?? 'The rewind failed',
+      });
     // Both halves, not just the result: a result present under any other phase would be a
     // half-written record, and answering from it would report a rewind that had not finished.
     return receipt.phase === 'complete' ? (receipt.result ?? undefined) : undefined;
   },
-  mismatch: () => refusals.errors.IDENTITY_MISMATCH({ message: 'The rewind request was replaced' }),
+  mismatch: () =>
+    refusals.errors.IDENTITY_MISMATCH({ message: 'The rewind request was replaced' }),
 });
 
 export const readRuntimeRewind = (m: MachineConfig, s: Session) => mailbox.read(m, s);
-export const writeRuntimeRewind = (m: MachineConfig, s: Session, value: RuntimeRewindRequest) =>
-  mailbox.write(m, s, value);
+export const writeRuntimeRewind = (
+  m: MachineConfig,
+  s: Session,
+  value: RuntimeRewindRequest,
+) => mailbox.write(m, s, value);
 
 export async function requestRuntimeRewind(
   m: MachineConfig,

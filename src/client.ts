@@ -7,6 +7,8 @@
  * `@stitchmux/client/monitoring`.
  */
 
+import pkg from '../package.json' with { type: 'json' };
+
 export type { OperationEffect } from 'stitchkit/contract';
 export {
   type ControlFailureChannel,
@@ -47,12 +49,14 @@ export {
   ControlStopReceiptSchema,
 } from './control/schema/message.ts';
 export {
+  controlNativeStreamFrame,
+  controlNativeStreamFrames,
+} from './control/schema/nativeStreamContract.ts';
+export {
   ControlNativeStreamCursorSchema,
   ControlNativeStreamFrameSchema,
   type ControlNativeStreamRequest,
   ControlNativeStreamRequestSchema,
-  controlNativeStreamFrame,
-  controlNativeStreamFrames,
   createStitchMuxNativeStreamProfile,
   encodeControlNativeStreamCursor,
   readControlNativeStreamCursor,
@@ -62,7 +66,7 @@ export {
   STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES,
   STITCHMUX_NATIVE_STREAM_PROFILE,
   StitchMuxNativeStreamProfileSchema,
-} from './control/schema/nativeStreamContract.ts';
+} from './control/schema/nativeStreamWire.ts';
 export * from './control/schema/public.ts';
 export type { ControlArchiveReceipt } from './control/schema/session.ts';
 export {
@@ -73,6 +77,45 @@ export {
   type InjectedControlClientHeaders,
   type InjectedControlClientOptions,
 } from './control/transport/boundary.ts';
+export {
+  type ConversationEntry,
+  messageEntries,
+  type StoredEntries,
+  storedEntries,
+  type ToolEntry,
+  type ToolState,
+} from './conversation/entries.ts';
+export {
+  type ConversationClient,
+  ConversationFeed,
+  type ConversationOptions,
+  type ConversationSnapshot,
+  openConversation,
+  type ReadHistory,
+  type SentMessage,
+  withTranscriptEvent,
+} from './conversation/feed.ts';
+export {
+  type History,
+  openHistory,
+  readShare,
+  settledBefore,
+  withChanges,
+  withOlder,
+} from './conversation/history.ts';
+export { type MessageBadge, type SaidBy, senderOf } from './conversation/sender.ts';
+export {
+  type Activity,
+  Arrangement,
+  type ArrangeOptions,
+  type ConversationRow,
+  changedBy,
+  letterWords,
+  picturesOf,
+  type StepDetail,
+  summaryOf,
+  wordsOf,
+} from './conversation/steps.ts';
 export {
   EXTERNAL_CONTENT_LIMITS,
   ExternalContentCapabilitiesSchema,
@@ -108,4 +151,4 @@ export {
   type ExternalStatusSnapshot,
   ExternalStatusSnapshotSchema,
 } from './external/residentSchema.ts';
-export { VERSION as CONTROL_CLIENT_VERSION } from './util/version.ts';
+export const CONTROL_CLIENT_VERSION: string = pkg.version;

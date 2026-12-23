@@ -35,7 +35,8 @@ export function hasChatCredential(
     const actualBytes = Buffer.from(supplied);
     const expectedBytes = Buffer.from(expected);
     return (
-      actualBytes.length === expectedBytes.length && timingSafeEqual(actualBytes, expectedBytes)
+      actualBytes.length === expectedBytes.length &&
+      timingSafeEqual(actualBytes, expectedBytes)
     );
   } catch {
     return false;
@@ -71,8 +72,10 @@ export function remoteTransportAncestor(
     const entry = parentOf(pid);
     if (entry === null) return null;
     if (entry.command === 'sshd' || entry.command.startsWith('sshd:')) return 'ssh';
-    if (isTrustedRemoteAncestor(entry.args, m.remoteTransport?.trustedAncestor)) return 'remote';
-    if (!Number.isInteger(entry.parent) || entry.parent <= 0 || entry.parent === pid) return null;
+    if (isTrustedRemoteAncestor(entry.args, m.remoteTransport?.trustedAncestor))
+      return 'remote';
+    if (!Number.isInteger(entry.parent) || entry.parent <= 0 || entry.parent === pid)
+      return null;
     pid = entry.parent;
   }
   return null;

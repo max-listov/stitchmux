@@ -7,7 +7,9 @@ export function acceptanceAuthorizationPath() {
   const index = process.argv.indexOf('--communication-authorization');
   const path = index < 0 ? undefined : process.argv[index + 1];
   if (!path)
-    throw new Error('Pass --communication-authorization <JSON file> with real user consent');
+    throw new Error(
+      'Pass --communication-authorization <JSON file> with real user consent',
+    );
   return resolve(path);
 }
 

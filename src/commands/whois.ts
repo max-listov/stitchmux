@@ -1,5 +1,6 @@
 import { SESSION_ENV } from '../agent/launch/identityEnv.ts';
 import { loadMachineConfig } from '../config/machine.ts';
+import { processEnv } from '../env.ts';
 import { selfAddress } from '../fleet/address.ts';
 import type {
   SessionIdentity,
@@ -13,6 +14,7 @@ import type { MachineConfig } from '../types.ts';
 import { humanizeDuration } from '../util/duration.ts';
 import { printLine } from '../util/stdout.ts';
 import { alignedLines, tableLines } from '../util/table.ts';
+import { COMMAND_SCHEMAS } from './answerSchemas.ts';
 import { parseFlags, UsageError } from './flags.ts';
 import { usageLine } from './help.ts';
 
@@ -42,7 +44,10 @@ export function identityLines(session: SessionIdentity, now: number): string[] {
       ['  model', session.model ?? '-'],
       ['  dir', session.dir],
       ['  repository', session.repository ?? '-'],
-      ['  project', session.project ?? '-'],
+      [
+        '  project',
+        [session.project ?? '-', session.productName].filter(Boolean).join('  '),
+      ],
       ...(session.checkouts ?? []).map((checkout): [string, string] => [
         checkout.current ? '  here' : '  also',
         `${checkout.dir}  ${checkout.role}  ${checkout.repository ?? '-'}`,
@@ -98,7 +103,10 @@ export function listLines(list: WhoisList, now: number): string[] {
     ago(session.lastActivityAt, now),
   ]);
   return [
-    ...tableLines(['ADDRESS', 'AGENT', 'REPOSITORY', 'PROJECT', 'TITLE', 'LIVES', 'ACTIVE'], rows),
+    ...tableLines(
+      ['ADDRESS', 'AGENT', 'REPOSITORY', 'PROJECT', 'TITLE', 'LIVES', 'ACTIVE'],
+      rows,
+    ),
     ...machineLines(list.machines),
   ];
 }
@@ -137,7 +145,7 @@ export async function cmdWhois(args: string[]): Promise<number> {
   const flags = parseFlags('whois', args, [0, 1]);
   const json = flags.bool('json');
   const local = flags.bool('local');
-  const selfSession = process.env[SESSION_ENV]?.trim();
+  const selfSession = processEnv[SESSION_ENV]?.trim();
   // No question from inside a session is the session asking about itself.
   const self =
     selfSession !== undefined &&
@@ -159,7 +167,6 @@ export async function cmdWhois(args: string[]): Promise<number> {
     );
   if (flags.bool('schema')) {
     // Loaded lazily: `answerSchemas` evaluates the full control and events contracts.
-    const { COMMAND_SCHEMAS } = await import('./answerSchemas.ts');
     await printLine(JSON.stringify(COMMAND_SCHEMAS.whois()));
     return 0;
   }
@@ -181,7 +188,8 @@ export async function cmdWhois(args: string[]): Promise<number> {
   for (const line of json ? [JSON.stringify(answer)] : answerLines(answer, Date.now()))
     await printLine(line);
   if (answer.found === 'session' || answer.found === 'conversation') return 0;
-  return answer.found === 'none' && answer.machines.some((row) => row.status === 'unavailable')
+  return answer.found === 'none' &&
+    answer.machines.some((row) => row.status === 'unavailable')
     ? 2
     : 1;
 }

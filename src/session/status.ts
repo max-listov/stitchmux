@@ -1,7 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import type { PaneScan } from '../agent/index.ts';
-import { type LaunchStamp, LaunchStampSchema } from '../agent/launch/launchStamp.ts';
+import {
+  type LaunchStamp,
+  LaunchStampSchema,
+} from '../agent/launch/launchStampSchema.ts';
 import {
   type ChatHoldKind,
   ChatHoldKindSchema,
@@ -11,6 +14,7 @@ import {
 import type { TurnState } from '../chat/turnState.ts';
 import { STATUS_DIR } from '../config/paths.ts';
 import { atomicWrite } from '../util/atomic.ts';
+import { type MetricsStatus, metricsPath } from './metricsFile.ts';
 
 // Per-session structured status, written by the Claude hooks (`stitchmux hook-status`) and the statusLine
 // tee (`stitchmux status-line`), read by `list`/TUI. TWO files per session, one topic each, so a write
@@ -47,8 +51,7 @@ export type LifecycleStatus = z.infer<typeof LifecycleStatusSchema>;
 // picked message per recipient, so stamping that reason under every unread letter would confidently
 // label a deferred one "a human is typing" when the hold was about something else entirely.
 
-export type { ChatHoldKind } from '../chat/holdKind.ts';
-export const ChatHoldSchema = z.object({
+const ChatHoldSchema = z.object({
   reason: z.string(),
   /** Defaulted, because records written before this field existed carry only the prose. */
   kind: ChatHoldKindSchema.default('other'),
@@ -64,13 +67,6 @@ export const ChatHoldSchema = z.object({
 // library and no agent graph — because the status-line command writes it thirty times a minute and
 // was paying this module's whole import cost to do it. Re-exported here under the same names so
 // there is one implementation and one format, not a second authority beside it.
-export {
-  type MetricsStatus,
-  readMetricsFile as readMetrics,
-  writeMetricsFile as writeMetrics,
-} from './metricsFile.ts';
-
-import { type MetricsStatus, metricsPath } from './metricsFile.ts';
 
 /**
  * Lower bound (epoch ms) after which anonymous activity must occur to override an idle lifecycle
@@ -99,23 +95,23 @@ export function resolveLiveState(
 ): LifecycleStatus['state'] {
   if (paneState === 'working') return 'working';
   if (paneState === 'idle') return 'idle';
-  if (lifecycle?.state === 'working') return evidence?.settled === true ? 'idle' : 'working';
+  // The pane shows no work and the evidence says there is some: the agent reports it itself.
+  if (evidence?.why === 'working') return 'working';
+  if (lifecycle?.state === 'working')
+    return evidence?.settled === true ? 'idle' : 'working';
   // Stop is the one idle lifecycle record that is itself a real turn boundary. SessionStart says
   // nothing about a later anonymous turn, and a supervisor close can be invalidated by new pane
   // activity after it was written.
   if (lifecycle?.state === 'idle' && lifecycle.event === 'Stop') return 'idle';
-  if (
-    evidence?.why === 'working' ||
-    evidence?.why === 'settling' ||
-    evidence?.why === 'quiet-unproven'
-  ) {
+  if (evidence?.why === 'settling' || evidence?.why === 'quiet-unproven') {
     return 'working';
   }
   return 'idle';
 }
 
 const safe = (name: string): string => name.replace(/[^\w.-]/g, '_');
-const lifecyclePath = (name: string): string => `${STATUS_DIR}/${safe(name)}.lifecycle.json`;
+const lifecyclePath = (name: string): string =>
+  `${STATUS_DIR}/${safe(name)}.lifecycle.json`;
 export const chatHoldFilename = (name: string): string => `${safe(name)}.chathold.json`;
 const chatHoldPath = (name: string): string => `${STATUS_DIR}/${chatHoldFilename(name)}`;
 const launchPath = (name: string): string => `${STATUS_DIR}/${safe(name)}.launch.json`;
@@ -146,7 +142,10 @@ export async function writeLifecycle(name: string, data: LifecycleStatus): Promi
  * record it replaces: they describe the SESSION, not the turn, and dropping them would blank a
  * reader's view of a session merely because its last turn was interrupted.
  */
-export function closedTurnRecord(previous: LifecycleStatus, endedMs: number): LifecycleStatus {
+export function closedTurnRecord(
+  previous: LifecycleStatus,
+  endedMs: number,
+): LifecycleStatus {
   return { ...previous, state: 'idle', ts: endedMs, event: SUPERVISOR_CLOSED_EVENT };
 }
 
@@ -207,8 +206,13 @@ export async function writeChatHold(
     // about another letter is not evidence about this one.
     const previous = ChatHoldSchema.safeParse(readRaw(chatHoldPath(name))).data;
     const since =
-      previous !== undefined && previous.msgId === msgId ? (previous.since ?? previous.ts) : now;
-    await atomicWrite(chatHoldPath(name), JSON.stringify({ reason, kind, ts: now, since, msgId }));
+      previous !== undefined && previous.msgId === msgId
+        ? (previous.since ?? previous.ts)
+        : now;
+    await atomicWrite(
+      chatHoldPath(name),
+      JSON.stringify({ reason, kind, ts: now, since, msgId }),
+    );
   } catch {
     // best-effort diagnostics
   }
@@ -217,7 +221,12 @@ export async function writeChatHold(
 export function readChatHold(
   name: string,
   maxAgeMs = 15_000,
-): { reason: string; kind: ChatHoldKind; msgId: string | null; heldForMs: number } | null {
+): {
+  reason: string;
+  kind: ChatHoldKind;
+  msgId: string | null;
+  heldForMs: number;
+} | null {
   const h = ChatHoldSchema.safeParse(readRaw(chatHoldPath(name))).data;
   if (h === undefined) return null;
   const now = Date.now();
@@ -344,7 +353,8 @@ export function readWaiting(name: string, now = Date.now()): SessionWaiting | nu
     process.kill(value.pid, 0);
   } catch (error) {
     // EPERM means the process exists and belongs to someone else — that is alive, not gone.
-    if (!(error instanceof Error && 'code' in error && error.code === 'EPERM')) return null;
+    if (!(error instanceof Error && 'code' in error && error.code === 'EPERM'))
+      return null;
   }
   return value;
 }

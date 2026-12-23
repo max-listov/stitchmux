@@ -5,7 +5,10 @@ import { simulateReadableStream } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { fromAiSdkModel } from 'stitchkit/agent-runtime/ai-sdk';
 import { CustomOwner } from '../src/agent/custom/owner.ts';
-import { prepareMessageOperation, readMessageJournal } from '../src/chat/messageOperationStore.ts';
+import {
+  prepareMessageOperation,
+  readMessageJournal,
+} from '../src/chat/messageOperationStore.ts';
 import { readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
 import {
   nativeResponseFingerprint,
@@ -33,7 +36,11 @@ test('managed Custom owner retains original turn, exact approval successor and o
                 overwrite: false,
               }),
             },
-            { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
+            {
+              type: 'finish',
+              finishReason: { unified: 'tool-calls', raw: undefined },
+              usage,
+            },
           ],
         }),
       },

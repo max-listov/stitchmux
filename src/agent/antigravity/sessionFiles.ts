@@ -12,7 +12,13 @@ const TRAJECTORY_SESSION_ID = 6;
 const TRAJECTORY_WORKSPACE_URIS = 7;
 const MAX_METADATA_BLOB_BYTES = 1024 * 1024;
 
-const CONVERSATION_SUFFIXES = ['.db', '.db-wal', '.db-shm', '.db-journal', '.meta'] as const;
+const CONVERSATION_SUFFIXES = [
+  '.db',
+  '.db-wal',
+  '.db-shm',
+  '.db-journal',
+  '.meta',
+] as const;
 
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
@@ -96,8 +102,15 @@ function canonicalPathKey(target: string): string {
   return sep === '\\' ? resolved.toLowerCase() : resolved;
 }
 
-function readDatabaseWorkspacePaths(dataDir: string, sessionId: string): readonly string[] | null {
-  const dbPath = antigravityManagedPath(dataDir, ['conversations', `${sessionId}.db`], 'file');
+function readDatabaseWorkspacePaths(
+  dataDir: string,
+  sessionId: string,
+): readonly string[] | null {
+  const dbPath = antigravityManagedPath(
+    dataDir,
+    ['conversations', `${sessionId}.db`],
+    'file',
+  );
   if (dbPath === null) return null;
   try {
     const metadata = withReadOnlySqlite(
@@ -158,7 +171,11 @@ function removeVerifiedSessionArtifacts(dataDir: string, sessionId: string): voi
  * starting an ephemeral metadata probe so cleanup inspects only newly created databases.
  */
 export function snapshotAntigravityConversationDbs(dataDir: string): Set<string> {
-  const conversationsDir = antigravityManagedPath(dataDir, ['conversations'], 'directory');
+  const conversationsDir = antigravityManagedPath(
+    dataDir,
+    ['conversations'],
+    'directory',
+  );
   if (conversationsDir === null) return new Set<string>();
   try {
     const dbs = new Set<string>();
@@ -191,7 +208,11 @@ export interface CleanupAntigravityProbeSessionsInput {
 export function cleanupAntigravityProbeSessions(
   input: CleanupAntigravityProbeSessionsInput,
 ): string[] {
-  const conversationsDir = antigravityManagedPath(input.dataDir, ['conversations'], 'directory');
+  const conversationsDir = antigravityManagedPath(
+    input.dataDir,
+    ['conversations'],
+    'directory',
+  );
   if (conversationsDir === null) return [];
   let entries: string[];
   try {
@@ -208,7 +229,11 @@ export function cleanupAntigravityProbeSessions(
     try {
       const workspacePaths = readDatabaseWorkspacePaths(input.dataDir, sessionId);
       if (workspacePaths === null || workspacePaths.length === 0) continue;
-      if (!workspacePaths.every((workspacePath) => canonicalPathKey(workspacePath) === targetKey)) {
+      if (
+        !workspacePaths.every(
+          (workspacePath) => canonicalPathKey(workspacePath) === targetKey,
+        )
+      ) {
         continue;
       }
       removeVerifiedSessionArtifacts(input.dataDir, sessionId);

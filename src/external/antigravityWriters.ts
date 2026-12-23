@@ -4,8 +4,10 @@ import {
   resolveAntigravityRootIds,
 } from '../agent/antigravity/conversationLookup.ts';
 import { ANTIGRAVITY_UUID_RE } from '../agent/antigravity/subagentDb.ts';
+import { processEnv } from '../env.ts';
 import type { MachineConfig, WriterRuntime } from '../types.ts';
 import { HOME } from '../util/home.ts';
+import { isRecord } from '../util/record.ts';
 import {
   type ProcessSnapshot,
   processAncestors,
@@ -60,14 +62,23 @@ const PTY_RE = /pty-?host|--type=ptyhost/i;
 const ACP_RE = /(?:^|\s)(?:acp|--stdio|app-server)(?:\s|$)/;
 const INTERP = new Set(['sh', 'bash', 'zsh', 'bun', 'node', 'env']);
 const BREW_AGY_RE = /(?:^|\/)antigravity-cli\/[^/\s]+\/antigravity$/;
-const EDITORS = ['visual studio code.app/', 'cursor.app/', 'windsurf.app/', 'extensionhost'];
+const EDITORS = [
+  'visual studio code.app/',
+  'cursor.app/',
+  'windsurf.app/',
+  'extensionhost',
+];
 const LOCS: readonly (readonly [string, string])[] = [
   ['presence', '.lock'],
   ['conversations', '.db'],
 ];
 const EMPTY_PROBE: FdProbe = { ok: true, claims: [] };
 const FAILED_PROBE: FdProbe = { ok: false, claims: [] };
-const UNKNOWN: AntigravityWriterInspection = { evidence: 'unknown', runtime: null, holders: [] };
+const UNKNOWN: AntigravityWriterInspection = {
+  evidence: 'unknown',
+  runtime: null,
+  holders: [],
+};
 
 const canonProfiles = (ps: readonly AntigravityProfileContext[]) =>
   ps.map((p) => ({ profile: p.profile, dataDir: canonicalPath(p.dataDir) }));
@@ -76,7 +87,8 @@ const collectBulk = (ps: readonly AntigravityProfileContext[]) =>
     ps.map((p) => p.dataDir),
     LOCS,
   );
-export const profileThreadKey = (profile: string, id: string) => `${profile}\0${id.toLowerCase()}`;
+export const profileThreadKey = (profile: string, id: string) =>
+  `${profile}\0${id.toLowerCase()}`;
 
 function compileWriterPathMatcher(profiles: readonly AntigravityProfileContext[]) {
   const roots = profiles.map((p) => ({ key: p.profile, dir: p.dataDir }));
@@ -116,7 +128,9 @@ const makeSpec = (
   matchPath: compileWriterPathMatcher(profiles),
   isSensitivePid: (pid, liveCmd) => {
     const cmd = rows?.find((i) => i.pid === pid)?.command ?? liveCmd;
-    return cmd === undefined || /agy|antigravity/i.test(cmd) || (!!bin && cmd.includes(bin));
+    return (
+      cmd === undefined || /agy|antigravity/i.test(cmd) || (!!bin && cmd.includes(bin))
+    );
   },
   ...opts,
 });
@@ -152,7 +166,9 @@ export function extractArgvAntigravityClaims(
     appDir || gemDir
       ? matchProfileByDir(profiles, appDir, gemDir, home)
       : profiles.filter((p) => p.profile === 'default');
-  return matched.flatMap((p) => [...ids].map((threadId) => ({ profile: p.profile, threadId })));
+  return matched.flatMap((p) =>
+    [...ids].map((threadId) => ({ profile: p.profile, threadId })),
+  );
 }
 
 function collectSelfEnvKeys(
@@ -167,12 +183,14 @@ function collectSelfEnvKeys(
   };
   addId(env.ANTIGRAVITY_CONVERSATION_ID);
   try {
-    const p = JSON.parse(env.ANTIGRAVITY_SOURCE_METADATA ?? '') as Record<string, unknown>;
-    if (p && typeof p === 'object') {
+    const p: unknown = JSON.parse(env.ANTIGRAVITY_SOURCE_METADATA ?? '');
+    if (isRecord(p)) {
       addId(p.rootConversationId);
       addId(p.conversationId);
     }
-  } catch {}
+  } catch {
+    // a file caught half-written is read again on the next pass
+  }
   const keys = new Set<string>();
   const unreadable = new Set<string>();
   if (rawIds.size === 0) return { keys, unreadable };
@@ -200,10 +218,13 @@ export const selfEnvConversationKeys = (
 
 const sameExe = (a: string, b: string) =>
   a === b || (isAbsolute(a) && isAbsolute(b) && canonicalPath(a) === canonicalPath(b));
-export const isAntigravityAcpCommand = (cmd: string): boolean => ACP_RE.test(cmd.trim());
+const isAntigravityAcpCommand = (cmd: string): boolean => ACP_RE.test(cmd.trim());
 
 /** True only for a standalone `agy` CLI process (never `agy acp` / `--stdio`). */
-export function isDedicatedAntigravityCommand(command: string, bin: string | undefined): boolean {
+export function isDedicatedAntigravityCommand(
+  command: string,
+  bin: string | undefined,
+): boolean {
   const trimmed = command.trim();
   if (!trimmed || isAntigravityAcpCommand(trimmed)) return false;
   if (bin && (trimmed === bin || trimmed.startsWith(`${bin} `))) return true;
@@ -247,13 +268,22 @@ export function antigravityWriterRuntime(input: {
   fdProbeOk: boolean;
   antigravityBin: string | undefined;
 }): WriterRuntime | null {
-  const { evidence, holders, rows, holderRootCounts, selfPid, selfEnvMatched, fdProbeOk } = input;
+  const {
+    evidence,
+    holders,
+    rows,
+    holderRootCounts,
+    selfPid,
+    selfEnvMatched,
+    fdProbeOk,
+  } = input;
   const rowOf = (pid?: number) =>
     pid === undefined ? undefined : rows?.find((r) => r.pid === pid);
   if (selfEnvMatched)
     return rt('self', rowOf(holders[0]?.pid) ?? rowOf(selfPid), 'self env', selfPid);
   if (evidence !== 'observed') return null;
-  if (rows === null) return rt('unknown', null, 'ancestry unavailable', holders[0]?.pid ?? null);
+  if (rows === null)
+    return rt('unknown', null, 'ancestry unavailable', holders[0]?.pid ?? null);
   const own = new Set(processAncestors(rows, selfPid).map((i) => i.pid));
   const selfH = holders.find((h) => own.has(h.pid));
   if (selfH) return rt('self', rowOf(selfH.pid), 'ancestor of stitchmux', selfH.pid);
@@ -262,22 +292,35 @@ export function antigravityWriterRuntime(input: {
     holders.length > 0 &&
     holders.every((h) => chain(h.pid).some((i) => MANAGED_RE.test(i.command)))
   ) {
-    return rt('managed', rowOf(holders[0]?.pid), 'stitchmux supervisor', holders[0]?.pid ?? null);
+    return rt(
+      'managed',
+      rowOf(holders[0]?.pid),
+      'stitchmux supervisor',
+      holders[0]?.pid ?? null,
+    );
   }
   if (holders.length !== 1) {
-    return rt(holders.length > 1 ? 'shared' : 'unknown', null, 'multiple or unresolved writers');
+    return rt(
+      holders.length > 1 ? 'shared' : 'unknown',
+      null,
+      'multiple or unresolved writers',
+    );
   }
   const holder = holders[0];
   if (!holder) return null;
   const row = rowOf(holder.pid);
   if (!row) return rt('unknown', null, 'writer exited before snapshot', holder.pid);
-  if (holderRootCounts === null || !fdProbeOk) return rt('unknown', row, 'exclusivity unverified');
-  if ((holderRootCounts.get(row.pid) ?? 0) > 1) return rt('shared', row, 'shared across roots');
+  if (holderRootCounts === null || !fdProbeOk)
+    return rt('unknown', row, 'exclusivity unverified');
+  if ((holderRootCounts.get(row.pid) ?? 0) > 1)
+    return rt('shared', row, 'shared across roots');
   const cmds = chain(row.pid).map((i) => i.command.toLowerCase());
   if (cmds.some((c) => c.includes('antigravity.app/contents/')))
     return rt('desktop', row, 'Antigravity app');
-  if (cmds.some((c) => EDITORS.some((t) => c.includes(t)))) return rt('vscode', row, 'editor host');
-  if (isAntigravityAcpCommand(row.command)) return rt('app-server', row, 'unmanaged ACP process');
+  if (cmds.some((c) => EDITORS.some((t) => c.includes(t))))
+    return rt('vscode', row, 'editor host');
+  if (isAntigravityAcpCommand(row.command))
+    return rt('app-server', row, 'unmanaged ACP process');
   if (isDedicatedAntigravityCommand(row.command, input.antigravityBin))
     return rt('dedicated-cli', row, 'dedicated CLI');
   return rt('unknown', row, 'unrecognized writer ancestry');
@@ -309,13 +352,16 @@ function buildInspections(
   const rootMaps = new Map<string, Map<string, string>>();
   const src = rootSrc ?? allClaims;
   for (const p of profiles) {
-    const ids = [...new Set(src.filter((c) => c.profile === p.profile).map((c) => c.threadId))];
+    const ids = [
+      ...new Set(src.filter((c) => c.profile === p.profile).map((c) => c.threadId)),
+    ];
     if (ids.length === 0) continue;
     const resolved = resolveAntigravityRootIds(p.dataDir, ids);
     if (resolved.status === 'unreadable') unreadable.add(p.profile);
     else rootMaps.set(p.profile, resolved.roots);
   }
-  const rootOf = (prof: string, id: string) => rootMaps.get(prof)?.get(id) ?? id.toLowerCase();
+  const rootOf = (prof: string, id: string) =>
+    rootMaps.get(prof)?.get(id) ?? id.toLowerCase();
   const byKey = new Map<string, AntigravityWriterHolder[]>();
   const addH = (key: string, pid: number, cmd: string | null) => {
     const list = byKey.get(key) ?? [];
@@ -332,9 +378,10 @@ function buildInspections(
   for (const c of allClaims) {
     addH(profileThreadKey(c.profile, c.threadId), c.pid, c.command);
     const rootId = rootOf(c.profile, c.threadId);
-    if (rootId !== c.threadId) addH(profileThreadKey(c.profile, rootId), c.pid, c.command);
+    if (rootId !== c.threadId)
+      addH(profileThreadKey(c.profile, rootId), c.pid, c.command);
   }
-  const selfEnv = collectSelfEnvKeys(opts.env ?? process.env, profiles, home);
+  const selfEnv = collectSelfEnvKeys(opts.env ?? processEnv, profiles, home);
   for (const p of selfEnv.unreadable) unreadable.add(p);
   const counts = rootSrc && unreadable.size === 0 ? new Map<number, Set<string>>() : null;
   if (counts && rootSrc)
@@ -342,7 +389,9 @@ function buildInspections(
       const k = profileThreadKey(c.profile, rootOf(c.profile, c.threadId));
       counts.set(c.pid, (counts.get(c.pid) ?? new Set()).add(k));
     }
-  const holderRootCounts = counts ? new Map([...counts].map(([p, s]) => [p, s.size])) : null;
+  const holderRootCounts = counts
+    ? new Map([...counts].map(([p, s]) => [p, s.size]))
+    : null;
   const selfPid = opts.selfPid ?? process.pid;
   const out = new Map<string, AntigravityWriterInspection>();
   for (const t of targets) {
@@ -410,7 +459,8 @@ export async function inspectAntigravityWritersAsync(
 ): Promise<Map<string, AntigravityWriterInspection>> {
   if (targets.length === 0) return new Map();
   opts.signal?.throwIfAborted();
-  const rows = opts.rows !== undefined ? opts.rows : await processSnapshotAsync(opts.signal);
+  const rows =
+    opts.rows !== undefined ? opts.rows : await processSnapshotAsync(opts.signal);
   const { spec, finish } = bulkPrep(m, profiles, targets, rows, opts);
   return finish(spec ? toFd(await probeWritableFdsAsync(spec), rows) : FAILED_PROBE);
 }
@@ -425,7 +475,9 @@ function prepareThread(
   const id = target.threadId.toLowerCase();
   const dir = canonicalPath(target.dataDir);
   const seen = new Set<string>([dir]);
-  const profiles: AntigravityProfileContext[] = [{ profile: target.profile, dataDir: dir }];
+  const profiles: AntigravityProfileContext[] = [
+    { profile: target.profile, dataDir: dir },
+  ];
   for (const p of all) {
     const canonical = canonicalPath(p.dataDir);
     if (p.profile === target.profile || seen.has(canonical)) continue;
@@ -443,10 +495,14 @@ function prepareThread(
       ? [r.pid]
       : [],
   );
-  const exact = descendantsOk ? collectExactFiles(dir, ids, LOCS) : { ok: false, paths: [] };
+  const exact = descendantsOk
+    ? collectExactFiles(dir, ids, LOCS)
+    : { ok: false, paths: [] };
   const bulk = collectBulk(profiles);
-  const spec = (mode: ProbeMode) => makeSpec(profiles, rows, m.antigravityBin, mode, opts);
-  const exactSpec = descendantsOk && exact.ok ? spec({ kind: 'exact', paths: exact.paths }) : null;
+  const spec = (mode: ProbeMode) =>
+    makeSpec(profiles, rows, m.antigravityBin, mode, opts);
+  const exactSpec =
+    descendantsOk && exact.ok ? spec({ kind: 'exact', paths: exact.paths }) : null;
   const pidsSpec = (fd: FdProbe): WritableFdProbeInput<MatchedPath> | FdProbe => {
     if (!fd.ok) return fd;
     const pids = [...new Set([...argvPids, ...fd.claims.map((c) => c.pid)])];
@@ -491,9 +547,15 @@ export async function inspectAntigravityThreadWritersAsync(
   opts: AntigravityWriterProbeOptions = {},
 ): Promise<AntigravityWriterInspection> {
   opts.signal?.throwIfAborted();
-  const rows = opts.rows !== undefined ? opts.rows : await processSnapshotAsync(opts.signal);
+  const rows =
+    opts.rows !== undefined ? opts.rows : await processSnapshotAsync(opts.signal);
   const t = prepareThread(m, target, all, rows, opts);
-  const fd = t.exactSpec ? toFd(await probeWritableFdsAsync(t.exactSpec), rows) : FAILED_PROBE;
+  const fd = t.exactSpec
+    ? toFd(await probeWritableFdsAsync(t.exactSpec), rows)
+    : FAILED_PROBE;
   const next = t.pidsSpec(fd);
-  return t.finish(fd, 'mode' in next ? toFd(await probeWritableFdsAsync(next), rows) : next);
+  return t.finish(
+    fd,
+    'mode' in next ? toFd(await probeWritableFdsAsync(next), rows) : next,
+  );
 }

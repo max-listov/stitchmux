@@ -18,7 +18,9 @@ export async function archiveControlSession(
   const existing = findSession(loadSessions(m), target.session);
   const result = await archiveSessionExact(m, target.session, target.threadId);
   if (result === 'missing')
-    throw refusals.errors.IDENTITY_MISMATCH({ message: 'Managed identity changed or disappeared' });
+    throw refusals.errors.IDENTITY_MISMATCH({
+      message: 'Managed identity changed or disappeared',
+    });
   const bgBefore =
     existing !== undefined
       ? await cleanupSessionBackgroundProcesses(m, existing).catch(() => ({

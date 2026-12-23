@@ -21,10 +21,10 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 test('lines appended after multibyte text arrive whole', () => {
   const path = join(dir, 'feed.jsonl');
-  writeFileSync(path, '{"detail":"сессия с кириллицей"}\n');
-  const tail = tailLines(path, Buffer.byteLength('{"detail":"сессия с кириллицей"}\n'));
-  appendFileSync(path, '{"n":1}\n{"detail":"ещё"}\n');
-  expect(tail.read()).toEqual(['{"n":1}', '{"detail":"ещё"}']);
+  writeFileSync(path, '{"detail":"session avec accénts"}\n');
+  const tail = tailLines(path, Buffer.byteLength('{"detail":"session avec accénts"}\n'));
+  appendFileSync(path, '{"n":1}\n{"detail":"encoré"}\n');
+  expect(tail.read()).toEqual(['{"n":1}', '{"detail":"encoré"}']);
   appendFileSync(path, '{"n":2}\n');
   expect(tail.read()).toEqual(['{"n":2}']);
 });
@@ -33,19 +33,19 @@ test('a character split by a write boundary is held until its remaining bytes ar
   const path = join(dir, 'feed.jsonl');
   writeFileSync(path, '');
   const tail = tailLines(path, 0);
-  const line = Buffer.from('{"detail":"ж"}\n');
-  const cut = line.indexOf(Buffer.from('ж')) + 1; // inside the two bytes of 'ж'
+  const line = Buffer.from('{"detail":"é"}\n');
+  const cut = line.indexOf(Buffer.from('é')) + 1; // inside the two bytes of 'é'
   appendFileSync(path, line.subarray(0, cut));
   expect(tail.read()).toEqual([]);
   appendFileSync(path, line.subarray(cut));
-  expect(tail.read()).toEqual(['{"detail":"ж"}']);
+  expect(tail.read()).toEqual(['{"detail":"é"}']);
 });
 
 test('a file that shrank is read again from its start', () => {
   const path = join(dir, 'feed.jsonl');
-  writeFileSync(path, '{"old":"старое"}\n{"old":2}\n');
+  writeFileSync(path, '{"old":"ancién"}\n{"old":2}\n');
   const tail = tailLines(path, 0);
-  expect(tail.read()).toEqual(['{"old":"старое"}', '{"old":2}']);
+  expect(tail.read()).toEqual(['{"old":"ancién"}', '{"old":2}']);
   writeFileSync(path, '{"new":1}\n');
   expect(tail.read()).toEqual(['{"new":1}']);
 });
@@ -53,7 +53,10 @@ test('a file that shrank is read again from its start', () => {
 test('follow delivers every appended event when the feed already holds multibyte text', async () => {
   const m = makeMachine({ rcPrefix: 'host-a', stateDir: dir });
   const s = makeSession({ name: 'agent-a' });
-  appendEvent(m, s, { event: 'turn-end', detail: 'уже в журнале до подписки' });
+  appendEvent(m, s, {
+    event: 'turn-end',
+    detail: 'déjà dans le journal avant l’abonnement',
+  });
   expect(Bun.file(eventsPath(m)).size).toBeGreaterThan(
     (await Bun.file(eventsPath(m)).text()).length,
   );
@@ -62,10 +65,10 @@ test('follow delivers every appended event when the feed already holds multibyte
   const controller = new AbortController();
   followEvents(m, (event) => seen.push(event), { signal: controller.signal });
   const written = [
-    appendEvent(m, s, { event: 'turn-start', detail: 'кириллица' }),
+    appendEvent(m, s, { event: 'turn-start', detail: 'accénts' }),
     appendEvent(m, s, { event: 'turn-end' }),
     appendEvent(m, s, { event: 'turn-start' }),
-    appendEvent(m, s, { event: 'turn-end', detail: 'снова' }),
+    appendEvent(m, s, { event: 'turn-end', detail: 'encoré' }),
   ].map((event) => event?.id ?? 'not written');
 
   const deadline = Date.now() + 10_000;

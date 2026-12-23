@@ -34,7 +34,7 @@ export const ExternalContentReadSchema = z
 export const ExternalContentSelectorSchema = z
   .object({ target: ExternalContentTargetSchema })
   .strict();
-export const ExternalContentStateSchema = z.enum([
+const ExternalContentStateSchema = z.enum([
   'available',
   'history-absent',
   'unavailable',

@@ -3,7 +3,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codexProvider } from '../src/agent/codex/index.ts';
-import { lastActivityMs, lastTranscriptMessage, sessionModel } from '../src/agent/index.ts';
+import {
+  lastActivityMs,
+  lastTranscriptMessage,
+  sessionModel,
+} from '../src/agent/index.ts';
 import { readTailActivity } from '../src/agent/transcript/activity.ts';
 import { loadMachineConfig } from '../src/config/machine.ts';
 import { UNSEEN } from '../src/events/observe.ts';
@@ -47,7 +51,11 @@ describe('monitoring freshness under 35-session load', () => {
           id: 'msg_1',
           role: 'assistant',
           model: 'claude-opus-4-6',
-          usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 50000 },
+          usage: {
+            input_tokens: 1000,
+            output_tokens: 200,
+            cache_read_input_tokens: 50000,
+          },
           content: [{ type: 'text', text: 'Ready.' }],
         },
       })}\n`;
@@ -98,7 +106,9 @@ describe('monitoring freshness under 35-session load', () => {
       // Verify published snapshot is live and negative control past 10s TTL is stale/expired.
       const snapshot = await publisher.publish(m);
       expect(snapshot.sessions).toHaveLength(35);
-      expect(snapshot.sessions.every((row) => row.model === 'claude-opus-4-6')).toBe(true);
+      expect(snapshot.sessions.every((row) => row.model === 'claude-opus-4-6')).toBe(
+        true,
+      );
       const live = readMonitoringStatus(m);
       expect(live.status).toBe('live');
 

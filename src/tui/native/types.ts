@@ -3,8 +3,7 @@ import type { ControlCommand } from '../../agent/claude/native/commandSchema.ts'
 import type { LogRow } from '../../chat/feedSchema.ts';
 import type { ManagedPeerSchema } from '../../chat/identitySchema.ts';
 import { MachineConfigSchema } from '../../config/machineSchema.ts';
-import type { ContentCursor, ContentKind } from '../../content/schema.ts';
-import type { ToolObservation } from '../../content/toolSchema.ts';
+import type { ContentCursor } from '../../content/schema.ts';
 import type { ControlContextOperationResultSchema } from '../../control/schema/context.ts';
 import type { ControlRow } from '../../control/schema/core.ts';
 import type { ControlMessageReceiptSchema } from '../../control/schema/message.ts';
@@ -22,6 +21,9 @@ import type {
 } from '../../control/schema/runtimeOps.ts';
 import type { SelectionResultSchema } from '../../control/schema/selection.ts';
 import type { SessionChatResponse } from '../../control/schema/sessionChat.ts';
+import type { History } from '../../conversation/history.ts';
+import type { LiveContent } from '../../conversation/liveContent.ts';
+import type { MessageBadge } from '../../conversation/sender.ts';
 import type { RuntimeCapabilities } from '../../runtime/capabilities.ts';
 import type {
   NativeContextUsage,
@@ -43,20 +45,31 @@ import type { MachineConfig, TranscriptMessage } from '../../types.ts';
 
 export type ManagedPeerTarget = z.output<typeof ManagedPeerSchema>;
 export type NativeSessionState = z.infer<typeof NativeStateSchema>;
-export type NativePendingItem = z.infer<typeof ControlNativeSnapshotSchema>['pending'][number];
+export type NativePendingItem = z.infer<
+  typeof ControlNativeSnapshotSchema
+>['pending'][number];
 export type NativePendingQuestion = NativePendingItem['questions'][number];
 export type NativeApprovalDecision = NativePendingItem['decisions'][number];
 export type ControlTranscriptResult = z.infer<typeof ControlTranscriptResultSchema>;
 
 export type TerminalClientConfig = MachineConfig['terminalClient'];
-export type TerminalClientRemoteOrigin = NonNullable<TerminalClientConfig['remoteOrigin']>;
+export type TerminalClientRemoteOrigin = NonNullable<
+  TerminalClientConfig['remoteOrigin']
+>;
 export type DetailMode = TerminalClientConfig['detail'];
 
 export const DEFAULT_TERMINAL_CLIENT_CONFIG: TerminalClientConfig =
   MachineConfigSchema.shape.terminalClient.parse(undefined);
 
 export type NativeConnectionStatus =
-  'connecting' | 'live' | 'reconnecting' | 'sleeping' | 'waking' | 'archived' | 'blocked' | 'error';
+  | 'connecting'
+  | 'live'
+  | 'reconnecting'
+  | 'sleeping'
+  | 'waking'
+  | 'archived'
+  | 'blocked'
+  | 'error';
 
 export interface NativeFailureInfo {
   readonly code: string | null;
@@ -81,7 +94,10 @@ export interface NativeClientTransport {
     signal: AbortSignal,
   ): AsyncIterable<ControlNativeSnapshot>;
   watchChatLog?: ((signal: AbortSignal) => AsyncIterable<LogRow>) | undefined;
-  readNative(cursor: ContentCursor | null, signal?: AbortSignal): Promise<ControlNativeSnapshot>;
+  readNative(
+    cursor: ContentCursor | null,
+    signal?: AbortSignal,
+  ): Promise<ControlNativeSnapshot>;
   readTranscript(
     input: TranscriptReadInput,
     signal?: AbortSignal,
@@ -99,7 +115,10 @@ export interface NativeClientTransport {
     input: ControlNativeResponse,
     signal?: AbortSignal,
   ): Promise<ControlNativeResponseReceipt>;
-  interruptTurn(input: { generation: string; turnId: string }, signal?: AbortSignal): Promise<void>;
+  interruptTurn(
+    input: { generation: string; turnId: string },
+    signal?: AbortSignal,
+  ): Promise<void>;
   readSelection(
     registrationGeneration: string,
     signal?: AbortSignal,
@@ -151,7 +170,10 @@ export interface NativeClientTransport {
     },
     signal?: AbortSignal,
   ): Promise<z.infer<typeof SleepReceiptSchema>>;
-  setChatEnabled(enabled: boolean | null, signal?: AbortSignal): Promise<SessionChatResponse>;
+  setChatEnabled(
+    enabled: boolean | null,
+    signal?: AbortSignal,
+  ): Promise<SessionChatResponse>;
   listCommands(signal?: AbortSignal): Promise<ControlCommand[]>;
   runCommand(
     input: { command: string; args?: string; operationId: string },
@@ -159,39 +181,6 @@ export interface NativeClientTransport {
   ): Promise<z.infer<typeof ControlRunCommandReceiptSchema>>;
   getSession(signal?: AbortSignal): Promise<ControlRow>;
   close(): Promise<void>;
-}
-
-export interface LiveContentItem {
-  readonly key: string;
-  readonly turnId: string | null;
-  readonly itemId: string;
-  readonly kind: ContentKind;
-  readonly revision: number;
-  readonly text: string;
-  readonly offsetBytes: number;
-  readonly endBytes: number;
-  readonly totalBytes: number;
-  readonly omittedBytes: number;
-  readonly prefixKnown: boolean;
-  readonly complete: boolean;
-  readonly status: string | null;
-  readonly tool: ToolObservation | null;
-  readonly sequence: number;
-  readonly at: string;
-}
-
-export interface MessageBadge {
-  readonly kind:
-    | 'you'
-    | 'human'
-    | 'session-letter'
-    | 'routed-input'
-    | 'harness'
-    | 'keys'
-    | 'unverifiable';
-  readonly label: string;
-  readonly detail?: string | undefined;
-  readonly task?: string | undefined;
 }
 
 export interface OptimisticMessage {
@@ -207,74 +196,6 @@ export interface SystemNotice {
   readonly at: string;
   readonly text: string;
   readonly level: 'info' | 'warn' | 'error';
-}
-
-export type TimelineEntry =
-  | {
-      readonly kind: 'user';
-      readonly id: string;
-      readonly badge: MessageBadge;
-      readonly text: string;
-      readonly at: string | null;
-    }
-  | {
-      readonly kind: 'assistant';
-      readonly id: string;
-      readonly text: string;
-      readonly streaming: boolean;
-      readonly truncatedPrefix: boolean;
-      readonly at: string | null;
-    }
-  | {
-      readonly kind: 'reasoning';
-      readonly id: string;
-      readonly text: string;
-      readonly streaming: boolean;
-      readonly collapsed: boolean;
-      readonly at: string | null;
-    }
-  | {
-      readonly kind: 'tool';
-      readonly id: string;
-      readonly callId: string | null;
-      readonly name: string;
-      readonly title: string | null;
-      readonly summary: string | null;
-      readonly lifecycle: ToolObservation['lifecycle'];
-      readonly outcome: ToolObservation['outcome'];
-      readonly exitCode: number | null;
-      readonly input: string | null;
-      readonly output: string | null;
-      readonly locations: readonly string[];
-      readonly at: string | null;
-    }
-  | {
-      readonly kind: 'notice';
-      readonly id: string;
-      readonly level: SystemNotice['level'];
-      readonly text: string;
-      readonly at: string;
-    };
-
-export interface VisualLine {
-  readonly key: string;
-  readonly kind:
-    | 'spacer'
-    | 'user-header'
-    | 'user-body'
-    | 'assistant-body'
-    | 'reasoning-header'
-    | 'reasoning-body'
-    | 'tool-header'
-    | 'tool-detail'
-    | 'notice';
-  readonly text: string;
-  readonly color?: string | undefined;
-  readonly dim?: boolean | undefined;
-  readonly bold?: boolean | undefined;
-  readonly italic?: boolean | undefined;
-  readonly isMarkdown?: boolean | undefined;
-  readonly streaming?: boolean | undefined;
 }
 
 export interface RemoteFailureVerdict {
@@ -315,10 +236,11 @@ export interface NativeClientState {
   readonly pending: readonly NativePendingItem[];
   readonly omittedPending: number;
   readonly pendingRefreshNonce: number;
-  readonly liveItems: ReadonlyMap<string, LiveContentItem>;
-  readonly liveItemOrder: readonly string[];
-  readonly terminalTurns: ReadonlyMap<string, number | null>;
+  readonly live: LiveContent;
+  /** The recent end of the stored conversation, which live items are matched against. */
   readonly transcriptMessages: readonly TranscriptMessage[];
+  /** Everything stored that has been read, older pages included; null before the first reading. */
+  readonly history: History | null;
   readonly transcriptLoaded: boolean;
   readonly transcriptCursorLine: number | null;
   readonly transcriptSupported: boolean;

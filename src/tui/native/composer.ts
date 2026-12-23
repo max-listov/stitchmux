@@ -38,7 +38,7 @@ export function insertComposerText(state: ComposerState, raw: string): ComposerS
   };
 }
 
-export function backspaceComposer(state: ComposerState): ComposerState {
+function backspaceComposer(state: ComposerState): ComposerState {
   if (state.cursor <= 0) return state;
   const before = state.text.slice(0, state.cursor);
   const chars = [...before];
@@ -53,7 +53,7 @@ export function backspaceComposer(state: ComposerState): ComposerState {
   };
 }
 
-export function deleteComposerForward(state: ComposerState): ComposerState {
+function deleteComposerForward(state: ComposerState): ComposerState {
   if (state.cursor >= state.text.length) return state;
   const after = state.text.slice(state.cursor);
   const first = [...after][0];
@@ -73,19 +73,19 @@ export function moveComposerLeft(state: ComposerState): ComposerState {
   return { ...state, cursor: state.cursor - (last?.length ?? 1) };
 }
 
-export function moveComposerRight(state: ComposerState): ComposerState {
+function moveComposerRight(state: ComposerState): ComposerState {
   if (state.cursor >= state.text.length) return state;
   const after = state.text.slice(state.cursor);
   const first = [...after][0];
   return { ...state, cursor: state.cursor + (first?.length ?? 1) };
 }
 
-export function moveComposerLineStart(state: ComposerState): ComposerState {
+function moveComposerLineStart(state: ComposerState): ComposerState {
   const prevNl = state.text.lastIndexOf('\n', Math.max(0, state.cursor - 1));
   return { ...state, cursor: prevNl === -1 ? 0 : prevNl + 1 };
 }
 
-export function moveComposerLineEnd(state: ComposerState): ComposerState {
+function moveComposerLineEnd(state: ComposerState): ComposerState {
   const nextNl = state.text.indexOf('\n', state.cursor);
   return { ...state, cursor: nextNl === -1 ? state.text.length : nextNl };
 }
@@ -114,7 +114,9 @@ export function moveComposerDown(state: ComposerState): ComposerState {
 export function historyPrev(state: ComposerState): ComposerState {
   if (state.history.length === 0) return state;
   const nextIdx =
-    state.historyIndex === -1 ? state.history.length - 1 : Math.max(0, state.historyIndex - 1);
+    state.historyIndex === -1
+      ? state.history.length - 1
+      : Math.max(0, state.historyIndex - 1);
   const entry = state.history[nextIdx];
   if (entry === undefined) return state;
   return {
@@ -126,7 +128,7 @@ export function historyPrev(state: ComposerState): ComposerState {
   };
 }
 
-export function historyNext(state: ComposerState): ComposerState {
+function historyNext(state: ComposerState): ComposerState {
   if (state.historyIndex === -1) return state;
   const nextIdx = state.historyIndex + 1;
   if (nextIdx >= state.history.length) {
@@ -178,7 +180,7 @@ export function submitComposerDraft(state: ComposerState): {
  * Detect newline insertion keys across terminals (Kitty keyboard protocol + legacy VT):
  * `Shift+Enter`, `Alt/Meta+Enter`, raw LF `\n`, and `Ctrl+J`.
  */
-export function isComposerNewlineKey(input: string, key: Key): boolean {
+function isComposerNewlineKey(input: string, key: Key): boolean {
   if (key.return && (key.shift || key.meta)) return true;
   if (input === '\n') return true;
   if (key.ctrl && input.toLowerCase() === 'j') return true;
@@ -186,7 +188,7 @@ export function isComposerNewlineKey(input: string, key: Key): boolean {
 }
 
 /** Plain Enter submits; modified Enter and Ctrl+J insert a newline instead. */
-export function isComposerSubmitKey(input: string, key: Key): boolean {
+function isComposerSubmitKey(input: string, key: Key): boolean {
   if (isComposerNewlineKey(input, key)) return false;
   return key.return && !key.shift && !key.meta && !key.ctrl;
 }
@@ -234,10 +236,13 @@ export function applyComposerInput(
   if (key.backspace) {
     return { next: backspaceComposer(state), submitted: null, handled: true };
   }
-  if (key.leftArrow) return { next: moveComposerLeft(state), submitted: null, handled: true };
-  if (key.rightArrow) return { next: moveComposerRight(state), submitted: null, handled: true };
+  if (key.leftArrow)
+    return { next: moveComposerLeft(state), submitted: null, handled: true };
+  if (key.rightArrow)
+    return { next: moveComposerRight(state), submitted: null, handled: true };
   if (key.upArrow) return { next: moveComposerUp(state), submitted: null, handled: true };
-  if (key.downArrow) return { next: moveComposerDown(state), submitted: null, handled: true };
+  if (key.downArrow)
+    return { next: moveComposerDown(state), submitted: null, handled: true };
   if (key.home || (key.ctrl && input.toLowerCase() === 'a')) {
     return { next: moveComposerLineStart(state), submitted: null, handled: true };
   }

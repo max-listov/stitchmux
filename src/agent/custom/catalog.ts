@@ -37,11 +37,15 @@ export function readCustomModels(
     try {
       rawCursor = JSON.parse(Buffer.from(input.cursor, 'base64url').toString());
     } catch {
-      throw refusals.errors.CURSOR_MISMATCH({ message: 'Model catalog identity changed' });
+      throw refusals.errors.CURSOR_MISMATCH({
+        message: 'Model catalog identity changed',
+      });
     }
     const parsed = CursorSchema.safeParse(rawCursor);
     if (!parsed.success || parsed.data.digest !== digest)
-      throw refusals.errors.CURSOR_MISMATCH({ message: 'Model catalog identity changed' });
+      throw refusals.errors.CURSOR_MISMATCH({
+        message: 'Model catalog identity changed',
+      });
     offset = parsed.data.offset;
   }
   const rows = host.config.models.slice(offset, offset + input.limit);

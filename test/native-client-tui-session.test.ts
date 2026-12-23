@@ -140,7 +140,9 @@ describe('NativeClientApp session sync and local control socket E2E', () => {
       }),
     );
 
-    await waitFor(() => (screen.lastFrame() ?? '').includes('idle') && transcriptCalls >= 1);
+    await waitFor(
+      () => (screen.lastFrame() ?? '').includes('idle') && transcriptCalls >= 1,
+    );
 
     // 1. Failed send removes optimistic entry instead of leaving it rendered as sent
     screen.stdin.write('doomed message');
@@ -152,7 +154,12 @@ describe('NativeClientApp session sync and local control socket E2E', () => {
     // 2. watchChatLog echoes incoming message immediately with badge
     chatHolder.push?.({
       messageId: '44444444-4444-4444-8444-444444444444',
-      sender: { kind: 'service', source: 'stitchmux', machine: 'host-a', transport: 'local' },
+      sender: {
+        kind: 'service',
+        source: 'stitchmux',
+        machine: 'host-a',
+        transport: 'local',
+      },
       target: TARGET,
       origin: {
         ingress: 'local-control',
@@ -182,11 +189,17 @@ describe('NativeClientApp session sync and local control socket E2E', () => {
 
     // 3. omittedPending > 0 triggers readNative (#1 fails), next frame starts slow #2, and a
     //    streaming frame arriving mid-flight MUST NOT abort #2 before it resolves.
-    snapHolder.push?.(makeSnapshot({ sequence: 2, reset: null, pending: [], omittedPending: 1 }));
+    snapHolder.push?.(
+      makeSnapshot({ sequence: 2, reset: null, pending: [], omittedPending: 1 }),
+    );
     await waitFor(() => readNativeAttempts === 1);
-    snapHolder.push?.(makeSnapshot({ sequence: 3, reset: null, pending: [], omittedPending: 1 }));
+    snapHolder.push?.(
+      makeSnapshot({ sequence: 3, reset: null, pending: [], omittedPending: 1 }),
+    );
     await waitFor(() => readNativeAttempts === 2);
-    snapHolder.push?.(makeSnapshot({ sequence: 4, reset: null, pending: [], omittedPending: 1 }));
+    snapHolder.push?.(
+      makeSnapshot({ sequence: 4, reset: null, pending: [], omittedPending: 1 }),
+    );
     await waitFor(() => (screen.lastFrame() ?? '').includes('Approve after retry'));
     expect(readNativeAttempts).toBe(2);
 
@@ -291,9 +304,9 @@ describe('NativeClientApp session sync and local control socket E2E', () => {
           throw new Error('Timed out waiting for watchChatLog echo');
         }),
       ]);
-      expect(echoedRows.some((r) => r.messageId === msgId && r.body === 'hello e2e socket')).toBe(
-        true,
-      );
+      expect(
+        echoedRows.some((r) => r.messageId === msgId && r.body === 'hello e2e socket'),
+      ).toBe(true);
 
       // 4. transcript.read over real Unix socket
       const tr = await transport.readTranscript({ tail: 10 });

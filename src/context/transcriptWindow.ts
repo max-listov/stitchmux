@@ -3,6 +3,7 @@ import {
   antigravityTranscriptPath,
   parseAntigravityTranscript,
 } from '../agent/antigravity/transcript.ts';
+import { antigravityTurns } from '../agent/antigravity/turns.ts';
 import { claudeProvider } from '../agent/claude/index.ts';
 import { subagentFile } from '../agent/claude/subagent.ts';
 import { codexProfile } from '../agent/codex/profileRoot.ts';
@@ -11,10 +12,12 @@ import { providerFor, readTranscript } from '../agent/index.ts';
 import { clip, DEFAULT_TEXT_LIMIT } from '../agent/transcript/normalize.ts';
 import {
   readTranscriptFile,
+  type TranscriptParser,
   type TranscriptRead,
   unavailableTranscript,
 } from '../agent/transcript/transcriptRead.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
+import { steeredTurns } from '../steering/store.ts';
 import type {
   AgentKind,
   MachineConfig,
@@ -28,6 +31,18 @@ import { nativeTranscriptPath } from './claude.ts';
 import { completeNativeHistory } from './nativeTranscriptHistory.ts';
 import { HISTORY_LIMITS, type NativeHistoryEntry } from './schema.ts';
 import { readNativeHistory } from './service.ts';
+
+const ANTIGRAVITY = {
+  id: 'antigravity',
+  parse: parseAntigravityTranscript,
+  turns: antigravityTurns,
+} as const;
+
+/** What reads the file a session's conversation is in: a native runtime has no parser of its own. */
+export function fileReaderOf(session: Session): TranscriptParser {
+  if (session.agent === 'antigravity') return ANTIGRAVITY;
+  return session.agent === 'claude' ? claudeProvider : providerFor(session);
+}
 
 /** What a caller asks for, identical to the file reader's window. */
 export interface TranscriptWindowOptions {
@@ -63,7 +78,10 @@ export async function readTranscriptWindow(
     const read = readTranscript(session, m, window);
     if (session.agent !== 'codex') return read;
     // historyFile is the file Codex writes now; a split thread has older ones before it.
-    const files = codexRolloutFiles(codexProfile(session, m).sessionsDir, session.uuid).length;
+    const files = codexRolloutFiles(
+      codexProfile(session, m).sessionsDir,
+      session.uuid,
+    ).length;
     return files > 1 ? { ...read, earlierFiles: files - 1 } : read;
   }
   // Claude's native SDK writes its own jsonl, just not at the registry uuid the interactive provider
@@ -88,12 +106,23 @@ function readClaudeNative(
 ): TranscriptRead {
   const id = session.nativeSession?.id;
   if (id === undefined)
-    return unavailableTranscript('claude', '', 'native transcript identity is absent', 'native');
+    return unavailableTranscript(
+      'claude',
+      '',
+      'native transcript identity is absent',
+      'native',
+    );
   const path = nativeTranscriptPath(session, m);
-  if (window.agent === undefined) return readTranscriptFile(path, claudeProvider, window);
+  if (window.agent === undefined)
+    return readTranscriptFile(path, claudeProvider, window, steeredTurns(m, session));
   const agentPath = subagentFile(path, window.agent);
   return agentPath === null
-    ? unavailableTranscript('claude', path, 'agent id is not one this runtime issues', 'native')
+    ? unavailableTranscript(
+        'claude',
+        path,
+        'agent id is not one this runtime issues',
+        'native',
+      )
     : readTranscriptFile(agentPath, claudeProvider, window);
 }
 
@@ -107,11 +136,7 @@ function readAntigravityNative(
     if (!resolved.ok) {
       return unavailableTranscript('antigravity', '', resolved.message, 'native');
     }
-    return readTranscriptFile(
-      resolved.path,
-      { id: 'antigravity', parse: parseAntigravityTranscript },
-      window,
-    );
+    return readTranscriptFile(resolved.path, ANTIGRAVITY, window);
   }
   const path = antigravityTranscriptPath(session, m);
   if (path === null)
@@ -121,7 +146,7 @@ function readAntigravityNative(
       'native transcript identity is absent',
       'native',
     );
-  return readTranscriptFile(path, { id: 'antigravity', parse: parseAntigravityTranscript }, window);
+  return readTranscriptFile(path, ANTIGRAVITY, window, steeredTurns(m, session));
 }
 
 /**
@@ -132,7 +157,7 @@ function readAntigravityNative(
  * carry an absolute `seq` on the same scale as a jsonl line number, so the caller's cursor,
  * `before` and `tail` all keep the meaning they have for a file-backed runtime.
  */
-export async function readNativeTranscript(
+async function readNativeTranscript(
   m: MachineConfig,
   session: Session,
   window: TranscriptWindowOptions,
@@ -157,7 +182,12 @@ export async function readNativeTranscript(
     // mid-read: all of these are "cannot read it now", which is an answer, not a fault to escalate
     // through the command. It must not look like an empty conversation — "unavailable" and "the
     // operator said nothing" call for different reactions.
-    return unavailableTranscript(session.agent, '', 'native history unavailable', 'native');
+    return unavailableTranscript(
+      session.agent,
+      '',
+      'native history unavailable',
+      'native',
+    );
   }
 }
 
@@ -173,7 +203,9 @@ export function nativeTranscriptWindow(
   let end: number | undefined;
   if (window.before !== undefined && Number.isFinite(window.before)) {
     const limit =
-      window.limit !== undefined && Number.isFinite(window.limit) ? window.limit : window.tail;
+      window.limit !== undefined && Number.isFinite(window.limit)
+        ? window.limit
+        : window.tail;
     end = window.before - 1;
     start = window.before - limit;
   } else if (window.cursor !== undefined && Number.isFinite(window.cursor)) {
@@ -273,6 +305,9 @@ function nativeEntryMessage(
     // source never stated. A reader gets the ordering from `seq`.
     createdAt: null,
     role: nativeRole(entry.kind),
+    turnId: entry.turnId,
+    ...(entry.model === undefined ? {} : { model: entry.model }),
+    ...(entry.provider === undefined ? {} : { provider: entry.provider }),
     kind: tool !== null ? 'tool_call' : hasText ? nativeKind(entry.kind) : 'image',
     text: text ?? (tool?.summary ? clip(tool.summary, textLimit) : null),
     title: tool !== null ? (tool.title ?? tool.name ?? 'tool') : null,

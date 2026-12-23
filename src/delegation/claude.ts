@@ -1,9 +1,10 @@
 import type { HookCallback, Options } from '@anthropic-ai/claude-agent-sdk';
 import type { Session } from '../types.ts';
-import { delegationRefused, verifyDelegatedSession } from './resolve.ts';
+import { delegationRefused } from './refusal.ts';
+import { verifyDelegatedSession } from './resolve.ts';
 
 /** Tools without write, shell, network or delegation effects; no inherited MCP or plugin tools. */
-export const DELEGATED_CLAUDE_TOOLS = ['Read', 'Glob', 'Grep'];
+const DELEGATED_CLAUDE_TOOLS = ['Read', 'Glob', 'Grep'];
 export function delegatedClaudeOptions(session: Session): Partial<Options> {
   if (session.delegation === undefined) return {};
   verifyDelegatedSession(session);
@@ -11,7 +12,8 @@ export function delegatedClaudeOptions(session: Session): Partial<Options> {
     delegationRefused('Claude delegation requires read-only access');
   const guard: HookCallback = async (input) => {
     const allowed =
-      input.hook_event_name === 'PreToolUse' && DELEGATED_CLAUDE_TOOLS.includes(input.tool_name);
+      input.hook_event_name === 'PreToolUse' &&
+      DELEGATED_CLAUDE_TOOLS.includes(input.tool_name);
     return {
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',

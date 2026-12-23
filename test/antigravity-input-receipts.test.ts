@@ -35,7 +35,10 @@ test('an early ACP result survives a late acknowledgement and cannot settle the 
 
     const next = await dispatch();
     await receipts.record(first, 'completed');
-    expect(readRuntimeInput(m, s)).toMatchObject({ messageId: next, phase: 'dispatching' });
+    expect(readRuntimeInput(m, s)).toMatchObject({
+      messageId: next,
+      phase: 'dispatching',
+    });
     await Promise.all([receipts.record(next), receipts.record(next, 'completed')]);
     expect(readRuntimeInput(m, s)).toMatchObject({
       messageId: next,
@@ -47,7 +50,10 @@ test('an early ACP result survives a late acknowledgement and cannot settle the 
     const uncertain = await dispatch();
     await receipts.record(uncertain, 'uncertain');
     await receipts.record(uncertain);
-    expect(readRuntimeInput(m, s)).toMatchObject({ messageId: uncertain, phase: 'uncertain' });
+    expect(readRuntimeInput(m, s)).toMatchObject({
+      messageId: uncertain,
+      phase: 'uncertain',
+    });
   } finally {
     rmSync(stateDir, { recursive: true, force: true });
   }

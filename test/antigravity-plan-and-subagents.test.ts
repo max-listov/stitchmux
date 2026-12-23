@@ -1,20 +1,30 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
 import {
   extractPlanFromExecutorDelta,
   extractPlanFromUpdateSteps,
   restoreAntigravityPlanFromTranscript,
 } from '../src/agent/antigravity/plan.ts';
+import {
+  antigravitySummariesDbPath,
+  querySubagentsFromDb,
+} from '../src/agent/antigravity/subagentDb.ts';
 import { discoverAntigravitySubagents } from '../src/agent/antigravity/subagentDiscovery.ts';
 import {
   antigravityChildTranscriptPath,
-  antigravitySummariesDbPath,
   extractSubagentInvocationsFromTranscript,
-  querySubagentsFromDb,
   resolveAntigravitySubagentTranscript,
 } from '../src/agent/antigravity/subagents.ts';
 import { encodeDir } from '../src/agent/claude/resume.ts';
@@ -24,16 +34,19 @@ import { ContentProducer } from '../src/content/producer.ts';
 import { readTranscriptWindow } from '../src/context/transcriptWindow.ts';
 import { readControlNative, subscribeControlNative } from '../src/control/nativeFeed.ts';
 import { ControlTranscriptReadSchema } from '../src/control/schema/native.ts';
+import { controlNativeStreamFrame } from '../src/control/schema/nativeStreamContract.ts';
 import {
-  controlNativeStreamFrame,
   controlNativeStreamFrameBytes,
   STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
   STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
-} from '../src/control/schema/nativeStreamContract.ts';
+} from '../src/control/schema/nativeStreamWire.ts';
 import { readControlTranscript } from '../src/control/transcript.ts';
 import { runtimeCapabilities } from '../src/runtime/capabilities.ts';
 import { writeRuntimeInput } from '../src/runtime/input.ts';
-import { ManagedRuntimeStatusWriter, readManagedRuntimeStatus } from '../src/runtime/status.ts';
+import {
+  ManagedRuntimeStatusWriter,
+  readManagedRuntimeStatus,
+} from '../src/runtime/status.ts';
 import { appendSession } from '../src/session/registry.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
 import { makeMachine, makeSession } from './helpers.ts';
@@ -100,7 +113,10 @@ test('plan extraction normalizes update_steps statuses, accepts ACP plan updates
       action: 'set',
       entries: [{ content: 'ACP step 1', status: 'completed' }],
     }),
-  ).toEqual({ kind: 'set', plan: { steps: [{ title: 'ACP step 1', status: 'completed' }] } });
+  ).toEqual({
+    kind: 'set',
+    plan: { steps: [{ title: 'ACP step 1', status: 'completed' }] },
+  });
   expect(
     extractPlanFromExecutorDelta({
       type: 'plan',
@@ -183,7 +199,11 @@ test('plan extraction normalizes update_steps statuses, accepts ACP plan updates
     await owner1.tick();
     for (let i = 0; i < 60; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      if (snap?.turn?.id === turnId && snap.turn.status === 'completed' && snap.state === 'idle')
+      if (
+        snap?.turn?.id === turnId &&
+        snap.turn.status === 'completed' &&
+        snap.state === 'idle'
+      )
         break;
       await Bun.sleep(25);
     }
@@ -204,7 +224,11 @@ test('plan extraction normalizes update_steps statuses, accepts ACP plan updates
     });
     try {
       await owner2.open();
-      const resumed = readControlNative(f.m, managedPeer(f.m.rcPrefix, owner2.identity), null);
+      const resumed = readControlNative(
+        f.m,
+        managedPeer(f.m.rcPrefix, owner2.identity),
+        null,
+      );
       expect(resumed.plan?.steps).toEqual([
         { title: 'Step one', status: 'completed' },
         { title: 'Step two', status: 'in_progress' },
@@ -308,7 +332,9 @@ test('subscribeControlNative detects plan and subagent updates without changing 
       ),
     ]);
     expect(next.value?.sequence).toBe(first.value?.sequence);
-    expect(next.value?.plan?.steps).toEqual([{ title: 'Ship order 5', status: 'in_progress' }]);
+    expect(next.value?.plan?.steps).toEqual([
+      { title: 'Ship order 5', status: 'in_progress' },
+    ]);
     expect(next.value?.subagents).toHaveLength(1);
     expect(next.value?.subagents?.[0]?.directInput).toBe(false);
   } finally {
@@ -398,7 +424,9 @@ test('WAL-safe read-only conversation_summaries.db reader sees uncheckpointed -w
 
     // Write parent transcript with invoke_subagent role/typeName and confirm discovery merges them.
     const parentTranscript = antigravityChildTranscriptPath(dataDir, PARENT_ID);
-    mkdirSync(join(dataDir, 'brain', PARENT_ID, '.system_generated', 'logs'), { recursive: true });
+    mkdirSync(join(dataDir, 'brain', PARENT_ID, '.system_generated', 'logs'), {
+      recursive: true,
+    });
     writeFileSync(
       parentTranscript,
       [
@@ -446,7 +474,9 @@ test('WAL-safe read-only conversation_summaries.db reader sees uncheckpointed -w
       updatedAt: '2026-11-28T03:00:00.000Z',
     });
     expect(merged.every((item) => item.directInput === false)).toBe(true);
-    expect(runtimeCapabilities({ agent: 'antigravity', runtime: 'native' }).subagents).toEqual({
+    expect(
+      runtimeCapabilities({ agent: 'antigravity', runtime: 'native' }).subagents,
+    ).toEqual({
       observe: true,
       transcript: true,
       directInput: false,
@@ -517,7 +547,9 @@ test('transcript.read({ agent }) reads confirmed descendants, refuses unrelated 
 
   const writeAgyTranscript = (convId: string, lines: unknown[]) => {
     const file = antigravityChildTranscriptPath(dataDir, convId);
-    mkdirSync(join(dataDir, 'brain', convId, '.system_generated', 'logs'), { recursive: true });
+    mkdirSync(join(dataDir, 'brain', convId, '.system_generated', 'logs'), {
+      recursive: true,
+    });
     writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`);
   };
 
@@ -585,8 +617,12 @@ test('transcript.read({ agent }) reads confirmed descendants, refuses unrelated 
       ControlTranscriptReadSchema.parse({ target: agyTarget, agent: CHILD_A }),
     );
     expect(childRead.source.available).toBe(true);
-    expect(childRead.messages.some((msg) => msg.text?.includes('Child A task'))).toBe(true);
-    expect(childRead.messages.some((msg) => msg.text === 'Child A completed work')).toBe(true);
+    expect(childRead.messages.some((msg) => msg.text?.includes('Child A task'))).toBe(
+      true,
+    );
+    expect(childRead.messages.some((msg) => msg.text === 'Child A completed work')).toBe(
+      true,
+    );
 
     const grandchildRead = await readControlTranscript(
       m,
@@ -609,7 +645,9 @@ test('transcript.read({ agent }) reads confirmed descendants, refuses unrelated 
     });
     expect(directUnrelated.available).toBe(false);
     expect(directUnrelated.messages).toEqual([]);
-    expect(JSON.stringify(directUnrelated)).not.toContain('UNRELATED_PRIVATE_CONVERSATION');
+    expect(JSON.stringify(directUnrelated)).not.toContain(
+      'UNRELATED_PRIVATE_CONVERSATION',
+    );
 
     // Self-aliasing parent UUID as its own child is also refused.
     expect(resolveAntigravitySubagentTranscript(m, agySession, PARENT_ID)).toMatchObject({
@@ -619,13 +657,16 @@ test('transcript.read({ agent }) reads confirmed descendants, refuses unrelated 
 
     // 3. Schema regex validation + Claude strict hex preservation
     expect(
-      ControlTranscriptReadSchema.safeParse({ target: agyTarget, agent: CHILD_A }).success,
+      ControlTranscriptReadSchema.safeParse({ target: agyTarget, agent: CHILD_A })
+        .success,
     ).toBe(true);
     expect(
-      ControlTranscriptReadSchema.safeParse({ target: agyTarget, agent: 'deadbeef01' }).success,
+      ControlTranscriptReadSchema.safeParse({ target: agyTarget, agent: 'deadbeef01' })
+        .success,
     ).toBe(true);
     expect(
-      ControlTranscriptReadSchema.safeParse({ target: agyTarget, agent: '../etc/passwd' }).success,
+      ControlTranscriptReadSchema.safeParse({ target: agyTarget, agent: '../etc/passwd' })
+        .success,
     ).toBe(false);
     expect(
       ControlTranscriptReadSchema.safeParse({
@@ -721,7 +762,12 @@ test('controlNativeStreamFrame sheds oversized plan and subagents cleanly instea
   expect(controlNativeStreamFrameBytes(frame)).toBeLessThanOrEqual(
     STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
   );
-  const parsed = JSON.parse(frame.data) as { subagents?: unknown[]; plan?: { steps: unknown[] } };
+  const parsed = z
+    .looseObject({
+      subagents: z.array(z.unknown()).optional(),
+      plan: z.looseObject({ steps: z.array(z.unknown()) }).optional(),
+    })
+    .parse(JSON.parse(frame.data));
   expect((parsed.subagents ?? []).length).toBeLessThan(32);
 });
 
@@ -841,7 +887,11 @@ test('AntigravityOwner marks assistant items complete on turn-end and resolves l
     await owner.tick();
     for (let i = 0; i < 80; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      if (snap?.turn?.id === turnId && snap.turn.status === 'completed' && snap.state === 'idle') {
+      if (
+        snap?.turn?.id === turnId &&
+        snap.turn.status === 'completed' &&
+        snap.state === 'idle'
+      ) {
         break;
       }
       await Bun.sleep(25);
@@ -897,7 +947,9 @@ test('AntigravityOwner marks assistant items complete on turn-end and resolves l
 
     await owner.tick();
     const beforeFlush = readControlNative(f.m, managedPeer(f.m.rcPrefix, admitted), null);
-    expect(beforeFlush.subagents?.find((s) => s.conversationId === CHILD_B)?.role).toBeNull();
+    expect(
+      beforeFlush.subagents?.find((s) => s.conversationId === CHILD_B)?.role,
+    ).toBeNull();
 
     // Now transcript.jsonl flushes CHILD_B's invocation (with out-of-order GENERIC lacking tool_call_id).
     const transcriptPath = antigravityChildTranscriptPath(f.dataDir, PARENT_ID);
@@ -911,7 +963,10 @@ test('AntigravityOwner marks assistant items complete on turn-end and resolves l
         created_at: '2026-11-29T06:45:55Z',
         tool_calls: [
           { name: 'read_file', args: { Path: '"a.txt"' } },
-          { name: 'invoke_subagent', args: { Role: '"Late Worker"', TypeName: '"self"' } },
+          {
+            name: 'invoke_subagent',
+            args: { Role: '"Late Worker"', TypeName: '"self"' },
+          },
         ],
       })}\n${JSON.stringify({
         step_index: 10,
@@ -924,12 +979,16 @@ test('AntigravityOwner marks assistant items complete on turn-end and resolves l
 
     await owner.tick();
     const afterFlush = readControlNative(f.m, managedPeer(f.m.rcPrefix, admitted), null);
-    expect(afterFlush.subagents?.find((s) => s.conversationId === CHILD_B)).toMatchObject({
-      role: 'Late Worker',
-      typeName: 'self',
-      agentName: 'self',
-    });
-    expect(afterFlush.subagents?.find((s) => s.conversationId === GRANDCHILD)).toMatchObject({
+    expect(afterFlush.subagents?.find((s) => s.conversationId === CHILD_B)).toMatchObject(
+      {
+        role: 'Late Worker',
+        typeName: 'self',
+        agentName: 'self',
+      },
+    );
+    expect(
+      afterFlush.subagents?.find((s) => s.conversationId === GRANDCHILD),
+    ).toMatchObject({
       role: null,
       typeName: null,
       agentName: 'research',

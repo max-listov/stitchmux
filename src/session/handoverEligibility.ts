@@ -8,8 +8,8 @@ import {
 } from '../agent/launch/launchStamp.ts';
 import { type AckOutcome, loadAcks } from '../chat/ackLog.ts';
 import { loadCursors } from '../chat/cursors.ts';
+import { loadLetters } from '../chat/hurry.ts';
 import { chatTargetKey, managedPeer } from '../chat/identity.ts';
-import { loadLedger } from '../chat/ledger.ts';
 import { letterState } from '../chat/settlement.ts';
 import { contextMutationPending } from '../context/store.ts';
 import { readRuntimeInput } from '../runtime/input.ts';
@@ -35,7 +35,10 @@ export type HandoverAttempt = z.infer<typeof HandoverAttemptSchema>;
 const handoverAttemptPath = (m: MachineConfig, s: Session): string =>
   join(managedRuntimeRoot(m, s), 'bundle-handover.json');
 
-export function readHandoverAttempt(m: MachineConfig, s: Session): HandoverAttempt | null {
+export function readHandoverAttempt(
+  m: MachineConfig,
+  s: Session,
+): HandoverAttempt | null {
   return readPrivateJson(handoverAttemptPath(m, s), HandoverAttemptSchema, 4_096);
 }
 
@@ -87,7 +90,7 @@ export type RuntimeBundleHandoverVerdict =
     };
 
 export interface SharedChatQueueState {
-  readonly ledger: ReturnType<typeof loadLedger>;
+  readonly ledger: ReturnType<typeof loadLetters>;
   readonly acks: Map<string, AckOutcome>;
   readonly cursors: ReturnType<typeof loadCursors> | null;
 }
@@ -115,7 +118,7 @@ function loadCursorsSafe(m: MachineConfig): ReturnType<typeof loadCursors> | nul
 
 export function loadSharedChatQueueState(m: MachineConfig): SharedChatQueueState {
   return {
-    ledger: loadLedger(m),
+    ledger: loadLetters(m),
     acks: loadAcks(m),
     cursors: loadCursorsSafe(m),
   };
@@ -152,7 +155,8 @@ export function isSafeForRuntimeBundleHandover(
 
   const cli = options.cli ?? promptInvocation();
   const stale = launchStaleReasons(readLaunchStamp(s.name), s, m, cli, bundleInfo);
-  if (!stale.reasons.includes('runtime-bundle')) return { eligible: false, reason: 'not-stale' };
+  if (!stale.reasons.includes('runtime-bundle'))
+    return { eligible: false, reason: 'not-stale' };
 
   const sleep = readSleepSafe(m, s);
   if (sleepRecordBlocksStart(sleep) || sleep?.phase === 'sleeping') {
@@ -177,7 +181,9 @@ export function isSafeForRuntimeBundleHandover(
   }
 
   if (
-    (snapshot.subagents ?? []).some((sub) => sub.state === 'working' || sub.state === 'unknown')
+    (snapshot.subagents ?? []).some(
+      (sub) => sub.state === 'working' || sub.state === 'unknown',
+    )
   ) {
     return { eligible: false, reason: 'working-subagents' };
   }
@@ -196,8 +202,10 @@ export function isSafeForRuntimeBundleHandover(
   if ((snapshot.scheduledWaits ?? []).some((wait) => wait.state === 'waiting')) {
     return { eligible: false, reason: 'active-scheduled-waits' };
   }
-  if (contextMutationPending(m, s)) return { eligible: false, reason: 'context-mutation' };
-  if (readWaiting(s.name, now) !== null) return { eligible: false, reason: 'waiting-on-peer' };
+  if (contextMutationPending(m, s))
+    return { eligible: false, reason: 'context-mutation' };
+  if (readWaiting(s.name, now) !== null)
+    return { eligible: false, reason: 'waiting-on-peer' };
 
   try {
     const input = readRuntimeInput(m, s);
@@ -212,7 +220,8 @@ export function isSafeForRuntimeBundleHandover(
   if (options.allowPendingMessages === true) {
     // Fail-closed on unreadable cursors or any still-armed pickup even when pre-delivery handover
     // is allowed to precede pending ledger mail.
-    const cursors = options.chat !== undefined ? options.chat.cursors : loadCursorsSafe(m);
+    const cursors =
+      options.chat !== undefined ? options.chat.cursors : loadCursorsSafe(m);
     if (cursors === null || cursors.pickups[recipientKey] !== undefined) {
       return { eligible: false, reason: 'dispatch-pending' };
     }

@@ -6,30 +6,32 @@ import {
   ControlNativeStreamFrameSchema,
   type ControlNativeStreamRequest,
   createStitchMuxNativeStreamProfile,
-} from '../src/control/schema/nativeStreamContract.ts';
+} from '../src/control/schema/nativeStreamWire.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { processEnv } from '../src/env.ts';
 import type { ManagedPeer } from '../src/types.ts';
 import { readAcceptanceCommunicationAuthorization } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import { declaredServiceFetch } from './control-client.ts';
+
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
 
 const workspace = Bun.argv[2];
 if (!workspace?.startsWith('/'))
   throw new Error(
     'usage: bun scripts/control-service-acceptance.ts <absolute-workspace> [stitchmux-bin]',
   );
-const resolvedExecutable = Bun.argv[3] ?? Bun.which('stitchmux');
-if (!resolvedExecutable) throw new Error('installed stitchmux executable was not found');
-const executable = resolvedExecutable;
+const executable = Bun.argv[3] ?? Bun.which('stitchmux') ?? '';
+if (!executable) throw new Error('installed stitchmux executable was not found');
 
 const machine = loadMachineConfig();
 const socket = controlSocket(machine);
 const local = createControlClient({ socket });
-const remote = createInjectedControlClient(declaredServiceFetch(socket, machine.rcPrefix));
+const remote = createInjectedControlClient(
+  declaredServiceFetch(socket, machine.rcPrefix),
+);
 
 const hash = (value: string): string =>
   createHash('sha256').update(value).digest('hex').slice(0, 16);
@@ -43,7 +45,7 @@ async function oneStreamFrame(request: ControlNativeStreamRequest) {
     stdin: new TextEncoder().encode(JSON.stringify(request)),
     stdout: 'pipe',
     stderr: 'pipe',
-    env: { ...process.env, ...profile.env.set },
+    env: { ...processEnv, ...profile.env.set },
   });
   const frames = parseNDJSON<unknown>(new Response(child.stdout), {
     maxLineBytes: 2 * 1024 * 1024,
@@ -121,7 +123,8 @@ try {
     defer: false,
     task: 'service-acceptance',
   });
-  if (!accepted.accepted || accepted.duplicate) throw new Error('message was not accepted once');
+  if (!accepted.accepted || accepted.duplicate)
+    throw new Error('message was not accepted once');
 
   const deadline = Date.now() + 120_000;
   let waitOutcome = 'timeout';
@@ -134,10 +137,12 @@ try {
     waitOutcome = waited.outcome;
     native = await remote['native.read']({ target, cursor: null });
     responseSeen = native.baseline.some(
-      (item) => item.kind === 'assistant' && item.text?.includes('STITCHMUX_SERVICE_READY'),
+      (item) =>
+        item.kind === 'assistant' && item.text?.includes('STITCHMUX_SERVICE_READY'),
     );
   }
-  if (!responseSeen) throw new Error('managed session did not produce the exact acceptance reply');
+  if (!responseSeen)
+    throw new Error('managed session did not produce the exact acceptance reply');
 
   const initial = await oneStreamFrame({ target, cursor: null });
   const initialData = JSON.parse(initial.data);
@@ -183,6 +188,9 @@ try {
     }),
   );
 } finally {
-  if (target !== null && !archived) await remote['session.archive']({ target }).catch(() => {});
+  if (target !== null && !archived)
+    await remote['session.archive']({ target }).catch(() => {
+      // the probe may have archived it already
+    });
   await local.close();
 }

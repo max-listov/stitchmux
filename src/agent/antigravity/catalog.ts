@@ -13,6 +13,7 @@ import {
   isAntigravityProfileBinding,
 } from '../../config/antigravityProfileSchema.ts';
 import type { ModelSelection } from '../../config/modelSelectionFlags.ts';
+import { effortAccepted } from '../../control/effort.ts';
 import { pageModelCatalog } from '../../control/modelPage.ts';
 import type {
   ControlModel,
@@ -20,7 +21,6 @@ import type {
   ControlModelsRead,
 } from '../../control/schema/model.ts';
 import { refusals } from '../../control/schema/refusals.ts';
-import { effortAccepted } from '../../control/selection.ts';
 import { requireLiveNativeRuntime } from '../../runtime/inactiveRefusal.ts';
 import { hasNativeRuntime } from '../../runtime/modes.ts';
 import { modelSelectionLabel } from '../../runtime/selectionSchema.ts';
@@ -59,7 +59,9 @@ const ModelSchema = z
     isDefault: z.boolean(),
     inputModalities: z.array(z.string().min(1).max(64)).max(16),
     serviceTiers: z
-      .array(z.object({ id: z.string(), name: z.string(), description: z.string() }).strict())
+      .array(
+        z.object({ id: z.string(), name: z.string(), description: z.string() }).strict(),
+      )
       .max(8),
     supportedReasoningEfforts: z
       .array(z.object({ reasoningEffort: z.string(), description: z.string() }).strict())
@@ -79,7 +81,8 @@ const PreparedSchema = z
   .strict();
 
 const MAX_BYTES = 512 * 1024;
-const catalogPath = (m: MachineConfig, s: Session) => join(managedRuntimeRoot(m, s), 'models.json');
+const catalogPath = (m: MachineConfig, s: Session) =>
+  join(managedRuntimeRoot(m, s), 'models.json');
 
 /**
  * How long a host probe answers later host reads. A probe spawns `agy acp` for seconds; the
@@ -100,17 +103,30 @@ const AntigravitySessionMetaSchema = z.object({
       tier: z
         .object({
           name: z.string().min(1).max(64).optional(),
+          id: z.string().max(64).optional().catch(undefined),
         })
         .optional(),
     })
     .optional(),
 });
 
-/** Extract `_meta.antigravity.tier.name` from ACP session metadata when the executor exposes it. */
+/** Two plans are both named "Google AI Ultra"; the vendor tells them apart by how much they allow. */
+const ULTRA_SIZES = new Map([
+  ['g1-ultra-lite-tier', '5x'],
+  ['g1-ultra-tier', '20x'],
+]);
+
+/** The plan `_meta.antigravity.tier` names in ACP session metadata, when the executor exposes it. */
 export function antigravityTierName(sessionMeta: unknown): string | null {
-  const parsed = AntigravitySessionMetaSchema.safeParse(sessionMeta);
-  const name = parsed.data?.antigravity?.tier?.name?.trim() ?? '';
-  return name === '' ? null : name.slice(0, 64);
+  const tier =
+    AntigravitySessionMetaSchema.safeParse(sessionMeta).data?.antigravity?.tier;
+  const name = tier?.name?.trim() ?? '';
+  if (name === '') return null;
+  const size = ULTRA_SIZES.get(tier?.id ?? '');
+  return (size === undefined || name.endsWith(size) ? name : `${name} ${size}`).slice(
+    0,
+    64,
+  );
 }
 
 const hostCatalogDir = (m: MachineConfig) => join(m.stateDir, 'native-runtime');
@@ -140,16 +156,31 @@ export function freshHostCatalog(
   m: MachineConfig,
   now = Date.now(),
   profileId = 'default',
-): { models: ControlModel[]; observedAt: string; tierName?: string | null | undefined } | null {
-  const cached = readPrivateJson(hostCatalogPath(m, profileId), HostCatalogSchema, MAX_BYTES);
+): {
+  models: ControlModel[];
+  observedAt: string;
+  tierName?: string | null | undefined;
+} | null {
+  const cached = readPrivateJson(
+    hostCatalogPath(m, profileId),
+    HostCatalogSchema,
+    MAX_BYTES,
+  );
   if (cached === null || cached.models.length === 0) return null;
   const age = now - Date.parse(cached.observedAt);
   return age >= 0 && age < HOST_CATALOG_TTL_MS ? cached : null;
 }
 
 /** Cached Antigravity plan tier name from the host ACP catalog or a session catalog for the same profile. */
-export function cachedAntigravityTier(m: MachineConfig, profileId = 'default'): string | null {
-  const cached = readPrivateJson(hostCatalogPath(m, profileId), HostCatalogSchema, MAX_BYTES);
+export function cachedAntigravityTier(
+  m: MachineConfig,
+  profileId = 'default',
+): string | null {
+  const cached = readPrivateJson(
+    hostCatalogPath(m, profileId),
+    HostCatalogSchema,
+    MAX_BYTES,
+  );
   if (cached?.tierName) return cached.tierName;
   let best: { tierName: string; observedAt: string; live: boolean } | null = null;
   for (const candidate of loadSessions(m)) {
@@ -158,13 +189,23 @@ export function cachedAntigravityTier(m: MachineConfig, profileId = 'default'): 
       ? candidate.profile
       : undefined;
     if (antigravityProfileId(candidateProfile) !== profileId) continue;
-    const prepared = readPrivateJson(catalogPath(m, candidate), PreparedSchema, MAX_BYTES);
-    if (!prepared?.tierName || prepared.registrationGeneration !== candidate.registrationGeneration)
+    const prepared = readPrivateJson(
+      catalogPath(m, candidate),
+      PreparedSchema,
+      MAX_BYTES,
+    );
+    if (
+      !prepared?.tierName ||
+      prepared.registrationGeneration !== candidate.registrationGeneration
+    )
       continue;
     const observedAt = prepared.observedAt ?? '';
-    const live = !candidate.archived && readManagedRuntimeStatus(m, candidate).status === 'live';
+    const live =
+      !candidate.archived && readManagedRuntimeStatus(m, candidate).status === 'live';
     const better =
-      best === null || (live && !best.live) || (live === best.live && observedAt > best.observedAt);
+      best === null ||
+      (live && !best.live) ||
+      (live === best.live && observedAt > best.observedAt);
     if (better) best = { tierName: prepared.tierName, observedAt, live };
   }
   return best?.tierName ?? null;
@@ -185,7 +226,9 @@ export function cachedAntigravityTier(m: MachineConfig, profileId = 'default'): 
 function deduplicatedDisplayNames(
   choices: readonly { value: string; name?: string | undefined }[],
 ): string[] {
-  const baseNames = choices.map(({ value: id, name }) => (name?.trim() || id).slice(0, 256));
+  const baseNames = choices.map(({ value: id, name }) =>
+    (name?.trim() || id).slice(0, 256),
+  );
   const idsByName = new Map<string, Set<string>>();
   for (let i = 0; i < choices.length; i++) {
     const id = choices[i]?.value;
@@ -240,7 +283,9 @@ export function antigravityModelsFromConfigOptions(
                 reasoningEffort: value,
                 description: (name ?? value).slice(0, 1_024),
               })),
-            ...(effort.currentValue ? { defaultReasoningEffort: effort.currentValue } : {}),
+            ...(effort.currentValue
+              ? { defaultReasoningEffort: effort.currentValue }
+              : {}),
           }
         : {}),
     };
@@ -257,13 +302,17 @@ export async function writeAntigravityCatalog(
   const sessionProfile = isAntigravityProfileBinding(s.profile) ? s.profile : undefined;
   const host = freshHostCatalog(m, Date.now(), antigravityProfileId(sessionProfile));
   const hostById =
-    host === null ? null : new Map(host.models.map((row) => [row.model ?? row.id, row] as const));
+    host === null
+      ? null
+      : new Map(host.models.map((row) => [row.model ?? row.id, row] as const));
   const models = antigravityModelsFromConfigOptions(configOptions, images).map((row) => {
     const hostDefaultEffort = hostById?.get(row.model ?? row.id)?.defaultReasoningEffort;
     if (hostDefaultEffort === undefined) return row;
     if (
       row.supportedReasoningEfforts !== undefined &&
-      !row.supportedReasoningEfforts.some((item) => item.reasoningEffort === hostDefaultEffort)
+      !row.supportedReasoningEfforts.some(
+        (item) => item.reasoningEffort === hostDefaultEffort,
+      )
     ) {
       return row;
     }
@@ -289,8 +338,11 @@ function cachedSessionCatalog(
   m: MachineConfig,
   profile?: AntigravityProfileBinding,
 ): { models: readonly ControlModel[]; observedAt: string | null; live: boolean } | null {
-  let best: { models: readonly ControlModel[]; observedAt: string | null; live: boolean } | null =
-    null;
+  let best: {
+    models: readonly ControlModel[];
+    observedAt: string | null;
+    live: boolean;
+  } | null = null;
   const targetId = antigravityProfileId(profile);
   for (const candidate of loadSessions(m)) {
     if (candidate.agent !== 'antigravity' || !hasNativeRuntime(candidate)) continue;
@@ -318,7 +370,8 @@ function cachedSessionCatalog(
         observedAt = null;
       }
     }
-    const live = !candidate.archived && readManagedRuntimeStatus(m, candidate).status === 'live';
+    const live =
+      !candidate.archived && readManagedRuntimeStatus(m, candidate).status === 'live';
     const better =
       best === null ||
       (live && !best.live) ||
@@ -485,9 +538,18 @@ export async function readAntigravityModels(
     requireLiveNativeRuntime(machine, session, () =>
       refusals.errors.UNAVAILABLE({ message: 'Native runtime catalog is unavailable' }),
     );
-    const prepared = readPrivateJson(catalogPath(machine, session), PreparedSchema, MAX_BYTES);
-    if (prepared === null || prepared.registrationGeneration !== session.registrationGeneration)
-      throw refusals.errors.UNAVAILABLE({ message: 'Native runtime catalog is unavailable' });
+    const prepared = readPrivateJson(
+      catalogPath(machine, session),
+      PreparedSchema,
+      MAX_BYTES,
+    );
+    if (
+      prepared === null ||
+      prepared.registrationGeneration !== session.registrationGeneration
+    )
+      throw refusals.errors.UNAVAILABLE({
+        message: 'Native runtime catalog is unavailable',
+      });
     return pageModelCatalog(
       prepared.models,
       input,
@@ -505,7 +567,9 @@ export async function readAntigravityModels(
     );
   }
   const profile =
-    input.profile === undefined ? undefined : selectAntigravityProfile(machine, input.profile);
+    input.profile === undefined
+      ? undefined
+      : selectAntigravityProfile(machine, input.profile);
   const profileId = antigravityProfileId(profile);
   const probed =
     freshHostCatalog(machine, Date.now(), profileId) ??

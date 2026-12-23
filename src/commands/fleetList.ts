@@ -1,13 +1,10 @@
 import type { z } from 'zod';
 import { ROLE_SIGIL } from '../chat/roleAddress.ts';
 import { loadMachineConfig } from '../config/machine.ts';
-import { fleetMachineProfiles } from '../fleet/accounts.ts';
 import { fleetAnswer } from '../fleet/fleetList.ts';
 import type { FleetMachine, RemoteSessionSchema } from '../fleet/fleetSchema.ts';
 import { stateCell } from '../inventory/rows.ts';
 import { vendorGlyph } from '../inventory/vendor.ts';
-import { machineProfiles } from '../quota/view.ts';
-import { loadSessions } from '../session/registry.ts';
 import { printLine } from '../util/stdout.ts';
 import { alignedLines } from '../util/table.ts';
 import { accountLines } from './accounts.ts';
@@ -54,7 +51,8 @@ export function formatFleetSession(
   machine: string,
   session: z.infer<typeof RemoteSessionSchema>,
 ): string {
-  return fleetSessionLines(machine, [session])[0] as string;
+  const [line = ''] = fleetSessionLines(machine, [session]);
+  return line;
 }
 
 /**
@@ -81,11 +79,14 @@ export function machineStanding(fm: FleetMachine): string {
     return `  ⟵ nothing has checked since ${at} — is its daemon running?`;
   }
   if (fm.behind !== null) return `  ⟵ ${fm.behind} behind`;
-  if (fm.release === null || fm.release.latest === null) return '  (release unknown here)';
+  if (fm.release === null || fm.release.latest === null)
+    return '  (release unknown here)';
   return fm.release.ok ? '' : '  (cannot reach the release feed — this is what it knew)';
 }
 
-export function fleetSessionDetail(session: z.infer<typeof RemoteSessionSchema>): string | null {
+export function fleetSessionDetail(
+  session: z.infer<typeof RemoteSessionSchema>,
+): string | null {
   return session.lifecycleError === null ? null : `      ${session.lifecycleError}`;
 }
 
@@ -118,18 +119,17 @@ export async function cmdFleet(args: string[] = []): Promise<number> {
     await printLine(JSON.stringify(answer));
     return 0;
   }
-  const view = answer;
   const { machines } = answer;
   if (machines.length === 1) {
     console.log(
       '(no peers configured in machine.json — add a "fleet" map or "remoteTransport.peers" — showing this machine only)',
     );
   }
-  if (view.latest !== null)
+  if (answer.latest !== null)
     console.log(
-      `latest release: stitchmux ${view.latest}${view.latestAt === null ? '' : ` (${view.latestAt.slice(0, 10)})`}`,
+      `latest release: stitchmux ${answer.latest}${answer.latestAt === null ? '' : ` (${answer.latestAt.slice(0, 10)})`}`,
     );
-  for (const fm of view.machines) {
+  for (const fm of answer.machines) {
     const label =
       fm.alias === null
         ? `${fm.machine} (this machine)`
@@ -150,17 +150,12 @@ export async function cmdFleet(args: string[] = []): Promise<number> {
     // readable across the fleet instead of remembered.
     const lines = fleetSessionLines(fm.machine, shown);
     for (const [index, s] of shown.entries()) {
-      await printLine(lines[index] as string);
+      await printLine(lines[index] ?? '');
       const detail = fleetSessionDetail(s);
       if (detail !== null) await printLine(detail);
     }
     if (parked > 0) console.log(`  … ${parked} archived (stitchmux fleet --all)`);
   }
-  for (const line of accountLines(
-    view.machines,
-    Date.now(),
-    fleetMachineProfiles(view.machines, machineProfiles(m, loadSessions(m))),
-  ))
-    console.log(line);
+  for (const line of accountLines(answer.accounts)) console.log(line);
   return 0; // unreachable machines are routine, never a failure exit
 }

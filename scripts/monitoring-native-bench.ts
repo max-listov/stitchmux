@@ -1,10 +1,14 @@
 import { spyOn } from 'bun:test';
-import * as childProcess from 'node:child_process';
-import { MONITORING_MAX_READERS, readMonitoringStatus } from '../src/monitoring-reader.ts';
+import childProcess from 'node:child_process';
+import {
+  MONITORING_MAX_READERS,
+  readMonitoringStatus,
+} from '../src/monitoring-reader.ts';
 
 // One resident process reading the existing daemon. No producer or supervised session is started.
 const seconds = Number(Bun.argv[2] ?? 900);
-if (!Number.isFinite(seconds) || seconds < 1) throw new Error('positive duration required');
+if (!Number.isFinite(seconds) || seconds < 1)
+  throw new Error('positive duration required');
 let execAttempts = 0;
 const forbidden = (): never => {
   execAttempts++;

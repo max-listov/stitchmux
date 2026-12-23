@@ -3,9 +3,13 @@ import { basename, join } from 'node:path';
 import { claudeProfile } from '../../agent/claude/profileRoot.ts';
 import { codexProfile } from '../../agent/codex/profileRoot.ts';
 import { expandHome } from '../../agent/launch/launchInputs.ts';
-import { extractDeclaredStdioMcpSpecs, readMcpOverlaySafe } from '../../runtime/mcpOverlay.ts';
+import {
+  extractDeclaredStdioMcpSpecs,
+  readMcpOverlaySafe,
+} from '../../runtime/mcpOverlay.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
+import { isJsonObject } from '../../util/record.ts';
 
 /**
  * Declared stdio MCP server specs loader and matcher for fail-closed sleep process-tree
@@ -81,9 +85,7 @@ function expandPath(raw: string, home = HOME): string {
 }
 
 function asObject(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
+  return isJsonObject(value) ? value : null;
 }
 
 function tryReadJson(path: string): Record<string, unknown> | null {
@@ -133,7 +135,9 @@ function scanMcpJsonDir(dir: string, out: DeclaredMcpSpec[], depth: number): voi
 }
 
 function enabledPluginKeys(userDir: string): Set<string> | null {
-  const enabledMap = asObject(tryReadJson(join(userDir, 'settings.json'))?.enabledPlugins);
+  const enabledMap = asObject(
+    tryReadJson(join(userDir, 'settings.json'))?.enabledPlugins,
+  );
   if (enabledMap === null) return null;
   const enabled = new Set<string>();
   for (const [pluginKey, active] of Object.entries(enabledMap)) {
@@ -148,7 +152,9 @@ function collectClaudePluginMcpSpecs(userDir: string, out: DeclaredMcpSpec[]): v
   const enabled = enabledPluginKeys(userDir);
   if (enabled === null || enabled.size === 0) return;
 
-  const pluginsMap = asObject(tryReadJson(join(pluginsRoot, 'installed_plugins.json'))?.plugins);
+  const pluginsMap = asObject(
+    tryReadJson(join(pluginsRoot, 'installed_plugins.json'))?.plugins,
+  );
   const scannedPaths = new Set<string>();
   if (pluginsMap !== null) {
     for (const key of enabled) {
@@ -222,7 +228,11 @@ export function loadDeclaredMcpSpecs(
   } else if (session.agent === 'antigravity') {
     specs.push(...extractDeclaredStdioMcpSpecs(m.antigravityMcpServers));
   }
-  if (m.stateDir !== undefined && session.name !== undefined && session.uuid !== undefined) {
+  if (
+    m.stateDir !== undefined &&
+    session.name !== undefined &&
+    session.uuid !== undefined
+  ) {
     specs.push(
       ...extractDeclaredStdioMcpSpecs(
         readMcpOverlaySafe(
@@ -256,7 +266,10 @@ function extractLauncherPackage(args: readonly string[]): string | null {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    if (arg === '--') return args[i + 1] ? stripPackageVersion(args[i + 1] as string) : null;
+    if (arg === '--') {
+      const named = args[i + 1];
+      return named ? stripPackageVersion(named) : null;
+    }
     if (arg.startsWith('--package=') || arg.startsWith('--from=')) {
       const value = arg.slice(arg.indexOf('=') + 1).trim();
       return value !== '' ? stripPackageVersion(value) : null;
@@ -295,7 +308,8 @@ function matchesDirectSpec(command: string, spec: DeclaredMcpSpec): boolean {
   const procBase = executableBase(argv0);
   const specBase = executableBase(spec.command);
   if (SHELL_NAMES.has(procBase) || SHELL_NAMES.has(specBase)) return false;
-  if (procBase !== specBase && tryRealpath(argv0) !== tryRealpath(spec.command)) return false;
+  if (procBase !== specBase && tryRealpath(argv0) !== tryRealpath(spec.command))
+    return false;
   const nonEmptyArgs = spec.args.map((arg) => arg.trim()).filter((arg) => arg !== '');
   if (nonEmptyArgs.length === 0 && GENERIC_RUNTIMES.has(specBase)) return false;
   const positionalArgs = nonEmptyArgs.filter((arg) => !arg.startsWith('-'));
@@ -316,16 +330,22 @@ function matchesLauncherSpec(command: string, spec: DeclaredMcpSpec): boolean {
   if (pkg === null || pkg.length < 2) return false;
   const procBase = executableBase(commandArgv0(command));
   if (!LAUNCHER_RUNTIMES.has(procBase)) return false;
-  const hasCacheMarker = LAUNCHER_CACHE_MARKERS.some((marker) => command.includes(marker));
+  const hasCacheMarker = LAUNCHER_CACHE_MARKERS.some((marker) =>
+    command.includes(marker),
+  );
   if (!hasCacheMarker && procBase !== specBase) return false;
   if (command.includes(pkg)) return true;
   const unscoped = pkg.includes('/') ? pkg.slice(pkg.indexOf('/') + 1) : pkg;
   return (
-    unscoped.length >= 4 && (command.includes(`/${unscoped}`) || command.includes(` ${unscoped}`))
+    unscoped.length >= 4 &&
+    (command.includes(`/${unscoped}`) || command.includes(` ${unscoped}`))
   );
 }
 
-export function matchesAnyMcpSpec(command: string, specs: readonly DeclaredMcpSpec[]): boolean {
+export function matchesAnyMcpSpec(
+  command: string,
+  specs: readonly DeclaredMcpSpec[],
+): boolean {
   return specs.some(
     (spec) => matchesDirectSpec(command, spec) || matchesLauncherSpec(command, spec),
   );

@@ -11,7 +11,10 @@ import { clipWidth, fmtTokens, sanitize } from '../../format.ts';
 const MAX_PLAN_STEPS_SHOWN = 4;
 const MAX_SUBAGENTS_SHOWN = 3;
 
-function stepGlyph(status: PlanStepStatus): { readonly glyph: string; readonly color: string } {
+function stepGlyph(status: PlanStepStatus): {
+  readonly glyph: string;
+  readonly color: string;
+} {
   switch (status) {
     case 'completed':
       return { glyph: '✓', color: 'green' };
@@ -59,11 +62,16 @@ export function panelsRowCount(
   showPlan: boolean,
   maxRows?: number,
 ): number {
-  const { planSteps, subagentRows } = allocatePanelSlices(plan, subagents, showPlan, maxRows);
+  const { planSteps, subagentRows } = allocatePanelSlices(
+    plan,
+    subagents,
+    showPlan,
+    maxRows,
+  );
   return (planSteps > 0 ? planSteps + 1 : 0) + (subagentRows > 0 ? subagentRows + 1 : 0);
 }
 
-export interface PanelsProps {
+interface PanelsProps {
   readonly plan: RuntimePlan | null;
   readonly subagents: readonly RuntimeSubagent[];
   readonly showPlan: boolean;
@@ -74,23 +82,32 @@ export interface PanelsProps {
 
 function PanelsImpl({ plan, subagents, showPlan, width, spin, maxRows }: PanelsProps) {
   const safeW = Math.max(20, width);
-  const { planSteps, subagentRows } = allocatePanelSlices(plan, subagents, showPlan, maxRows);
+  const { planSteps, subagentRows } = allocatePanelSlices(
+    plan,
+    subagents,
+    showPlan,
+    maxRows,
+  );
   const renderPlan = plan !== null && planSteps > 0;
   const renderSubagents = subagentRows > 0;
   if (!renderPlan && !renderSubagents) return null;
 
-  const doneCount = renderPlan ? plan.steps.filter((s) => s.status === 'completed').length : 0;
+  const doneCount = renderPlan
+    ? plan.steps.filter((s) => s.status === 'completed').length
+    : 0;
   const visibleSteps = renderPlan ? plan.steps.slice(0, planSteps) : [];
-  const hiddenSteps = renderPlan ? Math.max(0, plan.steps.length - visibleSteps.length) : 0;
+  const hiddenSteps = renderPlan
+    ? Math.max(0, plan.steps.length - visibleSteps.length)
+    : 0;
 
   const visibleSubs = renderSubagents ? subagents.slice(0, subagentRows) : [];
   const hiddenSubs = Math.max(0, subagents.length - visibleSubs.length);
 
   return (
-    <Box flexDirection="column" width={safeW}>
+    <Box flexDirection='column' width={safeW}>
       {renderPlan && (
-        <Box flexDirection="column" width={safeW}>
-          <Txt bold color="cyan">
+        <Box flexDirection='column' width={safeW}>
+          <Txt bold color='cyan'>
             {clipWidth(
               `Plan ${doneCount}/${plan.steps.length}${hiddenSteps > 0 ? ` (+${hiddenSteps} more)` : ''}`,
               safeW,
@@ -99,9 +116,10 @@ function PanelsImpl({ plan, subagents, showPlan, width, spin, maxRows }: PanelsP
           {visibleSteps.map((step, i) => {
             const g = stepGlyph(step.status);
             return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: Plan steps are ordered sequentially without separate ids.
               <Box key={i} height={1} width={safeW}>
-                <Txt color={g.color}>{` ${step.status === 'in_progress' ? spin : g.glyph} `}</Txt>
+                <Txt
+                  color={g.color}
+                >{` ${step.status === 'in_progress' ? spin : g.glyph} `}</Txt>
                 <Txt dim={step.status === 'completed' || step.status === 'skipped'}>
                   {clipWidth(sanitize(step.title), Math.max(8, safeW - 4))}
                 </Txt>
@@ -111,8 +129,8 @@ function PanelsImpl({ plan, subagents, showPlan, width, spin, maxRows }: PanelsP
         </Box>
       )}
       {renderSubagents && (
-        <Box flexDirection="column" width={safeW}>
-          <Txt bold color="magenta">
+        <Box flexDirection='column' width={safeW}>
+          <Txt bold color='magenta'>
             {clipWidth(
               `Subagents (${subagents.length})${hiddenSubs > 0 ? ` (+${hiddenSubs} more)` : ''}`,
               safeW,
@@ -123,7 +141,10 @@ function PanelsImpl({ plan, subagents, showPlan, width, spin, maxRows }: PanelsP
               sub.role ?? sub.typeName ?? sub.agentName ?? sub.conversationId.slice(0, 8);
             const active = sub.state === 'working';
             const step =
-              sub.activeStep?.summary ?? sub.activeStep?.toolName ?? sub.activeStep?.kind ?? null;
+              sub.activeStep?.summary ??
+              sub.activeStep?.toolName ??
+              sub.activeStep?.kind ??
+              null;
             const ctx =
               sub.context != null
                 ? ` ${fmtTokens(sub.context.usedTokens)}/${fmtTokens(sub.context.limitTokens)}`
@@ -139,7 +160,9 @@ function PanelsImpl({ plan, subagents, showPlan, width, spin, maxRows }: PanelsP
             return (
               <Box key={sub.conversationId} height={1} width={safeW}>
                 <Txt color={stateColor}>{active ? ` ${spin} ` : ' · '}</Txt>
-                <Txt dim={!active}>{clipWidth(sanitize(line), Math.max(8, safeW - 4))}</Txt>
+                <Txt dim={!active}>
+                  {clipWidth(sanitize(line), Math.max(8, safeW - 4))}
+                </Txt>
               </Box>
             );
           })}

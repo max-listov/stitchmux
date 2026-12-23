@@ -32,7 +32,9 @@ test('live syntax passes straight through', () => {
 
 test('free text is never mistaken for the flag — matching is verb-scoped and whole-token', () => {
   // A chat body may legitimately discuss the flag; `msg` is not the verb it belonged to.
-  expect(retiredNotice('msg', ['agent-a', 'the --then flag is gone, use msg'])).toBeNull();
+  expect(
+    retiredNotice('msg', ['agent-a', 'the --then flag is gone, use msg']),
+  ).toBeNull();
   // ...and a longer token that merely starts the same is not it.
   expect(retiredNotice('restart', ['agent-a', '--thenceforth'])).toBeNull();
   // Prose containing the token inside a larger argument is not a use of the flag either.

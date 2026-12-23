@@ -1,11 +1,10 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import type { EffortLevel } from '@anthropic-ai/claude-agent-sdk';
 import type { ClaudeSdkSession } from 'stitchkit/agent-executor/claude-sdk';
 import { findTranscriptInput } from 'stitchkit/agent-executor/claude-sdk';
 import type { AgentMessagePart } from 'stitchkit/agent-runtime';
 import { resolveMessageAttachments } from '../../../attachments/pins.ts';
 import { nativeTranscriptPath } from '../../../context/claude.ts';
-import { delegationStopped } from '../../../delegation/cancel.ts';
+import { delegationStopped } from '../../../delegation/stopRecord.ts';
 import {
   type RuntimeInput,
   readRuntimeInput,
@@ -13,9 +12,11 @@ import {
   writeRuntimeInput,
 } from '../../../runtime/input.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
-import { isRecord, str } from '../../transcript/normalize.ts';
+import { isRecord } from '../../../util/record.ts';
+import { str } from '../../transcript/normalize.ts';
 import { claudeExecutorProfile } from './driver.ts';
-import type { NativeProjection } from './projection.ts';
+import { effortSettings } from './models.ts';
+import type { ClaudeNativeProjection } from './projection.ts';
 
 function textsOf(entry: unknown): string[] {
   if (!isRecord(entry) || str(entry.type) !== 'user') return [];
@@ -123,7 +124,7 @@ async function buildTurnParts(
 export interface PickupTarget {
   m: MachineConfig;
   session: Session;
-  projection: NativeProjection;
+  projection: ClaudeNativeProjection;
   sdkSession: ClaudeSdkSession | null;
   selectModel: (model: string, turnId: string | null) => Promise<void>;
   setResolvedFiles: (files: Map<string, Uint8Array>) => void;
@@ -152,7 +153,11 @@ export class TurnPickup {
       this.dispatched = input.nativeId;
       await writeRuntimeInput(t.m, t.session, { ...input, phase: 'accepted' });
     } else if (input.phase !== 'uncertain') {
-      await writeRuntimeInput(t.m, t.session, { ...input, dispatchedAt, phase: 'uncertain' });
+      await writeRuntimeInput(t.m, t.session, {
+        ...input,
+        dispatchedAt,
+        phase: 'uncertain',
+      });
     }
   }
 
@@ -183,11 +188,10 @@ export class TurnPickup {
           if (options.model.model !== t.projection.selection?.model.model)
             await t.selectModel(options.model.model, input.nativeId);
           if (options.effort !== undefined)
-            await t.sdkSession?.applyFlagSettings({
-              effortLevel: options.effort as EffortLevel,
-            });
+            await t.sdkSession?.applyFlagSettings(effortSettings(options.effort));
         }
-        if (delegationStopped(t.m, t.session)) throw new Error('Delegated work has ended');
+        if (delegationStopped(t.m, t.session))
+          throw new Error('Delegated work has ended');
         const parts = await buildTurnParts(t.m, t.session, input, t.setResolvedFiles);
         await t.startTurn({
           turnId: input.nativeId,

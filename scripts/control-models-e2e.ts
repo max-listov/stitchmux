@@ -29,10 +29,15 @@ try {
   check(loadSessions(m).length === 0, 'Registry is not empty before discovery');
   const first = await client['model.list']({ runtime: 'codex', limit: 2 });
   check(
-    first.target === undefined && first.source.kind === 'host' && first.source.runtime === 'codex',
+    first.target === undefined &&
+      first.source.kind === 'host' &&
+      first.source.runtime === 'codex',
     'Host catalog invented a target',
   );
-  check(first.data.length === 2, `Expected a two-model first page, got ${first.data.length}`);
+  check(
+    first.data.length === 2,
+    `Expected a two-model first page, got ${first.data.length}`,
+  );
   check(
     typeof first.nextCursor === 'string' && first.nextCursor.length > 0,
     'Provider page did not continue',
@@ -57,7 +62,10 @@ try {
   check(full.nextCursor === null, 'Full page still reported a continuation cursor');
   check(full.data.length >= 4, 'Full catalog smaller than its own pagination');
   const defaults = full.data.filter((model) => model.isDefault);
-  check(defaults.length === 1, `Expected exactly one default model, got ${defaults.length}`);
+  check(
+    defaults.length === 1,
+    `Expected exactly one default model, got ${defaults.length}`,
+  );
   const safeKeys = [
     'id',
     'model',

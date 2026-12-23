@@ -24,7 +24,11 @@ function exactRead(fd: number, offset: number, length: number): Buffer {
 }
 
 /** Hash once per immutable inode state, then serve bounded ranges without rescanning the image. */
-export function previewBytes(path: string, reference: AttachmentReference, offset: number): Buffer {
+export function previewBytes(
+  path: string,
+  reference: AttachmentReference,
+  offset: number,
+): Buffer {
   const fd = openPrivate(path, constants.O_RDONLY);
   try {
     const before = stamp(fd);
@@ -35,7 +39,11 @@ export function previewBytes(path: string, reference: AttachmentReference, offse
     const cached = verified.get(path);
     if (cached?.stamp !== before || cached.digest !== reference.digest) {
       const digest = createHash('sha256');
-      for (let position = 0; position < reference.bytes; position += ATTACHMENT_LIMITS.chunkBytes) {
+      for (
+        let position = 0;
+        position < reference.bytes;
+        position += ATTACHMENT_LIMITS.chunkBytes
+      ) {
         digest.update(
           exactRead(
             fd,

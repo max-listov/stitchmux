@@ -1,22 +1,19 @@
 #!/usr/bin/env bun
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { readOwnedCodexStatus } from '../src/agent/codex/owned/status.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { processEnv } from '../src/env.ts';
 import { loadSessions } from '../src/session/registry.ts';
-import { hasSession, killSession, newSession } from '../src/tmux/tmux.ts';
+import { hasTmuxSession, killTmuxSession, newTmuxSession } from '../src/tmux/tmux.ts';
 import { declaredServiceFetch } from './control-client.ts';
 
-const configArgument = process.argv[2];
-if (
-  configArgument === undefined ||
-  !basename(dirname(configArgument)).startsWith('stitchmux-owned-probe-')
-)
+const config = resolve(process.argv[2] ?? '');
+if (!basename(dirname(config)).startsWith('stitchmux-owned-probe-'))
   throw new Error('Pass an isolated owned-runtime probe machine.json');
-const config = configArgument;
 const root = dirname(config);
 const cli = process.argv[3] ?? join(process.cwd(), 'src/cli.ts');
 const recipeId = 'provider-a';
@@ -34,7 +31,8 @@ function check(value: unknown, message: string): asserts value {
 
 const base = MachineConfigSchema.parse(JSON.parse(readFileSync(config, 'utf8')));
 check(
-  base.stateDir === join(root, 'state') && base.tmuxSocket?.startsWith('stitchmux-owned-'),
+  base.stateDir === join(root, 'state') &&
+    base.tmuxSocket?.startsWith('stitchmux-owned-'),
   'probe is not isolated',
 );
 check(
@@ -66,7 +64,7 @@ const environment: Record<string, string> = {
   STITCHMUX_CACHE_DIR: join(root, 'cache'),
   STITCHMUX_DATA_DIR: join(root, 'data'),
 };
-for (const [key, value] of Object.entries(process.env))
+for (const [key, value] of Object.entries(processEnv))
   if (value !== undefined && environment[key] === undefined) environment[key] = value;
 for (const key of [
   'STITCHMUX_SESSION',
@@ -114,14 +112,14 @@ async function writeMachine(machine: typeof base): Promise<void> {
 }
 
 async function restartDaemon(machine: typeof base): Promise<void> {
-  await killSession(machine, 'probe-daemon');
+  await killTmuxSession(machine, 'probe-daemon');
   await waitFor(
     'old daemon tmux session stopped',
-    async () => !(await hasSession(machine, 'probe-daemon')),
+    async () => !(await hasTmuxSession(machine, 'probe-daemon')),
     10_000,
   );
   await Bun.sleep(300);
-  await newSession(
+  await newTmuxSession(
     machine,
     'probe-daemon',
     root,
@@ -160,7 +158,10 @@ async function expectCode(run: () => Promise<unknown>, code: string): Promise<vo
     await run();
   } catch (error) {
     check(
-      typeof error === 'object' && error !== null && 'code' in error && error.code === code,
+      typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === code,
       `Expected ${code}, got ${String(error)}`,
     );
     return;
@@ -168,7 +169,8 @@ async function expectCode(run: () => Promise<unknown>, code: string): Promise<vo
   throw new Error(`Expected ${code}, call succeeded`);
 }
 
-let target: Awaited<ReturnType<(typeof remote)['session.create']>>['target'] | null = null;
+let target: Awaited<ReturnType<(typeof remote)['session.create']>>['target'] | null =
+  null;
 let archived = false;
 try {
   const createInput = {
@@ -181,7 +183,10 @@ try {
   const created = await remote['session.create'](createInput);
   target = created.target;
   const retried = await remote['session.create'](createInput);
-  check(!created.duplicate && retried.duplicate, 'same request did not reconcile as one create');
+  check(
+    !created.duplicate && retried.duplicate,
+    'same request did not reconcile as one create',
+  );
   check(
     JSON.stringify(created.target) === JSON.stringify(retried.target),
     'retry changed managed identity',
@@ -223,7 +228,10 @@ try {
     },
     45_000,
   );
-  check(row !== null && native !== null, 'recipe control projection remained unavailable');
+  check(
+    row !== null && native !== null,
+    'recipe control projection remained unavailable',
+  );
   for (const outward of [
     JSON.stringify(created),
     JSON.stringify(row),
@@ -231,12 +239,18 @@ try {
     ...payloads,
   ]) {
     check(!outward.includes(secret), 'secret value crossed the public control boundary');
-    check(!outward.includes(envFile), 'recipe env path crossed the public control boundary');
+    check(
+      !outward.includes(envFile),
+      'recipe env path crossed the public control boundary',
+    );
   }
-  const processArgv = Bun.spawnSync(['ps', '-p', String(before.providerPid), '-o', 'command='], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-  }).stdout.toString();
+  const processArgv = Bun.spawnSync(
+    ['ps', '-p', String(before.providerPid), '-o', 'command='],
+    {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  ).stdout.toString();
   check(!processArgv.includes(secret), 'secret value reached provider argv');
   check(
     processArgv.includes('MODEL_SERVICE_TOKEN'),
@@ -255,14 +269,16 @@ try {
   const after = readOwnedCodexStatus(activeMachine, session).snapshot;
   check(after?.threadId === session.uuid, 'recipe restart changed provider identity');
   check(
-    (await remote['session.get']({ target })).launchRecipe?.digest === created.launchRecipe.digest,
+    (await remote['session.get']({ target })).launchRecipe?.digest ===
+      created.launchRecipe.digest,
     'recipe restart changed safe metadata',
   );
 
   await restartDaemon(activeMachine);
   const daemonRetry = await remote['session.create'](createInput);
   check(
-    daemonRetry.duplicate && JSON.stringify(daemonRetry.target) === JSON.stringify(target),
+    daemonRetry.duplicate &&
+      JSON.stringify(daemonRetry.target) === JSON.stringify(target),
     'daemon restart did not reconcile the accepted identity',
   );
   check(
@@ -285,7 +301,7 @@ try {
   );
   check(
     loadSessions(activeMachine).length === registryBeforeUnknown &&
-      !(await hasSession(activeMachine, unknownName)),
+      !(await hasTmuxSession(activeMachine, unknownName)),
     'unknown recipe mutated registry or spawned a session',
   );
 
@@ -302,14 +318,18 @@ try {
   await restartDaemon(activeMachine);
   await expectCode(() => remote['session.create'](createInput), 'IDEMPOTENCY_CONFLICT');
   check(
-    loadSessions(activeMachine).find((item) => item.name === sessionName)?.uuid === session.uuid,
+    loadSessions(activeMachine).find((item) => item.name === sessionName)?.uuid ===
+      session.uuid,
     'changed recipe altered accepted identity',
   );
 
   activeMachine = MachineConfigSchema.parse({ ...activeMachine, launchRecipes: {} });
   await writeMachine(activeMachine);
   await restartDaemon(activeMachine);
-  await expectCode(() => remote['session.create'](createInput), 'LAUNCH_RECIPE_UNAVAILABLE');
+  await expectCode(
+    () => remote['session.create'](createInput),
+    'LAUNCH_RECIPE_UNAVAILABLE',
+  );
 
   activeMachine = MachineConfigSchema.parse({
     ...activeMachine,
@@ -343,5 +363,8 @@ try {
     }),
   );
 } finally {
-  if (target !== null && !archived) await remote['session.archive']({ target }).catch(() => {});
+  if (target !== null && !archived)
+    await remote['session.archive']({ target }).catch(() => {
+      // the probe may have archived it already
+    });
 }

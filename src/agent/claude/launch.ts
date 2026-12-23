@@ -15,7 +15,7 @@ import {
 } from '../launch/launchInputs.ts';
 import { providerLaunchEnv } from '../launch/sessionEnv.ts';
 import { buildPrompt } from '../prompt/managePrompt.ts';
-import { verifySessionProfile } from './namedProfiles.ts';
+import { declaredEnv, verifySessionProfile } from './namedProfiles.ts';
 import { CLAUDE_PROFILE_AUTH_ENV, claudeProfile } from './profileRoot.ts';
 
 export function preflight(m: MachineConfig): void {
@@ -30,14 +30,15 @@ export function preflight(m: MachineConfig): void {
  * the caller each loop). Per-session + fleet flags go straight in as array elements —
  * no shell, so weird flags like `--model claude-opus-4-8[1m]` are never glob-expanded.
  */
-export function buildArgv(
+export function buildClaudeArgv(
   s: Session,
   m: MachineConfig,
   cli: string,
   historyPresent: boolean,
 ): string[] {
   const resume = historyPresent ? ['--resume', s.uuid] : ['--session-id', s.uuid];
-  const flags = UID === 0 && !m.allowEscalatedUnderRoot ? stripDangerous(s.flags) : s.flags; // same rule, other route
+  const flags =
+    UID === 0 && !m.allowEscalatedUnderRoot ? stripDangerous(s.flags) : s.flags; // same rule, other route
   if (!m.claudeBin) {
     throw new Error('claude binary not configured — set claudeBin in machine.json');
   }
@@ -94,7 +95,8 @@ function settingsArg(m: MachineConfig, s: Session, cli: string): string[] {
   // scraping the pane. `hook-status` is SILENT (writes a file, no stdout) so it coexists on the Stop
   // event with the chat `stop-hook`, which owns the `{decision:block}` stdout channel — both run.
   const stopHooks: Array<{ type: string; command: string }> = [];
-  if (chatEnabledFor(s, m)) stopHooks.push({ type: 'command', command: `${cli} stop-hook` });
+  if (chatEnabledFor(s, m))
+    stopHooks.push({ type: 'command', command: `${cli} stop-hook` });
   stopHooks.push({ type: 'command', command: `${cli} hook-status` });
   settings.hooks = {
     UserPromptSubmit: [{ hooks: [{ type: 'command', command: `${cli} hook-status` }] }],
@@ -117,7 +119,11 @@ const ESCALATED_MODES = new Set(['bypassPermissions', 'dontAsk']);
  * and cannot drift between them. It names the AGENT as the blocker, because that is the truth: this
  * is not a stitchmux policy with a switch to flip — the switch it does have is named in the same breath.
  */
-export function escalationRefusal(mode: string, isRoot: boolean, allowed = false): string | null {
+export function escalationRefusal(
+  mode: string,
+  isRoot: boolean,
+  allowed = false,
+): string | null {
   if (!isRoot || allowed || !ESCALATED_MODES.has(mode)) return null;
   return (
     `'${mode}' cannot run under a root daemon — the agent itself refuses it there ` +
@@ -138,7 +144,11 @@ export function escalationRefusal(mode: string, isRoot: boolean, allowed = false
  * Undeclared, the downgrade stays as the last line of defence behind the refusal at the setting
  * surface, for a config edited by hand.
  */
-export function resolvePermissionMode(mode: string, isRoot: boolean, allowed = false): string {
+export function resolvePermissionMode(
+  mode: string,
+  isRoot: boolean,
+  allowed = false,
+): string {
   if (isRoot && !allowed && ESCALATED_MODES.has(mode)) return 'auto';
   return mode;
 }
@@ -150,14 +160,19 @@ export const SANDBOX_ENV = 'IS_SANDBOX';
 /** Same decision, same gate: the flag is escalation by another route, so it lives or dies with it. */
 function stripDangerous(flags: string[]): string[] {
   return flags.filter(
-    (f) => f !== '--dangerously-skip-permissions' && f !== '--allow-dangerously-skip-permissions',
+    (f) =>
+      f !== '--dangerously-skip-permissions' &&
+      f !== '--allow-dangerously-skip-permissions',
   );
 }
 
 /** What stitchmux itself puts into the child's environment — the identity pin and the chat capability.
  *  Everything else `launchEnv` touches (PATH, locale) is normalisation, not policy, so it is not
  *  part of the recipe a restart would change. */
-export function launchEnvKeys(m: MachineConfig, isRoot: boolean = UID === 0): readonly string[] {
+export function claudeLaunchEnvKeys(
+  m: MachineConfig,
+  isRoot: boolean = UID === 0,
+): readonly string[] {
   const keys = [...IDENTITY_ENV_KEYS];
   if (isRoot && m.allowEscalatedUnderRoot) keys.push(SANDBOX_ENV);
   return keys;
@@ -168,7 +183,10 @@ export function launchEnvKeys(m: MachineConfig, isRoot: boolean = UID === 0): re
  * Code context (so the child does not think it is nested), and without ANTHROPIC_API_KEY when an
  * OAuth login exists, so the login wins.
  */
-export function launchEnv(m: MachineConfig, session: Session): Record<string, string> {
+export function claudeLaunchEnv(
+  m: MachineConfig,
+  session: Session,
+): Record<string, string> {
   verifySessionProfile(m, session);
   // The environment is BUILT, not inherited: the recipe drops what the working directory's env files
   // leak in and applies the file this session actually declared. See agent/launch/sessionEnv.ts.
@@ -182,11 +200,14 @@ export function launchEnv(m: MachineConfig, session: Session): Record<string, st
   delete env.CLAUDE_CODE_ENTRYPOINT;
   const profile = claudeProfile(session, m);
   if (session.profile) {
-    for (const key of CLAUDE_PROFILE_AUTH_ENV) delete env[key];
+    // What the session declares is its own; a login of the launching process never reaches it.
+    const declared = declaredEnv(session);
+    for (const key of CLAUDE_PROFILE_AUTH_ENV)
+      if (!declared[key]?.trim()) delete env[key];
     env.HOME = HOME;
     if (profile.configDir !== null) env.CLAUDE_CONFIG_DIR = profile.configDir;
   }
-  // The profile is what the session DECLARED. An inherited value would put the agent's conversation,
+  // The profile is what the session is REGISTERED with. An inherited value would put the agent's conversation,
   // sign-in and settings in a place `claudeProfile` — and so every reader — does not look.
   if (profile.configDir === null) delete env.CLAUDE_CONFIG_DIR;
   if (hasOauthAccount(profile.globalConfigFile)) delete env.ANTHROPIC_API_KEY;
@@ -241,8 +262,10 @@ export function launchInputs(s: Session, m: MachineConfig): LaunchInput[] {
     {
       reason: 'mcp',
       label: `MCP servers: ${userConfig} (mcpServers) + ${projectMcp}`,
-      digest: mcpParts.every(([, d]) => d === null) ? null : digestOf(JSON.stringify(mcpParts)),
-      paths: mcpParts.filter(([, d]) => d !== null).map(([p]) => p.split('#')[0] as string),
+      digest: mcpParts.every(([, d]) => d === null)
+        ? null
+        : digestOf(JSON.stringify(mcpParts)),
+      paths: mcpParts.filter(([, d]) => d !== null).map(([p]) => p.replace(/#.*/s, '')),
     },
   ];
 }

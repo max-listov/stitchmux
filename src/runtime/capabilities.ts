@@ -23,6 +23,8 @@ export const RuntimeCapabilitiesSchema = z.object({
   delegation: z.boolean().optional(),
   sleep: z.boolean().optional(),
   modelCatalog: z.boolean(),
+  /** The model of a session in a terminal can be read with `model.list` and changed with `terminal.model`. */
+  terminalModel: z.boolean().optional(),
   modelSelection: z.boolean(),
   approval: z.boolean(),
   input: z.boolean(),
@@ -277,7 +279,8 @@ export interface RuntimeCapabilityOptions {
 }
 
 export function runtimeCapabilities(
-  session: Pick<Session, 'agent' | 'runtime'> & Partial<Pick<Session, 'delegation' | 'sandbox'>>,
+  session: Pick<Session, 'agent' | 'runtime'> &
+    Partial<Pick<Session, 'delegation' | 'sandbox'>>,
   options: RuntimeCapabilityOptions = {},
 ): DeclaredRuntimeCapabilities {
   const declared: DeclaredRuntimeCapabilities = capabilities[session.agent];
@@ -293,6 +296,7 @@ export function runtimeCapabilities(
       nativeStream: false,
       interrupt: false,
       ...unsupportedNativeOperations,
+      ...(session.agent === 'claude' ? { terminalModel: true } : {}),
       sleep: ['codex', 'claude'].includes(session.agent),
     };
   }
@@ -301,7 +305,8 @@ export function runtimeCapabilities(
     (options.processSandboxAvailable ?? session.delegation !== undefined);
   const delegationSupported =
     ['codex', 'claude'].includes(session.agent) || antigravityDelegationReady;
-  const delegatedAntigravity = session.agent === 'antigravity' && session.delegation !== undefined;
+  const delegatedAntigravity =
+    session.agent === 'antigravity' && session.delegation !== undefined;
   const sandboxedOpenCode = session.agent === 'opencode' && session.sandbox !== undefined;
   return {
     ...declared,

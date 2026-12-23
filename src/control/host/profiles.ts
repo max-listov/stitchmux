@@ -14,11 +14,20 @@ import {
   readAntigravityVersion,
 } from '../../agent/antigravity/preflight.ts';
 import { profileAccount } from '../../agent/claude/account.ts';
-import { namedClaudeProfiles } from '../../agent/claude/namedProfiles.ts';
+import { findClaudeProfile } from '../../agent/claude/namedProfiles.ts';
+import {
+  type ClaudeProfileEntry,
+  ClaudeProfilesSchema,
+  claudeProfileEntries,
+  claudeProfilesOf,
+  STOCK_PROFILE,
+} from '../../config/claudeProfileSchema.ts';
 import { readQuotaRecord } from '../../quota/store.ts';
 import { antigravityProfileEmail } from '../../quota/view.ts';
+import { profileNames } from '../../session/profileName.ts';
 import type { MachineConfig } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
+import { isJsonObject } from '../../util/record.ts';
 import { compareSemver } from '../../util/version.ts';
 import { profileAllowedForGrant } from '../grants/policy.ts';
 import type { AppGrantRecord } from '../grants/schema.ts';
@@ -29,7 +38,6 @@ import {
   canonicalProfilePath,
   effectiveMachineConfig,
   existingProfileDirectories,
-  setHostProviderBin,
   updateMachineConfigFile,
 } from './profileConfig.ts';
 import {
@@ -47,47 +55,52 @@ import {
   ProfileListResultSchema,
   type ProfileSelectorInput,
   ProfileSelectorInputSchema,
+  type ProfileUpdateInput,
+  ProfileUpdateInputSchema,
+  type ProfileUpdateResult,
+  ProfileUpdateResultSchema,
 } from './schema.ts';
 
-export { effectiveMachineConfig, setHostProviderBin };
-
 function assertGrantProfileAllowed(
+  m: MachineConfig,
   grant: AppGrantRecord | null,
   agent: ProfileAgent,
   profile: string,
 ): void {
-  if (grant !== null && !profileAllowedForGrant(grant, agent, profile)) {
+  if (grant !== null && !profileAllowedForGrant(m, grant, agent, profile)) {
     throw refusals.errors.FORBIDDEN({
       message: `App grant does not allow profile ${agent}:${profile}`,
     });
   }
 }
 
-function listClaudeEntries(m: MachineConfig): ProfileEntry[] {
-  return namedClaudeProfiles(m).map((profile) => {
-    const configFile =
-      profile.configDir === null
-        ? join(HOME, '.claude.json')
-        : join(profile.configDir, '.claude.json');
-    const dirExists =
-      profile.configDir === null
+function claudeEntry(m: MachineConfig, profile: ClaudeProfileEntry): ProfileEntry {
+  const { name, directory } = profile;
+  const configFile = join(directory ?? HOME, '.claude.json');
+  const email = profileAccount(configFile)?.label ?? null;
+  return {
+    agent: 'claude',
+    name,
+    source: directory === null ? 'default' : 'machine',
+    storage: directory === null ? 'default' : 'file',
+    directory,
+    directoryExists:
+      directory === null
         ? existsSync(join(HOME, '.claude')) || existsSync(configFile)
-        : existsSync(profile.configDir);
-    return {
-      agent: 'claude',
-      name: profile.name,
-      source: profile.source,
-      storage: profile.source === 'default' ? 'default' : 'file',
-      directory: profile.configDir,
-      directoryExists: dirExists,
-      email: profileAccount(configFile)?.label ?? null,
-    };
-  });
+        : existsSync(directory),
+    email,
+    label: profileNames(m).label('claude', directory, email),
+    ownLabel: profile.label !== null,
+  };
 }
 
 function listAntigravityEntries(m: MachineConfig): ProfileEntry[] {
+  const names = profileNames(m);
   return namedAntigravityProfiles(m).map((profile) => {
     const dataDir = antigravityProfileDataDir(m, profile);
+    const email = antigravityProfileEmail(dataDir, {
+      forceFileStorage: profile.storage === 'file',
+    });
     return {
       agent: 'antigravity',
       name: profile.name,
@@ -95,15 +108,16 @@ function listAntigravityEntries(m: MachineConfig): ProfileEntry[] {
       storage: profile.storage,
       directory: dataDir,
       directoryExists: existsSync(dataDir),
-      email: antigravityProfileEmail(dataDir, {
-        forceFileStorage: profile.storage === 'file',
-      }),
+      email,
+      label: names.label('antigravity', profile.dataDir, email),
+      ownLabel: false,
     };
   });
 }
 
 function listCodexEntries(m: MachineConfig): ProfileEntry[] {
   const dir = m.codexHome ?? join(HOME, '.codex');
+  const email = readQuotaRecord('codex:default')?.label ?? null;
   return [
     {
       agent: 'codex',
@@ -112,7 +126,9 @@ function listCodexEntries(m: MachineConfig): ProfileEntry[] {
       storage: 'default',
       directory: dir,
       directoryExists: existsSync(dir),
-      email: readQuotaRecord('codex:default')?.label ?? null,
+      email,
+      label: profileNames(m).label('codex', null, email),
+      ownLabel: false,
     },
   ];
 }
@@ -124,14 +140,16 @@ export function listHostProfiles(
 ): ProfileListResult {
   const input = ProfileListInputSchema.parse(rawInput);
   const all: ProfileEntry[] = [];
-  if (input.agent === undefined || input.agent === 'claude') all.push(...listClaudeEntries(m));
-  if (input.agent === undefined || input.agent === 'codex') all.push(...listCodexEntries(m));
+  if (input.agent === undefined || input.agent === 'claude')
+    all.push(...claudeProfileEntries(m).map((profile) => claudeEntry(m, profile)));
+  if (input.agent === undefined || input.agent === 'codex')
+    all.push(...listCodexEntries(m));
   if (input.agent === undefined || input.agent === 'antigravity')
     all.push(...listAntigravityEntries(m));
   const filtered =
     grant === null
       ? all
-      : all.filter((entry) => profileAllowedForGrant(grant, entry.agent, entry.name));
+      : all.filter((entry) => profileAllowedForGrant(m, grant, entry.agent, entry.name));
   return ProfileListResultSchema.parse({ profiles: filtered });
 }
 
@@ -142,7 +160,7 @@ export async function doctorHostProfile(
   signal?: AbortSignal,
 ): Promise<ProfileDoctorResult> {
   const input = ProfileSelectorInputSchema.parse(rawInput);
-  assertGrantProfileAllowed(grant, input.agent, input.profile);
+  assertGrantProfileAllowed(m, grant, input.agent, input.profile);
 
   if (input.agent === 'antigravity') {
     let binding: ReturnType<typeof selectAntigravityProfile>;
@@ -194,9 +212,11 @@ export async function doctorHostProfile(
   }
 
   if (input.agent === 'claude') {
-    const found = namedClaudeProfiles(m).find((p) => p.name === input.profile);
+    const found = findClaudeProfile(m, input.profile);
     if (!found) {
-      throw refusals.errors.NOT_FOUND({ message: `Unknown Claude profile: ${input.profile}` });
+      throw refusals.errors.NOT_FOUND({
+        message: `Unknown Claude profile: ${input.profile}`,
+      });
     }
     const executable = m.claudeBin && existsSync(m.claudeBin) ? m.claudeBin : null;
     const versionProbe =
@@ -205,17 +225,17 @@ export async function doctorHostProfile(
         : await probeProviderBinaryVersion('claude', executable, signal);
     const auth = await getHostProfileAuthStatus(m, grant, input, signal);
     const dirExists =
-      found.configDir === null
+      found.directory === null
         ? existsSync(join(HOME, '.claude')) || existsSync(join(HOME, '.claude.json'))
-        : existsSync(found.configDir);
+        : existsSync(found.directory);
     const error =
       versionProbe.error ?? auth.error ?? (auth.loggedIn === false ? 'signed out' : null);
     return ProfileDoctorResultSchema.parse({
       agent: 'claude',
       profile: input.profile,
-      source: found.source,
-      storage: found.source === 'default' ? 'default' : 'file',
-      directory: found.configDir,
+      source: found.directory === null ? 'default' : 'machine',
+      storage: found.directory === null ? 'default' : 'file',
+      directory: found.directory,
       directoryExists: dirExists,
       executable,
       version: versionProbe.version,
@@ -229,7 +249,9 @@ export async function doctorHostProfile(
   }
 
   if (input.profile !== 'default') {
-    throw refusals.errors.NOT_FOUND({ message: 'Codex supports only the default profile' });
+    throw refusals.errors.NOT_FOUND({
+      message: 'Codex supports only the default profile',
+    });
   }
   const codexDir = m.codexHome ?? join(HOME, '.codex');
   const executable = m.codexBin && existsSync(m.codexBin) ? m.codexBin : null;
@@ -238,7 +260,8 @@ export async function doctorHostProfile(
       ? { version: null, error: 'Codex CLI is not configured on this host' }
       : await probeProviderBinaryVersion('codex', executable, signal);
   const auth = await getHostProfileAuthStatus(m, grant, input, signal);
-  const error = versionProbe.error ?? auth.error ?? (auth.loggedIn === false ? 'signed out' : null);
+  const error =
+    versionProbe.error ?? auth.error ?? (auth.loggedIn === false ? 'signed out' : null);
   return ProfileDoctorResultSchema.parse({
     agent: 'codex',
     profile: 'default',
@@ -264,13 +287,15 @@ export async function createHostProfile(
   signal?: AbortSignal,
 ): Promise<ProfileCreateResult> {
   const input = ProfileCreateInputSchema.parse(rawInput);
-  assertGrantProfileAllowed(grant, input.agent, input.profile);
+  assertGrantProfileAllowed(m, grant, input.agent, input.profile);
   if (input.profile === 'default') {
-    throw refusals.errors.INVALID_INPUT({ message: 'Cannot create the reserved default profile' });
+    throw refusals.errors.INVALID_INPUT({
+      message: 'Cannot create the reserved default profile',
+    });
   }
   const existingNames =
     input.agent === 'claude'
-      ? new Set(namedClaudeProfiles(m).map((p) => p.name))
+      ? new Set(claudeProfileEntries(m).map((p) => p.name))
       : new Set(namedAntigravityProfiles(m).map((p) => p.name));
   if (existingNames.has(input.profile)) {
     throw refusals.errors.PRECONDITION_FAILED({
@@ -291,7 +316,8 @@ export async function createHostProfile(
   const existingDirs = existingProfileDirectories(m);
   if (existingDirs.has(canonicalTarget)) {
     throw refusals.errors.FORBIDDEN({
-      message: 'Profile directory conflicts with an existing or default profile directory',
+      message:
+        'Profile directory conflicts with an existing or default profile directory',
     });
   }
   if (grant !== null && input.directory !== undefined && !grant.profiles.includes('*')) {
@@ -309,21 +335,15 @@ export async function createHostProfile(
     m,
     (draft) => {
       if (input.agent === 'claude') {
-        const existing =
-          typeof draft.claudeProfiles === 'object' &&
-          draft.claudeProfiles !== null &&
-          !Array.isArray(draft.claudeProfiles)
-            ? { ...(draft.claudeProfiles as Record<string, string>) }
-            : {};
+        const existing = isJsonObject(draft.claudeProfiles)
+          ? { ...draft.claudeProfiles }
+          : {};
         existing[input.profile] = targetDir;
         draft.claudeProfiles = existing;
       } else {
-        const existing =
-          typeof draft.antigravityProfiles === 'object' &&
-          draft.antigravityProfiles !== null &&
-          !Array.isArray(draft.antigravityProfiles)
-            ? { ...(draft.antigravityProfiles as Record<string, { dataDir: string }>) }
-            : {};
+        const existing = isJsonObject(draft.antigravityProfiles)
+          ? { ...draft.antigravityProfiles }
+          : {};
         existing[input.profile] = { dataDir: targetDir };
         draft.antigravityProfiles = existing;
       }
@@ -334,7 +354,9 @@ export async function createHostProfile(
   const email =
     input.agent === 'claude'
       ? (profileAccount(join(targetDir, '.claude.json'))?.label ?? null)
-      : (antigravityAuthoritativeFileAccount(targetDir, { forceFileStorage: true })?.label ?? null);
+      : (antigravityAuthoritativeFileAccount(targetDir, { forceFileStorage: true })
+          ?.label ?? null);
+  const label = profileNames(m).label(input.agent, targetDir, email);
 
   return ProfileCreateResultSchema.parse({
     profile: {
@@ -345,8 +367,67 @@ export async function createHostProfile(
       directory: targetDir,
       directoryExists: existsSync(targetDir),
       email,
+      label,
+      ownLabel: false,
     },
     createdDirectory,
+    configFile,
+  });
+}
+
+/**
+ * Change what a Claude profile is called: its name, the label it is shown with, or both. Its
+ * directory stays, so its sessions go on as they are and are called by the new name at once.
+ */
+export async function updateHostProfile(
+  m: MachineConfig,
+  rawInput: ProfileUpdateInput,
+  signal?: AbortSignal,
+): Promise<ProfileUpdateResult> {
+  const input = ProfileUpdateInputSchema.parse(rawInput);
+  let changed: ClaudeProfileEntry | undefined;
+  const configFile = await updateMachineConfigFile(
+    m,
+    (draft) => {
+      // Read under the lock: another writer may have changed the list since `m` was loaded.
+      const profiles = ClaudeProfilesSchema.optional().safeParse(draft.claudeProfiles);
+      if (!profiles.success)
+        throw refusals.errors.CORRUPT_STATE({
+          message: 'claudeProfiles in machine.json is invalid',
+        });
+      const entries = claudeProfileEntries({ claudeProfiles: profiles.data });
+      const current = findClaudeProfile({ claudeProfiles: profiles.data }, input.profile);
+      if (current === undefined)
+        throw refusals.errors.NOT_FOUND({
+          message: `Unknown Claude profile: ${input.profile}`,
+        });
+      const next: ClaudeProfileEntry = {
+        ...current,
+        name: input.name ?? current.name,
+        label: input.label === undefined ? current.label : input.label,
+      };
+      if (next.name === STOCK_PROFILE && next.directory !== null)
+        throw refusals.errors.INVALID_INPUT({
+          message: `The name ${STOCK_PROFILE} belongs to the login Claude uses by itself`,
+        });
+      if (
+        entries.some(
+          ({ name, directory }) => name === next.name && directory !== next.directory,
+        )
+      )
+        throw refusals.errors.PRECONDITION_FAILED({
+          message: `Profile claude:${next.name} already exists`,
+        });
+      changed = next;
+      draft.claudeProfiles = claudeProfilesOf(
+        entries.map((entry) => (entry.directory === next.directory ? next : entry)),
+      );
+    },
+    signal,
+  );
+  if (changed === undefined) throw new Error('The profile was not updated');
+  return ProfileUpdateResultSchema.parse({
+    profile: claudeEntry(effectiveMachineConfig(m), changed),
     configFile,
   });
 }

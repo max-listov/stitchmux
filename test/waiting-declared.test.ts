@@ -58,6 +58,7 @@ test('a peer too old to report the field does not fail the parse of its row', ()
   // peer would take every row in the fleet down with it.
   expect(row.waitingFor).toBeNull();
   expect(
-    RemoteSessionSchema.parse({ name: 'agent-A', waitingFor: 'host-B:agent-B' }).waitingFor,
+    RemoteSessionSchema.parse({ name: 'agent-A', waitingFor: 'host-B:agent-B' })
+      .waitingFor,
   ).toBe('host-B:agent-B');
 });

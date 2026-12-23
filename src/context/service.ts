@@ -89,7 +89,9 @@ export async function readNativeHistory(
         signal.throwIfAborted();
         const response = readHistoryMailbox(m, s);
         if (response?.id !== request.id)
-          throw refusals.errors.HISTORY_UNAVAILABLE({ message: 'Native history request changed' });
+          throw refusals.errors.HISTORY_UNAVAILABLE({
+            message: 'Native history request changed',
+          });
         if (response.state === 'complete' && response.page !== null) return response.page;
         if (response.state === 'failed') {
           if (response.error === 'HISTORY_CURSOR')
@@ -103,7 +105,9 @@ export async function readNativeHistory(
         await Bun.sleep(20);
       }
       throwIfInactiveNativeSessionAfterWait(m, s, wasRegistered);
-      throw refusals.errors.HISTORY_UNAVAILABLE({ message: 'Native history deadline exceeded' });
+      throw refusals.errors.HISTORY_UNAVAILABLE({
+        message: 'Native history deadline exceeded',
+      });
     },
     'native history reader',
     undefined,
@@ -121,7 +125,9 @@ export async function compactNativeContext(
   privateRuntimeDirectory(managedRuntimeRoot(m, s));
   return withNativeAdmission(m, s, () =>
     withContextJournal(m, s, async (journal, persist) => {
-      const prior = journal.operations.find((row) => row.operationId === parsed.operationId);
+      const prior = journal.operations.find(
+        (row) => row.operationId === parsed.operationId,
+      );
       if (prior) {
         if (prior.generation !== parsed.generation)
           throw refusals.errors.CONTEXT_CONFLICT({
@@ -168,7 +174,8 @@ export async function compactNativeContext(
   );
 }
 export const readContextOperation = (m: MachineConfig, s: Session, operationId: string) =>
-  readContextJournal(m, s).operations.find((row) => row.operationId === operationId) ?? null;
+  readContextJournal(m, s).operations.find((row) => row.operationId === operationId) ??
+  null;
 
 /** Deprecated history-only rollback and workspace-changing revert are not safe substitutes. */
 export function refuseNativeRollback(): never {

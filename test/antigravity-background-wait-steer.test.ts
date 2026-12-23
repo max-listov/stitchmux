@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ExecutorDelta } from 'stitchkit/agent-executor';
+import { z } from 'zod';
 import {
   AntigravityBackgroundTracker,
   extractAntigravityBackgroundTaskInfo,
@@ -53,7 +54,12 @@ test('AntigravityBackgroundWaitTracker enforces fail-closed positive and negativ
     const reader = new TranscriptTailStepReader();
     expect(reader.read(transcript)).toEqual({
       exists: true,
-      step: { stepIndex: 1, type: 'PLANNER_RESPONSE', status: 'DONE', hasToolCalls: false },
+      step: {
+        stepIndex: 1,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        hasToolCalls: false,
+      },
     });
     expect(reader.read(join(dir, 'missing.jsonl'))).toEqual({ exists: false });
 
@@ -470,7 +476,8 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
     for (let i = 0; i < 40; i++) {
       await owner.tick();
       m2ParkedSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      if (m2ParkedSnap?.state === 'idle' && m2ParkedSnap.turn?.status === 'completed') break;
+      if (m2ParkedSnap?.state === 'idle' && m2ParkedSnap.turn?.status === 'completed')
+        break;
       await Bun.sleep(20);
     }
     expect(m2ParkedSnap?.state).toBe('idle');
@@ -506,10 +513,16 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
     const events = readFileSync(stateFile, 'utf8')
       .trim()
       .split('\n')
-      .map((line) => JSON.parse(line) as { event: string; text?: string });
+      .map((line) =>
+        z
+          .looseObject({ event: z.string(), text: z.string().optional() })
+          .parse(JSON.parse(line)),
+      );
     expect(events.filter((e) => e.event === 'cancel')).toHaveLength(0);
     expect(
-      events.some((e) => e.event === 'prompt' && e.text?.includes('CONCURRENT_USER_FOLLOWUP')),
+      events.some(
+        (e) => e.event === 'prompt' && e.text?.includes('CONCURRENT_USER_FOLLOWUP'),
+      ),
     ).toBe(true);
 
     // 4. Negative control: synchronous tool call (no assistant text, GENERIC RUNNING) stays working.
@@ -532,7 +545,7 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
     }
     expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.state).toBe('idle');
 
-    // 5. Negative control: incompatible ACP agent refusing concurrent steer settles M5 as failed
+    // 5. Negative control: incompatible ACP agent refusing concurrent steer settles the message as failed
     // cleanly instead of wedging input.json.
     const m4 = buildEnvelope(sender, target, 'REFUSE_STEER_HOLD', { defer: false });
     await appendMessageOnce(f.m, m4);
@@ -549,8 +562,10 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
     }
     expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.state).toBe('idle');
 
-    const m5 = buildEnvelope(sender, target, 'TRIGGER_STEER_REFUSAL', { defer: true });
-    await appendMessageOnce(f.m, m5);
+    const refused = buildEnvelope(sender, target, 'TRIGGER_STEER_REFUSAL', {
+      defer: true,
+    });
+    await appendMessageOnce(f.m, refused);
     expect(await deliverOnce()).toBe(1);
     // Keep the acceptance write in flight while the fake ACP server refuses the steer.
     // Publishing the failure first would let a late acceptance erase the terminal receipt.
@@ -582,7 +597,7 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
       }
       expect(refusedSnap?.turn?.status).toBe('failed');
       expect(readRuntimeInput(f.m, admitted)?.terminal).toBe('failed');
-      expect(readRuntimeInput(f.m, admitted)?.messageId).toBe(m5.id);
+      expect(readRuntimeInput(f.m, admitted)?.messageId).toBe(refused.id);
       expect(overlapped).toBe(false);
       expect(slow).toHaveBeenCalled();
     } finally {
@@ -873,7 +888,9 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
 
     // 1. Negative control: synchronous run_command (even with assistant text & PLANNER_RESPONSE DONE,
     //    but NO background-task GENERIC DONE in transcript.jsonl) stays working and never creates backgroundTasks.
-    const mSync = buildEnvelope(sender, target, 'SYNC_CMD_WITH_TEXT_HOLD', { defer: false });
+    const mSync = buildEnvelope(sender, target, 'SYNC_CMD_WITH_TEXT_HOLD', {
+      defer: false,
+    });
     await appendMessageOnce(f.m, mSync);
     expect(await deliverOnce()).toBe(1);
     await owner.tick();
@@ -941,10 +958,15 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
       cli: 'stitchmux',
       bundleInfo: { digest: 'ffffffffffffffff', mtimeMs: 2_000 },
     });
-    expect(handoverVerdict).toEqual({ eligible: false, reason: 'active-background-tasks' });
+    expect(handoverVerdict).toEqual({
+      eligible: false,
+      reason: 'active-background-tasks',
+    });
 
     // Queued deferred message delivers immediately via concurrent steerTurn without cancelling bg-cmd-1.
-    const mFollowup = buildEnvelope(sender, target, 'STEER_DURING_BG_CMD', { defer: true });
+    const mFollowup = buildEnvelope(sender, target, 'STEER_DURING_BG_CMD', {
+      defer: true,
+    });
     await appendMessageOnce(f.m, mFollowup);
     expect(await deliverOnce()).toBe(1);
     await owner.tick();
@@ -961,7 +983,9 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
       finalSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (
         finalSnap?.state === 'idle' &&
-        finalSnap.backgroundTasks?.some((t) => t.callId === 'bg-cmd-1' && t.state === 'exited')
+        finalSnap.backgroundTasks?.some(
+          (t) => t.callId === 'bg-cmd-1' && t.state === 'exited',
+        )
       ) {
         break;
       }
@@ -977,7 +1001,11 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
     const events = readFileSync(stateFile, 'utf8')
       .trim()
       .split('\n')
-      .map((line) => JSON.parse(line) as { event: string; text?: string });
+      .map((line) =>
+        z
+          .looseObject({ event: z.string(), text: z.string().optional() })
+          .parse(JSON.parse(line)),
+      );
     expect(events.filter((e) => e.event === 'cancel')).toHaveLength(0);
     expect(
       events.some((e) => e.event === 'prompt' && e.text?.includes('STEER_DURING_BG_CMD')),

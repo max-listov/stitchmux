@@ -1,5 +1,8 @@
 import { join } from 'node:path';
-import type { DiagnosticJournalFailure, DiagnosticJournalLimits } from 'stitchkit/application';
+import type {
+  DiagnosticJournalFailure,
+  DiagnosticJournalLimits,
+} from 'stitchkit/application';
 import { createDiagnosticJournal } from 'stitchkit/application/diagnostic-journal';
 import { z } from 'zod';
 import type { MachineConfig } from '../types.ts';
@@ -31,7 +34,9 @@ export const RuntimeJournalEventSchema = z
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
     generation: z.uuid().optional(),
-    outcome: z.enum(['success', 'failed', 'interrupted', 'held', 'unavailable']).optional(),
+    outcome: z
+      .enum(['success', 'failed', 'interrupted', 'held', 'unavailable'])
+      .optional(),
     omitted: z.int().nonnegative().optional(),
   })
   .strict();

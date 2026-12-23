@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { processEnv } from '../src/env.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { LOG_FILE } from '../src/util/log.ts';
@@ -12,15 +13,21 @@ export async function verifyRuntimeConfidentiality(
   root: string,
   cli: string,
 ): Promise<void> {
-  const fixture = process.env.NATIVE_RUNTIME_PROBE_SECRET;
-  if (!fixture || readFileSync(join(root, 'workspace', 'env-check.txt'), 'utf8') !== 'CHECKED')
+  const fixture = processEnv.NATIVE_RUNTIME_PROBE_SECRET;
+  if (
+    !fixture ||
+    readFileSync(join(root, 'workspace', 'env-check.txt'), 'utf8') !== 'CHECKED'
+  )
     throw new Error('The isolated provider did not prove its fixture environment');
   const snapshot = readManagedRuntimeStatus(m, session).snapshot;
   if (!snapshot) throw new Error('No exact live provider for argv proof');
-  const argv = Bun.spawnSync(['ps', '-p', String(snapshot.providerPid), '-o', 'command='], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const argv = Bun.spawnSync(
+    ['ps', '-p', String(snapshot.providerPid), '-o', 'command='],
+    {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   if (argv.exitCode !== 0) throw new Error('Native process argv could not be inspected');
   const evidence = [
     JSON.stringify(publicFrame),
@@ -36,7 +43,8 @@ export async function verifyRuntimeConfidentiality(
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  if (version.exitCode !== 0) throw new Error('Executed runtime version could not be verified');
+  if (version.exitCode !== 0)
+    throw new Error('Executed runtime version could not be verified');
   console.log(
     JSON.stringify({
       phase: 'installed-runtime-confidentiality',

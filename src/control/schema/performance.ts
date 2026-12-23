@@ -1,9 +1,8 @@
-import { defineContract } from 'stitchkit/contract';
 import { z } from 'zod';
 import { DaemonPerformanceSchema } from '../../monitoring/performanceSchema.ts';
+import { defineContract, EmptyInputSchema } from './define.ts';
 import { externalListContract } from './externalList.ts';
 
-export const PerformanceReadSchema = z.object({}).strict();
 export const PerformanceConfigureSchema = z
   .object({ enabled: z.boolean(), reset: z.boolean().optional() })
   .strict();
@@ -14,7 +13,7 @@ export const performanceContract = defineContract(externalListContract.meta, {
     path: '/daemon/performance',
     effect: 'read',
     desc: 'Read daemon CPU windows without changing collection',
-    input: PerformanceReadSchema,
+    input: EmptyInputSchema,
     output: DaemonPerformanceSchema,
     expose: ['HTTP', 'CLI', 'MCP'],
     tool: { name: 'performance' },

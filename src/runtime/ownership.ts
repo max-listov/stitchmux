@@ -21,7 +21,8 @@ const OwnershipSchema = z
     baseline: z.array(ProcessIdentitySchema).max(256),
   })
   .strict();
-const path = (m: MachineConfig, s: Session) => join(managedRuntimeRoot(m, s), 'owned-process.json');
+const path = (m: MachineConfig, s: Session) =>
+  join(managedRuntimeRoot(m, s), 'owned-process.json');
 /** Recorded by the process that actually spawned the provider, never reconstructed from a name. */
 export async function registerRuntimeOwnership(
   m: MachineConfig,

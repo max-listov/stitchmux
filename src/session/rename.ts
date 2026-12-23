@@ -1,4 +1,11 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { clearChatCredential } from '../chat/auth.ts';
 import { commitCursors } from '../chat/cursors.ts';
@@ -11,7 +18,8 @@ import { managedRuntimeRoot, readManagedRuntimeStatus } from '../runtime/status.
 import type { MachineConfig, Session } from '../types.ts';
 import { log } from '../util/log.ts';
 import { clearConversationSeen } from './conversationSeen.ts';
-import { directSupervisorPath, isSessionHostRunning, stopSessionHost } from './host.ts';
+import { directSupervisorPath } from './directHost.ts';
+import { isSessionHostRunning, stopSessionHost } from './host.ts';
 import { clearLifecycleBlock } from './lifecycleBlocks.ts';
 import { loadPendingRows } from './pendingStore.ts';
 import { recoverPromotionsUnlocked } from './promotion.ts';
@@ -97,7 +105,11 @@ async function migrateChatCursors(
  * registration. Caller holds `registry.lock` and has verified `newName` exists in neither ready
  * sessions nor pending creates, so nothing under `newRoot` belongs to a live session.
  */
-function clearDeadTargetRuntimeDir(m: MachineConfig, previous: Session, renamed: Session): void {
+function clearDeadTargetRuntimeDir(
+  m: MachineConfig,
+  previous: Session,
+  renamed: Session,
+): void {
   const oldRoot = managedRuntimeRoot(m, previous);
   const newRoot = managedRuntimeRoot(m, renamed);
   if (oldRoot === newRoot || !existsSync(newRoot)) return;
@@ -107,7 +119,11 @@ function clearDeadTargetRuntimeDir(m: MachineConfig, previous: Session, renamed:
   }
 }
 
-function migrateManagedRuntimeDir(m: MachineConfig, previous: Session, renamed: Session): void {
+function migrateManagedRuntimeDir(
+  m: MachineConfig,
+  previous: Session,
+  renamed: Session,
+): void {
   const oldRoot = managedRuntimeRoot(m, previous);
   const newRoot = managedRuntimeRoot(m, renamed);
   if (oldRoot === newRoot) return;
@@ -182,9 +198,14 @@ export async function renameRegisteredSession(
       const current = loadSessions(m);
       const existing = findSession(current, oldName);
       if (existing === undefined) {
-        throw refusals.errors.NOT_FOUND({ message: `Session '${oldName}' is not registered` });
+        throw refusals.errors.NOT_FOUND({
+          message: `Session '${oldName}' is not registered`,
+        });
       }
-      if (options.expectedThreadId !== undefined && existing.uuid !== options.expectedThreadId) {
+      if (
+        options.expectedThreadId !== undefined &&
+        existing.uuid !== options.expectedThreadId
+      ) {
         throw refusals.errors.IDENTITY_MISMATCH({
           message: `Session '${oldName}' thread identity does not match`,
         });

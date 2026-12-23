@@ -1,30 +1,34 @@
-import { createReadStream } from 'node:fs';
 import { basename } from 'node:path';
-import { isRecord, str } from '../../agent/transcript/normalize.ts';
-import { iterateStreamLines } from '../../util/readLines.ts';
+import { z } from 'zod';
+import { str } from '../../agent/transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
 import type { UsageSpeed } from '../summarySchema.ts';
+import { readAppended } from './appended.ts';
 import {
   isNonZeroTotals,
-  MAX_JSONL_LINE_BYTES,
   mergeDuplicateRecords,
   nonNegInt,
   parseTimestampMs,
   type ScannedFileOutcome,
   type ScannedUsageRecord,
-  YieldTimer,
 } from './types.ts';
 
 export const CLAUDE_PARSER_VERSION = 2;
 const CLAUDE_USAGE_MARKERS = ['"usage"'] as const;
 
-function extractCacheCreation1h(usage: Record<string, unknown>, totalCacheWrite: number): number {
+function extractCacheCreation1h(
+  usage: Record<string, unknown>,
+  totalCacheWrite: number,
+): number {
   const split = isRecord(usage.cache_creation) ? usage.cache_creation : null;
   if (!split) return 0;
   return Math.min(totalCacheWrite, nonNegInt(split.ephemeral_1h_input_tokens));
 }
 
 function extractReasoning(usage: Record<string, unknown>, outputTokens: number): number {
-  const details = isRecord(usage.output_tokens_details) ? usage.output_tokens_details : null;
+  const details = isRecord(usage.output_tokens_details)
+    ? usage.output_tokens_details
+    : null;
   if (!details) return 0;
   return Math.min(outputTokens, nonNegInt(details.thinking_tokens));
 }
@@ -44,7 +48,7 @@ function finiteNonNeg(value: unknown): number | null {
  * Parse one Claude JSONL line into zero or more normalized usage records (primary executor + any
  * nested `advisor_message` iterations). Returns `null` when a usage-bearing JSON line is malformed.
  */
-export function parseClaudeUsageLine(
+function parseClaudeUsageLine(
   line: string,
   fallbackSessionId: string,
   lineNumber: number,
@@ -97,7 +101,10 @@ export function parseClaudeUsageLine(
   };
 
   const out: ScannedUsageRecord[] = [];
-  if (isNonZeroTotals(primaryTotals) || (reportedCostUsd !== null && reportedCostUsd > 0)) {
+  if (
+    isNonZeroTotals(primaryTotals) ||
+    (reportedCostUsd !== null && reportedCostUsd > 0)
+  ) {
     out.push({
       dedupeKey: baseKey,
       provider: 'claude',
@@ -146,55 +153,39 @@ export function parseClaudeUsageLine(
 }
 
 /**
- * Stream-scan one Claude `.jsonl` transcript file into deduplicated usage records.
- * Within a file, repeated streaming snapshots sharing `message.id`/`requestId` merge via per-channel
- * maximum so final `output_tokens` always wins over early streaming chunks.
+ * Scan one Claude `.jsonl` transcript into deduplicated usage records, only what was added to it
+ * since `cursorJson` when there is one. Within a file, repeated streaming snapshots sharing
+ * `message.id`/`requestId` merge via per-channel maximum so final `output_tokens` always wins over
+ * early streaming chunks.
  */
 export async function scanClaudeFile(
   filePath: string,
+  cursorJson: string | null = null,
   signal?: AbortSignal,
 ): Promise<ScannedFileOutcome> {
   const fallbackSession = basename(filePath, '.jsonl');
   const byKey = new Map<string, ScannedUsageRecord>();
-  let malformed = 0;
-  let lineNumber = 0;
-  const yielder = new YieldTimer();
-
-  signal?.throwIfAborted();
-  const stream = createReadStream(filePath, { highWaterMark: 64 * 1024 });
-  try {
-    for await (const item of iterateStreamLines(stream, {
-      signal,
-      maxLineBytes: MAX_JSONL_LINE_BYTES,
-      markers: CLAUDE_USAGE_MARKERS,
-    })) {
-      signal?.throwIfAborted();
-      lineNumber++;
-      if (item.oversized) {
-        if (item.matchedMarkers.has('"usage"')) malformed++;
-        await yielder.maybeYield(signal);
-        continue;
+  const reading = await readAppended(filePath, cursorJson, {
+    fresh: () => ({}),
+    state: z.object({}),
+    markers: CLAUDE_USAGE_MARKERS,
+    signal,
+    line: (item, number) => {
+      if (item.oversized) return item.matchedMarkers.has('"usage"');
+      const parsed = parseClaudeUsageLine(item.text, fallbackSession, number);
+      if (parsed === 'malformed') return true;
+      for (const rec of parsed) {
+        const existing = byKey.get(rec.dedupeKey);
+        byKey.set(rec.dedupeKey, existing ? mergeDuplicateRecords(existing, rec) : rec);
       }
-      const line = item.text;
-      if (!line.includes('"usage"')) {
-        if ((lineNumber & 255) === 0) await yielder.maybeYield(signal);
-        continue;
-      }
-      const parsed = parseClaudeUsageLine(line, fallbackSession, lineNumber);
-      if (parsed === 'malformed') {
-        malformed++;
-      } else {
-        for (const rec of parsed) {
-          const existing = byKey.get(rec.dedupeKey);
-          byKey.set(rec.dedupeKey, existing ? mergeDuplicateRecords(existing, rec) : rec);
-        }
-      }
-      await yielder.maybeYield(signal);
-    }
-    signal?.throwIfAborted();
-  } finally {
-    stream.destroy();
-  }
-
-  return { records: [...byKey.values()], malformed };
+      return false;
+    },
+  });
+  const { malformed, appended } = reading;
+  return {
+    records: [...byKey.values()],
+    malformed,
+    cursorJson: reading.cursorJson,
+    appended,
+  };
 }

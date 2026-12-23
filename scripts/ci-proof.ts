@@ -1,4 +1,6 @@
 #!/usr/bin/env bun
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { processEnv } from '../src/env.ts';
 /**
  * Fail-closed exact-SHA CI proof planner for `.github/workflows/ci.yml`.
  *
@@ -12,10 +14,10 @@
  *   (never `skipped`).
  * - Any GitHub API error on `push` falls back fail-safe to `runChecks: true`.
  */
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { isRecord } from '../src/util/record.ts';
 import { parseTestTimingsMap } from './testShares.ts';
 
-export const REQUIRED_VERIFICATION_JOBS = ['ci', 'darwin-native', 'smoke'] as const;
+const REQUIRED_VERIFICATION_JOBS = ['ci', 'darwin-native', 'smoke'] as const;
 const ALLOWED_PROOF_EVENTS = new Set(['workflow_dispatch', 'push']);
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -65,12 +67,9 @@ export interface CiProofQuery {
   }): Promise<readonly WorkflowJobRecord[]>;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 export function parseWorkflowRuns(raw: unknown): WorkflowRunRecord[] {
-  const list = isRecord(raw) && Array.isArray(raw.workflow_runs) ? raw.workflow_runs : raw;
+  const list =
+    isRecord(raw) && Array.isArray(raw.workflow_runs) ? raw.workflow_runs : raw;
   if (!Array.isArray(list)) {
     throw new Error('GitHub workflow runs response is not an array');
   }
@@ -143,7 +142,10 @@ export function runProvesExactSha(jobs: readonly WorkflowJobRecord[]): {
           reason: `job 'ci' ran on [${job.labels.join(', ')}] instead of an Ubuntu Linux runner`,
         };
       }
-      if (required === 'darwin-native' && !job.labels.some((label) => /^macos-/i.test(label))) {
+      if (
+        required === 'darwin-native' &&
+        !job.labels.some((label) => /^macos-/i.test(label))
+      ) {
         return {
           ok: false,
           reason: `job 'darwin-native' ran on [${job.labels.join(', ')}] instead of a macOS runner`,
@@ -151,7 +153,10 @@ export function runProvesExactSha(jobs: readonly WorkflowJobRecord[]): {
       }
     }
   }
-  return { ok: true, reason: 'ci (ubuntu), darwin-native (macos), and smoke all succeeded' };
+  return {
+    ok: true,
+    reason: 'ci (ubuntu), darwin-native (macos), and smoke all succeeded',
+  };
 }
 
 export async function decideCiProof(
@@ -192,7 +197,9 @@ export async function decideCiProof(
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    log(`ci-proof: failed to list workflow runs; falling back to full verification (${detail})`);
+    log(
+      `ci-proof: failed to list workflow runs; falling back to full verification (${detail})`,
+    );
     return {
       runChecks: true,
       reusedRunId: null,
@@ -218,7 +225,9 @@ export async function decideCiProof(
       jobs = await query.listJobs({ repository: input.repository, runId: run.id });
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      log(`ci-proof: failed to inspect jobs of run ${run.id}; skipping candidate (${detail})`);
+      log(
+        `ci-proof: failed to inspect jobs of run ${run.id}; skipping candidate (${detail})`,
+      );
       continue;
     }
     const verdict = runProvesExactSha(jobs);
@@ -282,7 +291,7 @@ async function runGhApiJson(endpoint: string, timeoutMs: number): Promise<unknow
   }
 }
 
-export function createGhApiQuery(timeoutMs = DEFAULT_API_TIMEOUT_MS): CiProofQuery {
+function createGhApiQuery(timeoutMs = DEFAULT_API_TIMEOUT_MS): CiProofQuery {
   return {
     async listRuns({ repository, workflow, sha }) {
       const raw = await runGhApiJson(
@@ -326,8 +335,8 @@ if (import.meta.main) {
       process.exit(2);
     }
     const result = validateTimingsFile(filePath);
-    if (process.env.GITHUB_OUTPUT) {
-      writeGithubOutput(process.env.GITHUB_OUTPUT, {
+    if (processEnv.GITHUB_OUTPUT) {
+      writeGithubOutput(processEnv.GITHUB_OUTPUT, {
         present: result.valid ? 'true' : 'false',
       });
     }
@@ -335,18 +344,22 @@ if (import.meta.main) {
     process.exit(0);
   }
 
-  const event = process.env.CI_EVENT ?? process.env.GITHUB_EVENT_NAME ?? '';
-  const sha = (process.env.CI_HEAD_SHA ?? process.env.GITHUB_SHA ?? '').trim();
-  const currentRunId = Number(process.env.CI_RUN_ID ?? process.env.GITHUB_RUN_ID ?? '0');
-  const repository = (process.env.CI_REPOSITORY ?? process.env.GITHUB_REPOSITORY ?? '').trim();
-  const workflow = (process.env.CI_WORKFLOW_FILE ?? 'ci.yml').trim();
+  const event = processEnv.CI_EVENT ?? processEnv.GITHUB_EVENT_NAME ?? '';
+  const sha = (processEnv.CI_HEAD_SHA ?? processEnv.GITHUB_SHA ?? '').trim();
+  const currentRunId = Number(processEnv.CI_RUN_ID ?? processEnv.GITHUB_RUN_ID ?? '0');
+  const repository = (
+    processEnv.CI_REPOSITORY ??
+    processEnv.GITHUB_REPOSITORY ??
+    ''
+  ).trim();
+  const workflow = (processEnv.CI_WORKFLOW_FILE ?? 'ci.yml').trim();
 
   const decision = await decideCiProof(
     { event, sha, currentRunId, repository, workflow },
     createGhApiQuery(),
   );
-  if (process.env.GITHUB_OUTPUT) {
-    writeGithubOutput(process.env.GITHUB_OUTPUT, {
+  if (processEnv.GITHUB_OUTPUT) {
+    writeGithubOutput(processEnv.GITHUB_OUTPUT, {
       run_checks: decision.runChecks ? 'true' : 'false',
       reused_run_id: decision.reusedRunId === null ? '' : String(decision.reusedRunId),
     });

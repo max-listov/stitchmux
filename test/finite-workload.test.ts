@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import {
   spawnFiniteWorkload,
   sweepFiniteWorkloadDirectories,
@@ -72,8 +73,14 @@ const run = (label: string, bin = launcherBin) =>
   );
 
 test('the launcher outcome is believed only when its exit code agrees with protocol v1', async () => {
-  expect(await run('complete').settled).toMatchObject({ status: 'completed', exitCode: 0 });
-  expect(await run('refuse').settled).toMatchObject({ status: 'refused', reason: 'host-busy' });
+  expect(await run('complete').settled).toMatchObject({
+    status: 'completed',
+    exitCode: 0,
+  });
+  expect(await run('refuse').settled).toMatchObject({
+    status: 'refused',
+    reason: 'host-busy',
+  });
   expect(await run('mismatch').settled).toMatchObject({
     status: 'failed',
     reason: 'workload-outcome-unavailable',
@@ -84,14 +91,16 @@ test('the launcher outcome is believed only when its exit code agrees with proto
     status: 'completed',
     signal: 'SIGKILL',
   });
-  expect(await run('payload-signalled-wrong-exit').settled).toMatchObject({ status: 'failed' });
+  expect(await run('payload-signalled-wrong-exit').settled).toMatchObject({
+    status: 'failed',
+  });
 });
 
 test('the payload scratch is apart from the private request, and both are removed after', async () => {
   await run('complete').settled;
-  const { request, scratch, requestMode, requestDir } = JSON.parse(
-    await Bun.file(seen).text(),
-  ) as Record<string, string | number>;
+  const { request, scratch, requestMode, requestDir } = z
+    .record(z.string(), z.union([z.string(), z.number()]))
+    .parse(JSON.parse(await Bun.file(seen).text()));
   expect(requestMode).toBe(0o600);
   expect(scratch).toBe(join(String(requestDir), 'scratch'));
   expect(existsSync(String(request))).toBe(false);
@@ -104,13 +113,17 @@ test(
     rmSync(ready, { force: true });
     const child = run('ignore-term');
     // The launcher must be ignoring SIGTERM before the kill, or the grace is not what ends it.
-    for (let waited = 0; !existsSync(ready) && waited < 15_000; waited += 25) await Bun.sleep(25);
+    for (let waited = 0; !existsSync(ready) && waited < 15_000; waited += 25)
+      await Bun.sleep(25);
     expect(existsSync(ready)).toBe(true);
     const started = performance.now();
     child.kill('SIGKILL');
     const outcome = await child.settled;
     const elapsed = performance.now() - started;
-    expect(outcome).toMatchObject({ status: 'failed', reason: 'workload-cancel-timeout' });
+    expect(outcome).toMatchObject({
+      status: 'failed',
+      reason: 'workload-cancel-timeout',
+    });
     expect(elapsed).toBeGreaterThanOrEqual(WORKLOAD_CANCEL_GRACE_MS - 50);
     expect(elapsed).toBeLessThan(WORKLOAD_CANCEL_GRACE_MS + 3_000);
   },
@@ -128,7 +141,10 @@ test.skipIf(process.platform !== 'linux')(
   'probe answers unavailable for a missing or non-describing launcher, partial for a real one',
   async () => {
     const probe = (bin: string) =>
-      finiteWorkloadSandbox({ launcherBin: bin, profileFile: '/etc/unused.json' }).probe();
+      finiteWorkloadSandbox({
+        launcherBin: bin,
+        profileFile: '/etc/unused.json',
+      }).probe();
     expect(await probe(launcherBin)).toMatchObject({ grade: 'partial' });
     expect(await probe(join(root, 'absent'))).toMatchObject({ grade: 'unavailable' });
     expect(await probe('/bin/true')).toMatchObject({ grade: 'unavailable' });
@@ -150,6 +166,7 @@ test('abandoned request directories of this user are swept once past every deadl
     expect(statSync(fresh).isDirectory()).toBe(true);
     expect(existsSync(other)).toBe(true);
   } finally {
-    for (const path of [old, fresh, other]) rmSync(path, { recursive: true, force: true });
+    for (const path of [old, fresh, other])
+      rmSync(path, { recursive: true, force: true });
   }
 });

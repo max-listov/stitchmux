@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { z } from 'zod';
 import {
   antigravityFileAccount,
   antigravityFileAccountDigest,
@@ -58,7 +59,8 @@ import {
 import { parseAntigravityTranscript } from '../src/agent/antigravity/transcript.ts';
 import { createFullTranscriptLookup } from '../src/agent/antigravity/userInput.ts';
 import { CACHE_DIR } from '../src/config/paths.ts';
-import { probeAntigravity, probeClaude } from '../src/quota/probe.ts';
+import { probeAntigravity } from '../src/quota/probeAntigravity.ts';
+import { probeClaude } from '../src/quota/probeClaude.ts';
 import { buildSessionProcessSandboxSpec } from '../src/runtime/processSandbox.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
@@ -174,7 +176,11 @@ test('env hygiene: launch options, sandbox allowlist, Linux CA fallback, and pro
     antigravityDataDir: defaultDir,
     antigravityProfiles: { two: { dataDir: namedDir } },
   });
-  const session = makeSession({ name: 'agy-sandbox', dir: workspace, agent: 'antigravity' });
+  const session = makeSession({
+    name: 'agy-sandbox',
+    dir: workspace,
+    agent: 'antigravity',
+  });
 
   try {
     const defaultLaunch = antigravityLaunchOptions(m, undefined, root);
@@ -203,10 +209,18 @@ test('env hygiene: launch options, sandbox allowlist, Linux CA fallback, and pro
       ),
     ).toBe('/etc/ssl/certs/ca-certificates.crt');
     expect(
-      resolveAntigravityLinuxCaBundle({ SSL_CERT_FILE: '/custom/ca.pem' }, 'linux', () => true),
+      resolveAntigravityLinuxCaBundle(
+        { SSL_CERT_FILE: '/custom/ca.pem' },
+        'linux',
+        () => true,
+      ),
     ).toBeNull();
     expect(
-      resolveAntigravityLinuxCaBundle({ SSL_CERT_DIR: '/custom/certs' }, 'linux', () => true),
+      resolveAntigravityLinuxCaBundle(
+        { SSL_CERT_DIR: '/custom/certs' },
+        'linux',
+        () => true,
+      ),
     ).toBeNull();
     expect(resolveAntigravityLinuxCaBundle({}, 'darwin', () => true)).toBeNull();
 
@@ -246,7 +260,10 @@ test('env hygiene: launch options, sandbox allowlist, Linux CA fallback, and pro
     });
     expect(
       antigravityManagedExtraEnv({
-        ambient: { SSL_CERT_FILE: '/custom/host-ca.pem', SSL_CERT_DIR: '/custom/host-certs' },
+        ambient: {
+          SSL_CERT_FILE: '/custom/host-ca.pem',
+          SSL_CERT_DIR: '/custom/host-certs',
+        },
         platform: 'linux',
         fileExists: () => true,
       }),
@@ -258,7 +275,10 @@ test('env hygiene: launch options, sandbox allowlist, Linux CA fallback, and pro
     // Negative control: non-Linux does not inject SSL_CERT_FILE / SSL_CERT_DIR into extra env.
     expect(
       antigravityManagedExtraEnv({
-        ambient: { SSL_CERT_FILE: '/custom/host-ca.pem', SSL_CERT_DIR: '/custom/host-certs' },
+        ambient: {
+          SSL_CERT_FILE: '/custom/host-ca.pem',
+          SSL_CERT_DIR: '/custom/host-certs',
+        },
         platform: 'darwin',
         fileExists: () => true,
       }),
@@ -398,7 +418,9 @@ console.log(JSON.stringify({
           envFile: null,
         });
         expect(agRes.ok).toBe(true);
-        const capturedAg = JSON.parse(readFileSync(agEnvDump, 'utf8')) as Record<string, string>;
+        const capturedAg = z
+          .record(z.string(), z.string())
+          .parse(JSON.parse(readFileSync(agEnvDump, 'utf8')));
         expect(capturedAg.GEMINI_API_KEY).toBeUndefined();
         expect(capturedAg.GEMINI_CUSTOM_FLAG).toBeUndefined();
         expect(capturedAg.GOOGLE_CLOUD_PROJECT).toBeUndefined();
@@ -421,10 +443,9 @@ console.log(JSON.stringify({
           envFile,
         });
         expect(agOverlayRes.ok).toBe(true);
-        const capturedOverlay = JSON.parse(readFileSync(agEnvOverlayDump, 'utf8')) as Record<
-          string,
-          string
-        >;
+        const capturedOverlay = z
+          .record(z.string(), z.string())
+          .parse(JSON.parse(readFileSync(agEnvOverlayDump, 'utf8')));
         expect(capturedOverlay.GOOGLE_CLOUD_PROJECT).toBe('overlay-project');
         expect(capturedOverlay.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('false');
         expect(capturedOverlay.GEMINI_API_KEY).toBeUndefined();
@@ -438,12 +459,13 @@ console.log(JSON.stringify({
           envFile: null,
         });
         expect(claudeRes.ok).toBe(true);
-        const capturedClaude = JSON.parse(readFileSync(claudeEnvDump, 'utf8')) as Record<
-          string,
-          string
-        >;
+        const capturedClaude = z
+          .record(z.string(), z.string())
+          .parse(JSON.parse(readFileSync(claudeEnvDump, 'utf8')));
         expect(capturedClaude.GOOGLE_CLOUD_PROJECT).toBe('ambient-vertex-project');
-        expect(capturedClaude.GOOGLE_APPLICATION_CREDENTIALS).toBe('/tmp/vertex-creds.json');
+        expect(capturedClaude.GOOGLE_APPLICATION_CREDENTIALS).toBe(
+          '/tmp/vertex-creds.json',
+        );
         expect(capturedClaude.GCLOUD_PROJECT).toBe('ambient-gcloud');
         expect(capturedClaude.AGY_CLI_DISABLE_AUTO_UPDATE).toBeUndefined();
       },
@@ -489,7 +511,9 @@ test('managedPath and account.ts allow ancestor symlinks (/var -> /private/var) 
     expect(antigravityFileAccountDigest(dataDir)).toMatch(/^[a-f0-9]{64}$/);
 
     // Negative controls: traversal and malformed segments fail closed.
-    expect(antigravityManagedPath(dataDir, ['..', 'outside', 'stolen-token'], 'file')).toBeNull();
+    expect(
+      antigravityManagedPath(dataDir, ['..', 'outside', 'stolen-token'], 'file'),
+    ).toBeNull();
     expect(antigravityManagedPath(dataDir, ['nested/token'], 'file')).toBeNull();
     expect(antigravityManagedPath(dataDir, [''], 'file')).toBeNull();
 
@@ -497,7 +521,9 @@ test('managedPath and account.ts allow ancestor symlinks (/var -> /private/var) 
     // immediately (even after the regular file was cached).
     unlinkSync(tokenPath);
     symlinkSync(outsideTokenPath, tokenPath);
-    expect(antigravityManagedPath(dataDir, ['antigravity-oauth-token'], 'file')).toBeNull();
+    expect(
+      antigravityManagedPath(dataDir, ['antigravity-oauth-token'], 'file'),
+    ).toBeNull();
     expect(antigravityFileAccount(dataDir)).toBeNull();
     expect(antigravityHasTokenFile(dataDir)).toBe(false);
     expect(antigravityFileAccountDigest(dataDir)).toBeUndefined();
@@ -552,7 +578,9 @@ process.exit(2);
   symlinkSync(binV1, linkBin);
 
   const failingHelpBin = join(root, 'agy-bad-help');
-  writeFileSync(failingHelpBin, '#!/bin/sh\necho "acp unsupported" >&2\nexit 1\n', { mode: 0o755 });
+  writeFileSync(failingHelpBin, '#!/bin/sh\necho "acp unsupported" >&2\nexit 1\n', {
+    mode: 0o755,
+  });
 
   const timeoutHelpBin = join(root, 'agy-slow-help');
   writeFileSync(timeoutHelpBin, '#!/bin/sh\nexec sleep 5\n', { mode: 0o755 });
@@ -565,10 +593,15 @@ process.exit(2);
       },
       async () => {
         resetAntigravityVersionMemoryCache();
-        expect(await readAntigravityVersion(linkBin)).toEqual({ ok: true, version: '1.5.18' });
+        expect(await readAntigravityVersion(linkBin)).toEqual({
+          ok: true,
+          version: '1.5.18',
+        });
 
         // probeVersionOnce runs in sanitized Antigravity env.
-        const verEnv = JSON.parse(readFileSync(envDump, 'utf8')) as Record<string, string>;
+        const verEnv = z
+          .record(z.string(), z.string())
+          .parse(JSON.parse(readFileSync(envDump, 'utf8')));
         expect(verEnv.GEMINI_API_KEY).toBeUndefined();
         expect(verEnv.GOOGLE_CLOUD_PROJECT).toBeUndefined();
         expect(verEnv.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true');
@@ -576,7 +609,10 @@ process.exit(2);
         // Retarget symlink to v2 (same size + same mtime): cache invalidates immediately without clearing memory.
         unlinkSync(linkBin);
         symlinkSync(binV2, linkBin);
-        expect(await readAntigravityVersion(linkBin)).toEqual({ ok: true, version: '1.5.19' });
+        expect(await readAntigravityVersion(linkBin)).toEqual({
+          ok: true,
+          version: '1.5.19',
+        });
 
         // Legacy disk cache format (`mtimeMs:size`) misses cleanly and is rebuilt without throwing.
         const cacheFile = join(CACHE_DIR, 'antigravity-version-cache.json');
@@ -589,18 +625,22 @@ process.exit(2);
           { mode: 0o600 },
         );
         resetAntigravityVersionMemoryCache();
-        expect(await readAntigravityVersion(linkBin)).toEqual({ ok: true, version: '1.5.19' });
-        const rebuilt = JSON.parse(readFileSync(cacheFile, 'utf8')) as Record<
-          string,
-          { stamp: string; version: string }
-        >;
+        expect(await readAntigravityVersion(linkBin)).toEqual({
+          ok: true,
+          version: '1.5.19',
+        });
+        const rebuilt = z
+          .record(z.string(), z.looseObject({ stamp: z.string(), version: z.string() }))
+          .parse(JSON.parse(readFileSync(cacheFile, 'utf8')));
         expect(rebuilt[linkBin]?.version).toBe('1.5.19');
         expect(rebuilt[linkBin]?.stamp).toContain(binV2);
 
         // Diagnostic probeAntigravityAcpHelp positive & negative controls.
         const helpOk = await probeAntigravityAcpHelp(linkBin);
         expect(helpOk).toEqual({ ok: true, stdout: 'Usage: agy acp --stdio\n' });
-        const helpEnv = JSON.parse(readFileSync(helpEnvDump, 'utf8')) as Record<string, string>;
+        const helpEnv = z
+          .record(z.string(), z.string())
+          .parse(JSON.parse(readFileSync(helpEnvDump, 'utf8')));
         expect(helpEnv.GEMINI_API_KEY).toBeUndefined();
         expect(helpEnv.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true');
 
@@ -630,9 +670,14 @@ test('classifyAntigravityRuntimeCause and formatAntigravityRuntimeFailure classi
       /IPv6/i,
     ],
     [new Error('FATAL\npage-size.cc:142 unsupported 16KiB host pages'), /4KiB/i],
-    [new Error('ImportError: python-socks is required for socks5 proxy'), /python-socks/i],
     [
-      new Error('RPC error: SUBSCRIPTION_REQUIRED Bearer secret-token-99999 at /Users/u/x.json'),
+      new Error('ImportError: python-socks is required for socks5 proxy'),
+      /python-socks/i,
+    ],
+    [
+      new Error(
+        'RPC error: SUBSCRIPTION_REQUIRED Bearer secret-token-99999 at /Users/user/x.json',
+      ),
       /subscription is required/i,
     ],
     [new Error('OAuth failed: No browser is available here'), /browser/i],
@@ -646,7 +691,7 @@ test('classifyAntigravityRuntimeCause and formatAntigravityRuntimeFailure classi
     expect(formatted).toMatch(pattern);
     expect(formatted).toContain('stitchmux logs agent-a');
     expect(formatted).not.toContain('secret-token-99999');
-    expect(formatted).not.toContain('/Users/u/x.json');
+    expect(formatted).not.toContain('/Users/user/x.json');
   }
 
   // Negative control: unknown error is not misclassified and keeps standard scrubbed formatting.
@@ -710,7 +755,10 @@ test('sessionFiles cleanup removes only new probe sessions matching canonicalCwd
     // Pre-existing DB created BEFORE snapshot — must NOT be removed even with matching cwd.
     seedArtifacts(
       preExistingId,
-      encodeTrajectoryMetadata({ sessionId: preExistingId, workspaceUris: [probeUriRaw] }),
+      encodeTrajectoryMetadata({
+        sessionId: preExistingId,
+        workspaceUris: [probeUriRaw],
+      }),
     );
     const preExistingDbs = snapshotAntigravityConversationDbs(dataDir);
     expect(preExistingDbs.has(`${preExistingId}.db`)).toBe(true);
@@ -718,10 +766,16 @@ test('sessionFiles cleanup removes only new probe sessions matching canonicalCwd
     // Positive control A: new DB with field 1 nested workspace matching raw /var-style URI.
     seedArtifacts(
       probeField1Id,
-      encodeTrajectoryMetadata({ sessionId: probeField1Id, nestedWorkspaces: [probeUriRaw] }),
+      encodeTrajectoryMetadata({
+        sessionId: probeField1Id,
+        nestedWorkspaces: [probeUriRaw],
+      }),
     );
     // Positive control B: new DB with field 7 workspace_uris matching symlink alias to probeCwd.
-    seedArtifacts(probeField7Id, encodeTrajectoryMetadata({ workspaceUris: [probeUriAlias] }));
+    seedArtifacts(
+      probeField7Id,
+      encodeTrajectoryMetadata({ workspaceUris: [probeUriAlias] }),
+    );
     // Negative control 1: neighbor session with a different workspace.
     seedArtifacts(
       neighborId,
@@ -745,12 +799,21 @@ test('sessionFiles cleanup removes only new probe sessions matching canonicalCwd
     // Negative control 5: probe DB with symlinked brain/<id> removes DB but NEVER follows brain symlink.
     seedArtifacts(
       symlinkedBrainId,
-      encodeTrajectoryMetadata({ sessionId: symlinkedBrainId, workspaceUris: [probeUriRaw] }),
+      encodeTrajectoryMetadata({
+        sessionId: symlinkedBrainId,
+        workspaceUris: [probeUriRaw],
+      }),
       true,
     );
 
-    const removed = cleanupAntigravityProbeSessions({ dataDir, canonicalCwd, preExistingDbs });
-    expect(new Set(removed)).toEqual(new Set([probeField1Id, probeField7Id, symlinkedBrainId]));
+    const removed = cleanupAntigravityProbeSessions({
+      dataDir,
+      canonicalCwd,
+      preExistingDbs,
+    });
+    expect(new Set(removed)).toEqual(
+      new Set([probeField1Id, probeField7Id, symlinkedBrainId]),
+    );
 
     // Verified probe sessions are fully removed (DB, sidecars, brain, annotations).
     for (const id of [probeField1Id, probeField7Id]) {
@@ -797,7 +860,7 @@ test('catalog deduplicates identical displayNames across distinct IDs and cleans
           { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
         ],
       },
-    ] as Parameters<typeof antigravityModelsFromConfigOptions>[0],
+    ],
     true,
   );
   expect(deduped.map((m) => [m.id, m.displayName])).toEqual([
@@ -1018,7 +1081,9 @@ process.stdin.on('data', (chunk) => {
         expect(existsSync(join(brainDir, existingNeighborId))).toBe(true);
 
         // Negative control: ambient Google/Gemini/Gcloud/Chrome env never reaches `agy acp`.
-        const acpEnv = JSON.parse(readFileSync(envLog, 'utf8')) as Record<string, string>;
+        const acpEnv = z
+          .record(z.string(), z.string())
+          .parse(JSON.parse(readFileSync(envLog, 'utf8')));
         expect(acpEnv.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true');
         expect(acpEnv.GEMINI_API_KEY).toBeUndefined();
         expect(acpEnv.GOOGLE_CLOUD_PROJECT).toBeUndefined();
@@ -1060,7 +1125,7 @@ process.stdin.on('data', (chunk) => {
                 { value: 'high', name: 'High' },
               ],
             },
-          ] as Parameters<typeof writeAntigravityCatalog>[2],
+          ],
           true,
         );
         const lowRow = written.find((row) => row.id === 'gemini-3-pro-low');
@@ -1114,7 +1179,9 @@ console.log(${JSON.stringify(`Usage: agy acp --stdio (${label})`)});
   symlinkSync(binA, linkBin);
 
   const readRuns = () =>
-    existsSync(countFile) ? readFileSync(countFile, 'utf8').trim().split('\n').filter(Boolean) : [];
+    existsSync(countFile)
+      ? readFileSync(countFile, 'utf8').trim().split('\n').filter(Boolean)
+      : [];
 
   try {
     resetAntigravityVersionMemoryCache();
@@ -1122,7 +1189,11 @@ console.log(${JSON.stringify(`Usage: agy acp --stdio (${label})`)});
     // 1. Failure is never cached: removing the transient fail flag lets the next call succeed.
     writeFileSync(failFlag, '1');
     const failed = await probeAntigravityAcpHelp(linkBin);
-    expect(failed).toEqual({ ok: false, reason: 'exec-failed', detail: 'transient help error' });
+    expect(failed).toEqual({
+      ok: false,
+      reason: 'exec-failed',
+      detail: 'transient help error',
+    });
     expect(readRuns()).toEqual(['vA']);
 
     unlinkSync(failFlag);
@@ -1188,13 +1259,22 @@ test('userInput.ts and readManagedFileUtf8 refuse symlinked transcript_full.json
     writeFileSync(managedTranscript, `${compactLine}\n`);
     symlinkSync(externalFull, managedFull);
 
-    const parsedManagedSym = parseAntigravityTranscript([compactLine], 1, undefined, undefined, 1, {
-      path: managedTranscript,
-    });
+    const parsedManagedSym = parseAntigravityTranscript(
+      [compactLine],
+      1,
+      undefined,
+      undefined,
+      1,
+      {
+        path: managedTranscript,
+      },
+    );
     expect(parsedManagedSym).toHaveLength(1);
     expect(parsedManagedSym[0]?.text).toContain('<truncated 999 bytes>');
     expect(parsedManagedSym[0]?.text).not.toContain('Recovered full secret message');
-    expect(createFullTranscriptLookup(managedTranscript).content(1, 1, 'USER_INPUT')).toBeNull();
+    expect(
+      createFullTranscriptLookup(managedTranscript).content(1, 1, 'USER_INPUT'),
+    ).toBeNull();
 
     // 2. Positive control: replacing symlink with a regular file recovers full content cleanly.
     unlinkSync(managedFull);
@@ -1216,7 +1296,9 @@ test('userInput.ts and readManagedFileUtf8 refuse symlinked transcript_full.json
     const looseFull = join(looseDir, 'transcript_full.jsonl');
     writeFileSync(looseTranscript, `${compactLine}\n`);
     symlinkSync(externalFull, looseFull);
-    expect(createFullTranscriptLookup(looseTranscript).content(1, 1, 'USER_INPUT')).toBeNull();
+    expect(
+      createFullTranscriptLookup(looseTranscript).content(1, 1, 'USER_INPUT'),
+    ).toBeNull();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

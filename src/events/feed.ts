@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, statSync, watch } from 'node:fs';
 import { dirname } from 'node:path';
 import { eventsPath } from '../config/paths.ts';
 import type { MachineConfig, Session, SessionEvent, SessionEventKind } from '../types.ts';
-import { appendJsonl, readJsonl, rotateBySize } from '../util/jsonl.ts';
+import { appendJsonl, jsonlReader, rotateBySize } from '../util/jsonl.ts';
 import { tailLines } from '../util/readLines.ts';
 import { SESSION_EVENT_VERSION, SessionEventSchema } from './schema.ts';
 
@@ -58,7 +58,9 @@ export function buildEvent(
     agent: s.agent,
     threadId: s.uuid,
     event: input.event,
-    ...(input.durationMs === undefined ? {} : { durationMs: Math.round(input.durationMs) }),
+    ...(input.durationMs === undefined
+      ? {}
+      : { durationMs: Math.round(input.durationMs) }),
     ...(input.interrupted === undefined ? {} : { interrupted: input.interrupted }),
     ...(input.detail === undefined ? {} : { detail: input.detail }),
     ...(input.inventory === undefined ? {} : { inventory: input.inventory }),
@@ -71,9 +73,16 @@ export function buildEvent(
  * are places where failure must not propagate — a hook the agent is waiting on, and the daemon tick
  * that heals the fleet. A lost line is a lost notification; a thrown error is a stalled turn.
  */
-export function appendEvent(m: MachineConfig, s: Session, input: EmitInput): SessionEvent | null {
+export function appendEvent(
+  m: MachineConfig,
+  s: Session,
+  input: EmitInput,
+): SessionEvent | null {
   try {
-    return appendRecord(m, buildEvent(m, s, input, randomUUID(), new Date().toISOString()));
+    return appendRecord(
+      m,
+      buildEvent(m, s, input, randomUUID(), new Date().toISOString()),
+    );
   } catch {
     return null;
   }
@@ -105,17 +114,19 @@ export function parseEvent(line: string): SessionEvent | null {
 }
 
 /** A torn line from a crash, or a record from a newer build, costs that line and nothing else. */
-const FEED = {
+const readFeed = jsonlReader({
   label: 'events',
   badLine: 'skip',
-  decode: (raw: unknown): SessionEvent | undefined => SessionEventSchema.safeParse(raw).data,
-} as const;
+  decode: (raw: unknown): SessionEvent | undefined =>
+    SessionEventSchema.safeParse(raw).data,
+});
 
 /** Oldest generation first, so a read spans a rotation without reordering history. */
 export function feedFiles(m: MachineConfig): string[] {
   const path = eventsPath(m);
   const files: string[] = [];
-  for (let i = KEEP; i >= 1; i--) if (existsSync(`${path}.${i}`)) files.push(`${path}.${i}`);
+  for (let i = KEEP; i >= 1; i--)
+    if (existsSync(`${path}.${i}`)) files.push(`${path}.${i}`);
   if (existsSync(path)) files.push(path);
   return files;
 }
@@ -135,13 +146,14 @@ export function readEvents(m: MachineConfig, opts: ReadOptions = {}): SessionEve
   for (const file of feedFiles(m)) {
     let events: SessionEvent[];
     try {
-      events = readJsonl(file, FEED);
+      events = readFeed(file);
     } catch {
       continue; // rotated out from under us mid-read — later generations still carry what matters
     }
     for (const event of events) {
       if (opts.session !== undefined && event.session !== opts.session) continue;
-      if (sinceMs !== null && Number.isFinite(sinceMs) && Date.parse(event.ts) < sinceMs) continue;
+      if (sinceMs !== null && Number.isFinite(sinceMs) && Date.parse(event.ts) < sinceMs)
+        continue;
       out.push(event);
     }
   }
@@ -168,7 +180,8 @@ export function followEvents(
   const backlog: ReadOptions = {};
   if (opts.since !== undefined) backlog.since = opts.since;
   if (opts.session !== undefined) backlog.session = opts.session;
-  if (opts.since !== undefined) for (const event of readEvents(m, backlog)) onEvent(event);
+  if (opts.since !== undefined)
+    for (const event of readEvents(m, backlog)) onEvent(event);
   let start: number;
   try {
     start = statSync(path).size;

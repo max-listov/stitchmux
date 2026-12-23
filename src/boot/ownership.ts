@@ -1,4 +1,5 @@
 import { DATA_DIR, DEFAULT_DATA_DIR } from '../config/paths.ts';
+import { processEnv } from '../env.ts';
 import { IS_DEV } from '../util/env.ts';
 
 /**
@@ -12,8 +13,8 @@ import { IS_DEV } from '../util/env.ts';
 export function ownsInstallation(
   dataDir: string = DATA_DIR,
   isDev: boolean = IS_DEV,
-  pluginMode: boolean = process.env.STITCHMUX_PLUGIN_MODE === '1' ||
-    process.env.STITCHMUX_PLUGIN_MODE === 'true',
+  pluginMode: boolean = processEnv.STITCHMUX_PLUGIN_MODE === '1' ||
+    processEnv.STITCHMUX_PLUGIN_MODE === 'true',
 ): boolean {
   if (pluginMode) return false;
   return !isDev && dataDir === DEFAULT_DATA_DIR;

@@ -30,7 +30,7 @@ const nativePendingApprovalFields = {
   turnId: z.string().min(1).max(256),
   callId: z.string().min(1).max(256),
 };
-export const NativePendingApprovalSchema = z.object(nativePendingApprovalFields);
+const NativePendingApprovalSchema = z.object(nativePendingApprovalFields);
 const NativePendingApprovalRecordSchema = z.object(nativePendingApprovalFields).strict();
 
 export const NativeContinuationsSchema = z.array(NativeContinuationSchema).max(32);
@@ -92,7 +92,8 @@ export const MessageOperationEvidenceSchema = z
   })
   .refine(
     (value) =>
-      (value.state === 'queued' || value.state === 'uncertain') === (value.turnId === null),
+      (value.state === 'queued' || value.state === 'uncertain') ===
+      (value.turnId === null),
     'Native binding does not match admission state',
   )
   .refine(
@@ -135,7 +136,8 @@ export const MessageOperationRecordSchema = z
   .strict()
   .refine(
     (value) =>
-      ['preparing', 'queued', 'uncertain'].includes(value.phase) === (value.turnId === null),
+      ['preparing', 'queued', 'uncertain'].includes(value.phase) ===
+      (value.turnId === null),
     'Native binding does not match receipt phase',
   )
   .refine(
@@ -151,7 +153,8 @@ export const MessageOperationJournalSchema = z
   .strict()
   .refine(
     (value) =>
-      new Set(value.records.map((record) => record.messageId)).size === value.records.length,
+      new Set(value.records.map((record) => record.messageId)).size ===
+      value.records.length,
     'Duplicate message receipt',
   )
   .refine((value) => {

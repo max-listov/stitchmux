@@ -40,7 +40,8 @@ test('chat-off and stopped are named with the exact command that fixes them', ()
     }).text,
   ).toContain('stitchmux chat on api');
   expect(
-    holdReason(msg(), { recipient: enabled, chatEnabled: true, running: false, nowMs: 0 }).text,
+    holdReason(msg(), { recipient: enabled, chatEnabled: true, running: false, nowMs: 0 })
+      .text,
   ).toContain('stitchmux start api');
 });
 
@@ -133,7 +134,8 @@ test('defer with no live record reads as waiting for the turn to end; plain mail
     }).kind,
   ).toBe('awaiting-turn-end');
   expect(
-    holdReason(msg(), { recipient: enabled, chatEnabled: true, running: true, nowMs: 0 }).kind,
+    holdReason(msg(), { recipient: enabled, chatEnabled: true, running: true, nowMs: 0 })
+      .kind,
   ).toBe('pending');
 });
 
@@ -142,10 +144,13 @@ test('N9: an already-injected deferred message is no longer reported as pending 
   // consulting it `inbox` kept showing mail that had in fact been pushed into the pane.
   const ledger = [msg({ id: 'delivered', defer: true }), msg({ id: 'waiting' })];
   const cursors = { read: {}, delivered: {}, pickups: {}, telegram: 0 };
-  expect(unreadFor(api, ledger, cursors).map((u) => u.msg.id)).toEqual(['delivered', 'waiting']);
-  expect(unreadFor(api, ledger, cursors, new Set(['delivered'])).map((u) => u.msg.id)).toEqual([
+  expect(unreadFor(api, ledger, cursors).map((u) => u.msg.id)).toEqual([
+    'delivered',
     'waiting',
   ]);
+  expect(
+    unreadFor(api, ledger, cursors, new Set(['delivered'])).map((u) => u.msg.id),
+  ).toEqual(['waiting']);
 });
 
 test('N10: an immediate delivery moving the read cursor does not hide deferred mail behind it', () => {
@@ -153,7 +158,12 @@ test('N10: an immediate delivery moving the read cursor does not hide deferred m
   // retired by the ack-log alone — so a read cursor that has moved past a deferred letter says
   // nothing about whether that letter is still coming. It is.
   const ledger = [msg({ id: 'waiting-defer', defer: true }), msg({ id: 'immediate' })];
-  const cursors = { read: { [managedPeerKey(api)]: 2 }, delivered: {}, pickups: {}, telegram: 0 };
+  const cursors = {
+    read: { [managedPeerKey(api)]: 2 },
+    delivered: {},
+    pickups: {},
+    telegram: 0,
+  };
   expect(unreadFor(api, ledger, cursors).map((u) => u.msg.id)).toEqual(['waiting-defer']);
   // Once the ack-log retires it, it is gone from the listing like any delivered letter.
   expect(unreadFor(api, ledger, cursors, new Set(['waiting-defer']))).toEqual([]);

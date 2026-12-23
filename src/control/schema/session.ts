@@ -14,7 +14,10 @@ import {
   ModelSelectionSchema,
   NativeSessionSchema,
 } from '../../config/launchSchema.ts';
-import { DelegationEvidenceSchema, DelegationRequestSchema } from '../../delegation/schema.ts';
+import {
+  DelegationEvidenceSchema,
+  DelegationRequestSchema,
+} from '../../delegation/schema.ts';
 import {
   ApplicationPolicyEvidenceSchema,
   ApplicationPolicyReferenceSchema,

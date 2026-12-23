@@ -3,11 +3,9 @@ import { join, resolve } from 'node:path';
 import type { ContentRecord } from '../src/content/schema.ts';
 import type { ControlCreateReceipt } from '../src/control/schema/session.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
-import { killSession } from '../src/tmux/tmux.ts';
+import { killTmuxSession } from '../src/tmux/tmux.ts';
+import { loadOnDemand } from '../src/util/loadOnDemand.ts';
 import { readAcceptanceCommunicationAuthorization } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import {
   check,
   modelCatalog,
@@ -16,11 +14,15 @@ import {
   until,
 } from './native-image-steering-fixture.ts';
 
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
+
 const modulePath = process.argv[3];
+// load-on-demand: the module to qualify is named on the command line.
 const makeClient: typeof createInjectedControlClient =
   modulePath === undefined
     ? createInjectedControlClient
-    : (await import(resolve(modulePath))).createInjectedControlClient;
+    : (await loadOnDemand(() => import(resolve(modulePath)))).createInjectedControlClient;
 const cli = process.argv[2];
 const p = await nativeImageProbe({ ...(cli === undefined ? {} : { cli }), makeClient });
 
@@ -86,7 +88,8 @@ async function prove(receipt: ControlCreateReceipt) {
       messageId,
     });
     check(
-      operation.evidence?.state !== 'failed' && operation.evidence?.state !== 'interrupted',
+      operation.evidence?.state !== 'failed' &&
+        operation.evidence?.state !== 'interrupted',
       'Native tool fixture turn failed',
     );
     return operation.evidence?.state === 'completed';
@@ -113,16 +116,24 @@ async function prove(receipt: ControlCreateReceipt) {
     'Tool identity/name/lifecycle lost',
   );
   check(
-    tools.some((record) => record.tool?.exitCode === 0 && record.tool.outcome === 'succeeded'),
+    tools.some(
+      (record) => record.tool?.exitCode === 0 && record.tool.outcome === 'succeeded',
+    ),
     'Successful native tool outcome missing',
   );
   check(
-    tools.some((record) => record.tool?.exitCode === 7 && record.tool.outcome === 'failed'),
+    tools.some(
+      (record) => record.tool?.exitCode === 7 && record.tool.outcome === 'failed',
+    ),
     'Failing native tool outcome missing',
   );
   const reconnect = p.client('probe-client');
   const frame = await reconnect['native.read']({ target });
-  const history = await reconnect['history.read']({ target, registrationGeneration, limit: 64 });
+  const history = await reconnect['history.read']({
+    target,
+    registrationGeneration,
+    limit: 64,
+  });
   for (const tool of tools) {
     const match = (entry: { turnId: string | null; itemId: string }) =>
       entry.turnId === tool.turnId && entry.itemId === tool.itemId;
@@ -155,7 +166,8 @@ try {
       runtime === 'codex'
         ? models.find((model) => model.model === 'gpt-5.6-luna')
         : models.find(
-            (model) => model.provider === 'openrouter' && model.id === 'z-ai/glm-5.3-flash',
+            (model) =>
+              model.provider === 'openrouter' && model.id === 'z-ai/glm-5.3-flash',
           );
     check(selected, 'Configured native tool fixture model unavailable');
     receipts.push(
@@ -186,7 +198,7 @@ try {
         ) === JSON.stringify(tool.tool),
         'Daemon restart changed tool observation',
       );
-    await killSession(p.machine, target.session);
+    await killTmuxSession(p.machine, target.session);
     await p.service['session.start']({ target });
     await ready(receipt, before.generation);
     const history = await p

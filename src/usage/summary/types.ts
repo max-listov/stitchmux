@@ -1,7 +1,8 @@
 import { type BigIntStats, lstatSync, opendirSync } from 'node:fs';
 import { join } from 'node:path';
+import { errnoCode } from '../../util/errno.ts';
 import { statStamp } from '../../util/fileStamp.ts';
-import { errnoCode } from '../../util/sqliteReadOnly.ts';
+
 import type {
   MachineUsageTokenTotals,
   UsageProvider,
@@ -10,13 +11,13 @@ import type {
 } from '../summarySchema.ts';
 
 /** Event-loop yield cadence during multi-file or multi-page scans so daemon IPC never stalls. */
-export const SCAN_YIELD_BUDGET_MS = 15;
+const SCAN_YIELD_BUDGET_MS = 15;
 
 /** Maximum directory recursion depth when walking provider history roots. */
-export const MAX_WALK_DEPTH = 12;
+const MAX_WALK_DEPTH = 12;
 
 /** Maximum directory entries inspected per provider root during one scan pass. */
-export const MAX_WALK_ENTRIES = 50_000;
+const MAX_WALK_ENTRIES = 50_000;
 
 /** Maximum byte length accepted for one usage-bearing JSONL line before marking it malformed. */
 export const MAX_JSONL_LINE_BYTES = 16 * 1024 * 1024;
@@ -54,6 +55,8 @@ export interface ScannedFileOutcome {
   malformed: number;
   /** Optional provider-specific incremental cursor JSON persisted beside the file stamp. */
   cursorJson?: string | null;
+  /** Only what was added to the file since the cursor given; see `CacheFileWrite.incremental`. */
+  appended?: boolean;
 }
 
 export interface ScannedFileCandidate {
@@ -247,7 +250,10 @@ export function mergeDuplicateRecords(
     Math.max(a.cacheCreation1hTokens, b.cacheCreation1hTokens),
   );
   const outputTokens = Math.max(a.outputTokens, b.outputTokens);
-  const reasoningTokens = Math.min(outputTokens, Math.max(a.reasoningTokens, b.reasoningTokens));
+  const reasoningTokens = Math.min(
+    outputTokens,
+    Math.max(a.reasoningTokens, b.reasoningTokens),
+  );
   const reportedCostUsd =
     held.reportedCostUsd === null || copy.reportedCostUsd === null
       ? (held.reportedCostUsd ?? copy.reportedCostUsd)
@@ -286,6 +292,8 @@ export class YieldTimer {
     if (now - this.last >= SCAN_YIELD_BUDGET_MS) {
       await Bun.sleep(0);
       this.last = performance.now();
+      // What was withdrawn meanwhile may have closed the files this work reads.
+      signal?.throwIfAborted();
     }
   }
 }

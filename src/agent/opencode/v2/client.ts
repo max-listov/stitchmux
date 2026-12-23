@@ -41,7 +41,13 @@ export interface OpenCodeV2ClientOptions {
 }
 
 interface CallOptions {
-  readonly signal?: AbortSignal | undefined;
+  readonly signal?: AbortSignal;
+}
+
+/** What an operation answers: the driver reads the data through its own schemas, whichever API sent it. */
+interface Answered {
+  data: unknown;
+  response: Response;
 }
 
 interface SubscribeOptions extends CallOptions {
@@ -50,14 +56,16 @@ interface SubscribeOptions extends CallOptions {
 }
 
 /** An HTTP refusal from the native server: method, route template and status, never a body. */
-export class OpenCodeV2HttpError extends Error {
+class OpenCodeV2HttpError extends Error {
   constructor(
     readonly method: string,
     readonly route: string,
     readonly status: number,
     readonly tag: string | null,
   ) {
-    super(`OpenCode ${method} ${route} failed with ${status}${tag === null ? '' : ` (${tag})`}`);
+    super(
+      `OpenCode ${method} ${route} failed with ${status}${tag === null ? '' : ` (${tag})`}`,
+    );
     this.name = 'OpenCodeV2HttpError';
   }
 }
@@ -96,7 +104,10 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
     if (!response.ok) {
       const tag = await response
         .json()
-        .then((body) => z.object({ _tag: z.string().max(128) }).safeParse(body).data?._tag ?? null)
+        .then(
+          (body) =>
+            z.object({ _tag: z.string().max(128) }).safeParse(body).data?._tag ?? null,
+        )
         .catch(() => null);
       throw new OpenCodeV2HttpError(method, route, response.status, tag);
     }
@@ -155,10 +166,16 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
     const window = await entryPage(sessionID, limit, before, signal);
     const older: V2Message[] = [];
     let cursor = window.next;
-    const opensTurn = (entries: V2Message[]) => entries.some((entry) => entry.type === 'user');
+    const opensTurn = (entries: V2Message[]) =>
+      entries.some((entry) => entry.type === 'user');
     // The oldest entry's turn may have opened, or already ended, before the window.
-    const needsContext = window.entries.length > 0 && window.entries.at(-1)?.type !== 'user';
-    for (let page = 0; needsContext && cursor !== null && page < PARENT_SCAN_PAGES; page++) {
+    const needsContext =
+      window.entries.length > 0 && window.entries.at(-1)?.type !== 'user';
+    for (
+      let page = 0;
+      needsContext && cursor !== null && page < PARENT_SCAN_PAGES;
+      page++
+    ) {
       const scan = await entryPage(sessionID, PARENT_SCAN_LIMIT, cursor, signal);
       older.push(...scan.entries);
       cursor = scan.next;
@@ -176,7 +193,10 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
       if (user !== undefined)
         state.noteTurn(sessionID, user, openCodeTerminal(newest.info) !== null);
     }
-    return { records: all.filter((record) => shown.has(record.info.id)), next: window.next };
+    return {
+      records: all.filter((record) => shown.has(record.info.id)),
+      next: window.next,
+    };
   }
 
   async function* events(
@@ -208,7 +228,7 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
     }
   }
 
-  const result = <T>(value: T, response?: Response) => ({
+  const result = (value: unknown, response?: Response): Answered => ({
     data: value,
     response: response ?? new Response(null),
   });
@@ -231,16 +251,21 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
         const plugins = z
           .array(z.unknown())
           .max(4_096)
-          .parse(await data('GET', '/api/plugin', '/api/plugin', { signal: call?.signal }));
-        if (plugins.length === 0) throw new Error('OpenCode has not loaded its configuration yet');
-        return result({ healthy: true as const, version: info.version });
+          .parse(
+            await data('GET', '/api/plugin', '/api/plugin', { signal: call?.signal }),
+          );
+        if (plugins.length === 0)
+          throw new Error('OpenCode has not loaded its configuration yet');
+        return result({ healthy: true, version: info.version });
       },
     },
     config: {
       async providers(_?: unknown, call?: CallOptions) {
         const [models, fallback] = await Promise.all([
           data('GET', '/api/model', '/api/model', { signal: call?.signal }),
-          data('GET', '/api/model/default', '/api/model/default', { signal: call?.signal }),
+          data('GET', '/api/model/default', '/api/model/default', {
+            signal: call?.signal,
+          }),
         ]);
         const parsed = z.array(V2ModelSchema).max(8_192).parse(models);
         const defaultModel = z
@@ -260,13 +285,16 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
                 (model.capabilities?.input ?? []).map((kind) => [kind, true]),
               ),
             },
-            variants: Object.fromEntries((model.variants ?? []).map((variant) => [variant.id, {}])),
+            variants: Object.fromEntries(
+              (model.variants ?? []).map((variant) => [variant.id, {}]),
+            ),
           };
           providers.set(model.providerID, bucket);
         }
         return result({
           providers: [...providers].map(([id, models]) => ({ id, models })),
-          default: defaultModel === null ? {} : { [defaultModel.providerID]: defaultModel.id },
+          default:
+            defaultModel === null ? {} : { [defaultModel.providerID]: defaultModel.id },
         });
       },
       async get(_?: { directory?: string }, call?: CallOptions) {
@@ -274,7 +302,9 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
           .object({ id: z.string().min(1), providerID: z.string().min(1) })
           .nullable()
           .parse(
-            await data('GET', '/api/model/default', '/api/model/default', { signal: call?.signal }),
+            await data('GET', '/api/model/default', '/api/model/default', {
+              signal: call?.signal,
+            }),
           );
         return result(model === null ? {} : { model: `${model.providerID}/${model.id}` });
       },
@@ -319,7 +349,10 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
       },
       async get(input: { sessionID: string }, call?: CallOptions) {
         return result(
-          classicSession(await getSession(input.sessionID, call?.signal), options.version),
+          classicSession(
+            await getSession(input.sessionID, call?.signal),
+            options.version,
+          ),
         );
       },
       async list(
@@ -339,7 +372,9 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
               signal: call?.signal,
             }),
           );
-        return result(sessions.map((session) => classicSession(session, options.version)));
+        return result(
+          sessions.map((session) => classicSession(session, options.version)),
+        );
       },
       async update(
         input: { sessionID: string; title?: string; metadata?: Record<string, unknown> },
@@ -350,14 +385,21 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
           body,
           signal: call?.signal,
         });
-        return result(classicSession(await getSession(sessionID, call?.signal), options.version));
+        return result(
+          classicSession(await getSession(sessionID, call?.signal), options.version),
+        );
       },
       async fork(input: { sessionID: string; directory?: string }, call?: CallOptions) {
         const forked = V2SessionSchema.parse(
-          await data('POST', '/api/session/:id/fork', sessionPath(input.sessionID, '/fork'), {
-            body: {},
-            signal: call?.signal,
-          }),
+          await data(
+            'POST',
+            '/api/session/:id/fork',
+            sessionPath(input.sessionID, '/fork'),
+            {
+              body: {},
+              signal: call?.signal,
+            },
+          ),
         );
         return result(classicSession(forked, options.version));
       },
@@ -365,7 +407,12 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
         input: { sessionID: string; limit?: number; before?: string },
         call?: CallOptions,
       ) {
-        const page = await records(input.sessionID, input.limit ?? 64, input.before, call?.signal);
+        const page = await records(
+          input.sessionID,
+          input.limit ?? 64,
+          input.before,
+          call?.signal,
+        );
         return result(
           page.records,
           new Response(null, {
@@ -378,12 +425,18 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
           await data(
             'GET',
             '/api/session/:id/message/:messageID',
-            sessionPath(input.sessionID, `/message/${encodeURIComponent(input.messageID)}`),
+            sessionPath(
+              input.sessionID,
+              `/message/${encodeURIComponent(input.messageID)}`,
+            ),
             { signal: call?.signal },
           ),
         );
-        const [record] = classicRecords(input.sessionID, [entry], (id) => state.parents.get(id));
-        if (record === undefined) throw new Error('Native message kind is not a turn record');
+        const [record] = classicRecords(input.sessionID, [entry], (id) =>
+          state.parents.get(id),
+        );
+        if (record === undefined)
+          throw new Error('Native message kind is not a turn record');
         return result(record);
       },
       async status(_?: unknown, call?: CallOptions) {
@@ -392,7 +445,9 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
             signal: call?.signal,
           }),
         );
-        return result(Object.fromEntries(Object.keys(active).map((id) => [id, { type: 'busy' }])));
+        return result(
+          Object.fromEntries(Object.keys(active).map((id) => [id, { type: 'busy' }])),
+        );
       },
       async promptAsync(
         input: {
@@ -401,7 +456,7 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
           model: { providerID: string; modelID: string };
           agent?: string;
           variant?: string;
-          parts: readonly (
+          parts: (
             | { type: 'text'; text: string }
             | { type: 'file'; mime: string; filename: string; url: string }
           )[];
@@ -419,31 +474,46 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
           current.model.providerID !== input.model.providerID ||
           (variant !== undefined && current.model.variant !== variant)
         )
-          await json('POST', '/api/session/:id/model', sessionPath(input.sessionID, '/model'), {
-            body: {
-              model: {
-                id: input.model.modelID,
-                providerID: input.model.providerID,
-                ...(variant === undefined ? {} : { variant }),
+          await json(
+            'POST',
+            '/api/session/:id/model',
+            sessionPath(input.sessionID, '/model'),
+            {
+              body: {
+                model: {
+                  id: input.model.modelID,
+                  providerID: input.model.providerID,
+                  ...(variant === undefined ? {} : { variant }),
+                },
               },
+              signal: call?.signal,
             },
-            signal: call?.signal,
-          });
+          );
         if (input.agent !== undefined && current.agent !== input.agent)
-          await json('POST', '/api/session/:id/agent', sessionPath(input.sessionID, '/agent'), {
-            body: { agent: input.agent },
-            signal: call?.signal,
-          });
+          await json(
+            'POST',
+            '/api/session/:id/agent',
+            sessionPath(input.sessionID, '/agent'),
+            {
+              body: { agent: input.agent },
+              signal: call?.signal,
+            },
+          );
         const text = input.parts
           .flatMap((part) => (part.type === 'text' ? [part.text] : []))
           .join('\n\n');
         const files = input.parts.flatMap((part) =>
           part.type === 'file' ? [{ uri: part.url, name: part.filename }] : [],
         );
-        await json('POST', '/api/session/:id/prompt', sessionPath(input.sessionID, '/prompt'), {
-          body: { id: input.messageID, text, ...(files.length === 0 ? {} : { files }) },
-          signal: call?.signal,
-        });
+        await json(
+          'POST',
+          '/api/session/:id/prompt',
+          sessionPath(input.sessionID, '/prompt'),
+          {
+            body: { id: input.messageID, text, ...(files.length === 0 ? {} : { files }) },
+            signal: call?.signal,
+          },
+        );
         return result(undefined);
       },
       async abort(input: { sessionID: string }, call?: CallOptions) {
@@ -457,11 +527,25 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
         );
         return result(true);
       },
-      async summarize(input: { sessionID: string }, call?: CallOptions) {
-        await json('POST', '/api/session/:id/compact', sessionPath(input.sessionID, '/compact'), {
-          body: {},
-          signal: call?.signal,
-        });
+      /** The older API is told the model that writes the summary; this one uses the session's own. */
+      async summarize(
+        input: {
+          sessionID: string;
+          providerID?: string;
+          modelID?: string;
+          auto?: boolean;
+        },
+        call?: CallOptions,
+      ) {
+        await json(
+          'POST',
+          '/api/session/:id/compact',
+          sessionPath(input.sessionID, '/compact'),
+          {
+            body: {},
+            signal: call?.signal,
+          },
+        );
         return result(true);
       },
     },
@@ -475,7 +559,8 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
               signal: call?.signal,
             }),
           );
-        for (const request of requests) state.permissionSessions.set(request.id, request.sessionID);
+        for (const request of requests)
+          state.permissionSessions.set(request.id, request.sessionID);
         return result(requests.map(classicPermission));
       },
       async reply(
@@ -487,11 +572,15 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
           await client.permission.list(undefined, call);
           sessionID = state.permissionSessions.get(input.requestID);
         }
-        if (sessionID === undefined) throw new Error('Native permission request is not pending');
+        if (sessionID === undefined)
+          throw new Error('Native permission request is not pending');
         await json(
           'POST',
           '/api/session/:id/permission/:requestID/reply',
-          sessionPath(sessionID, `/permission/${encodeURIComponent(input.requestID)}/reply`),
+          sessionPath(
+            sessionID,
+            `/permission/${encodeURIComponent(input.requestID)}/reply`,
+          ),
           { body: { decision: input.reply }, signal: call?.signal },
         );
         return result(true);
@@ -533,20 +622,36 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
     v2: {
       session: {
         async switchModel(
-          input: { sessionID: string; model: { providerID: string; id: string; variant?: string } },
+          input: {
+            sessionID: string;
+            model: { providerID: string; id: string; variant?: string };
+          },
           call?: CallOptions,
         ) {
-          await json('POST', '/api/session/:id/model', sessionPath(input.sessionID, '/model'), {
-            body: { model: input.model },
-            signal: call?.signal,
-          });
+          await json(
+            'POST',
+            '/api/session/:id/model',
+            sessionPath(input.sessionID, '/model'),
+            {
+              body: { model: input.model },
+              signal: call?.signal,
+            },
+          );
           return result(true);
         },
-        async switchAgent(input: { sessionID: string; agent: string }, call?: CallOptions) {
-          await json('POST', '/api/session/:id/agent', sessionPath(input.sessionID, '/agent'), {
-            body: { agent: input.agent },
-            signal: call?.signal,
-          });
+        async switchAgent(
+          input: { sessionID: string; agent: string },
+          call?: CallOptions,
+        ) {
+          await json(
+            'POST',
+            '/api/session/:id/agent',
+            sessionPath(input.sessionID, '/agent'),
+            {
+              body: { agent: input.agent },
+              signal: call?.signal,
+            },
+          );
           return result(true);
         },
       },
@@ -554,5 +659,3 @@ export function createOpenCodeV2Client(options: OpenCodeV2ClientOptions) {
   };
   return client;
 }
-
-export type OpenCodeV2Client = ReturnType<typeof createOpenCodeV2Client>;

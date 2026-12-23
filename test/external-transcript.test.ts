@@ -48,7 +48,10 @@ function setup() {
   mkdirSync(storage);
   mkdirSync(state);
   const path = join(storage, `rollout-test-${THREAD}.jsonl`);
-  const metadata = JSON.stringify({ type: 'session_meta', payload: { id: THREAD, cwd: root } });
+  const metadata = JSON.stringify({
+    type: 'session_meta',
+    payload: { id: THREAD, cwd: root },
+  });
   writeFileSync(
     path,
     `${metadata}\n${Array.from({ length: 10 }, (_, n) => record(n + 1)).join('\n')}\n`,
@@ -128,9 +131,9 @@ test('external CLI retains forward cursor, backward pages, incomplete line and f
   expect(page.cursor.line).toBe(12);
   appendFileSync(f.path, '\n');
   const next = await f.cli(ADDRESS, ['--json', '--cursor', String(page.cursor.line)]);
-  expect(TranscriptJsonSchema.parse(JSON.parse(next.stdout)).messages.map((m) => m.text)).toEqual([
-    'message 12',
-  ]);
+  expect(
+    TranscriptJsonSchema.parse(JSON.parse(next.stdout)).messages.map((m) => m.text),
+  ).toEqual(['message 12']);
   const older = await f.cli(ADDRESS, ['--json', '--before', '9', '--limit', '2']);
   const history = TranscriptJsonSchema.parse(JSON.parse(older.stdout));
   expect(history.messages.map((m) => m.seq)).toEqual([7, 8]);
@@ -209,9 +212,13 @@ test('inventory keys read Codex and Claude records with native authorship and ti
   );
   const bin = join(f.root, 'bin');
   mkdirSync(bin);
-  writeFileSync(join(bin, 'ps'), `#!/bin/sh\nprintf '%s\\n' ' 42 1 claude --resume ${OTHER}'\n`, {
-    mode: 0o700,
-  });
+  writeFileSync(
+    join(bin, 'ps'),
+    `#!/bin/sh\nprintf '%s\\n' ' 42 1 claude --resume ${OTHER}'\n`,
+    {
+      mode: 0o700,
+    },
+  );
   const proc = Bun.spawn([process.execPath, CLI, 'external', '--json'], {
     env: { ...f.env, PATH: `${bin}:${f.env.PATH}` },
     stdout: 'pipe',
@@ -223,7 +230,8 @@ test('inventory keys read Codex and Claude records with native authorship and ti
   expect(await proc.exited).toBe(0);
   for (const provider of ['codex', 'claude']) {
     const entry = inventory.find(
-      (r) => r.provider === provider && r.threadId === (provider === 'codex' ? THREAD : OTHER),
+      (r) =>
+        r.provider === provider && r.threadId === (provider === 'codex' ? THREAD : OTHER),
     );
     expect(entry?.capabilities.inspect).toBe(true);
     if (!entry) throw new Error('fixture missing from inventory');
@@ -233,7 +241,9 @@ test('inventory keys read Codex and Claude records with native authorship and ti
     expect(page.session.rc).toBe(entry.key);
     expect(page.source.kind).toBe(`${provider}-jsonl`);
     expect(page.messages.every((m) => m.id && m.createdAt)).toBe(true);
-    expect(new Set(page.messages.map((m) => m.role))).toEqual(new Set(['user', 'assistant']));
+    expect(new Set(page.messages.map((m) => m.role))).toEqual(
+      new Set(['user', 'assistant']),
+    );
     if (provider === 'claude') {
       expect(page.messages.map((m) => [m.role, m.text, m.createdAt])).toEqual([
         ['user', 'exact quoted text', at],
@@ -252,7 +262,10 @@ test('inventory keys read Codex and Claude records with native authorship and ti
   expect(denied.code).toBe(1);
   expect(JSON.parse(denied.stdout).source.error).toBe('transcript file unreadable');
   chmodSync(claude, 0o600);
-  writeFileSync(claude, `${row('user', userId, 'wrong identity').replace(OTHER, THREAD)}\n`);
+  writeFileSync(
+    claude,
+    `${row('user', userId, 'wrong identity').replace(OTHER, THREAD)}\n`,
+  );
   expect((await f.cli(key)).code).toBe(1);
   rmSync(claude);
   const absent = await f.cli(key);
@@ -294,7 +307,10 @@ test('missing and unreadable external storage are unavailable, not an empty succ
   const missing = await f.cli(`app/${OTHER}`);
   expect(missing.code).toBe(1);
   const absent = TranscriptJsonSchema.parse(JSON.parse(missing.stdout));
-  expect(absent.source).toMatchObject({ available: false, error: 'transcript file not found' });
+  expect(absent.source).toMatchObject({
+    available: false,
+    error: 'transcript file not found',
+  });
   expect(absent.cursor.line).toBeNull();
   chmodSync(f.path, 0o666);
   const blocked = await f.cli();
@@ -342,8 +358,13 @@ test('explicit inspection is independent of fleet scanning; invalid and ambiguou
   ).toBe(true);
   writeFileSync(f.path, `${f.metadata.replace(THREAD, OTHER)}\n${record(1)}\n`);
   expect(
-    (await readExternalTranscript(f.m, { provider: 'codex', threadId: THREAD }, { tail: 3 })).read
-      .available,
+    (
+      await readExternalTranscript(
+        f.m,
+        { provider: 'codex', threadId: THREAD },
+        { tail: 3 },
+      )
+    ).read.available,
   ).toBe(false);
   writeFileSync(f.path, `${f.metadata}\n`);
   const empty = await readExternalTranscript(
@@ -355,8 +376,13 @@ test('explicit inspection is independent of fleet scanning; invalid and ambiguou
   expect(empty.read.messages).toEqual([]);
   writeFileSync(join(f.storage, `rollout-other-${THREAD}.jsonl`), `${f.metadata}\n`);
   expect(
-    (await readExternalTranscript(f.m, { provider: 'codex', threadId: THREAD }, { tail: 3 })).read
-      .error,
+    (
+      await readExternalTranscript(
+        f.m,
+        { provider: 'codex', threadId: THREAD },
+        { tail: 3 },
+      )
+    ).read.error,
   ).toBe('transcript file unreadable');
 });
 

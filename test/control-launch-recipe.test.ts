@@ -9,6 +9,7 @@ import {
   resolveControlLaunchRecipe,
   verifyManagedLaunchRecipe,
 } from '../src/config/launchRecipes.ts';
+import { ContentProducer } from '../src/content/producer.ts';
 import { createControlSession } from '../src/control/lifecycle.ts';
 import { readControlNative } from '../src/control/nativeFeed.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
@@ -75,7 +76,10 @@ test('public create accepts only a safe immutable recipe reference', () => {
     { collaborationMode: 'plan' },
   ])
     expect(() =>
-      ControlCreateSchema.parse({ ...safe, launchRecipe: { ...safe.launchRecipe, ...extra } }),
+      ControlCreateSchema.parse({
+        ...safe,
+        launchRecipe: { ...safe.launchRecipe, ...extra },
+      }),
     ).toThrow();
 });
 
@@ -240,7 +244,10 @@ test('recipe create is one-writer idempotent and rejects unknown, removed or cha
         ...f.machine,
         stateDir: join(unavailableRoot, 'state'),
         launchRecipes: {
-          'provider-a': { ...f.definition, envFile: join(unavailableRoot, 'missing.env') },
+          'provider-a': {
+            ...f.definition,
+            envFile: join(unavailableRoot, 'missing.env'),
+          },
         },
       });
       await expect(
@@ -292,7 +299,11 @@ test('status and native projections expose the same safe recipe metadata only', 
     const publisher = new ControlPublisher(f.machine);
     publisher.publish(f.machine, await monitoring.publish(f.machine));
     const row = publisher.read().sessions[0];
-    const projection = readControlNative(f.machine, managedPeer(f.machine.rcPrefix, session), null);
+    const projection = readControlNative(
+      f.machine,
+      managedPeer(f.machine.rcPrefix, session),
+      null,
+    );
     expect(row?.launchRecipe).toEqual(resolved.launchRecipe);
     expect(projection.launchRecipe).toEqual(resolved.launchRecipe);
     for (const outward of [JSON.stringify(row), JSON.stringify(projection)]) {
@@ -305,5 +316,3 @@ test('status and native projections expose the same safe recipe metadata only', 
     rmSync(root, { recursive: true, force: true });
   }
 });
-
-import { ContentProducer } from '../src/content/producer.ts';

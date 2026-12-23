@@ -12,7 +12,11 @@ export const STEERING_LIMITS = {
   deadlineMs: 15_000,
 };
 export const SteeringSelectorSchema = z
-  .object({ target: ManagedPeerSchema, registrationGeneration: z.uuid(), operationId: z.uuid() })
+  .object({
+    target: ManagedPeerSchema,
+    registrationGeneration: z.uuid(),
+    operationId: z.uuid(),
+  })
   .strict();
 export const SteeringInputSchema = SteeringSelectorSchema.extend({
   generation: z.uuid(),
@@ -49,8 +53,10 @@ const steeringReceiptCommonFields = {
   turnSettled: z.boolean().optional(),
   observedAt: z.iso.datetime(),
 };
-const steeringIdentityMatches = (value: { clientUserMessageId: string; operationId: string }) =>
-  value.clientUserMessageId === `steer:${value.operationId}`;
+const steeringIdentityMatches = (value: {
+  clientUserMessageId: string;
+  operationId: string;
+}) => value.clientUserMessageId === `steer:${value.operationId}`;
 
 export const SteeringReceiptSchema = z
   .object({

@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { ControlCommand } from '../../agent/claude/native/commandSchema.ts';
 import type { ControlModel, ControlModelCatalog } from '../../control/schema/model.ts';
-import { type PermissionMode, PermissionModeSchema } from '../../runtime/projectionSchema.ts';
+import {
+  type PermissionMode,
+  PermissionModeSchema,
+} from '../../runtime/projectionSchema.ts';
 import {
   type AcceptedTurnOptions,
   modelSelectionLabel,
@@ -10,24 +13,6 @@ import {
 } from '../../runtime/selectionSchema.ts';
 import type { ParsedSlashCommand } from './composer.ts';
 import type { DetailMode, NativeClientState, NativeClientTransport } from './types.ts';
-
-export const CLIENT_SLASH_COMMANDS = new Set([
-  'help',
-  'detach',
-  'sleep',
-  'wake',
-  'model',
-  'effort',
-  'mode',
-  'compact',
-  'chat',
-  'subagents',
-  'detail',
-  'verbose',
-  'reasoning',
-  'plan',
-  'cmd',
-]);
 
 export interface SlashCommandActions {
   readonly detach: () => void;
@@ -50,7 +35,10 @@ export interface SlashCommandContext {
   readonly actions: SlashCommandActions;
 }
 
-async function requireRegGen(ctx: SlashCommandContext, op: string): Promise<string | null> {
+async function requireRegGen(
+  ctx: SlashCommandContext,
+  op: string,
+): Promise<string | null> {
   if (ctx.state.registrationGeneration !== null) return ctx.state.registrationGeneration;
   try {
     const reg = (await ctx.transport.getSession()).registrationGeneration;
@@ -62,13 +50,17 @@ async function requireRegGen(ctx: SlashCommandContext, op: string): Promise<stri
   return null;
 }
 
-function matchCatalogModel(catalog: ControlModelCatalog, query: string): ControlModel | null {
+function matchCatalogModel(
+  catalog: ControlModelCatalog,
+  query: string,
+): ControlModel | null {
   const q = query.trim().toLowerCase();
   if (!q) return null;
   for (const item of catalog.data) {
     const mk = (item.model ?? item.id).toLowerCase();
     const prov = (item.provider ?? catalog.source.provider ?? '').toLowerCase();
-    if (item.id.toLowerCase() === q || mk === q || (prov && `${prov}/${mk}` === q)) return item;
+    if (item.id.toLowerCase() === q || mk === q || (prov && `${prov}/${mk}` === q))
+      return item;
   }
   return (
     catalog.data.find(
@@ -83,7 +75,10 @@ function matchCatalogModel(catalog: ControlModelCatalog, query: string): Control
 function buildRuntimeOptions(
   current: NativeTurnOptions,
   model: NativeModelSelection,
-  ov: { readonly effort?: string | undefined; readonly variant?: string | undefined } = {},
+  ov: {
+    readonly effort?: string | undefined;
+    readonly variant?: string | undefined;
+  } = {},
 ): NativeTurnOptions {
   if (current.runtime === 'custom') return { runtime: 'custom', model };
   if (current.runtime === 'opencode') {
@@ -126,7 +121,8 @@ function supportedLevels(
 async function handleModel(args: string, ctx: SlashCommandContext): Promise<void> {
   const catalog = await ctx.transport.listModels();
   if (!args) {
-    const active = ctx.state.selection?.options.model ?? ctx.state.nativeSelection?.model ?? null;
+    const active =
+      ctx.state.selection?.options.model ?? ctx.state.nativeSelection?.model ?? null;
     const activeLabel = active ? modelSelectionLabel(active) : 'unknown';
     const list = catalog.data
       .filter((m) => !m.hidden)
@@ -171,7 +167,9 @@ async function handleModel(args: string, ctx: SlashCommandContext): Promise<void
     options: buildRuntimeOptions(current, nextModel, { effort: nextEffort }),
   });
   ctx.actions.onSelectionUpdated(updated.current);
-  ctx.actions.addNotice(`Model updated to ${modelSelectionLabel(updated.current.options.model)}.`);
+  ctx.actions.addNotice(
+    `Model updated to ${modelSelectionLabel(updated.current.options.model)}.`,
+  );
 }
 
 async function handleEffort(args: string, ctx: SlashCommandContext): Promise<void> {
@@ -222,7 +220,10 @@ async function handleEffort(args: string, ctx: SlashCommandContext): Promise<voi
 
 async function handleMode(args: string, ctx: SlashCommandContext): Promise<void> {
   if (ctx.state.driverCapabilities?.permissionModes === false) {
-    ctx.actions.addNotice('This runtime does not support changing permission modes.', 'warn');
+    ctx.actions.addNotice(
+      'This runtime does not support changing permission modes.',
+      'warn',
+    );
     return;
   }
   const reg = await requireRegGen(ctx, 'update mode');
@@ -244,7 +245,10 @@ async function handleMode(args: string, ctx: SlashCommandContext): Promise<void>
       current.supported.length > 0
         ? current.supported.join(', ')
         : PermissionModeSchema.options.join(', ');
-    ctx.actions.addNotice(`Invalid or unsupported mode '${args}'. Valid: ${valid}`, 'warn');
+    ctx.actions.addNotice(
+      `Invalid or unsupported mode '${args}'. Valid: ${valid}`,
+      'warn',
+    );
     return;
   }
   if (observed === null) {
@@ -270,7 +274,10 @@ async function handleSleep(ctx: SlashCommandContext): Promise<void> {
   if (!reg) return;
   const proof = await ctx.transport.checkIdle(reg);
   if (!proof.eligible) {
-    ctx.actions.addNotice(`Cannot sleep: ${proof.reason ?? 'session is not idle'}.`, 'warn');
+    ctx.actions.addNotice(
+      `Cannot sleep: ${proof.reason ?? 'session is not idle'}.`,
+      'warn',
+    );
     return;
   }
   await ctx.transport.sleepSession({
@@ -285,7 +292,10 @@ async function handleSleep(ctx: SlashCommandContext): Promise<void> {
 async function handleWake(ctx: SlashCommandContext): Promise<void> {
   const reg = await requireRegGen(ctx, 'wake');
   if (!reg) return;
-  await ctx.transport.wakeSession({ registrationGeneration: reg, operationId: randomUUID() });
+  await ctx.transport.wakeSession({
+    registrationGeneration: reg,
+    operationId: randomUUID(),
+  });
   ctx.actions.onWakeRequested();
   ctx.actions.addNotice('Waking session…');
 }
@@ -316,7 +326,8 @@ async function handleCompact(ctx: SlashCommandContext): Promise<void> {
 async function handleChat(args: string, ctx: SlashCommandContext): Promise<void> {
   const val = args.toLowerCase();
   if (!val) {
-    const cur = ctx.state.chatEnabled === null ? 'unknown' : ctx.state.chatEnabled ? 'on' : 'off';
+    const cur =
+      ctx.state.chatEnabled === null ? 'unknown' : ctx.state.chatEnabled ? 'on' : 'off';
     ctx.actions.addNotice(`Inter-agent chat: ${cur}. Usage: /chat on|off|default`);
     return;
   }
@@ -340,14 +351,20 @@ async function handleSubagents(args: string, ctx: SlashCommandContext): Promise<
     }
     const rows = ctx.state.subagents.map((s) => {
       const label = s.role ?? s.typeName ?? s.agentName ?? 'subagent';
-      const step = s.activeStep?.summary ?? s.activeStep?.toolName ?? s.activeStep?.kind ?? '';
+      const step =
+        s.activeStep?.summary ?? s.activeStep?.toolName ?? s.activeStep?.kind ?? '';
       return `${s.conversationId.slice(0, 8)} · ${label} [${s.state}]${step ? ` — ${step}` : ''}`;
     });
-    ctx.actions.addNotice(`Subagents (${ctx.state.subagents.length}):\n${rows.join('\n')}`);
+    ctx.actions.addNotice(
+      `Subagents (${ctx.state.subagents.length}):\n${rows.join('\n')}`,
+    );
     return;
   }
   if (ctx.state.driverCapabilities?.subagents?.transcript === false) {
-    ctx.actions.addNotice('Subagent transcript reading is unsupported on this runtime.', 'warn');
+    ctx.actions.addNotice(
+      'Subagent transcript reading is unsupported on this runtime.',
+      'warn',
+    );
     return;
   }
   const match = ctx.state.subagents.find(
@@ -369,7 +386,11 @@ async function handleSubagents(args: string, ctx: SlashCommandContext): Promise<
   ctx.actions.addNotice(`Subagent ${agentId.slice(0, 8)}:\n${preview}`);
 }
 
-async function runNativeCmd(name: string, args: string, ctx: SlashCommandContext): Promise<void> {
+async function runNativeCmd(
+  name: string,
+  args: string,
+  ctx: SlashCommandContext,
+): Promise<void> {
   if (ctx.state.driverCapabilities?.commandCatalog === false) {
     ctx.actions.addNotice(
       `Unknown command '/${name}'. Native command catalog is unsupported.`,

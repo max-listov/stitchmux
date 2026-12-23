@@ -6,7 +6,11 @@ import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
 import { z } from 'zod';
 import { verifyManagedLaunchRecipe } from '../../config/launchRecipes.ts';
 import { CACHE_DIR } from '../../config/paths.ts';
-import { captureNativeStderr, recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
+import { processEnv } from '../../env.ts';
+import {
+  captureNativeStderr,
+  recordRuntimeDiagnostic,
+} from '../../runtime/diagnostics.ts';
 import { readEnvOverlayRecord } from '../../runtime/envOverlay.ts';
 import { applyOpenCodeMcpOverlayEnv, readMcpOverlay } from '../../runtime/mcpOverlay.ts';
 import {
@@ -39,40 +43,46 @@ export interface OpenCodeServerOptions {
   readonly systemConfigDir?: string;
 }
 
-const HealthSchema = z.object({ healthy: z.literal(true), version: z.string().min(1).max(64) });
+const HealthSchema = z.object({
+  healthy: z.literal(true),
+  version: z.string().min(1).max(64),
+});
 
 /** OpenCode 1.18.20–2.x is supported; older servers and later majors are refused explicitly. */
 export function preflightOpenCode(m: MachineConfig): void {
-  if (m.opencodeBin === undefined) throw new Error('OpenCode executable is not configured');
+  if (m.opencodeBin === undefined)
+    throw new Error('OpenCode executable is not configured');
   probeOpenCodeVersionSync(m.opencodeBin);
 }
 
-type SdkClient = ReturnType<typeof createOpencodeClient>;
-
 /**
- * The native client for the API this OpenCode serves. OpenCode 2.x answers through the `v2/`
- * adapter, which implements the SDK operations the driver calls (and only those — see
- * `OpenCodeV2Client`) with the same records; the driver is typed against the SDK, so the adapter
- * is presented as it. An operation the adapter lacks is a missing method, never a silent no-op.
+ * The operations the driver calls. OpenCode 1.x answers them through its SDK, OpenCode 2.x through
+ * the `v2/` adapter, with the same records: the adapter names the operations, so calling one it
+ * lacks does not compile.
  */
+type NativeClient = Omit<ReturnType<typeof createOpenCodeV2Client>, 'protocol' | 'state'>;
+
+/** The native client for the API this OpenCode serves. */
 function nativeClient(
   protocol: ReturnType<typeof openCodeProtocol>,
   baseUrl: string,
   directory: string,
   password: string,
   version: string,
-): SdkClient {
+): NativeClient {
   if (protocol === 'v2')
     return createOpenCodeV2Client({
       baseUrl,
       directory,
       password,
       version,
-    }) as unknown as SdkClient;
+    });
   return createOpencodeClient({
     baseUrl,
     directory,
-    headers: { Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` },
+    headers: {
+      Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`,
+    },
     fetch: boundedOpenCodeFetch,
     throwOnError: true,
   });
@@ -104,12 +114,13 @@ export async function startOpenCodeServer(
   /** Optional preflight overrides (`extraEnv`, ephemeral `sandbox`, or `systemConfigDir`). */
   options?: OpenCodeServerOptions,
 ) {
-  if (m.opencodeBin === undefined) throw new Error('OpenCode executable is not configured');
+  if (m.opencodeBin === undefined)
+    throw new Error('OpenCode executable is not configured');
   const binaryVersion = probeOpenCodeVersionSync(m.opencodeBin);
   const port = await ephemeralPort();
   signal.throwIfAborted();
   const password = randomBytes(32).toString('base64url');
-  const env = sessionEnvRecipe(session, process.env, process.env.NODE_ENV);
+  const env = sessionEnvRecipe(session, processEnv, processEnv.NODE_ENV);
   if (env.refused.length) throw new Error('Declared environment contains reserved names');
   if (identity) {
     verifyManagedLaunchRecipe(m, identity);
@@ -120,7 +131,8 @@ export async function startOpenCodeServer(
     grantIdentity(env.env, m, identity);
     if (identity.delegation === undefined) {
       const overlay = readMcpOverlay(m, identity);
-      if (overlay !== null && overlay.length > 0) applyOpenCodeMcpOverlayEnv(env.env, overlay);
+      if (overlay !== null && overlay.length > 0)
+        applyOpenCodeMcpOverlayEnv(env.env, overlay);
     }
   } else {
     if (options?.extraEnv !== undefined) Object.assign(env.env, options.extraEnv);
@@ -134,27 +146,37 @@ export async function startOpenCodeServer(
   })) {
     if (v !== undefined) baseEnv[k] = v;
   }
-  let spawnArgv = [m.opencodeBin, 'serve', '--hostname', '127.0.0.1', '--port', String(port)];
+  let spawnArgv = [
+    m.opencodeBin,
+    'serve',
+    '--hostname',
+    '127.0.0.1',
+    '--port',
+    String(port),
+  ];
   let spawnCwd = session.dir;
   let spawnEnv: Record<string, string> = baseEnv;
   const sandboxPolicy = identity?.sandbox ?? options?.sandbox;
-  const ephemeralUuid =
-    identity === undefined && sandboxPolicy !== undefined ? crypto.randomUUID() : undefined;
+  const ephemeral =
+    identity === undefined && sandboxPolicy !== undefined
+      ? {
+          dir: session.dir,
+          uuid: crypto.randomUUID(),
+          ...(options?.sandboxUnixSockets === undefined
+            ? {}
+            : { sandboxUnixSockets: [...options.sandboxUnixSockets] }),
+        }
+      : undefined;
   const cleanupEphemeral = () => {
-    if (ephemeralUuid === undefined) return;
-    removeOpenCodeSandboxHome({ uuid: ephemeralUuid });
-    rmSync(join(CACHE_DIR, 'sandbox-tmp', ephemeralUuid), { recursive: true, force: true });
+    if (ephemeral === undefined) return;
+    removeOpenCodeSandboxHome({ uuid: ephemeral.uuid });
+    rmSync(join(CACHE_DIR, 'sandbox-tmp', ephemeral.uuid), {
+      recursive: true,
+      force: true,
+    });
   };
-  if (sandboxPolicy !== undefined) {
-    const sandboxSession =
-      identity ??
-      ({
-        dir: session.dir,
-        uuid: ephemeralUuid as string,
-        ...(options?.sandboxUnixSockets === undefined
-          ? {}
-          : { sandboxUnixSockets: [...options.sandboxUnixSockets] }),
-      } satisfies Pick<Session, 'dir' | 'uuid' | 'sandboxUnixSockets'>);
+  const sandboxSession = identity ?? ephemeral;
+  if (sandboxPolicy !== undefined && sandboxSession !== undefined) {
     try {
       const sandboxHome = prepareOpenCodeSandboxHome(sandboxSession);
       baseEnv.HOME = sandboxHome.root;
@@ -175,7 +197,7 @@ export async function startOpenCodeServer(
         homeDir: sandboxHome.root,
         writableDirs: [sandboxHome.root],
         readOnlyPaths: systemOpenCodeReadOnlyPaths(options?.systemConfigDir),
-        extraDenyPaths: hostOpenCodeDenyPaths(process.env, HOME, m.opencodeDataDir, [
+        extraDenyPaths: hostOpenCodeDenyPaths(processEnv, HOME, m.opencodeDataDir, [
           sandboxHome.root,
           session.dir,
         ]),
@@ -235,7 +257,8 @@ export async function startOpenCodeServer(
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
       signal.throwIfAborted();
-      if (child.exitCode !== null) throw new Error('Native server exited before readiness');
+      if (child.exitCode !== null)
+        throw new Error('Native server exited before readiness');
       try {
         const health = HealthSchema.parse(
           (
@@ -244,7 +267,8 @@ export async function startOpenCodeServer(
             })
           ).data,
         );
-        if (child.exitCode !== null) throw new Error('Native server exited during readiness');
+        if (child.exitCode !== null)
+          throw new Error('Native server exited during readiness');
         return { client, child, version: health.version, close, stderr: stderr.text };
       } catch (error) {
         if (Date.now() + 100 >= deadline) throw error;

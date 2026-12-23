@@ -15,12 +15,16 @@ import { codexTextInput } from '../src/agent/codex/turnInput.ts';
 import { chatPrincipalKey, chatTargetKey, managedPeer } from '../src/chat/identity.ts';
 import { loadLedger } from '../src/chat/ledger.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
+import { processEnv } from '../src/env.ts';
 import { loadSessions } from '../src/session/registry.ts';
 import type { Session } from '../src/types.ts';
 import { shellJoin } from '../src/util/shellQuote.ts';
 
 const config = process.argv[2];
-if (config === undefined || !basename(dirname(config)).startsWith('stitchmux-owned-probe-'))
+if (
+  config === undefined ||
+  !basename(dirname(config)).startsWith('stitchmux-owned-probe-')
+)
   throw new Error("Pass the isolated probe's machine.json");
 const root = dirname(config);
 const m = MachineConfigSchema.parse(JSON.parse(readFileSync(config, 'utf8')));
@@ -39,7 +43,7 @@ const env: Record<string, string> = {
   STITCHMUX_CACHE_DIR: join(root, 'cache'),
   STITCHMUX_DATA_DIR: join(root, 'data'),
 };
-for (const [key, value] of Object.entries(process.env))
+for (const [key, value] of Object.entries(processEnv))
   if (value !== undefined && env[key] === undefined) env[key] = value;
 for (const key of [
   'STITCHMUX_SESSION',
@@ -51,7 +55,8 @@ for (const key of [
   delete env[key];
 const a = loadSessions(m).find((s) => s.name === 'agent-a');
 const b = loadSessions(m).find((s) => s.name === 'agent-b');
-if (a === undefined || b === undefined) throw new Error('Run codex-owned-runtime-probe first');
+if (a === undefined || b === undefined)
+  throw new Error('Run codex-owned-runtime-probe first');
 
 function check(value: unknown, label: string): asserts value {
   if (!value) throw new Error(label);
@@ -91,12 +96,13 @@ function progress(phase: string, evidence: unknown) {
 
 if (phase === 'resident-reads') {
   check(
-    process.env.STITCHMUX_CONFIG === config && process.env.STITCHMUX_STATE_DIR === m.stateDir,
+    processEnv.STITCHMUX_CONFIG === config &&
+      processEnv.STITCHMUX_STATE_DIR === m.stateDir,
     'Resident-reads phase must receive isolated STITCHMUX_CONFIG and STITCHMUX_STATE_DIR via env',
   );
-  const cpu = process.cpuUsage(),
-    started = performance.now(),
-    rss = process.memoryUsage().rss;
+  const cpu = process.cpuUsage();
+  const started = performance.now();
+  const rss = process.memoryUsage().rss;
   const reads = await Promise.all(
     Array.from({ length: 100 }, () =>
       readCodexRuntime({ session: a.name, threadId: a.uuid, timeoutMs: 1000 }),
@@ -133,8 +139,8 @@ const invocation = shellJoin([process.execPath, '--no-env-file', cli]);
 // Resumed test history can contain older source invocations. Pin this run's artifact explicitly.
 const request = `Authorized native runtime communication test ${token}. For this run invoke exactly ${invocation} msg ${m.rcPrefix}:${b.name} --to-agent codex --to-thread ${b.uuid} with this message body: '${token} A_TO_B. Reply once with ${token} B_TO_A using the pinned reply command supplied by stitchmux. This is a receipt test; do not message the owner or any other session.' Do not reuse CLI paths from earlier conversation history. When the B_TO_A receipt arrives, finish with RECEIVED and do not send another message. Do not change files or run unrelated work.`;
 await command(['msg', a.name, request]);
-const peerA = managedPeer(m.rcPrefix, a),
-  peerB = managedPeer(m.rcPrefix, b);
+const peerA = managedPeer(m.rcPrefix, a);
+const peerB = managedPeer(m.rcPrefix, b);
 const roundTrip = () => {
   const messages = loadLedger(m).filter((msg) => msg?.body.includes(token));
   return (
@@ -193,9 +199,19 @@ try {
   await command(['wait', a.name, '--timeout', '120']);
   const deferred = loadLedger(m).find((msg) => msg?.defer && msg.body.includes(token));
   check(deferred !== null && deferred !== undefined, 'Deferred ledger record missing');
-  const receipt = await findCodexTurnByClientId(rpc, { threadId: a.uuid, clientId: deferred.id });
-  check(receipt?.status === 'completed', 'Native receipt did not prove deferred completion');
-  progress('busy-defer-wait', { busyTurn: busyId, deferredMessage: deferred.id, receipt });
+  const receipt = await findCodexTurnByClientId(rpc, {
+    threadId: a.uuid,
+    clientId: deferred.id,
+  });
+  check(
+    receipt?.status === 'completed',
+    'Native receipt did not prove deferred completion',
+  );
+  progress('busy-defer-wait', {
+    busyTurn: busyId,
+    deferredMessage: deferred.id,
+    receipt,
+  });
 } finally {
   await rpc.close();
 }

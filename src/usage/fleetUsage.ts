@@ -18,10 +18,16 @@ export async function fleetUsage(
 ) {
   const machines = await Promise.all(
     peersOf(m).map(async (peer) => {
-      const result = await run(m, peer.machine, peer.alias, ['stitchmux', 'usage', ...remoteArgs], {
-        timeoutMs: 10_000,
-        connectTimeoutSeconds: 3,
-      });
+      const result = await run(
+        m,
+        peer.machine,
+        peer.alias,
+        ['stitchmux', 'usage', ...remoteArgs],
+        {
+          timeoutMs: 10_000,
+          connectTimeoutSeconds: 3,
+        },
+      );
       if (result.transportFailed || (result.code !== 0 && result.code !== 2))
         return { machine: peer.machine, status: 'unavailable', data: null };
       try {

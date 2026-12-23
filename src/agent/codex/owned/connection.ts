@@ -10,7 +10,10 @@ import {
 } from '../../../context/pump.ts';
 import { recordDelegationApplied } from '../../../delegation/evidence.ts';
 import { nativePolicySkillsAcknowledged } from '../../../policy/codex.ts';
-import { applicationPolicyEvidence, verifyApplicationPolicy } from '../../../policy/resolve.ts';
+import {
+  applicationPolicyEvidence,
+  verifyApplicationPolicy,
+} from '../../../policy/resolve.ts';
 import type { MaterializedPolicy } from '../../../policy/schema.ts';
 import { migrateEnvOverlay, removeEnvOverlay } from '../../../runtime/envOverlay.ts';
 import { emitRuntimeBoundaries } from '../../../runtime/events.ts';
@@ -28,7 +31,11 @@ import { SessionSchema } from '../../../session/schema.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { log } from '../../../util/log.ts';
 import { readCodexAppThread } from '../appServer.ts';
-import { CODEX_CONTENT_METHODS, observeCodexContent, observeCodexRequest } from '../content.ts';
+import {
+  CODEX_CONTENT_METHODS,
+  observeCodexContent,
+  observeCodexRequest,
+} from '../content.ts';
 import { codexAccount } from './account.ts';
 import { AdmissionBacklog } from './backlog.ts';
 import { applyOwnedCodexInput, applyOwnedCodexInterrupt } from './input.ts';
@@ -67,7 +74,8 @@ const OBSERVED_EVENTS = new Set([
 function approvalReply(decision: string | null): InteractionReply['reply'] {
   if (decision === 'accept') return { kind: 'approve', scope: 'once' };
   if (decision === 'acceptForSession') return { kind: 'approve', scope: 'session' };
-  if (decision === 'cancel') return { kind: 'deny', message: 'cancelled', interrupt: true };
+  if (decision === 'cancel')
+    return { kind: 'deny', message: 'cancelled', interrupt: true };
   return { kind: 'deny', message: 'declined', interrupt: false };
 }
 
@@ -130,16 +138,25 @@ export class OwnedCodexConnection {
       {
         onNotification: (notification) => {
           if (!this.active) return;
-          const event: CodexRpcEvent = { method: notification.method, params: notification.params };
+          const event: CodexRpcEvent = {
+            method: notification.method,
+            params: notification.params,
+          };
           if (event.method === ACCOUNT_LIMITS_EVENT) {
             // The push is a signal that something moved, never the figure itself. The account read
             // is the one authoritative answer, so the event triggers a re-read instead of becoming
             // data.
-            if (this.projection !== null && Date.now() - this.lastLimitsAt >= LIMITS_PUSH_MS)
+            if (
+              this.projection !== null &&
+              Date.now() - this.lastLimitsAt >= LIMITS_PUSH_MS
+            )
               void this.readAccountLimits(Date.now()).then(() => this.publish());
             return;
           }
-          if (!OBSERVED_EVENTS.has(event.method) && !CODEX_CONTENT_METHODS.has(event.method))
+          if (
+            !OBSERVED_EVENTS.has(event.method) &&
+            !CODEX_CONTENT_METHODS.has(event.method)
+          )
             return;
           if (this.projection === null) {
             this.failure ??= this.backlog.event(event);
@@ -164,7 +181,10 @@ export class OwnedCodexConnection {
                 void this.readAccountLimits(Date.now()).then(() => this.publish());
               if (OBSERVED_EVENTS.has(event.method) && this.projection.event(event)) {
                 this.publish();
-                if (this.feedSession !== null && event.method !== 'thread/status/changed') {
+                if (
+                  this.feedSession !== null &&
+                  event.method !== 'thread/status/changed'
+                ) {
                   this.emittedBoundary = emitRuntimeBoundaries(
                     this.m,
                     this.feedSession,
@@ -174,7 +194,9 @@ export class OwnedCodexConnection {
                 }
               }
             } catch (error) {
-              this.failure = new Error('Native content observation failed', { cause: error });
+              this.failure = new Error('Native content observation failed', {
+                cause: error,
+              });
             }
           }
         },
@@ -209,7 +231,8 @@ export class OwnedCodexConnection {
     const currentSelection = readSelection(this.m, this.initial);
     const desiredOptions = currentSelection?.options ?? fork?.source.selection;
     const session = SessionSchema.parse({ ...this.initial, uuid: response.thread.id });
-    const migratedOverlays = session.delegation === undefined && session.uuid !== this.initial.uuid;
+    const migratedOverlays =
+      session.delegation === undefined && session.uuid !== this.initial.uuid;
     if (migratedOverlays) {
       await migrateMcpOverlay(this.m, this.initial, session);
       await migrateEnvOverlay(this.m, this.initial, session);
@@ -218,13 +241,15 @@ export class OwnedCodexConnection {
       if (session.delegation !== undefined) {
         await registerRuntimeOwnership(this.m, session, this.providerPid);
       } else if (session.registrationGeneration !== undefined) {
-        await registerRuntimeOwnership(this.m, session, this.providerPid).catch((error) => {
-          log.warn({
-            msg: 'native codex ownership registration skipped',
-            name: session.name,
-            err: String(error),
-          });
-        });
+        await registerRuntimeOwnership(this.m, session, this.providerPid).catch(
+          (error) => {
+            log.warn({
+              msg: 'native codex ownership registration skipped',
+              name: session.name,
+              err: String(error),
+            });
+          },
+        );
       }
       await recordDelegationApplied(this.m, session);
       const projection = new OwnedCodexProjection(this.m, session, this.providerPid);
@@ -238,7 +263,11 @@ export class OwnedCodexConnection {
       this.applicationPolicy = application;
       if (application?.runtime === 'codex' && application.skills.length === 0)
         projection.policyEvidence(applicationPolicyEvidence(application, 'applied'));
-      this.content = new ContentProducer(this.m, session, projection.snapshot().generation);
+      this.content = new ContentProducer(
+        this.m,
+        session,
+        projection.snapshot().generation,
+      );
       this.contentThreadId = session.uuid;
       // Live status makes this identity readable. Commit its initial content before enabling
       // status callbacks; native events remain buffered while the baseline write is pending.
@@ -273,7 +302,8 @@ export class OwnedCodexConnection {
         });
       }
       // Only a resumed or forked thread has an earlier turn to restore.
-      if (!fresh || fork !== null) await restoreOwnedTurn(executor, projection, session.uuid);
+      if (!fresh || fork !== null)
+        await restoreOwnedTurn(executor, projection, session.uuid);
       await this.refresh(session);
       const desiredEffort =
         desiredOptions?.runtime === 'codex'
@@ -309,7 +339,10 @@ export class OwnedCodexConnection {
     return Promise.race([
       request,
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Native account read timed out')), 5_000).unref(),
+        setTimeout(
+          () => reject(new Error('Native account read timed out')),
+          5_000,
+        ).unref(),
       ),
     ]);
   }
@@ -365,14 +398,16 @@ export class OwnedCodexConnection {
   }
 
   applyContext(session: Session, signal: AbortSignal): void {
-    if (this.projection === null) throw new Error('Native connection has not been admitted');
+    if (this.projection === null)
+      throw new Error('Native connection has not been admitted');
     const generation = this.projection.snapshot().generation;
     this.contextPump.start(signal, async (contextSignal) => {
       const api = codexContextApi(this.m, session, this.liveExecutor());
       const completion = this.contextCompletionSeen;
       if (completion !== this.contextCompletionApplied) {
         const marker = await api.compactionMarker(contextSignal);
-        if (marker === null) throw new Error('Completed native context marker is unavailable');
+        if (marker === null)
+          throw new Error('Completed native context marker is unavailable');
         await observeContextCompletion(this.m, session, generation, marker, () =>
           this.publishContextBoundary(),
         );
@@ -385,7 +420,8 @@ export class OwnedCodexConnection {
   }
 
   private async publishContextBoundary(): Promise<void> {
-    if (this.content === null) throw new Error('Native context content publication is unavailable');
+    if (this.content === null)
+      throw new Error('Native context content publication is unavailable');
     this.content.buffer.resetContext();
     this.content.publish();
     await this.content.writer.flushPending();
@@ -404,7 +440,10 @@ export class OwnedCodexConnection {
             : {
                 kind: 'input',
                 value: Object.fromEntries(
-                  Object.entries(command.answers ?? {}).map(([id, answers]) => [id, { answers }]),
+                  Object.entries(command.answers ?? {}).map(([id, answers]) => [
+                    id,
+                    { answers },
+                  ]),
                 ),
               };
         await executor.respond(String(pending.rpcId), reply);
@@ -419,7 +458,9 @@ export class OwnedCodexConnection {
     const projection = this.projection;
     if (projection === null) return;
     if (
-      await applyOwnedCodexInput(this.m, session, this.liveExecutor(), () => projection.snapshot())
+      await applyOwnedCodexInput(this.m, session, this.liveExecutor(), () =>
+        projection.snapshot(),
+      )
     )
       this.publish();
   }
@@ -439,7 +480,10 @@ export class OwnedCodexConnection {
     await this.contextPump.close();
     const executor = this.executor;
     this.executor = null;
-    if (executor !== null) await executor.close().catch(() => {});
+    if (executor !== null)
+      await executor.close().catch(() => {
+        // the owner is stopping; the executor may be gone before it
+      });
     if (this.projection !== null) {
       this.projection.unavailable(reason);
       await this.writer.write(this.projection.snapshot());
@@ -449,7 +493,8 @@ export class OwnedCodexConnection {
 
   private liveExecutor(): CodexSession {
     if (this.failure !== null) throw this.failure;
-    if (!this.active || this.executor === null) throw new Error('Native connection is closed');
+    if (!this.active || this.executor === null)
+      throw new Error('Native connection is closed');
     return this.executor;
   }
 
@@ -465,7 +510,9 @@ export class OwnedCodexConnection {
       )
     ) {
       verifyApplicationPolicy(this.m, 'codex', this.applicationPolicy.metadata);
-      this.projection.policyEvidence(applicationPolicyEvidence(this.applicationPolicy, 'applied'));
+      this.projection.policyEvidence(
+        applicationPolicyEvidence(this.applicationPolicy, 'applied'),
+      );
     }
   }
 

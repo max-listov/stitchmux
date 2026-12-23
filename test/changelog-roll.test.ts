@@ -14,7 +14,8 @@ function sha256Hex(content: string): string {
 }
 
 test('a rolled release is separated from the previous one by a blank line', () => {
-  const src = '# Changelog\n\n## [Unreleased]\n\n- new thing\n\n## [0.1.0] — 2026-01-01\n\n- old\n';
+  const src =
+    '# Changelog\n\n## [Unreleased]\n\n- new thing\n\n## [0.1.0] — 2026-01-01\n\n- old\n';
   expect(rollChangelogText(src, '0.2.0', 'Headline', '2026-02-02')).toBe(
     '# Changelog\n\n## [Unreleased]\n\n## [0.2.0] — 2026-02-02\n\nHeadline\n\n- new thing\n\n## [0.1.0] — 2026-01-01\n\n- old\n',
   );
@@ -24,7 +25,9 @@ test('the first release in a file and an empty Unreleased behave', () => {
   expect(rollChangelogText('## [Unreleased]\n\n- a\n', '0.1.0', '', 'd')).toBe(
     '## [Unreleased]\n\n## [0.1.0] — d\n\n- a\n',
   );
-  expect(rollChangelogText('## [Unreleased]\n\n## [0.1.0] — d\n', '0.2.0', '', 'e')).toBeNull();
+  expect(
+    rollChangelogText('## [Unreleased]\n\n## [0.1.0] — d\n', '0.2.0', '', 'e'),
+  ).toBeNull();
 });
 
 test('rolling a Keep a Changelog 2.0.0 Unreleased keeps an existing summary and prepends notes when absent', () => {
@@ -76,7 +79,12 @@ test('rolling a Keep a Changelog 2.0.0 Unreleased keeps an existing summary and 
     '',
   ].join('\n');
   expect(
-    rollChangelogText(withoutSummary, '0.103.0', 'Expose active session model.', '2026-12-06'),
+    rollChangelogText(
+      withoutSummary,
+      '0.103.0',
+      'Expose active session model.',
+      '2026-12-06',
+    ),
   ).toBe(
     [
       '# Changelog',
@@ -100,12 +108,17 @@ test('buildStitchmuxReleaseNotes rewrites links, lists signed asset SHA-256 dige
   const assetsDir = join(root, 'assets');
   try {
     mkdirSync(join(root, 'docs', 'architecture'), { recursive: true });
-    mkdirSync(join(root, 'scripts'), { recursive: true });
     mkdirSync(assetsDir, { recursive: true });
-    writeFileSync(join(root, 'docs', 'architecture', 'session-identity.md'), '# Identity\n');
-    writeFileSync(join(root, 'scripts', 'install.sh'), '#!/bin/sh\necho install\n');
-    writeFileSync(join(assetsDir, 'stitchmux.js'), '#!/usr/bin/env bun\nconsole.log("ok");\n');
-    writeFileSync(join(assetsDir, 'release.json'), '{"version":"0.103.0"}\n');
+    writeFileSync(
+      join(root, 'docs', 'architecture', 'session-identity.md'),
+      '# Identity\n',
+    );
+    writeFileSync(join(assetsDir, 'install.sh'), '#!/bin/sh\necho install\n');
+    writeFileSync(
+      join(assetsDir, 'stitchmux.js'),
+      '#!/usr/bin/env bun\nconsole.log("ok");\n',
+    );
+    writeFileSync(join(assetsDir, 'SHA256SUMS.sig'), 'signature');
     writeFileSync(join(assetsDir, 'stitchmux-client-0.103.0.tgz'), 'client-archive');
     writeFileSync(join(assetsDir, 'monitoring-reader.js'), 'export const m = 1;\n');
     writeFileSync(join(assetsDir, 'codex-runtime-reader.js'), 'export const c = 1;\n');
@@ -151,7 +164,7 @@ test('buildStitchmuxReleaseNotes rewrites links, lists signed asset SHA-256 dige
     expect(notes).toContain(
       `\`install.sh\` (SHA-256 \`${sha256Hex('#!/bin/sh\necho install\n')}\`)`,
     );
-    expect(notes).toContain('`release.json` (Ed25519-signed release manifest');
+    expect(notes).toContain('`SHA256SUMS.sig` (Ed25519 signature over SHA256SUMS');
     expect(notes).toContain(
       '**Full Changelog:** https://github.com/max-listov/stitchmux/compare/v0.102.2...v0.103.0',
     );
@@ -182,7 +195,10 @@ test('buildStitchmuxReleaseNotes rewrites links, lists signed asset SHA-256 dige
       join(root, 'CHANGELOG.md'),
       '# Changelog\n\n## [0.102.3] — 2026-12-06\n\nValid plain summary paragraph.\n\n### ⚠️ Breaking changes\n\n**Who must act:** All CLI callers.\n\n- Removed legacy flag.\n\n## [0.102.2] — 2026-12-05\n\nPrevious release.\n',
     );
-    const breakingInPatch = await validateStitchmuxChangelog({ root, version: '0.102.3' });
+    const breakingInPatch = await validateStitchmuxChangelog({
+      root,
+      version: '0.102.3',
+    });
     expect(breakingInPatch.ok).toBe(false);
     expect(breakingInPatch.errors.some((e) => e.code === 'breaking-in-patch')).toBe(true);
 
@@ -190,9 +206,14 @@ test('buildStitchmuxReleaseNotes rewrites links, lists signed asset SHA-256 dige
       join(root, 'CHANGELOG.md'),
       '# Changelog\n\n## [0.103.0] — 2026-12-06\n\nValid plain summary paragraph.\n\n### ⚠️ Breaking changes\n\n- Removed legacy flag without audience notice.\n\n## [0.102.2] — 2026-12-05\n\nPrevious release.\n',
     );
-    const missingAudience = await validateStitchmuxChangelog({ root, version: '0.103.0' });
+    const missingAudience = await validateStitchmuxChangelog({
+      root,
+      version: '0.103.0',
+    });
     expect(missingAudience.ok).toBe(false);
-    expect(missingAudience.errors.some((e) => e.code === 'missing-breaking-audience')).toBe(true);
+    expect(
+      missingAudience.errors.some((e) => e.code === 'missing-breaking-audience'),
+    ).toBe(true);
 
     writeFileSync(
       join(root, 'CHANGELOG.md'),
@@ -200,7 +221,9 @@ test('buildStitchmuxReleaseNotes rewrites links, lists signed asset SHA-256 dige
     );
     const missingSection = await validateStitchmuxChangelog({ root, version: '0.103.0' });
     expect(missingSection.ok).toBe(false);
-    expect(missingSection.errors.some((e) => e.code === 'missing-section-heading')).toBe(true);
+    expect(missingSection.errors.some((e) => e.code === 'missing-section-heading')).toBe(
+      true,
+    );
 
     writeFileSync(
       join(root, 'CHANGELOG.md'),

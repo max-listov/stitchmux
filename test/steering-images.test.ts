@@ -16,7 +16,9 @@ test('image-only steer pins exact ordered assets before intent and emits private
   f.setSteer(async (raw) => {
     const native = z
       .object({
-        input: z.array(z.object({ type: z.literal('localImage'), path: z.string() }).strict()),
+        input: z.array(
+          z.object({ type: z.literal('localImage'), path: z.string() }).strict(),
+        ),
       })
       .parse(raw);
     expect(native.input).toHaveLength(2);

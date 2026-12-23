@@ -4,10 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { profileAccount } from '../src/agent/claude/account.ts';
 import { claudeProfile } from '../src/agent/claude/profileRoot.ts';
-import { countRender, extractMetrics, originalCommand } from '../src/commands/statusLine.ts';
-import { fleetAccounts } from '../src/fleet/accounts.ts';
+import {
+  countRender,
+  extractMetrics,
+  originalCommand,
+} from '../src/commands/statusLine.ts';
+import { type AccountMachine, fleetAccounts } from '../src/fleet/accounts.ts';
 import { statusLinePlanLimits } from '../src/runtime/planLimits.ts';
-import { makeMachine } from './helpers.ts';
+import { inProfile, makeMachine } from './helpers.ts';
 
 // The status line of a terminal Claude session carries the account's plan windows — but only after
 // the session's first model response. Everything here is shaped by that: an absent block says
@@ -19,7 +23,10 @@ const render = (over: Record<string, unknown> = {}) =>
   JSON.stringify({
     model: { display_name: 'Sonnet 5.5' },
     cost: { total_cost_usd: 1.5 },
-    context_window: { used_percentage: 9, context_window_size: 1_000_000 },
+    context_window: {
+      current_usage: { input_tokens: 90_000 },
+      context_window_size: 1_000_000,
+    },
     ...over,
   });
 
@@ -46,12 +53,15 @@ test('the windows of a render are read as reported, and a render without them ha
   expect(extractMetrics(render(), 1_000)?.rateLimits).toBeNull();
   // One window alone is a report; an empty block or malformed windows are not.
   expect(
-    extractMetrics(render({ rate_limits: { five_hour: FIVE } }), 1_000)?.rateLimits?.sevenDay,
+    extractMetrics(render({ rate_limits: { five_hour: FIVE } }), 1_000)?.rateLimits
+      ?.sevenDay,
   ).toBeNull();
   expect(extractMetrics(render({ rate_limits: {} }), 1_000)?.rateLimits).toBeNull();
   expect(
-    extractMetrics(render({ rate_limits: { five_hour: { used_percentage: 'x' } } }), 1_000)
-      ?.rateLimits,
+    extractMetrics(
+      render({ rate_limits: { five_hour: { used_percentage: 'x' } } }),
+      1_000,
+    )?.rateLimits,
   ).toBeNull();
 });
 
@@ -66,7 +76,9 @@ test('windows survive a render that carries none, and keep the time they were re
   expect(carried.ts).toBe(90_000);
   // A newer report replaces it.
   const newer = extractMetrics(
-    render({ rate_limits: { five_hour: { used_percentage: 80, resets_at: 1792238400 } } }),
+    render({
+      rate_limits: { five_hour: { used_percentage: 80, resets_at: 1792238400 } },
+    }),
     120_000,
   );
   if (newer === null) throw new Error('metrics expected');
@@ -97,7 +109,10 @@ test('the projection names its windows, dates them by the render that reported t
 test('the account of a profile is its own sign-in, and a profile with none has none', () => {
   const home = tmp();
   const own = join(home, '.claude.json');
-  writeFileSync(own, JSON.stringify({ oauthAccount: { emailAddress: 'agent-a@example.test' } }));
+  writeFileSync(
+    own,
+    JSON.stringify({ oauthAccount: { emailAddress: 'agent-a@example.test' } }),
+  );
   expect(profileAccount(own)).toEqual({
     label: 'agent-a@example.test',
     organization: null,
@@ -112,7 +127,10 @@ test('the account of a profile is its own sign-in, and a profile with none has n
 
 test('a half-written profile file does not erase the last good answer', () => {
   const file = join(tmp(), '.claude.json');
-  writeFileSync(file, JSON.stringify({ oauthAccount: { emailAddress: 'agent-a@example.test' } }));
+  writeFileSync(
+    file,
+    JSON.stringify({ oauthAccount: { emailAddress: 'agent-a@example.test' } }),
+  );
   expect(profileAccount(file)?.label).toBe('agent-a@example.test');
   writeFileSync(file, '{"oauthAccount": {"emailAddr'); // Claude is rewriting it
   expect(profileAccount(file)?.label).toBe('agent-a@example.test');
@@ -121,27 +139,34 @@ test('a half-written profile file does not erase the last good answer', () => {
 test('a session on its own credentials is not attributed to the profile login', () => {
   const dir = tmp();
   const withCloud = join(dir, 'cloud.env');
-  writeFileSync(withCloud, `CLAUDE_CONFIG_DIR=${dir}\nCLAUDE_CODE_USE_BEDROCK=1\n`);
+  writeFileSync(withCloud, 'CLAUDE_CODE_USE_BEDROCK=1\n');
   const withToken = join(dir, 'token.env');
-  writeFileSync(withToken, `CLAUDE_CONFIG_DIR=${dir}\nCLAUDE_CODE_OAUTH_TOKEN=placeholder\n`);
+  writeFileSync(withToken, 'CLAUDE_CODE_OAUTH_TOKEN=placeholder\n');
   const empty = join(dir, 'empty.env');
-  writeFileSync(
-    empty,
-    `CLAUDE_CONFIG_DIR=${dir}\nANTHROPIC_AUTH_TOKEN=\nCLAUDE_CODE_USE_BEDROCK=\n`,
-  );
+  writeFileSync(empty, 'ANTHROPIC_AUTH_TOKEN=\nCLAUDE_CODE_USE_BEDROCK=\n');
   const key = join(dir, 'key.env');
-  writeFileSync(key, `CLAUDE_CONFIG_DIR=${dir}\nANTHROPIC_API_KEY=sk-placeholder\n`);
+  writeFileSync(key, 'ANTHROPIC_API_KEY=sk-placeholder\n');
   const m = makeMachine();
-  expect(claudeProfile({ dir, envFile: withCloud }, m).ownCredentials).toBe(true);
-  expect(claudeProfile({ dir, envFile: withToken }, m).ownCredentials).toBe(true);
+  expect(
+    claudeProfile({ dir, envFile: withCloud, profile: inProfile(dir) }, m).ownCredentials,
+  ).toBe(true);
+  expect(
+    claudeProfile({ dir, envFile: withToken, profile: inProfile(dir) }, m).ownCredentials,
+  ).toBe(true);
   // The profile files declare these names with empty values to switch them OFF.
-  expect(claudeProfile({ dir, envFile: empty }, m).ownCredentials).toBe(false);
+  expect(
+    claudeProfile({ dir, envFile: empty, profile: inProfile(dir) }, m).ownCredentials,
+  ).toBe(false);
   // An API key is dropped at launch when the profile has a login, so the login still decides.
-  expect(claudeProfile({ dir, envFile: key }, m).ownCredentials).toBe(false);
+  expect(
+    claudeProfile({ dir, envFile: key, profile: inProfile(dir) }, m).ownCredentials,
+  ).toBe(false);
 });
 
 test('an account is labelled the same whichever of its sessions is listed first', () => {
-  const machine = (sessions: unknown[]) => [{ machine: 'host-A', sessions }] as never;
+  const machine = (sessions: AccountMachine['sessions']) => [
+    { machine: 'host-A', sessions },
+  ];
   const terminal = {
     name: 'a',
     costUsd: null,

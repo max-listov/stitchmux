@@ -21,7 +21,10 @@ const OpenCodeConfigSchema = z.object({
   model: z.string().min(1).max(512).optional(),
   default_agent: z.string().min(1).max(128).optional(),
   agent: z
-    .record(z.string(), z.object({ model: z.string().min(1).max(512).optional() }).optional())
+    .record(
+      z.string(),
+      z.object({ model: z.string().min(1).max(512).optional() }).optional(),
+    )
     .optional(),
 });
 
@@ -73,7 +76,8 @@ export async function admitOpenCode(
   }
   const path = join(managedRuntimeRoot(m, initial), 'admission.json');
   const prior = readPrivateJson(path, AdmissionSchema);
-  if (existsSync(path) && prior === null) throw new Error('Native admission journal is invalid');
+  if (existsSync(path) && prior === null)
+    throw new Error('Native admission journal is invalid');
   const generation = initial.registrationGeneration ?? initial.uuid;
   if (prior !== null && prior.generation !== generation)
     throw new Error('Native admission generation changed');
@@ -99,7 +103,8 @@ export async function admitOpenCode(
         identity: (result) => result.id,
         resume: async (sessionID, nativeSignal) =>
           OpenCodeSessionSchema.parse(
-            (await server.client.session.get({ sessionID }, { signal: nativeSignal })).data,
+            (await server.client.session.get({ sessionID }, { signal: nativeSignal }))
+              .data,
           ),
       },
       signal,
@@ -119,7 +124,8 @@ export async function admitOpenCode(
       { signal },
     );
     const selected = readSelection(m, initial)?.options ?? fork.source.selection;
-    if (selected?.runtime !== 'opencode') throw new Error('Native fork selection is unavailable');
+    if (selected?.runtime !== 'opencode')
+      throw new Error('Native fork selection is unavailable');
     // This typed config operation updates the same SessionTable read by the classic owner.
     // It neither admits input nor wakes the separate v2 agent loop.
     await server.client.v2.session.switchModel(
@@ -160,9 +166,16 @@ export async function admitOpenCode(
     nativeId = matching[0]?.id ?? null;
   }
   let configuredModel: { providerID: string; id: string } | null | undefined;
-  const loadConfiguredModel = async (): Promise<{ providerID: string; id: string } | null> => {
+  const loadConfiguredModel = async (): Promise<{
+    providerID: string;
+    id: string;
+  } | null> => {
     if (configuredModel === undefined) {
-      configuredModel = await readOpenCodeConfiguredModel(server.client, initial.dir, signal);
+      configuredModel = await readOpenCodeConfiguredModel(
+        server.client,
+        initial.dir,
+        signal,
+      );
     }
     return configuredModel;
   };
@@ -172,7 +185,10 @@ export async function admitOpenCode(
     // the native session and StitchMux's seeded selection both pin the host-configured model.
     const createModel =
       initial.modelSelection !== undefined
-        ? { id: initial.modelSelection.model, providerID: initial.modelSelection.provider }
+        ? {
+            id: initial.modelSelection.model,
+            providerID: initial.modelSelection.provider,
+          }
         : await loadConfiguredModel();
     await atomicWrite(path, JSON.stringify({ generation, nativeId: null }), 0o600);
     const created = OpenCodeSessionSchema.parse(
@@ -214,7 +230,8 @@ export async function admitOpenCode(
   });
   if (retained === null) {
     const resolvedModel =
-      native.model ?? (initial.modelSelection === undefined ? await loadConfiguredModel() : null);
+      native.model ??
+      (initial.modelSelection === undefined ? await loadConfiguredModel() : null);
     if (resolvedModel === null)
       throw new Error(
         'Native admission did not report its selected model and OpenCode config defines no default model',

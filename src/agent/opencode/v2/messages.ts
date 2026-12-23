@@ -74,11 +74,15 @@ type V2Assistant = z.infer<typeof V2AssistantMessageSchema>;
 /** Finishes that end a turn in the shared model; everything else continues it. */
 const FINAL_FINISHES = new Set(['stop', 'length', 'content-filter']);
 
-export const textPartId = (messageId: string, kind: 'text' | 'reasoning', ordinal: number) =>
-  `${messageId}:${kind}:${ordinal}`;
+export const textPartId = (
+  messageId: string,
+  kind: 'text' | 'reasoning',
+  ordinal: number,
+) => `${messageId}:${kind}:${ordinal}`;
 
 /** `evt_X` is the event that wrote the durable entry `msg_X`; the stream and the store agree on it. */
-export const entryIdOfEvent = (eventId: string): string => eventId.replace(/^evt_/, 'msg_');
+export const entryIdOfEvent = (eventId: string): string =>
+  eventId.replace(/^evt_/, 'msg_');
 
 export function classicSession(session: V2Session, version: string) {
   return {
@@ -95,7 +99,9 @@ export function classicSession(session: V2Session, version: string) {
 
 export function classicToolState(state: V2ToolState): ClassicToolState {
   const output = state.content
-    ?.flatMap((item) => (item.type === 'text' && item.text !== undefined ? [item.text] : []))
+    ?.flatMap((item) =>
+      item.type === 'text' && item.text !== undefined ? [item.text] : [],
+    )
     .join('');
   const metadata = state.metadata;
   return {
@@ -114,7 +120,9 @@ export function classicToolState(state: V2ToolState): ClassicToolState {
       : {
           metadata: {
             ...(metadata.exit === undefined ? {} : { exit: metadata.exit }),
-            ...(metadata.interrupted === undefined ? {} : { interrupted: metadata.interrupted }),
+            ...(metadata.interrupted === undefined
+              ? {}
+              : { interrupted: metadata.interrupted }),
             ...(metadata.timeout === undefined ? {} : { timeout: metadata.timeout }),
           },
         }),
@@ -183,7 +191,9 @@ export function classicOutcomeInfo(
               data: {
                 message: error?.message ?? '',
                 ...(error?.status === undefined ? {} : { statusCode: error.status }),
-                ...(error?.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
+                ...(error?.retryAfterMs === undefined
+                  ? {}
+                  : { retryAfterMs: error.retryAfterMs }),
               },
             },
           }),
@@ -268,7 +278,9 @@ export function classicRecords(
     if (entry.type === 'user') {
       parent = entry.id;
       ended = false;
-      records.push(userRecord(sessionID, entry.id, entry.time.created, entry.text, entry.files));
+      records.push(
+        userRecord(sessionID, entry.id, entry.time.created, entry.text, entry.files),
+      );
     } else if (entry.type === 'assistant') {
       parent ??= parentOf(entry.id);
       const info = classicAssistantInfo(
@@ -311,10 +323,17 @@ export function classicRecords(
             created: entry.time.created,
             ...(entry.status === 'completed' ? { completed: entry.time.created } : {}),
           },
-          ...(entry.status === 'failed' ? { error: { name: 'CompactionFailed', data: {} } } : {}),
+          ...(entry.status === 'failed'
+            ? { error: { name: 'CompactionFailed', data: {} } }
+            : {}),
         },
         parts: [
-          { id: `${entry.id}:compaction`, sessionID, messageID: entry.id, type: 'compaction' },
+          {
+            id: `${entry.id}:compaction`,
+            sessionID,
+            messageID: entry.id,
+            type: 'compaction',
+          },
         ],
       });
     }

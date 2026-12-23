@@ -39,6 +39,7 @@ export async function proveInstalledClientRoot(consumer: string) {
     },
   });
   const browser = result.proof.browser;
-  if (browser?.entries[0] !== '.') throw new Error('Missing installed client browser proof');
+  if (browser?.entries[0] !== '.')
+    throw new Error('Missing installed client browser proof');
   return browser;
 }

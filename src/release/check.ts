@@ -28,8 +28,10 @@ import { compareSemver } from '../util/version.ts';
 const ReleaseCheckSchema = z.object({
   /** Newest version successfully read, retained across later failures. Null = never read one. */
   version: z.string().nullable(),
-  /** When that release was published, when the manifest said so. Null on an older manifest. */
-  releasedAt: z.string().nullable().default(null),
+  /** When that release was built, by its signed manifest. */
+  builtAt: z.string().nullable().default(null),
+  /** When this machine first read that version: an unattended update waits from here. */
+  seenAt: z.string().nullable().default(null),
   /** When a check was last ATTEMPTED — success or failure. */
   checkedAt: z.string(),
   /** Did that last attempt succeed? */
@@ -41,7 +43,9 @@ export function readReleaseCheck(m: MachineConfig): ReleaseCheck | null {
   try {
     const path = releaseCheckPath(m);
     if (!existsSync(path)) return null;
-    return ReleaseCheckSchema.safeParse(JSON.parse(readFileSync(path, 'utf8'))).data ?? null;
+    return (
+      ReleaseCheckSchema.safeParse(JSON.parse(readFileSync(path, 'utf8'))).data ?? null
+    );
   } catch {
     return null;
   }
@@ -49,7 +53,10 @@ export function readReleaseCheck(m: MachineConfig): ReleaseCheck | null {
 
 /** Best-effort, like every other note the supervisor keeps about itself: a check that could not be
  *  written down must never cost the update pass it belongs to. */
-export async function writeReleaseCheck(m: MachineConfig, next: ReleaseCheck): Promise<void> {
+export async function writeReleaseCheck(
+  m: MachineConfig,
+  next: ReleaseCheck,
+): Promise<void> {
   try {
     await atomicWrite(releaseCheckPath(m), JSON.stringify(next));
   } catch {
@@ -60,13 +67,15 @@ export async function writeReleaseCheck(m: MachineConfig, next: ReleaseCheck): P
 /** Record an attempt, keeping what was last learned when this one failed. */
 export async function recordReleaseCheck(
   m: MachineConfig,
-  release: { version: string; releasedAt?: string | undefined } | null,
+  release: { version: string; builtAt: string } | null,
   nowIso: string,
 ): Promise<void> {
   const previous = readReleaseCheck(m);
+  const isKnown = release === null || release.version === previous?.version;
   await writeReleaseCheck(m, {
     version: release?.version ?? previous?.version ?? null,
-    releasedAt: release === null ? (previous?.releasedAt ?? null) : (release.releasedAt ?? null),
+    builtAt: release?.builtAt ?? previous?.builtAt ?? null,
+    seenAt: isKnown ? (previous?.seenAt ?? (release === null ? null : nowIso)) : nowIso,
     checkedAt: nowIso,
     ok: release !== null,
   });
@@ -125,7 +134,7 @@ export function releaseStanding(m: MachineConfig, current: string): ReleaseStand
   return {
     current,
     latest: check?.version ?? null,
-    latestAt: check?.releasedAt ?? null,
+    latestAt: check?.builtAt ?? null,
     checkedAt: check?.checkedAt ?? null,
     // No check at all is not a failed check — it is a machine that has never been asked to look
     // (no `releaseUrl`). `latest: null` is what says "we do not know"; this field is about the

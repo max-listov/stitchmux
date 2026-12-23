@@ -42,7 +42,10 @@ function normalizeOptions(
   return optionsOrTimeoutMs ?? {};
 }
 
-function wrapInjectedFetch(fetch: ClientFetch, options: InjectedControlClientOptions): ClientFetch {
+function wrapInjectedFetch(
+  fetch: ClientFetch,
+  options: InjectedControlClientOptions,
+): ClientFetch {
   if (options.headers === undefined && options.grantToken === undefined) return fetch;
   return async (input, init) => {
     const baseHeaders =

@@ -26,8 +26,13 @@ export interface SessionLetters {
  * target at all. None of them is a session of ours, so none of them counts, and a row with an empty
  * timestamp cannot reach the running maximum through them.
  */
-const sessionOf = (party: LogRow['sender'] | LogRow['target'], machine: string): string | null =>
-  party !== null && party.kind === 'managed' && party.machine === machine ? party.session : null;
+const sessionOf = (
+  party: LogRow['sender'] | LogRow['target'],
+  machine: string,
+): string | null =>
+  party !== null && party.kind === 'managed' && party.machine === machine
+    ? party.session
+    : null;
 
 /**
  * Letters per session name, for the sessions of one machine.
@@ -56,6 +61,34 @@ export function letterCounts(
     if (to !== from) bump(to, row.ts);
   }
   return counts;
+}
+
+let counted: {
+  readonly machine: string;
+  /** The last record of each file. */
+  readonly ends: readonly unknown[];
+  readonly counts: ReadonlyMap<string, SessionLetters>;
+} | null = null;
+
+/**
+ * `letterCounts` of a machine's record, counted again only when the record has grown.
+ *
+ * Both files are only ever appended to, and their reader hands out the same object for a line it has
+ * read before: a record ending in the same object is the same record. A file replaced by another is
+ * decoded anew and ends in another object.
+ */
+export function recordedLetters(
+  machine: string,
+  sources: readonly (readonly unknown[])[],
+  rows: () => readonly LogRow[],
+): ReadonlyMap<string, SessionLetters> {
+  const ends = sources.map((source) => source.at(-1));
+  if (
+    counted?.machine !== machine ||
+    ends.some((end, index) => end !== counted?.ends[index])
+  )
+    counted = { machine, ends, counts: letterCounts(rows(), machine) };
+  return counted.counts;
 }
 
 /** What a session with no letters reports. Not the absence of the field: "none" and "this build

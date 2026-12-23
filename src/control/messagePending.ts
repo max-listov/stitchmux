@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import { loadAcks } from '../chat/ackLog.ts';
 import { loadCursors } from '../chat/cursors.ts';
+import { breaksIn, loadHurried, withHurried } from '../chat/hurry.ts';
 import { chatTargetKey, principalLabel } from '../chat/identity.ts';
 import { loadLedger } from '../chat/ledger.ts';
 import { isConditional, isDue, letterState } from '../chat/settlement.ts';
@@ -8,9 +9,10 @@ import { readRuntimeInput } from '../runtime/input.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import type { ChatMessage, ChatPrincipal, MachineConfig } from '../types.ts';
 import { canCancelControlMessage } from './messageCancel.ts';
+import { canHurryLetter } from './messageNow.ts';
+import type { ControlTargetSchema } from './schema/core.ts';
 import {
   type ControlMessagePendingItem,
-  type ControlMessagePendingReadSchema,
   type ControlMessagePendingResult,
   ControlMessagePendingResultSchema,
 } from './schema/message.ts';
@@ -33,13 +35,14 @@ interface PendingCandidate {
  */
 export function readControlPendingMessages(
   m: MachineConfig,
-  input: z.output<typeof ControlMessagePendingReadSchema>,
+  input: z.output<typeof ControlTargetSchema>,
   principal: ChatPrincipal,
   now = Date.now(),
 ): ControlMessagePendingResult {
   const session = controlTarget(m, input.target);
   const recipientKey = chatTargetKey(input.target);
-  const ledger = loadLedger(m);
+  const hurried = loadHurried(m);
+  const ledger = withHurried(loadLedger(m), hurried);
   const acks = loadAcks(m);
   const cursors = loadCursors(m);
   const pickup = cursors.pickups[recipientKey];
@@ -93,7 +96,8 @@ export function readControlPendingMessages(
 
   candidates.sort((left, right) => {
     if (left.bucket !== right.bucket) return left.bucket - right.bucket;
-    if (left.bucket === 3 && left.dueAtMs !== right.dueAtMs) return left.dueAtMs - right.dueAtMs;
+    if (left.bucket === 3 && left.dueAtMs !== right.dueAtMs)
+      return left.dueAtMs - right.dueAtMs;
     return left.idx - right.idx;
   });
 
@@ -106,6 +110,7 @@ export function readControlPendingMessages(
     task: msg.task,
     notBefore: msg.notBefore,
     cancellable: canCancelControlMessage(m, msg, principal, session),
+    hurryable: !breaksIn(msg, hurried) && canHurryLetter(m, msg, principal, session),
   }));
 
   return ControlMessagePendingResultSchema.parse({ items });

@@ -100,6 +100,9 @@ export const AccountProfileSchema = z.object({
   machine: z.string(),
   /** `default`, or the profile's directory. */
   profile: z.string(),
+  /** What its machine calls the profile, and how it is shown. Absent from an older peer. */
+  name: z.string().optional(),
+  label: z.string().nullable().optional(),
   /** How many of that machine's sessions run under it. */
   sessions: z.int().nonnegative(),
   /** Why the newest probe failed; null when it did not. */
@@ -123,9 +126,11 @@ export type AccountProfile = z.infer<typeof AccountProfileSchema>;
  */
 export const FleetAccountSchema = z.object({
   /** `<provider>:<label>`: the identity the grouping used, stable across reads. */
-  id: z.string().refine((value) => !value.startsWith(`${CLAUDE_FIRST_PARTY_API_PROVIDER}:`), {
-    message: 'account id must use vendor name "claude", not raw "firstParty"',
-  }),
+  id: z
+    .string()
+    .refine((value) => !value.startsWith(`${CLAUDE_FIRST_PARTY_API_PROVIDER}:`), {
+      message: 'account id must use vendor name "claude", not raw "firstParty"',
+    }),
   label: z.string(),
   /** Vendor or serving name of the account (`claude`, `chatgpt`, `antigravity`), when named. */
   provider: AccountProviderValueSchema.nullable(),
@@ -135,6 +140,17 @@ export const FleetAccountSchema = z.object({
   /** The display name of the plan when a source gives one (`Claude Max`); a different fact from
    *  `plan`, so neither is derived from the other. */
   subscription: z.string().nullable(),
+  /** When the subscription began, as the vendor's own files say; null when they do not. It is not the
+   *  day of the next payment, which no source names. */
+  subscribedAt: z.string().nullable().optional(),
+  /** Until when the subscription is paid, while that is ahead; null when no source says. */
+  paidUntil: z.string().nullable().optional(),
+  /** What the subscription costs a month in US dollars; null when nobody knows. */
+  monthlyUsd: z.number().nonnegative().nullable().optional(),
+  /** `list`: the only price its plan is sold at. `set`: a person said so on the machine asked. */
+  monthlyUsdSource: z.enum(['list', 'set']).nullable().optional(),
+  /** Every price a plan of this name is sold at; with more than one a person says which. */
+  monthlyUsdOptions: z.array(z.number().nonnegative()).max(8).optional(),
   /** Total across the sessions that reported one. Null = nobody measured, which is not zero. */
   costUsd: z.number().nullable(),
   /** Full addresses, so a reader copies one into `stitchmux msg` without reconstructing it. */

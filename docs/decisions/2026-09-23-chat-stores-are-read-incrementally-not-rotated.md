@@ -11,7 +11,7 @@ updated: 2026-09-23 09:47 +0700
 
 `chat.jsonl` (the ledger) and `outbox.jsonl` stay whole append-only files: nothing moves old
 records out of them. What made their growth expensive — the daemon decoding each of them in full
-on every three-second delivery pass — is removed at the reader instead. `readJsonl`
+on every three-second delivery pass — is removed at the reader instead. `jsonlReader`
 (`src/util/jsonl.ts`) remembers, per file and per process, how far it has decoded, and a later read
 decodes only what was appended, as long as the file is the same file (device and inode), has not
 shrunk, and still ends with the bytes that were decoded last.

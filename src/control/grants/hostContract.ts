@@ -1,8 +1,8 @@
-import { defineContract } from 'stitchkit/contract';
-import { z } from 'zod';
 import {
   AccountListInputSchema,
   AccountListResultSchema,
+  AccountPriceInputSchema,
+  AccountPriceResultSchema,
   AccountProbeInputSchema,
   AccountProbeResultSchema,
   HostDoctorInputSchema,
@@ -22,7 +22,10 @@ import {
   ProfileSelectorInputSchema,
   ProfileSetProviderBinInputSchema,
   ProfileSetProviderBinResultSchema,
+  ProfileUpdateInputSchema,
+  ProfileUpdateResultSchema,
 } from '../host/schema.ts';
+import { defineContract, EmptyInputSchema } from '../schema/define.ts';
 import { refusals } from '../schema/refusals.ts';
 import {
   AppGrantPublicSchema,
@@ -77,7 +80,7 @@ export const controlHostContract = defineContract(
       method: 'POST',
       path: '/grants/list',
       desc: 'List issued App Grants without secrets (owner local IPC only)',
-      input: z.object({}).strict(),
+      input: EmptyInputSchema,
       output: GrantListResultSchema,
       idempotent: true,
       refuses: HOST_REFUSALS,
@@ -115,7 +118,7 @@ export const controlHostContract = defineContract(
       method: 'POST',
       path: '/grants/requests',
       desc: 'List App Grant pairing requests (owner local IPC only)',
-      input: z.object({}).strict(),
+      input: EmptyInputSchema,
       output: GrantRequestListResultSchema,
       idempotent: true,
       refuses: HOST_REFUSALS,
@@ -214,6 +217,24 @@ export const controlHostContract = defineContract(
       desc: 'Create a named Claude or Antigravity profile directory and register it in machine.json',
       input: ProfileCreateInputSchema,
       output: ProfileCreateResultSchema,
+      refuses: HOST_REFUSALS,
+      timeout: 7_000,
+    },
+    'account.price': {
+      method: 'POST',
+      path: '/accounts/price',
+      desc: 'Say what the subscription of an account costs a month, where its plan is sold at several prices',
+      input: AccountPriceInputSchema,
+      output: AccountPriceResultSchema,
+      refuses: HOST_REFUSALS,
+      timeout: 7_000,
+    },
+    'profile.update': {
+      method: 'POST',
+      path: '/profiles/update',
+      desc: 'Rename a Claude profile or change the label it is shown with; its sessions go on as they are',
+      input: ProfileUpdateInputSchema,
+      output: ProfileUpdateResultSchema,
       refuses: HOST_REFUSALS,
       timeout: 7_000,
     },

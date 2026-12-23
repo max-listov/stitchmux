@@ -3,7 +3,10 @@ import { z } from 'zod';
 import { managedPeer } from '../chat/identity.ts';
 import { ChatPrincipalSchema } from '../chat/identitySchema.ts';
 import { chatEnabledFor } from '../config/chat.ts';
-import { discoverAntigravityAsync, discoverAntigravityOneAsync } from '../external/antigravity.ts';
+import {
+  discoverAntigravityAsync,
+  discoverAntigravityOneAsync,
+} from '../external/antigravity.ts';
 import { discoverClaude } from '../external/claude.ts';
 import { discoverCodex } from '../external/codex.ts';
 import { recordRuntimeDiagnostic } from '../runtime/diagnostics.ts';
@@ -35,7 +38,7 @@ import {
   resolveGrantExecutionPolicy,
 } from './grants/policy.ts';
 import type { AppGrantRecord } from './grants/schema.ts';
-import { effectiveMachineConfig } from './host/profiles.ts';
+import { effectiveMachineConfig } from './host/profileConfig.ts';
 import {
   EXTERNAL_DISCOVER_MAX_BYTES,
   EXTERNAL_DISCOVER_MAX_ROWS,
@@ -71,7 +74,11 @@ export interface ExternalControlDependencies {
   findClaudeTranscript?: typeof findTranscript;
 }
 
-const ALL_PROVIDERS: readonly ExternalDiscoverProvider[] = ['antigravity', 'codex', 'claude'];
+const ALL_PROVIDERS: readonly ExternalDiscoverProvider[] = [
+  'antigravity',
+  'codex',
+  'claude',
+];
 const refuse = refusals.errors;
 
 const AG_ERRORS: Record<AdoptAntigravityErrorCode, readonly [RefusalCode, string]> = {
@@ -82,10 +89,16 @@ const AG_ERRORS: Record<AdoptAntigravityErrorCode, readonly [RefusalCode, string
     'External thread exists in multiple profiles; specify profile explicitly',
   ],
   UNSUPPORTED: ['UNSUPPORTED', 'This adopt mode is unsupported for Antigravity'],
-  PROFILE_UNAVAILABLE: ['PROFILE_UNAVAILABLE', 'Antigravity profile is unavailable on this host'],
+  PROFILE_UNAVAILABLE: [
+    'PROFILE_UNAVAILABLE',
+    'Antigravity profile is unavailable on this host',
+  ],
   INVALID_INPUT: ['INVALID_INPUT', 'Invalid external adopt parameters'],
   INVALID_WORKSPACE: ['INVALID_WORKSPACE', 'External session workspace is unavailable'],
-  SANDBOX_UNAVAILABLE: ['SANDBOX_UNAVAILABLE', 'Required OS process sandbox is unavailable'],
+  SANDBOX_UNAVAILABLE: [
+    'SANDBOX_UNAVAILABLE',
+    'Required OS process sandbox is unavailable',
+  ],
   CREATE_FAILED: ['CREATE_FAILED', 'External Antigravity session could not be adopted'],
   TIMEOUT: ['TIMEOUT', 'External session adoption timed out'],
   CANCELLED: ['CANCELLED', 'External session adoption was cancelled'],
@@ -105,7 +118,8 @@ function resolveExternalCaller(
     });
   }
   const grant = requireActiveAppGrant(m, caller);
-  if (grant === null) throw refuse.UNAUTHORIZED({ message: 'App grant is revoked or expired' });
+  if (grant === null)
+    throw refuse.UNAUTHORIZED({ message: 'App grant is revoked or expired' });
   if (!grant.operations.includes(operation)) {
     throw refuse.FORBIDDEN({ message: `App grant does not allow ${operation}` });
   }
@@ -149,10 +163,16 @@ export function buildAdoptReceipt(
       target: managedPeer(m.rcPrefix, session),
       workspace: session.dir,
       registrationGeneration: session.registrationGeneration ?? null,
-      ...(session.nativeSession === undefined ? {} : { nativeSession: session.nativeSession }),
-      ...(session.appNamespace === undefined ? {} : { appNamespace: session.appNamespace }),
+      ...(session.nativeSession === undefined
+        ? {}
+        : { nativeSession: session.nativeSession }),
+      ...(session.appNamespace === undefined
+        ? {}
+        : { appNamespace: session.appNamespace }),
       ...(session.sandbox === undefined ? {} : { sandbox: session.sandbox }),
-      ...(session.resourceLimits === undefined ? {} : { resourceLimits: session.resourceLimits }),
+      ...(session.resourceLimits === undefined
+        ? {}
+        : { resourceLimits: session.resourceLimits }),
     },
     provider: meta.provider,
     threadId: meta.threadId,
@@ -183,11 +203,21 @@ function boundDiscoverRows(
   const maxRows = Math.min(limit, EXTERNAL_DISCOVER_MAX_ROWS);
   const sessions: ExternalDiscoverRow[] = [];
   let omitted = 0;
-  const empty = { machine, observedAt, truncated: false, omitted: allowed.length, sessions: [] };
+  const empty = {
+    machine,
+    observedAt,
+    truncated: false,
+    omitted: allowed.length,
+    sessions: [],
+  };
   let bytes = Buffer.byteLength(JSON.stringify(empty), 'utf8');
   let capped = false;
   for (const ext of allowed) {
-    if (ext.provider !== 'antigravity' && ext.provider !== 'codex' && ext.provider !== 'claude')
+    if (
+      ext.provider !== 'antigravity' &&
+      ext.provider !== 'codex' &&
+      ext.provider !== 'claude'
+    )
       continue;
     if (capped || sessions.length >= maxRows) {
       omitted++;
@@ -214,7 +244,8 @@ function boundDiscoverRows(
       writerRuntime,
       capabilities,
     });
-    const rowBytes = Buffer.byteLength(JSON.stringify(row), 'utf8') + (sessions.length > 0 ? 1 : 0);
+    const rowBytes =
+      Buffer.byteLength(JSON.stringify(row), 'utf8') + (sessions.length > 0 ? 1 : 0);
     if (bytes + rowBytes > EXTERNAL_DISCOVER_MAX_BYTES) {
       capped = true;
       omitted++;
@@ -238,12 +269,15 @@ export async function discoverExternalControl(
   const input = ExternalDiscoverRequestSchema.parse(rawInput);
   const effectiveM = effectiveMachineConfig(m, deps.currentMachine);
   const { grant } = resolveExternalCaller(effectiveM, principal, 'external.discover');
-  if (signal?.aborted) throw refuse.CANCELLED({ message: 'External discovery was cancelled' });
+  if (signal?.aborted)
+    throw refuse.CANCELLED({ message: 'External discovery was cancelled' });
 
   const requested = input.provider !== undefined ? [input.provider] : ALL_PROVIDERS;
   const providers =
     grant !== null && input.profile !== undefined
-      ? requested.filter((p) => profileAllowedForGrant(grant, p, input.profile))
+      ? requested.filter((p) =>
+          profileAllowedForGrant(effectiveM, grant, p, input.profile),
+        )
       : requested;
 
   const rawRows: ExternalSession[] = [];
@@ -256,7 +290,8 @@ export async function discoverExternalControl(
       })),
     );
   }
-  if (signal?.aborted) throw refuse.CANCELLED({ message: 'External discovery was cancelled' });
+  if (signal?.aborted)
+    throw refuse.CANCELLED({ message: 'External discovery was cancelled' });
   if (providers.includes('codex'))
     rawRows.push(...(deps.discoverCodex ?? discoverCodex)(effectiveM));
   if (providers.includes('claude'))
@@ -266,7 +301,8 @@ export async function discoverExternalControl(
   const allowed = rawRows
     .filter((ext) => {
       if (input.provider !== undefined && ext.provider !== input.provider) return false;
-      if (wantedThread !== undefined && ext.threadId.toLowerCase() !== wantedThread) return false;
+      if (wantedThread !== undefined && ext.threadId.toLowerCase() !== wantedThread)
+        return false;
       if (input.profile !== undefined) {
         const extProfile =
           ext.provider === 'antigravity' ? ext.profile : (ext.profile ?? 'default');
@@ -275,8 +311,12 @@ export async function discoverExternalControl(
       if (grant === null) return true;
       if (ext.provider === 'antigravity' && ext.profile === undefined) return false;
       return (
-        profileAllowedForGrant(grant, ext.provider, ext.profile ?? 'default') &&
-        workspaceAllowedForGrant(grant, ext.dir)
+        profileAllowedForGrant(
+          effectiveM,
+          grant,
+          ext.provider,
+          ext.profile ?? 'default',
+        ) && workspaceAllowedForGrant(grant, ext.dir)
       );
     })
     .sort(
@@ -310,7 +350,8 @@ async function adoptAntigravityControl(
   let appNamespace: string | undefined;
 
   if (grant !== null) {
-    if (profile !== undefined) assertProfileAllowedForGrant(grant, 'antigravity', profile);
+    if (profile !== undefined)
+      assertProfileAllowedForGrant(m, grant, 'antigravity', profile);
     const discoverOne = deps.discoverAntigravityOne ?? discoverAntigravityOneAsync;
     const candidate = await discoverOne(m, threadId, {
       ...(signal === undefined ? {} : { signal }),
@@ -320,7 +361,7 @@ async function adoptAntigravityControl(
       candidate === null ||
       candidate.dir === null ||
       candidate.profile === undefined ||
-      !profileAllowedForGrant(grant, 'antigravity', candidate.profile) ||
+      !profileAllowedForGrant(m, grant, 'antigravity', candidate.profile) ||
       !workspaceAllowedForGrant(grant, candidate.dir)
     )
       throw refuse.NOT_FOUND({ message: 'External session is unavailable' });
@@ -334,7 +375,8 @@ async function adoptAntigravityControl(
       profile,
     );
     if (grantPolicy.sandbox !== undefined) {
-      const checkSandbox = deps.assertSandboxAvailable ?? assertHostProcessSandboxAvailable;
+      const checkSandbox =
+        deps.assertSandboxAvailable ?? assertHostProcessSandboxAvailable;
       await checkSandbox(m, signal === undefined ? {} : { signal });
     }
   }
@@ -376,7 +418,8 @@ async function adoptAntigravityControl(
       error: rawDetail,
     });
     const [refusalCode, message] =
-      (result.code !== undefined ? AG_ERRORS[result.code] : undefined) ?? AG_ERRORS.CREATE_FAILED;
+      (result.code !== undefined ? AG_ERRORS[result.code] : undefined) ??
+      AG_ERRORS.CREATE_FAILED;
     throw refuse[refusalCode]({ message });
   }
 
@@ -401,10 +444,18 @@ async function adoptCodexOrClaude(
   if (input.provider === 'codex') {
     if (input.mode === 'takeover') {
       const { pid, startTime } = requireTakeoverConfirmation(input);
-      const current = (deps.discoverCodex ?? discoverCodex)(m).find((r) => r.threadId === threadId);
-      if (!current) throw refuse.NOT_FOUND({ message: 'External session is unavailable' });
-      if (current.writerRuntime?.pid !== pid || current.writerRuntime?.startTime !== startTime) {
-        throw refuse.PRECONDITION_FAILED({ message: 'External Codex writer identity changed' });
+      const current = (deps.discoverCodex ?? discoverCodex)(m).find(
+        (r) => r.threadId === threadId,
+      );
+      if (!current)
+        throw refuse.NOT_FOUND({ message: 'External session is unavailable' });
+      if (
+        current.writerRuntime?.pid !== pid ||
+        current.writerRuntime?.startTime !== startTime
+      ) {
+        throw refuse.PRECONDITION_FAILED({
+          message: 'External Codex writer identity changed',
+        });
       }
       const run = deps.takeoverCodex ?? takeoverCodexExternal;
       return { managedName: await run(m, threadId, pid, input.name), terminatedPid: pid };
@@ -416,9 +467,12 @@ async function adoptCodexOrClaude(
     return { managedName: await run(m, threadId, input.name), terminatedPid: null };
   }
   if (input.mode === 'takeover')
-    throw refuse.UNSUPPORTED({ message: 'Control API takeover is unavailable for Claude' });
+    throw refuse.UNSUPPORTED({
+      message: 'Control API takeover is unavailable for Claude',
+    });
   const transcript = (deps.findClaudeTranscript ?? findTranscript)(m, threadId);
-  if (transcript === null) throw refuse.NOT_FOUND({ message: 'External session is unavailable' });
+  if (transcript === null)
+    throw refuse.NOT_FOUND({ message: 'External session is unavailable' });
   const managedName =
     input.mode === 'fork'
       ? await (deps.forkClaude ?? forkAdopt)(m, threadId, input.name)
@@ -437,8 +491,13 @@ export async function adoptExternalControl(
 ): Promise<{ session: Session; receipt: ExternalAdoptReceipt }> {
   const input = ExternalAdoptRequestSchema.parse(rawInput);
   const effectiveM = effectiveMachineConfig(m, deps.currentMachine);
-  const { caller, grant } = resolveExternalCaller(effectiveM, principal, 'external.adopt');
-  if (signal?.aborted) throw refuse.CANCELLED({ message: 'External session adoption cancelled' });
+  const { caller, grant } = resolveExternalCaller(
+    effectiveM,
+    principal,
+    'external.adopt',
+  );
+  if (signal?.aborted)
+    throw refuse.CANCELLED({ message: 'External session adoption cancelled' });
   const parsedThreadId = z.uuid().safeParse(input.threadId);
   if (!parsedThreadId.success)
     throw refuse.INVALID_INPUT({ message: 'External threadId must be a valid UUID' });
@@ -459,15 +518,27 @@ export async function adoptExternalControl(
       );
     }
     if (grant !== null)
-      throw refuse.UNSUPPORTED({ message: 'App Grant adoption is supported for Antigravity only' });
+      throw refuse.UNSUPPORTED({
+        message: 'App Grant adoption is supported for Antigravity only',
+      });
     if (input.profile !== undefined && input.profile !== 'default')
-      throw refuse.UNSUPPORTED({ message: `Named profiles are unsupported for ${input.provider}` });
+      throw refuse.UNSUPPORTED({
+        message: `Named profiles are unsupported for ${input.provider}`,
+      });
     if (input.chatEnabled !== undefined)
-      throw refuse.UNSUPPORTED({ message: 'chatEnabled override is for Antigravity adopt only' });
+      throw refuse.UNSUPPORTED({
+        message: 'chatEnabled override is for Antigravity adopt only',
+      });
     const id = parsedThreadId.data;
-    const { managedName, terminatedPid } = await adoptCodexOrClaude(effectiveM, input, id, deps);
+    const { managedName, terminatedPid } = await adoptCodexOrClaude(
+      effectiveM,
+      input,
+      id,
+      deps,
+    );
     const session = findSession(loadSessions(effectiveM), managedName);
-    if (!session) throw refuse.CREATE_FAILED({ message: 'Adopted session missing from registry' });
+    if (!session)
+      throw refuse.CREATE_FAILED({ message: 'Adopted session missing from registry' });
     return {
       session,
       receipt: buildAdoptReceipt(effectiveM, session, {
@@ -479,7 +550,12 @@ export async function adoptExternalControl(
     };
   } catch (error) {
     if (AppError.is(error)) throw error;
-    await recordRuntimeDiagnostic(effectiveM, null, `external-adopt-${input.provider}`, error);
+    await recordRuntimeDiagnostic(
+      effectiveM,
+      null,
+      `external-adopt-${input.provider}`,
+      error,
+    );
     log.error({
       msg: 'external adopt failed',
       provider: input.provider,

@@ -1,31 +1,27 @@
-import { realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { antigravityAuthoritativeFileAccount } from '../../agent/antigravity/account.ts';
-import { namedAntigravityProfiles } from '../../agent/antigravity/namedProfiles.ts';
-import { profileAccount } from '../../agent/claude/account.ts';
-import { namedClaudeProfiles } from '../../agent/claude/namedProfiles.ts';
-import { claudeProfile } from '../../agent/claude/profileRoot.ts';
-import { codexProfile } from '../../agent/codex/profileRoot.ts';
-import {
-  isAntigravityProfileBinding,
-  isClaudeProfileBinding,
-} from '../../config/antigravityProfileSchema.ts';
+import { claudeProfileEntries } from '../../config/claudeProfileSchema.ts';
 import {
   type AccountProfileInput,
   type AccountSession,
   fleetAccounts,
 } from '../../fleet/accounts.ts';
 import type { FleetAccount } from '../../fleet/fleetSchema.ts';
-import { readQuotaRecord } from '../../quota/store.ts';
+import type { QuotaTarget } from '../../quota/discover.ts';
+import { freshestLimits } from '../../quota/merge.ts';
 import {
-  freshestLimits,
   type ProfileView,
   profileViews,
+  targetViews,
   viewsBySession,
 } from '../../quota/view.ts';
 import { hasNativeRuntime } from '../../runtime/modes.ts';
 import { normalizeNativeAccount } from '../../runtime/projectionSchema.ts';
 import { managedRuntimeView } from '../../runtime/view.ts';
+import {
+  canonicalAccountPath,
+  type ProfileNames,
+  profileNames,
+  sessionProfileName,
+} from '../../session/profileName.ts';
 import { loadSessions } from '../../session/registry.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { VERSION } from '../../util/version.ts';
@@ -40,164 +36,69 @@ import {
   type AccountProvider,
 } from './schema.ts';
 
-export function canonicalAccountPath(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return resolve(path);
-  }
-}
-
-export function claudeNamedDirMap(m: MachineConfig): Map<string, string> {
-  const map = new Map<string, string>();
-  try {
-    for (const profile of namedClaudeProfiles(m)) {
-      if (profile.configDir !== null)
-        map.set(canonicalAccountPath(profile.configDir), profile.name);
-    }
-  } catch {
-    for (const [name, configDir] of Object.entries(m.claudeProfiles ?? {})) {
-      map.set(canonicalAccountPath(configDir), name);
-    }
-  }
-  return map;
-}
-
-export function antigravityNamedDirMap(m: MachineConfig): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const profile of namedAntigravityProfiles(m)) {
-    if (profile.dataDir !== null) map.set(canonicalAccountPath(profile.dataDir), profile.name);
-  }
-  return map;
-}
-
-export function resolveProfileNameForHome(
-  provider: AccountProvider,
-  home: string | null,
-  claudeMap: ReadonlyMap<string, string>,
-  antigravityMap: ReadonlyMap<string, string>,
-): string | null {
-  if (home === null) return 'default';
-  const canon = canonicalAccountPath(home);
-  if (provider === 'claude') return claudeMap.get(canon) ?? null;
-  if (provider === 'antigravity') return antigravityMap.get(canon) ?? null;
-  return null;
-}
-
-export function sessionProfileName(
-  m: MachineConfig,
-  session: Session,
-  claudeMap: ReadonlyMap<string, string>,
-): string | null {
-  if (session.agent === 'claude') {
-    if (isClaudeProfileBinding(session.profile)) return session.profile.name;
-    const dir = claudeProfile(session, m).configDir;
-    return dir === null ? 'default' : (claudeMap.get(canonicalAccountPath(dir)) ?? null);
-  }
-  if (session.agent === 'antigravity') {
-    return isAntigravityProfileBinding(session.profile) ? session.profile.name : 'default';
-  }
-  if (session.agent === 'codex') {
-    const dir = codexProfile(session, {
-      codexHome: undefined,
-      codexSessionsDir: undefined,
-    }).configDir;
-    return dir === null ? 'default' : null;
-  }
-  return 'default';
-}
-
 export function filterVisibleAccountSessions(
   m: MachineConfig,
   grant: AppGrantRecord | null,
-  claudeMap: ReadonlyMap<string, string>,
+  names: ProfileNames = profileNames(m),
 ): Session[] {
   return loadSessions(m).filter((session) => {
     if (session.archived) return false;
     if (grant === null) return true;
     if (!sessionVisibleToGrant(grant, session)) return false;
-    return profileAllowedForGrant(grant, session.agent, sessionProfileName(m, session, claudeMap));
+    return profileAllowedForGrant(
+      m,
+      grant,
+      session.agent,
+      sessionProfileName(m, session, names),
+    );
   });
 }
 
-function configuredProfileView(
-  provider: 'claude' | 'antigravity',
-  dir: string,
-  current: ProfileView['account'],
-): ProfileView | null {
-  const key = `${provider}:${dir}`;
-  const stored = readQuotaRecord(key);
-  if (stored === null && current === null) return null;
-  const identityChanged =
-    stored !== null &&
-    stored.label !== null &&
-    current?.label !== undefined &&
-    current.label !== null &&
-    current.label !== stored.label;
-  const record = identityChanged ? null : stored;
-  return {
-    key,
-    provider,
-    account:
-      record !== null && record.label !== null
-        ? {
-            label: record.label,
-            organization: null,
-            subscription: null,
-            provider: record.accountProvider,
-          }
-        : current,
-    limits: record?.limits ?? null,
-    error: record?.error ?? null,
-    attemptedAt: record?.attemptedAt ?? null,
-    home: dir,
-    sessions: [],
-    identityChanged,
-    loginExpiresAt: record?.loginExpiresAt ?? null,
-    signedOutAt: record?.signedOutAt ?? null,
-  };
-}
-
+/** A listed profile that no session uses and discovery does not name, with what is stored of it. */
 export function supplementConfiguredViews(
   m: MachineConfig,
   baseViews: ProfileView[],
 ): ProfileView[] {
-  const out = [...baseViews];
-  const seenClaude = new Set(
-    baseViews
-      .filter((v) => v.provider === 'claude' && v.home !== null)
-      .map((v) => canonicalAccountPath(v.home as string)),
-  );
-  for (const configDir of Object.values(m.claudeProfiles ?? {})) {
-    const canon = canonicalAccountPath(configDir);
-    if (seenClaude.has(canon)) continue;
-    const view = configuredProfileView(
-      'claude',
-      configDir,
-      profileAccount(join(configDir, '.claude.json')),
+  const known = (provider: string): Set<string> =>
+    new Set(
+      baseViews.flatMap((view) =>
+        view.provider === provider && view.home !== null
+          ? [canonicalAccountPath(view.home)]
+          : [],
+      ),
     );
-    if (view === null) continue;
-    seenClaude.add(canon);
-    out.push(view);
-  }
-  const seenAntigravity = new Set(
-    baseViews
-      .filter((v) => v.provider === 'antigravity' && v.home !== null)
-      .map((v) => canonicalAccountPath(v.home as string)),
-  );
-  for (const entry of Object.values(m.antigravityProfiles ?? {})) {
-    const canon = canonicalAccountPath(entry.dataDir);
-    if (seenAntigravity.has(canon)) continue;
-    const view = configuredProfileView(
-      'antigravity',
-      entry.dataDir,
-      antigravityAuthoritativeFileAccount(entry.dataDir, { forceFileStorage: true }),
-    );
-    if (view === null) continue;
-    seenAntigravity.add(canon);
-    out.push(view);
-  }
-  return out;
+  const [claude, antigravity] = [known('claude'), known('antigravity')];
+  const targets: QuotaTarget[] = [
+    ...claudeProfileEntries(m).flatMap(({ directory }) =>
+      directory === null || claude.has(canonicalAccountPath(directory))
+        ? []
+        : [configuredTarget('claude', directory)],
+    ),
+    ...Object.values(m.antigravityProfiles ?? {}).flatMap(({ dataDir }) =>
+      antigravity.has(canonicalAccountPath(dataDir))
+        ? []
+        : [configuredTarget('antigravity', dataDir)],
+    ),
+  ];
+  return [
+    ...baseViews,
+    ...targetViews(m, targets, []).filter(
+      (view) => view.account !== null || view.attemptedAt !== null,
+    ),
+  ];
+}
+
+export function configuredTarget(
+  provider: 'claude' | 'antigravity',
+  directory: string,
+): QuotaTarget {
+  return {
+    provider,
+    key: `${provider}:${directory}`,
+    home: directory,
+    envFile: null,
+    sessions: [],
+  };
 }
 
 function problemsOf(profiles: readonly AccountProfileInput[]): AccountProblem[] {
@@ -206,7 +107,7 @@ function problemsOf(profiles: readonly AccountProfileInput[]): AccountProblem[] 
     if (view.error === null && (view.account !== null || view.limits !== null)) continue;
     out.push({
       machine,
-      profile: view.home ?? 'default',
+      profile: view.name,
       provider: view.provider,
       reason:
         view.error ??
@@ -237,16 +138,22 @@ export function projectLocalAccounts(
   opts: { provider?: AccountProvider; now?: number } = {},
 ): LocalAccountsProjection {
   const now = opts.now ?? Date.now();
-  const claudeMap = claudeNamedDirMap(m);
-  const antigravityMap = antigravityNamedDirMap(m);
-  const visibleSessions = filterVisibleAccountSessions(m, grant, claudeMap);
+  const names = profileNames(m);
+  const visibleSessions = filterVisibleAccountSessions(m, grant, names);
 
-  const allViews = supplementConfiguredViews(m, profileViews(m, visibleSessions, { scan: true }));
+  const allViews = supplementConfiguredViews(
+    m,
+    profileViews(m, visibleSessions, { scan: true }),
+  );
   const allowedViews = allViews.filter((view) => {
     if (opts.provider !== undefined && view.provider !== opts.provider) return false;
     if (grant === null) return true;
-    const name = resolveProfileNameForHome(view.provider, view.home, claudeMap, antigravityMap);
-    return profileAllowedForGrant(grant, view.provider, name);
+    return profileAllowedForGrant(
+      m,
+      grant,
+      view.provider,
+      names.name(view.provider, view.home),
+    );
   });
 
   const bySession = viewsBySession(allowedViews, visibleSessions, m);
@@ -276,6 +183,7 @@ export function projectLocalAccounts(
     [{ machine: m.rcPrefix, sessions: accountSessions }],
     now,
     accountProfiles,
+    m.planPrices,
   );
   return {
     accounts,

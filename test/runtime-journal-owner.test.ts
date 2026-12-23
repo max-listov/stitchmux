@@ -21,10 +21,13 @@ test('owned journal recovers only after its real prior process died and retains 
     j.submit({at:new Date().toISOString(),runtime:'daemon',kind:'started'});
     await new Promise(resolve=>setTimeout(resolve,30));
     console.log('READY'); await new Promise(()=>{});`;
-  const child = Bun.spawn([process.execPath, '--no-env-file', '-e', script, JSON.stringify(m)], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const child = Bun.spawn(
+    [process.execPath, '--no-env-file', '-e', script, JSON.stringify(m)],
+    {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   // A bounded positive handshake, not absence of output as evidence of readiness.
   const reader = child.stdout.getReader();
   let ready = '';
@@ -59,12 +62,22 @@ test('owned journal recovers only after its real prior process died and retains 
 
 type Holder = { pid: number; writer: RuntimeJournalWriter; stop: () => Promise<void> };
 /** A real process that opens `writer`'s journal and keeps it, so its lock records a real identity. */
-async function holdJournal(m: MachineConfig, writer: RuntimeJournalWriter): Promise<Holder> {
+async function holdJournal(
+  m: MachineConfig,
+  writer: RuntimeJournalWriter,
+): Promise<Holder> {
   const script = `import { openOwnedRuntimeJournal } from ${JSON.stringify(resolve('src/runtime/journalOwner.ts'))};
     await openOwnedRuntimeJournal(JSON.parse(process.argv[1]),JSON.parse(process.argv[2]));
     console.log('READY'); await new Promise(()=>{});`;
   const child = Bun.spawn(
-    [process.execPath, '--no-env-file', '-e', script, JSON.stringify(m), JSON.stringify(writer)],
+    [
+      process.execPath,
+      '--no-env-file',
+      '-e',
+      script,
+      JSON.stringify(m),
+      JSON.stringify(writer),
+    ],
     { stdout: 'pipe', stderr: 'pipe' },
   );
   const reader = child.stdout.getReader();
@@ -101,7 +114,10 @@ test('a crash-left journal lock whose pid now belongs to another process is recl
   const dead = await holdJournal(m, { kind: 'daemon' });
   await dead.stop();
   const deadOwner = await readLock(`${path}.lock`);
-  const live = await holdJournal(m, { kind: 'worker', registration: crypto.randomUUID() });
+  const live = await holdJournal(m, {
+    kind: 'worker',
+    registration: crypto.randomUUID(),
+  });
   try {
     const liveOwner = await readLock(`${runtimeJournalPath(m, live.writer)}.lock`);
     expect(liveOwner.process).not.toBeNull();

@@ -1,9 +1,7 @@
 import { z } from 'zod';
 import { AgentKindSchema } from '../chat/identitySchema.ts';
 import { SessionBoundarySchema } from '../session/boundary.ts';
-import { type ModelReason, ModelReasonSchema } from './modelReasonSchema.ts';
-
-export { type ModelReason, ModelReasonSchema };
+import { ModelReasonSchema } from './modelReasonSchema.ts';
 
 export const STATUS_MAX_ITEMS = 256;
 export const STATUS_MAX_BYTES = 512 * 1024;
@@ -19,10 +17,10 @@ export const MonitoringStepSchema = z.object({
 export type MonitoringStep = z.infer<typeof MonitoringStepSchema>;
 
 /**
- * Which provider profile a session runs in: its name and where that name is declared — a machine
- * profile, a `claude-multiprofile` registry entry, the `CLAUDE_CONFIG_DIR` of the session's env file,
- * or the default login. Never the profile's directory or account digest: a consumer groups by the
- * name, it does not open the files.
+ * Which provider profile a session runs in: its name, and whether it is the login the agent uses by
+ * itself (`default`, whatever the machine calls it) or a directory of its own (`machine`). Never the
+ * directory or account digest: a consumer groups by the name, it does not open the files. A machine on
+ * 0.110.0 or older may still name the last two.
  */
 export const MonitoringProfileSchema = z.strictObject({
   name: z.string().min(1).max(128),

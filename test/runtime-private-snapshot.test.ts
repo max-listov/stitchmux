@@ -31,7 +31,9 @@ test('private snapshots keep callers separate and observe replacement, permissio
     expect(readPrivateJson(path, schema)?.nested).toEqual({ a: 1 });
     put(2);
     expect(readPrivateJson(path, schema)?.value).toBe(2);
-    writeFileSync(join(root, 'next'), JSON.stringify({ value: 3, nested: {} }), { mode: 0o600 });
+    writeFileSync(join(root, 'next'), JSON.stringify({ value: 3, nested: {} }), {
+      mode: 0o600,
+    });
     renameSync(join(root, 'next'), path);
     expect(readPrivateJson(path, schema)?.value).toBe(3);
     expect(readPrivateJson(path, schema, 2)).toBeNull();

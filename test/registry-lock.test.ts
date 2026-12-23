@@ -47,7 +47,11 @@ test('a cancelled waiter rejects with its own reason while the holder keeps the 
     await entered.promise;
     const cancellation = new AbortController();
     const started = Date.now();
-    const waiting = withSessionRegistryLock(machine, async () => 'never', cancellation.signal);
+    const waiting = withSessionRegistryLock(
+      machine,
+      async () => 'never',
+      cancellation.signal,
+    );
     cancellation.abort(new Error('caller went away'));
     await expect(waiting).rejects.toThrow('caller went away');
     expect(Date.now() - started).toBeLessThan(1_000);
@@ -66,6 +70,8 @@ test('the lock is released when the transaction throws, not only when it returns
       }),
     ).rejects.toThrow('boom');
     expect(existsSync(sessionRegistryLockPath(machine))).toBe(false);
-    await expect(withSessionRegistryLock(machine, async () => 'next')).resolves.toBe('next');
+    await expect(withSessionRegistryLock(machine, async () => 'next')).resolves.toBe(
+      'next',
+    );
   });
 });

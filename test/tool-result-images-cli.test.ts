@@ -59,7 +59,10 @@ async function fixture() {
               type: 'tool_result',
               tool_use_id: 'read-image',
               content: [
-                { type: 'image', source: { type: 'base64', media_type: 'image/png', data } },
+                {
+                  type: 'image',
+                  source: { type: 'base64', media_type: 'image/png', data },
+                },
               ],
             },
           ],
@@ -144,12 +147,24 @@ test('control schema preserves descriptors and real indexed windows preserve res
       session: f.session.name,
       threadId: UUID,
     };
-    const answer = await readControlTranscript(f.m, ControlTranscriptReadSchema.parse({ target }));
+    const answer = await readControlTranscript(
+      f.m,
+      ControlTranscriptReadSchema.parse({ target }),
+    );
     const checked = ControlTranscriptResultSchema.parse(answer);
     expect(checked.messages[0]?.resultImages?.[0]?.address).toBe(`${RESULT}#0/0`);
-    expect(checked.stats).toMatchObject({ user: 0, assistant: 0, toolCalls: 1, thinking: 0 });
+    expect(checked.stats).toMatchObject({
+      user: 0,
+      assistant: 0,
+      toolCalls: 1,
+      thinking: 0,
+    });
     const images = checked.messages[0]?.resultImages;
-    for (const window of [{ tail: 1 }, { tail: 2, cursor: 1 }, { tail: 2, before: 3, limit: 1 }]) {
+    for (const window of [
+      { tail: 1 },
+      { tail: 2, cursor: 1 },
+      { tail: 2, before: 3, limit: 1 },
+    ]) {
       const view = await transcriptJson(f.m, f.session, window);
       expect(view.messages[0]?.kind).toBe('tool_result');
       expect(view.messages[0]?.resultImages).toEqual(images);

@@ -15,7 +15,11 @@ export interface RoutedProgram {
   entry: string;
 }
 export const ROUTED_PROGRAMS: readonly RoutedProgram[] = [
-  { verb: 'status-line', file: 'status-line.js', entry: 'src/commands/statusLineEntry.ts' },
+  {
+    verb: 'status-line',
+    file: 'status-line.js',
+    entry: 'src/commands/statusLineEntry.ts',
+  },
   { verb: '_peer-read', file: 'peer-read.js', entry: 'src/commands/peerReadEntry.ts' },
   {
     verb: 'control',

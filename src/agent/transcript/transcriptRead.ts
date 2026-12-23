@@ -3,8 +3,10 @@ import type { AgentKind, TranscriptMessage, TranscriptStats } from '../../types.
 import { indexedUsage } from '../../usage/indexed.ts';
 import type { AgentProvider } from '../index.ts';
 import { EMPTY_STATS, indexTranscript } from './transcriptIndex.ts';
+import { type Steers, turnAbove } from './turns.ts';
 
-type TranscriptParser = Pick<AgentProvider, 'id' | 'parse'>;
+export type TranscriptParser = Pick<AgentProvider, 'id' | 'parse' | 'turns'>;
+const NO_STEERS: Steers = new Map();
 
 /** Storage a transcript window was read from. A file-backed runtime and a native runtime answer the
  *  same contract from different places, and a consumer can tell which it got without guessing. */
@@ -82,18 +84,29 @@ export interface TranscriptRead {
 export function readTranscriptFile(
   path: string | null,
   provider: TranscriptParser,
-  opts: { tail: number; cursor?: number; before?: number; limit?: number; textLimit?: number },
+  opts: {
+    tail: number;
+    cursor?: number;
+    before?: number;
+    limit?: number;
+    textLimit?: number;
+  },
+  steers: Steers = NO_STEERS,
 ): TranscriptRead {
   if (!path || !existsSync(path)) {
     return unavailableTranscript(provider.id, path ?? '', 'transcript file not found');
   }
-  const index = indexTranscript(path, provider.id, (batch) => countStats(provider, batch));
-  if (!index) return unavailableTranscript(provider.id, path, 'transcript file unreadable');
+  const index = indexTranscript(path, provider.id, (batch) =>
+    countStats(provider, batch),
+  );
+  if (!index)
+    return unavailableTranscript(provider.id, path, 'transcript file unreadable');
   const total = index.totalLines;
   let start: number;
   let endLine: number | undefined;
   if (opts.before !== undefined && Number.isFinite(opts.before)) {
-    const limit = opts.limit !== undefined && Number.isFinite(opts.limit) ? opts.limit : opts.tail;
+    const limit =
+      opts.limit !== undefined && Number.isFinite(opts.limit) ? opts.limit : opts.tail;
     endLine = opts.before - 1;
     start = opts.before - limit;
   } else if (opts.cursor !== undefined && Number.isFinite(opts.cursor)) {
@@ -105,7 +118,15 @@ export function readTranscriptFile(
   // Only the window is read, and it is read knowing where it starts — which is the whole reason the
   // index exists. `seq` stays the absolute line number a `--cursor` is expressed in.
   const window = index.read(start, endLine ?? total);
-  const messages = provider.parse(window, start, opts.textLimit, endLine, start, { path });
+  const turn =
+    provider.turns === undefined || window.length === 0
+      ? undefined
+      : turnAbove({ path, ...index }, start, provider.turns, steers);
+  const messages = provider.parse(window, start, opts.textLimit, endLine, start, {
+    path,
+    steers,
+    ...(turn === undefined ? {} : { turn }),
+  });
   const usage = indexedUsage(path, provider.id);
   const stats = { ...index.stats, ...(usage ? { usage } : {}) };
   let mtimeMs: number | null = null;

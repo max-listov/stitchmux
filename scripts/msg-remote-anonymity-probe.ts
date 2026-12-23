@@ -52,9 +52,11 @@ try {
     '-d',
     '/tmp/stitchmux-msg-remote-probe.XXXXXX',
   ]);
-  if (allocated.code !== 0) throw new Error(`remote mktemp failed: ${allocated.stderr.trim()}`);
+  if (allocated.code !== 0)
+    throw new Error(`remote mktemp failed: ${allocated.stderr.trim()}`);
   const candidate = allocated.stdout.trim();
-  if (!REMOTE_DIR_RE.test(candidate)) throw new Error('remote mktemp returned an unexpected path');
+  if (!REMOTE_DIR_RE.test(candidate))
+    throw new Error('remote mktemp returned an unexpected path');
   remoteDir = candidate;
 
   const upload = await run(['scp', bundlePath, `${host}:${remoteDir}/stitchmux.js`]);
@@ -95,10 +97,12 @@ printf 'PROBE_LEDGER_COUNT=%s\\n' "$ledger_count"
   primaryError = error;
 } finally {
   if (remoteDir !== null) {
-    const cleanup = await run(['ssh', host, 'rm', '-rf', '--', remoteDir]).catch((error) => {
-      cleanupErrors.push(error);
-      return null;
-    });
+    const cleanup = await run(['ssh', host, 'rm', '-rf', '--', remoteDir]).catch(
+      (error) => {
+        cleanupErrors.push(error);
+        return null;
+      },
+    );
     if (cleanup !== null && cleanup.code !== 0)
       cleanupErrors.push(new Error('remote cleanup failed'));
   }

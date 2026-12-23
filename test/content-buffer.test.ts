@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import { AntigravityProjection } from '../src/agent/antigravity/projection.ts';
-import { NativeProjection as ClaudeNativeProjection } from '../src/agent/claude/native/projection.ts';
-import { CODEX_CONTENT_METHODS, observeCodexContent } from '../src/agent/codex/content.ts';
+import { ClaudeNativeProjection } from '../src/agent/claude/native/projection.ts';
+import {
+  CODEX_CONTENT_METHODS,
+  observeCodexContent,
+} from '../src/agent/codex/content.ts';
 import { OpenCodeContentObserver } from '../src/agent/opencode/content.ts';
 import { ContentBuffer } from '../src/content/buffer.ts';
 import { contentFrame } from '../src/content/read.ts';
@@ -11,6 +14,7 @@ import {
   CONTENT_MAX_RECORDS,
   ContentSnapshotSchema,
 } from '../src/content/schema.ts';
+import { present, standIn } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 function fixture() {
@@ -29,7 +33,8 @@ test('content append offsets preserve UTF-8 and answers beyond the old tail', ()
   buffer.text('assistant', 'turn-a', 'item-a', '', 'replace');
   const cursor = { generation, sequence: buffer.snapshot().sequence };
   const expected = 'A🙂漢字'.repeat(1500);
-  for (let i = 0; i < 1500; i++) buffer.text('assistant', 'turn-a', 'item-a', 'A🙂漢字', 'append');
+  for (let i = 0; i < 1500; i++)
+    buffer.text('assistant', 'turn-a', 'item-a', 'A🙂漢字', 'append');
   const live = contentFrame(buffer.snapshot(), cursor);
   expect(live.reset).toBe('gap');
   expect(live.baseline[0]?.text).toBe(expected);
@@ -79,15 +84,19 @@ test('large output is explicitly truncated while terminal and requests survive a
   expect(long?.complete).toBe(false);
   expect(long?.prefixKnown).toBe(false);
   expect(contentFrame(snapshot, { generation, sequence: 0 }).reset).toBe('gap');
-  expect(contentFrame(snapshot, { generation: crypto.randomUUID(), sequence: 0 }).reset).toBe(
-    'generation',
-  );
-  expect(contentFrame(snapshot, { generation, sequence: snapshot.sequence }).records).toEqual([]);
-  expect(contentFrame(snapshot, { generation, sequence: snapshot.sequence + 1 }).reset).toBe('gap');
+  expect(
+    contentFrame(snapshot, { generation: crypto.randomUUID(), sequence: 0 }).reset,
+  ).toBe('generation');
+  expect(
+    contentFrame(snapshot, { generation, sequence: snapshot.sequence }).records,
+  ).toEqual([]);
+  expect(
+    contentFrame(snapshot, { generation, sequence: snapshot.sequence + 1 }).reset,
+  ).toBe('gap');
   buffer.resetContext();
-  expect(contentFrame(buffer.snapshot(), { generation, sequence: snapshot.sequence }).reset).toBe(
-    'context',
-  );
+  expect(
+    contentFrame(buffer.snapshot(), { generation, sequence: snapshot.sequence }).reset,
+  ).toBe('context');
 });
 
 test('truncated completed text rejects late deltas and stale started events', () => {
@@ -169,7 +178,13 @@ test('OpenCode only streams known assistant text parts and correlated native com
       delta: 'PRIVATE_CANARY',
     },
   });
-  observer.part({ id: 'text', messageID: 'msg_a', sessionID: 'ses_a', type: 'text', text: '' });
+  observer.part({
+    id: 'text',
+    messageID: 'msg_a',
+    sessionID: 'ses_a',
+    type: 'text',
+    text: '',
+  });
   observer.event({
     type: 'message.part.delta',
     properties: {
@@ -197,7 +212,9 @@ test('OpenCode only streams known assistant text parts and correlated native com
     time: { created: 1, completed: 2 },
     finish: 'stop',
   });
-  expect(buffer.snapshot().baseline.find((item) => item.itemId === 'text')?.text).toBe('hello');
+  expect(buffer.snapshot().baseline.find((item) => item.itemId === 'text')?.text).toBe(
+    'hello',
+  );
   expect(buffer.snapshot().baseline.at(-1)).toMatchObject({
     kind: 'terminal',
     turnId: 'msg_user',
@@ -299,11 +316,25 @@ test('AntigravityProjection and ClaudeNativeProjection finalize assistant items 
     },
   });
   const agyBuf = new ContentBuffer(m, agySession, gen);
-  const agyProj = new AntigravityProjection(m, agySession as never, agyBuf, gen);
+  const agyProj = new AntigravityProjection(
+    m,
+    {
+      ...agySession,
+      nativeSession: present(agySession.nativeSession, 'a session'),
+    },
+    agyBuf,
+    gen,
+  );
   const raw = { source: 'acp', type: 'agent_message_chunk' };
 
   agyProj.startTurn('turn-ok', new Date().toISOString());
-  agyProj.applyDelta({ type: 'text', turnId: 'turn-ok', itemId: 'message:1', text: 'first', raw });
+  agyProj.applyDelta({
+    type: 'text',
+    turnId: 'turn-ok',
+    itemId: 'message:1',
+    text: 'first',
+    raw,
+  });
   agyProj.applyDelta({
     type: 'tool-call',
     turnId: 'turn-ok',
@@ -314,9 +345,9 @@ test('AntigravityProjection and ClaudeNativeProjection finalize assistant items 
     raw: { source: 'acp', type: 'tool_call' },
   });
   // Previous segment finalized as soon as tool call began.
-  expect(agyBuf.snapshot().baseline.find((r) => r.itemId === 'turn-ok:message:1')?.complete).toBe(
-    true,
-  );
+  expect(
+    agyBuf.snapshot().baseline.find((r) => r.itemId === 'turn-ok:message:1')?.complete,
+  ).toBe(true);
   agyProj.applyDelta({
     type: 'tool-result',
     turnId: 'turn-ok',
@@ -327,10 +358,16 @@ test('AntigravityProjection and ClaudeNativeProjection finalize assistant items 
     output: 'ok',
     raw: { source: 'acp', type: 'tool_call_update' },
   });
-  agyProj.applyDelta({ type: 'text', turnId: 'turn-ok', itemId: 'message:3', text: 'final', raw });
-  expect(agyBuf.snapshot().baseline.find((r) => r.itemId === 'turn-ok:message:3')?.complete).toBe(
-    false,
-  );
+  agyProj.applyDelta({
+    type: 'text',
+    turnId: 'turn-ok',
+    itemId: 'message:3',
+    text: 'final',
+    raw,
+  });
+  expect(
+    agyBuf.snapshot().baseline.find((r) => r.itemId === 'turn-ok:message:3')?.complete,
+  ).toBe(false);
   agyProj.applyDelta({
     type: 'turn-end',
     turnId: 'turn-ok',
@@ -341,7 +378,9 @@ test('AntigravityProjection and ClaudeNativeProjection finalize assistant items 
   const okAssistants = agyBuf
     .snapshot()
     .baseline.filter((r) => r.kind === 'assistant' && r.turnId === 'turn-ok');
-  expect(okAssistants.map((r) => ({ id: r.itemId, complete: r.complete, text: r.text }))).toEqual([
+  expect(
+    okAssistants.map((r) => ({ id: r.itemId, complete: r.complete, text: r.text })),
+  ).toEqual([
     { id: 'turn-ok:message:1', complete: true, text: 'first' },
     { id: 'turn-ok:message:3', complete: true, text: 'final' },
   ]);
@@ -362,9 +401,9 @@ test('AntigravityProjection and ClaudeNativeProjection finalize assistant items 
     outcome: 'interrupted',
     raw: { source: 'acp', type: 'turn_end' },
   });
-  expect(agyBuf.snapshot().baseline.find((r) => r.itemId === 'turn-int:message:1')?.complete).toBe(
-    false,
-  );
+  expect(
+    agyBuf.snapshot().baseline.find((r) => r.itemId === 'turn-int:message:1')?.complete,
+  ).toBe(false);
 
   // Same defect class in ClaudeNativeProjection: completed turn finalizes text, failed does not.
   const claudeSession = makeSession({
@@ -375,10 +414,12 @@ test('AntigravityProjection and ClaudeNativeProjection finalize assistant items 
   });
   const claudeBuf = new ContentBuffer(m, claudeSession, gen);
   const claudeProj = new ClaudeNativeProjection();
-  claudeProj.content = { buffer: claudeBuf, publish: () => undefined } as never;
+  claudeProj.content = standIn({ buffer: claudeBuf, publish: () => undefined });
   claudeProj.turnId = 'c-ok';
   claudeProj.applyDelta({ type: 'text', turnId: 'c-ok', itemId: 't', text: 'done', raw });
-  expect(claudeBuf.snapshot().baseline.find((r) => r.itemId === 'c-ok:text')?.complete).toBe(false);
+  expect(
+    claudeBuf.snapshot().baseline.find((r) => r.itemId === 'c-ok:text')?.complete,
+  ).toBe(false);
   claudeProj.applyDelta({
     type: 'turn-end',
     turnId: 'c-ok',
@@ -386,10 +427,18 @@ test('AntigravityProjection and ClaudeNativeProjection finalize assistant items 
     outcome: 'completed',
     raw,
   });
-  expect(claudeBuf.snapshot().baseline.find((r) => r.itemId === 'c-ok:text')?.complete).toBe(true);
+  expect(
+    claudeBuf.snapshot().baseline.find((r) => r.itemId === 'c-ok:text')?.complete,
+  ).toBe(true);
 
   claudeProj.turnId = 'c-fail';
-  claudeProj.applyDelta({ type: 'text', turnId: 'c-fail', itemId: 't', text: 'cut', raw });
+  claudeProj.applyDelta({
+    type: 'text',
+    turnId: 'c-fail',
+    itemId: 't',
+    text: 'cut',
+    raw,
+  });
   claudeProj.applyDelta({
     type: 'turn-end',
     turnId: 'c-fail',
@@ -397,9 +446,9 @@ test('AntigravityProjection and ClaudeNativeProjection finalize assistant items 
     outcome: 'failed',
     raw,
   });
-  expect(claudeBuf.snapshot().baseline.find((r) => r.itemId === 'c-fail:text')?.complete).toBe(
-    false,
-  );
+  expect(
+    claudeBuf.snapshot().baseline.find((r) => r.itemId === 'c-fail:text')?.complete,
+  ).toBe(false);
 });
 
 test('a failed OpenCode turn carries its cause on the terminal content record', () => {
@@ -411,10 +460,15 @@ test('a failed OpenCode turn carries its cause on the terminal content record', 
     role: 'assistant',
     parentID: 'msg_user',
     time: { created: 1, completed: 2 },
-    error: { name: 'provider.transport', data: { message: 'ECONNREFUSED: Unable to connect.' } },
+    error: {
+      name: 'provider.transport',
+      data: { message: 'ECONNREFUSED: Unable to connect.' },
+    },
   });
   const message = 'provider.transport: ECONNREFUSED: Unable to connect.';
-  const terminal = buffer.snapshot().baseline.find((record) => record.kind === 'terminal');
+  const terminal = buffer
+    .snapshot()
+    .baseline.find((record) => record.kind === 'terminal');
   expect(terminal).toMatchObject({
     status: 'failed',
     text: message,

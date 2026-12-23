@@ -49,7 +49,10 @@ function receiptPath(m: MachineConfig, s: Session): string {
   return join(managedRuntimeRoot(m, s), 'background-stop-receipt.json');
 }
 
-export function consumeBackgroundStopHint(m: MachineConfig, s: Session): BackgroundStopHint | null {
+export function consumeBackgroundStopHint(
+  m: MachineConfig,
+  s: Session,
+): BackgroundStopHint | null {
   const path = hintPath(m, s);
   const parsed = readPrivateJson(path, BackgroundStopHintSchema, 4_096);
   if (parsed !== null) rmSync(path, { force: true });
@@ -89,7 +92,9 @@ export async function listSessionBackgroundProcesses(
   options: { rows?: readonly ProcessSnapshot[] | null; signal?: AbortSignal } = {},
 ): Promise<Array<{ pid: number; command: string; processGroup: number }>> {
   const rows =
-    options.rows !== undefined ? options.rows : await processSnapshotAsync(options.signal);
+    options.rows !== undefined
+      ? options.rows
+      : await processSnapshotAsync(options.signal);
   if (rows === null) throw new Error('background process inventory unavailable');
 
   const ownership = readRuntimeOwnership(m, s);
@@ -98,10 +103,13 @@ export async function listSessionBackgroundProcesses(
 
   if (ownership !== null) {
     const owner = rows.find(
-      (row) => row.pid === ownership.owner.pid && row.startTime === ownership.owner.startTime,
+      (row) =>
+        row.pid === ownership.owner.pid && row.startTime === ownership.owner.startTime,
     );
     const provider = rows.find(
-      (row) => row.pid === ownership.provider.pid && row.startTime === ownership.provider.startTime,
+      (row) =>
+        row.pid === ownership.provider.pid &&
+        row.startTime === ownership.provider.startTime,
     );
     const mcpSpecs = s.delegation === undefined ? loadDeclaredMcpSpecs(s, m) : [];
     const allowedPids = new Set<number>();
@@ -144,7 +152,11 @@ export async function listSessionBackgroundProcesses(
       }
       if (allowedPids.has(row.pid)) continue;
       if (row.pid === process.pid) continue;
-      found.set(row.pid, { pid: row.pid, command: row.command, processGroup: row.processGroup });
+      found.set(row.pid, {
+        pid: row.pid,
+        command: row.command,
+        processGroup: row.processGroup,
+      });
     }
   }
 
@@ -157,7 +169,11 @@ export async function listSessionBackgroundProcesses(
         row.pid !== process.pid &&
         matchesTaskCommand(task.command, row.command)
       ) {
-        found.set(row.pid, { pid: row.pid, command: row.command, processGroup: row.processGroup });
+        found.set(row.pid, {
+          pid: row.pid,
+          command: row.command,
+          processGroup: row.processGroup,
+        });
       }
     }
   }
@@ -216,7 +232,11 @@ export async function stopControlBackgroundTask(
   signal?: AbortSignal,
 ) {
   const session = controlTarget(m, input.target);
-  const prior = readPrivateJson(receiptPath(m, session), BackgroundStopReceiptRecordSchema, 8_192);
+  const prior = readPrivateJson(
+    receiptPath(m, session),
+    BackgroundStopReceiptRecordSchema,
+    8_192,
+  );
   if (prior !== null && prior.operationId === input.operationId) {
     return { target: input.target, ...prior };
   }

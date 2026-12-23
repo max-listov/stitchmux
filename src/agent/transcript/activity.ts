@@ -1,12 +1,16 @@
 import { statSync } from 'node:fs';
 import type { TranscriptMessage } from '../../types.ts';
-import { DEFAULT_TAIL_BYTES, readTailLines, readTailUntil } from '../../util/readLines.ts';
+import {
+  DEFAULT_TAIL_BYTES,
+  readTailLines,
+  readTailUntil,
+} from '../../util/readLines.ts';
 
 /** Fast tail window: covers the common case where the latest message sits near the file end. */
 export const FAST_TAIL_LINES = 120;
 
 /** Bounded ceiling when trailing provider bookkeeping exceeds the fast window. */
-export const WIDE_TAIL_LINES = 2000;
+const WIDE_TAIL_LINES = 2000;
 
 /** Display clip used when only the latest message preview / metadata is needed. */
 export const LAST_MESSAGE_TEXT_LIMIT = 280;
@@ -68,13 +72,16 @@ export function isConversationActivity(
 ): boolean {
   if (message.role === 'user' && message.kind === 'message') {
     if (message.title === 'task-notification') return false;
-    if (typeof message.text === 'string' && NON_TURN_USER_TAG.test(message.text)) return false;
+    if (typeof message.text === 'string' && NON_TURN_USER_TAG.test(message.text))
+      return false;
   }
   return true;
 }
 
 /** Extract the latest entry, latest real conversation entry, and latest real conversation timestamp from parsed messages. */
-export function tailActivityFromMessages(messages: readonly TranscriptMessage[]): TailActivity {
+export function tailActivityFromMessages(
+  messages: readonly TranscriptMessage[],
+): TailActivity {
   const lastMessage = messages.at(-1) ?? null;
   let lastConversationMessage: TranscriptMessage | null = null;
   let lastActivityMs: number | null = null;
@@ -120,7 +127,10 @@ export function readTailActivity(
     }
     return size <= DEFAULT_TAIL_BYTES && fastLines.length < FAST_TAIL_LINES;
   };
-  if (fastBase.lastActivityMs !== null && (extractModel === undefined || fastModel !== null)) {
+  if (
+    fastBase.lastActivityMs !== null &&
+    (extractModel === undefined || fastModel !== null)
+  ) {
     return {
       ...fastBase,
       ...(extractModel ? { lastModel: fastModel ?? null } : {}),

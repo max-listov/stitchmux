@@ -1,9 +1,11 @@
-import { type CodexSkillInput, CodexSkillInputSchema } from 'stitchkit/agent-executor/codex';
+import {
+  type CodexSkillInput,
+  CodexSkillInputSchema,
+} from 'stitchkit/agent-executor/codex';
 import { z } from 'zod';
 import { policyUnavailable } from './errors.ts';
 import type { MaterializedPolicy } from './schema.ts';
 
-export type PolicySkillInput = CodexSkillInput;
 const InventorySchema = z.object({
   data: z
     .array(
@@ -29,8 +31,12 @@ export function composePolicyDeveloperInstructions(
   policy: MaterializedPolicy,
   supervisorInstructions: string,
 ): string {
-  if (policy.runtime !== 'codex') policyUnavailable(policy.metadata.id, 'codex-policy-required');
-  return [supervisorInstructions, ...policy.instructionSources.map((source) => source.body)]
+  if (policy.runtime !== 'codex')
+    policyUnavailable(policy.metadata.id, 'codex-policy-required');
+  return [
+    supervisorInstructions,
+    ...policy.instructionSources.map((source) => source.body),
+  ]
     .filter((text) => text.length > 0)
     .join('\n\n');
 }
@@ -41,11 +47,13 @@ export function policySkillInputs(
   policy: MaterializedPolicy,
   workspace: string,
   nativeInventory: unknown,
-): PolicySkillInput[] {
-  if (policy.runtime !== 'codex') policyUnavailable(policy.metadata.id, 'codex-policy-required');
+): CodexSkillInput[] {
+  if (policy.runtime !== 'codex')
+    policyUnavailable(policy.metadata.id, 'codex-policy-required');
   if (policy.skills.length === 0) return [];
   const parsed = InventorySchema.safeParse(nativeInventory);
-  if (!parsed.success) policyUnavailable(policy.metadata.id, 'native-skill-inventory-unavailable');
+  if (!parsed.success)
+    policyUnavailable(policy.metadata.id, 'native-skill-inventory-unavailable');
   const entries = parsed.data.data.filter((entry) => entry.cwd === workspace);
   if (entries.length !== 1 || entries.some((entry) => entry.errors.length > 0))
     policyUnavailable(policy.metadata.id, 'native-skill-discovery-failed');
@@ -57,7 +65,11 @@ export function policySkillInputs(
       candidates.some((item) => item.path !== skill.path || !item.enabled)
     )
       policyUnavailable(policy.metadata.id, 'native-skill-selection-unavailable');
-    return CodexSkillInputSchema.parse({ type: 'skill', name: skill.name, path: skill.path });
+    return CodexSkillInputSchema.parse({
+      type: 'skill',
+      name: skill.name,
+      path: skill.path,
+    });
   });
 }
 

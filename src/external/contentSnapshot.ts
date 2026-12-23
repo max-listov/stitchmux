@@ -6,9 +6,9 @@ import { refusals } from '../control/schema/refusals.ts';
 import { WaitingSlots } from '../util/waitingSlots.ts';
 import { projectContent } from './contentProjection.ts';
 import {
+  EXTERNAL_CONTENT_LIMITS,
   type ExternalContentEntry,
   type ExternalContentTarget,
-  EXTERNAL_CONTENT_LIMITS as limits,
 } from './contentSchema.ts';
 
 export interface ContentSnapshot {
@@ -32,11 +32,11 @@ let retainedBytes = 0;
  * caller's budget (`signal`) instead of being refused, and are refused only past `WAITING`.
  */
 const WAITING = 64;
-const builds = new WaitingSlots(limits.concurrentBuilds, WAITING);
-const scans = new WaitingSlots(limits.concurrentBuilds, WAITING);
+const builds = new WaitingSlots(EXTERNAL_CONTENT_LIMITS.concurrentBuilds, WAITING);
+const scans = new WaitingSlots(EXTERNAL_CONTENT_LIMITS.concurrentBuilds, WAITING);
 export const fileIdentity = (stat: Stats, path: string) =>
   JSON.stringify([path, stat.dev, stat.ino]);
-export const contentStamp = (stat: Stats) =>
+const contentStamp = (stat: Stats) =>
   JSON.stringify([stat.size, stat.mtimeMs, stat.ctimeMs]);
 
 function prune() {
@@ -66,7 +66,10 @@ export function findContentSnapshot(identity: string, stat: Stats, path: string)
 function retain(value: ContentSnapshot) {
   prune();
   if (snapshots.has(value.id)) return;
-  while (snapshots.size >= limits.snapshots || retainedBytes + value.memory > limits.cacheBytes) {
+  while (
+    snapshots.size >= EXTERNAL_CONTENT_LIMITS.snapshots ||
+    retainedBytes + value.memory > EXTERNAL_CONTENT_LIMITS.cacheBytes
+  ) {
     const first = snapshots.values().next().value;
     if (!first) break;
     snapshots.delete(first.id);
@@ -92,7 +95,7 @@ export async function scan(
     });
   try {
     const hash = createHash('sha256');
-    const buffer = Buffer.alloc(limits.chunkBytes);
+    const buffer = Buffer.alloc(EXTERNAL_CONTENT_LIMITS.chunkBytes);
     for (let offset = start; offset < size; ) {
       signal.throwIfAborted();
       const { bytesRead } = await file.read(
@@ -130,12 +133,17 @@ export async function scanCompressed(
       message: 'External history reader capacity is busy',
     });
   const stream = file
-    .createReadStream({ start: 0, highWaterMark: limits.chunkBytes, autoClose: false })
+    .createReadStream({
+      start: 0,
+      highWaterMark: EXTERNAL_CONTENT_LIMITS.chunkBytes,
+      autoClose: false,
+    })
     .pipe(createZstdDecompress());
   try {
     const hash = createHash('sha256');
     let total = 0;
-    for await (const chunk of stream as AsyncIterable<Buffer>) {
+    const chunks: AsyncIterable<Buffer> = stream;
+    for await (const chunk of chunks) {
       signal.throwIfAborted();
       total += chunk.length;
       if (total > maxBytes) return null;
@@ -166,13 +174,13 @@ export async function buildContentSnapshot(
     });
   try {
     const entries: ExternalContentEntry[] = [];
-    const start = Math.max(0, stat.size - limits.sourceBytes);
-    let pending = Buffer.alloc(0),
-      // A window boundary may land in a UTF-8 sequence or native JSON record. Never project it.
-      skipping = start > 0,
-      rowStart = start,
-      omitted = 0,
-      memory = 0;
+    const start = Math.max(0, stat.size - EXTERNAL_CONTENT_LIMITS.sourceBytes);
+    let pending = Buffer.alloc(0);
+    // A window boundary may land in a UTF-8 sequence or native JSON record. Never project it.
+    let skipping = start > 0;
+    let rowStart = start;
+    let omitted = 0;
+    let memory = 0;
     const revision = await scan(
       file,
       stat.size,
@@ -182,7 +190,7 @@ export async function buildContentSnapshot(
           const newline = chunk.indexOf(10, position);
           const end = newline < 0 ? chunk.length : newline;
           if (!skipping) {
-            if (pending.length + end - position > limits.recordBytes) {
+            if (pending.length + end - position > EXTERNAL_CONTENT_LIMITS.recordBytes) {
               pending = Buffer.alloc(0);
               skipping = true;
             } else pending = Buffer.concat([pending, chunk.subarray(position, end)]);
@@ -193,7 +201,7 @@ export async function buildContentSnapshot(
             : projectContent(pending.toString('utf8'), target, rowStart);
           if (entry) {
             memory += entry.text.length * 2 + 256;
-            if (memory > limits.snapshotBytes)
+            if (memory > EXTERNAL_CONTENT_LIMITS.snapshotBytes)
               throw refusals.errors.TOO_LARGE({
                 message: 'External history projection exceeds the snapshot budget',
               });
@@ -217,7 +225,7 @@ export async function buildContentSnapshot(
       start,
       stamp: contentStamp(stat),
       revision,
-      expires: Date.now() + limits.snapshotTtlMs,
+      expires: Date.now() + EXTERNAL_CONTENT_LIMITS.snapshotTtlMs,
       entries,
       omitted,
       memory,
@@ -239,7 +247,10 @@ export async function validateContentSnapshot(
   if (fileIdentity(before, path) !== snapshot.fileIdentity || before.size < snapshot.size)
     return false;
   if (contentStamp(before) === snapshot.stamp) return true;
-  if ((await scan(file, snapshot.size, signal, undefined, snapshot.start)) !== snapshot.revision)
+  if (
+    (await scan(file, snapshot.size, signal, undefined, snapshot.start)) !==
+    snapshot.revision
+  )
     return false;
   const after = await file.stat();
   if (fileIdentity(after, path) !== snapshot.fileIdentity || after.size < snapshot.size)

@@ -5,14 +5,18 @@ import { join } from 'node:path';
 import { rotateChatCredential } from '../src/chat/auth.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { chatAuthPath } from '../src/config/paths.ts';
-import { archiveControlSession } from '../src/control/lifecycle.ts';
+import { archiveControlSession } from '../src/control/archive.ts';
 import { createManagedSession } from '../src/session/create.ts';
 import { stopSessionHost } from '../src/session/host.ts';
 import { removeRegisteredSession } from '../src/session/lifecycle.ts';
 import { reservePendingSession } from '../src/session/pending.ts';
-import { clearUnownedChatCredential, writeSessionsUnlocked } from '../src/session/registry.ts';
+import {
+  clearUnownedChatCredential,
+  writeSessionsUnlocked,
+} from '../src/session/registry.ts';
 import { renameRegisteredSession } from '../src/session/rename.ts';
 import { PendingSessionSchema } from '../src/session/schema.ts';
+import { instance } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 const roots: string[] = [];
@@ -101,7 +105,9 @@ export function query() {
       observeToken,
     ]);
     expect(createError).toBeInstanceOf(Error);
-    expect((createError as Error).message).toContain('Native create correlation timed out');
+    expect(instance(createError, Error).message).toContain(
+      'Native create correlation timed out',
+    );
     // Falsifiability guard: proves grantIdentity genuinely wrote chat-auth before rollback deleted it.
     expect(sawTokenBeforeTimeout).toBe(true);
     expect(existsSync(chatAuthPath(m, name))).toBe(false);
@@ -162,7 +168,8 @@ export function query() {
   );
 
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.STITCHMUX_CONFIG = configPath;
   env.STITCHMUX_STATE_DIR = stateDir;
   env.STITCHMUX_CACHE_DIR = join(root, 'cache');
@@ -228,7 +235,13 @@ test('clearUnownedChatCredential preserves active and pending sessions and clear
       generation: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
       marker: 'stitchmux_bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
       operation: { kind: 'create' },
-      session: { name: pendingName, dir: root, agent: 'claude', runtime: 'native', flags: [] },
+      session: {
+        name: pendingName,
+        dir: root,
+        agent: 'claude',
+        runtime: 'native',
+        flags: [],
+      },
       createdAt: new Date().toISOString(),
       status: 'pending',
     }),

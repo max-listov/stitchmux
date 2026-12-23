@@ -4,7 +4,10 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { knownProjectsDirs } from '../agent/claude/profileRoot.ts';
 import { getProvider } from '../agent/index.ts';
-import { readTranscriptFile, unavailableTranscript } from '../agent/transcript/transcriptRead.ts';
+import {
+  readTranscriptFile,
+  unavailableTranscript,
+} from '../agent/transcript/transcriptRead.ts';
 import { loadSessions } from '../session/registry.ts';
 import type { AgentKind, MachineConfig, Session } from '../types.ts';
 import { log } from '../util/log.ts';
@@ -20,7 +23,14 @@ import {
 
 const metadataCache = new Map<
   string,
-  { identity: string; size: number; mtime: number; ctime: number; threadId: string; dir: string }
+  {
+    identity: string;
+    size: number;
+    mtime: number;
+    ctime: number;
+    threadId: string;
+    dir: string;
+  }
 >();
 const MAX_UNAVAILABLE_REASONS = 1024;
 const unavailableReasons = new Map<string, string>();
@@ -83,7 +93,8 @@ export async function withExternalTranscript<T>(
   | { source: 'missing' | 'unreadable'; dir: string }
 > {
   const { provider, threadId } = target;
-  if (!z.uuid().safeParse(threadId).success) throw new Error('Invalid external thread ID');
+  if (!z.uuid().safeParse(threadId).success)
+    throw new Error('Invalid external thread ID');
   const managed = inventory ?? loadSessions(m);
   if (
     provider === 'claude'
@@ -104,7 +115,10 @@ export async function withExternalTranscript<T>(
   const sourceRoot = provider === 'codex' ? m.codexSessionsDir : m.projectsDir;
   if (!sourceRoot) return missing();
   try {
-    const bounded = AbortSignal.any([AbortSignal.timeout(10_000), ...(signal ? [signal] : [])]);
+    const bounded = AbortSignal.any([
+      AbortSignal.timeout(10_000),
+      ...(signal ? [signal] : []),
+    ]);
     bounded.throwIfAborted();
     const located = await locateInConfiguredRoots(
       provider === 'codex'
@@ -124,7 +138,10 @@ export async function withExternalTranscript<T>(
     const { root } = located;
     path = located.path;
     await validateExternalPath(root, path);
-    const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+    const file = await open(
+      path,
+      constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+    );
     try {
       const stat = await file.stat();
       if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o022) !== 0)
@@ -160,7 +177,11 @@ export async function withExternalTranscript<T>(
       const value = read(path);
       await validateExternalPath(root, path);
       const current = await lstat(path);
-      if (current.dev !== stat.dev || current.ino !== stat.ino || current.size < stat.size)
+      if (
+        current.dev !== stat.dev ||
+        current.ino !== stat.ino ||
+        current.size < stat.size
+      )
         throw new Error('External storage changed during read');
       unavailableReasons.delete(warningKey);
       return { source: 'readable', dir, value, earlierFiles: located.earlierFiles };
@@ -174,8 +195,18 @@ export async function withExternalTranscript<T>(
     const reason = String(error);
     if (recordUnavailableReason(warningKey, reason)) {
       if (error instanceof ExternalStorageCompressedError)
-        log.debug({ msg: 'external transcript storage is compressed', provider, threadId });
-      else log.warn({ msg: 'external transcript read unavailable', provider, threadId, reason });
+        log.debug({
+          msg: 'external transcript storage is compressed',
+          provider,
+          threadId,
+        });
+      else
+        log.warn({
+          msg: 'external transcript read unavailable',
+          provider,
+          threadId,
+          reason,
+        });
     }
     return { source: 'unreadable', dir };
   }
@@ -190,7 +221,11 @@ export async function readExternalTranscript(
   if (provider !== 'codex' && provider !== 'claude')
     return {
       dir: '',
-      read: unavailableTranscript(provider, '', 'external transcript provider is unsupported'),
+      read: unavailableTranscript(
+        provider,
+        '',
+        'external transcript provider is unsupported',
+      ),
     };
   const result = await withExternalTranscript(m, { provider, threadId }, (path) =>
     readTranscriptFile(path, getProvider(provider), window),

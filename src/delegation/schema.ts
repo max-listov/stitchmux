@@ -15,15 +15,15 @@ const delegatedPolicyFields = {
 };
 /** Read access covers the host; write access is limited to the canonical workspace. */
 export const DelegatedPolicySchema = z.object(delegatedPolicyFields).strict();
-export const DelegatedPolicyOutputSchema = z.object(delegatedPolicyFields);
+const DelegatedPolicyOutputSchema = z.object(delegatedPolicyFields);
 export type DelegatedPolicy = z.infer<typeof DelegatedPolicySchema>;
-export const DelegationParentSchema = z
+const DelegationParentSchema = z
   .object({
     target: z.union([ManagedPeerSchema, ApplicationParentSchema]),
     registrationGeneration: z.uuid(),
   })
   .strict();
-export const DelegationParentOutputSchema = z.object({
+const DelegationParentOutputSchema = z.object({
   target: z.union([ManagedPeerOutputSchema, ApplicationParentOutputSchema]),
   registrationGeneration: z.uuid(),
 });
@@ -40,8 +40,6 @@ export const DelegationRequestSchema = z
   })
   .strict();
 export type DelegationRequest = z.infer<typeof DelegationRequestSchema>;
-/** Host-owned grants are exact registrations, never inferred from names or prompts. */
-export const DelegationAuthoritySchema = DelegationRequestSchema;
 /** Forward-tolerant wire-output schema for active delegation metadata. */
 export const DelegationSchema = z.object({
   parent: DelegationParentOutputSchema,

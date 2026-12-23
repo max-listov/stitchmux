@@ -1,13 +1,18 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   buildMacosInfoPlist,
   buildSignedMacosBundle,
   findDeveloperId,
-  installVerifiedBundle,
-  macosLauncherPath,
 } from '../src/boot/macos/bundle.ts';
 import {
   executableInodeOf,
@@ -20,6 +25,7 @@ import {
   MACOS_DEFAULT_BUNDLE_ID,
   MACOS_LAUNCHER_C,
   MACOS_LAUNCHER_NAME,
+  macosLauncherPath,
 } from '../src/boot/macos/launcherSource.ts';
 import {
   associatedBundleIdsMatch,
@@ -32,6 +38,7 @@ import {
 import { doctorText } from '../src/commands/doctor.ts';
 import type { DoctorReport } from '../src/commands/doctorChecks.ts';
 import { runHostDoctor } from '../src/control/host/doctor.ts';
+import { present } from './helpers/present.ts';
 import { makeMachine } from './helpers.ts';
 
 const work = mkdtempSync(join(tmpdir(), 'stitchmux-macos-bundle-test-'));
@@ -43,10 +50,13 @@ describe('macOS bundle signing and atomic install contracts', () => {
       '  1) DC7AA4A54301FFED44EE3A210B9E39D3A9093F74 "Apple Development: Example (AAA)"',
       '  2) 1BDDE0D75FA93E695F42F942ED1A07042D97AEBF "Developer ID Application: Example (BBB)"',
     ].join('\n');
-    expect(findDeveloperId(() => sample)).toBe('1BDDE0D75FA93E695F42F942ED1A07042D97AEBF');
+    expect(findDeveloperId(() => sample)).toBe(
+      '1BDDE0D75FA93E695F42F942ED1A07042D97AEBF',
+    );
     expect(
       findDeveloperId(
-        () => '  1) DC7AA4A54301FFED44EE3A210B9E39D3A9093F74 "Apple Development: Example (AAA)"',
+        () =>
+          '  1) DC7AA4A54301FFED44EE3A210B9E39D3A9093F74 "Apple Development: Example (AAA)"',
       ),
     ).toBeNull();
   });
@@ -59,39 +69,10 @@ describe('macOS bundle signing and atomic install contracts', () => {
     expect(existsSync(missingIdTarget)).toBe(false);
 
     const adHocTarget = join(work, 'AdHoc.app');
-    expect(() => buildSignedMacosBundle(adHocTarget, { identity: '-' })).toThrow(/ad-hoc/);
+    expect(() => buildSignedMacosBundle(adHocTarget, { identity: '-' })).toThrow(
+      /ad-hoc/,
+    );
     expect(existsSync(adHocTarget)).toBe(false);
-  });
-
-  test('installVerifiedBundle swaps atomically and rolls back when post-swap verification fails', () => {
-    const installed = join(work, 'Installed.app');
-    const staged = join(work, 'Staged.app');
-    mkdirSync(installed, { recursive: true });
-    mkdirSync(staged, { recursive: true });
-    writeFileSync(join(installed, 'version.txt'), 'old');
-    writeFileSync(join(staged, 'version.txt'), 'new');
-
-    let calls = 0;
-    const swap = (a: string, b: string) => {
-      const aContent = readFileSync(join(a, 'version.txt'), 'utf8');
-      const bContent = readFileSync(join(b, 'version.txt'), 'utf8');
-      writeFileSync(join(a, 'version.txt'), bContent);
-      writeFileSync(join(b, 'version.txt'), aContent);
-    };
-    expect(() =>
-      installVerifiedBundle(
-        staged,
-        installed,
-        () => {
-          calls += 1;
-          if (calls === 2) throw new Error('corrupted post-swap signature');
-        },
-        swap,
-      ),
-    ).toThrow(/corrupted post-swap signature/);
-
-    expect(readFileSync(join(installed, 'version.txt'), 'utf8')).toBe('old');
-    expect(readFileSync(join(staged, 'version.txt'), 'utf8')).toBe('new');
   });
 
   test('buildMacosInfoPlist uses StitchMux display name while preserving bundle path and launcher executable', () => {
@@ -125,27 +106,36 @@ describe('AssociatedBundleIdentifiers plist inspection and macOS doctor checks',
     expect(absent).toEqual([]);
     expect(associatedBundleIdsMatch(absent, MACOS_DEFAULT_BUNDLE_ID)).toBe(false);
 
-    const singleString = await readPlistAssociatedBundleIdentifiers(plistPath, async () => ({
-      code: 0,
-      stdout: JSON.stringify({ AssociatedBundleIdentifiers: 'com.stitchmux.app' }),
-      stderr: '',
-    }));
+    const singleString = await readPlistAssociatedBundleIdentifiers(
+      plistPath,
+      async () => ({
+        code: 0,
+        stdout: JSON.stringify({ AssociatedBundleIdentifiers: 'com.stitchmux.app' }),
+        stderr: '',
+      }),
+    );
     expect(singleString).toEqual(['com.stitchmux.app']);
     expect(associatedBundleIdsMatch(singleString, MACOS_DEFAULT_BUNDLE_ID)).toBe(true);
 
-    const arrayMatch = await readPlistAssociatedBundleIdentifiers(plistPath, async () => ({
-      code: 0,
-      stdout: JSON.stringify({ AssociatedBundleIdentifiers: ['com.stitchmux.app'] }),
-      stderr: '',
-    }));
+    const arrayMatch = await readPlistAssociatedBundleIdentifiers(
+      plistPath,
+      async () => ({
+        code: 0,
+        stdout: JSON.stringify({ AssociatedBundleIdentifiers: ['com.stitchmux.app'] }),
+        stderr: '',
+      }),
+    );
     expect(arrayMatch).toEqual(['com.stitchmux.app']);
     expect(associatedBundleIdsMatch(arrayMatch, MACOS_DEFAULT_BUNDLE_ID)).toBe(true);
 
-    const mismatched = await readPlistAssociatedBundleIdentifiers(plistPath, async () => ({
-      code: 0,
-      stdout: JSON.stringify({ AssociatedBundleIdentifiers: ['com.example.other'] }),
-      stderr: '',
-    }));
+    const mismatched = await readPlistAssociatedBundleIdentifiers(
+      plistPath,
+      async () => ({
+        code: 0,
+        stdout: JSON.stringify({ AssociatedBundleIdentifiers: ['com.example.other'] }),
+        stderr: '',
+      }),
+    );
     expect(associatedBundleIdsMatch(mismatched, MACOS_DEFAULT_BUNDLE_ID)).toBe(false);
 
     const extra = await readPlistAssociatedBundleIdentifiers(plistPath, async () => ({
@@ -157,11 +147,14 @@ describe('AssociatedBundleIdentifiers plist inspection and macOS doctor checks',
     }));
     expect(associatedBundleIdsMatch(extra, MACOS_DEFAULT_BUNDLE_ID)).toBe(false);
 
-    const unreadable = await readPlistAssociatedBundleIdentifiers(plistPath, async () => ({
-      code: 1,
-      stdout: '',
-      stderr: 'plutil failed',
-    }));
+    const unreadable = await readPlistAssociatedBundleIdentifiers(
+      plistPath,
+      async () => ({
+        code: 1,
+        stdout: '',
+        stderr: 'plutil failed',
+      }),
+    );
     expect(unreadable).toBeNull();
   });
 
@@ -185,8 +178,8 @@ describe('AssociatedBundleIdentifiers plist inspection and macOS doctor checks',
 
     const daemonArgs = [
       launcher,
-      '/Users/u/.bun/bin/bun',
-      '/Users/u/.local/share/stitchmux/app/stitchmux.js',
+      '/Users/user/.bun/bin/bun',
+      '/Users/user/.local/share/stitchmux/app/stitchmux.js',
       'daemon',
     ];
     const tmuxArgs = [launcher, fakeTmux, '-u', '-D'];
@@ -215,9 +208,17 @@ describe('AssociatedBundleIdentifiers plist inspection and macOS doctor checks',
             stderr: '',
           };
         }
-        if (argv[0] === 'plutil' && argv[1] === '-extract' && argv[2] === 'ProgramArguments') {
+        if (
+          argv[0] === 'plutil' &&
+          argv[1] === '-extract' &&
+          argv[2] === 'ProgramArguments'
+        ) {
           const isTmux = argv.at(-1) === tmuxPlist;
-          return { code: 0, stdout: JSON.stringify(isTmux ? tmuxArgs : daemonArgs), stderr: '' };
+          return {
+            code: 0,
+            stdout: JSON.stringify(isTmux ? tmuxArgs : daemonArgs),
+            stderr: '',
+          };
         }
         if (argv[0] === 'plutil' && argv[1] === '-convert' && argv[2] === 'json') {
           const isTmux = argv.at(-1) === tmuxPlist;
@@ -236,19 +237,24 @@ describe('AssociatedBundleIdentifiers plist inspection and macOS doctor checks',
         return { code: 1, stdout: '', stderr: `unexpected: ${argv.join(' ')}` };
       };
 
-    const baseReport = (macos: Awaited<ReturnType<typeof macosRuntimeState>>): DoctorReport => ({
+    const baseReport = (
+      macos: Awaited<ReturnType<typeof macosRuntimeState>>,
+    ): DoctorReport => ({
       version: '0.0.0-test',
       generatedAt: '2026-01-01T00:00:00.000Z',
       os: 'darwin',
       self: 'bun stitchmux.js',
       promptInvocation: 'stitchmux',
-      configFile: '/Users/u/.config/stitchmux/machine.json',
+      configFile: '/Users/user/.config/stitchmux/machine.json',
       mutedChat: [],
       unhonourableModes: [],
-      stateDir: '/Users/u/.local/state/stitchmux',
-      dataDir: '/Users/u/.local/share/stitchmux',
-      cacheDir: '/Users/u/.cache/stitchmux',
-      bundle: { path: '/Users/u/.local/share/stitchmux/app/stitchmux.js', present: true },
+      stateDir: '/Users/user/.local/state/stitchmux',
+      dataDir: '/Users/user/.local/share/stitchmux',
+      cacheDir: '/Users/user/.cache/stitchmux',
+      bundle: {
+        path: '/Users/user/.local/share/stitchmux/app/stitchmux.js',
+        present: true,
+      },
       rcPrefix: 'host-a',
       bootLabel: 'com.stitchmux.daemon',
       bins: { claude: null, codex: null, tmux: fakeTmux },
@@ -303,7 +309,9 @@ describe('AssociatedBundleIdentifiers plist inspection and macOS doctor checks',
     expect(driftedLines).toContain(
       'daemon agent: PROBLEM — com.stitchmux.daemon plist AssociatedBundleIdentifiers (missing)',
     );
-    expect(driftedLines).toContain('plist ProcessType is Background, expected Interactive');
+    expect(driftedLines).toContain(
+      'plist ProcessType is Background, expected Interactive',
+    );
     expect(driftedLines).toContain(
       'tmux agent: PROBLEM — com.stitchmux.tmux plist AssociatedBundleIdentifiers [com.example.other]',
     );
@@ -334,7 +342,9 @@ describe('AssociatedBundleIdentifiers plist inspection and macOS doctor checks',
     expect(staleLoaded?.daemonAgent.loadedMatchesPlist).toBe(false);
     expect(staleLoaded?.tmuxAgent?.loadedMatchesPlist).toBe(false);
     const staleLines = doctorText(baseReport(staleLoaded)).join('\n');
-    expect(staleLines).toContain('loaded launchd definition (spawn type: background) differs');
+    expect(staleLines).toContain(
+      'loaded launchd definition (spawn type: background) differs',
+    );
 
     // Positive case: both plists match com.stitchmux.app, ProcessType Interactive, spawn type interactive, and displayName is StitchMux.
     const healthy = await macosRuntimeState(m, {
@@ -371,7 +381,9 @@ describe('AssociatedBundleIdentifiers plist inspection and macOS doctor checks',
     expect(healthyLines).toContain(
       'daemon agent: com.stitchmux.daemon (ok, AssociatedBundleIdentifiers: com.stitchmux.app, ProcessType: Interactive)',
     );
-    expect(healthyLines).toContain('tmux agent: com.stitchmux.tmux (active, tmux pid 2002)');
+    expect(healthyLines).toContain(
+      'tmux agent: com.stitchmux.tmux (active, tmux pid 2002)',
+    );
 
     // The bundle was reinstalled under a running tmux agent: the launcher still maps the replaced
     // binary, and the doctor names it with the one command that fixes it.
@@ -434,7 +446,11 @@ describe('AssociatedBundleIdentifiers plist inspection and macOS doctor checks',
       await executableInodeOf(1, async () => ({ code: 1, stdout: '', stderr: 'denied' })),
     ).toBeNull();
     expect(
-      await executableInodeOf(1, async () => ({ code: 0, stdout: 'p1\nftxt\niabc\n', stderr: '' })),
+      await executableInodeOf(1, async () => ({
+        code: 0,
+        stdout: 'p1\nftxt\niabc\n',
+        stderr: '',
+      })),
     ).toBeNull();
   });
 });
@@ -442,7 +458,10 @@ describe('AssociatedBundleIdentifiers plist inspection and macOS doctor checks',
 describe('managed tmux LaunchAgent scope and startup race guard', () => {
   test('never enables managed tmux agent on Linux or on dev instances with custom tmuxSocket', () => {
     const prod = makeMachine({ bootLabel: 'com.stitchmux.daemon' });
-    const dev = makeMachine({ bootLabel: 'com.stitchmux.daemon', tmuxSocket: 'stitchmux-dev' });
+    const dev = makeMachine({
+      bootLabel: 'com.stitchmux.daemon',
+      tmuxSocket: 'stitchmux-dev',
+    });
     const explicit = makeMachine({
       bootLabel: 'com.stitchmux.verify-daemon',
       tmuxBootLabel: 'com.stitchmux.verify-tmux',
@@ -493,7 +512,10 @@ describe('managed tmux LaunchAgent scope and startup race guard', () => {
     ).rejects.toThrow(/refusing to spawn an unmanaged tmux server/);
 
     // Dev instance with its own tmuxSocket is unaffected even when prod plist exists.
-    const dev = makeMachine({ bootLabel: 'com.stitchmux.daemon', tmuxSocket: 'stitchmux-dev-iso' });
+    const dev = makeMachine({
+      bootLabel: 'com.stitchmux.daemon',
+      tmuxSocket: 'stitchmux-dev-iso',
+    });
     expect(
       await waitForManagedTmuxReady(dev, {
         home: fakeHome,
@@ -505,7 +527,7 @@ describe('managed tmux LaunchAgent scope and startup race guard', () => {
 
   if (process.platform === 'darwin' && Bun.which('tmux') !== null) {
     test('waitForManagedTmuxReady connects to an asynchronously starting real tmux -D server', async () => {
-      const tmuxBin = Bun.which('tmux') as string;
+      const tmuxBin = present(Bun.which('tmux'), 'Bun.which(tmux)');
       const socket = `stitchmux-race-${process.pid}-${Date.now()}`;
       const m = makeMachine({
         tmuxBin,
@@ -520,13 +542,15 @@ describe('managed tmux LaunchAgent scope and startup race guard', () => {
         '<plist/>',
       );
 
-      let server: ReturnType<typeof Bun.spawn> | null = null;
+      const server: ReturnType<typeof Bun.spawn>[] = [];
       const starter = setTimeout(() => {
-        server = Bun.spawn([tmuxBin, '-u', '-L', socket, '-D'], {
-          stdin: 'ignore',
-          stdout: 'ignore',
-          stderr: 'ignore',
-        });
+        server.push(
+          Bun.spawn([tmuxBin, '-u', '-L', socket, '-D'], {
+            stdin: 'ignore',
+            stdout: 'ignore',
+            stderr: 'ignore',
+          }),
+        );
       }, 150);
 
       try {
@@ -539,7 +563,7 @@ describe('managed tmux LaunchAgent scope and startup race guard', () => {
           timeoutMs: 5_000,
         });
         expect(result).not.toBeNull();
-        expect(result?.pid).toBe((server as ReturnType<typeof Bun.spawn> | null)?.pid);
+        expect(result?.pid).toBe(server[0]?.pid);
       } finally {
         clearTimeout(starter);
         Bun.spawnSync([tmuxBin, '-u', '-L', socket, 'kill-server'], {
@@ -579,7 +603,9 @@ if (process.platform === 'darwin') {
     test('production build fails closed (exit 125) on direct shell invocation when ppid != 1', () => {
       expect(compiledStrict.exitCode).toBe(0);
       const marker = join(work, 'strict-should-not-exist');
-      const proc = Bun.spawnSync([strictBinary, '/usr/bin/touch', marker], { stderr: 'pipe' });
+      const proc = Bun.spawnSync([strictBinary, '/usr/bin/touch', marker], {
+        stderr: 'pipe',
+      });
       expect(proc.exitCode).toBe(125);
       expect(proc.stderr.toString()).toContain('must be launched directly by launchd');
       expect(existsSync(marker)).toBe(false);
@@ -599,14 +625,21 @@ if (process.platform === 'darwin') {
           '--',
           'val',
         ],
-        { env: { ...process.env, STITCHMUX_PROBE: 'hi' }, stdout: 'pipe', stderr: 'pipe' },
+        {
+          env: { ...process.env, STITCHMUX_PROBE: 'hi' },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        },
       );
       expect(ok.exitCode).toBe(7);
       expect(ok.stdout.toString()).toBe('hi:val');
 
-      const missing = Bun.spawnSync([testBinary, '/nonexistent/stitchmux-launcher-target'], {
-        stderr: 'pipe',
-      });
+      const missing = Bun.spawnSync(
+        [testBinary, '/nonexistent/stitchmux-launcher-target'],
+        {
+          stderr: 'pipe',
+        },
+      );
       expect(missing.exitCode).toBe(127);
     });
 
@@ -627,10 +660,13 @@ if (process.platform === 'darwin') {
       expect(await trapped.exited).toBe(9);
       expect(readFileSync(marker, 'utf8').trim()).toBe('caught');
 
-      const signaled = Bun.spawn([testBinary, '/bin/sh', '-c', 'echo ready; exec sleep 30'], {
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
+      const signaled = Bun.spawn(
+        [testBinary, '/bin/sh', '-c', 'echo ready; exec sleep 30'],
+        {
+          stdout: 'pipe',
+          stderr: 'pipe',
+        },
+      );
       const reader2 = signaled.stdout.getReader();
       await reader2.read();
       signaled.kill('SIGTERM');
@@ -694,8 +730,12 @@ describe('host.doctor macOS stale tmux launcher reporting', () => {
       macosOptions: { ...baseMacos, getExecutableInode: async () => 111 },
     });
     expect(stale.macos?.tmuxAgent?.responsibleRunsInstalledLauncher).toBe(false);
-    expect(stale.macos?.tmuxAgent?.staleLauncherAction).toBe(MACOS_STALE_TMUX_LAUNCHER_ACTION);
-    expect(stale.macos?.tmuxAgent?.staleLauncherDetail).toBe(staleTmuxLauncherDetail(3000));
+    expect(stale.macos?.tmuxAgent?.staleLauncherAction).toBe(
+      MACOS_STALE_TMUX_LAUNCHER_ACTION,
+    );
+    expect(stale.macos?.tmuxAgent?.staleLauncherDetail).toBe(
+      staleTmuxLauncherDetail(3000),
+    );
 
     const fresh = await runHostDoctor(m, {
       pathEnv: '',
@@ -729,7 +769,11 @@ describe('host.doctor macOS stale tmux launcher reporting', () => {
     const linux = await runHostDoctor(m, {
       pathEnv: '',
       mode: 'system',
-      macosOptions: { ...baseMacos, platform: 'linux', getExecutableInode: async () => 111 },
+      macosOptions: {
+        ...baseMacos,
+        platform: 'linux',
+        getExecutableInode: async () => 111,
+      },
     });
     expect(linux.macos).toBeNull();
   });

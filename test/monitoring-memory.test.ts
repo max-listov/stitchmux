@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
+import { OwnedCodexProjection } from '../src/agent/codex/owned/projection.ts';
+import { OwnedCodexStatusWriter } from '../src/agent/codex/owned/status.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { FORWARDED_OPERATIONS } from '../src/control/peerOperation.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
@@ -78,10 +81,9 @@ setInterval(() => {}, 1000);`,
       const reader = parentProc.stdout.getReader();
       const chunk = await reader.read();
       reader.releaseLock();
-      const parsed = JSON.parse(new TextDecoder().decode(chunk.value).trim()) as {
-        parent: number;
-        child: number;
-      };
+      const parsed = z
+        .looseObject({ parent: z.number(), child: z.number() })
+        .parse(JSON.parse(new TextDecoder().decode(chunk.value).trim()));
       const withChild = await measureDarwinTreeMemory([parsed.parent]);
       const childOnly = await measureDarwinTreeMemory([parsed.child]);
       expect(childOnly).not.toBeNull();
@@ -146,7 +148,10 @@ setInterval(() => {}, 1000);`,
       );
       writeFileSync(join(taskDir, 'children'), children.join(' '));
       if (pssKb !== null) {
-        writeFileSync(join(dir, 'smaps_rollup'), `Pss: ${pssKb} kB\nSwapPss: ${swapKb} kB\n`);
+        writeFileSync(
+          join(dir, 'smaps_rollup'),
+          `Pss: ${pssKb} kB\nSwapPss: ${swapKb} kB\n`,
+        );
       }
     };
     writeProc(1000, 1, [1001], 2000, 500);
@@ -192,8 +197,6 @@ setInterval(() => {}, 1000);`,
   });
 
   test('live native session without tmux never reports memoryBytes=0 before sampling (MemorySampler.memoryFor)', async () => {
-    const { OwnedCodexProjection } = await import('../src/agent/codex/owned/projection.ts');
-    const { OwnedCodexStatusWriter } = await import('../src/agent/codex/owned/status.ts');
     const root = tempDir('stitchmux-native-mem-');
     const m = makeMachine({ stateDir: join(root, 'state'), rcPrefix: 'host-a' });
     const nativeSession = makeSession({
@@ -349,7 +352,12 @@ describe('MonitoringRowSchema, InventoryRowSchema, TUI status, and controlContra
   test('controlContract exposes session.pin with effect=write and forwards sleep/wake/idle/pin', () => {
     expect(controlContract.endpoints['session.pin'].effect).toBe('write');
     expect(controlContract.endpoints['session.pin'].idempotent).toBe(true);
-    for (const op of ['session.idle', 'session.sleep', 'session.wake', 'session.pin'] as const) {
+    for (const op of [
+      'session.idle',
+      'session.sleep',
+      'session.wake',
+      'session.pin',
+    ] as const) {
       expect(FORWARDED_OPERATIONS.includes(op)).toBe(true);
     }
     // ControlRowSchema accepts additive pinned, memoryBytes, and registrationGeneration strictly.
@@ -468,7 +476,15 @@ describe('MonitoringRowSchema, InventoryRowSchema, TUI status, and controlContra
       sessions: [
         projectMonitoringRow(m, sleeping, undefined, null, UNSEEN, now, 0),
         projectMonitoringRow(m, archivedSleeping, undefined, null, UNSEEN, now, 0),
-        projectMonitoringRow(m, liveRequested, Math.floor(now / 1000), null, UNSEEN, now, 12_345),
+        projectMonitoringRow(
+          m,
+          liveRequested,
+          Math.floor(now / 1000),
+          null,
+          UNSEEN,
+          now,
+          12_345,
+        ),
       ],
     });
     const publisher = new ControlPublisher(m);

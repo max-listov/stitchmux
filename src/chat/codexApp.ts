@@ -8,12 +8,15 @@ import {
   resumeCodexAppThread,
 } from '../agent/codex/appServer.ts';
 import { connectCodexAppServerControl } from '../agent/codex/owned/rpc.ts';
+import { processEnv } from '../env.ts';
 import type { ChatMessage, CodexAppPeer, MachineConfig } from '../types.ts';
 import { codexAppPeer } from './identity.ts';
 
 export type CodexAppResolveClient = Pick<CodexControlConnection, 'readThread' | 'close'>;
 
-export function currentCodexAppThreadId(env: NodeJS.ProcessEnv = process.env): string | null {
+export function currentCodexAppThreadId(
+  env: NodeJS.ProcessEnv = processEnv,
+): string | null {
   if (
     env.CODEX_THREAD_ID === undefined &&
     env.CODEX_APP_TOOLS_PIPE_PATH === undefined &&
@@ -28,7 +31,9 @@ export function currentCodexAppThreadId(env: NodeJS.ProcessEnv = process.env): s
 export async function resolveCodexAppPeer(
   m: MachineConfig,
   threadId: string,
-  connect: (m: MachineConfig) => Promise<CodexAppResolveClient> = connectCodexAppServerControl,
+  connect: (
+    m: MachineConfig,
+  ) => Promise<CodexAppResolveClient> = connectCodexAppServerControl,
 ): Promise<CodexAppPeer> {
   const id = z.uuid().parse(threadId);
   const controls = await connect(m);
@@ -36,7 +41,9 @@ export async function resolveCodexAppPeer(
     const thread = await readCodexAppThread(controls, id);
     return codexAppPeer(m.rcPrefix, thread.id, thread.name);
   } finally {
-    await controls.close().catch(() => {});
+    await controls.close().catch(() => {
+      // the connection is finished with; one that is already closed changes nothing
+    });
   }
 }
 
@@ -53,7 +60,10 @@ export async function deliverCodexAppMessage(
   connect: (
     m: MachineConfig,
   ) => Promise<
-    Pick<CodexControlConnection, 'readThread' | 'resumeThread' | 'startThreadTurn' | 'close'>
+    Pick<
+      CodexControlConnection,
+      'readThread' | 'resumeThread' | 'startThreadTurn' | 'close'
+    >
   > = connectCodexAppServerControl,
   persisted: (
     m: MachineConfig,
@@ -80,7 +90,10 @@ export async function deliverCodexAppMessage(
       const resumedHold = appThreadHoldReason(thread);
       if (resumedHold !== null) return { delivered: false, reason: resumedHold };
       if (thread.status.type !== 'idle')
-        return { delivered: false, reason: `Codex App thread resumed into ${thread.status.type}` };
+        return {
+          delivered: false,
+          reason: `Codex App thread resumed into ${thread.status.type}`,
+        };
     }
     if (thread.status.type !== 'idle')
       return { delivered: false, reason: `Codex App thread is ${thread.status.type}` };

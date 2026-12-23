@@ -31,7 +31,10 @@ async function start(threadId: string, text: string): Promise<void> {
 }
 
 async function snapshot(label: string) {
-  const child = Bun.spawn(['stitchmux', 'external', '--json'], { stdout: 'pipe', stderr: 'pipe' });
+  const child = Bun.spawn(['stitchmux', 'external', '--json'], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
   const timer = setTimeout(() => child.kill(), 30_000);
   try {
     const [out, err] = await Promise.all([
@@ -43,7 +46,8 @@ async function snapshot(label: string) {
     if (inventory.version !== VERSION)
       throw new Error('installed CLI version does not match checkout');
     const rows = inventory.sessions.filter((s) => ids.includes(s.threadId));
-    if (rows.length !== 2) throw new Error('inventory must contain both exact test identities');
+    if (rows.length !== 2)
+      throw new Error('inventory must contain both exact test identities');
     console.log(
       JSON.stringify({
         label,
@@ -100,7 +104,8 @@ try {
       rows.some((s) => s.threadId === a && s.turnState.state === 'working') &&
       rows.some((s) => s.threadId === b && s.turnState.state === 'idle')
     ) {
-      if (!sharedWriter(rows)) throw new Error('independent states lost shared writer evidence');
+      if (!sharedWriter(rows))
+        throw new Error('independent states lost shared writer evidence');
       split = true;
       break;
     }
@@ -119,7 +124,8 @@ try {
     }
     await Bun.sleep(500);
   }
-  if (!idle) throw new Error('interrupted turn did not settle to idle with its writer retained');
+  if (!idle)
+    throw new Error('interrupted turn did not settle to idle with its writer retained');
   // Every installed-CLI invocation opens a fresh native connection: this is also reconnect proof.
   const rows = await snapshot('reconnected');
   if (!rows.every((s) => s.turnState.state === 'idle') || !sharedWriter(rows))
@@ -131,7 +137,9 @@ try {
       await probes
         .get(threadId)
         .interruptTurn({ threadId, turnId })
-        .catch(() => {});
+        .catch(() => {
+          // the turn may have ended already
+        });
     await probes
       .get(threadId)
       .archiveThread({ threadId })
@@ -142,5 +150,7 @@ try {
   await probes.close();
 }
 if (cleanupFailed)
-  throw new Error('test thread archive failed; inspect provider test threads before rerunning');
+  throw new Error(
+    'test thread archive failed; inspect provider test threads before rerunning',
+  );
 console.log(JSON.stringify({ success: true, version: VERSION }));

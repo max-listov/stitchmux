@@ -51,6 +51,12 @@ class Bounded<V> extends Map<string, V> {
   }
 }
 
+interface StepEnd {
+  completed?: number | undefined;
+  finish?: string | undefined;
+  tokens?: ClassicMessage['tokens'] | undefined;
+}
+
 interface StepState {
   sessionID: string;
   model: z.infer<typeof V2ModelRefSchema>;
@@ -100,7 +106,12 @@ export class OpenCodeV2State {
                 .object({
                   text: z.string().optional(),
                   files: z
-                    .array(z.object({ uri: z.string().optional(), name: z.string().optional() }))
+                    .array(
+                      z.object({
+                        uri: z.string().optional(),
+                        name: z.string().optional(),
+                      }),
+                    )
                     .max(64)
                     .optional(),
                 })
@@ -122,7 +133,13 @@ export class OpenCodeV2State {
         if (item === undefined) return [];
         this.inbox.delete(data.inboxID);
         this.noteTurn(data.sessionID, data.inboxID, false);
-        const record = userRecord(data.sessionID, data.inboxID, at, item.text, item.files);
+        const record = userRecord(
+          data.sessionID,
+          data.inboxID,
+          at,
+          item.text,
+          item.files,
+        );
         return [
           { type: 'message.updated', properties: { info: record.info } },
           ...record.parts.map((part) => ({
@@ -136,9 +153,10 @@ export class OpenCodeV2State {
         return [status(data.sessionID, { type: 'busy' })];
       }
       case 'session.step.started': {
-        const data = Step.extend({ model: V2ModelRefSchema, started: z.number().optional() }).parse(
-          event.data,
-        );
+        const data = Step.extend({
+          model: V2ModelRefSchema,
+          started: z.number().optional(),
+        }).parse(event.data);
         const parentID = this.currentUser.get(data.sessionID);
         const step: StepState = {
           sessionID: data.sessionID,
@@ -160,14 +178,13 @@ export class OpenCodeV2State {
         const step = this.steps.get(data.assistantMessageID);
         if (step === undefined) return [];
         const finish = event.type === 'session.step.failed' ? 'unknown' : data.finish;
-        const update = this.stepUpdated(data.assistantMessageID, step, {
+        const info = this.stepInfo(data.assistantMessageID, step, {
           completed: at,
           finish,
           tokens: data.tokens,
         });
-        const info = (update.properties as { info: ClassicMessage }).info;
         if (isFinalStep(info)) this.ended.set(step.sessionID, true);
-        return [update];
+        return [{ type: 'message.updated', properties: { info } }];
       }
       case 'session.text.started':
       case 'session.reasoning.started': {
@@ -222,9 +239,9 @@ export class OpenCodeV2State {
         return [this.toolUpdated(data, { status: 'pending', input: {} })];
       }
       case 'session.tool.called': {
-        const data = Tool.extend({ input: z.record(z.string(), z.unknown()).optional() }).parse(
-          event.data,
-        );
+        const data = Tool.extend({
+          input: z.record(z.string(), z.unknown()).optional(),
+        }).parse(event.data);
         const tool = this.tools.get(data.id);
         if (tool === undefined) return [];
         if (data.input !== undefined) tool.input = data.input;
@@ -255,7 +272,9 @@ export class OpenCodeV2State {
       case 'session.execution.succeeded':
       case 'session.execution.failed':
       case 'session.execution.interrupted': {
-        const data = z.object({ sessionID: Id, error: V2ErrorSchema.optional() }).parse(event.data);
+        const data = z
+          .object({ sessionID: Id, error: V2ErrorSchema.optional() })
+          .parse(event.data);
         const out: ClassicEvent[] = [];
         if (this.ended.get(data.sessionID) !== true && event.id !== undefined) {
           const id = entryIdOfEvent(event.id);
@@ -270,7 +289,14 @@ export class OpenCodeV2State {
           out.push({
             type: 'message.updated',
             properties: {
-              info: classicOutcomeInfo(data.sessionID, id, at, outcome, data.error, parentID),
+              info: classicOutcomeInfo(
+                data.sessionID,
+                id,
+                at,
+                outcome,
+                data.error,
+                parentID,
+              ),
             },
           });
         }
@@ -279,8 +305,12 @@ export class OpenCodeV2State {
         return out;
       }
       case 'session.retry.scheduled': {
-        const data = Step.extend({ attempt: z.number(), at: z.number() }).parse(event.data);
-        return [status(data.sessionID, { type: 'retry', attempt: data.attempt, next: data.at })];
+        const data = Step.extend({ attempt: z.number(), at: z.number() }).parse(
+          event.data,
+        );
+        return [
+          status(data.sessionID, { type: 'retry', attempt: data.attempt, next: data.at }),
+        ];
       }
       case 'session.compaction.ended': {
         const data = z.object({ sessionID: Id }).parse(event.data);
@@ -296,7 +326,9 @@ export class OpenCodeV2State {
         return [{ type: 'permission.replied', properties: data }];
       }
       case 'form.created': {
-        const form = V2FormSchema.parse(z.object({ form: z.unknown() }).parse(event.data).form);
+        const form = V2FormSchema.parse(
+          z.object({ form: z.unknown() }).parse(event.data).form,
+        );
         this.forms.set(form.id, form);
         return [{ type: 'question.asked', properties: classicQuestion(form) }];
       }
@@ -305,7 +337,8 @@ export class OpenCodeV2State {
         const data = z.object({ id: Id, sessionID: Id }).parse(event.data);
         return [
           {
-            type: event.type === 'form.replied' ? 'question.replied' : 'question.rejected',
+            type:
+              event.type === 'form.replied' ? 'question.replied' : 'question.rejected',
             properties: { sessionID: data.sessionID, requestID: data.id },
           },
         ];
@@ -315,25 +348,19 @@ export class OpenCodeV2State {
     }
   }
 
-  private stepUpdated(
-    id: string,
-    step: StepState,
-    end: {
-      completed?: number | undefined;
-      finish?: string | undefined;
-      tokens?: ClassicMessage['tokens'] | undefined;
-    },
-  ): ClassicEvent {
+  private stepUpdated(id: string, step: StepState, end: StepEnd): ClassicEvent {
     return {
       type: 'message.updated',
-      properties: {
-        info: classicAssistantInfo(
-          step.sessionID,
-          { id, model: step.model, created: step.created, ...end },
-          step.parentID,
-        ),
-      },
+      properties: { info: this.stepInfo(id, step, end) },
     };
+  }
+
+  private stepInfo(id: string, step: StepState, end: StepEnd): ClassicMessage {
+    return classicAssistantInfo(
+      step.sessionID,
+      { id, model: step.model, created: step.created, ...end },
+      step.parentID,
+    );
   }
 
   private toolUpdated(

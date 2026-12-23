@@ -1,5 +1,12 @@
 import { afterEach, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -33,7 +40,10 @@ test('the fleet view bounds the dial, keeps the execution budget, and still name
   // very seconds this case is about. It has to be found by a CHILD process: `Bun.spawn` resolves
   // an executable against the PATH this process started with, so shimming `process.env.PATH` in
   // place resolves the real ssh and proves nothing.
-  writeFileSync(join(root, 'ssh'), `#!/bin/sh\nprintf '%s\\n' "$@" > ${recorded}\nexit 255\n`);
+  writeFileSync(
+    join(root, 'ssh'),
+    `#!/bin/sh\nprintf '%s\\n' "$@" > ${recorded}\nexit 255\n`,
+  );
   chmodSync(join(root, 'ssh'), 0o755);
   const stateDir = join(root, 'state');
   mkdirSync(stateDir, { recursive: true });
@@ -47,17 +57,21 @@ test('the fleet view bounds the dial, keeps the execution budget, and still name
   const configPath = join(root, 'machine.json');
   writeFileSync(configPath, `${JSON.stringify(machine)}\n`);
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.PATH = `${root}:${env.PATH ?? ''}`;
   env.STITCHMUX_CONFIG = configPath;
   env.STITCHMUX_STATE_DIR = stateDir;
   env.STITCHMUX_CACHE_DIR = join(root, 'cache');
-  const proc = Bun.spawn(['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'fleet', '--json'], {
-    env,
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const proc = Bun.spawn(
+    ['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'fleet', '--json'],
+    {
+      env,
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   const [out] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
   const view = z
     .object({

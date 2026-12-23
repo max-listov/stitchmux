@@ -8,16 +8,16 @@ const UUID = '11111111-1111-4111-8111-111111111111';
 
 test('encodeDir: EVERY non-alphanumeric char → dash (matches Claude, not just slashes)', () => {
   // non-existent dirs → realpath falls back to raw → pure char-class encode
-  expect(encodeDir('/home/u/api-bot')).toBe('-home-u-api-bot');
+  expect(encodeDir('/home/user/api-bot')).toBe('-home-user-api-bot');
   // the bug this locks: dots / underscores / spaces must ALSO become dash, or the jsonl
   // isn't found → resume forks onto --session-id → "already in use" loop
   expect(encodeDir('/tmp/cc.dot_test')).toBe('-tmp-cc-dot-test');
-  expect(encodeDir('/home/u/my project.v2')).toBe('-home-u-my-project-v2');
+  expect(encodeDir('/home/user/my project.v2')).toBe('-home-user-my-project-v2');
 });
 
 test('histFile composes projectsDir + encoded dir + uuid.jsonl', () => {
-  expect(histFile('/home/u', UUID, '/root/.claude/projects')).toBe(
-    `/root/.claude/projects/-home-u/${UUID}.jsonl`,
+  expect(histFile('/home/user', UUID, '/root/.claude/projects')).toBe(
+    `/root/.claude/projects/-home-user/${UUID}.jsonl`,
   );
 });
 
@@ -32,17 +32,17 @@ test('tripwire: histFile encoding byte-matches the real ~/.claude/projects layou
   // The one correctness coupling with Claude. If this fails, Claude changed its
   // project-dir encoding and resume is broken — fail CI loudly rather than silently
   // fork conversations onto --session-id.
-  const home = '/Users/u/home';
+  const home = '/Users/user/home';
   if (!existsSync(home)) return; // not this machine
   const encoded = encodeDir(home); // realpath-resolved
-  expect(encoded).toBe('-Users-u-home');
+  expect(encoded).toBe('-Users-user-home');
   // a managed session runs in this dir — its project folder must exist, else encoding drifted
-  if (existsSync('/Users/u/.claude/projects')) {
-    expect(existsSync(`/Users/u/.claude/projects/${encoded}`)).toBe(true);
+  if (existsSync('/Users/user/.claude/projects')) {
+    expect(existsSync(`/Users/user/.claude/projects/${encoded}`)).toBe(true);
   }
   // symlinked paths resolve to the same project (Claude encodes the realpath)
-  if (existsSync('/Users/u/Desktop/home')) {
-    expect(encodeDir('/Users/u/Desktop/home')).toBe('-Users-u-home');
+  if (existsSync('/Users/user/Desktop/home')) {
+    expect(encodeDir('/Users/user/Desktop/home')).toBe('-Users-user-home');
   }
 });
 

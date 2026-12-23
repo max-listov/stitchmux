@@ -1,4 +1,5 @@
-import type { MachineConfig, Session } from '../types.ts';
+import type { MachineConfig } from '../types.ts';
+import { keysOf } from '../util/keysOf.ts';
 import { runtimeAvailability } from './availability.ts';
 import { RuntimeCatalogSchema, runtimeCapabilities } from './capabilities.ts';
 import { runtimeModes } from './modes.ts';
@@ -11,17 +12,23 @@ export async function readRuntimeCatalog(m: MachineConfig) {
   // native mode is reported whether or not this host enabled it, with the difference stated — a
   // caller that cannot see the row cannot tell "this build has no such mode" from "this host chose
   // not to enable it", and those call for different actions.
-  const entries = (Object.keys(runtimeModes) as Session['agent'][]).flatMap((runtime) =>
+  const entries = keysOf(runtimeModes).flatMap((runtime) =>
     runtimeModes[runtime].creatable.map((mode) => ({ runtime, mode })),
   );
-  const [sandboxProbe, availabilities] = await Promise.all([
+  const [sandboxProbe, available] = await Promise.all([
     probeHostProcessSandbox(m),
-    Promise.all(entries.map(({ runtime, mode }) => runtimeAvailability(m, runtime, mode))),
+    Promise.all(
+      entries.map(async ({ runtime, mode }) => ({
+        runtime,
+        mode,
+        availability: await runtimeAvailability(m, runtime, mode),
+      })),
+    ),
   ]);
-  const rows = entries.map(({ runtime, mode }, index) => ({
+  const rows = available.map(({ runtime, mode, availability }) => ({
     runtime,
     mode,
-    ...(availabilities[index] as Awaited<ReturnType<typeof runtimeAvailability>>),
+    ...availability,
     capabilities: runtimeCapabilities(
       { agent: runtime, runtime: mode },
       { processSandboxAvailable: sandboxProbe.available },

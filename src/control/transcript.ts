@@ -5,12 +5,43 @@ import { readClaudeSavedHistory } from '../agent/claude/savedHistory.ts';
 import { readSavedHistory } from '../agent/codex/savedHistory.ts';
 import { readToolImage } from '../agent/codex/toolImage.ts';
 import { readOpenCodeSavedHistory } from '../agent/opencode/savedHistory.ts';
+import { pictureDigest, readTranscriptImage } from '../context/transcriptImage.ts';
 import { transcriptJson } from '../context/transcriptJson.ts';
 import type { TranscriptWindowOptions } from '../context/transcriptWindow.ts';
 import type { MachineConfig } from '../types.ts';
-import type { ControlTranscriptReadSchema } from './schema/native.ts';
+import type {
+  ControlTranscriptReadSchema,
+  TranscriptImageReadSchema,
+  TranscriptImageResult,
+} from './schema/native.ts';
 import { refusals } from './schema/refusals.ts';
 import { controlTarget } from './target.ts';
+
+/** One picture of a conversation, by the address its message gives. */
+export async function readControlTranscriptImage(
+  m: MachineConfig,
+  { target, address, agent }: z.output<typeof TranscriptImageReadSchema>,
+  signal?: AbortSignal,
+): Promise<TranscriptImageResult> {
+  const picture = await readTranscriptImage(m, controlTarget(m, target), address, {
+    ...(agent === null ? {} : { agent }),
+    ...(signal ? { signal } : {}),
+  });
+  if ('base64' in picture)
+    return { address, ...picture, digest: pictureDigest(picture.base64) };
+  switch (picture.unavailable) {
+    case 'not-found':
+      throw refusals.errors.NOT_FOUND({
+        message: 'The conversation has no picture at this address',
+      });
+    case 'too-large':
+      throw refusals.errors.TOO_LARGE({ message: 'The picture exceeds its byte budget' });
+    default:
+      throw refusals.errors.UNSUPPORTED({
+        message: `The picture cannot be read: ${picture.unavailable}`,
+      });
+  }
+}
 
 /**
  * One session's transcript window, answered without a process start.
@@ -46,7 +77,9 @@ export async function readControlTranscript(
   // A runtime that keeps no transcript on disk is not an error to retry: it is an answer, and it
   // says which runtime it is. Refusing here instead would send a caller looking for a fault.
   if (!answer.source.available && answer.source.error === null)
-    throw refusals.errors.UNSUPPORTED({ message: 'This runtime keeps no transcript file' });
+    throw refusals.errors.UNSUPPORTED({
+      message: 'This runtime keeps no transcript file',
+    });
   if (input.nativeHistory) {
     if (input.agent !== null || input.toolImage)
       throw refusals.errors.UNSUPPORTED({ message: 'Unsupported native history source' });
@@ -69,7 +102,9 @@ export async function readControlTranscript(
       throw refusals.errors.UNSUPPORTED({ message: 'Unsupported tool image source' });
     const toolImage = await readToolImage(m, session, input.toolImage, signal);
     if (!toolImage)
-      throw refusals.errors.NOT_FOUND({ message: 'No matching saved image for this tool call' });
+      throw refusals.errors.NOT_FOUND({
+        message: 'No matching saved image for this tool call',
+      });
     return { ...answer, target: input.target, toolImage };
   }
   return { ...answer, target: input.target };

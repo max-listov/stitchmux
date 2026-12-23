@@ -89,7 +89,7 @@ export function defineMailbox<Receipt extends MailboxReceipt, Result>(
   const path = (m: MachineConfig, s: Session) =>
     join(managedRuntimeRoot(m, s), `${definition.file}.json`);
   const read = (m: MachineConfig, s: Session) =>
-    readPrivateJson(path(m, s), definition.schema) as Receipt | null;
+    readPrivateJson(path(m, s), definition.schema);
   const write = async (m: MachineConfig, s: Session, value: Receipt) => {
     const payload = JSON.stringify(definition.schema.parse(value));
     privateRuntimeDirectory(managedRuntimeRoot(m, s));
@@ -140,7 +140,9 @@ export function defineMailbox<Receipt extends MailboxReceipt, Result>(
         await Bun.sleep(definition.pollMs);
       }
       throwIfInactiveNativeSessionAfterWait(m, s, wasRegistered);
-      throw refusals.errors.UNAVAILABLE({ message: 'The runtime did not answer the request' });
+      throw refusals.errors.UNAVAILABLE({
+        message: 'The runtime did not answer the request',
+      });
     },
   };
 }

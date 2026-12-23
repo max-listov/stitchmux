@@ -81,7 +81,10 @@ test('a cursor asks for what came after it, and the answer says where it now end
 test('the window a caller may ask for is bounded, and the refusal names the field', () => {
   // The answer travels a response budget. Refusing here says which number was too large; letting it
   // through says only that something was too big, at the transport, after the work was done.
-  const tooMany = ControlTranscriptReadSchema.safeParse({ target: target('host-a'), tail: 5_000 });
+  const tooMany = ControlTranscriptReadSchema.safeParse({
+    target: target('host-a'),
+    tail: 5_000,
+  });
   expect(tooMany.success).toBe(false);
   expect(tooMany.error?.issues[0]?.path).toEqual(['tail']);
   const tooWide = ControlTranscriptReadSchema.safeParse({

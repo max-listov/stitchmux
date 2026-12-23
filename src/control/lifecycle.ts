@@ -3,17 +3,21 @@ import { selectAntigravityProfile } from '../agent/antigravity/namedProfiles.ts'
 import { selectClaudeProfile } from '../agent/claude/namedProfiles.ts';
 import { customModel, prepareCustomHost } from '../agent/custom/host.ts';
 import { preflightOpenCode } from '../agent/opencode/server.ts';
-import { OpenCodeVersionError, openCodeVersionRefusal } from '../agent/opencode/version.ts';
+import {
+  OpenCodeVersionError,
+  openCodeVersionRefusal,
+} from '../agent/opencode/version.ts';
 import { inheritAttachmentPins } from '../attachments/pins.ts';
 import { managedPeer } from '../chat/identity.ts';
+import { keptProfileName } from '../config/claudeProfileSchema.ts';
 import { resolveControlLaunchRecipe } from '../config/launchRecipes.ts';
 import { validateModelSelection } from '../config/modelSelection.ts';
 import { modelSelectionFlags } from '../config/modelSelectionFlags.ts';
 import { prepareNativeFork } from '../context/fork.ts';
 import { requireApplicationAuthority } from '../delegation/application.ts';
-import { stopDelegationRequest } from '../delegation/cancel.ts';
 import { readDelegationEvidence } from '../delegation/evidence.ts';
 import { resolveDelegation } from '../delegation/resolve.ts';
+import { stopDelegationRequest } from '../delegation/stopRecord.ts';
 import { sessionApplicationPolicy } from '../policy/projection.ts';
 import { resolveApplicationPolicy } from '../policy/resolve.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
@@ -38,7 +42,6 @@ import { findSession, loadSessions } from '../session/registry.ts';
 import type { ChatPrincipal, MachineConfig } from '../types.ts';
 import { LOCK_TIMEOUT_MS, withLock } from '../util/lock.ts';
 import { log } from '../util/log.ts';
-import { archiveControlSession } from './archive.ts';
 import {
   assertCreateSessionMatchesReceipt,
   type CreateInput,
@@ -68,8 +71,6 @@ import { validateCreateModelSelection } from './modelPreflight.ts';
 import { parseAndAuthorizeSessionOverlays } from './overlayAdmission.ts';
 import { refusals } from './schema/refusals.ts';
 import { controlTarget } from './target.ts';
-
-export { archiveControlSession };
 
 /**
  * Name a duplicate-session conflict only when the caller can already observe the existing session.
@@ -126,7 +127,13 @@ export async function createControlSession(
     });
   const resolved =
     fork?.launch ??
-    resolveControlLaunchRecipe(m, workspace, input.launchRecipe, input.flags ?? [], runtime);
+    resolveControlLaunchRecipe(
+      m,
+      workspace,
+      input.launchRecipe,
+      input.flags ?? [],
+      runtime,
+    );
   const grantPolicy = resolveGrantExecutionPolicy(m, principal);
   const managedParent =
     input.delegation?.parent.target.kind === 'managed'
@@ -172,7 +179,11 @@ export async function createControlSession(
   let modelSelection = input.modelSelection;
   // Pin the provider's published default alias for a new delegated Claude conversation.
   // An unspecified native choice cannot supply the typed selection needed by its first input.
-  if (runtime === 'claude' && input.delegation !== undefined && modelSelection === undefined)
+  if (
+    runtime === 'claude' &&
+    input.delegation !== undefined &&
+    modelSelection === undefined
+  )
     modelSelection = { provider: 'claude', model: 'default' };
   if (runtime === 'custom') {
     if (input.applicationPolicy !== undefined)
@@ -184,7 +195,9 @@ export async function createControlSession(
       modelSelection = customModel(host.config, input.modelSelection).selection;
     } catch (error) {
       await recordRuntimeDiagnostic(m, null, 'custom-create-preflight', error);
-      throw refusals.errors.LAUNCH_RECIPE_UNAVAILABLE({ message: 'Launch recipe is unavailable' });
+      throw refusals.errors.LAUNCH_RECIPE_UNAVAILABLE({
+        message: 'Launch recipe is unavailable',
+      });
     }
   }
   const applicationPolicy =
@@ -197,7 +210,9 @@ export async function createControlSession(
       ...input.delegation.parent,
       target: input.delegation.parent.target,
     });
-  const priorCreate = loadCreateReceipts(m).find((row) => row.requestId === input.requestId);
+  const priorCreate = loadCreateReceipts(m).find(
+    (row) => row.requestId === input.requestId,
+  );
   const delegation =
     input.delegation === undefined
       ? undefined
@@ -221,9 +236,13 @@ export async function createControlSession(
       input.applicationPolicy !== undefined)
   )
     throw refusals.errors.DELEGATION_REFUSED({
-      message: 'Delegated create requires typed execution policy without launch overrides',
+      message:
+        'Delegated create requires typed execution policy without launch overrides',
     });
-  const profileName = input.profile ?? fork?.launch.profile?.name;
+  const profileName =
+    input.profile === undefined
+      ? fork?.launch.profile?.name
+      : keptProfileName(m, runtime, input.profile);
   const appNamespace = resolveAppNamespaceForCreate(
     m,
     principal,
@@ -233,7 +252,9 @@ export async function createControlSession(
     profileName,
   );
   if (priorCreate !== undefined && priorCreate.profile?.name !== profileName)
-    throw refusals.errors.IDEMPOTENCY_CONFLICT({ message: 'Create request profile changed' });
+    throw refusals.errors.IDEMPOTENCY_CONFLICT({
+      message: 'Create request profile changed',
+    });
   if (profileName !== undefined && runtime !== 'claude' && runtime !== 'antigravity')
     throw refusals.errors.UNSUPPORTED({
       message: 'Named profiles are available for Claude and Antigravity only',
@@ -249,7 +270,9 @@ export async function createControlSession(
       await recordRuntimeDiagnostic(
         m,
         null,
-        runtime === 'antigravity' ? 'antigravity-profile-selection' : 'claude-profile-selection',
+        runtime === 'antigravity'
+          ? 'antigravity-profile-selection'
+          : 'claude-profile-selection',
         error,
       );
       // The cause is in the runtime diagnostic just recorded; the refusal names the code only.
@@ -259,8 +282,12 @@ export async function createControlSession(
     }
   }
   const canonical = {
-    ...(delegation === undefined ? {} : { delegation, delegationRequest: input.delegation }),
-    ...(input.initialization === 'no-inference' ? { initialization: input.initialization } : {}),
+    ...(delegation === undefined
+      ? {}
+      : { delegation, delegationRequest: input.delegation }),
+    ...(input.initialization === 'no-inference'
+      ? { initialization: input.initialization }
+      : {}),
     name: input.name,
     workspace,
     flags: [
@@ -272,7 +299,9 @@ export async function createControlSession(
     ...(runtime === 'codex' ? {} : { runtime }),
     ...(resolved.envFile === undefined ? {} : { envFile: resolved.envFile }),
     ...(profile === undefined ? {} : { profile }),
-    ...(resolved.launchRecipe === undefined ? {} : { launchRecipe: resolved.launchRecipe }),
+    ...(resolved.launchRecipe === undefined
+      ? {}
+      : { launchRecipe: resolved.launchRecipe }),
     ...(modelSelection === undefined ? {} : { modelSelection }),
     ...(applicationPolicy === undefined ? {} : { applicationPolicy }),
     // Part of the canonical request, so an identical retry matches and a request for a DIFFERENT
@@ -290,13 +319,19 @@ export async function createControlSession(
   };
   const fingerprintInput = {
     ...canonical,
-    ...(mcpServers === undefined ? {} : { mcpOverlayDigest: mcpOverlayFingerprint(mcpServers) }),
-    ...(environment === undefined ? {} : { envOverlayDigest: envOverlayFingerprint(environment) }),
+    ...(mcpServers === undefined
+      ? {}
+      : { mcpOverlayDigest: mcpOverlayFingerprint(mcpServers) }),
+    ...(environment === undefined
+      ? {}
+      : { envOverlayDigest: envOverlayFingerprint(environment) }),
   };
   const digest = fingerprint(fingerprintInput);
   const accepted = loadCreateReceipts(m).find((row) => row.requestId === input.requestId);
   if (accepted !== undefined && accepted.fingerprint !== digest)
-    throw refusals.errors.IDEMPOTENCY_CONFLICT({ message: 'Create request payload changed' });
+    throw refusals.errors.IDEMPOTENCY_CONFLICT({
+      message: 'Create request payload changed',
+    });
   if (
     accepted === undefined &&
     runtime === 'opencode' &&
@@ -387,7 +422,9 @@ export async function createControlSession(
           message: 'The accepted managed registration no longer exists',
         });
       if (session === null) {
-        const pending = loadPendingSessions(m).some((item) => item.generation === row.generation);
+        const pending = loadPendingSessions(m).some(
+          (item) => item.generation === row.generation,
+        );
         if (!pending) {
           try {
             const agent = row.runtime ?? 'codex';
@@ -396,7 +433,8 @@ export async function createControlSession(
               uuid: row.generation,
               registrationGeneration: row.generation,
             };
-            if (mcpServers !== undefined) await writeMcpOverlay(m, provisionalOverlay, mcpServers);
+            if (mcpServers !== undefined)
+              await writeMcpOverlay(m, provisionalOverlay, mcpServers);
             if (environment !== undefined)
               await writeEnvOverlay(m, provisionalOverlay, environment);
             if (row.forkSource !== undefined)
@@ -408,7 +446,8 @@ export async function createControlSession(
             signal.addEventListener('abort', abortDelegatedCreate, { once: true });
             try {
               if (signal.aborted) abortDelegatedCreate();
-              const preflightedCreateSandbox = execPolicy.sandboxVerdict ?? preflightedSandbox;
+              const preflightedCreateSandbox =
+                execPolicy.sandboxVerdict ?? preflightedSandbox;
               session = await create(
                 m,
                 {
@@ -428,11 +467,15 @@ export async function createControlSession(
                   chatEnabled: true,
                   ...(row.envFile === undefined ? {} : { envFile: row.envFile }),
                   ...(row.profile === undefined ? {} : { profile: row.profile }),
-                  ...(row.launchRecipe === undefined ? {} : { launchRecipe: row.launchRecipe }),
+                  ...(row.launchRecipe === undefined
+                    ? {}
+                    : { launchRecipe: row.launchRecipe }),
                   ...(row.modelSelection === undefined
                     ? {}
                     : { modelSelection: row.modelSelection }),
-                  ...(row.appNamespace === undefined ? {} : { appNamespace: row.appNamespace }),
+                  ...(row.appNamespace === undefined
+                    ? {}
+                    : { appNamespace: row.appNamespace }),
                   ...(row.sandbox === undefined ? {} : { sandbox: row.sandbox }),
                   ...(row.sandboxUnixSockets === undefined
                     ? {}
@@ -490,7 +533,10 @@ export async function createControlSession(
                 agent: row.runtime ?? runtime,
                 sandbox: row.sandbox,
               });
-              await updateCreateReceipt(m, row.requestId, { status: 'failed', error: message });
+              await updateCreateReceipt(m, row.requestId, {
+                status: 'failed',
+                error: message,
+              });
               log.error({
                 msg: 'managed control create failed',
                 requestId: row.requestId,
@@ -523,14 +569,22 @@ export async function createControlSession(
       if (mcpServers !== undefined && ready.uuid !== row.generation) {
         await migrateMcpOverlay(
           m,
-          { name: row.name, uuid: row.generation, registrationGeneration: row.generation },
+          {
+            name: row.name,
+            uuid: row.generation,
+            registrationGeneration: row.generation,
+          },
           ready,
         );
       }
       if (environment !== undefined && ready.uuid !== row.generation) {
         await migrateEnvOverlay(
           m,
-          { name: row.name, uuid: row.generation, registrationGeneration: row.generation },
+          {
+            name: row.name,
+            uuid: row.generation,
+            registrationGeneration: row.generation,
+          },
           ready,
         );
       }
@@ -542,11 +596,16 @@ export async function createControlSession(
           });
         await inheritAttachmentPins(m, source, ready, signal);
       }
-      await updateCreateReceipt(m, row.requestId, { status: 'complete', threadId: ready.uuid });
+      await updateCreateReceipt(m, row.requestId, {
+        status: 'complete',
+        threadId: ready.uuid,
+      });
       const native =
         row.applicationPolicy === undefined ? null : readManagedRuntimeStatus(m, ready);
       return {
-        ...(row.delegation === undefined ? {} : { delegation: readDelegationEvidence(m, session) }),
+        ...(row.delegation === undefined
+          ? {}
+          : { delegation: readDelegationEvidence(m, session) }),
         requestId: row.requestId,
         target: managedPeer(m.rcPrefix, session),
         workspace: row.workspace,
@@ -554,13 +613,19 @@ export async function createControlSession(
         registrationGeneration: row.generation,
         ...(row.profile === undefined ? {} : { profile: row.profile.name }),
         ...(row.launchRecipe === undefined ? {} : { launchRecipe: row.launchRecipe }),
-        ...(row.modelSelection === undefined ? {} : { modelSelection: row.modelSelection }),
+        ...(row.modelSelection === undefined
+          ? {}
+          : { modelSelection: row.modelSelection }),
         ...sessionApplicationPolicy(m, session, row.applicationPolicy, native),
-        ...(session.nativeSession === undefined ? {} : { nativeSession: session.nativeSession }),
+        ...(session.nativeSession === undefined
+          ? {}
+          : { nativeSession: session.nativeSession }),
         driverCapabilities: runtimeCapabilities(session),
         ...(row.appNamespace === undefined ? {} : { appNamespace: row.appNamespace }),
         ...(row.sandbox === undefined ? {} : { sandbox: row.sandbox }),
-        ...(row.resourceLimits === undefined ? {} : { resourceLimits: row.resourceLimits }),
+        ...(row.resourceLimits === undefined
+          ? {}
+          : { resourceLimits: row.resourceLimits }),
       };
     },
     'control create request',

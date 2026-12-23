@@ -3,8 +3,6 @@ import { existsSync, readFileSync } from 'node:fs';
 import { observeProcessInstance, ProcessInstanceSchema } from 'stitchkit/process';
 import {
   probeWorkBoundary,
-  type WorkBoundaryAvailability,
-  type WorkCommand,
   type WorkScopeLimits,
   workCommand,
   workUnitName,
@@ -27,7 +25,10 @@ export const SessionBoundarySchema = z
     unit: z.string().min(1).max(256).nullable(),
     roots: z
       .array(
-        z.object({ pid: z.number().int().positive(), instance: ProcessInstanceSchema.nullable() }),
+        z.object({
+          pid: z.number().int().positive(),
+          instance: ProcessInstanceSchema.nullable(),
+        }),
       )
       // A session has a pane/direct supervisor and at most a native owner and provider; the cap
       // keeps a monitoring row inside the snapshot's byte budget.
@@ -35,8 +36,6 @@ export const SessionBoundarySchema = z
   })
   .strict();
 export type SessionBoundary = z.infer<typeof SessionBoundarySchema>;
-
-export type { WorkBoundaryAvailability, WorkCommand, WorkScopeLimits };
 
 const SCOPE_PREFIX = 'stitchmux-session-';
 
@@ -80,7 +79,7 @@ export function systemdScopeArgs(
 }
 
 /** Probe StitchKit's transient-scope work-boundary capability once per process (cached). */
-export async function sessionWorkScopeManager(): Promise<'system' | 'user' | null> {
+async function sessionWorkScopeManager(): Promise<'system' | 'user' | null> {
   if (probedScopeManager !== undefined) return probedScopeManager;
   if (process.platform !== 'linux') {
     probedScopeManager = null;
@@ -122,7 +121,8 @@ export function launchInBoundary(
     limitProps.push(`--property=MemorySwapMax=${limits.memorySwapMaxMb}M`);
   if (limits?.cpuQuotaPercent !== undefined)
     limitProps.push(`--property=CPUQuota=${limits.cpuQuotaPercent}%`);
-  if (limits?.cpuWeight !== undefined) limitProps.push(`--property=CPUWeight=${limits.cpuWeight}`);
+  if (limits?.cpuWeight !== undefined)
+    limitProps.push(`--property=CPUWeight=${limits.cpuWeight}`);
   if (limits?.runtimeMaxSeconds !== undefined)
     limitProps.push(`--property=RuntimeMaxSec=${limits.runtimeMaxSeconds}`);
   return [
@@ -142,7 +142,9 @@ const WORK_ID_MAX_LENGTH = 96;
 const WORK_LABEL_MAX_LENGTH = 120;
 
 function uniqueWorkId(sessionId: string): string {
-  const sanitized = sessionId.replace(/[^A-Za-z0-9_.:-]/g, '-').replace(/^[^A-Za-z0-9]+/, '');
+  const sanitized = sessionId
+    .replace(/[^A-Za-z0-9_.:-]/g, '-')
+    .replace(/^[^A-Za-z0-9]+/, '');
   const suffix = `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
   const base = sanitized.length > 0 ? sanitized : 's';
   const maxBase = Math.max(1, WORK_ID_MAX_LENGTH - suffix.length - 1);
@@ -187,7 +189,9 @@ export async function prepareSessionWorkCommand(input: {
   const [executable, ...args] = input.cmd;
   if (executable === undefined) return { argv: [], env: { ...input.env }, unit: null };
   const manager =
-    input.scopeManager !== undefined ? input.scopeManager : await sessionWorkScopeManager();
+    input.scopeManager !== undefined
+      ? input.scopeManager
+      : await sessionWorkScopeManager();
   if (manager === null) {
     return { argv: [executable, ...args], env: { ...input.env }, unit: null };
   }

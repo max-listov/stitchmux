@@ -66,7 +66,8 @@ export interface StoredConversation {
   files: StoredFile[];
 }
 
-const UUID_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/;
+const UUID_FILE =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/;
 
 function isDirectory(path: string): boolean {
   try {
@@ -76,7 +77,10 @@ function isDirectory(path: string): boolean {
   }
 }
 
-function claudeConversations(m: MachineConfig, sessions: readonly Session[]): StoredConversation[] {
+function claudeConversations(
+  m: MachineConfig,
+  sessions: readonly Session[],
+): StoredConversation[] {
   const claude = sessions.filter((session) => session.agent === 'claude');
   /** The file each managed session reads, by path: the name is the address only for that file. */
   const reading = new Map<string, Session>();
@@ -104,7 +108,8 @@ function claudeConversations(m: MachineConfig, sessions: readonly Session[]): St
         if (threadId === undefined) continue;
         const path = join(projectDir, name);
         const session = reading.get(path) ?? null;
-        const external = session === null && !owned.has(threadId) && !addressed.has(threadId);
+        const external =
+          session === null && !owned.has(threadId) && !addressed.has(threadId);
         if (external) addressed.add(threadId);
         out.push({
           provider: 'claude',
@@ -117,7 +122,9 @@ function claudeConversations(m: MachineConfig, sessions: readonly Session[]): St
           // An id another session reads is that session's, whatever title this copy opens with.
           ofSession:
             session?.name ??
-            (owned.has(threadId) ? null : (formerly(path, conversationTitle(path))?.name ?? null)),
+            (owned.has(threadId)
+              ? null
+              : (formerly(path, conversationTitle(path))?.name ?? null)),
           dir: session?.dir ?? null,
           files: [
             {
@@ -137,16 +144,25 @@ function claudeConversations(m: MachineConfig, sessions: readonly Session[]): St
 function rollouts(root: string): Map<string, CodexRolloutFile[]> {
   const threads = new Map<string, CodexRolloutFile[]>();
   if (!isDirectory(root)) return threads;
-  for (const path of new Glob('**/rollout-*.jsonl*').scanSync({ cwd: root, absolute: true })) {
+  for (const path of new Glob('**/rollout-*.jsonl*').scanSync({
+    cwd: root,
+    absolute: true,
+  })) {
     const name = parseRolloutName(path.slice(path.lastIndexOf('/') + 1));
     if (name === null) continue;
-    threads.set(name.thread, [...(threads.get(name.thread) ?? []), rolloutFile(path, name)]);
+    threads.set(name.thread, [
+      ...(threads.get(name.thread) ?? []),
+      rolloutFile(path, name),
+    ]);
   }
   for (const files of threads.values()) sortRolloutFiles(files);
   return threads;
 }
 
-function codexConversations(m: MachineConfig, sessions: readonly Session[]): StoredConversation[] {
+function codexConversations(
+  m: MachineConfig,
+  sessions: readonly Session[],
+): StoredConversation[] {
   if (!m.codexSessionsDir) return [];
   const live = rollouts(m.codexSessionsDir);
   const archived = rollouts(join(dirname(m.codexSessionsDir), 'archived_sessions'));

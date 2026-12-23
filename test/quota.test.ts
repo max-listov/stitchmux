@@ -16,19 +16,17 @@ import { fleetAccounts } from '../src/fleet/accounts.ts';
 import { ListItemSchema } from '../src/inventory/listSchema.ts';
 import { parseClaudeUsage, parseReset } from '../src/quota/claudeUsage.ts';
 import { discoverTargets } from '../src/quota/discover.ts';
-import {
-  type ProbeOutcome,
-  type ProbeTarget,
-  probeClaude,
-  probeCodex,
-} from '../src/quota/probe.ts';
+import { freshestLimits } from '../src/quota/merge.ts';
+import { probeClaude } from '../src/quota/probeClaude.ts';
+import { probeCodex } from '../src/quota/probeCodex.ts';
+import type { ProbeOutcome, ProbeTarget } from '../src/quota/probeEnv.ts';
 import { backoffMs, measurementDue, refreshQuota } from '../src/quota/refresh.ts';
 import { readQuotaRecord, writeQuotaRecord } from '../src/quota/store.ts';
-import { freshestLimits, profileViews } from '../src/quota/view.ts';
+import { profileViews } from '../src/quota/view.ts';
 import { formatPlanLimits } from '../src/runtime/planLimits.ts';
 import type { PlanLimits } from '../src/runtime/planLimitsSchema.ts';
 import { writeMetricsFile } from '../src/session/metricsFile.ts';
-import { makeMachine, makeSession, UUID } from './helpers.ts';
+import { inProfile, makeMachine, makeSession, UUID } from './helpers.ts';
 
 // An account's quota is measured three ways — a native runtime, a terminal session's status line,
 // and a probe of the vendor's own program — and they age differently. Everything here is about
@@ -72,13 +70,21 @@ test('a window at zero prints no reset and is not given one', () => {
     NOW,
   );
   if (parsed.kind !== 'windows') throw new Error('windows expected');
-  expect(parsed.windows[0]).toMatchObject({ key: 'five_hour', percent: 0, resetsAt: null });
+  expect(parsed.windows[0]).toMatchObject({
+    key: 'five_hour',
+    percent: 0,
+    resetsAt: null,
+  });
   expect(parsed.windows[1]).toMatchObject({ key: 'seven_day', percent: 100 });
 });
 
 test('output that is not a usage report is an error, never an empty measurement', () => {
-  expect(parseClaudeUsage('Current week: weird', NOW)).toMatchObject({ kind: 'unrecognised' });
-  expect(parseClaudeUsage('something else entirely', NOW)).toMatchObject({ kind: 'unrecognised' });
+  expect(parseClaudeUsage('Current week: weird', NOW)).toMatchObject({
+    kind: 'unrecognised',
+  });
+  expect(parseClaudeUsage('something else entirely', NOW)).toMatchObject({
+    kind: 'unrecognised',
+  });
   expect(parseClaudeUsage('', NOW)).toMatchObject({ kind: 'unrecognised' });
   // Whether an account is billed by the token is decided from who is signed in, never from prose:
   // text that happens to mention an API is not a usage report either.
@@ -96,18 +102,23 @@ test('one line the reader does not know spoils the whole report instead of being
 });
 
 test('the year of a reset is the one that puts it nearest to now, across New Year both ways', () => {
-  const at = (text: string, now: string) => parseReset(text, 'Asia/Bangkok', Date.parse(now));
-  expect(at('Jan 1 at 1am', '2026-12-30T00:00:00Z')).toBe(Date.parse('2026-12-31T18:00:00Z'));
-  expect(at('Dec 31 at 11pm', '2027-01-02T00:00:00Z')).toBe(Date.parse('2026-12-31T16:00:00Z'));
+  const at = (text: string, now: string) =>
+    parseReset(text, 'Asia/Bangkok', Date.parse(now));
+  expect(at('Jan 1 at 1am', '2026-12-30T00:00:00Z')).toBe(
+    Date.parse('2026-12-31T18:00:00Z'),
+  );
+  expect(at('Dec 31 at 11pm', '2027-01-02T00:00:00Z')).toBe(
+    Date.parse('2026-12-31T16:00:00Z'),
+  );
   // A reset at a clock time with no date is today's, in the account's zone.
   expect(at('11:59pm', '2026-10-17T12:40:00Z')).toBe(Date.parse('2026-10-17T16:59:00Z'));
   // Comma-separated date/time resets (e.g. UTC output) parse identically to `at`.
   expect(parseReset('Dec 15, 12pm', 'UTC', Date.parse('2026-12-09T07:00:00Z'))).toBe(
     Date.parse('2026-12-15T12:00:00Z'),
   );
-  expect(parseReset('Dec 15, 2026, 12pm', 'UTC', Date.parse('2026-12-09T07:00:00Z'))).toBe(
-    Date.parse('2026-12-15T12:00:00Z'),
-  );
+  expect(
+    parseReset('Dec 15, 2026, 12pm', 'UTC', Date.parse('2026-12-09T07:00:00Z')),
+  ).toBe(Date.parse('2026-12-15T12:00:00Z'));
   expect(parseReset('Dec 15 12pm', 'UTC', Date.parse('2026-12-09T07:00:00Z'))).toBeNull();
 });
 
@@ -207,7 +218,11 @@ test('windows only an older source reports are kept, while they are still true',
   });
   const probed = limits('2026-10-17T11:50:00Z', {
     source: 'probe',
-    windows: [window('five_hour', 10), window('seven_day', 55), window('model_scoped:Fable', 5)],
+    windows: [
+      window('five_hour', 10),
+      window('seven_day', 55),
+      window('model_scoped:Fable', 5),
+    ],
   });
   const merged = freshestLimits(line, probed);
   expect(merged?.source).toBe('statusline');
@@ -259,7 +274,9 @@ test('a measurement is due when old, when a window has ended, and when there is 
   // would spawn the vendor's program once a minute for ever.
   const none = limits('2026-10-17T11:59:30Z', { answer: 'no-plan-limit', windows: [] });
   expect(measurementDue(none, now, fifteen)).toBe(false);
-  expect(measurementDue({ ...none, observedAt: '2026-10-17T11:40:00Z' }, now, fifteen)).toBe(true);
+  expect(
+    measurementDue({ ...none, observedAt: '2026-10-17T11:40:00Z' }, now, fifteen),
+  ).toBe(true);
 });
 
 test('a failed profile is left alone for longer each time, up to an hour', () => {
@@ -313,11 +330,13 @@ test('sessions name their own profile, and a profile with several sessions is on
   const h = home();
   const profile = join(h.root, 'profile-2');
   h.login(profile, 'agent-b@example.test');
-  const env = join(h.root, 'p.env');
-  writeFileSync(env, `CLAUDE_CONFIG_DIR=${profile}\n`);
   const sessions = [
-    makeSession({ name: 'agent-A', uuid: UUID, envFile: env }),
-    makeSession({ name: 'agent-B', uuid: '22222222-2222-4222-8222-222222222222', envFile: env }),
+    makeSession({ name: 'agent-A', uuid: UUID, profile: inProfile(profile) }),
+    makeSession({
+      name: 'agent-B',
+      uuid: '22222222-2222-4222-8222-222222222222',
+      profile: inProfile(profile),
+    }),
     makeSession({ name: 'agent-C', uuid: '33333333-3333-4333-8333-333333333333' }),
   ];
   const targets = discoverTargets(makeMachine(), sessions, { home: h.root, scan: false });
@@ -339,9 +358,11 @@ const okProbe = (label: string, observedAt: string): ProbeOutcome => ({
 function fixture(name: string, quota?: Record<string, unknown>) {
   const profile = join(home().root, `.claude-${name}`);
   mkdirSync(profile, { recursive: true });
-  const env = join(tmp(), 'p.env');
-  writeFileSync(env, `CLAUDE_CONFIG_DIR=${profile}\n`);
-  const session = makeSession({ name: `agent-${name}`, uuid: UUID, envFile: env });
+  const session = makeSession({
+    name: `agent-${name}`,
+    uuid: UUID,
+    profile: inProfile(profile),
+  });
   const m = makeMachine({ stateDir: tmp(), ...(quota === undefined ? {} : { quota }) });
   return { m, session, key: `claude:${profile}` };
 }
@@ -353,28 +374,34 @@ test('a refresh asks only for the profile whose newest measurement is old, and r
     calls += 1;
     return okProbe('agent-c@example.test', new Date().toISOString());
   };
-  const first = await refreshQuota(m, [session], { ask: ask as never, scan: false });
+  const first = await refreshQuota(m, [session], { ask: ask, scan: false });
   expect(first.find((r) => r.key === key)).toMatchObject({ action: 'probed', ok: true });
   expect(readQuotaRecord(key)?.label).toBe('agent-c@example.test');
   const before = calls;
   // Fresh now: the same call asks nothing for that profile.
-  const second = await refreshQuota(m, [session], { ask: ask as never, scan: false });
-  expect(second.find((r) => r.key === key)).toMatchObject({ action: 'skipped', why: 'fresh' });
+  const second = await refreshQuota(m, [session], { ask: ask, scan: false });
+  expect(second.find((r) => r.key === key)).toMatchObject({
+    action: 'skipped',
+    why: 'fresh',
+  });
   expect(calls).toBe(before);
 });
 
 test('a failed probe keeps the last good answer, says why, and backs off', async () => {
   const { m, session, key } = fixture('two', { probe: 'auto', refreshMinutes: 5 });
   let calls = 0;
-  const good = okProbe('agent-d@example.test', new Date(Date.now() - 20 * 60_000).toISOString());
+  const good = okProbe(
+    'agent-d@example.test',
+    new Date(Date.now() - 20 * 60_000).toISOString(),
+  );
   const failing = async (): Promise<ProbeOutcome> => {
     calls += 1;
     return calls === 1 ? good : { ok: false, error: 'claude /usage timed out' };
   };
-  await refreshQuota(m, [session], { ask: failing as never, force: true, scan: false });
+  await refreshQuota(m, [session], { ask: failing, force: true, scan: false });
   expect(readQuotaRecord(key)?.error).toBeNull();
   // The good answer is 20 minutes old and the limit is 5: due, and it fails.
-  const later = await refreshQuota(m, [session], { ask: failing as never, scan: false });
+  const later = await refreshQuota(m, [session], { ask: failing, scan: false });
   expect(later.find((r) => r.key === key)).toMatchObject({ action: 'probed', ok: false });
   const record = readQuotaRecord(key);
   expect(record?.error).toBe('claude /usage timed out');
@@ -382,8 +409,11 @@ test('a failed probe keeps the last good answer, says why, and backs off', async
   expect(record?.label).toBe('agent-d@example.test');
   expect(record?.limits?.windows.length).toBe(1);
   // Straight after, the failure's back-off holds the profile — no second call.
-  const again = await refreshQuota(m, [session], { ask: failing as never, scan: false });
-  expect(again.find((r) => r.key === key)).toMatchObject({ action: 'skipped', why: 'backing-off' });
+  const again = await refreshQuota(m, [session], { ask: failing, scan: false });
+  expect(again.find((r) => r.key === key)).toMatchObject({
+    action: 'skipped',
+    why: 'backing-off',
+  });
   expect(calls).toBe(2);
 });
 
@@ -394,10 +424,10 @@ test('probing can be switched off, and forced anyway when asked for', async () =
     calls += 1;
     return okProbe('agent-e@example.test', new Date().toISOString());
   };
-  const off = await refreshQuota(m, [session], { ask: ask as never, scan: false });
+  const off = await refreshQuota(m, [session], { ask: ask, scan: false });
   expect(off.find((r) => r.key === key)).toMatchObject({ action: 'skipped', why: 'off' });
   expect(calls).toBe(0);
-  await refreshQuota(m, [session], { ask: ask as never, force: true, scan: false });
+  await refreshQuota(m, [session], { ask: ask, force: true, scan: false });
   expect(calls).toBeGreaterThan(0);
 });
 
@@ -406,12 +436,12 @@ test('a status line newer than the probe wins, and takes the plan the probe name
   await refreshQuota(m, [session], {
     force: true,
     scan: false,
-    ask: (async () =>
-      okProbe('agent-f@example.test', new Date(Date.now() - 3600_000).toISOString())) as never,
+    ask: async () =>
+      okProbe('agent-f@example.test', new Date(Date.now() - 3600_000).toISOString()),
   });
   await writeMetricsFile(session.name, {
     ts: Date.now(),
-    pct: null,
+    usedTokens: null,
     contextSizeTokens: null,
     model: null,
     costUsd: null,
@@ -441,6 +471,10 @@ test('an account nobody has a session for is still in the answer, with where it 
     error: null,
     attemptedAt: '2026-10-17T12:00:00.000Z',
     home: null,
+    name: 'default',
+    label: null,
+    subscribedAt: null,
+    paidUntil: null,
     sessions: [],
     identityChanged: false,
     loginExpiresAt: null,
@@ -459,20 +493,26 @@ test('an account nobody has a session for is still in the answer, with where it 
     profiles: [{ machine: 'host-A', profile: 'default', sessions: 0, error: null }],
   });
   expect(accounts[0]?.limits?.source).toBe('probe');
-  const lines = accountLines(machines, now, [{ machine: 'host-A', view }]).join('\n');
+  const lines = accountLines(
+    fleetAccounts(machines, now, [{ machine: 'host-A', view }]),
+    now,
+  ).join('\n');
   expect(lines).toContain('no sessions');
   expect(lines).toContain('(via probe)');
 });
 
 test('the number says where it came from, and a probe or status line is not stale at six minutes', () => {
   const now = Date.parse('2026-10-17T12:06:00Z');
-  const line = formatPlanLimits(limits('2026-10-17T12:00:00Z', { source: 'statusline' }), now);
+  const line = formatPlanLimits(
+    limits('2026-10-17T12:00:00Z', { source: 'statusline' }),
+    now,
+  );
   expect(line).toContain('(via statusline)');
   expect(line).not.toContain('measured');
   // The same age on a native runtime, which is asked every few minutes, is stale.
-  expect(formatPlanLimits(limits('2026-10-17T12:00:00Z', { source: 'native' }), now)).toContain(
-    'measured',
-  );
+  expect(
+    formatPlanLimits(limits('2026-10-17T12:00:00Z', { source: 'native' }), now),
+  ).toContain('measured');
 });
 
 function script(path: string, body: string): string {
@@ -499,7 +539,10 @@ USAGE_END
   ;;
 esac`,
   );
-  const outcome = await probeClaude(makeMachine({ claudeBin: claude, stateDir: tmp() }), TARGET);
+  const outcome = await probeClaude(
+    makeMachine({ claudeBin: claude, stateDir: tmp() }),
+    TARGET,
+  );
   if (!outcome.ok) throw new Error(outcome.error);
   expect(outcome).toMatchObject({
     label: 'agent-h@example.test',
@@ -540,7 +583,10 @@ test('a profile billed by the token has no plan window, and says so without read
   *) echo 'must not be asked' >&2; exit 9 ;;
 esac`,
     );
-    const outcome = await probeClaude(makeMachine({ claudeBin: claude, stateDir: tmp() }), TARGET);
+    const outcome = await probeClaude(
+      makeMachine({ claudeBin: claude, stateDir: tmp() }),
+      TARGET,
+    );
     if (!outcome.ok) throw new Error(outcome.error);
     expect(outcome.limits.answer).toBe('no-plan-limit');
     expect(outcome.provider).toBe(c.expectedProvider);
@@ -699,22 +745,33 @@ test('a session on its own credentials does not lend the probe its environment f
   const profile = join(h.root, 'profile-t');
   h.login(profile, 'agent-l@example.test');
   const own = join(h.root, 'own.env');
-  writeFileSync(own, `CLAUDE_CONFIG_DIR=${profile}\nCLAUDE_CODE_OAUTH_TOKEN=tok\n`);
+  writeFileSync(own, 'CLAUDE_CODE_OAUTH_TOKEN=tok\n');
   const plain = join(h.root, 'plain.env');
-  writeFileSync(plain, `CLAUDE_CONFIG_DIR=${profile}\n`);
+  writeFileSync(plain, 'PROJECT_LABEL=kept\n');
   const sessions = [
-    makeSession({ name: 'agent-A', uuid: UUID, envFile: own }),
-    makeSession({ name: 'agent-B', uuid: '22222222-2222-4222-8222-222222222222', envFile: plain }),
+    makeSession({
+      name: 'agent-A',
+      uuid: UUID,
+      envFile: own,
+      profile: inProfile(profile),
+    }),
+    makeSession({
+      name: 'agent-B',
+      uuid: '22222222-2222-4222-8222-222222222222',
+      envFile: plain,
+      profile: inProfile(profile),
+    }),
   ];
-  const [target] = discoverTargets(makeMachine(), sessions, { home: h.root, scan: false });
+  const [target] = discoverTargets(makeMachine(), sessions, {
+    home: h.root,
+    scan: false,
+  });
   expect(target?.envFile).toBe(plain);
 });
 
 test('a profile signed in as someone else since its record was taken is not described by that record', async () => {
   // D3: the old account's windows were shown under the old address, and no probe was due.
   const { m, session, key } = fixture('swap');
-  const file = join(session.envFile ? join(session.envFile, '..') : tmp(), 'unused');
-  void file;
   const profile = key.slice('claude:'.length);
   writeFileSync(
     join(profile, '.claude.json'),
@@ -723,13 +780,15 @@ test('a profile signed in as someone else since its record was taken is not desc
   await refreshQuota(m, [session], {
     force: true,
     scan: false,
-    ask: (async () => okProbe('agent-a@example.test', new Date().toISOString())) as never,
+    ask: async () => okProbe('agent-a@example.test', new Date().toISOString()),
   });
   expect(profileViews(m, [session])[0]?.identityChanged).toBe(false);
   // The profile is now signed in as B; a status line from B is fresh.
   writeFileSync(
     join(profile, '.claude.json'),
-    JSON.stringify({ oauthAccount: { emailAddress: 'agent-b@example.test', note: 'changed' } }),
+    JSON.stringify({
+      oauthAccount: { emailAddress: 'agent-b@example.test', note: 'changed' },
+    }),
   );
   const view = profileViews(m, [session])[0];
   expect(view?.identityChanged).toBe(true);
@@ -738,10 +797,10 @@ test('a profile signed in as someone else since its record was taken is not desc
   let asked = 0;
   await refreshQuota(m, [session], {
     scan: false,
-    ask: (async () => {
+    ask: async () => {
       asked += 1;
       return okProbe('agent-b@example.test', new Date().toISOString());
-    }) as never,
+    },
   });
   expect(asked).toBe(1);
   expect(readQuotaRecord(key)?.label).toBe('agent-b@example.test');
@@ -756,7 +815,10 @@ test('an account billed by the token is decided from who is signed in, and toler
   *) echo 'Total cost: $1.00'; exit 0 ;;
 esac`,
   );
-  const outcome = await probeClaude(makeMachine({ claudeBin: apiKey, stateDir: tmp() }), TARGET);
+  const outcome = await probeClaude(
+    makeMachine({ claudeBin: apiKey, stateDir: tmp() }),
+    TARGET,
+  );
   if (!outcome.ok) throw new Error(outcome.error);
   expect(outcome.limits.answer).toBe('no-plan-limit');
   expect(outcome.provider).toBe('claude');
@@ -773,7 +835,10 @@ test('a blank value from the vendor is absence, and does not break the record', 
   -p) echo 'Current session: 3% used' ;;
 esac`,
   );
-  const outcome = await probeClaude(makeMachine({ claudeBin: blank, stateDir: tmp() }), TARGET);
+  const outcome = await probeClaude(
+    makeMachine({ claudeBin: blank, stateDir: tmp() }),
+    TARGET,
+  );
   if (!outcome.ok) throw new Error(outcome.error);
   expect(outcome.label).toBeNull();
   expect(outcome.plan).toBeNull();
@@ -784,8 +849,16 @@ test('a Codex home declared with $HOME is the one the session means', () => {
   const h = home();
   const env = join(h.root, 'codex.env');
   writeFileSync(env, 'CODEX_HOME=$HOME/.codex-work/\n');
-  const session = makeSession({ name: 'agent-C', uuid: UUID, agent: 'codex', envFile: env });
-  const [target] = discoverTargets(makeMachine(), [session], { home: h.root, scan: false });
+  const session = makeSession({
+    name: 'agent-C',
+    uuid: UUID,
+    agent: 'codex',
+    envFile: env,
+  });
+  const [target] = discoverTargets(makeMachine(), [session], {
+    home: h.root,
+    scan: false,
+  });
   expect(target?.key).toBe(`codex:${join(h.root, '.codex-work')}`);
   expect(target?.home).toBe(join(h.root, '.codex-work'));
 });
@@ -806,11 +879,11 @@ test('two askers for one profile make one call, and the second reads what the fi
   // The daemon's pass and `stitchmux accounts --refresh` can run together.
   const { m, session } = fixture('race');
   let calls = 0;
-  const slow = (async () => {
+  const slow = async () => {
     calls += 1;
     await Bun.sleep(150);
     return okProbe('agent-o@example.test', new Date().toISOString());
-  }) as never;
+  };
   const [a, b] = await Promise.all([
     refreshQuota(m, [session], { ask: slow, scan: false }),
     refreshQuota(m, [session], { ask: slow, scan: false }),

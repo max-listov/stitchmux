@@ -10,7 +10,13 @@ import { join } from 'node:path';
  * copy would be written the same way the old ones were, by someone who needed the records and did
  * not look for the reader; this is what notices.
  */
-const STORE_PATHS = ['chatLedgerPath', 'chatAckPath', 'outboxPath', 'outboxAckPath', 'eventsPath'];
+const STORE_PATHS = [
+  'chatLedgerPath',
+  'chatAckPath',
+  'outboxPath',
+  'outboxAckPath',
+  'eventsPath',
+];
 
 test('no module reads or appends a chat store or the event feed by hand', () => {
   const root = join(import.meta.dir, '..', 'src');

@@ -5,7 +5,8 @@ import { mailBlocksSettle } from '../src/chat/inboundHold.ts';
 import type { ChatMessage } from '../src/types.ts';
 import { makeChatMessage, makePeer } from './helpers.ts';
 
-const src = (f: string): string => readFileSync(join(import.meta.dir, '..', 'src', f), 'utf8');
+const src = (f: string): string =>
+  readFileSync(join(import.meta.dir, '..', 'src', f), 'utf8');
 
 /**
  * `_run` shares a terminal with the agent it supervises, so a log line mirrored to stderr prints
@@ -52,7 +53,9 @@ test('wait treats undelivered mail as work that has not started — but only mai
   const on = { chatEnabled: true, canReceiveChat: true, nowMs: at };
   expect(mailBlocksSettle([msg()], on)).toHaveLength(1);
   // A watchdog armed for later must not make `wait` useless until it fires.
-  expect(mailBlocksSettle([msg({ notBefore: '2026-08-05T12:10:00.000Z' })], on)).toHaveLength(0);
+  expect(
+    mailBlocksSettle([msg({ notBefore: '2026-08-05T12:10:00.000Z' })], on),
+  ).toHaveLength(0);
   // Mail that can never be delivered (chat off / an agent that cannot receive it) is not "pending
   // work" — waiting on it is waiting forever, which `holdReason` already calls permanent.
   expect(mailBlocksSettle([msg()], { ...on, chatEnabled: false })).toHaveLength(0);

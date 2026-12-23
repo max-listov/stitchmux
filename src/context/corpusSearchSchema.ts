@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { TranscriptKindSchema, TranscriptRoleSchema } from '../agent/transcript/messageSchema.ts';
+import {
+  TranscriptKindSchema,
+  TranscriptRoleSchema,
+} from '../agent/transcript/messageSchema.ts';
 import { DeclaredProjectSchema } from '../session/identitySchema.ts';
 import { MessageSenderSchema } from './messageSenderSchema.ts';
 
@@ -100,7 +103,9 @@ const receiptsOf = <D extends z.ZodType>(delivery: D) =>
     /** More distinct marks matched than are listed: narrow the pattern or the dates. */
     truncated: z
       .boolean()
-      .describe('More distinct marks matched than are listed: narrow the pattern or the dates.'),
+      .describe(
+        'More distinct marks matched than are listed: narrow the pattern or the dates.',
+      ),
     /** One entry per distinct mark — the pattern's first capture group, or the whole match when it
      *  has none — oldest first by when it first arrived anywhere. */
     marks: z.array(
@@ -151,6 +156,7 @@ const onMachine = { machine: z.string().min(1) };
 export const FleetConversationHitsSchema = ConversationHitsSchema.extend(onMachine);
 export const FleetMatchSchema = CorpusMatchSchema.extend(onMachine);
 export const FleetDeliverySchema = DeliverySchema.extend(onMachine);
+export type FleetDelivery = z.infer<typeof FleetDeliverySchema>;
 
 export const CorpusSearchJsonSchema = z.object({
   query: z.object({

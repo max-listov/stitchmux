@@ -4,10 +4,13 @@ import { MessageOperationReadSchema } from '../../src/chat/messageOperationSchem
 import { createControlClient } from '../../src/control/transport/client.ts';
 
 const path = Bun.argv[2];
-if (!path) throw new Error('Usage: bun test/fixtures/readControlledDelivery.ts <consumer.json>');
+if (!path)
+  throw new Error('Usage: bun test/fixtures/readControlledDelivery.ts <consumer.json>');
 const manifest = z
   .object({
-    client: z.object({ socket: z.string(), session: z.string(), credential: z.string() }).strict(),
+    client: z
+      .object({ socket: z.string(), session: z.string(), credential: z.string() })
+      .strict(),
     operation: MessageOperationReadSchema,
   })
   .strict()
@@ -19,7 +22,10 @@ try {
       observedAt: new Date().toISOString(),
       sessions: await client['session.list'](),
       operation: await client['message.operation'](manifest.operation),
-      content: await client['native.read']({ target: manifest.operation.target, cursor: null }),
+      content: await client['native.read']({
+        target: manifest.operation.target,
+        cursor: null,
+      }),
     }),
   );
 } finally {

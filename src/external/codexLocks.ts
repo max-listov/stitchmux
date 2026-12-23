@@ -1,9 +1,11 @@
 import { existsSync, realpathSync } from 'node:fs';
 import type { MachineConfig } from '../types.ts';
-import { isDescendantProcess, type ProcessSnapshot, processSnapshot } from './processes.ts';
-import { lsofBin, lsofPathChunks, MAX_LSOF_ARG_BYTES } from './writableFds.ts';
-
-export { lsofBin, lsofPathChunks, MAX_LSOF_ARG_BYTES };
+import {
+  isDescendantProcess,
+  type ProcessSnapshot,
+  processSnapshot,
+} from './processes.ts';
+import { lsofBin, lsofPathChunks } from './writableFds.ts';
 
 export type CodexLockHolder = {
   pid: number;
@@ -31,7 +33,9 @@ export function codexThreadLockState(
   const path = `${codexHome}/thread-writer-locks/${threadId}.lock`;
   // lsof reports canonical names. macOS exposes the temp root as /var/... while the kernel reports
   // /private/var/...; comparing the unresolved spelling made a real held lock look unobserved.
-  return existsSync(path) ? { path: realpathSync(path), present: true } : { path, present: false };
+  return existsSync(path)
+    ? { path: realpathSync(path), present: true }
+    : { path, present: false };
 }
 
 export function codexThreadLockPath(
@@ -138,7 +142,11 @@ export function inspectCodexThreadLocks(
    */
   for (const state of states)
     if (!state.present)
-      out.set(state.threadId, { evidence: 'none-observed', path: state.path, holders: [] });
+      out.set(state.threadId, {
+        evidence: 'none-observed',
+        path: state.path,
+        holders: [],
+      });
   const entries = states.filter((state) => state.present);
   const byPath = new Map(entries.map((entry) => [entry.path, entry]));
   for (const paths of lsofPathChunks(entries.map((entry) => entry.path))) {
@@ -155,7 +163,11 @@ export function inspectCodexThreadLocks(
       for (const entry of chunk) {
         const holders = holdersByPath.get(entry.path) ?? [];
         out.set(entry.threadId, {
-          evidence: reliable ? (holders.length > 0 ? 'observed' : 'none-observed') : 'unknown',
+          evidence: reliable
+            ? holders.length > 0
+              ? 'observed'
+              : 'none-observed'
+            : 'unknown',
           path: entry.path,
           holders,
         });
@@ -174,7 +186,8 @@ export function lockHeldByDescendant(
   ancestorPid: number,
 ): boolean {
   return inspection.holders.some(
-    (holder) => holder.pid === ancestorPid || isDescendantProcess(rows, holder.pid, ancestorPid),
+    (holder) =>
+      holder.pid === ancestorPid || isDescendantProcess(rows, holder.pid, ancestorPid),
   );
 }
 

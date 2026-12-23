@@ -41,12 +41,12 @@ export const LaunchRecipeIdSchema = z
   .min(1)
   .max(128)
   .regex(/^[a-z][a-z0-9._-]*$/);
-export const LaunchRecipeRevisionSchema = z
+const LaunchRecipeRevisionSchema = z
   .string()
   .min(1)
   .max(128)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
-export const LaunchRecipeCapabilitySchema = z
+const LaunchRecipeCapabilitySchema = z
   .string()
   .min(1)
   .max(128)
@@ -64,10 +64,12 @@ const modelSelectionEffortField = {
   /** Optional initial reasoning effort selected at session creation (validated per runtime catalog). */
   effort: z.string().min(1).max(64).optional(),
 };
-export const ModelSelectionSchema =
-  NativeModelSelectionSchema.extend(modelSelectionEffortField).strict();
-export const ModelSelectionOutputSchema =
-  NativeModelSelectionOutputSchema.extend(modelSelectionEffortField);
+export const ModelSelectionSchema = NativeModelSelectionSchema.extend(
+  modelSelectionEffortField,
+).strict();
+export const ModelSelectionOutputSchema = NativeModelSelectionOutputSchema.extend(
+  modelSelectionEffortField,
+);
 const launchRecipeMetadataCommonFields = {
   ...LaunchRecipeReferenceSchema.shape,
   digest: z.string().regex(/^[0-9a-f]{64}$/),

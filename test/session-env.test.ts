@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { envFilePath } from '../src/agent/launch/launchInputs.ts';
-import type { LaunchStamp } from '../src/agent/launch/launchStamp.ts';
+import type { LaunchStamp } from '../src/agent/launch/launchStampSchema.ts';
 import {
   inheritsUndeclaredEnv,
   isReservedEnvKey,
@@ -21,8 +21,14 @@ let dir: string;
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'stitchmux-env-'));
   mkdirSync(join(dir, 'proj'), { recursive: true });
-  writeFileSync(join(dir, 'proj', '.env'), 'PROJECT_SECRET=leak-me\nSHARED=from-dotenv\n');
-  writeFileSync(join(dir, 'proj', 'declared.env'), 'export TOKEN="tok"\nURL=https://x/$TOKEN\n');
+  writeFileSync(
+    join(dir, 'proj', '.env'),
+    'PROJECT_SECRET=leak-me\nSHARED=from-dotenv\n',
+  );
+  writeFileSync(
+    join(dir, 'proj', 'declared.env'),
+    'export TOKEN="tok"\nURL=https://x/$TOKEN\n',
+  );
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -59,7 +65,6 @@ test('quotes, comments, export, expansion and multi-line values', () => {
 });
 
 test('expansion also sees the environment being built, not only the file', () => {
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal dotenv expansion is the input under test.
   expect(parseEnvFile('X=${BASE}/bin', { BASE: '/opt' })).toEqual({ X: '/opt/bin' });
   // An undefined reference expands to empty rather than to the literal — matching every dotenv loader
   // and, more importantly, never leaving a half-substituted string that looks like a real value.
@@ -79,7 +84,11 @@ test('an undeclared directory .env no longer reaches the agent', () => {
 });
 
 test('a declared file is applied, and wins', () => {
-  const { env } = sessionEnvRecipe({ dir: proj(), envFile: 'declared.env' }, inherited, undefined);
+  const { env } = sessionEnvRecipe(
+    { dir: proj(), envFile: 'declared.env' },
+    inherited,
+    undefined,
+  );
   expect(env.TOKEN).toBe('tok');
   expect(env.URL).toBe('https://x/tok');
   // …and declaring one file does not smuggle the OTHER one back in.
@@ -87,7 +96,11 @@ test('a declared file is applied, and wins', () => {
 });
 
 test("declaring the directory's own .env is how you keep it — deliberately, by name", () => {
-  const { env, removed } = sessionEnvRecipe({ dir: proj(), envFile: '.env' }, inherited, undefined);
+  const { env, removed } = sessionEnvRecipe(
+    { dir: proj(), envFile: '.env' },
+    inherited,
+    undefined,
+  );
   expect(env.PROJECT_SECRET).toBe('leak-me');
   expect(removed).toEqual([]);
 });
@@ -114,7 +127,11 @@ test('a project file cannot reconfigure its own supervisor', () => {
 test('a declared file that is missing costs a variable, never the session', () => {
   // A supervisor whose sessions refuse to boot is worse than a session one variable short: self-heal
   // would otherwise beat itself against a vanished file forever.
-  const { env } = sessionEnvRecipe({ dir: proj(), envFile: 'not-here.env' }, inherited, undefined);
+  const { env } = sessionEnvRecipe(
+    { dir: proj(), envFile: 'not-here.env' },
+    inherited,
+    undefined,
+  );
   expect(env.REAL).toBe('kept');
 });
 
@@ -142,20 +159,28 @@ test('a session launched BEFORE the recipe existed is on the migration list', ()
   // The case the first version of this check missed, which made the list read empty on the very fleet
   // that needed it: those stamps have no `inputs` map at all, and that absence is the proof they were
   // launched by a build that still inherited.
-  expect(inheritsUndeclaredEnv({ dir: proj(), archived: false }, stamp(null), undefined)).toBe(
-    true,
-  );
+  expect(
+    inheritsUndeclaredEnv({ dir: proj(), archived: false }, stamp(null), undefined),
+  ).toBe(true);
 });
 
 test('a session launched UNDER the recipe with nothing declared is not — the file beside it is inert', () => {
   expect(
-    inheritsUndeclaredEnv({ dir: proj(), archived: false }, stamp({ env: null }), undefined),
+    inheritsUndeclaredEnv(
+      { dir: proj(), archived: false },
+      stamp({ env: null }),
+      undefined,
+    ),
   ).toBe(false);
 });
 
 test('a stamp that digested a directory file is still carrying it', () => {
   expect(
-    inheritsUndeclaredEnv({ dir: proj(), archived: false }, stamp({ env: 'd1' }), undefined),
+    inheritsUndeclaredEnv(
+      { dir: proj(), archived: false },
+      stamp({ env: 'd1' }),
+      undefined,
+    ),
   ).toBe(true);
 });
 
@@ -167,12 +192,16 @@ test('declared, archived, or unknown are never on the list', () => {
       undefined,
     ),
   ).toBe(false);
-  expect(inheritsUndeclaredEnv({ dir: proj(), archived: true }, stamp(null), undefined)).toBe(
+  expect(
+    inheritsUndeclaredEnv({ dir: proj(), archived: true }, stamp(null), undefined),
+  ).toBe(false);
+  expect(inheritsUndeclaredEnv({ dir: proj(), archived: false }, null, undefined)).toBe(
     false,
   );
-  expect(inheritsUndeclaredEnv({ dir: proj(), archived: false }, null, undefined)).toBe(false);
   // No file in the directory → nothing to inherit, whatever the stamp says.
-  expect(inheritsUndeclaredEnv({ dir, archived: false }, stamp(null), undefined)).toBe(false);
+  expect(inheritsUndeclaredEnv({ dir, archived: false }, stamp(null), undefined)).toBe(
+    false,
+  );
 });
 
 // ── the other half of the guarantee: the runtime never loads those files in the first place ──────

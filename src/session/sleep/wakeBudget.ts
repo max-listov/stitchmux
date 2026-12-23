@@ -15,7 +15,7 @@ export const WAKE_READY_BUDGET_MS = 90_000;
  * Headroom added to a ready-budget caller's outer AbortSignal so reconcile finishes and the inner
  * stage-specific `WAKE_PENDING` timer always fires before the outer signal aborts.
  */
-export const WAKE_OUTER_HEADROOM_MS = 15_000;
+const WAKE_OUTER_HEADROOM_MS = 15_000;
 
 /**
  * A remote `wake`/`start` forwarded over the fleet transport outlives the far side's whole wake: its
@@ -52,7 +52,8 @@ function seconds(ms: number): string {
 
 function wakeBudgetMs(m: MachineConfig, options: WakeBudgetOptions): number {
   const baseMs =
-    options.readyBudgetMs ?? Math.min(m.codexCorrelationTimeoutMs + 1000, TRANSPORT_WAKE_CAP_MS);
+    options.readyBudgetMs ??
+    Math.min(m.codexCorrelationTimeoutMs + 1000, TRANSPORT_WAKE_CAP_MS);
   return innerBudgetMs(baseMs, options.remainingTimeoutMs);
 }
 

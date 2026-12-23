@@ -4,12 +4,13 @@ import {
   processSnapshot,
   processSnapshotAsync,
 } from '../../external/processes.ts';
+import { pidExists } from '../../external/terminate.ts';
 import { hasNativeRuntime } from '../../runtime/modes.ts';
 import { readManagedRuntimeStatus } from '../../runtime/status.ts';
 import { forgetAgentPane } from '../../tmux/agentPane.ts';
-import { hasSession, killSession } from '../../tmux/tmux.ts';
+import { hasTmuxSession, killTmuxSession } from '../../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../../types.ts';
-import { isDirectSessionRunning, pidExists } from '../host.ts';
+import { isDirectSessionRunning } from '../directHost.ts';
 import { hasTmuxHost } from '../hostKind.ts';
 import { clearStatus } from '../status.ts';
 import { isProviderExecutable } from './processTree.ts';
@@ -76,7 +77,7 @@ export async function tmuxSessionAlive(
   if (await isDirectSessionRunning(m, name)) return true;
   if (!hasTmuxHost(m)) return false;
   try {
-    return await hasSession(m, name, signal);
+    return await hasTmuxSession(m, name, signal);
   } catch (error) {
     if (signal?.aborted) throw error;
     return null;
@@ -132,7 +133,9 @@ export async function releaseTuiProcesses(
     const agent = initialRows.find(
       (proc) =>
         proc.ppid === panePid &&
-        row.proof.processes.some((h) => h.pid === proc.pid && h.startTime === proc.startTime) &&
+        row.proof.processes.some(
+          (h) => h.pid === proc.pid && h.startTime === proc.startTime,
+        ) &&
         isProviderExecutable(proc, providerId, providerBin),
     );
     if (agent !== undefined) {
@@ -141,18 +144,26 @@ export async function releaseTuiProcesses(
       } catch {
         /* already gone */
       }
-      await awaitRelease(row, signal, Math.min(4_000, Math.max(1, Math.floor(budgetMs * 0.4))));
+      await awaitRelease(
+        row,
+        signal,
+        Math.min(4_000, Math.max(1, Math.floor(budgetMs * 0.4))),
+      );
     }
   }
 
-  if (await hasSession(m, s.name, signal)) {
-    await killSession(m, s.name);
+  if (await hasTmuxSession(m, s.name, signal)) {
+    await killTmuxSession(m, s.name);
   }
 
   if (!(await processesReleasedAsync(row, signal))) {
     const remaining = await processSnapshotAsync(signal);
     signalConfirmedProcesses(row, remaining, 'SIGTERM');
-    await awaitRelease(row, signal, Math.min(3_000, Math.max(1, Math.floor(budgetMs * 0.3))));
+    await awaitRelease(
+      row,
+      signal,
+      Math.min(3_000, Math.max(1, Math.floor(budgetMs * 0.3))),
+    );
   }
   if (!(await processesReleasedAsync(row, signal))) {
     const stubborn = await processSnapshotAsync(signal);
@@ -169,8 +180,8 @@ export async function releaseTuiProcesses(
       );
     }
   }
-  if (await hasSession(m, s.name, signal)) {
-    await killSession(m, s.name);
+  if (await hasTmuxSession(m, s.name, signal)) {
+    await killTmuxSession(m, s.name);
   }
   clearStatus(s.name);
   forgetAgentPane(m, s.name);
@@ -197,7 +208,8 @@ export async function sessionHasFreshLiveProcess(
   const panes = await listSessionPanes(m, s.name, signal);
   if (panes === null || panes.length === 0) return false;
   const agentPane =
-    panes.find((pane) => pane.agentPaneId !== null && pane.paneId === pane.agentPaneId) ?? panes[0];
+    panes.find((pane) => pane.agentPaneId !== null && pane.paneId === pane.agentPaneId) ??
+    panes[0];
   if (agentPane === undefined) return false;
   const rows = await processSnapshotAsync(signal);
   if (rows === null) return false;

@@ -17,7 +17,8 @@ export function customToolObservation(
     name: trimmedName,
     callId,
     lifecycle: outcome === 'unknown' ? 'running' : 'completed',
-    outcome: outcome === 'succeeded' && exitCode !== null && exitCode !== 0 ? 'failed' : outcome,
+    outcome:
+      outcome === 'succeeded' && exitCode !== null && exitCode !== 0 ? 'failed' : outcome,
     exitCode: outcome === 'unknown' ? null : exitCode,
     ...buildToolPayload({
       toolName: trimmedName ?? 'tool',

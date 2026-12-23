@@ -10,7 +10,9 @@ import { findActiveAppGrantById, grantsStorePath } from './store.ts';
 
 /** True when a grants directory watch event could reflect a write or atomic rename of `grants.json`. */
 export function isGrantsWatchEvent(filename: string | Buffer | null): boolean {
-  return classifyAtomicWatchEvent(filename, (name) => name === 'grants.json') !== 'ignore';
+  return (
+    classifyAtomicWatchEvent(filename, (name) => name === 'grants.json') !== 'ignore'
+  );
 }
 
 /**
@@ -28,7 +30,10 @@ export class GrantStreamRegistry {
   constructor(private readonly m: Pick<MachineConfig, 'stateDir'>) {}
 
   /** Register one active stream under `grantId` and return a composite signal + release hook. */
-  track(grantId: string, upstream: AbortSignal): { signal: AbortSignal; release: () => void } {
+  track(
+    grantId: string,
+    upstream: AbortSignal,
+  ): { signal: AbortSignal; release: () => void } {
     upstream.throwIfAborted();
     const controller = new AbortController();
     let bucket = this.active.get(grantId);
@@ -58,7 +63,8 @@ export class GrantStreamRegistry {
     if (bucket === undefined || bucket.size === 0) return 0;
     const controllers = [...bucket];
     this.active.delete(grantId);
-    for (const controller of controllers) controller.abort(new Error('App grant revoked'));
+    for (const controller of controllers)
+      controller.abort(new Error('App grant revoked'));
     if (this.active.size === 0) this.stopWatcher();
     return controllers.length;
   }
@@ -84,7 +90,8 @@ export class GrantStreamRegistry {
     let aborted = 0;
     for (const grantId of [...this.active.keys()]) {
       try {
-        if (findActiveAppGrantById(this.m, grantId) === null) aborted += this.revoke(grantId);
+        if (findActiveAppGrantById(this.m, grantId) === null)
+          aborted += this.revoke(grantId);
       } catch {
         aborted += this.revoke(grantId);
       }
@@ -101,7 +108,8 @@ export class GrantStreamRegistry {
   close(): void {
     this.stopWatcher();
     for (const bucket of this.active.values()) {
-      for (const controller of bucket) controller.abort(new Error('Control server closed'));
+      for (const controller of bucket)
+        controller.abort(new Error('Control server closed'));
     }
     this.active.clear();
   }
@@ -117,7 +125,9 @@ export class GrantStreamRegistry {
           });
           this.watchController = controller;
           this.watcher = watch(dir, (_event, filename) => {
-            controller.handle(classifyAtomicWatchEvent(filename, (name) => name === 'grants.json'));
+            controller.handle(
+              classifyAtomicWatchEvent(filename, (name) => name === 'grants.json'),
+            );
           });
           this.watcher.on('error', () => {
             if (this.watchController === controller) {

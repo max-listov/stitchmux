@@ -49,7 +49,11 @@ async function fixture() {
     reason: null,
     observedAt: new Date(now).toISOString(),
     expiresAt: new Date(now + NATIVE_RUNTIME_TTL_MS).toISOString(),
-    turn: { id: 'turn-1', status: 'inProgress', startedAt: new Date(now - 5_000).toISOString() },
+    turn: {
+      id: 'turn-1',
+      status: 'inProgress',
+      startedAt: new Date(now - 5_000).toISOString(),
+    },
     events: [],
     nativeSequence: 1,
     nativeItems: [],
@@ -131,7 +135,9 @@ test('dead process, explicit disconnect, and prolonged hang still fail closed as
       },
     });
     expect(deadRows[0]?.state).toBe('blocked');
-    expect(deadRows[0]?.lifecycleError).toBe('native status unavailable: producer-stopped');
+    expect(deadRows[0]?.lifecycleError).toBe(
+      'native status unavailable: producer-stopped',
+    );
     expect(observe(m, s, true, null, now).blocked).toBe(
       'native status unavailable: producer-stopped',
     );
@@ -144,7 +150,9 @@ test('dead process, explicit disconnect, and prolonged hang still fail closed as
     };
     await writer.write(disconnectedSnap);
     expect(managedRuntimeView(m, s, now).state).toBe('blocked');
-    expect(observe(m, s, true, null, now).blocked).toBe('native status unavailable: disconnected');
+    expect(observe(m, s, true, null, now).blocked).toBe(
+      'native status unavailable: disconnected',
+    );
 
     // Negative control 3: prolonged hang past grace window (e.g. SIGSTOPped/deadlocked > 60s).
     const hungSnap: ManagedRuntimeSnapshot = {
@@ -169,7 +177,9 @@ test('dead process, explicit disconnect, and prolonged hang still fail closed as
     });
     expect(hungRows[0]?.state).toBe('blocked');
     expect(hungRows[0]?.lifecycleError).toBe('native status unavailable: expired');
-    expect(observe(m, s, true, null, now).blocked).toBe('native status unavailable: expired');
+    expect(observe(m, s, true, null, now).blocked).toBe(
+      'native status unavailable: expired',
+    );
   } finally {
     rmSync(stateDir, { recursive: true, force: true });
   }

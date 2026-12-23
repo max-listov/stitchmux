@@ -13,7 +13,10 @@ import {
 import { log } from '../util/log.ts';
 
 /** Strict ancestry before shutdown is the ownership proof. Neither argv nor a shared log is one. */
-export function descendantRows(rows: readonly ProcessSnapshot[], root: number): ProcessSnapshot[] {
+export function descendantRows(
+  rows: readonly ProcessSnapshot[],
+  root: number,
+): ProcessSnapshot[] {
   if (root <= 1 || !rows.some((r) => r.pid === root)) return [];
   const children = new Map<number, ProcessSnapshot[]>();
   for (const row of rows) {
@@ -56,15 +59,20 @@ export async function captureSessionTree(pid: number): Promise<SessionTree | nul
     if (!rows) log.warn({ msg: 'session process tree unavailable', pid });
     return null;
   }
-  const protectedPids = new Set(processAncestors(rows, process.pid).map((row) => row.pid));
+  const protectedPids = new Set(
+    processAncestors(rows, process.pid).map((row) => row.pid),
+  );
   if (protectedPids.has(pid)) {
     for (const row of descendantRows(rows, process.pid)) protectedPids.add(row.pid);
   }
-  const candidates = descendantRows(rows, pid).filter((row) => !protectedPids.has(row.pid));
+  const candidates = descendantRows(rows, pid).filter(
+    (row) => !protectedPids.has(row.pid),
+  );
   const pins = await Promise.all(candidates.map((row) => holdProcess(row.pid)));
   const confirmed = candidates.length ? await processSnapshotAsync() : rows;
   const current = await holdProcess(pid);
-  if (!confirmed || !current || !matchesInstance(current.instance, owner.instance)) return null;
+  if (!confirmed || !current || !matchesInstance(current.instance, owner.instance))
+    return null;
   const members = new Map(descendantRows(confirmed, pid).map((row) => [row.pid, row]));
   const children = pins.flatMap((held) => {
     if (!held) return [];
@@ -75,19 +83,26 @@ export async function captureSessionTree(pid: number): Promise<SessionTree | nul
 }
 
 async function reapChildren(tree: SessionTree, detached: boolean, deadline: number) {
-  const targets = tree.children.filter((child) => (child.group !== tree.group) === detached);
+  const targets = tree.children.filter(
+    (child) => (child.group !== tree.group) === detached,
+  );
   if (!targets.length) return null;
   // Let the pane leader finish its shutdown protocol. Detached groups have no such owner.
   if (!detached) {
     while (pidExists(tree.owner.pid) && Date.now() < deadline) await Bun.sleep(50);
     if (pidExists(tree.owner.pid)) {
       const leader = await holdProcess(tree.owner.pid);
-      if (!leader || matchesInstance(leader.instance, tree.owner.instance)) return tree.group;
+      if (!leader || matchesInstance(leader.instance, tree.owner.instance))
+        return tree.group;
     }
   }
   const { remainingPids } = await terminateProcesses(targets);
   if (remainingPids.length === 0) return null;
-  log.warn({ msg: 'session descendants survived shutdown', pid: tree.owner.pid, remainingPids });
+  log.warn({
+    msg: 'session descendants survived shutdown',
+    pid: tree.owner.pid,
+    remainingPids,
+  });
   return targets.find((child) => remainingPids.includes(child.pid))?.group ?? null;
 }
 

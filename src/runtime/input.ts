@@ -9,7 +9,11 @@ import type { MachineConfig, Session } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
 import { AcceptedTurnOptionsSchema } from './selectionSchema.ts';
 import { managedRuntimeRoot } from './status.ts';
-import { privateRuntimeDirectory, readPrivateJson, removePrivateJsonIf } from './store.ts';
+import {
+  privateRuntimeDirectory,
+  readPrivateJson,
+  removePrivateJsonIf,
+} from './store.ts';
 
 /** Max framed text length in `input.json`: 256 KiB message body + 16 KiB framing/route headroom. */
 export const RUNTIME_INPUT_TEXT_MAX = CONTROL_MESSAGE_BODY_MAX + 16_384;
@@ -58,12 +62,15 @@ export type RuntimeInput = z.infer<typeof RuntimeInputSchema>;
 /** Where a session's single input slot lives. Exported because when it was WRITTEN is evidence. */
 export const runtimeInputPath = (m: MachineConfig, s: Session) =>
   join(managedRuntimeRoot(m, s), 'input.json');
-const path = runtimeInputPath;
 export function readRuntimeInput(m: MachineConfig, s: Session): RuntimeInput | null {
-  const input = readPrivateJson(path(m, s), RuntimeInputSchema, RUNTIME_INPUT_MAX_BYTES);
+  const input = readPrivateJson(
+    runtimeInputPath(m, s),
+    RuntimeInputSchema,
+    RUNTIME_INPUT_MAX_BYTES,
+  );
   if (input !== null) return input;
   try {
-    lstatSync(path(m, s));
+    lstatSync(runtimeInputPath(m, s));
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
     throw new Error('Native dispatch journal cannot be inspected', { cause: error });
@@ -77,7 +84,7 @@ export async function writeRuntimeInput(
 ): Promise<void> {
   const payload = JSON.stringify(RuntimeInputSchema.parse(input));
   privateRuntimeDirectory(managedRuntimeRoot(m, s));
-  await atomicWrite(path(m, s), payload, 0o600);
+  await atomicWrite(runtimeInputPath(m, s), payload, 0o600);
 }
 
 /**
@@ -87,13 +94,19 @@ export async function writeRuntimeInput(
  * Uses `removePrivateJsonIf` (schema + predicate + statStamp check) so cancellation can never wipe
  * a previously accepted turn receipt, a `command.run` entry, or an in-flight dispatch.
  */
-export function clearRuntimeInput(m: MachineConfig, s: Session, messageId: string): boolean {
+export function clearRuntimeInput(
+  m: MachineConfig,
+  s: Session,
+  messageId: string,
+): boolean {
   return removePrivateJsonIf(
-    path(m, s),
+    runtimeInputPath(m, s),
     RuntimeInputSchema,
     RUNTIME_INPUT_MAX_BYTES,
     (value) =>
-      value.messageId === messageId && value.phase === 'queued' && value.kind === 'message',
+      value.messageId === messageId &&
+      value.phase === 'queued' &&
+      value.kind === 'message',
   ).removed;
 }
 
@@ -108,14 +121,16 @@ export function openCodeMessageId(messageId: string, timestamp: number): string 
 }
 
 /**
- * The id a queued input is submitted under. Custom and Codex take the ledger message id itself —
- * Codex as the turn's client id, which is what finds the turn again when `turn/start`'s response is
- * lost; the others need an id shaped the way their runtime orders messages.
+ * The id a queued input is submitted under, and the turn it begins is known by: the ledger message
+ * id itself, which the transcript has too. Codex takes it as the turn's client id, which is what
+ * finds the turn again when `turn/start`'s response is lost; OpenCode orders messages by their ids
+ * and needs one shaped its way.
  */
-export const runtimeInputId = (s: Pick<Session, 'agent'>, messageId: string, timestamp: number) =>
-  s.agent === 'custom' || s.agent === 'codex' || s.agent === 'antigravity'
-    ? messageId
-    : openCodeMessageId(messageId, timestamp);
+export const runtimeInputId = (
+  s: Pick<Session, 'agent'>,
+  messageId: string,
+  timestamp: number,
+) => (s.agent === 'opencode' ? openCodeMessageId(messageId, timestamp) : messageId);
 
 /** The native turn an accepted input started. */
 export const inputTurnId = (input: Pick<RuntimeInput, 'nativeId' | 'turnId'>): string =>

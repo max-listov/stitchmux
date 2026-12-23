@@ -1,8 +1,17 @@
 import { afterEach, expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ServerWebSocket } from 'bun';
+import { z } from 'zod';
+import { declaredServiceFetch } from '../scripts/control-client.ts';
 import { ownedCodexSocket } from '../src/agent/codex/owned/paths.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import {
@@ -11,7 +20,10 @@ import {
   readControlModels,
 } from '../src/control/models.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
-import { ControlModelCatalogSchema, ControlModelsReadSchema } from '../src/control/schema/model.ts';
+import {
+  ControlModelCatalogSchema,
+  ControlModelsReadSchema,
+} from '../src/control/schema/model.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
@@ -19,7 +31,8 @@ import { controlSocket } from '../src/control/transport/socketPath.ts';
 import { UNSEEN } from '../src/events/observe.ts';
 import { MonitoringPublisher } from '../src/monitoring/publish.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
-import { declaredServiceConfig, declaredServiceFetch, grantCallers } from './declared-service.ts';
+import { declaredServiceConfig, grantCallers } from './declared-service.ts';
+import { offTheWire } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -27,7 +40,10 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-const effort = (name: string) => ({ reasoningEffort: name, description: `${name} reasoning` });
+const effort = (name: string) => ({
+  reasoningEffort: name,
+  description: `${name} reasoning`,
+});
 const tier = { id: 'priority', name: 'Fast', description: '1.5x speed' };
 const providerModel = (id: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -64,18 +80,22 @@ function fakeAppServer(socket: string, providerId = 'openai', models = catalog) 
   let behavior: Behavior = 'ok';
   const requests: { method: string; params: unknown }[] = [];
   const page = (params: unknown) => {
-    const includeHidden = (params as { includeHidden?: boolean })?.includeHidden === true;
+    const includeHidden =
+      z.looseObject({ includeHidden: z.boolean().optional() }).parse(params)
+        ?.includeHidden === true;
     const limit =
-      typeof (params as { limit?: number })?.limit === 'number'
-        ? (params as { limit: number }).limit
+      typeof z.looseObject({ limit: z.number().optional() }).parse(params)?.limit ===
+      'number'
+        ? z.looseObject({ limit: z.number() }).parse(params).limit
         : catalog.length;
     const visible = models.filter((model) => includeHidden || !model.hidden);
-    const raw = (params as { cursor?: string })?.cursor;
+    const raw = z.looseObject({ cursor: z.string().optional() }).parse(params)?.cursor;
     const start = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : 0;
     const data = visible.slice(start, start + limit);
     return {
       data,
-      nextCursor: start + data.length < visible.length ? String(start + data.length) : null,
+      nextCursor:
+        start + data.length < visible.length ? String(start + data.length) : null,
     };
   };
   const server = Bun.serve<unknown>({
@@ -92,12 +112,17 @@ function fakeAppServer(socket: string, providerId = 'openai', models = catalog) 
         const decoded = JSON.parse(String(raw));
         if (decoded.method === undefined) return;
         if (decoded.method === 'initialize') {
-          ws.send(JSON.stringify({ id: decoded.id, result: { userAgent: 'codex/0.147.0' } }));
+          ws.send(
+            JSON.stringify({ id: decoded.id, result: { userAgent: 'codex/0.147.0' } }),
+          );
           return;
         }
         if (decoded.method === 'config/read') {
           ws.send(
-            JSON.stringify({ id: decoded.id, result: { config: { model_provider: providerId } } }),
+            JSON.stringify({
+              id: decoded.id,
+              result: { config: { model_provider: providerId } },
+            }),
           );
           return;
         }
@@ -106,13 +131,19 @@ function fakeAppServer(socket: string, providerId = 'openai', models = catalog) 
         if (behavior === 'hang') return;
         if (behavior === 'error') {
           ws.send(
-            JSON.stringify({ id: decoded.id, error: { code: -32000, message: 'provider failed' } }),
+            JSON.stringify({
+              id: decoded.id,
+              error: { code: -32000, message: 'provider failed' },
+            }),
           );
           return;
         }
         if (behavior === 'malformed') {
           ws.send(
-            JSON.stringify({ id: decoded.id, result: { data: [{ id: 42 }], nextCursor: null } }),
+            JSON.stringify({
+              id: decoded.id,
+              result: { data: [{ id: 42 }], nextCursor: null },
+            }),
           );
           return;
         }
@@ -176,7 +207,9 @@ async function fixture(options: { extraClaudeSession?: boolean } = {}) {
     codexHome,
     ...declaredServiceConfig(join(root, 'services')),
   });
-  grantCallers(join(root, 'services'), [{ caller: 'host-b', scope: { kind: 'service-read' } }]);
+  grantCallers(join(root, 'services'), [
+    { caller: 'host-b', scope: { kind: 'service-read' } },
+  ]);
   const s = makeSession({
     name: 'agent-a',
     dir: root,
@@ -187,7 +220,13 @@ async function fixture(options: { extraClaudeSession?: boolean } = {}) {
   const sessions = [s];
   if (options.extraClaudeSession)
     sessions.push(
-      makeSession({ name: 'agent-b', dir: root, agent: 'claude', runtime: 'tui', chat: true }),
+      makeSession({
+        name: 'agent-b',
+        dir: root,
+        agent: 'claude',
+        runtime: 'tui',
+        chat: true,
+      }),
     );
   await writeSessionsUnlocked(m, sessions);
   const p = new ControlPublisher(m);
@@ -265,7 +304,11 @@ test('model catalog is a bounded provider-owned read that forwards only safe met
 
 test('pagination is deterministic, provider-cursored and bounded by the strict input schema', async () => {
   const f = await fixture();
-  const first = await f.remote['model.list']({ target: f.target, runtime: 'codex', limit: 1 });
+  const first = await f.remote['model.list']({
+    target: f.target,
+    runtime: 'codex',
+    limit: 1,
+  });
   expect(first.data.map((model) => model.id)).toEqual(['model-a']);
   expect(first.nextCursor).toBe('1');
   const second = await f.remote['model.list']({
@@ -290,12 +333,19 @@ test('pagination is deterministic, provider-cursored and bounded by the strict i
     method: 'model/list',
     params: { limit: 1, cursor: '1' },
   });
-  expect(ControlModelsReadSchema.safeParse({ target: f.target, limit: 0 }).success).toBe(false);
-  expect(ControlModelsReadSchema.safeParse({ target: f.target, limit: 65 }).success).toBe(false);
+  expect(ControlModelsReadSchema.safeParse({ target: f.target, limit: 0 }).success).toBe(
+    false,
+  );
+  expect(ControlModelsReadSchema.safeParse({ target: f.target, limit: 65 }).success).toBe(
+    false,
+  );
   expect(
-    ControlModelsReadSchema.safeParse({ target: f.target, cursor: 'x'.repeat(4_097) }).success,
+    ControlModelsReadSchema.safeParse({ target: f.target, cursor: 'x'.repeat(4_097) })
+      .success,
   ).toBe(false);
-  expect(ControlModelsReadSchema.safeParse({ target: f.target, extra: 1 }).success).toBe(false);
+  expect(ControlModelsReadSchema.safeParse({ target: f.target, extra: 1 }).success).toBe(
+    false,
+  );
 });
 
 test('includeHidden is forwarded and hidden models stay marked', async () => {
@@ -329,7 +379,9 @@ test('exact session runtime cannot borrow another socket or relabel a custom pro
   ]);
   const customProvider = fakeAppServer(ownedCodexSocket(f.m, custom.name), 'custom');
   try {
-    const page = await f.remote['model.list']({ target: managedPeer(f.m.rcPrefix, other) });
+    const page = await f.remote['model.list']({
+      target: managedPeer(f.m.rcPrefix, other),
+    });
     expect(page.data.map((row) => row.id)).toEqual(['unique-model']);
     expect(f.provider.requests).toEqual([]);
     expect(page.source.kind).toBe('session');
@@ -359,10 +411,12 @@ test('unknown identities fail closed before any provider contact', async () => {
       code: 'IDENTITY_MISMATCH',
       status: 409,
     });
-    await expect(f.remote['model.list']({ target })).rejects.toMatchObject({
-      code: 'IDENTITY_MISMATCH',
-      status: 409,
-    });
+    // A caller this machine's service let in is never passed on to a third machine.
+    await expect(f.remote['model.list']({ target })).rejects.toMatchObject(
+      target.machine === f.target.machine
+        ? { code: 'IDENTITY_MISMATCH', status: 409 }
+        : { code: 'FORBIDDEN', status: 403 },
+    );
   }
   expect(f.provider.requests).toEqual([]);
 });
@@ -372,10 +426,14 @@ test('explicit runtime mismatch refuses before dispatch even with a valid target
   for (const runtime of ['opencode', 'custom', 'claude'] satisfies Array<
     'opencode' | 'custom' | 'claude'
   >) {
-    await expect(f.remote['model.list']({ target: f.target, runtime })).rejects.toMatchObject({
+    await expect(
+      f.remote['model.list']({ target: f.target, runtime }),
+    ).rejects.toMatchObject({
       code: 'IDENTITY_MISMATCH',
     });
-    await expect(f.client['model.list']({ target: f.target, runtime })).rejects.toMatchObject({
+    await expect(
+      f.client['model.list']({ target: f.target, runtime }),
+    ).rejects.toMatchObject({
       code: 'IDENTITY_MISMATCH',
     });
   }
@@ -450,7 +508,9 @@ test('catalog failure retains the exact cause only in private owner diagnostics'
   expect(files).toHaveLength(1);
   assert(files[0]);
   const path = join(root, files[0]);
-  expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ stage: 'model-catalog' });
+  expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({
+    stage: 'model-catalog',
+  });
   expect(readFileSync(path, 'utf8')).toContain(marker);
   expect(statSync(root).mode & 0o777).toBe(0o700);
   expect(statSync(path).mode & 0o777).toBe(0o600);
@@ -459,13 +519,27 @@ test('catalog failure retains the exact cause only in private owner diagnostics'
 test('unconfigured provider homes fail closed', async () => {
   const root = mkdtempSync('/tmp/stitchmux-models-unit-');
   cleanup.push(async () => rmSync(root, { recursive: true, force: true }));
-  const m = makeMachine({ stateDir: root, rcPrefix: 'host-a', projectsDir: join(root, 'history') });
-  const s = makeSession({ name: 'agent-a', dir: root, agent: 'codex', runtime: 'app-server' });
+  const m = makeMachine({
+    stateDir: root,
+    rcPrefix: 'host-a',
+    projectsDir: join(root, 'history'),
+  });
+  const s = makeSession({
+    name: 'agent-a',
+    dir: root,
+    agent: 'codex',
+    runtime: 'app-server',
+  });
   await writeSessionsUnlocked(m, [s]);
   await expect(
     readControlModels(
       m,
-      { target: managedPeer(m.rcPrefix, s), cursor: null, limit: 64, includeHidden: false },
+      {
+        target: managedPeer(m.rcPrefix, s),
+        cursor: null,
+        limit: 64,
+        includeHidden: false,
+      },
       new AbortController().signal,
     ),
   ).rejects.toMatchObject({ code: 'UNAVAILABLE', status: 503 });
@@ -480,14 +554,19 @@ test('handler bounds drop provider extras, honor optional efforts and reject ove
     projectsDir: join(root, 'history'),
     codexHome: join(root, 'codex'),
   });
-  const s = makeSession({ name: 'agent-a', dir: root, agent: 'codex', runtime: 'app-server' });
+  const s = makeSession({
+    name: 'agent-a',
+    dir: root,
+    agent: 'codex',
+    runtime: 'app-server',
+  });
   await writeSessionsUnlocked(m, [s]);
   const target = managedPeer(m.rcPrefix, s);
   const connect =
     (respond: () => unknown): ControlModelsConnector =>
     async () => ({
       readConfig: async () => ({ config: { model_provider: 'openai' } }),
-      listModels: async () => respond() as never,
+      listModels: async () => offTheWire(respond()),
       close: async () => undefined,
     });
   const minimal = await readControlModels(
@@ -558,11 +637,14 @@ test('reads admission bounds provider connections; cancellation and deadline rel
   await Bun.sleep(50);
   stop.abort();
   expect(await cancelled).toMatchObject({ code: 'REQUEST_ABORTED' });
-  for (let i = 0; i < 100 && f.owned.controls.reads.getSnapshot().active; i++) await Bun.sleep(20);
+  for (let i = 0; i < 100 && f.owned.controls.reads.getSnapshot().active; i++)
+    await Bun.sleep(20);
   expect(f.owned.controls.reads.getSnapshot().active).toBe(0);
   const leases = Array.from({ length: 4 }, () => f.owned.controls.reads.acquire());
   expect(leases.every((lease) => lease.outcome === 'leased')).toBe(true);
-  const rejected = f.client['model.list']({ target: f.target }).catch((error: unknown) => error);
+  const rejected = f.client['model.list']({ target: f.target }).catch(
+    (error: unknown) => error,
+  );
   await Bun.sleep(50);
   expect(await rejected).toMatchObject({ code: 'BUSY', status: 429 });
   for (const lease of leases) if (lease.outcome === 'leased') lease.lease.release();
@@ -570,7 +652,8 @@ test('reads admission bounds provider connections; cancellation and deadline rel
     code: 'TIMEOUT',
     status: 504,
   });
-  for (let i = 0; i < 100 && f.owned.controls.reads.getSnapshot().active; i++) await Bun.sleep(20);
+  for (let i = 0; i < 100 && f.owned.controls.reads.getSnapshot().active; i++)
+    await Bun.sleep(20);
   expect(f.owned.controls.reads.getSnapshot().active).toBe(0);
   f.provider.set('ok');
   expect((await f.client['model.list']({ target: f.target })).data).toHaveLength(2);
@@ -596,14 +679,23 @@ test('zod model schemas accept canonical safe shapes only', () => {
   };
   expect(
     ControlModelCatalogSchema.safeParse({
-      source: { kind: 'host', machine: 'host-a', provider: 'openai', providerLabel: null },
+      source: {
+        kind: 'host',
+        machine: 'host-a',
+        provider: 'openai',
+        providerLabel: null,
+      },
       data: [],
       nextCursor: null,
     }).success,
   ).toBe(false);
   expect(
-    ControlModelCatalogSchema.safeParse({ target: peer, source, data: [], nextCursor: null })
-      .success,
+    ControlModelCatalogSchema.safeParse({
+      target: peer,
+      source,
+      data: [],
+      nextCursor: null,
+    }).success,
   ).toBe(true);
   expect(
     ControlModelCatalogSchema.safeParse({

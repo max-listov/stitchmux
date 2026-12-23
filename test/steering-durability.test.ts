@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
+import { senderJudge } from '../src/context/messageSender.ts';
 import { managedRuntimeRoot } from '../src/runtime/status.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
 import { steerNativeTurn } from '../src/steering/service.ts';
@@ -27,7 +29,13 @@ test('concurrent same-ID requests submit once; changed payload and caller cannot
     ),
   ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
   await expect(
-    steerNativeTurn(f.machine, { ...f.principal, machine: 'host-c' }, f.input, f.signal, f.deps),
+    steerNativeTurn(
+      f.machine,
+      { ...f.principal, machine: 'host-c' },
+      f.input,
+      f.signal,
+      f.deps,
+    ),
   ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
   expect(f.submissions).toHaveLength(1);
 });
@@ -43,7 +51,11 @@ test('lost ack survives restart and reconciles only exact client identity on the
     protocol: 1,
     status: 'live',
     reason: null,
-    snapshot: { ...f.projection.snapshot(), generation: crypto.randomUUID(), state: 'idle' },
+    snapshot: {
+      ...f.projection.snapshot(),
+      generation: crypto.randomUUID(),
+      state: 'idle',
+    },
   });
   expect((await f.run()).state).toBe('uncertain');
   f.receipts([
@@ -103,15 +115,17 @@ test('an ordinary message with the same UUID cannot falsely reconcile a lost ste
 test('crash after durable intent never retries native injection, even if bounded history returns no evidence', async () => {
   const f = await steeringFixture();
   await f.run();
-  const journal = readSteeringJournal(f.machine, f.session),
-    operation = journal.operations[0];
+  const journal = readSteeringJournal(f.machine, f.session);
+  const operation = journal.operations[0];
   if (!operation) throw new Error('fixture operation missing');
   operation.phase = 'intent';
   operation.receipt.state = 'uncertain';
   writeSteeringJournal(f.machine, f.session, journal);
   expect((await f.run()).state).toBe('uncertain');
   expect(f.submissions).toHaveLength(1);
-  expect(readSteeringJournal(f.machine, f.session).operations[0]?.phase).toBe('uncertain');
+  expect(readSteeringJournal(f.machine, f.session).operations[0]?.phase).toBe(
+    'uncertain',
+  );
 });
 
 test('turn completion at native admission is not converted into a replacement turn or implicit retry', async () => {
@@ -152,8 +166,8 @@ test('registration replacement cannot consume old receipts; archive preserves ac
 test('journal refuses symlinks and corruption without changing target content or sending native input', async () => {
   const f = await steeringFixture();
   readSteeringJournal(f.machine, f.session);
-  const outside = join(f.root, 'outside.json'),
-    journal = join(managedRuntimeRoot(f.machine, f.session), 'steering.json');
+  const outside = join(f.root, 'outside.json');
+  const journal = join(managedRuntimeRoot(f.machine, f.session), 'steering.json');
   writeFileSync(outside, 'private fixture', { mode: 0o600 });
   symlinkSync(outside, journal);
   await expect(f.run()).rejects.toMatchObject({ code: 'STEERING_UNAVAILABLE' });
@@ -161,9 +175,13 @@ test('journal refuses symlinks and corruption without changing target content or
   expect(f.submissions).toEqual([]);
   const broken = await steeringFixture();
   readSteeringJournal(broken.machine, broken.session);
-  writeFileSync(join(managedRuntimeRoot(broken.machine, broken.session), 'steering.json'), '{', {
-    mode: 0o600,
-  });
+  writeFileSync(
+    join(managedRuntimeRoot(broken.machine, broken.session), 'steering.json'),
+    '{',
+    {
+      mode: 0o600,
+    },
+  );
   await expect(broken.run()).rejects.toMatchObject({ code: 'STEERING_UNAVAILABLE' });
   expect(broken.submissions).toEqual([]);
 });
@@ -202,7 +220,9 @@ test('submitted steering advances to recorded when provider history contains cli
   });
 
   // Active turn without matching clientId yet stays submitted and unrecorded without moving observedAt.
-  f.receipts([{ id: f.input.expectedTurnId, status: 'inProgress', itemsView: 'full', items: [] }]);
+  f.receipts([
+    { id: f.input.expectedTurnId, status: 'inProgress', itemsView: 'full', items: [] },
+  ]);
   expect((await f.read()).operation).toEqual(submitted);
 
   // Provider records the steering userMessage on the same turn.
@@ -235,7 +255,12 @@ test('turn settled without clientUserMessageId proves unrecorded steer without r
 
   // Summary/notLoaded itemsView cannot prove absence even on an interrupted turn.
   f.receipts([
-    { id: f.input.expectedTurnId, status: 'interrupted', itemsView: 'summary', items: [] },
+    {
+      id: f.input.expectedTurnId,
+      status: 'interrupted',
+      itemsView: 'summary',
+      items: [],
+    },
   ]);
   expect((await f.read()).operation).toEqual(submitted);
 
@@ -247,7 +272,9 @@ test('turn settled without clientUserMessageId proves unrecorded steer without r
   f.setListTurns(null);
 
   // Full itemsView on an interrupted turn without clientUserMessageId proves turnSettled + !recorded.
-  f.receipts([{ id: f.input.expectedTurnId, status: 'interrupted', itemsView: 'full', items: [] }]);
+  f.receipts([
+    { id: f.input.expectedTurnId, status: 'interrupted', itemsView: 'full', items: [] },
+  ]);
   const settled = (await f.read()).operation;
   if (!settled) throw new Error('expected settled operation');
   expect(settled).toMatchObject({
@@ -273,10 +300,17 @@ test('readNativeSteering probes provider turns without holding registry or nativ
   let observedSortDirection: unknown;
   let observedItemsView: unknown;
   f.setListTurns(async (params) => {
-    const typed = params as { sortDirection?: unknown; itemsView?: unknown };
+    const typed = z
+      .looseObject({
+        sortDirection: z.unknown().optional(),
+        itemsView: z.unknown().optional(),
+      })
+      .parse(params);
     observedSortDirection = typed.sortDirection;
     observedItemsView = typed.itemsView;
-    registryLockedDuringProbe = existsSync(join(f.machine.stateDir, 'sessions.json.lock'));
+    registryLockedDuringProbe = existsSync(
+      join(f.machine.stateDir, 'sessions.json.lock'),
+    );
     admissionLockedDuringProbe = existsSync(
       join(managedRuntimeRoot(f.machine, f.session), 'admission.lock'),
     );
@@ -307,11 +341,13 @@ test('legacy steering.json without recorded/turnSettled fields parses, reconcile
   const f = await steeringFixture();
   const submitted = await f.run();
   const journalPath = join(managedRuntimeRoot(f.machine, f.session), 'steering.json');
-  const raw = JSON.parse(readFileSync(journalPath, 'utf8')) as {
-    registration: string;
-    threadId: string;
-    operations: Array<{ receipt: Record<string, unknown> }>;
-  };
+  const raw = z
+    .looseObject({
+      registration: z.string(),
+      threadId: z.string(),
+      operations: z.array(z.looseObject({ receipt: z.record(z.string(), z.unknown()) })),
+    })
+    .parse(JSON.parse(readFileSync(journalPath, 'utf8')));
   const firstOp = raw.operations[0];
   if (!firstOp) throw new Error('missing operation');
   delete firstOp.receipt.recorded;
@@ -353,4 +389,22 @@ test('legacy steering.json without recorded/turnSettled fields parses, reconcile
   const rotated = { ...f.session, registrationGeneration: crypto.randomUUID() };
   expect(hasStaleSteeringState(f.machine, rotated)).toBe(true);
   expect(clearStaleSteeringState(f.machine, rotated)).toBe(true);
+});
+
+test('words that joined a running turn are of the application that sent them', async () => {
+  const f = await steeringFixture();
+  const judge = (id: string) => {
+    const text = `[application input via app · application: app · channel: chat · attributed author: human (attested) · id: ${id}] Focus`;
+    const at = new Date().toISOString();
+    return senderJudge(
+      f.machine,
+      f.session.name,
+    )({ role: 'user', kind: 'message', text, createdAt: at });
+  };
+  const { operationId } = await f.run();
+  expect(judge(operationId)).toEqual({
+    verdict: 'routed-input',
+    reason: `input through a router or application, delivered by stitchmux: steering operation ${operationId}`,
+  });
+  expect(judge(crypto.randomUUID())?.verdict).toBe('unverifiable');
 });

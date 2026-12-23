@@ -9,7 +9,11 @@ import {
   rolloutFile,
   sortRolloutFiles,
 } from '../agent/codex/rolloutFiles.ts';
-import * as codexTranscript from '../agent/codex/transcript.ts';
+import {
+  codexLastModel,
+  codexUsedTokens,
+  parseCodexTranscript,
+} from '../agent/codex/transcript.ts';
 import { loadSessions } from '../session/registry.ts';
 import type { ExternalSession, MachineConfig, WriterRuntime } from '../types.ts';
 import { MtimeCache } from '../util/mtimeCache.ts';
@@ -67,11 +71,16 @@ function storedRollouts(m: MachineConfig): CodexStored[] {
       segment: null,
       compressed: false,
     };
-    threads.set(id, [...(threads.get(id) ?? []), { meta, file: rolloutFile(path, name) }]);
+    threads.set(id, [
+      ...(threads.get(id) ?? []),
+      { meta, file: rolloutFile(path, name) },
+    ]);
   }
   const out: CodexStored[] = [];
   for (const entries of threads.values()) {
-    const current = currentRolloutFile(sortRolloutFiles(entries.map((entry) => entry.file)));
+    const current = currentRolloutFile(
+      sortRolloutFiles(entries.map((entry) => entry.file)),
+    );
     const entry = entries.find((candidate) => candidate.file === current);
     if (entry) out.push({ meta: entry.meta, path: entry.file.path });
   }
@@ -80,7 +89,8 @@ function storedRollouts(m: MachineConfig): CodexStored[] {
 
 function sourceText(source: unknown): string {
   if (typeof source === 'string') return source.toLowerCase();
-  if (typeof source === 'object' && source !== null && 'subagent' in source) return 'subagent';
+  if (typeof source === 'object' && source !== null && 'subagent' in source)
+    return 'subagent';
   return '';
 }
 
@@ -108,7 +118,10 @@ export function codexOrigin(meta: CodexMeta): ExternalSession['origin'] {
   return 'unknown';
 }
 
-export function isDedicatedCodexCommand(command: string, codexBin: string | undefined): boolean {
+export function isDedicatedCodexCommand(
+  command: string,
+  codexBin: string | undefined,
+): boolean {
   if (codexBin === undefined) return false;
   const executable = command.trim().split(/\s+/, 1)[0];
   if (!executable) return false;
@@ -170,7 +183,9 @@ export function codexWriterRuntime(
   );
   const chain = tmuxIndex < 0 ? ancestors : ancestors.slice(0, tmuxIndex);
   const commands = chain.map((item) => item.command.toLowerCase());
-  const ownAncestors = new Set(processAncestors(rows, currentPid).map((item) => item.pid));
+  const ownAncestors = new Set(
+    processAncestors(rows, currentPid).map((item) => item.pid),
+  );
   let kind: WriterRuntime['kind'] = 'unknown';
   let reason = 'writer lock is held but runtime ancestry is not recognized';
   if (ownAncestors.has(holder.pid)) {
@@ -201,7 +216,13 @@ export function codexWriterRuntime(
     kind = 'dedicated-cli';
     reason = 'one dedicated Codex process holds the exact writer lock';
   }
-  return { kind, pid: row.pid, startTime: row.startTime, processGroup: row.processGroup, reason };
+  return {
+    kind,
+    pid: row.pid,
+    startTime: row.startTime,
+    processGroup: row.processGroup,
+    reason,
+  };
 }
 
 function activity(
@@ -209,7 +230,11 @@ function activity(
 ): Pick<ExternalSession, 'lastActivityMs' | 'lastModel' | 'usedTokens' | 'lastMessage'> {
   return (
     cache.get(path, () => {
-      const { tail: _tail, ...summary } = readExternalTail(path, TAIL_LINES, codexTranscript);
+      const { tail: _tail, ...summary } = readExternalTail(path, TAIL_LINES, {
+        parse: parseCodexTranscript,
+        lastModel: codexLastModel,
+        usedTokens: codexUsedTokens,
+      });
       return summary;
     }) ?? { lastActivityMs: null, lastModel: null, usedTokens: null, lastMessage: null }
   );

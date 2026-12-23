@@ -9,7 +9,7 @@ export const OriginTokenSchema = z
   .min(1)
   .max(128)
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
-export const GRANT_ORIGIN_REVISION_RE =
+const GRANT_ORIGIN_REVISION_RE =
   /^grant-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const grantOriginRevision = (grantId: string): string => `grant-${grantId}`;
 export const AttributedActorSchema = z.enum(['human', 'agent', 'application']);
@@ -18,8 +18,12 @@ const grantMessageOriginInputFields = {
   channels: z.array(OriginTokenSchema).min(1).max(64),
   actors: z.array(AttributedActorSchema).min(1).max(3).default(['human']),
 };
-export const GrantMessageOriginInputSchema = z.object(grantMessageOriginInputFields).strict();
-export const GrantMessageOriginInputOutputSchema = z.object(grantMessageOriginInputFields);
+export const GrantMessageOriginInputSchema = z
+  .object(grantMessageOriginInputFields)
+  .strict();
+export const GrantMessageOriginInputOutputSchema = z.object(
+  grantMessageOriginInputFields,
+);
 export type GrantMessageOriginInput = z.input<typeof GrantMessageOriginInputSchema>;
 export type GrantMessageOriginNormalized = z.output<typeof GrantMessageOriginInputSchema>;
 
@@ -75,5 +79,10 @@ export type NotificationAudience = z.infer<typeof NotificationAudienceSchema>;
 
 /** Missing historical evidence is not permission to infer an author or notify a human. */
 export function unknownMessageOrigin(): MessageOrigin {
-  return { ingress: 'unknown', actor: 'unknown', assurance: 'unknown', application: null };
+  return {
+    ingress: 'unknown',
+    actor: 'unknown',
+    assurance: 'unknown',
+    application: null,
+  };
 }

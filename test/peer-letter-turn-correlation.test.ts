@@ -28,7 +28,12 @@ import { controlNativeStreamFrame } from '../src/control/schema/nativeStreamCont
 import { createControlClient } from '../src/control/transport/client.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
-import { inputTurnId, readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
+import { appendOutbound } from '../src/fleet/outbox.ts';
+import {
+  inputTurnId,
+  readRuntimeInput,
+  writeRuntimeInput,
+} from '../src/runtime/input.ts';
 import {
   NATIVE_RUNTIME_TTL_MS,
   type NativeSnapshot,
@@ -38,7 +43,13 @@ import { ManagedRuntimeSnapshotSchema } from '../src/runtime/schema.ts';
 import { ManagedRuntimeStatusWriter } from '../src/runtime/status.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
 import type { ChatPrincipal, MachineConfig, Session } from '../src/types.ts';
-import { makeChatMessage, makeCli, makeMachine, makePeer, makeSession } from './helpers.ts';
+import {
+  makeChatMessage,
+  makeCli,
+  makeMachine,
+  makePeer,
+  makeSession,
+} from './helpers.ts';
 
 const roots: string[] = [];
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -50,7 +61,10 @@ afterEach(async () => {
 
 type ManagedRuntimeKind = 'codex' | 'claude' | 'opencode' | 'custom' | 'antigravity';
 
-function makeNativeSession(runtime: ManagedRuntimeKind, overrides: Partial<Session> = {}): Session {
+function makeNativeSession(
+  runtime: ManagedRuntimeKind,
+  overrides: Partial<Session> = {},
+): Session {
   const nativeId =
     runtime === 'codex'
       ? (overrides.uuid ?? crypto.randomUUID())
@@ -66,12 +80,17 @@ function makeNativeSession(runtime: ManagedRuntimeKind, overrides: Partial<Sessi
     registrationGeneration: crypto.randomUUID(),
     chatEnabled: true,
     ...(runtime === 'codex' ? { uuid: nativeId } : {}),
-    ...(runtime === 'codex' ? {} : { nativeSession: { runtime, id: nativeId, version: '1.0.0' } }),
+    ...(runtime === 'codex'
+      ? {}
+      : { nativeSession: { runtime, id: nativeId, version: '1.0.0' } }),
     ...overrides,
   });
 }
 
-async function createRuntimeFixture(runtime: ManagedRuntimeKind, overrides: Partial<Session> = {}) {
+async function createRuntimeFixture(
+  runtime: ManagedRuntimeKind,
+  overrides: Partial<Session> = {},
+) {
   const root = mkdtempSync(join(tmpdir(), 'stitchmux-peer-corr-'));
   roots.push(root);
   const m: MachineConfig = makeMachine({
@@ -118,7 +137,9 @@ async function createRuntimeFixture(runtime: ManagedRuntimeKind, overrides: Part
       nativeSelection: null,
     };
     if (codexWriter !== null) {
-      await codexWriter.write(OwnedCodexSnapshotSchema.parse({ ...base, provider: 'codex' }));
+      await codexWriter.write(
+        OwnedCodexSnapshotSchema.parse({ ...base, provider: 'codex' }),
+      );
       return;
     }
     await statusWriter?.write(
@@ -133,7 +154,7 @@ async function createRuntimeFixture(runtime: ManagedRuntimeKind, overrides: Part
   await publishStatus('idle', null);
   const target = managedPeer(m.rcPrefix, s);
   const recipientKey = managedPeerKey(target);
-  return { m, s, target, recipientKey, generation, publishStatus };
+  return { m, s, target, recipientKey, generation, publishStatus, content };
 }
 
 function makeContinuation(parentTurnId: string, turnId: string): NativeContinuation {
@@ -148,7 +169,12 @@ function makeContinuation(parentTurnId: string, turnId: string): NativeContinuat
 }
 
 describe('peer-letter turn correlation across managed runtimes', () => {
-  for (const runtime of ['codex', 'claude', 'opencode', 'custom'] satisfies ManagedRuntimeKind[]) {
+  for (const runtime of [
+    'codex',
+    'claude',
+    'opencode',
+    'custom',
+  ] satisfies ManagedRuntimeKind[]) {
     test(`${runtime}: peer letter from managed sender correlates messageId -> turnId + continuations for service and scoped app-grant`, async () => {
       const f = await createRuntimeFixture(runtime, { appNamespace: 'workspace-ui' });
       const sender = makePeer({
@@ -160,6 +186,8 @@ describe('peer-letter turn correlation across managed runtimes', () => {
         from: sender,
         to: f.target,
         body: 'Please run the verification step.',
+        // As letters are sent by default: it waits for the turn to end.
+        defer: true,
       });
       const cursors = ChatCursorsSchema.parse({});
       const opRequest = {
@@ -190,7 +218,9 @@ describe('peer-letter turn correlation across managed runtimes', () => {
         status: 'inProgress',
         startedAt: new Date().toISOString(),
       });
-      expect(await deliverNativeRuntimePending(f.m, f.s, [msg], cursors, new Set(), false)).toBe(0);
+      expect(
+        await deliverNativeRuntimePending(f.m, f.s, [msg], cursors, new Set(), false),
+      ).toBe(0);
       const heldRead = readMessageOperation(f.m, localService, opRequest);
       expect(heldRead.outcome).toBe('available');
       expect(heldRead.evidence).toMatchObject({
@@ -201,7 +231,9 @@ describe('peer-letter turn correlation across managed runtimes', () => {
 
       // 2. Session goes idle -> daemon dispatches peer letter into `input.json`.
       await f.publishStatus('idle', null);
-      expect(await deliverNativeRuntimePending(f.m, f.s, [msg], cursors, new Set(), false)).toBe(1);
+      expect(
+        await deliverNativeRuntimePending(f.m, f.s, [msg], cursors, new Set(), false),
+      ).toBe(1);
       const queuedInput = readRuntimeInput(f.m, f.s);
       expect(queuedInput).not.toBeNull();
       expect(queuedInput?.messageId).toBe(msg.id);
@@ -228,11 +260,13 @@ describe('peer-letter turn correlation across managed runtimes', () => {
         runtime === 'codex'
           ? '01a065fc-0c28-7670-a201-3a13b8dc7b59'
           : (queuedInput?.nativeId ?? 'native-turn-1');
-      if (runtime === 'codex' || runtime === 'claude' || runtime === 'opencode') {
+      if (runtime === 'codex' || runtime === 'opencode') {
         expect(nativeTurnId).not.toBe(msg.id);
       }
       const continuationTurnId =
-        runtime === 'codex' ? '01a065fc-0c28-7670-a201-3a13b8dc7b60' : `${nativeTurnId}-cont-1`;
+        runtime === 'codex'
+          ? '01a065fc-0c28-7670-a201-3a13b8dc7b60'
+          : `${nativeTurnId}-cont-1`;
       const continuation = makeContinuation(nativeTurnId, continuationTurnId);
       if (!queuedInput) throw new Error('expected queued runtime input');
       await writeRuntimeInput(f.m, f.s, {
@@ -284,7 +318,9 @@ describe('peer-letter turn correlation across managed runtimes', () => {
         status: 'completed',
         startedAt: new Date().toISOString(),
       });
-      expect(await deliverNativeRuntimePending(f.m, f.s, [msg], cursors, new Set(), false)).toBe(0);
+      expect(
+        await deliverNativeRuntimePending(f.m, f.s, [msg], cursors, new Set(), false),
+      ).toBe(0);
 
       // Overwrite `input.json` with a later unrelated turn to prove receipt durability.
       await writeRuntimeInput(f.m, f.s, {
@@ -322,7 +358,9 @@ describe('peer-letter turn correlation across managed runtimes', () => {
       body: 'Check status from desktop app.',
     });
     const cursors = ChatCursorsSchema.parse({});
-    expect(await deliverNativeRuntimePending(f.m, f.s, [msg], cursors, new Set(), false)).toBe(1);
+    expect(
+      await deliverNativeRuntimePending(f.m, f.s, [msg], cursors, new Set(), false),
+    ).toBe(1);
     const queued = readRuntimeInput(f.m, f.s);
     if (!queued) throw new Error('expected queued runtime input');
     const codexTurnId = '01a06546-2449-7341-803e-91d7417cbb8f';
@@ -356,7 +394,11 @@ describe('peer-letter turn correlation across managed runtimes', () => {
   test('in-flight peer letter without prior receipt still records correlation when accepted', async () => {
     const f = await createRuntimeFixture('codex');
     const sender = makePeer({ machine: 'host-b', session: 'agent-sender' });
-    const msg = makeChatMessage({ from: sender, to: f.target, body: 'Already in flight' });
+    const msg = makeChatMessage({
+      from: sender,
+      to: f.target,
+      body: 'Already in flight',
+    });
     const codexTurnId = '01a065ff-0000-7000-8000-000000000001';
     const cursors = ChatCursorsSchema.parse({});
     cursors.delivered[f.recipientKey] = 1;
@@ -589,7 +631,9 @@ describe('peer-letter turn correlation across managed runtimes', () => {
       outcome: 'available',
       evidence: { state: 'completed', turnId: peerTurnId },
     });
-    expect(await allowedClient['native.read']({ target: f.target, cursor: null })).toMatchObject({
+    expect(
+      await allowedClient['native.read']({ target: f.target, cursor: null }),
+    ).toMatchObject({
       turn: { id: peerTurnId, messageId: peerMsg.id },
     });
     await expect(foreignClient['message.operation'](peerRequest)).rejects.toMatchObject({
@@ -600,7 +644,7 @@ describe('peer-letter turn correlation across managed runtimes', () => {
     });
   });
 
-  test('inputTurnId stays aligned with message.operation for claude and opencode native ids', async () => {
+  test('the turn an input begins has the id its transcript will say, in message.operation too', async () => {
     const f = await createRuntimeFixture('claude');
     const sender = makePeer({ machine: 'host-b', session: 'agent-peer' });
     const msg = makeChatMessage({ from: sender, to: f.target, body: 'Hello Claude' });
@@ -617,6 +661,52 @@ describe('peer-letter turn correlation across managed runtimes', () => {
     });
     expect(res.outcome).toBe('available');
     expect(res.evidence?.turnId).toBe(inputTurnId(queued));
-    expect(res.evidence?.turnId).toStartWith('msg_');
+    // Claude Code writes the message down under the id it was submitted with.
+    expect(res.evidence?.turnId).toBe(msg.id);
   });
+});
+
+test('a call of the live feed has the letters it sends: sending while it runs, recorded once it ends', async () => {
+  const f = await createRuntimeFixture('claude');
+  const from = managedPeer(f.m.rcPrefix, f.s);
+  const to = makePeer({ machine: 'host-b', agent: 'claude', session: 'agent-b' });
+  const send = (ts: string, body: string) =>
+    appendOutbound(f.m, {
+      kind: 'msg',
+      envelope: makeChatMessage({
+        id: crypto.randomUUID(),
+        from,
+        to,
+        body,
+        task: 't1',
+        ts,
+      }),
+      result: { ok: true, detail: '' },
+    });
+  // An earlier letter to the same session, which this call did not send.
+  send(new Date(Date.now() - 20_000).toISOString(), 'earlier');
+  const input = JSON.stringify({
+    command: 'stitchmux msg host-b:agent-b "$(cat text)" --task t1',
+  });
+  const letters = async (lifecycle: 'running' | 'completed') => {
+    f.content.buffer.tool('turn-1', 'call-1', {
+      callId: 'call-1',
+      name: 'Bash',
+      lifecycle,
+      outcome: lifecycle === 'completed' ? 'succeeded' : 'unknown',
+      exitCode: null,
+      input,
+    });
+    f.content.publish();
+    await f.content.writer.flushPending();
+    const { baseline, records } = readControlNative(f.m, f.target, null);
+    return [...baseline, ...records].find(({ kind }) => kind === 'tool')?.tool?.letters;
+  };
+  expect(await letters('running')).toMatchObject([
+    { state: 'sending', to: 'host-b:agent-b', task: 't1', text: null },
+  ]);
+  send(new Date().toISOString(), 'ready');
+  expect(await letters('completed')).toMatchObject([
+    { state: 'accepted', to: 'host-b:agent-b', task: 't1', text: 'ready' },
+  ]);
 });

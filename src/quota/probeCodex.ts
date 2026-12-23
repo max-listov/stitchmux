@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { codexPlanLimits } from '../runtime/planLimits.ts';
 import type { MachineConfig } from '../types.ts';
+import { isRecord } from '../util/record.ts';
 import {
   childEnv,
   clean,
@@ -37,7 +38,9 @@ async function codexRpc<T>(
   const releasePipesSoon = (): void => {
     if (releaseTimer !== undefined) return;
     releaseTimer = setTimeout(() => {
-      void reader.cancel().catch(() => {});
+      void reader.cancel().catch(() => {
+        // the pipe may have closed by itself
+      });
     }, KILLED_PIPES_GRACE_MS);
   };
   const killProcess = (scheduleRelease: boolean): void => {
@@ -71,13 +74,15 @@ async function codexRpc<T>(
           const line = buffer.slice(0, newline);
           buffer = buffer.slice(newline + 1);
           try {
-            const message = JSON.parse(line) as { id?: number; result?: unknown; error?: unknown };
-            if (message.id === id) {
-              if (message.error !== undefined) throw new Error('the server refused the request');
+            const message: unknown = JSON.parse(line);
+            if (isRecord(message) && message.id === id) {
+              if (message.error !== undefined)
+                throw new Error('the server refused the request');
               return message.result;
             }
           } catch (error) {
-            if (error instanceof Error && error.message.startsWith('the server')) throw error;
+            if (error instanceof Error && error.message.startsWith('the server'))
+              throw error;
           }
           continue;
         }
@@ -115,8 +120,12 @@ async function codexRpc<T>(
       // ignore already-closed stdin
     }
     killProcess(false);
-    await reader.cancel().catch(() => {});
-    await proc.exited.catch(() => {});
+    await reader.cancel().catch(() => {
+      // the pipe may have closed by itself
+    });
+    await proc.exited.catch(() => {
+      // only the end matters here, not how it ended
+    });
   }
 }
 
@@ -137,7 +146,8 @@ export async function probeCodex(
   signal?: AbortSignal,
   opts?: { timeoutMs?: number },
 ): Promise<ProbeOutcome> {
-  if (m.codexBin === undefined) return { ok: false, error: 'no codex executable is configured' };
+  if (m.codexBin === undefined)
+    return { ok: false, error: 'no codex executable is configured' };
   const bin = m.codexBin;
   try {
     return await codexRpc(
@@ -175,7 +185,9 @@ export async function probeCodex(
         const rawLimits = codexPlanLimits(limitsRaw, Date.now(), 'probe');
         const resolvedPlan = rawLimits.plan ?? plan;
         const limits =
-          rawLimits.plan === resolvedPlan ? rawLimits : { ...rawLimits, plan: resolvedPlan };
+          rawLimits.plan === resolvedPlan
+            ? rawLimits
+            : { ...rawLimits, plan: resolvedPlan };
         return {
           ok: true,
           label,

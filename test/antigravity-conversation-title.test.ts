@@ -10,7 +10,10 @@ import {
 } from '../src/agent/antigravity/subagentDb.ts';
 import { servicePrincipal } from '../src/chat/identity.ts';
 import { discoverExternalControl } from '../src/control/adopt.ts';
-import { discoverAntigravity, discoverAntigravityOne } from '../src/external/antigravity.ts';
+import {
+  discoverAntigravity,
+  discoverAntigravityOne,
+} from '../src/external/antigravity.ts';
 import { makeApiTestEnv, makeExternal } from './helpers/antigravityAdoptApiFixture.ts';
 import {
   createSummariesDb,
@@ -61,7 +64,9 @@ describe('Antigravity conversation titles', () => {
         [NAMED, 'Monet Wallet Control Error'],
         [UNNAMED, null],
       ]);
-      expect(getAntigravityConversation(dir, NAMED)?.title).toBe('Monet Wallet Control Error');
+      expect(getAntigravityConversation(dir, NAMED)?.title).toBe(
+        'Monet Wallet Control Error',
+      );
     });
   });
 
@@ -99,7 +104,11 @@ describe('Antigravity conversation titles', () => {
     const env = makeApiTestEnv();
     try {
       const rows = [
-        makeExternal({ threadId: NAMED, dir: env.allowedDir, title: 'Monet Wallet Control Error' }),
+        makeExternal({
+          threadId: NAMED,
+          dir: env.allowedDir,
+          title: 'Monet Wallet Control Error',
+        }),
         makeExternal({ threadId: UNNAMED, dir: env.allowedDir }),
       ];
       const result = await discoverExternalControl(

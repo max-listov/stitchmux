@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
 import { z } from 'zod';
 import { searchJournalPath } from '../config/paths.ts';
+import { processEnv } from '../env.ts';
 import { externalSessionKey } from '../external/keys.ts';
 import type { MachineConfig } from '../types.ts';
-import { appendJsonl, readJsonl, rotateBySize, UNREADABLE } from '../util/jsonl.ts';
+import { appendJsonl, jsonlReader, rotateBySize, UNREADABLE } from '../util/jsonl.ts';
 import { log } from '../util/log.ts';
 import { CorpusSearchJsonSchema } from './corpusSearchSchema.ts';
 import type { SearchFrame } from './searchFrames.ts';
@@ -24,8 +25,8 @@ const MAX_BYTES = 8 * 1024 * 1024;
 const KEEP = 2;
 
 /** Which of the questions `search` answers was asked. */
-export const SearchModeSchema = z.enum(['lines', 'map', 'outline', 'receipts']);
-export type SearchMode = z.infer<typeof SearchModeSchema>;
+const SearchModeSchema = z.enum(['lines', 'map', 'outline', 'receipts']);
+type SearchMode = z.infer<typeof SearchModeSchema>;
 
 export const SearchJournalEntrySchema = z.strictObject({
   at: z.iso.datetime(),
@@ -47,7 +48,7 @@ export type SearchJournalEntry = z.infer<typeof SearchJournalEntrySchema>;
 type Answer = Pick<SearchJournalEntry, 'query' | 'machines' | 'total'>;
 
 /** The question an answer is to: its query says all of it except the map, which only a command draws. */
-export function searchMode(query: Answer['query'], map: boolean): SearchMode {
+function searchMode(query: Answer['query'], map: boolean): SearchMode {
   if (query.receipts === true) return 'receipts';
   if (query.pattern === null) return 'outline';
   return map ? 'map' : 'lines';
@@ -60,12 +61,13 @@ export function searchMode(query: Answer['query'], map: boolean): SearchMode {
  */
 export function commandCaller(
   machine: string,
-  env: NodeJS.ProcessEnv = process.env,
+  env: NodeJS.ProcessEnv = processEnv,
 ): string | null {
   if (env.STITCHMUX_SESSION) return `${machine}:${env.STITCHMUX_SESSION}`;
   if (env.CLAUDE_CODE_SESSION_ID)
     return externalSessionKey('claude', machine, env.CLAUDE_CODE_SESSION_ID);
-  if (env.CODEX_THREAD_ID) return externalSessionKey('codex', machine, env.CODEX_THREAD_ID);
+  if (env.CODEX_THREAD_ID)
+    return externalSessionKey('codex', machine, env.CODEX_THREAD_ID);
   return null;
 }
 
@@ -99,7 +101,10 @@ export function journalEntry(input: JournalInput): SearchJournalEntry {
  * must not turn that answer into a failure — so the loss is said in the log, where `doctor` and a
  * person reading it find it, and the caller keeps the answer.
  */
-export function journalSearch(m: Pick<MachineConfig, 'stateDir'>, entry: SearchJournalEntry): void {
+export function journalSearch(
+  m: Pick<MachineConfig, 'stateDir'>,
+  entry: SearchJournalEntry,
+): void {
   const path = searchJournalPath(m);
   try {
     rotateBySize(path, MAX_BYTES, KEEP);
@@ -110,14 +115,14 @@ export function journalSearch(m: Pick<MachineConfig, 'stateDir'>, entry: SearchJ
 }
 
 /** A line that is not JSON, or not a journal line, keeps its place so the report can count it. */
-const JOURNAL = {
+const readJournal = jsonlReader({
   label: 'search-journal',
   badLine: 'hole',
   decode: (raw: unknown): SearchJournalEntry | typeof UNREADABLE => {
     if (raw === UNREADABLE) return UNREADABLE;
     return SearchJournalEntrySchema.safeParse(raw).data ?? UNREADABLE;
   },
-} as const;
+});
 
 export interface JournalRead {
   entries: SearchJournalEntry[];
@@ -139,7 +144,7 @@ export function readSearchJournal(
   const entries: SearchJournalEntry[] = [];
   let unreadable = 0;
   for (const file of files) {
-    for (const row of readJsonl(file, JOURNAL)) {
+    for (const row of readJournal(file)) {
       if (row === UNREADABLE) {
         unreadable++;
         continue;

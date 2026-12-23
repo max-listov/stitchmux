@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { present } from './helpers/present.ts';
 
 /**
  * A real stdio MCP service, built by the framework's own `createStdioMcpServer` from a contract.
@@ -36,7 +37,7 @@ export function stdioService(source: string): { command: string; args: string[] 
   roots.push(root);
   const path = join(root, 'server.ts');
   writeFileSync(path, source);
-  return { command: bun as string, args: [path] };
+  return { command: present(bun, 'bun'), args: [path] };
 }
 
 export const TASKS = `

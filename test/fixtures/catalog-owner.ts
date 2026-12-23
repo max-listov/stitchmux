@@ -5,7 +5,8 @@ import { MachineConfigSchema } from '../../src/config/machineSchema.ts';
 
 const root = process.argv[2];
 const executable = process.argv[3];
-if (!root || !executable) throw new Error('Catalog owner fixture requires root and executable');
+if (!root || !executable)
+  throw new Error('Catalog owner fixture requires root and executable');
 const machine = MachineConfigSchema.parse({
   claudeBin: '/bin/false',
   tmuxBin: '/bin/false',

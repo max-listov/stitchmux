@@ -23,7 +23,7 @@ export const ExternalOriginSchema = z.enum([
 ]);
 export const ExternalStorageSchema = z.enum(['stored', 'missing', 'unknown']);
 export const WriterEvidenceSchema = z.enum(['observed', 'none-observed', 'unknown']);
-export const WriterRuntimeKindSchema = z.enum([
+const WriterRuntimeKindSchema = z.enum([
   'managed',
   'dedicated-cli',
   'desktop',

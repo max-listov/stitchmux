@@ -34,28 +34,38 @@ const mailbox = defineMailbox<RuntimeMcpRequest, { server: string; status: strin
   },
   settle: (receipt, snapshot) => {
     if (receipt.phase === 'failed')
-      throw refusals.errors.UNAVAILABLE({ message: receipt.reason ?? 'The runtime refused' });
+      throw refusals.errors.UNAVAILABLE({
+        message: receipt.reason ?? 'The runtime refused',
+      });
     if (receipt.phase !== 'complete') return undefined;
     // The status the session publishes afterwards, not the fact that a request completed: a
     // reconnect that the runtime accepted and that then failed is not a working server.
     return {
       server: receipt.server,
       status:
-        snapshot()?.mcpServers?.find((server) => server.name === receipt.server)?.status ??
-        'unknown',
+        snapshot()?.mcpServers?.find((server) => server.name === receipt.server)
+          ?.status ?? 'unknown',
     };
   },
-  mismatch: () => refusals.errors.IDENTITY_MISMATCH({ message: 'The MCP request was replaced' }),
+  mismatch: () =>
+    refusals.errors.IDENTITY_MISMATCH({ message: 'The MCP request was replaced' }),
 });
 
 export const readRuntimeMcpRequest = (m: MachineConfig, s: Session) => mailbox.read(m, s);
-export const writeRuntimeMcpRequest = (m: MachineConfig, s: Session, value: RuntimeMcpRequest) =>
-  mailbox.write(m, s, value);
+export const writeRuntimeMcpRequest = (
+  m: MachineConfig,
+  s: Session,
+  value: RuntimeMcpRequest,
+) => mailbox.write(m, s, value);
 
 export async function requestRuntimeMcp(
   m: MachineConfig,
   s: Session,
-  input: { operationId: string; server: string; action: 'enable' | 'disable' | 'reconnect' },
+  input: {
+    operationId: string;
+    server: string;
+    action: 'enable' | 'disable' | 'reconnect';
+  },
   signal: AbortSignal,
 ): Promise<{ server: string; status: string }> {
   return mailbox.request(
@@ -66,7 +76,9 @@ export async function requestRuntimeMcp(
       // Refused against what the session actually has: naming a server it never loaded would ask
       // the runtime about something that does not exist and report the silence as success.
       if (!snapshot.mcpServers?.some((server) => server.name === input.server))
-        throw refusals.errors.UNSUPPORTED({ message: 'This session has no such MCP server' });
+        throw refusals.errors.UNSUPPORTED({
+          message: 'This session has no such MCP server',
+        });
       return {
         operationId: input.operationId,
         generation,

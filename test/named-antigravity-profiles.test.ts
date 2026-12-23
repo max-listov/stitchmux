@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import {
   cachedAntigravityTier,
   freshHostCatalog,
@@ -35,7 +36,7 @@ import {
 } from '../src/config/antigravityProfileSchema.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import { discoverTargets } from '../src/quota/discover.ts';
-import { probeAntigravity } from '../src/quota/probe.ts';
+import { probeAntigravity } from '../src/quota/probeAntigravity.ts';
 import { appendSession } from '../src/session/registry.ts';
 import { SessionSchema } from '../src/session/schema.ts';
 import { sessionProfileKey } from '../src/session/sleep/profilePolicy.ts';
@@ -108,9 +109,15 @@ test('named Antigravity profiles pin directory + accountDigest, enforce >= 1.5.1
   });
 
   try {
-    expect(namedAntigravityProfiles(m).map((p) => p.name)).toEqual(['default', '2', 'custom']);
+    expect(namedAntigravityProfiles(m).map((p) => p.name)).toEqual([
+      'default',
+      '2',
+      'custom',
+    ]);
     expect(() =>
-      namedAntigravityProfiles({ antigravityProfiles: { default: { dataDir: secondDir } } }),
+      namedAntigravityProfiles({
+        antigravityProfiles: { default: { dataDir: secondDir } },
+      }),
     ).toThrow(/Ambiguous/);
 
     const binding = selectAntigravityProfile(m, '2', { home: root });
@@ -193,13 +200,24 @@ test('named Antigravity profiles pin directory + accountDigest, enforce >= 1.5.1
       nativeSession: { runtime: 'antigravity', id: nativeId, version: '1.5.18' },
     });
     expect(antigravityTranscriptPath(sDefault, m)).toBe(
-      join(defaultDir, 'brain', nativeId, '.system_generated', 'logs', 'transcript.jsonl'),
+      join(
+        defaultDir,
+        'brain',
+        nativeId,
+        '.system_generated',
+        'logs',
+        'transcript.jsonl',
+      ),
     );
     expect(antigravityTranscriptPath(sSecond, m)).toBe(
       join(secondDir, 'brain', nativeId, '.system_generated', 'logs', 'transcript.jsonl'),
     );
-    expect(sessionProfileKey(sDefault, m, root)).toEqual({ key: `antigravity:${defaultDir}` });
-    expect(sessionProfileKey(sSecond, m, root)).toEqual({ key: `antigravity:${secondDir}` });
+    expect(sessionProfileKey(sDefault, m, root)).toEqual({
+      key: `antigravity:${defaultDir}`,
+    });
+    expect(sessionProfileKey(sSecond, m, root)).toEqual({
+      key: `antigravity:${secondDir}`,
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -304,7 +322,10 @@ console.log(JSON.stringify({
   try {
     // 1. Quota discovery finds default and signed-in profile 2 (not unsigned 3).
     const targets = discoverTargets(m, [], { scan: true, home });
-    expect(targets.map((t) => t.key)).toEqual(['antigravity:default', `antigravity:${secondDir}`]);
+    expect(targets.map((t) => t.key)).toEqual([
+      'antigravity:default',
+      `antigravity:${secondDir}`,
+    ]);
 
     const [t1, t2] = targets;
     expect(t1).toBeDefined();
@@ -336,10 +357,13 @@ console.log(JSON.stringify({
 
     const listRes = await runCli('profiles', 'list', '--agent', 'antigravity', '--json');
     expect(listRes.code).toBe(0);
-    const listed = JSON.parse(listRes.stdout) as { name: string; email: string | null }[];
+    const listed = z
+      .array(z.looseObject({ name: z.string(), email: z.string().nullable() }))
+      .parse(JSON.parse(listRes.stdout));
     // On macOS, default authenticates via Keychain rather than antigravity-oauth-token, so without
     // a stored quota record from a live probe its email stays null rather than reading the file.
-    const expectedDefaultEmail = process.platform === 'darwin' ? null : 'one@example.test';
+    const expectedDefaultEmail =
+      process.platform === 'darwin' ? null : 'one@example.test';
     expect(listed.map((p) => [p.name, p.email])).toEqual([
       ['default', expectedDefaultEmail],
       ['2', 'two@example.test'],
@@ -378,7 +402,14 @@ console.log(JSON.stringify({
     // Login creates missing thirdDir and runs `agy acp --app_data_dir antigravity-cli-3 --login`
     // with AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 and real HOME preserved.
     expect(existsSync(thirdDir)).toBe(false);
-    const login3 = await runCli('profiles', 'login', '--agent', 'antigravity', '--profile', '3');
+    const login3 = await runCli(
+      'profiles',
+      'login',
+      '--agent',
+      'antigravity',
+      '--profile',
+      '3',
+    );
     expect(login3.code).toBe(0);
     expect(existsSync(thirdDir)).toBe(true);
     expect(login3.stdout).toContain('Logged in as three@example.test.');
@@ -386,13 +417,24 @@ console.log(JSON.stringify({
     const calls = readFileSync(invocations, 'utf8')
       .trim()
       .split('\n')
-      .map(
-        (line) => JSON.parse(line) as { args: string[]; forceFile: string | null; home: string },
+      .map((line) =>
+        z
+          .looseObject({
+            args: z.array(z.string()),
+            forceFile: z.string().nullable(),
+            home: z.string(),
+          })
+          .parse(JSON.parse(line)),
       );
     const loginCall = calls.at(-1);
     expect(loginCall?.forceFile).toBe('1');
     expect(loginCall?.home).toBe(home);
-    expect(loginCall?.args).toEqual(['acp', '--app_data_dir', 'antigravity-cli-3', '--login']);
+    expect(loginCall?.args).toEqual([
+      'acp',
+      '--app_data_dir',
+      'antigravity-cli-3',
+      '--login',
+    ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -542,17 +584,27 @@ process.stdin.on('data', (chunk) => {
     const binding = selectAntigravityProfile(m, '2');
     const secProfileId = antigravityProfileId(binding);
     expect(secProfileId).not.toBe('default');
-    expect(existsSync(join(stateDir, 'native-runtime', 'antigravity-host-models.json'))).toBe(true);
     expect(
-      existsSync(join(stateDir, 'native-runtime', `antigravity-host-models-${secProfileId}.json`)),
+      existsSync(join(stateDir, 'native-runtime', 'antigravity-host-models.json')),
     ).toBe(true);
-    expect(freshHostCatalog(m, Date.now(), 'default')?.models[0]?.id).toBe('gemini-default-tier');
-    expect(freshHostCatalog(m, Date.now(), secProfileId)?.models[0]?.id).toBe('gemini-second-tier');
-    expect(cachedAntigravityTier(m, 'default')).toBe('Google AI Ultra');
+    expect(
+      existsSync(
+        join(stateDir, 'native-runtime', `antigravity-host-models-${secProfileId}.json`),
+      ),
+    ).toBe(true);
+    expect(freshHostCatalog(m, Date.now(), 'default')?.models[0]?.id).toBe(
+      'gemini-default-tier',
+    );
+    expect(freshHostCatalog(m, Date.now(), secProfileId)?.models[0]?.id).toBe(
+      'gemini-second-tier',
+    );
+    expect(cachedAntigravityTier(m, 'default')).toBe('Google AI Ultra 5x');
     expect(cachedAntigravityTier(m, secProfileId)).toBe('Google AI Pro');
 
     // Remove the host cache file to verify cachedAntigravityTier also reads from a live session's models.json.
-    rmSync(join(stateDir, 'native-runtime', `antigravity-host-models-${secProfileId}.json`));
+    rmSync(
+      join(stateDir, 'native-runtime', `antigravity-host-models-${secProfileId}.json`),
+    );
     expect(cachedAntigravityTier(m, secProfileId)).toBeNull();
 
     const session = makeSession({
@@ -572,7 +624,11 @@ process.stdin.on('data', (chunk) => {
     const spawns = readFileSync(spawnLog, 'utf8')
       .trim()
       .split('\n')
-      .map((line) => JSON.parse(line) as { args: string[]; forceFile: string | null });
+      .map((line) =>
+        z
+          .looseObject({ args: z.array(z.string()), forceFile: z.string().nullable() })
+          .parse(JSON.parse(line)),
+      );
     expect(spawns).toHaveLength(3);
     expect(spawns[0]?.forceFile).toBeNull();
     expect(spawns[0]?.args).toContain('ag-default');

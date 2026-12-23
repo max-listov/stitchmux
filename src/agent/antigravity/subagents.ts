@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { isAntigravityProfileBinding } from '../../config/antigravityProfileSchema.ts';
 import type { RuntimeSubagent } from '../../runtime/projectionSchema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
-import { isRecord, str } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
+import { str } from '../transcript/normalize.ts';
 import { antigravityProfileDataDir } from './namedProfiles.ts';
 import { decodeAntigravityArgs } from './plan.ts';
 import { antigravityDataDir } from './preflight.ts';
@@ -14,21 +15,6 @@ import {
   isDescendantInDb,
 } from './subagentDb.ts';
 import { readAntigravitySwarmMembers } from './swarm.ts';
-
-export {
-  ANTIGRAVITY_UUID_RE,
-  type AntigravityConversationSummaryRow,
-  type AntigravityIdleCheck,
-  antigravitySummariesDbPath,
-  inspectAntigravityConversationIdle,
-  isDescendantInDb,
-  listAntigravityConversations,
-  mapSubagentState,
-  querySubagentStatesById,
-  querySubagentsFromDb,
-  type SubagentDbRow,
-  subagentDbStamp,
-} from './subagentDb.ts';
 
 const CONVERSATION_ID_RE =
   /"?conversationId"?\s*[:=]\s*"?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"?/i;
@@ -94,7 +80,10 @@ export class SubagentMetaTracker {
     const meta = this.pending.get(callId);
     this.pending.delete(callId);
     if (childId !== null) {
-      this.known.set(childId, meta ?? { role: null, typeName: null, model: null, startedAt: null });
+      this.known.set(
+        childId,
+        meta ?? { role: null, typeName: null, model: null, startedAt: null },
+      );
     }
   }
 }
@@ -121,8 +110,18 @@ export function subagentTranscriptStamp(transcriptPath: string | null): string {
 }
 
 /** Path to a conversation's JSONL transcript under a profile data directory. */
-export function antigravityChildTranscriptPath(dataDir: string, conversationId: string): string {
-  return join(dataDir, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+export function antigravityChildTranscriptPath(
+  dataDir: string,
+  conversationId: string,
+): string {
+  return join(
+    dataDir,
+    'brain',
+    conversationId,
+    '.system_generated',
+    'logs',
+    'transcript.jsonl',
+  );
 }
 
 /** Extract a spawned subagent `conversationId` UUID from an `invoke_subagent` result payload. */
@@ -134,7 +133,8 @@ export function extractSubagentConversationId(output: unknown): string | null {
   }
   if (isRecord(output)) {
     const direct = str(output.conversationId) ?? str(output.conversation_id);
-    if (direct && ANTIGRAVITY_UUID_RE.test(direct.toLowerCase())) return direct.toLowerCase();
+    if (direct && ANTIGRAVITY_UUID_RE.test(direct.toLowerCase()))
+      return direct.toLowerCase();
   }
   try {
     const serialized = JSON.stringify(output);
@@ -188,7 +188,8 @@ export function extractSubagentInvocationsFromTranscript(
       for (const call of calls) {
         if (!isRecord(call)) continue;
         const name = str(call.name) ?? str(call.tool_name) ?? '';
-        const callId = str(call.id) ?? str(call.call_id) ?? str(call.tool_call_id) ?? null;
+        const callId =
+          str(call.id) ?? str(call.call_id) ?? str(call.tool_call_id) ?? null;
         const decoded =
           name === 'invoke_subagent'
             ? decodeAntigravityArgs(call.arguments ?? call.args ?? call.input)
@@ -198,7 +199,9 @@ export function extractSubagentInvocationsFromTranscript(
           callId,
           name,
           role: rec ? ((str(rec.Role) ?? str(rec.role))?.slice(0, 256) ?? null) : null,
-          typeName: rec ? ((str(rec.TypeName) ?? str(rec.typeName))?.slice(0, 128) ?? null) : null,
+          typeName: rec
+            ? ((str(rec.TypeName) ?? str(rec.typeName))?.slice(0, 128) ?? null)
+            : null,
           model: rec ? ((str(rec.Model) ?? str(rec.model))?.slice(0, 128) ?? null) : null,
           startedAt: createdAt,
         });
@@ -209,7 +212,9 @@ export function extractSubagentInvocationsFromTranscript(
       const resultCallId = str(entry.tool_call_id) ?? str(entry.call_id) ?? null;
       const childId = extractSubagentConversationId(entry.content);
       let matchIndex =
-        resultCallId !== null ? pending.findIndex((item) => item.callId === resultCallId) : -1;
+        resultCallId !== null
+          ? pending.findIndex((item) => item.callId === resultCallId)
+          : -1;
       if (matchIndex < 0 && childId !== null && pending[0]?.name !== 'invoke_subagent') {
         matchIndex = pending.findIndex((item) => item.name === 'invoke_subagent');
       }
@@ -233,7 +238,11 @@ export function extractSubagentInvocationsFromTranscript(
 
 export type AntigravitySubagentResolution =
   | { ok: true; path: string; childId: string }
-  | { ok: false; reason: 'invalid-id' | 'parent-absent' | 'not-descendant'; message: string };
+  | {
+      ok: false;
+      reason: 'invalid-id' | 'parent-absent' | 'not-descendant';
+      message: string;
+    };
 
 function isDescendantInTranscripts(
   dataDir: string,
@@ -250,7 +259,8 @@ function isDescendantInTranscripts(
   for (const childId of invocations.keys()) {
     if (visited.has(childId)) continue;
     visited.add(childId);
-    if (isDescendantInTranscripts(dataDir, childId, targetChildId, depth + 1, visited)) return true;
+    if (isDescendantInTranscripts(dataDir, childId, targetChildId, depth + 1, visited))
+      return true;
   }
   return false;
 }
@@ -268,7 +278,10 @@ export function isManagedAntigravityDescendant(
 ): boolean {
   const normalizedParent = parentId.toLowerCase();
   const normalizedChild = childId.toLowerCase();
-  if (!ANTIGRAVITY_UUID_RE.test(normalizedChild) || !ANTIGRAVITY_UUID_RE.test(normalizedParent)) {
+  if (
+    !ANTIGRAVITY_UUID_RE.test(normalizedChild) ||
+    !ANTIGRAVITY_UUID_RE.test(normalizedParent)
+  ) {
     return false;
   }
   if (normalizedChild === normalizedParent) return true;
@@ -343,7 +356,9 @@ export function checkAntigravitySleepChildren(
   session: Pick<Session, 'nativeSession' | 'profile'>,
   liveSubagents?: readonly RuntimeSubagent[],
 ): { readonly blocked: boolean; readonly count: number | null; readonly state: string } {
-  const liveWorking = (liveSubagents ?? []).filter((sub) => sub.state === 'working').length;
+  const liveWorking = (liveSubagents ?? []).filter(
+    (sub) => sub.state === 'working',
+  ).length;
   const nativeId = session.nativeSession?.id;
   if (!nativeId) {
     return {
@@ -371,7 +386,11 @@ export function checkAntigravitySleepChildren(
   // when neither SQLite nor `swarm/members.json` already holds an authoritative record for that id.
   const unconfirmedLiveWorking = (liveSubagents ?? []).filter((sub) => {
     const id = sub.conversationId.toLowerCase();
-    return sub.state === 'working' && !check.observedDescendantIds.has(id) && !swarmById.has(id);
+    return (
+      sub.state === 'working' &&
+      !check.observedDescendantIds.has(id) &&
+      !swarmById.has(id)
+    );
   }).length;
   let uncountedWorkingSwarm = 0;
   for (const id of workingSwarmIds) {

@@ -26,7 +26,11 @@ test('the daemon publishes the control service declaration once it serves, and w
   roots.push(root);
   const services = join(root, 'services');
   grantCallers(services, [{ caller: 'host-b', scope: { kind: 'service-read' } }]);
-  const m = makeMachine({ stateDir: root, rcPrefix: 'host-a', ...declaredServiceConfig(services) });
+  const m = makeMachine({
+    stateDir: root,
+    rcPrefix: 'host-a',
+    ...declaredServiceConfig(services),
+  });
   const config = join(root, 'machine.json');
   writeFileSync(config, `${JSON.stringify(m)}\n`);
   process.env.STITCHMUX_CONFIG = config;
@@ -54,7 +58,9 @@ test('a daemon without a service directory declares nothing', async () => {
   const { application } = createDaemonApplication(m, still);
   const started = await application.start();
   try {
-    expect(started.resources.some((resource) => resource.id === 'wire-declaration')).toBe(false);
+    expect(started.resources.some((resource) => resource.id === 'wire-declaration')).toBe(
+      false,
+    );
   } finally {
     await application.shutdown({ gracePeriodMs: 1_000, forceTimeoutMs: 1_000 });
   }

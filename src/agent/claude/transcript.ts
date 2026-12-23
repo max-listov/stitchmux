@@ -1,4 +1,5 @@
 import type { TranscriptKind, TranscriptMessage, TranscriptRole } from '../../types.ts';
+import { type ChangedFile, claudeChanges } from '../transcript/changedFiles.ts';
 import { transcriptEntries } from '../transcript/lines.ts';
 import type {
   TranscriptAgent,
@@ -14,9 +15,11 @@ import {
   str,
 } from '../transcript/normalize.ts';
 import { resultSummary } from '../transcript/toolSummary.ts';
+import { NO_TURN, type ParseSource } from '../transcript/turns.ts';
 import { contentItems, queuedCommand } from './content.ts';
 import { imageDescriptor, resultImages } from './images.ts';
 import { readSubagentFacts, subagentFile } from './subagent.ts';
+import { claudeTurnMark } from './turns.ts';
 
 // Claude Code transcript parser. Entry shape (one per JSONL line):
 //   { type:"assistant"|"user"|…, message:{ role, content:[…], usage }, uuid, timestamp, … }
@@ -41,7 +44,10 @@ function kindFor(item: Record<string, unknown>): TranscriptKind {
   }
 }
 
-function roleFor(entry: Record<string, unknown>, item: Record<string, unknown>): TranscriptRole {
+function roleFor(
+  entry: Record<string, unknown>,
+  item: Record<string, unknown>,
+): TranscriptRole {
   if (str(item.type) === 'tool_result') return 'tool';
   // A queued prompt has no message of its own; it is what will be said to the model as the user.
   if (queuedCommand(entry) !== null) return 'user';
@@ -84,12 +90,20 @@ function textFor(item: Record<string, unknown>): string {
   }
 }
 
+/** Who answered. The client's own words in the place of an answer name no model. */
+function modelOf(entry: Record<string, unknown>): string | null {
+  const model = entry.type === 'assistant' ? str(rec(entry.message)?.model) : null;
+  return model === null || model === '' || model === '<synthetic>' ? null : model;
+}
+
 /** What the source said this answer cost. Absent fields stay null: unknown is not zero. */
 export function usageOf(entry: Record<string, unknown>): TranscriptUsage | null {
   const usage = rec(rec(entry.message)?.usage);
   if (!usage) return null;
-  const value = (key: string): number | null =>
-    typeof usage[key] === 'number' ? Math.max(0, Math.trunc(usage[key] as number)) : null;
+  const value = (key: string): number | null => {
+    const count = usage[key];
+    return typeof count === 'number' ? Math.max(0, Math.trunc(count)) : null;
+  };
   return {
     inputTokens: value('input_tokens'),
     outputTokens: value('output_tokens'),
@@ -102,6 +116,7 @@ export function usageOf(entry: Record<string, unknown>): TranscriptUsage | null 
 // its originating tool_call's input (full content, before any display clip).
 interface RawResult {
   images: TranscriptImage[];
+  changes: ChangedFile[];
   content: string;
   isError: boolean;
   /** When the result line was written: the call's end. */
@@ -135,13 +150,19 @@ function tagged(text: string, tag: string): string | null {
 }
 
 /** The notification's fields when this user text is one; null for any other text. */
-function notificationOf(text: string): { toolUseId: string; notification: Notification } | null {
+function notificationOf(
+  text: string,
+): { toolUseId: string; notification: Notification } | null {
   if (!NOTIFICATION.test(text)) return null;
   const toolUseId = tagged(text, 'tool-use-id');
   if (!toolUseId) return null;
   return {
     toolUseId,
-    notification: { at: null, status: tagged(text, 'status'), result: tagged(text, 'result') },
+    notification: {
+      at: null,
+      status: tagged(text, 'status'),
+      result: tagged(text, 'result'),
+    },
   };
 }
 
@@ -161,13 +182,13 @@ function plural(n: number, one: string): string {
   return `${n} ${one}${n === 1 ? '' : 's'}`;
 }
 
-export function parse(
+export function parseClaudeTranscript(
   lines: string[],
   startLine: number,
   textLimit: number = DEFAULT_TEXT_LIMIT,
   endLine?: number,
   baseLine = 1,
-  source?: { path: string },
+  source?: ParseSource,
 ): TranscriptMessage[] {
   const out: TranscriptMessage[] = [];
   const callInput = new Map<string, Record<string, unknown> | null>(); // call-id → tool_use input
@@ -175,7 +196,13 @@ export function parse(
   const results = new Map<string, RawResult>(); // call-id → raw tool_result
   const spawns = new Map<string, Spawn>(); // call-id → the agent that call spawned
   const notifications = new Map<string, Notification>(); // call-id → how its agent stopped
+  let { turnId } = source?.turn ?? NO_TURN;
   for (const { seq, entry } of transcriptEntries(lines, startLine, endLine, baseLine)) {
+    const mark = claudeTurnMark(entry, seq, source?.steers);
+    if (mark !== null)
+      turnId = mark.kind === 'steer' ? (turnId ?? mark.turnId) : mark.turnId;
+    const model = modelOf(entry);
+    const answerId = entry.type === 'assistant' ? str(rec(entry.message)?.id) : null;
     const entryUuid = str(entry.uuid) ?? String(seq);
     const createdAt = str(entry.timestamp);
     const spawn = spawnOf(entry);
@@ -188,6 +215,7 @@ export function parse(
       let callId = str(item.id) ?? str(item.tool_use_id);
       const rawInput = rec(item.input);
       const images = kind === 'tool_result' ? resultImages(item, entryUuid, key) : [];
+      const changes = kind === 'tool_result' ? claudeChanges(entry.toolUseResult) : [];
       if (kind === 'tool_call' && callId) {
         callInput.set(callId, rawInput);
         callName.set(callId, str(item.name) ?? 'tool');
@@ -198,6 +226,7 @@ export function parse(
           content: flattenContent(item.content) ?? '',
           isError: item.is_error === true,
           at: createdAt,
+          changes,
         });
         if (spawn) spawns.set(callId, spawn);
       }
@@ -206,7 +235,11 @@ export function parse(
       // and the call it answers is named in its first lines. The message keeps the call's id so a
       // consumer can join the two without parsing the tags itself.
       let title: string | null = null;
-      if (kind === 'message' && roleFor(entry, item) === 'user' && NOTIFICATION.test(text0)) {
+      if (
+        kind === 'message' &&
+        roleFor(entry, item) === 'user' &&
+        NOTIFICATION.test(text0)
+      ) {
         title = 'task-notification';
         const notified = notificationOf(text0);
         if (notified) {
@@ -214,13 +247,17 @@ export function parse(
           notifications.set(callId, { ...notified.notification, at: createdAt });
         }
       }
-      if (!(kind === 'tool_call' || kind === 'image' || (text !== null && text !== ''))) return;
+      if (!(kind === 'tool_call' || kind === 'image' || (text !== null && text !== '')))
+        return;
       out.push({
         id: `${entryUuid}:${key}`,
         seq,
         createdAt,
         role: roleFor(entry, item),
         kind,
+        turnId,
+        ...(model === null ? {} : { model, provider: 'claude' }),
+        ...(answerId === null ? {} : { answerId }),
         text,
         title:
           kind === 'tool_call'
@@ -230,7 +267,9 @@ export function parse(
               : title,
         toolName: kind === 'tool_call' ? str(item.name) : null,
         toolCallId: callId,
-        status: item.is_error === true ? 'error' : null,
+        // What the API refused with is stored in the place of an answer, and nobody answered.
+        status:
+          item.is_error === true || entry.isApiErrorMessage === true ? 'error' : null,
         rawType: str(item.type) ?? str(entry.type),
         done: false,
         result: null,
@@ -242,6 +281,7 @@ export function parse(
             : null,
         resultText: null,
         ...(images.length > 0 ? { resultImages: images } : {}),
+        ...(changes.length > 0 ? { changes } : {}),
         image: kind === 'image' ? imageDescriptor(item, entryUuid, key) : null,
         // Carried on the message rather than only counted for the context window: the numbers were
         // read and thrown away in the same breath, so nobody could say what a turn cost.
@@ -254,7 +294,7 @@ export function parse(
   return foldResults(out, callInput, callName, results, textLimit, {
     spawns,
     notifications,
-    source,
+    session: source?.path,
   });
 }
 
@@ -270,10 +310,11 @@ function spawnedAgent(
   spawn: Spawn,
   input: Record<string, unknown> | null,
   notification: Notification | undefined,
-  source: { path: string } | undefined,
+  /** The session's own transcript, which those of its agents are beside. */
+  session: string | undefined,
 ): { agent: TranscriptAgent; report: string | null } {
-  const path = source ? subagentFile(source.path, spawn.agentId) : null;
-  const facts = path ? readSubagentFacts(path) : null;
+  const path = session === undefined ? null : subagentFile(session, spawn.agentId);
+  const facts = path ? readSubagentFacts(path, parseClaudeTranscript) : null;
   const finished = notification !== undefined || facts?.idle === true;
   return {
     agent: {
@@ -304,7 +345,7 @@ function foldResults(
   agents: {
     spawns: Map<string, Spawn>;
     notifications: Map<string, Notification>;
-    source: { path: string } | undefined;
+    session: string | undefined;
   },
 ): TranscriptMessage[] {
   const folded = new Set<string>(); // call-ids whose result got absorbed
@@ -313,12 +354,13 @@ function foldResults(
     const r = results.get(m.toolCallId);
     if (!r) continue; // still running → stays pending (done:false)
     if (r.images.length > 0) m.resultImages = r.images;
+    if (r.changes.length > 0) m.changes = r.changes;
     const input = callInput.get(m.toolCallId) ?? null;
     folded.add(m.toolCallId);
     const spawn = agents.spawns.get(m.toolCallId);
     if (spawn) {
       const notification = agents.notifications.get(m.toolCallId);
-      const { agent, report } = spawnedAgent(spawn, input, notification, agents.source);
+      const { agent, report } = spawnedAgent(spawn, input, notification, agents.session);
       m.agent = agent;
       // An asynchronous launch receipt is not the call's outcome: the call stays open as long as
       // the agent works, and closes on the agent's report — or on the receipt, when the runtime
@@ -333,9 +375,12 @@ function foldResults(
       const stopped = notification?.status ?? null;
       m.done = true;
       m.doneAt = async ? agent.finishedAt : r.at;
-      m.status = r.isError || (stopped !== null && stopped !== 'completed') ? 'error' : null;
+      m.status =
+        r.isError || (stopped !== null && stopped !== 'completed') ? 'error' : null;
       m.result =
-        agent.toolCalls === null ? (stopped ?? 'finished') : plural(agent.toolCalls, 'tool call');
+        agent.toolCalls === null
+          ? (stopped ?? 'finished')
+          : plural(agent.toolCalls, 'tool call');
       m.resultText = clip(async ? (report ?? r.content) : r.content, textLimit);
       continue;
     }
@@ -351,7 +396,8 @@ function foldResults(
     m.resultText = clip(r.content, textLimit); // full output for the expanded card
   }
   return msgs.filter(
-    (m) => !(m.kind === 'tool_result' && m.toolCallId !== null && folded.has(m.toolCallId)),
+    (m) =>
+      !(m.kind === 'tool_result' && m.toolCallId !== null && folded.has(m.toolCallId)),
   );
 }
 
@@ -359,7 +405,7 @@ function foldResults(
  *  from jsonl (source of truth), not the statusline. Skips `<synthetic>` turns (API-error / interrupt
  *  placeholders carry no real model) and only trusts `role:"assistant"` lines — image-gen model ids
  *  (`nano-banana-2`, `gpt-image-2`) live inside tool payloads, never in a real turn's message.model. */
-export function lastModel(lines: string[]): string | null {
+export function claudeLastModel(lines: string[]): string | null {
   const floor = Math.max(0, lines.length - 400);
   for (let i = lines.length - 1; i >= floor; i--) {
     const line = lines[i]?.trim();
@@ -376,24 +422,44 @@ export function lastModel(lines: string[]): string | null {
   return null;
 }
 
-/** Context tokens used — the most recent assistant message's usage (input + cache). */
-export function usedTokens(lines: string[]): number | null {
-  const floor = Math.max(0, lines.length - 400);
-  for (let i = lines.length - 1; i >= floor; i--) {
+/**
+ * The context of the conversation as its newest measured answer states it (input + cache), or
+ * `compacted` where a compaction came after that answer: what was measured before it is gone, and
+ * the size Claude records with a compaction leaves out the system prompt and the tools, which the
+ * next answer counts again.
+ */
+export function contextMark(lines: string[]): number | 'compacted' | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]?.trim();
-    if (!line?.includes('"usage"') || !line.includes('"assistant"')) continue;
+    const boundary = line?.includes('"compact_boundary"');
+    if (
+      !line ||
+      (!boundary && !(line.includes('"usage"') && line.includes('"assistant"')))
+    )
+      continue;
     try {
       const entry = rec(JSON.parse(line));
+      if (entry?.type === 'system' && entry.subtype === 'compact_boundary')
+        return 'compacted';
       const msg = rec(entry?.message);
       if (msg?.role !== 'assistant') continue;
       const u = rec(msg.usage);
-      if (u)
-        return (
-          num(u.input_tokens) + num(u.cache_read_input_tokens) + num(u.cache_creation_input_tokens)
-        );
+      const used = u
+        ? num(u.input_tokens) +
+          num(u.cache_read_input_tokens) +
+          num(u.cache_creation_input_tokens)
+        : 0;
+      // An answer Claude Code wrote itself (a refused request) measures nothing.
+      if (used > 0) return used;
     } catch {
       // skip malformed line
     }
   }
   return null;
+}
+
+/** Context tokens used, where the newest answer still describes the conversation. */
+export function claudeUsedTokens(lines: string[]): number | null {
+  const mark = contextMark(lines);
+  return mark === 'compacted' ? null : mark;
 }

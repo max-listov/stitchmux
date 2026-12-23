@@ -78,7 +78,11 @@ test("a reason recorded about ANOTHER letter is reported as the recipient's gate
   const msg = letter();
   const out = holdReason(msg, {
     ...ctx(msg, 11 * 3_600_000),
-    daemonHold: { reason: 'something else', msgId: randomUUID(), heldForMs: 11 * 3_600_000 },
+    daemonHold: {
+      reason: 'something else',
+      msgId: randomUUID(),
+      heldForMs: 11 * 3_600_000,
+    },
   });
   expect(out.kind).toBe('live');
   expect(out.text).toContain('ahead of it: something else');

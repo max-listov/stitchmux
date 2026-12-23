@@ -85,7 +85,8 @@ export async function callStitchwire(
       failureDetail: known
         ? `StitchWire ${error.code}: ${error.message}`
         : 'StitchWire returned no complete result',
-      ...(known && ['permission', 'invalid-request', 'unsupported', 'version'].includes(error.code)
+      ...(known &&
+      ['permission', 'invalid-request', 'unsupported', 'version'].includes(error.code)
         ? { permanent: true }
         : {}),
     };

@@ -2,7 +2,14 @@ import { expect, spyOn, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import type { WatchListener } from 'node:fs';
 import * as fs from 'node:fs';
-import { lstatSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { RuntimeWake } from '../src/runtime/wake.ts';
 
@@ -21,9 +28,17 @@ test('an unchanged directory stamp cannot hide a newly created input after a los
   const path = join(root, 'input.json');
   const parent = lstatSync(root, { bigint: true });
   const original = fs.lstatSync;
-  const stat = spyOn(fs, 'lstatSync').mockImplementation(((name, options) =>
-    name === root ? parent : original(name, options)) as typeof fs.lstatSync);
-  const wake = new RuntimeWake([path], new AbortController().signal, () => new TestWatcher());
+  const stat = spyOn(fs, 'lstatSync').mockImplementation(
+    new Proxy(original, {
+      apply: (stat, self, asked) =>
+        asked[0] === root ? parent : Reflect.apply(stat, self, asked),
+    }),
+  );
+  const wake = new RuntimeWake(
+    [path],
+    new AbortController().signal,
+    () => new TestWatcher(),
+  );
   try {
     expect(wake.changed()).toBe(true);
     expect(wake.changed()).toBe(false);
@@ -44,10 +59,14 @@ test('a coalesced event naming a lock still detects the changed command', async 
   let event: WatchListener<string> = () => {
     throw new Error('watcher not registered');
   };
-  const wake = new RuntimeWake([command], new AbortController().signal, (_path, listener) => {
-    event = listener;
-    return new TestWatcher();
-  });
+  const wake = new RuntimeWake(
+    [command],
+    new AbortController().signal,
+    (_path, listener) => {
+      event = listener;
+      return new TestWatcher();
+    },
+  );
   try {
     const waiting = wake.wait(60_000);
     writeFileSync(command, '{}');
@@ -66,10 +85,14 @@ test('a coalesced atomic staging event detects a delayed command rename and igno
   let event: WatchListener<string> = () => {
     throw new Error('watcher not registered');
   };
-  const wake = new RuntimeWake([command], new AbortController().signal, (_path, listener) => {
-    event = listener;
-    return new TestWatcher();
-  });
+  const wake = new RuntimeWake(
+    [command],
+    new AbortController().signal,
+    (_path, listener) => {
+      event = listener;
+      return new TestWatcher();
+    },
+  );
   try {
     // Negative control: staging event for an unrelated producer output (status.json) never wakes.
     let woke = false;
@@ -183,7 +206,11 @@ test('a second waiting owner is refused without stranding the first', async () =
 test('lost events are found by exact input stamps and stable input does not request another pass', () => {
   const root = mkdtempSync('/tmp/stitchmux-wake-lost-');
   const path = join(root, 'input.json');
-  const wake = new RuntimeWake([path], new AbortController().signal, () => new TestWatcher());
+  const wake = new RuntimeWake(
+    [path],
+    new AbortController().signal,
+    () => new TestWatcher(),
+  );
   try {
     expect(wake.changed()).toBe(true);
     expect(wake.changed()).toBe(false);
@@ -202,7 +229,12 @@ test('lost events are found by exact input stamps and stable input does not requ
 test('central reconciliation wakes an idle context owner when every watcher event is lost', async () => {
   const root = mkdtempSync('/tmp/stitchmux-wake-fallback-');
   const path = join(root, 'context.json');
-  const wake = new RuntimeWake([path], new AbortController().signal, () => new TestWatcher(), 20);
+  const wake = new RuntimeWake(
+    [path],
+    new AbortController().signal,
+    () => new TestWatcher(),
+    20,
+  );
   try {
     expect(wake.changed()).toBe(true);
     writeFileSync(path, '{}');

@@ -1,6 +1,13 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExecutorDelta } from 'stitchkit/agent-executor';
@@ -8,25 +15,29 @@ import { readAntigravityModels } from '../src/agent/antigravity/catalog.ts';
 import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
 import { AntigravityProjection } from '../src/agent/antigravity/projection.ts';
 import { parseAntigravityTranscript } from '../src/agent/antigravity/transcript.ts';
-import { NativeProjection as ClaudeNativeProjection } from '../src/agent/claude/native/projection.ts';
+import { ClaudeNativeProjection } from '../src/agent/claude/native/projection.ts';
 import { customMessageContent, customToolEvent } from '../src/agent/custom/content.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { ContentBuffer } from '../src/content/buffer.ts';
 import { buildToolPayload } from '../src/content/toolPayload.ts';
 import { TOOL_PAYLOAD_LIMITS, ToolObservationSchema } from '../src/content/toolSchema.ts';
-import { antigravityContextApi, antigravityHistoryEntry } from '../src/context/antigravity.ts';
+import {
+  antigravityContextApi,
+  antigravityHistoryEntry,
+} from '../src/context/antigravity.ts';
 import { readNativeHistory } from '../src/context/service.ts';
 import { readControlNative } from '../src/control/nativeFeed.ts';
+import { controlNativeStreamFrame } from '../src/control/schema/nativeStreamContract.ts';
 import {
-  controlNativeStreamFrame,
   controlNativeStreamFrameBytes,
   STITCHMUX_NATIVE_STREAM_MAX_CHUNK_BYTES,
   STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES,
-} from '../src/control/schema/nativeStreamContract.ts';
+} from '../src/control/schema/nativeStreamWire.ts';
 import { writeRuntimeInput } from '../src/runtime/input.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { appendSession } from '../src/session/registry.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
+import { present, standIn } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 const PARENT_ID = '11111111-1111-4111-8111-111111111111';
@@ -39,7 +50,7 @@ test('bounded ToolObservation redacts secrets, caps oversized >32 KiB payloads, 
     title: 'Write config',
     input: {
       Content: hugeContent,
-      Path: '/Users/u/project/src/config.ts',
+      Path: '/Users/user/project/src/config.ts',
       apiKey: 'sk-ant-1234567890abcdefghijklmnop',
       password: 'top-secret-password',
       nested: {
@@ -59,8 +70,8 @@ test('bounded ToolObservation redacts secrets, caps oversized >32 KiB payloads, 
     ...payload,
   });
 
-  expect(observation.summary).toBe('/Users/u/project/src/config.ts');
-  expect(observation.locations).toEqual([{ path: '/Users/u/project/src/config.ts' }]);
+  expect(observation.summary).toBe('/Users/user/project/src/config.ts');
+  expect(observation.locations).toEqual([{ path: '/Users/user/project/src/config.ts' }]);
   expect(observation.kind).toBe('edit');
   expect(observation.inputTruncated).toBe(true);
   expect(observation.outputTruncated).toBe(true);
@@ -71,7 +82,7 @@ test('bounded ToolObservation redacts secrets, caps oversized >32 KiB payloads, 
     TOOL_PAYLOAD_LIMITS.outputMaxBytes,
   );
   // Short structural keys survive leaf shrinking even when Content is 40 KiB.
-  expect(observation.input).toContain('/Users/u/project/src/config.ts');
+  expect(observation.input).toContain('/Users/user/project/src/config.ts');
   expect(observation.input).toContain('"input_tokens":1234');
   // Secrets never leak into any field.
   const json = JSON.stringify(observation);
@@ -85,13 +96,17 @@ test('bounded ToolObservation redacts secrets, caps oversized >32 KiB payloads, 
 
   // Positive control: invoke_subagent preserves full multi-KB Prompt without truncating at 2048 B.
   const subagentPrompt =
-    'Проверь реализацию модулей и границы отказов:\n' +
+    'Review the module implementation and the failure boundaries:\n' +
     Array.from(
       { length: 40 },
-      (_, i) => `${i + 1}. Проверить сценарий #${i + 1} на edge-cases и регрессию.`,
+      (_, i) => `${i + 1}. Check scenario #${i + 1} for edge cases and regressions.`,
     ).join('\n');
-  expect(Buffer.byteLength(subagentPrompt)).toBeGreaterThan(TOOL_PAYLOAD_LIMITS.inputMaxBytes);
-  expect(Buffer.byteLength(subagentPrompt)).toBeLessThan(TOOL_PAYLOAD_LIMITS.promptInputMaxBytes);
+  expect(Buffer.byteLength(subagentPrompt)).toBeGreaterThan(
+    TOOL_PAYLOAD_LIMITS.inputMaxBytes,
+  );
+  expect(Buffer.byteLength(subagentPrompt)).toBeLessThan(
+    TOOL_PAYLOAD_LIMITS.promptInputMaxBytes,
+  );
   const subagentPayload = buildToolPayload({
     toolName: 'invoke_subagent',
     input: {
@@ -116,7 +131,7 @@ test('bounded ToolObservation redacts secrets, caps oversized >32 KiB payloads, 
   });
 
   // Oversized >12 KiB invoke_subagent Prompt shrinks smoothly inside promptInputMaxBytes (not crushed to 256 B) and redacts secrets.
-  const hugeSubagentPrompt = `Bearer secret_token_should_redact_999\n${'Детальный разбор требований и проверок. '.repeat(350)}`;
+  const hugeSubagentPrompt = `Bearer secret_token_should_redact_999\n${'A detailed breakdown of requirements and checks. '.repeat(350)}`;
   const hugeSubagentPayload = buildToolPayload({
     toolName: 'invoke_subagent',
     input: {
@@ -206,10 +221,10 @@ test('ContentBuffer.tool() merges running metadata into completed and keeps posi
     outcome: 'unknown',
     exitCode: null,
     title: 'Read README',
-    summary: '/Users/u/project/README.md',
+    summary: '/Users/user/project/README.md',
     kind: 'read',
-    locations: [{ path: '/Users/u/project/README.md', line: 1 }],
-    input: JSON.stringify({ Path: '/Users/u/project/README.md', StartLine: 1 }),
+    locations: [{ path: '/Users/user/project/README.md', line: 1 }],
+    input: JSON.stringify({ Path: '/Users/user/project/README.md', StartLine: 1 }),
   });
 
   // tool-result arrives carrying only completion outcome and output (no title/summary/input).
@@ -230,17 +245,18 @@ test('ContentBuffer.tool() merges running metadata into completed and keeps posi
     outcome: 'succeeded',
     exitCode: null,
     title: 'Read README',
-    summary: '/Users/u/project/README.md',
+    summary: '/Users/user/project/README.md',
     kind: 'read',
-    locations: [{ path: '/Users/u/project/README.md', line: 1 }],
-    input: JSON.stringify({ Path: '/Users/u/project/README.md', StartLine: 1 }),
+    locations: [{ path: '/Users/user/project/README.md', line: 1 }],
+    input: JSON.stringify({ Path: '/Users/user/project/README.md', StartLine: 1 }),
     output: 'line 1\nline 2',
   });
 
   // Verify the internal positions map strips payloads so 256 evicted slots stay lightweight.
-  const positions = (
-    buffer as unknown as { positions: Map<string, { tool: Record<string, unknown> | null }> }
-  ).positions;
+  const positions: Map<string, { tool: object | null }> = Reflect.get(
+    buffer,
+    'positions',
+  );
   const posTool = [...positions.values()][0]?.tool;
   expect(posTool).toEqual({
     callId: 'call-1',
@@ -267,7 +283,7 @@ test('Claude, Custom and Antigravity projections populate bounded ToolObservatio
   const claudeBuffer = new ContentBuffer(m, claudeSession, gen);
   const claudeProj = new ClaudeNativeProjection();
   claudeProj.turnId = 'turn-c';
-  claudeProj.content = { buffer: claudeBuffer, publish: () => undefined } as never;
+  claudeProj.content = standIn({ buffer: claudeBuffer, publish: () => undefined });
   const raw = { source: 'claude', type: 'tool' };
   claudeProj.applyDelta({
     type: 'tool-call',
@@ -275,7 +291,7 @@ test('Claude, Custom and Antigravity projections populate bounded ToolObservatio
     itemId: 'i1',
     callId: 'c1',
     toolName: 'Read',
-    input: { file_path: '/Users/u/project/src/app.ts' },
+    input: { file_path: '/Users/user/project/src/app.ts' },
     raw,
   });
   claudeProj.applyDelta({
@@ -290,9 +306,9 @@ test('Claude, Custom and Antigravity projections populate bounded ToolObservatio
   });
   expect(claudeBuffer.snapshot().baseline[0]?.tool).toMatchObject({
     name: 'Read',
-    summary: '/Users/u/project/src/app.ts',
+    summary: '/Users/user/project/src/app.ts',
     kind: 'read',
-    locations: [{ path: '/Users/u/project/src/app.ts' }],
+    locations: [{ path: '/Users/user/project/src/app.ts' }],
     output: 'export const ok = true;',
   });
 
@@ -316,30 +332,35 @@ test('Claude, Custom and Antigravity projections populate bounded ToolObservatio
     status: 'started',
     input: { command: 'bun test' },
   });
-  customMessageContent(customBuffer, {
-    id: 'msg-1',
-    conversationId: 'conv-1',
-    runId: 'run-1',
-    role: 'assistant',
-    status: 'completed',
-    createdAt: new Date().toISOString(),
-    parts: [
-      {
-        type: 'tool-call',
-        callId: 'cust-1',
-        toolName: 'run_command',
-        input: { command: 'bun test' },
-      },
-      {
-        type: 'tool-result',
-        callId: 'cust-1',
-        toolName: 'run_command',
-        outcome: 'success',
-        output: { exitCode: 0, stdout: 'all pass' },
-      },
-    ],
-  } as never);
-  expect(customBuffer.snapshot().baseline.find((r) => r.itemId === 'cust-1')?.tool).toMatchObject({
+  customMessageContent(
+    customBuffer,
+    standIn({
+      id: 'msg-1',
+      conversationId: 'conv-1',
+      runId: 'run-1',
+      role: 'assistant',
+      status: 'completed',
+      createdAt: new Date().toISOString(),
+      parts: [
+        {
+          type: 'tool-call',
+          callId: 'cust-1',
+          toolName: 'run_command',
+          input: { command: 'bun test' },
+        },
+        {
+          type: 'tool-result',
+          callId: 'cust-1',
+          toolName: 'run_command',
+          outcome: 'success',
+          output: { exitCode: 0, stdout: 'all pass' },
+        },
+      ],
+    }),
+  );
+  expect(
+    customBuffer.snapshot().baseline.find((r) => r.itemId === 'cust-1')?.tool,
+  ).toMatchObject({
     name: 'run_command',
     summary: 'bun test',
     kind: 'execute',
@@ -356,7 +377,15 @@ test('Claude, Custom and Antigravity projections populate bounded ToolObservatio
     nativeSession: { runtime: 'antigravity', id: PARENT_ID, version: '1.5.18' },
   });
   const agyBuffer = new ContentBuffer(m, agySession, gen);
-  const agyProj = new AntigravityProjection(m, agySession as never, agyBuffer, gen);
+  const agyProj = new AntigravityProjection(
+    m,
+    {
+      ...agySession,
+      nativeSession: present(agySession.nativeSession, 'a session'),
+    },
+    agyBuffer,
+    gen,
+  );
   type ToolCallDelta = Extract<ExecutorDelta, { type: 'tool-call' }>;
   const specialized: Array<[string, ToolCallDelta['input'], string]> = [
     ['ask_question', { questions: [{ question: 'Pick a target?' }] }, 'Pick a target?'],
@@ -407,7 +436,11 @@ test('parseAntigravityTranscript decodes args, folds GENERIC outputs, fills tool
         {
           name: 'read_file',
           // Antigravity stores each arg field as its own JSON-encoded string
-          args: { Path: '"/Users/u/project/src/a.ts"', StartLine: '10', EndLine: '20' },
+          args: {
+            Path: '"/Users/user/project/src/a.ts"',
+            StartLine: '10',
+            EndLine: '20',
+          },
         },
         {
           name: 'run_command',
@@ -464,13 +497,13 @@ test('parseAntigravityTranscript decodes args, folds GENERIC outputs, fills tool
   // 1. read_file: decoded args, concise target text, folded GENERIC output
   expect(tools[0]).toMatchObject({
     toolName: 'read_file',
-    text: '/Users/u/project/src/a.ts:10-20',
+    text: '/Users/user/project/src/a.ts:10-20',
     done: true,
     doneAt: '2026-11-28T01:00:02Z',
     status: null,
   });
   expect(JSON.parse(tools[0]?.input ?? '{}')).toEqual({
-    Path: '/Users/u/project/src/a.ts',
+    Path: '/Users/user/project/src/a.ts',
     StartLine: 10,
     EndLine: 20,
   });
@@ -484,7 +517,9 @@ test('parseAntigravityTranscript decodes args, folds GENERIC outputs, fills tool
     status: 'error',
     result: 'Command exited with code 1',
   });
-  expect(JSON.parse(tools[1]?.input ?? '{}')).toEqual({ CommandLine: 'bun test src/a.test.ts' });
+  expect(JSON.parse(tools[1]?.input ?? '{}')).toEqual({
+    CommandLine: 'bun test src/a.test.ts',
+  });
 
   // 3. invoke_subagent: folded conversationId into TranscriptAgent
   expect(tools[2]).toMatchObject({
@@ -547,7 +582,7 @@ test('antigravityContextApi paginates across 64-entry boundary without dropping 
         tool_calls: Array.from({ length: 10 }, (_, idx) => ({
           id: `call-${idx}`,
           name: 'read_file',
-          args: { Path: `"/Users/u/project/f${idx}.ts"` },
+          args: { Path: `"/Users/user/project/f${idx}.ts"` },
         })),
       }),
     );
@@ -589,12 +624,14 @@ test('antigravityContextApi paginates across 64-entry boundary without dropping 
     expect(page2.completeness).toBe('complete');
     expect(page2.nextCursor).toBeNull();
 
-    const allToolEntries = [...page1.entries, ...page2.entries].filter((e) => e.kind === 'tool');
+    const allToolEntries = [...page1.entries, ...page2.entries].filter(
+      (e) => e.kind === 'tool',
+    );
     expect(allToolEntries).toHaveLength(10);
     expect(allToolEntries[9]?.tool).toMatchObject({
       callId: 'call-9',
       name: 'read_file',
-      summary: '/Users/u/project/f9.ts',
+      summary: '/Users/user/project/f9.ts',
       output: 'contents of f9.ts',
       outcome: 'succeeded',
     });
@@ -609,7 +646,10 @@ test('AntigravityOwner continuous nativeContextWake serves repeated history.read
   // ACP plan / plan_removed updates, and promptCapabilities.image = false as a negative control.
   const original = readFileSync(f.binPath, 'utf8');
   const patched = original
-    .replace('promptCapabilities: { image: true },', 'promptCapabilities: { image: false },')
+    .replace(
+      'promptCapabilities: { image: true },',
+      'promptCapabilities: { image: false },',
+    )
     .replace(
       `    if (text.includes('HOLD_FOR_CANCEL')) {`,
       `    if (text.includes('RICH_TOOL')) {
@@ -638,8 +678,8 @@ test('AntigravityOwner continuous nativeContextWake serves repeated history.read
             name: 'read_file',
             title: 'Read package.json',
             kind: 'read',
-            locations: [{ path: '/Users/u/project/package.json', line: 5 }],
-            rawInput: { Path: '/Users/u/project/package.json', StartLine: 5 },
+            locations: [{ path: '/Users/user/project/package.json', line: 5 }],
+            rawInput: { Path: '/Users/user/project/package.json', StartLine: 5 },
           },
         },
       });
@@ -724,7 +764,11 @@ test('AntigravityOwner continuous nativeContextWake serves repeated history.read
     await owner.tick();
     for (let i = 0; i < 60; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      if (snap?.turn?.id === turnId && snap.turn.status === 'completed' && snap.state === 'idle')
+      if (
+        snap?.turn?.id === turnId &&
+        snap.turn.status === 'completed' &&
+        snap.state === 'idle'
+      )
         break;
       await Bun.sleep(25);
     }
@@ -739,11 +783,11 @@ test('AntigravityOwner continuous nativeContextWake serves repeated history.read
       outcome: 'succeeded',
       title: 'Reading package.json (lines 5-20)',
       kind: 'read',
-      summary: '/Users/u/project/package.json:5',
-      locations: [{ path: '/Users/u/project/package.json', line: 5 }],
+      summary: '/Users/user/project/package.json:5',
+      locations: [{ path: '/Users/user/project/package.json', line: 5 }],
       output: '{ "name": "demo" }',
     });
-    expect(richTool?.input).toContain('/Users/u/project/package.json');
+    expect(richTool?.input).toContain('/Users/user/project/package.json');
 
     // ACP `plan` notification reaches status.json through stitchkit ExecutorPlanDelta (no onUpdate hook)
     const afterPlanSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
@@ -780,9 +824,9 @@ test('AntigravityOwner continuous nativeContextWake serves repeated history.read
       { limit: 32 },
       AbortSignal.timeout(3_000),
     );
-    expect(secondHist.entries.some((e) => e.kind === 'user' && e.text?.includes('RICH_TOOL'))).toBe(
-      true,
-    );
+    expect(
+      secondHist.entries.some((e) => e.kind === 'user' && e.text?.includes('RICH_TOOL')),
+    ).toBe(true);
     const thirdHist = await readNativeHistory(
       f.m,
       admitted,
@@ -829,7 +873,7 @@ test('antigravityHistoryEntry and antigravityContextApi.history resolve execute 
           {
             id: 'read-non-exec',
             name: 'read_file',
-            args: { Path: '"/Users/u/project/log.txt"' },
+            args: { Path: '"/Users/user/project/log.txt"' },
           },
         ],
       }),
@@ -960,7 +1004,9 @@ test('parseAntigravityTranscript keeps freshly spawned step_count=0 idle subagen
       'logs',
       'transcript.jsonl',
     );
-    mkdirSync(join(root, 'brain', PARENT_ID, '.system_generated', 'logs'), { recursive: true });
+    mkdirSync(join(root, 'brain', PARENT_ID, '.system_generated', 'logs'), {
+      recursive: true,
+    });
     writeFileSync(parentTranscript, '');
 
     const db = new Database(join(root, 'conversation_summaries.db'));
@@ -1026,9 +1072,21 @@ test('parseAntigravityTranscript keeps freshly spawned step_count=0 idle subagen
         status: 'DONE',
         created_at: '2026-12-10T08:48:00Z',
         tool_calls: [
-          { id: 'c1', name: 'invoke_subagent', args: { Role: '"Fresh"', TypeName: '"research"' } },
-          { id: 'c2', name: 'invoke_subagent', args: { Role: '"Done"', TypeName: '"research"' } },
-          { id: 'c3', name: 'invoke_subagent', args: { Role: '"Killed"', TypeName: '"self"' } },
+          {
+            id: 'c1',
+            name: 'invoke_subagent',
+            args: { Role: '"Fresh"', TypeName: '"research"' },
+          },
+          {
+            id: 'c2',
+            name: 'invoke_subagent',
+            args: { Role: '"Done"', TypeName: '"research"' },
+          },
+          {
+            id: 'c3',
+            name: 'invoke_subagent',
+            args: { Role: '"Killed"', TypeName: '"self"' },
+          },
           {
             id: 'c4',
             name: 'invoke_subagent',

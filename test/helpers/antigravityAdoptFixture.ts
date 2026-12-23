@@ -11,10 +11,8 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import {
-  antigravityChildTranscriptPath,
-  antigravitySummariesDbPath,
-} from '../../src/agent/antigravity/subagents.ts';
+import { antigravitySummariesDbPath } from '../../src/agent/antigravity/subagentDb.ts';
+import { antigravityChildTranscriptPath } from '../../src/agent/antigravity/subagents.ts';
 import { ExternalSessionSchema } from '../../src/external/sessionSchema.ts';
 import { unknownTurnState } from '../../src/external/turnSchema.ts';
 import { stopDirectSupervisor } from '../../src/session/directHost.ts';
@@ -47,13 +45,18 @@ export function createAdoptHarness(): AdoptHarness {
     async cleanup(): Promise<void> {
       while (activeSupervisors.length > 0) {
         const item = activeSupervisors.pop();
-        if (item) await stopDirectSupervisor(item.m, item.name).catch(() => {});
+        if (item)
+          await stopDirectSupervisor(item.m, item.name).catch(() => {
+            // the supervisor may already be gone
+          });
       }
       while (childProcs.length > 0) {
         const proc = childProcs.pop();
         try {
           proc?.kill('SIGKILL');
-        } catch {}
+        } catch {
+          // it may have exited already
+        }
       }
       while (tempDirs.length > 0) {
         const dir = tempDirs.pop();
@@ -317,7 +320,10 @@ export async function spawnDetachedExternalHolder(
     ],
     { env, stdout: 'ignore', stderr: 'pipe' },
   );
-  const [stderr, code] = await Promise.all([new Response(launcher.stderr).text(), launcher.exited]);
+  const [stderr, code] = await Promise.all([
+    new Response(launcher.stderr).text(),
+    launcher.exited,
+  ]);
   if (code !== 0) {
     throw new Error(`detached holder launcher failed (${code}): ${stderr.trim()}`);
   }
@@ -335,7 +341,9 @@ export async function spawnDetachedExternalHolder(
     kill(sig = 'SIGKILL') {
       try {
         process.kill(pid, sig);
-      } catch {}
+      } catch {
+        // it may have exited already
+      }
     },
   };
   harness.trackChild(handle);

@@ -1,16 +1,28 @@
 import { afterEach, expect, test } from 'bun:test';
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm as remove,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
+import { declaredServiceFetch } from '../scripts/control-client.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { readExternalContent } from '../src/external/content.ts';
 import type { ExternalContentTarget } from '../src/external/contentSchema.ts';
 import { attributeAuthorship, readExternalMessage } from '../src/external/message.ts';
 import { EXTERNAL_MESSAGE_LIMITS } from '../src/external/messageSchema.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
-import { declaredServiceConfig, declaredServiceFetch, grantCallers } from './declared-service.ts';
+import { declaredServiceConfig, grantCallers } from './declared-service.ts';
+import { present } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 // The record shapes below are the ones a Codex Desktop history carries: `task_started` with the turn's
@@ -43,7 +55,12 @@ const item = (
     type: 'event_msg',
     payload: { type: 'item_completed', thread_id: threadId, turn_id: turnId, item: body },
   });
-const userMessage = (threadId: string, turnId: string, id: string, ...content: unknown[]) =>
+const userMessage = (
+  threadId: string,
+  turnId: string,
+  id: string,
+  ...content: unknown[]
+) =>
   item(threadId, turnId, {
     type: 'UserMessage',
     id,
@@ -78,7 +95,7 @@ async function fixture() {
 test('a message that opened a composer turn resolves whole, with its native identity and submitter', async () => {
   const p = await fixture();
   const id = crypto.randomUUID();
-  const long = 'Направления оставляем. '.repeat(500); // ~11.5 k characters, far past one history entry
+  const long = 'We keep the directions. '.repeat(500); // ~12 k characters, far past one history entry
   await appendFile(
     p.path,
     turn('turn-1', 'composer') +
@@ -117,15 +134,15 @@ test('only the input that opened a turn is attributed; the trigger decides who',
   await appendFile(
     p.path,
     turn('t-composer', 'composer') +
-      userMessage(p.thread, 't-composer', ids[0] as string) +
-      userMessage(p.thread, 't-composer', ids[1] as string) + // steered into the running turn
+      userMessage(p.thread, 't-composer', present(ids[0], 'ids[0]')) +
+      userMessage(p.thread, 't-composer', present(ids[1], 'ids[1]')) + // steered into the running turn
       turn('t-queue', 'queue') +
-      userMessage(p.thread, 't-queue', ids[2] as string) +
+      userMessage(p.thread, 't-queue', present(ids[2], 'ids[2]')) +
       turn('t-agent', 'app_tool_send_message') +
-      userMessage(p.thread, 't-agent', ids[3] as string) +
+      userMessage(p.thread, 't-agent', present(ids[3], 'ids[3]')) +
       turn('t-none') +
-      userMessage(p.thread, 't-none', ids[4] as string) +
-      userMessage(p.thread, 't-unseen', ids[5] as string),
+      userMessage(p.thread, 't-none', present(ids[4], 'ids[4]')) +
+      userMessage(p.thread, 't-unseen', present(ids[5], 'ids[5]')),
   );
   const verdicts = [];
   for (const id of ids) {
@@ -145,7 +162,11 @@ test('only the input that opened a turn is attributed; the trigger decides who',
 test('the attribution table: phones and edits are a person, an unknown trigger is never one', () => {
   for (const trigger of ['remote_android', 'remote_ios', 'edit_user_message'])
     expect(attributeAuthorship(trigger, 'turn-opening').verdict).toBe('person');
-  for (const trigger of ['automation_heartbeat_scheduled', 'goal', 'resume_interrupted_task'])
+  for (const trigger of [
+    'automation_heartbeat_scheduled',
+    'goal',
+    'resume_interrupted_task',
+  ])
     expect(attributeAuthorship(trigger, 'turn-opening').verdict).toBe('not-person');
   for (const trigger of ['queue', 'capacity_retry_manual', 'something_new'])
     expect(attributeAuthorship(trigger, 'turn-opening').verdict).toBe('unverifiable');
@@ -161,9 +182,16 @@ test('an invented id, an assistant item, a quotation and another thread never re
   await appendFile(
     p.path,
     turn('t1', 'composer') +
-      userMessage(p.thread, 't1', real, { type: 'text', text: `please check ${quoted}` }) +
+      userMessage(p.thread, 't1', real, {
+        type: 'text',
+        text: `please check ${quoted}`,
+      }) +
       item(p.thread, 't1', { type: 'AgentMessage', id: assistant, content: [] }) +
-      item(p.thread, 't1', { type: 'McpToolCall', id: crypto.randomUUID(), content: [] }) +
+      item(p.thread, 't1', {
+        type: 'McpToolCall',
+        id: crypto.randomUUID(),
+        content: [],
+      }) +
       userMessage(crypto.randomUUID(), 't1', foreign),
   );
   expect((await p.read(crypto.randomUUID())).outcome).toBe('not-found');
@@ -174,13 +202,17 @@ test('an invented id, an assistant item, a quotation and another thread never re
   await expect(p.read(real, { machine: 'host-b' })).rejects.toMatchObject({
     code: 'IDENTITY_MISMATCH',
   });
-  expect((await p.read(real, { threadId: crypto.randomUUID() })).outcome).toBe('history-absent');
+  expect((await p.read(real, { threadId: crypto.randomUUID() })).outcome).toBe(
+    'history-absent',
+  );
   expect((await p.read(real, { provider: 'claude' })).outcome).toBe('unsupported');
 });
 
 test('a message is whole or refused: oversized text, oversized record, unknown parts, two versions', async () => {
   const p = await fixture();
-  const [big, huge, odd, twice, partial] = Array.from({ length: 5 }, () => crypto.randomUUID());
+  const [big, huge, odd, twice, partial] = Array.from({ length: 5 }, () =>
+    crypto.randomUUID(),
+  );
   const textOver = 'x'.repeat(EXTERNAL_MESSAGE_LIMITS.textBytes + 1);
   const recordOver = [
     { type: 'image', image_url: 'y'.repeat(EXTERNAL_MESSAGE_LIMITS.recordBytes) },
@@ -188,19 +220,26 @@ test('a message is whole or refused: oversized text, oversized record, unknown p
   await appendFile(
     p.path,
     turn('t1', 'composer') +
-      userMessage(p.thread, 't1', big as string, { type: 'text', text: textOver }) +
-      userMessage(p.thread, 't1', huge as string, ...recordOver) +
-      userMessage(p.thread, 't1', odd as string, { type: 'audio', data: 'z' }) +
-      userMessage(p.thread, 't1', twice as string, { type: 'text', text: 'first' }) +
-      userMessage(p.thread, 't1', twice as string, { type: 'text', text: 'second' }) +
-      userMessage(p.thread, 't1', partial as string).trimEnd(), // not yet a complete record
+      userMessage(p.thread, 't1', present(big, 'big'), { type: 'text', text: textOver }) +
+      userMessage(p.thread, 't1', present(huge, 'huge'), ...recordOver) +
+      userMessage(p.thread, 't1', present(odd, 'odd'), { type: 'audio', data: 'z' }) +
+      userMessage(p.thread, 't1', present(twice, 'twice'), {
+        type: 'text',
+        text: 'first',
+      }) +
+      userMessage(p.thread, 't1', present(twice, 'twice'), {
+        type: 'text',
+        text: 'second',
+      }) +
+      userMessage(p.thread, 't1', present(partial, 'partial')).trimEnd(), // not yet a complete record
   );
-  expect((await p.read(big as string)).outcome).toBe('too-large');
-  expect((await p.read(huge as string)).outcome).toBe('too-large');
-  expect((await p.read(odd as string)).outcome).toBe('unsupported');
-  expect((await p.read(twice as string)).outcome).toBe('ambiguous');
-  expect((await p.read(partial as string)).outcome).toBe('not-found');
-  for (const id of [big, huge, odd, twice]) expect((await p.read(id as string)).message).toBeNull();
+  expect((await p.read(present(big, 'big'))).outcome).toBe('too-large');
+  expect((await p.read(present(huge, 'huge'))).outcome).toBe('too-large');
+  expect((await p.read(present(odd, 'odd'))).outcome).toBe('unsupported');
+  expect((await p.read(present(twice, 'twice'))).outcome).toBe('ambiguous');
+  expect((await p.read(present(partial, 'partial'))).outcome).toBe('not-found');
+  for (const id of [big, huge, odd, twice])
+    expect((await p.read(present(id, 'id'))).message).toBeNull();
 });
 
 test('missing, identity-less and managed histories are told apart', async () => {
@@ -209,10 +248,15 @@ test('missing, identity-less and managed histories are told apart', async () => 
   // A history with records but no native item identities (an older client format).
   await appendFile(
     p.path,
-    line({ type: 'response_item', payload: { type: 'message', role: 'user', content: [] } }),
+    line({
+      type: 'response_item',
+      payload: { type: 'message', role: 'user', content: [] },
+    }),
   );
   expect((await p.read(id)).outcome).toBe('unsupported');
-  expect((await p.read(id, { threadId: crypto.randomUUID() })).outcome).toBe('history-absent');
+  expect((await p.read(id, { threadId: crypto.randomUUID() })).outcome).toBe(
+    'history-absent',
+  );
   await writeSessionsUnlocked(p.m, [
     makeSession({ name: 'agent-a', agent: 'codex', uuid: p.thread }),
   ]);
@@ -238,7 +282,9 @@ test('local and declared-service clients share the read; it changes nothing and 
     publisher.close();
     await owned.observability.close();
   });
-  const service = createInjectedControlClient(declaredServiceFetch(controlSocket(m), 'host-b'));
+  const service = createInjectedControlClient(
+    declaredServiceFetch(controlSocket(m), 'host-b'),
+  );
   const before = await readFile(p.path, 'utf8');
   const remote = await service['external.message']({ target: p.target, messageId: id });
   expect(remote.message?.authorship.verdict).toBe('person');
@@ -255,7 +301,6 @@ test('local and declared-service clients share the read; it changes nothing and 
 
 test('a split history: the message is read from the file it was written to, compressed or not', async () => {
   const p = await fixture();
-  const { rm: remove } = await import('node:fs/promises');
   await remove(p.path);
   const t0 = Date.parse('2026-10-14T07:49:10.710Z');
   const thread = Bun.randomUUIDv7('hex', t0);
@@ -287,7 +332,9 @@ test('a split history: the message is read from the file it was written to, comp
   );
   // A compressed file that does not decode, or decodes to another thread, is not that history.
   const broken = Bun.randomUUIDv7('hex', t0);
-  await writeFile(join(dir, `rollout-c-${broken}.jsonl.zst`), 'not zstd', { mode: 0o600 });
+  await writeFile(join(dir, `rollout-c-${broken}.jsonl.zst`), 'not zstd', {
+    mode: 0o600,
+  });
   const stranger = Bun.randomUUIDv7('hex', t0);
   await writeFile(
     join(dir, `rollout-d-${stranger}.jsonl.zst`),
@@ -301,7 +348,6 @@ test('a split history: the message is read from the file it was written to, comp
   // A non-v7 id cannot be placed in a split history.
   expect((await read(crypto.randomUUID())).outcome).toBe('unsupported');
   // The history reads the file Codex writes now and counts the earlier one it did not read.
-  const { readExternalContent } = await import('../src/external/content.ts');
   const page = await readExternalContent(
     p.m,
     { target: { ...p.target, threadId: thread }, cursor: null, limit: 8 },
@@ -309,6 +355,8 @@ test('a split history: the message is read from the file it was written to, comp
   );
   expect(page).toMatchObject({ outcome: 'available', earlierFiles: 1, truncated: true });
   expect(page.entries.map((entry) => entry.text)).toEqual(['hello']);
-  expect((await read(Bun.randomUUIDv7('hex', t0 + 1000), broken)).outcome).toBe('unavailable');
+  expect((await read(Bun.randomUUIDv7('hex', t0 + 1000), broken)).outcome).toBe(
+    'unavailable',
+  );
   expect((await read(early, stranger)).outcome).toBe('unavailable');
 });

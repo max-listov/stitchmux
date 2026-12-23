@@ -36,8 +36,8 @@ const AuthStatusSchema = z.object({
 });
 
 /** The probe's word for a profile nobody is signed in to; readers match it, not prose. */
-export const SIGNED_OUT_ERROR = 'the profile is not signed in';
-export const LOGIN_EXPIRED_ERROR = "the profile's login has expired";
+const SIGNED_OUT_ERROR = 'the profile is not signed in';
+const LOGIN_EXPIRED_ERROR = "the profile's login has expired";
 
 /** The vendor's login end as an ISO instant, or null when it gave none or gave something unreadable. */
 function loginExpiry(value: string | null | undefined): string | null {
@@ -73,9 +73,18 @@ async function claudeAuthStatus(
 }
 
 /** Reads the vendor's login status without making an inference or asking about usage. */
-export function profileAuthStatus(m: MachineConfig, home: string | null): Promise<AuthResult> {
-  if (!m.claudeBin) return Promise.resolve({ ok: false, error: 'claude binary is not configured' });
-  const env = childEnv({ provider: 'claude', key: home ?? 'default', home, envFile: null });
+export function profileAuthStatus(
+  m: MachineConfig,
+  home: string | null,
+): Promise<AuthResult> {
+  if (!m.claudeBin)
+    return Promise.resolve({ ok: false, error: 'claude binary is not configured' });
+  const env = childEnv({
+    provider: 'claude',
+    key: home ?? 'default',
+    home,
+    envFile: null,
+  });
   return claudeAuthStatus(m.claudeBin, env, probeDirectory());
 }
 
@@ -85,7 +94,10 @@ const UNSUPPORTED_SDK_USAGE_RE =
 
 type SdkProbeAttempt = { kind: 'outcome'; outcome: ProbeOutcome } | { kind: 'fallback' };
 
-function sdkProbeProfile(target: ProbeTarget, env: Record<string, string>): ExecutorProfileConfig {
+function sdkProbeProfile(
+  target: ProbeTarget,
+  env: Record<string, string>,
+): ExecutorProfileConfig {
   const profileEnv = executorProfileEnv(env);
   if (target.home === null) delete profileEnv.CLAUDE_CONFIG_DIR;
   return {
@@ -252,7 +264,8 @@ export async function probeClaude(
   // `/usage` or the SDK words its answer.
   if (
     (status.authMethod ?? 'claude.ai') !== 'claude.ai' ||
-    (rawApiProvider ?? CLAUDE_FIRST_PARTY_API_PROVIDER) !== CLAUDE_FIRST_PARTY_API_PROVIDER
+    (rawApiProvider ?? CLAUDE_FIRST_PARTY_API_PROVIDER) !==
+      CLAUDE_FIRST_PARTY_API_PROVIDER
   )
     return withLogin({
       ok: true,

@@ -10,21 +10,20 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { STATE_DIR } from '../src/config/paths.ts';
 import { probeLocalAccounts } from '../src/control/host/accountProbe.ts';
-import {
-  type ProbeOutcome,
-  type ProbeTarget,
-  probeClaude,
-  probeCodex,
-} from '../src/quota/probe.ts';
+import { freshestLimits } from '../src/quota/merge.ts';
+import { probeClaude } from '../src/quota/probeClaude.ts';
+import { probeCodex } from '../src/quota/probeCodex.ts';
+import type { ProbeOutcome, ProbeTarget } from '../src/quota/probeEnv.ts';
 import { refreshQuota } from '../src/quota/refresh.ts';
 import { readQuotaRecord, writeQuotaRecord } from '../src/quota/store.ts';
-import { freshestLimits, profileViews } from '../src/quota/view.ts';
+import { profileViews } from '../src/quota/view.ts';
 import type { PlanLimits, PlanWindow } from '../src/runtime/planLimitsSchema.ts';
 import { writeMetricsFile } from '../src/session/metricsFile.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
-import { makeMachine, makeSession, UUID } from './helpers.ts';
+import { inProfile, makeMachine, makeSession, UUID } from './helpers.ts';
 
 const dirs: string[] = [];
 const tmp = (): string => {
@@ -107,7 +106,10 @@ test('freshestLimits accepts a lower statusline percent after a real cycle reset
     'probe',
     '2026-12-14T05:22:00.000Z',
     [
-      win('five_hour', 50, '2026-12-14T10:00:00.000Z', { windowMinutes: 300, label: 'Session' }),
+      win('five_hour', 50, '2026-12-14T10:00:00.000Z', {
+        windowMinutes: 300,
+        label: 'Session',
+      }),
       win('seven_day', 80, '2026-12-18T11:00:00.000Z', { windowMinutes: 10080 }),
     ],
     { plan: 'max' },
@@ -181,7 +183,12 @@ test('freshestLimits enforces monotonic buckets for statusline-only, Codex nativ
   const codexProbe = sample(
     'probe',
     '2026-12-14T10:00:00.000Z',
-    [win('primary', 80, '2026-12-21T10:00:00.000Z', { windowMinutes: 10080, label: 'Weekly' })],
+    [
+      win('primary', 80, '2026-12-21T10:00:00.000Z', {
+        windowMinutes: 10080,
+        label: 'Weekly',
+      }),
+    ],
     { plan: 'pro' },
   );
   const codexNativeLag = sample('native', '2026-12-14T10:40:00.000Z', [
@@ -225,13 +232,15 @@ test('profileViews merges all session statuslines and suppresses statusline when
     join(profile, '.claude.json'),
     JSON.stringify({ oauthAccount: { emailAddress: 'agent-m@example.test' } }),
   );
-  const env = join(root, 'p.env');
-  writeFileSync(env, `CLAUDE_CONFIG_DIR=${profile}\n`);
-  const sHigh = makeSession({ name: 'agent-high', uuid: UUID, envFile: env });
+  const sHigh = makeSession({
+    name: 'agent-high',
+    uuid: UUID,
+    profile: inProfile(profile),
+  });
   const sLowNewer = makeSession({
     name: 'agent-low',
     uuid: '22222222-2222-4222-8222-222222222222',
-    envFile: env,
+    profile: inProfile(profile),
   });
   const m = makeMachine({ stateDir: tmp() });
   const key = `claude:${profile}`;
@@ -256,7 +265,7 @@ test('profileViews merges all session statuslines and suppresses statusline when
 
   await writeMetricsFile(sHigh.name, {
     ts: now - 2 * 60_000,
-    pct: 30,
+    usedTokens: 300_000,
     contextSizeTokens: 1_000_000,
     model: 'Opus',
     costUsd: 2.0,
@@ -270,7 +279,7 @@ test('profileViews merges all session statuslines and suppresses statusline when
   });
   await writeMetricsFile(sLowNewer.name, {
     ts: now - 60_000,
-    pct: 20,
+    usedTokens: 200_000,
     contextSizeTokens: 1_000_000,
     model: 'Opus',
     costUsd: 1.0,
@@ -340,8 +349,14 @@ test('freshestLimits handles ties commutatively, prunes stale/expired statusline
   expect(freshestLimits(unpub, noLimit)?.answer).toBe('no-plan-limit');
 
   // 3. Commutativity on equal-timestamp authoritative ties with resetsAt: null keeps max(percent).
-  const aNull = sample('probe', t0, [win('five_hour', 80, null), win('seven_day', 40, null)]);
-  const bNull = sample('probe', t0, [win('five_hour', 40, null), win('seven_day', 80, null)]);
+  const aNull = sample('probe', t0, [
+    win('five_hour', 80, null),
+    win('seven_day', 40, null),
+  ]);
+  const bNull = sample('probe', t0, [
+    win('five_hour', 40, null),
+    win('seven_day', 80, null),
+  ]);
   const mergedAB = freshestLimits(aNull, bNull);
   const mergedBA = freshestLimits(bNull, aNull);
   expect(mergedAB).toEqual(mergedBA);
@@ -349,7 +364,9 @@ test('freshestLimits handles ties commutatively, prunes stale/expired statusline
   expect(mergedAB?.windows.find((w) => w.key === 'seven_day')?.percent).toBe(80);
 
   // 4. 5m bucket boundary: 4m jitter stays in same bucket (no downgrade), 6m advance starts next cycle.
-  const base100 = sample('probe', t0, [win('five_hour', 100, '2026-12-14T15:00:00.000Z')]);
+  const base100 = sample('probe', t0, [
+    win('five_hour', 100, '2026-12-14T15:00:00.000Z'),
+  ]);
   const sl4m = sample('statusline', '2026-12-14T10:05:00.000Z', [
     win('five_hour', 30, '2026-12-14T15:04:00.000Z'),
   ]);
@@ -363,7 +380,9 @@ test('freshestLimits handles ties commutatively, prunes stale/expired statusline
   const expiredProbe = sample('probe', '2026-12-14T10:35:00.000Z', [
     win('five_hour', 95, '2026-12-14T10:30:00.000Z'),
   ]);
-  const preResetSl = sample('statusline', '2026-12-14T06:00:00.000Z', [win('five_hour', 10, null)]);
+  const preResetSl = sample('statusline', '2026-12-14T06:00:00.000Z', [
+    win('five_hour', 10, null),
+  ]);
   expect(freshestLimits(expiredProbe, preResetSl)?.windows[0]).toMatchObject({
     percent: 95,
     resetsAt: '2026-12-14T10:30:00.000Z',
@@ -377,14 +396,18 @@ test('freshestLimits handles ties commutatively, prunes stale/expired statusline
   const sl1 = sample('statusline', '2026-12-14T10:15:00.000Z', [
     win('five_hour', 80, '2026-12-14T10:30:00.000Z'),
   ]);
-  const sl2 = sample('statusline', '2026-12-14T10:50:00.000Z', [win('seven_day', 75, rFuture)]);
+  const sl2 = sample('statusline', '2026-12-14T10:50:00.000Z', [
+    win('seven_day', 75, rFuture),
+  ]);
   const pruned = freshestLimits(probeEarly, sl1, sl2);
   expect(pruned?.observedAt).toBe('2026-12-14T10:50:00.000Z');
   expect(pruned?.windows.map((w) => w.key)).toEqual(['seven_day']);
   expect(freshestLimits(sl1, sl2)?.windows.map((w) => w.key)).toEqual(['seven_day']);
 
   // 7. Blocking #5: sl.plan is preserved in two-stage fleet merge when auth.plan is null.
-  const authNoPlan = sample('probe', '2026-12-14T10:00:00.000Z', [win('seven_day', 80, rFuture)]);
+  const authNoPlan = sample('probe', '2026-12-14T10:00:00.000Z', [
+    win('seven_day', 80, rFuture),
+  ]);
   const slWithPlan = sample(
     'statusline',
     '2026-12-14T10:05:00.000Z',
@@ -405,11 +428,15 @@ test('freshestLimits handles ties commutatively, prunes stale/expired statusline
   const staleCacheExpired = sample('probe', '2026-12-14T10:30:00.000Z', [
     win('g4', 80, '2026-12-14T10:00:00.000Z'),
   ]);
-  const postResetNullOther = sample('probe', '2026-12-14T10:25:00.000Z', [win('g4', 0, null)]);
-  expect(freshestLimits(staleCacheExpired, postResetNullOther)?.windows[0]).toMatchObject({
-    percent: 0,
-    resetsAt: null,
-  });
+  const postResetNullOther = sample('probe', '2026-12-14T10:25:00.000Z', [
+    win('g4', 0, null),
+  ]);
+  expect(freshestLimits(staleCacheExpired, postResetNullOther)?.windows[0]).toMatchObject(
+    {
+      percent: 0,
+      resetsAt: null,
+    },
+  );
 });
 
 test('refreshQuota and account.probe (force: false) probe on record age even when statusline is fresh', async () => {
@@ -420,10 +447,12 @@ test('refreshQuota and account.probe (force: false) probe on record age even whe
     join(profile, '.claude.json'),
     JSON.stringify({ oauthAccount: { emailAddress: 'agent-due@example.test' } }),
   );
-  const env = join(root, 'due.env');
-  writeFileSync(env, `CLAUDE_CONFIG_DIR=${profile}\n`);
   const fakeBin = script(join(root, 'claude'), 'exit 0');
-  const session = makeSession({ name: 'agent-due', uuid: UUID, envFile: env });
+  const session = makeSession({
+    name: 'agent-due',
+    uuid: UUID,
+    profile: inProfile(profile),
+  });
   const m = makeMachine({
     stateDir: tmp(),
     claudeBin: fakeBin,
@@ -445,14 +474,16 @@ test('refreshQuota and account.probe (force: false) probe on record age even whe
     label: 'agent-due@example.test',
     plan: 'max',
     accountProvider: 'claude',
-    limits: sample('probe', staleProbeIso, [win('five_hour', 20, resetIso)], { plan: 'max' }),
+    limits: sample('probe', staleProbeIso, [win('five_hour', 20, resetIso)], {
+      plan: 'max',
+    }),
     error: null,
     attemptedAt: staleProbeIso,
     failures: 0,
   });
   await writeMetricsFile(session.name, {
     ts: now - 60_000,
-    pct: 30,
+    usedTokens: 300_000,
     contextSizeTokens: 1_000_000,
     model: 'Opus',
     costUsd: 2.0,
@@ -470,32 +501,43 @@ test('refreshQuota and account.probe (force: false) probe on record age even whe
   const refreshed = await refreshQuota(m, [session], {
     now,
     scan: false,
-    ask: (async (): Promise<ProbeOutcome> => {
+    ask: async (): Promise<ProbeOutcome> => {
       refreshCalls += 1;
       return {
         ok: true,
         label: 'agent-due@example.test',
         plan: 'max',
         provider: 'claude',
-        limits: sample('probe', new Date(now).toISOString(), [win('five_hour', 56, resetIso)], {
-          plan: 'max',
-        }),
+        limits: sample(
+          'probe',
+          new Date(now).toISOString(),
+          [win('five_hour', 56, resetIso)],
+          {
+            plan: 'max',
+          },
+        ),
       };
-    }) as never,
+    },
   });
   expect(refreshCalls).toBe(1);
-  expect(refreshed.find((r) => r.key === key)).toMatchObject({ action: 'probed', ok: true });
+  expect(refreshed.find((r) => r.key === key)).toMatchObject({
+    action: 'probed',
+    ok: true,
+  });
 
   // Negative control: now that the probe record itself is fresh, refreshQuota skips as 'fresh'.
   const second = await refreshQuota(m, [session], {
     now: now + 60_000,
     scan: false,
-    ask: (async () => {
+    ask: async () => {
       refreshCalls += 1;
       throw new Error('must not be called when probe record is fresh');
-    }) as never,
+    },
   });
-  expect(second.find((r) => r.key === key)).toMatchObject({ action: 'skipped', why: 'fresh' });
+  expect(second.find((r) => r.key === key)).toMatchObject({
+    action: 'skipped',
+    why: 'fresh',
+  });
   expect(refreshCalls).toBe(1);
 
   // 2. Same check for control `account.probe` (`probeLocalAccounts` with `force: false`).
@@ -505,7 +547,9 @@ test('refreshQuota and account.probe (force: false) probe on record age even whe
     label: 'agent-due@example.test',
     plan: 'max',
     accountProvider: 'claude',
-    limits: sample('probe', staleProbeIso, [win('five_hour', 20, resetIso)], { plan: 'max' }),
+    limits: sample('probe', staleProbeIso, [win('five_hour', 20, resetIso)], {
+      plan: 'max',
+    }),
     error: null,
     attemptedAt: staleProbeIso,
     failures: 0,
@@ -516,18 +560,23 @@ test('refreshQuota and account.probe (force: false) probe on record age even whe
     null,
     { provider: 'claude', profile: 'due', force: false },
     {
-      ask: (async (): Promise<ProbeOutcome> => {
+      ask: async (): Promise<ProbeOutcome> => {
         controlCalls += 1;
         return {
           ok: true,
           label: 'agent-due@example.test',
           plan: 'max',
           provider: 'claude',
-          limits: sample('probe', new Date().toISOString(), [win('five_hour', 60, resetIso)], {
-            plan: 'max',
-          }),
+          limits: sample(
+            'probe',
+            new Date().toISOString(),
+            [win('five_hour', 60, resetIso)],
+            {
+              plan: 'max',
+            },
+          ),
         };
-      }) as never,
+      },
     },
   );
   expect(controlCalls).toBe(1);
@@ -543,10 +592,10 @@ test('refreshQuota and account.probe (force: false) probe on record age even whe
     null,
     { provider: 'claude', profile: 'due', force: false },
     {
-      ask: (async () => {
+      ask: async () => {
         controlCalls += 1;
         throw new Error('must not be called when probe record is fresh');
-      }) as never,
+      },
     },
   );
   expect(controlFresh.outcomes.find((o) => o.key === key)).toMatchObject({
@@ -795,7 +844,7 @@ esac`,
   expect(existsSync(marker4)).toBe(false);
 
   // Case 5: Caller AbortSignal aborts → stops promptly and NEVER falls back to CLI /usage.
-  const marker5 = join(root, 'm5');
+  const marker5 = join(root, 'marker-5');
   const sdkHang = makeSdk(`export function query() {
     return {
       async *[Symbol.asyncIterator]() {},
@@ -859,12 +908,17 @@ for await (const chunk of Bun.stdin.stream()) {
       home: null,
       envFile: null,
     });
-    const seen = JSON.parse(readFileSync(logFile, 'utf8')) as { cwd: string; methods: string[] };
+    const seen = z
+      .looseObject({ cwd: z.string(), methods: z.array(z.string()) })
+      .parse(JSON.parse(readFileSync(logFile, 'utf8')));
     return { outcome, seen };
   };
 
   const signedOut = await runCase('signed-out');
-  expect(signedOut.outcome).toEqual({ ok: false, error: 'the Codex home is not signed in' });
+  expect(signedOut.outcome).toEqual({
+    ok: false,
+    error: 'the Codex home is not signed in',
+  });
   expect(signedOut.seen.cwd).toContain('probe-cwd');
   expect(signedOut.seen.methods).not.toContain('account/rateLimits/read');
 

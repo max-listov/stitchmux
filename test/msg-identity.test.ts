@@ -46,7 +46,8 @@ async function receive(
   envelope: string,
 ): Promise<{ code: number; output: string }> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.STITCHMUX_CONFIG = configPath;
   delete env.STITCHMUX_SESSION;
   const processHandle = Bun.spawn(['bun', RECEIVE_FIXTURE], {
@@ -67,7 +68,8 @@ async function send(
   senderEnv: Record<string, string> = {},
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.STITCHMUX_CONFIG = configPath;
   delete env.STITCHMUX_SESSION;
   delete env.STITCHMUX_CHAT_CREDENTIAL;
@@ -79,7 +81,13 @@ async function send(
   if (transport === null) delete env.STITCHMUX_TEST_REMOTE_TRANSPORT;
   else env.STITCHMUX_TEST_REMOTE_TRANSPORT = transport;
   const processHandle = Bun.spawn(
-    ['bun', MSG_FIXTURE, '--communication-authorization', communicationAuthorizationFile, ...args],
+    [
+      'bun',
+      MSG_FIXTURE,
+      '--communication-authorization',
+      communicationAuthorizationFile,
+      ...args,
+    ],
     {
       env,
       stdout: 'pipe',
@@ -232,7 +240,9 @@ test('the warning predicate is exact to cli over an authenticated remote transpo
   expect(anonymousRemoteWarning(cli, 'remote')).not.toBeNull();
   expect(anonymousRemoteWarning(cli, null)).toBeNull();
   expect(anonymousRemoteWarning(managedPeer(machine.rcPrefix, target), 'ssh')).toBeNull();
-  expect(anonymousRemoteWarning(managedPeer(machine.rcPrefix, target), 'remote')).toBeNull();
+  expect(
+    anonymousRemoteWarning(managedPeer(machine.rcPrefix, target), 'remote'),
+  ).toBeNull();
 });
 
 test('transport receive accepts the exact provider+UUID endpoint once', async () => {
@@ -256,7 +266,9 @@ test('concurrent retries append one envelope exactly once', async () => {
       to: managedPeer(machine.rcPrefix, target),
     }),
   );
-  const results = await Promise.all(Array.from({ length: 8 }, () => receive(configPath, envelope)));
+  const results = await Promise.all(
+    Array.from({ length: 8 }, () => receive(configPath, envelope)),
+  );
   expect(results.every((result) => result.code === 0)).toBe(true);
   expect(loadLedger(machine)).toHaveLength(1);
 });
@@ -264,7 +276,8 @@ test('concurrent retries append one envelope exactly once', async () => {
 test('receiver rejects a local invocation even when it self-sets SSH_CONNECTION', async () => {
   const { configPath, machine, target } = setup();
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.STITCHMUX_CONFIG = configPath;
   delete env.STITCHMUX_SESSION;
   delete env.CODEX_THREAD_ID;

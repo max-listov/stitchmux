@@ -11,7 +11,10 @@ import {
 import { antigravityManagedExtraEnv } from './envHygiene.ts';
 import { antigravityDataDir, antigravityDirFlags } from './preflight.ts';
 
-type AntigravityProfileHost = Pick<MachineConfig, 'antigravityDataDir' | 'antigravityProfiles'>;
+type AntigravityProfileHost = Pick<
+  MachineConfig,
+  'antigravityDataDir' | 'antigravityProfiles'
+>;
 
 const implicit: AntigravityProfileBinding = {
   agent: 'antigravity',
@@ -21,7 +24,9 @@ const implicit: AntigravityProfileBinding = {
   storage: 'default',
 };
 
-export function antigravityProfileId(binding: AntigravityProfileBinding | undefined): string {
+export function antigravityProfileId(
+  binding: AntigravityProfileBinding | undefined,
+): string {
   if (!binding || binding.dataDir === null) return 'default';
   return `ag-${digestOf(binding.dataDir)}`;
 }
@@ -67,7 +72,9 @@ function physicalDirectory(path: string, allowCreate = false): string {
     const dir = realpathSync(path);
     if (statSync(dir).isDirectory()) return dir;
   } catch (error) {
-    throw new Error(`Antigravity profile directory unavailable: ${path}`, { cause: error });
+    throw new Error(`Antigravity profile directory unavailable: ${path}`, {
+      cause: error,
+    });
   }
   throw new Error(`Antigravity profile path is not a directory: ${path}`);
 }
@@ -92,7 +99,9 @@ export function selectAntigravityProfile(
   } = {},
 ): AntigravityProfileBinding {
   const declared =
-    name === implicit.name ? implicit : namedAntigravityProfiles(m).find((p) => p.name === name);
+    name === implicit.name
+      ? implicit
+      : namedAntigravityProfiles(m).find((p) => p.name === name);
   if (!declared) throw new Error(`Unknown Antigravity profile: ${name}`);
   const binding: AntigravityProfileBinding =
     declared.source === 'default'
@@ -104,7 +113,10 @@ export function selectAntigravityProfile(
               ? physicalDirectory(declared.dataDir, true)
               : resolve(declared.dataDir),
           }
-        : { ...declared, dataDir: physicalDirectory(declared.dataDir, opts.createDir === true) };
+        : {
+            ...declared,
+            dataDir: physicalDirectory(declared.dataDir, opts.createDir === true),
+          };
   const dir = antigravityProfileDataDir(m, binding, opts.home);
   const digest = antigravityFileAccountDigest(dir, {
     forceFileStorage: binding.storage === 'file',
@@ -130,8 +142,13 @@ export function verifyAntigravityProfile(
       throw new Error(`Ambiguous Antigravity profile name: ${binding.name}`);
     const original = profiles.find((p) => p.name === binding.name);
     if (original !== undefined) {
-      if (original.dataDir === null || physicalDirectory(original.dataDir) !== binding.dataDir)
-        throw new Error(`Antigravity profile ${binding.name} now points to a different directory`);
+      if (
+        original.dataDir === null ||
+        physicalDirectory(original.dataDir) !== binding.dataDir
+      )
+        throw new Error(
+          `Antigravity profile ${binding.name} now points to a different directory`,
+        );
     } else {
       const renamed = profiles.some(
         (p) => p.dataDir !== null && canonicalDirOrResolve(p.dataDir) === binding.dataDir,
@@ -146,7 +163,10 @@ export function verifyAntigravityProfile(
     forceFileStorage: binding.storage === 'file',
     ...(platform === undefined ? {} : { platform }),
   };
-  if (binding.accountDigest !== undefined && antigravityUsesAuthoritativeFileStorage(storageOpts)) {
+  if (
+    binding.accountDigest !== undefined &&
+    antigravityUsesAuthoritativeFileStorage(storageOpts)
+  ) {
     const current = antigravityFileAccountDigest(
       antigravityProfileDataDir(m, binding, home),
       storageOpts,

@@ -19,7 +19,8 @@ export async function cmdValidateAttachment(): Promise<number> {
     await Bun.write(Bun.stdout, JSON.stringify({ ok: true, image: result }));
     return 0;
   } catch (error) {
-    const reason = error instanceof AttachmentFault ? error.reason : 'image-decode-failed';
+    const reason =
+      error instanceof AttachmentFault ? error.reason : 'image-decode-failed';
     await Bun.write(Bun.stdout, JSON.stringify({ ok: false, reason }));
     return 1;
   } finally {

@@ -1,385 +1,404 @@
 ---
-title: TUI и dev/test-флоу
-description: Как устроен терминальный UI (Ink) и как его запускать/править/тестировать, включая headless e2e через tmux
+title: TUI and dev/test flow
+description: How the terminal UI (Ink) is built and how to run, edit and test it, including headless e2e through tmux
 type: architecture
 status: active
 created: 2026-06-09
-updated: 2026-12-06 11:47 +04:00
+updated: 2026-12-22 11:45 +04:00
 ---
 
-# TUI (Ink) и dev-флоу
+# TUI (Ink) and the dev flow
 
-## Что это
-`stitchmux` без аргументов на TTY → интерактивный терминальный UI на **Ink** (React → Yoga →
-ANSI; тот же класс, что Claude Code). Категория — **inline-native** по умолчанию (живёт в
-потоке терминала, остаётся в истории), **fullscreen** по флагу (`-f`, alt-screen + листаемый
-транскрипт справа). Клавиша `f` переключает на лету.
+## What it is
+`stitchmux` without arguments on a TTY → an interactive terminal UI on **Ink** (React → Yoga →
+ANSI; the same class as Claude Code). There is one screen and it always takes the whole terminal (alt-screen):
+two header lines, a table of sessions with groups, an inspector beside it (from 110 columns), an events line and a
+keys line. The inspector shows the account, limits, context and the conversation of the selected row.
 
-Структура — `src/tui/` (DRY: общие `format`/`components`/`hooks`, два `views/` отличаются
-только layout-обёрткой). Подробности компонентов — в коде.
+The structure is `src/tui/`:
+- `segments.ts` — a screen line as a list of segments: the shared basis of the table, the inspector and the conversation.
+- `dashboard/` — pure functions without React: groups and search (`tree.ts`), columns (`columns.ts`), the list window (`window.ts`), the layout
+  (`screen.ts`), the header, details, hints. The view is checked without a terminal.
+- `conversation/` — the conversation: reading, lines, scrolling. One module for both screens (the section below).
+- `hooks/` — data and state (`useFleet`, `useProjects`, `useSessionList`, `useOpening`…).
+- `components/`, `views/DashboardView.tsx` — output of ready-made lines.
+- `App.tsx` — keys and actions; `run.tsx` — the loop "screen → open a session → return to the screen".
+
+Grouping: project, profile, harness, state or no groups. The project is the one declared by the
+repository of the session's directory; if none is declared — the directory path. The grouping and the inspector are remembered between
+launches in `<stateDir>/dashboard.json`; collapsed groups, search and the cursor live while the process is open.
 
 ## Dev / Prod / self-update
-Bun-stitchmux **заменил** bash-stitchmux локально (bash-демон убит, плист `.legacy`, бинарь → `stitchmux-legacy`
-как fallback). Два режима, **развязаны** — правка дев-исходника НЕ трогает прод-демон, который рулит
-боевыми сессиями:
+Bun-stitchmux **replaced** bash-stitchmux locally (the bash daemon is killed, the plist is `.legacy`, the binary → `stitchmux-legacy`
+as a fallback). Two modes, **decoupled** — editing the dev source does NOT touch the prod daemon that runs
+the live sessions:
 
-| Режим | Команда | Что запускает |
+| Mode | Command | What it runs |
 |---|---|---|
-| **DEV** | `stitchmux-dev` | `bun run <repo>/src/cli.ts` (исходник, `bun tui:hot` = `--hot` для HMR) — разработка |
-| **PROD** | `stitchmux` | `bun ~/.stitchmux/app/stitchmux.js` (бандл ~1.7МБ) — боевой; демон `com.stitchmux.daemon` крутит ЕГО |
+| **DEV** | `stitchmux-dev` | `bun run <repo>/src/cli.ts` (the source, `bun tui:hot` = `--hot` for HMR) — development |
+| **PROD** | `stitchmux` | `bun ~/.stitchmux/app/stitchmux.js` (a ~1.7MB bundle) — live; the daemon `com.stitchmux.daemon` runs IT |
 
-Лаунчеры: `~/.local/bin/stitchmux-dev` → исходник; `~/.local/bin/stitchmux` → бандл.
+Launchers: `~/.local/bin/stitchmux-dev` → the source; `~/.local/bin/stitchmux` → the bundle.
 
-**Инвариант: ОДИН демон (прод).** Дев демон НЕ ставит → нет коллизии двух ensure-циклов (делить
-реестр двум демонам нельзя — был реальный баг: bash+наш писали разный формат → мусорные сессии).
-Оба режима читают один `~/.stitchmux-sessions` (JSONL Session-schema) — чтение из обоих безопасно.
+**Invariant: ONE daemon (prod).** The dev one does NOT install a daemon → no collision of two ensure loops (two daemons
+cannot share a registry — there was a real bug: bash and ours wrote different formats → junk sessions).
+Both modes read one `~/.stitchmux-sessions` (JSONL Session schema) — reading from both is safe.
 
-### Бандл + self-update
-- **Сборка** — dev-скрипты в `package.json` (НЕ команды тулзы — `stitchmux` их не содержит, в клиентский
-  бандл они не попадают): `bun run stage` → `bun build --target=bun --external react-devtools-core` →
-  `~/.stitchmux/staged/stitchmux.js` (для локального теста апдейта). Логика — `scripts/release.ts`.
-  (`react-devtools-core` external: Ink тянет его только в СВОЁМ dev-режиме, в проде не нужен.)
-- **Апдейт**: `stitchmux update` — **локальный staged ПЕРВЫМ** (тестим сборку локально без релиза и коммита), иначе remote: `release.json` —
-  подписанный Ed25519 `CliBuildManifest` (ключ в `src/release/trust.ts`, закрытый — секрет CI
-  `STITCHMUX_RELEASE_SIGNING_KEY`; плоские `version`/`url`/`sha256` — для прежних stitchmux и `install.sh`) →
-  подпись до скачивания → `applyCliUpdate` stitchkit (только https и публичные хосты, если нет
-  `releaseAllowPrivateHosts`; лимиты размера и времени; кандидат запускается `bun <кандидат> version` ДО подмены).
-  Atomic swap `~/.local/share/stitchmux/app/stitchmux.js` (+`.bak` и его digest `.bak.sha256`) → bounce демона (`kickstart -k` / `systemctl restart`).
-  При старте демон по точному SHA-256 пересобирает рядом встроенные routed-программы (`peer-read.js`, `status-line.js`, `control-external.js`) и нативный бэкенд, даже если semver в `package.json` не менялся; пока `VERSION >= latest`, фоновый `autoUpdate` не затирает локально применённую dev-сборку, а `bootGuard` автоматически откатывает её на `.bak` при краш-лупе. **Сессии переживают** (tmux и direct-супервизоры независимы от демона); каждый `_run` подхватывает новый код на следующем рестарте. Откат на предыдущий бандл: `stitchmux update --rollback`; возврат на подписанный релиз: `stitchmux update --force` при пустом `staged/`.
-- Версия — в шапке TUI (`stitchmux vX.Y.Z · fleet`). Пути: `src/config/paths.ts`. SELF_ARGV (`src/util/env.ts`)
-  различает compiled-бинарь / dev-исходник / bundle → плист печёт `bun ~/.stitchmux/app/stitchmux.js daemon`.
+### Bundle + self-update
+- **Build** — dev scripts in `package.json` (NOT tool commands — `stitchmux` does not contain them, they do not get into the client
+  bundle): `bun run stage` → `bun build --target=bun --external react-devtools-core` →
+  `~/.stitchmux/staged/stitchmux.js` (for a local test of the update). The logic is in `scripts/release.ts`.
+  (`react-devtools-core` is external: Ink pulls it only in ITS dev mode, it is not needed in prod.)
+- **Update**: `stitchmux update` — **the local staged one FIRST** (we test the build locally without a release and a commit), otherwise the published release, read and installed
+  the way `install.sh` does it ([installation.md](installation.md)) → a daemon bounce (`kickstart -k` / `systemctl restart`)
+  that ends when the new daemon answers with the new version.
+  At startup the daemon rebuilds, by exact SHA-256, the embedded routed programs next to it (`peer-read.js`, `status-line.js`, `control-external.js`) and the native backend, even if the semver in `package.json` did not change; while `VERSION >= latest`, the background `autoUpdate` does not overwrite a locally applied dev build, and `bootGuard` automatically rolls it back to `.bak` on a crash loop. **Sessions survive** (tmux and the direct supervisors are independent of the daemon); each `_run` picks up the new code at the next restart. Rollback to the previous bundle: `stitchmux update --rollback`; returning to a signed release: `stitchmux update --force` with an empty `staged/`.
+- The version is in the TUI header (`stitchmux vX.Y.Z · fleet`). Paths: `src/config/paths.ts`. SELF_ARGV (`src/util/env.ts`)
+  distinguishes a compiled binary / a dev source / a bundle → the plist bakes in `bun ~/.stitchmux/app/stitchmux.js daemon`.
 
-### Раздача на флот (GitHub Releases, без своего бэкенда)
+### Distribution to the fleet (GitHub Releases, no backend of our own)
 Monitoring consumers use the resident [status snapshot](monitoring-status.md), not repeated
 list aggregation. It is produced by the existing daemon observation loop.
 
-- **Инварианты релиза**: релиз рождается ТОЛЬКО из тега в CI; тег стоит ровно на коммите
-  с этим кодом (`git diff vA..vB` = что вошло); красный check = релиза физически нет;
-  локального publish-пути не существует.
-- **Церемония** — `bun run release X.Y.Z "notes"` (`scripts/release.ts`; НЕ команда тулзы —
-  только из репо, у клиента нет ни репо, ни package.json). Локально ТОЛЬКО git-часть:
-  отказ при грязном дереве / не-main / существующем теге → прегейт `bun run check` → бамп
-  `package.json` → перенос `[Unreleased]`-секции CHANGELOG в датированную `[X.Y.Z]` →
-  коммит `X.Y.Z: notes` → тег `vX.Y.Z` → push. Та же церемония разрезана на две половины для
-  проводника, который гоняет check между ними и сообщает каждый шаг: `--commit X.Y.Z "notes"`
-  (бамп + CHANGELOG → локальный коммит) и `--tag X.Y.Z` (HEAD объявляет версию и несёт её
-  секцию CHANGELOG → тег → push). Одноразовая команда — их композиция вокруг check. `--tag` (а значит и церемония) отказывает без `STITCHMUX_RELEASE_RECORDED=1`: эту переменную ставит только проводник, записывающий каждый выпуск в журнал публикаций; тег, отправленный вручную, выпустил бы релиз без записи.
-- **Проверки тега и exact-SHA proof.** В `.github/workflows/ci.yml` job `plan` (`scripts/ci-proof.ts`)
-  решает, нужно ли запускать проверки `ci`, `smoke` и `darwin-native` (все три идут параллельно, с
-  кэшированием `~/.bun/install/cache` и `.cache/test-timings.json` с промоушеном в кэш `main`).
-  `workflow_dispatch` (кандидатский прогон до тега) и `pull_request` всегда выполняют полный набор
-  проверок. На `push` (`main` и `refs/tags/v*`) повторный прогон пропускается только при наличии
-  завершённого `success`-прогона `ci.yml` для того же 40-символьного SHA (от `workflow_dispatch` или
-  `push`, никогда `pull_request` и не самого себя), в котором все три jobs (`ci` на `ubuntu-*`,
-  `darwin-native` на `macos-*`, `smoke`) реально завершились `success` (не `skipped`). Привилегированные
-  jobs (`release`, `publish-sdk`, `activate`) не восстанавливают изменяемые Actions-кэши. Версия тега
-  должна совпасть с `package.json`; `--ci-assets` собирает независимые ассеты параллельно и подписывает
-  манифест с версионным URL, а `scripts/verify-client.ts` гоняет проверки `bun`, `node` и `browser-vm`
-  конкурентно после установки пакета.
-- **Публикация SDK.** Job `release` устанавливает собранный архив в чистый проект и прикладывает
-  его к черновику GitHub. Job `publish-sdk` получает этот же архив по ID артефакта и SHA-256.
-  В настройках npm доверенный издатель пакета `@stitchmux/client` соответствует
-  репозиторию `max-listov/stitchmux`, workflow `ci.yml` и окружению `npm-production`.
-  Официальный npm CLI публикует архив через OIDC с provenance. Повтор сверяет уже доступные
-  байты этой версии. Установка по версии из публичного npm проходит оба typecheck и runtime-проверку.
-- **Публикация на флот.** Job `activate` сверяет commit черновика и SHA-256 его SDK с проверенным
-  архивом, скачивает `release.json` из черновика, обновляет в нём `releasedAt` на фактическое время
-  активации (`bun scripts/release.ts --stamp-released-at`, сохраняя `builtAt` и проверяя подпись
-  Ed25519 и digest `stitchmux.js`), перезаливает `release.json` в черновик и только потом открывает
-  GitHub Release (`--draft=false`). Задержка `publish-sdk` (например, ожидание видимости в npm) не
-  съедает 10-минутное окно `autoUpdateSettleSeconds` у флота. При повторе можно продолжить черновик
-  того же commit. Опубликованная версия иммутабельна.
-- **Подписка флота**: машины ставят `releaseUrl = .../releases/latest/download/release.json` +
-  `autoUpdate:true`. Демон каждые `updateCheckInterval` (деф. 300с; серверам ставим 60с) сравнивает
-  semver, тянет, **sha256-verify → preflight → swap**. Анонимный HTTPS + CDN GitHub, токены не нужны.
-  Сам демон берёт релиз, только когда тот отлежался: `releasedAt` из `release.json` старше
-  `autoUpdateSettleSeconds` (деф. 600с) — это время, которое релиз живёт на первой машине один.
-  `stitchmux update` руками берёт сразу; пропавший с диска бандл восстанавливается без выдержки.
-- **Защита от кривого релиза, 2 слоя** (`update.ts` + `util/bootGuard.ts`): (1) **preflight** —
-  `bun <candidate> version` обязан вернуть верную версию ДО свапа (ловит не-загружающийся бандл,
-  live не трогается); (2) **boot-guard** — счётчик стартов демона (`~/.stitchmux/boot-attempts`):
-  3 старта без успешного ensure-тика → возврат `.bak` + exit≠0 → boot-юнит поднимает старый бандл.
-  Первый хороший тик чистит счётчик и записывает sha256 бандла как проверенный
-  (`boot-attempts.proven`). Цикл падений на проверенном бандле — причина вне бандла (lock после
-  аварии, диск, зависимость): `.bak` не копируется, рестарты супервизора продолжаются. Откат
-  вручную: `stitchmux update --rollback`.
-- **Супервизор не сдаётся**: systemd-юнит — `StartLimitIntervalSec=0`, `Restart=always`,
-  `RestartSec=15`. Предел запусков у systemd терминален, и его бюджет тратят старты юнитов с
-  `Requires=stitchmux.service`: зацикленный соседний адаптер съел половину бюджета, пока демон падал на
-  lock. launchd (`KeepAlive`) тоже не сдаётся.
-- **Юнит сводит только установленное приложение**: на старте демон переписывает уже
-  установленный boot-юнит под определение своей версии (`convergeBootUnit`), но только когда он
-  сам — установка по умолчанию: бандл, данные в каталоге по умолчанию (`ownsInstallation`, то же
-  условие охраняет PATH-шим). Демон из временного каталога (тест) или из исходников (`stitchmux-dev`)
-  юнит не трогает: иначе он направил бы `ExecStart` на свой бандл. Так полный прогон тестов под
-  root на Linux однажды переписал боевой `stitchmux.service`, и следующий рестарт не нашёл бандл.
-  Тестовые машины носят метку `stitchmux-test.service`, не боевую.
-- **Новый клиент** — одной командой: `curl -fsSL <repo>/releases/latest/download/install.sh | bash`
-  (`scripts/install.sh`): ставит bun при отсутствии, качает бандл + sha256-verify, шим в `~/.local/bin/stitchmux`,
-  `stitchmux install --rc-prefix … --release-url <manifest>` (пишет releaseUrl + autoUpdate). Override
-  источника: `STITCHMUX_REPO=owner/name`.
+- **Release invariants**: a release is born ONLY from a tag in CI; the tag sits exactly on the commit
+  with this code (`git diff vA..vB` = what went in); a red check = the release physically does not exist;
+  there is no local publish path.
+- **Ceremony** — `bun run release X.Y.Z "notes"` (`scripts/release.ts`; NOT a tool command —
+  only from the repo, the client has neither the repo nor a package.json). Locally ONLY the git part:
+  a refusal on a dirty tree / non-main / an existing tag → the pregate `bun run check` → a bump of
+  `package.json` → moving the CHANGELOG `[Unreleased]` section into a dated `[X.Y.Z]` →
+  the commit `X.Y.Z: notes` → the tag `vX.Y.Z` → push. The same ceremony is cut into two halves for
+  a conductor that runs the check between them and reports each step: `--commit X.Y.Z "notes"`
+  (bump + CHANGELOG → a local commit) and `--tag X.Y.Z` (HEAD declares the version and carries its
+  CHANGELOG section → tag → push). The one-shot command is their composition around the check. `--tag` (and therefore the ceremony) refuses without `STITCHMUX_RELEASE_RECORDED=1`: only the conductor that records every release in the publication journal sets this variable; a tag pushed by hand would have shipped a release without a record.
+- **Tag checks and the exact-SHA proof.** In `.github/workflows/ci.yml` the job `plan` (`scripts/ci-proof.ts`)
+  decides whether the checks `ci`, `smoke` and `darwin-native` need to run (all three go in parallel, with
+  caching of `~/.bun/install/cache` and `.cache/test-timings.json` with promotion into the `main` cache).
+  `workflow_dispatch` (a candidate run before the tag) and `pull_request` always run the full set of
+  checks. On `push` (`main` and `refs/tags/v*`) a repeat run is skipped only when there is a
+  completed `success` run of `ci.yml` for the same 40-character SHA (from `workflow_dispatch` or
+  `push`, never `pull_request` and not the run itself), in which all three jobs (`ci` on `ubuntu-*`,
+  `darwin-native` on `macos-*`, `smoke`) really finished `success` (not `skipped`). The privileged
+  jobs (`release`, `publish-sdk`, `activate`) do not restore mutable Actions caches. The tag version
+  must match `package.json`; `--ci-assets` builds independent assets in parallel into one clean folder and
+  seals it (`scripts/installer/releaseSet.ts`), the job `smoke` proves `install.sh` with `bun run installer:prove`, and `scripts/verify-client.ts` runs the `bun`, `node` and `browser-vm` checks
+  concurrently after the package is installed.
+- **SDK publication.** The job `release` installs the built archive into a clean project and attaches
+  it to the GitHub draft. The job `publish-sdk` receives the same archive by artifact ID and SHA-256.
+  In the npm settings the trusted publisher of the `@stitchmux/client` package corresponds to
+  the repository `max-listov/stitchmux`, the workflow `ci.yml` and the environment `npm-production`.
+  The official npm CLI publishes the archive through OIDC with provenance. A repeat compares the already available
+  bytes of this version. An install by version from public npm passes both the typecheck and the runtime check.
+- **Publication to the fleet.** The job `activate` checks the draft's commit, the SHA-256 of its SDK against the
+  verified archive, the SHA-256 of `stitchmux.js` against the signed `SHA256SUMS`, and that the other files an
+  installer reads are attached; only then it opens the GitHub Release (`--draft=false`). On a repeat the draft of
+  the same commit can be continued. A published version is immutable.
+- **Fleet subscription**: `stitchmux install` sets `releaseUrl = .../releases/latest/download/manifest.json` +
+  `autoUpdate:true`. Every `updateCheckInterval` (default 300s; we set 60s on servers) the daemon compares
+  semver and installs the newer release. Anonymous HTTPS + GitHub's CDN, no tokens needed.
+  The daemon itself takes a release only when this machine has known it for
+  `autoUpdateSettleSeconds` (default 600s) — this is the time a release lives alone on the first machine.
+  It counts from the first look (`seenAt` in `release-check.json`), so the time a release spent as a draft is no part of it.
+  `stitchmux update` by hand takes it at once; a bundle that disappeared from disk is restored without the wait.
+- **Protection from a bad release, 2 layers** (`update.ts` + `util/bootGuard.ts`): (1) **preflight** —
+  `bun <candidate> version` must return the right version BEFORE the swap (catches a bundle that does not load,
+  live is not touched); (2) **boot-guard** — the daemon start counter (`~/.stitchmux/boot-attempts`):
+  3 starts without a successful ensure tick → a return to `.bak` + exit≠0 → the boot unit brings up the old bundle.
+  The first good tick clears the counter and records the bundle's sha256 as proven
+  (`boot-attempts.proven`). A crash loop on a proven bundle has a cause outside the bundle (a lock after
+  a crash, the disk, a dependency): `.bak` is not copied, the supervisor's restarts continue. A manual
+  rollback: `stitchmux update --rollback`.
+- **The supervisor does not give up**: the systemd unit has `StartLimitIntervalSec=0`, `Restart=always`,
+  `RestartSec=15`. The systemd start limit is terminal, and its budget is spent by the starts of units with
+  `Requires=stitchmux.service`: a looping neighbouring adapter ate half the budget while the daemon was failing on
+  a lock. launchd (`KeepAlive`) does not give up either.
+- **The unit converges only the installed app**: at startup the daemon rewrites an already
+  installed boot unit to the definition of its own version (`convergeBootUnit`), but only when it
+  itself is the default installation: the bundle, data in the default directory (`ownsInstallation`, the same
+  condition guards the PATH shim). A daemon from a temporary directory (a test) or from the sources (`stitchmux-dev`)
+  does not touch the unit: otherwise it would point `ExecStart` at its own bundle. That is how a full test run as
+  root on Linux once rewrote the live `stitchmux.service`, and the next restart did not find the bundle.
+  Test machines carry the label `stitchmux-test.service`, not the live one.
+- **A new machine** — `install.sh`, then `stitchmux install`: [installation.md](installation.md).
 
-### Системный лог (`~/.stitchmux/stitchmux.log`)
-JSON-строки, уровни `debug<info<warn<error`, порог `logLevel` в machine.json (деф. `info`, демон
-перечитывает живьём — флипнуть в `debug` без рестарта). Ротация по размеру (5MB × 3 ≈ 15MB cap,
-фикс — не конфиг, чтобы лог не съел диск сервера). События: daemon up/stop, heal (сессия упала→рестарт),
+### System log (`~/.stitchmux/stitchmux.log`)
+JSON lines, levels `debug<info<warn<error`, the `logLevel` threshold in machine.json (default `info`, the daemon
+re-reads it live — flip it to `debug` without a restart). Rotation by size (5MB × 3 ≈ a 15MB cap,
+fixed — not config, so the log does not eat a server's disk). Events: daemon up/stop, heal (a session fell→a restart),
 session new/start/stop/rm, update seen/applied/failed/rolled-back, boot-guard revert. `src/util/log.ts`.
 
-### Код возврата команды — ответ на вопрос об адресе
+### A command's exit code — the answer to the question about the address
 
-Любая команда, адресованная сессии, сперва проверяет, есть ли такое имя в реестре, и только потом
-смотрит на состояние. Промах по имени — ненулевой код и строка `unknown session: <name>`; состояние
-(«не запущена», «нет живого пейна», «уже снята») — отдельный ответ, и оно может быть нулём.
-Разделение важно потому, что опечатка в адресе — самая частая ошибка, а фразы вида «not running» и
-«nothing to capture» истинны для остановленной сессии и ложны для несуществующей: потребитель,
-судящий по коду, получал «сделано» на промах. Проверка вердикта для каждого такого глагола —
-`test/unknown-session-verdict.test.ts`; новый глагол добавляется туда строкой.
+Any command addressed to a session first checks whether such a name is in the registry, and only then
+looks at the state. A miss on the name — a non-zero code and the line `unknown session: <name>`; the state
+("not running", "no live pane", "already taken down") is a separate answer, and it may be zero.
+The separation matters because a typo in the address is the most frequent error, and phrases like "not running" and
+"nothing to capture" are true for a stopped session and false for a non-existent one: a consumer
+judging by the code got "done" on a miss. The verdict check for each such verb is
+`test/unknown-session-verdict.test.ts`; a new verb is added there as a line.
 
-Брошенная команда печатает ОДНО предложение, а стек уходит в лог: иначе рантайм выводит вырезку
-собранного бандла — номера строк за сорок тысяч и кусок постороннего хелпера — туда, где человек
-ждёт причину (`src/cli.ts`).
+A command that was thrown prints ONE sentence, and the stack goes to the log: otherwise the runtime prints a cut-out of the
+assembled bundle — line numbers over forty thousand and a piece of a foreign helper — where a person
+expects the reason (`src/cli.ts`).
 
-## Реальные данные
-`stitchmux` (бандл) и `stitchmux-dev` (исходник) читают живой `~/.stitchmux-sessions` — это не мок.
-`rcPrefix` дефолтится в `local` (свежая машина без `machine.json` просто работает; `install`
-пишет реальный local|dev|prod). Изоляция dev-реестра при нужде — `STITCHMUX_SESSIONS=…`.
+## Real data
+`stitchmux` (the bundle) and `stitchmux-dev` (the source) read the live `~/.stitchmux-sessions` — this is not a mock.
+`rcPrefix` defaults to `local` (a fresh machine without `machine.json` simply works; `install`
+writes the real local|dev|prod). Isolating the dev registry when needed — `STITCHMUX_SESSIONS=…`.
 
-## Правки → проверка
-Hot-reload:
-- **TUI** — `bun tui:hot` = `bun --hot src/cli.ts` — Bun перезагружает модули на изменение (для TUI
-  экспериментально: raw-mode может мигнуть; если глючит — обычный рестарт).
-- **Dev-демон** (изолированный dev-инстанс, см. DevPattern) — `bun daemon:watch` =
-  `bun --watch src/cli.ts daemon`. **`--watch`, а НЕ `--hot`:** `--hot` перевыполняет entry, НЕ
-  снося старые `Bun.sleep`-петли (`ensure` + `chatDelivery`) → они множатся на каждый reload (тот же
-  класс лика, что грабля `bun --hot` в `engineering-conventions`). `--watch` рвёт старый event-loop
-  и запускает entry заново со свежим состоянием (проверено `Bun.sleep`-пробником: после правки старое
-  поколение петли молчит, тикает только новое) — процесс живёт под тем же pid (внутренний ре-экзек),
-  но таймеры чистые. Демон идемпотентен (всё состояние с диска каждый тик, ensure/mirror по курсору),
-  так что рестарт на сейв безопасен: сессии в tmux переживают, зеркало/доставка продолжаются с курсора.
-- **Boot-guard пропущен из исходника** (`!IS_DEV` в `cmdDaemon`): он защищает ПРОД-БАНДЛ (откат в
-  `.bak` при крашлупе), из dev откатывать нечего, а серия `--watch`-рестартов иначе пухла бы в ложные
-  `boot-loop`-ошибки в логе.
-- Практичный цикл TUI: правка → `q` → перезапуск (мгновенный). Для fullscreen alt-screen
-  восстанавливает терминал на выходе.
+## Edits → check
+Hot reload:
+- **TUI** — `bun tui:hot` = `bun --hot src/cli.ts` — Bun reloads modules on change (for the TUI it is
+  experimental: raw mode may flicker; if it misbehaves — an ordinary restart).
+- **The dev daemon** (an isolated dev instance, see DevPattern) — `bun daemon:watch` =
+  `bun --watch src/cli.ts daemon`. **`--watch`, NOT `--hot`:** `--hot` re-executes the entry WITHOUT
+  tearing down the old `Bun.sleep` loops (`ensure` + `chatDelivery`) → they multiply on every reload (the same
+  class of leak as the `bun --hot` pitfall in `engineering-conventions`). `--watch` breaks the old event loop
+  and starts the entry again with a fresh state (verified with a `Bun.sleep` probe: after an edit the old
+  generation of the loop is silent, only the new one ticks) — the process lives under the same pid (an internal re-exec),
+  but the timers are clean. The daemon is idempotent (all state from disk on every tick, ensure/mirror by cursor),
+  so a restart on save is safe: sessions in tmux survive, the mirror/delivery continue from the cursor.
+- **Boot-guard is skipped from the source** (`!IS_DEV` in `cmdDaemon`): it protects the PROD BUNDLE (a rollback to
+  `.bak` on a crash loop), there is nothing to roll back from dev, and a series of `--watch` restarts would otherwise swell into false
+  `boot-loop` errors in the log.
+- A practical TUI cycle: edit → `q` → restart (instant). The alt-screen
+  restores the terminal on exit.
 
-## Headless e2e — тест интерактива через tmux
-Интерактивный TUI нельзя протестировать без терминала — но tmux-пейн ЕСТЬ настоящий pty.
-`scripts/tui-smoke.sh` (`bun smoke`) запускает реальный TUI в одноразовой tmux-сессии,
-шлёт клавиши (`send-keys`) и снимает кадры (`capture-pane`) после каждого нажатия:
+## Headless e2e — testing interactivity through tmux
+An interactive TUI cannot be tested without a terminal — but a tmux pane IS a real pty.
+`scripts/tui-smoke.sh` (`bun smoke`) starts the real TUI in a throwaway tmux session,
+sends keys (`send-keys`) and captures frames (`capture-pane`) after each press:
 
 ```
 tmux new-session -d -s X -x 150 -y 34 'bun run src/cli.ts'
-tmux send-keys -t X Down      # навигация
-tmux send-keys -t X f         # fullscreen
-tmux capture-pane -t X -p     # прочитать что нарисовалось
+tmux send-keys -t X Down      # navigation
+tmux send-keys -t X 2         # groups by profile
+tmux capture-pane -t X -p     # read what was drawn
 ```
-Безопасные клавиши только (nav / f / PgDn / q) — `s`/`r`/`D` не шлём, чтобы не трогать живые
-сессии. Этот флоу ловит визуальные баги (ширина колонок, перенос строк, мангелинг контекста)
-без живого терминала — то, что иначе ловит пользователь.
+Only safe keys (movement, groups, search, `i`, `?`, `x`, `q`) — we do not send `s`/`r`/`R`/`z`/`D`, so as not to touch live sessions. This flow catches visual bugs (column widths, line wrapping, context mangling)
+without a live terminal — what the user would otherwise catch.
 
-### Что смоук НЕ ловит — нужен глаз пользователя
-`capture-pane -p` отдаёт **текстовую сетку символов**, а не картинку. Агент (Claude) видит
-СТРУКТУРУ (что в какой клетке, перенос, выравнивание в предполагаемой моноширине), но **НЕ**
-оценивает следующее — это судит только пользователь на своём терминале:
-- **Цвет** — `-p` срезает ANSI-цвета. cyan/серый, контраст, не сливается ли — не видно.
-- **Шрифт и ширина глифов** — box-drawing (`╭ │ ┃`), брайль-спиннер, вес `┃` vs `│`, эмодзи,
-  широкие символы выравниваются по ШРИФТУ пользователя; в капче может быть ровно, у юзера —
-  разъехаться. *(Реально кусало: ползунок `▐` выглядел «надкусанным» — поймал только юзер.)*
-- **Размер терминала** — агент берёт свой (напр. 150×30); у юзера другой → иной перенос/колонки.
-- **Анимация / мерцание / плавность** — капча статична; дёрганье и мигание не видны.
-- **Мышь** — ощущение драга и ховера. Сами события в смоук посылаются: SGR-отчёт — это байты во
-  входе панели, `tmux send-keys -t <pane> -l $'\e[<65;10;10M'` — колесо вниз над списком,
-  `$'\e[<0;20;12M\e[<0;20;12m'` — клик по карточке. Разбор отчёта один (`src/tui/mouse.ts`),
-  жесты — в `useMouse` (`src/tui/hooks/useMouse.ts`).
+### What the smoke does NOT catch — the user's eye is needed
+`capture-pane -p` returns a **text grid of characters**, not a picture. The agent (Claude) sees
+the STRUCTURE (what is in which cell, the wrapping, the alignment in an assumed monospace), but does **NOT**
+judge the following — only the user judges these in their terminal:
+- **Colour** — `-p` strips ANSI colours. cyan/grey, contrast, whether it blends in — not visible.
+- **Font and glyph width** — box-drawing (`╭ │ ┃`), the braille spinner, the weight of `┃` vs `│`, emoji,
+  wide characters line up by the USER's FONT; in the capture it may be even, on the user's side it may
+  drift apart. *(It really bit: the `▐` scrollbar thumb looked "bitten" — only the user caught it.)*
+- **Terminal size** — the agent takes its own (e.g. 150×30); the user has another → a different wrapping/columns.
+- **Animation / flicker / smoothness** — the capture is static; jerking and blinking are not visible.
+- **Mouse** — the feel of a drag and a hover. The events themselves are sent in the smoke: an SGR report is bytes in the
+  pane's input, `tmux send-keys -t <pane> -l $'\e[<65;10;10M'` — wheel down over the list,
+  `$'\e[<0;20;12M\e[<0;20;12m'` — a click on a row. There is one report parser (`src/tui/mouse.ts`),
+  the gestures are in `useMouse` (`src/tui/hooks/useMouse.ts`).
 
-Вывод: смоук — для структурных багов. Эстетику (цвет, шрифт-зависимый рендер, ощущение анимации,
-драг) агент сужает ВСЛЕПУЮ по сетке+коду — финальное «красиво/ровно» подтверждает пользователь.
-Не заявлять «выглядит красиво» как факт — писать «структурно ок, визуал на тебе».
+Conclusion: the smoke is for structural bugs. The aesthetics (colour, font-dependent rendering, the feel of animation,
+drag) the agent narrows BLIND by the grid + the code — the final "looks good/even" is confirmed by the user.
+Do not claim "looks good" as a fact — write "structurally ok, the visual is up to you".
 
-## Производительность рендера и время жизни (горячий цикл / сироты)
-> Реальный инцидент 2026-06-11: `stitchmux-dev -f`, оставленный открытым, сжёг **~84% ядра 14 часов**.
-> Два корня, оба теперь закрыты — но это легко вернуть регрессией, поэтому держим инварианты.
+## Render performance and lifetime (hot loop / orphans)
+> A real incident, 2026-06-11: `stitchmux-dev -f`, left open, burned **~84% of a core for 14 hours**.
+> Two roots, both now closed — but it is easy to bring back with a regression, so we hold the invariants.
 
-**Инвариант 1 — Ink-дерево перерисовывается только когда нужно.** В Ink ЛЮБОЙ `setState`
-перерисовывает всё дерево (Yoga-layout + ANSI-diff), а fullscreen-транскрипт дорог (markdown-парс
-на каждую видимую строку, расчёт высот). Поэтому:
-- **Спиннер тикает ТОЛЬКО при активной работе.** `useSpinner(active)` запускает интервал лишь когда
-  `items.some(it => it.status.active)` (есть «working»-сессия), и на 200мс, не 120мс. Состояние
-  `sleeping` имеет `active: false` и не запускает спиннер; `SessionCard` включает `sleeping` и
-  `pinned` в ручной компаратор `React.memo`. Idle/sleeping-флот = статичный кадр, **ноль ререндеров**. *(Был безусловный `setInterval(…,120)` → 8.3 ререндера/сек
-  вечно, даже когда всё простаивает — это и жгло ядро.)*
-- **Attach с авто-пробуждением.** Для tmux-сессий (`codex --runtime app-server`, TUI-агенты)
-  общий хелпер `src/tmux/attach.ts` используют и `stitchmux attach <name>`, и вход по Enter из TUI
-  (`src/tui/run.tsx`): для спящей сессии сначала вызывается `wakeBeforeAttach` с прогрессом и
-  ожиданием готовности, затем `attachTmux`. Headless native-сессии (`hasNoComposer`) вместо tmux
-  открывают интерактивный клиент `src/tui/native/run.tsx` (раздел ниже). Клавиша `i` (compose) в
-  fullscreen отключена на спящей карточке с подсказкой разбудить её через Enter.
-- **`ChatMessage` и `Markdown` мемоизированы** (`React.memo`). `ChatMessage` сравнивается по
-  ИДЕНТИЧНОСТИ сообщения (`a.msg === b.msg`); спиннер-тик и fleet-поллинг (1.5с) перерисовывают App,
-  но НЕ пересобирают массив сообщений → история не перерендерится и markdown не перепарсится. `spin`
-  сравнивается только для `tool_call`-строк (анимированный глиф). `Markdown` мемоизирован как
-  чистый parse-leaf.
-- **`useTranscript` гейтит ре-парс по mtime** — перечитывает jsonl только когда файл изменился
-  (idle-сессия = ноль работы вместо ре-парса 300 сообщений каждые 1.5с).
+**Invariant 1 — the Ink tree is redrawn only when needed.** In Ink ANY `setState`
+redraws the whole tree (Yoga layout + ANSI diff), and the conversation in the inspector is expensive (a markdown parse
+for every visible line, a height calculation). Therefore:
+- **The spinner ticks ONLY during active work.** `useSpinner(active)` starts an interval (200 ms)
+  only when there is a working session, a load in progress, a scan of external sessions or an action of its own. Sessions
+  that are idle or asleep are a static frame, **zero rerenders**. *(There was an unconditional
+  `setInterval(…,120)` → 8.3 rerenders/sec forever, and that is what burned the core.)*
+- **A table and details row is data, not markup.** `LineView` is memoized and compares
+  segments by content: a poll that changed nothing redraws not a single row.
+  A table row (`Row` in `SessionTable.tsx`) lays out its cells only if it itself changed;
+  the spinner frame is received only by the rows where it spins. The time reaches the rows in minutes.
+- **The released program renders with the production build of React** (`scripts/bundle.ts`). `NODE_ENV` is not
+  substituted for it: stitchmux uses it to choose the session's env files.
+- **Conversation rows are laid out once.** `entryRows` stores rows by the entry object; an entry does not
+  change, a new one replaces it. A reply delta lays out only that reply anew, and a re-read
+  message in which nothing changed remains the same object (`history.ts`, `keeping`).
+- **History is re-read only by the file's fingerprint** (`useStoredConversation`): an idle
+  session is one `stat` every 4 s and not a single parse.
 
-**Инвариант 2 — TUI умирает вместе с терминалом, не сиротеет.** Закрытие вкладки VS Code/iTerm
-переусыновляет процесс к PID 1; без явного выхода render-loop (живой за счёт интервалов) рендерит в
-мёртвый pty вечно. На дефолт сигналов полагаться НЕЛЬЗЯ — Ink/Bun их глушат (сирота игнорировал даже
-`kill`/SIGTERM). `installExitOnTerminalDeath()` (`src/tui/lifecycle.ts`) форсит `process.exit(0)` на
-`SIGHUP`/`SIGTERM`, на первой же ошибке записи в stdout (EIO на мёртвом pty) и на EOF stdin.
+**Opening a session.** A sleeping session is woken and opened by Enter without leaving the list (`useOpening`):
+the wake goes in a separate process, and what is happening is written at the bottom. The terminal is handed to the session only if the reader
+is still on that row; if they left or pressed Esc — they stay in the list with a message that the session
+came up. The alt-screen is not closed between the screen and the session (`holdScreen` in `src/tui/run.tsx`),
+so an empty console does not flash. `stitchmux attach <name>` wakes by itself, through `wakeBeforeAttach`
+(`src/tmux/attach.ts`). On return the first frame is the list as it was left (`dashboard/memory.ts`).
 
-**Выход нельзя остановить.** Закрываемая вкладка может вернуть передний план оболочке раньше, чем
-до TUI дойдёт `SIGHUP`. Из фоновой группы любое переключение режима терминала (`tcsetattr`; его
-делает и наш `setRawMode(false)`, и exit-хук Ink через `signal-exit` → unmount) ядро останавливает
-сигналом `SIGTTOU`. Защёлка `dying` глотает следующие сигналы, и процесс навсегда стоит в состоянии
-`T` без владельца: CPU не ест, поэтому его видно только по проверке владельца. Поэтому `die()` первым
-делом ставит `SIGTTOU`/`SIGTTIN` в игнор через `signal(2)` из libc (`src/tui/terminalStops.ts`):
-при игноре вызов просто проходит. JS-обработчик не годится: Bun ставит его с `SA_RESTART`, и
-прерванный `tcsetattr` перезапускается по кругу. При смерти терминала (`SIGHUP`, ошибки и EOF
-stdin/stdout) терминал сами не восстанавливаем, восстанавливаем только на `SIGTERM`. Несущий тест —
-`test/tui-terminal-death.test.ts`: настоящий pty, TUI уведён в фон, сигнал, выход за секунду; контроль
-— программа без защиты обязана встать на `SIGTTOU`.
+**Invariant 2 — the TUI dies together with the terminal, it does not orphan.** Closing a VS Code/iTerm tab
+re-adopts the process to PID 1; without an explicit exit the render loop (kept alive by intervals) renders into a
+dead pty forever. The default signal handling CANNOT be relied on — Ink/Bun mute them (an orphan ignored even
+`kill`/SIGTERM). `installExitOnTerminalDeath()` (`src/tui/lifecycle.ts`) forces `process.exit(0)` on
+`SIGHUP`/`SIGTERM`, on the very first write error to stdout (EIO on a dead pty) and on stdin EOF.
 
-### Как дебажить «комп горячий» / подозрение на горячий TUI
-1. **Найти жор:** `ps aux | grep -E "src/cli.ts|stitchmux.js" | grep -v grep` — смотри `%CPU` и колонку
-   времени. `bun run src/cli.ts` на ~целом ядре часами = горячий цикл рендера.
-2. **Сирота?** `ps -o pid,ppid,tty,stat -p <PID>` — `PPID=1` + `STAT` с `+` на мёртвом tty = процесс
-   осиротел (терминал закрыт, а он жив). `STAT` `T` = остановлен job-control сигналом на выходе
-   (на Linux `cat /proc/<PID>/syscall`: первое число `16` — `ioctl`, третье `0x5403` — `TCSETSW`).
-   Это всегда баг — терминал должен был его убить.
-3. **Убить:** обычный `kill` сирота может проглотить (сигналы перехвачены) → `kill -9 <PID>`. Это
-   безопасно: сессиями рулит ДЕМОН (отдельный процесс, не Ink) — TUI лишь интерактивное меню.
-4. **Замер инварианта:** запусти TUI в одноразовом tmux-пейне (`tmux new-session -d -s t 'bun run
-   src/cli.ts -f'`), сэмпли `ps -o %cpu= -p <PID>` — на простаивающем флоте должно быть ~0%. Не ноль
-   → проверь, не тикает ли спиннер без активных сессий (Инвариант 1).
-5. **Проверка exit-on-death:** подними TUI в tmux-пейне, `tmux kill-session -t t`, через секунду
-   `ps -p <PID>` — процесс ОБЯЗАН исчезнуть; в `~/.stitchmux/stitchmux.log` будет `terminal died — exiting`.
+**The exit cannot be stopped.** A tab being closed may return the foreground to the shell before
+`SIGHUP` reaches the TUI. From a background group, any switch of the terminal mode (`tcsetattr`; it is
+done both by our `setRawMode(false)` and by Ink's exit hook via `signal-exit` → unmount) is stopped by the kernel
+with the signal `SIGTTOU`. The `dying` latch swallows the following signals, and the process stands forever in the state
+`T` with no owner: it eats no CPU, so it is visible only by checking the owner. Therefore `die()` first
+of all sets `SIGTTOU`/`SIGTTIN` to ignore through `signal(2)` from libc (`src/tui/terminalStops.ts`):
+when ignored the call simply goes through. A JS handler will not do: Bun installs it with `SA_RESTART`, and
+an interrupted `tcsetattr` is restarted in a loop. When the terminal dies (`SIGHUP`, errors and EOF of
+stdin/stdout) we do not restore the terminal ourselves, we restore it only on `SIGTERM`. The load-bearing test is
+`test/tui-terminal-death.test.ts`: a real pty, the TUI sent to the background, a signal, an exit within a second; the control
+— a program without the protection must stop on `SIGTTOU`.
 
-**Демон НЕ затронут** ничем из этого — он не крутит Ink. Горит/сиротеет только интерактивное меню.
+### How to debug "the computer is hot" / a suspected hot TUI
+1. **Find the hog:** `ps aux | grep -E "src/cli.ts|stitchmux.js" | grep -v grep` — look at `%CPU` and the time
+   column. `bun run src/cli.ts` on ~a whole core for hours = a hot render loop.
+2. **An orphan?** `ps -o pid,ppid,tty,stat -p <PID>` — `PPID=1` + `STAT` with `+` on a dead tty = the process
+   is orphaned (the terminal is closed, but it is alive). `STAT` `T` = stopped by a job-control signal on exit
+   (on Linux `cat /proc/<PID>/syscall`: the first number `16` is `ioctl`, the third `0x5403` is `TCSETSW`).
+   This is always a bug — the terminal should have killed it.
+3. **Kill it:** an orphan may swallow a plain `kill` (the signals are intercepted) → `kill -9 <PID>`. This is
+   safe: the sessions are run by the DAEMON (a separate process, not Ink) — the TUI is only an interactive menu.
+4. **Measure the invariant:** start the TUI in a throwaway tmux pane (`tmux new-session -d -s t 'bun run
+   src/cli.ts'`), sample `ps -o %cpu= -p <PID>` — on an idle fleet it should be ~0%. Not zero
+   → check whether the spinner ticks without active sessions (Invariant 1).
+5. **The exit-on-death check:** bring the TUI up in a tmux pane, `tmux kill-session -t t`, after a second
+   `ps -p <PID>` — the process MUST disappear; `~/.stitchmux/stitchmux.log` will have `terminal died — exiting`.
 
-## Порядок списка и выбор (activity-sort, identity-курсор)
-Список (fullscreen и inline) отсортирован **по последней активности беседы** (mtime jsonl,
-`row.lastActivityMs`), новые сверху; managed и external сортируются каждый внутри своей секции
-(`fleet.buildItems`). На карточке активность видна как `· 5m ago` (`activityText`,
-предвычисляется в `buildItems`); аптайм tmux показывается отдельно как `up 2d` и только у
-запущенных (`uptimeSeconds !== null`).
+**The daemon is NOT affected** by any of this — it does not run Ink. Only the interactive menu burns/orphans.
 
-Живая сортировка однажды уже выпиливалась («карточки прыгают на каждом тике — навигация
-неюзабельна»). Корень закрыт двумя стабилизаторами + одним инвариантом выбора:
-- **Ключ сортировки огрублён до минуты** (`activityBucket`) — активно пишущие сессии меняются
-  местами максимум раз в минуту, не на каждый полл; внутри бакета — детерминированный порядок
-  по имени.
-- **Нет транскрипта** (свежесозданная сессия) → фолбэк на время старта tmux (`createdAt`),
-  совсем ничего → низ списка.
-- **Курсор привязан к uuid сессии, не к индексу** (`selKey` в `App.tsx`): пересортировка
-  двигает карточки, но выделенной остаётся ТА ЖЕ сессия, и окно скролла доезжает за ней
-  (`revealCursor` на смену `cur`). Удалили выделенную — фолбэк на ту же позицию списка.
+## List order and the cursor
+**The order does not depend on time.** Within a group, sessions go by state (awake, asleep,
+stopped) and then by name; groups — by name, harnesses and states — in a fixed order. An order by last
+activity moved rows under the hand on every poll; when a session was active is told by the
+LAST column.
 
-Регрессии ловит `test/fleet.test.ts` (порядок, бакет-стабильность, фолбэки, activityText).
-CLI `stitchmux list` осознанно НЕ сортируется — там порядок реестра (детерминизм для скриптов).
+**The cursor stands on a session or a heading, not on a row number** (`useSessionList`). Rows above may
+appear, leave or collapse — the cursor stays on its own; if its row disappeared — at the same place
+in the list. On the first frame it stands on the session of the current directory, in a search — on the first found one,
+so that Enter opens it. Keys are handled one at a time, each — on the screen
+the previous one left (`useKeys`): fast typing arrives before the redraw, and `↓ Enter`
+would open a session the cursor has already left.
 
-## Окно списка: рисуется только то, что влезает
-**Кадр выше терминала — это кадр, который терминал ПРОКРУЧИВАЕТ сам.** Ink переписывает свой кадр
-на месте, пока тот помещается в экран; как только не помещается, каждая перерисовка (нажатие,
-полл раз в 1.5 с) оказывается в конце буфера — человек, отлиставший наверх, возвращается вниз, а
-его стрелка выглядит как прыжок. Поэтому оба вида рисуют ТОЛЬКО окно: `src/tui/listWindow.ts`
-считает геометрию, `App.tsx` держит `listScroll` и доводит курсор (`revealCursor`), а вид получает
-`winStart`/`visibleCards` и режет список срезом.
+## No frame is larger than the terminal
+**A frame taller than the terminal is SCROLLED by the terminal itself**, and every redraw slides to the end of the buffer.
+So only a window is drawn: `dashboard/window.ts` computes it, `dashboard/screen.ts` divides the width.
 
-- **Fullscreen** — фиксированный шаг карточки (`CARD_H`), окно = высота панели / шаг.
-- **Inline** — карточки разной высоты (managed 3 строки с зазором, external 4) плюс строка
-  разделителя перед секцией external, поэтому окно считается сложением высот (`inlineFit`,
-  `inlineMaxStart`, `inlineReveal`), а не делением. В шапке видно, какой это срез: `4–9/17`.
-- **Высота external-карточки фиксирована тем, что её две строки доказательств ОБРЕЗАЮТСЯ**
-  (`externalInlineLines`): перенос строки ломает бюджет окна и возвращает прокрутку.
-- Окно пересчитывается на ресайз терминала, и курсор доводится туда же — иначе после сжатия
-  окна выделенная карточка остаётся за кадром.
+- A table row is exactly one terminal line; the window height = the body height minus the frame and the table header.
+- Columns are chosen by content and drop out whole by priority (`keep`) when narrow; a column
+  that the group heading already names is not drawn. Width is measured in cells, not in characters.
+- **The conversation scrolls by lines, not by messages.** A reply is often longer than the panel: when counting
+  by messages its beginning is unreachable.
 
-Размеры берутся из `useWindowSize()` Ink 8: высота для бюджета списка и ширина для
-обрезки строк и границ панелей. Mouse handler читает актуальную ширину через ref;
-resize не снимает обработчики посреди drag и не теряет текущую геометрию.
+Sizes come from Ink 8's `useWindowSize()`. Regressions are caught by `test/dashboard-layout.test.ts`
+(widths and heights at various sizes), `test/dashboard-tree.test.ts` (groups, search, order),
+`test/dashboard-app.test.tsx` (keys on a live component) and `test/conversation.test.tsx`.
 
-Регрессии ловит `test/tui-list-window.test.ts`, включая свойство «после любого доскролла сумма
-высот окна не больше высоты терминала» на 17, 200 и 500 сессиях.
+## The conversation: a shared module (`src/conversation/`) and its look in the terminal (`src/tui/conversation/`)
+What a conversation is, is decided by `src/conversation/`: pure code without Node, which also ships in `@stitchmux/client`.
+The inspector and the native-session client give it only a source: the history file on this machine
+(`src/context/conversationSource.ts`) or the control API.
 
-## Знак вендора рядом с моделью
-Колонка рантайма говорит, какой харнесс держит сессию (`claude` / `codex` / `opencode`), и НЕ
-говорит, чья модель отвечает: у OpenCode и Custom-рецептов это разные вещи. Знак вендора
-(`src/inventory/vendor.ts`) — одна ячейка в фирменном цвете перед моделью: Anthropic `✳` `#D97757`,
-OpenAI `✻` белый, DeepSeek `≋` `#4D6BFE`, Google `✦` `#4285F4`. Он виден везде, где показана
-модель: строка и карточка TUI, `stitchmux list`, `stitchmux fleet`, минимальная строка статуса.
+- **Entries** (`src/conversation/entries.ts`, `liveContent.ts`): a history message and a live reply
+  are brought to one type. The harness's service entries take one quiet line. A new day is added by the
+  terminal (`marks.ts`).
+- **The look** (`rows.ts`) is decided in one place. `terminalClient.detail` and `showReasoning` act on
+  both screens.
+- **Reading** (`src/conversation/reader.ts`, `history.ts`): first the end, then pages upward until the beginning
+  is visible. The recent part is always re-read from the same line, so nothing between it and the old pages is
+  lost or doubled. Requests go one at a time. A tool result that landed on the next
+  page returns to its call.
+- **Scrolling** (`viewport.ts`): the place is held by the entry on the panel's bottom line, not by the distance from
+  the end. Old messages arrive at the top, new ones at the bottom — the line being read stays put. At the end the view follows
+  the new. At the top the next page is read by itself; `Home` goes all the way to the beginning.
+- **"Beginning of the conversation"** is written only when the first line has been read. Before that there
+  is the percentage read, and on an error — its reason; only the reader itself repeats the read.
 
-- **Определение — преобразование, а не каталог**: id вида `vendor/model` отвечает своим префиксом,
-  остальные — по семейству (`claude-*`, `opus`, `gpt-*`, `o3`, `deepseek*`, `gemini*`). Новая
-  семья вендора резолвится без правки кода.
-- **Строка несёт `modelId` рядом с `model`**: витринная подпись уже потеряла префикс вендора
-  (`claude-mythos-6` → `Mythos 6`), и по ней ответить, кто автор, нельзя — по сырому id можно.
-  Пир, который поля ещё не присылает, просто остаётся без знака.
-- **Чего не знаем — не помечаем**, но ячейку всё равно резервируем: иначе колонка моделей
-  разъезжается между строками со знаком и без. Эмодзи не годятся: две ячейки.
+## Harness and model vendor marks
+The harness mark (`src/inventory/harness.ts`) stands before each session's name and in the group headings by profile
+and harness. A vendor's program carries its mark (Claude Code, Codex), the others have their own: Antigravity
+`Λ`, OpenCode `▣`, a custom recipe `▢`. For sleeping sessions the mark is dimmer.
 
-## Модель IO/поллинга (mtime-кэш + видимый захват)
-Если рендер-цикл холодный (раздел выше), второй источник нагрузки — **IO-слой поллинга**: каждые
-1.5с (`useFleet`) и 4с (`useDiscover`) перечитывались и перепарсивались транскрипты, даже если
-файлы не менялись, плюс форк `tmux capture-pane` на КАЖДУЮ запущенную сессию. Инварианты, чтобы
-idle-флот делал почти ничего:
+The runtime column says which harness holds the session (`claude` / `codex` / `opencode`), and does NOT
+say whose model answers: for OpenCode and Custom recipes these are different things. The vendor mark
+(`src/inventory/vendor.ts`) is one cell in the brand colour before the model: Anthropic `✳` `#D97757`,
+OpenAI `✻` white, DeepSeek `≋` `#4D6BFE`, Google `✦` `#4285F4`. It is visible everywhere a model
+is shown: the table and inspector of the TUI, `stitchmux list`, `stitchmux fleet`, the minimal status line.
 
-- **Один источник кэша — `src/util/mtimeCache.ts` (`MtimeCache`).** Кэширует по `(path, mtime)` и
-  возвращает **ту же ссылку**, пока файл не менялся. Это даёт ДВА эффекта сразу: (1) нет повторного
-  чтения/парса; (2) downstream `React.memo` (`SessionCard`, `ChatMessage`) видит стабильный
-  `lastMessage` и бейлит. Ломается одно — ломается и memo. Консьюмеры: `lastTranscriptMessage`,
+- **The determination is a transformation, not a catalogue**: an id of the form `vendor/model` is answered by its prefix,
+  the rest — by family (`claude-*`, `opus`, `gpt-*`, `o3`, `deepseek*`, `gemini*`). A new
+  vendor family resolves without a code change.
+- **The row carries `modelId` next to `model`**: the display label has already lost the vendor prefix
+  (`claude-mythos-6` → `Mythos 6`), and from it you cannot tell who the author is — from the raw id you can.
+  A peer that does not send the field yet simply stays without a mark.
+- **What we do not know we do not mark**, but the cell is still reserved: otherwise the model column
+  drifts apart between rows with a mark and without. Emoji are no good: two cells.
+
+## IO/polling model (mtime cache + visible capture)
+If the render loop is cold (the section above), the second source of load is the **polling IO layer**: every
+1.5s (`useFleet`) and 4s (external sessions) the transcripts were re-read and re-parsed, even if the
+files did not change, plus a `tmux capture-pane` fork for EVERY running session. The invariants, so that an
+idle fleet does almost nothing:
+
+- **One cache source — `src/util/mtimeCache.ts` (`MtimeCache`).** It caches by `(path, mtime)` and
+  returns **the same reference** while the file has not changed. This gives TWO effects at once: (1) no repeated
+  read/parse; (2) the row is cheaply compared with the previous one, and an unchanged
+  poll is not drawn. Consumers: `lastTranscriptMessage`,
   `sessionUsedTokens` (`agent/index.ts`), `discoverActive` (`tui/discover.ts`).
-- **Никаких полных чтений транскрипта.** Большие jsonl читаются хвостом (`readTailLines`, чанки с
-  конца) + при нужде головой (`readHead`, 64КБ — только для cwd). `discover` больше НЕ делает
-  `readFileSync` целиком (было доминирующей IO-стоимостью на мегабайтных файлах).
-- **Захват пейна — только для видимых карточек.** `collectRows(m, { liveNames })`: TUI передаёт имена
-  видимых (окно скролла) + выбранной сессии; их пейны форкаются (`capture-pane`), остальные запущенные
-  переиспользуют последний скан из `scanCache` (`inventory/rows.ts`). Оффскрин-состояние невидимо и
-  освежается при скролле карточки в окно. **CLI `list` зовёт `collectRows` БЕЗ `liveNames` → захват
-  всех** (корректность таблицы). Форки масштабируются по экрану, не по размеру флота (важно для 20+).
-- **Высоты сообщений кэшируются** (`chatMessageHeight`, WeakMap по `msg`×`width`) — `sanitize`+`wrap`
-  не гоняются в measure-циклах транскрипта на каждый ререндер.
+- **No full reads of a transcript.** Large jsonl files are read by the tail (`readTailLines`, chunks from
+  the end) + when needed by the head (`readHead`, 64KB — only for cwd). `discover` NO longer does a
+  whole `readFileSync` (it was the dominant IO cost on megabyte files).
+- **Pane capture — only for the visible rows.** `collectRows(m, { liveNames })`: the TUI passes the names
+  of the visible ones (the scroll window) + the selected session; their panes are forked (`capture-pane`), the other running ones
+  reuse the last scan from `scanCache` (`inventory/rows.ts`). The off-screen state is invisible and
+  is refreshed when the row scrolls into the window. **The CLI `list` calls `collectRows` WITHOUT `liveNames` → capture
+  of all** (the table's correctness). The forks scale with the screen, not with the fleet size (important for 20+).
+- **A poll after which the screen would read the same is not drawn** (`looksSame` in `useFleet.ts`): the rows
+  on screen are compared in full, the rest — by what changes the counters and the order. Once every 10 s a
+  frame is drawn anyway: the age of messages is computed at render time.
+- **Codex rollout file names are remembered per directory** (`codexRolloutFiles`). The directory is asked
+  only for a fingerprint; a new, split or compressed file moves its directory's fingerprint and is seen on the
+  next poll.
+- **An unchanged status is one frozen object** (`sharedPrivateJson`), the letter counter
+  is recomputed when the journal grew (`recordedLetters`), and the answer "what a restart will pick up" lags on screen
+  by no more than 15 s (`restartMaxAgeMs`; `list` measures it every time).
+- **The scan of external sessions runs as a separate process** (`useDiscover` → `scanExternal` →
+  `stitchmux external --json`), the next one 15 s after the end of the previous. It is synchronous and on a large
+  machine takes seconds; in the screen's thread it stopped keys and frames for that time.
 
-### Дебаг IO-нагрузки
-- Idle-флот должен давать **ноль** дисковых чтений транскриптов между записями — если `discover`/`list`
-  читают мегабайты, проверь, что путь идёт через `MtimeCache` (не зови `readFileSync` на jsonl напрямую).
-- Карточки не должны перерисовываться на поллинг, если контент тот же — сломанный memo обычно значит,
-  что `lastMessage` потерял стабильную ссылку (консьюмер обошёл `MtimeCache`) или компаратор
-  `SessionCard` не покрыл новое рендер-поле.
-- Лишние `tmux`-форки — проверь, что `liveNames` доходит до `collectRows` (через `liveNamesRef` в
-  `App.tsx` → `useFleet`); пустой/отсутствующий → захват всех.
+### Debugging IO load
+- An idle fleet should give **zero** disk reads of transcripts between writes — if `discover`/`list`
+  read megabytes, check that the path goes through `MtimeCache` (do not call `readFileSync` on a jsonl directly).
+- Rows must not be redrawn on a poll if the content is the same: check `looksSame`.
+- Extra `tmux` forks — check that `liveNames` reaches `collectRows` (through `liveNamesRef` in
+  `App.tsx` → `useFleet`); empty/missing → capture of all.
 
-## Интерактивный терминальный клиент для headless native-сессий (`src/tui/native/`)
+## An interactive terminal client for headless native sessions (`src/tui/native/`)
 
-Headless native-сессии (`antigravity`, `claude --runtime native`, `opencode`, `custom`) не имеют
-tmux-пейна с композитором (`hasNoComposer`), но работают за единым typed control plane. Команда
-`stitchmux attach <name|machine:name> [--no-wake] [--verbose|--compact]` и нажатие `Enter` на такой
-сессии в `stitchmux tui` открывают интерактивный Ink 8 клиент (`src/tui/native/run.tsx`), который
-подключается как обычный клиент control API без второго писателя:
+Headless native sessions (`antigravity`, `claude --runtime native`, `opencode`, `custom`) have no
+tmux pane with a composer (`hasNoComposer`), but work behind a single typed control plane. The command
+`stitchmux attach <name|machine:name> [--no-wake] [--verbose|--compact]` and pressing `Enter` on such a
+session in `stitchmux tui` open an interactive Ink 8 client (`src/tui/native/run.tsx`) that
+connects as an ordinary control API client with no second writer:
 
-- **Один писатель, много клиентов**: локальный клиент ходит по Unix-сокету (`createControlClient` +
-  `watchNative` + `watchChatLog`), удалённый `<machine>:<name>` — по StitchWire
-  (`createServiceFetch` + `wire.stream` профиля `stitchmux-native` с явным `timeoutMs: 900_000` и
-  ограниченным UTF-8 NDJSON-сплиттером на 64 KiB). Любой ввод из терминала, из веб-клиента или из
-  `stitchmux msg` виден одновременно всем подключённым клиентам; закрытие терминала отключает только
-  клиент и оставляет фоновую сессию живой.
-- **Тот же жизненный цикл и инварианты рендера**: общие `installCrashTrail`,
-  `installExitOnTerminalDeath` и `restoreTerminalModes` вынесены в `src/tui/lifecycle.ts` (сброс
-  bracketed paste `\x1b[?2004l`, SGR mouse `\x1b[?1003l\x1b[?1006l` и Kitty CSI-u `\x1b[<u`;
-  `\x1b[?1049l` только при `clearAltScreen: true`). `NativeClientApp` монтируется с
-  `exitOnCtrlC: false`, `kittyKeyboard: { mode: 'auto' }` и `alternateScreen: true`, батчит входящие
-  кадры с окном 60 мс, тикает `useSpinner` только во время активного хода/пробуждения/отправки/компакции
-  (~0% CPU в простое) и режет ленту по визуальным строкам (`<= termRows`, включая длинный стримящийся
-  ответ).
-- **Сон без шторма реконнектов**: при `SESSION_SLEEPING` и отключённом автопробуждении (`--no-wake`
-  или `terminalClient.autoWake: false`) либо при уходе в сон посреди работы клиент останавливает
-  реконнекты и показывает `SleepBanner`; `/wake` или отправка сообщения будит сессию и снова открывает
-  поток.
-- **Композитор, запросы и слэш-команды**: один верхнеуровневый `usePaste` нормализует `\r\n` и
-  одиночный `\r` в `\n`, перенос строки работает через `Shift+Enter`, `Alt+Enter` и оба вида `Ctrl+J`.
-  `PendingPrompt` поддерживает `approval` (включая `scope` и допустимые `decisions`) и `input`
-  (`options: null`, `isOther`, `multiple`, маскирование `isSecret: true`). Встроенные слэш-команды
+- **One writer, many clients**: a local client goes over the Unix socket (`createControlClient` +
+  `watchNative` + `watchChatLog`), a remote `<machine>:<name>` — over StitchWire
+  (`createServiceFetch` + `wire.stream` of the `stitchmux-native` profile with an explicit `timeoutMs: 900_000` and
+  a bounded 64 KiB UTF-8 NDJSON splitter). Any input from the terminal, from the web client or from
+  `stitchmux msg` is visible to all connected clients at once; closing the terminal disconnects only the
+  client and leaves the background session alive.
+- **The same lifecycle and render invariants**: the shared `installCrashTrail`,
+  `installExitOnTerminalDeath` and `restoreTerminalModes` are extracted to `src/tui/lifecycle.ts` (resetting
+  bracketed paste `\x1b[?2004l`, SGR mouse `\x1b[?1003l\x1b[?1006l` and Kitty CSI-u `\x1b[<u`;
+  `\x1b[?1049l` only with `clearAltScreen: true`). `NativeClientApp` is mounted with
+  `exitOnCtrlC: false`, `kittyKeyboard: { mode: 'auto' }` and `alternateScreen: true`, batches incoming
+  frames with a 60 ms window, and ticks `useSpinner` only during an active turn/wake/send/compaction
+  (~0% CPU at idle). The conversation is drawn by the shared module: `PageUp`/`PageDown` page, and `Home`/`End` with empty
+  input lead to the beginning and the end.
+- **Sleep without a reconnect storm**: on `SESSION_SLEEPING` with auto-wake disabled (`--no-wake`
+  or `terminalClient.autoWake: false`), or when the session goes to sleep in the middle of work, the client stops
+  reconnecting and shows a `SleepBanner`; `/wake` or sending a message wakes the session and opens the
+  stream again.
+- **Composer, prompts and slash commands**: one top-level `usePaste` normalizes `\r\n` and
+  a lone `\r` to `\n`, a line break works through `Shift+Enter`, `Alt+Enter` and both kinds of `Ctrl+J`.
+  `PendingPrompt` supports `approval` (including `scope` and the allowed `decisions`) and `input`
+  (`options: null`, `isOther`, `multiple`, masking `isSecret: true`). The built-in slash commands
   (`/model`, `/effort`, `/mode`, `/compact`, `/sleep`, `/wake`, `/chat on|off|default`,
   `/subagents [id]`, `/detail`, `/verbose`, `/reasoning`, `/plan`, `/help`, `/detach`, `/cmd <name>`)
-  работают поверх CAS-операций control plane; дефолты настраиваются в `machine.json` в секции
-  `terminalClient` (`autoWake`, `detail`, `showReasoning`, `remoteOrigin`).
+  work on top of the control plane's CAS operations; the defaults are configured in `machine.json` in the
+  `terminalClient` section (`autoWake`, `detail`, `showReasoning`, `remoteOrigin`).

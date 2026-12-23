@@ -18,7 +18,12 @@ import { stripAnsi } from '../util/ansi.ts';
 import { appendAck } from './ackLog.ts';
 import { type loadCursors, saveRecipientCursor } from './cursors.ts';
 import { isConditional } from './settlement.ts';
-import { assistantEndedCurrentTurn, type TurnState, turnState } from './turnState.ts';
+import {
+  assistantEndedCurrentTurn,
+  reportInForce,
+  type TurnState,
+  turnState,
+} from './turnState.ts';
 
 /**
  * Gather what `turnState` needs from this session's pane and transcript. The IO lives here so the
@@ -46,6 +51,11 @@ export function readTurnState(
   const turnMessage = lastTurnMessage(s, m);
   const turnActivityMs = transcriptTurnActivityMs(s, m);
   const lifecycle = readLifecycle(s.name);
+  const reported = reportInForce(
+    provider.reportedTurn?.(s, m, nowMs) ?? null,
+    lifecycle,
+    nowMs,
+  );
   const turnStartedMs =
     injected?.turnStartedMs ?? (lifecycle?.state === 'working' ? lifecycle.ts : null);
   const mt = lastSignOfLife(
@@ -72,6 +82,7 @@ export function readTurnState(
       injected?.assistantAnswered ??
       assistantEndedCurrentTurn(turnMessage, turnActivityMs, turnStartedMs),
     msSinceActivity: mt === null ? null : nowMs - mt,
+    reported,
   });
 }
 
@@ -109,7 +120,7 @@ export function chatTurnProgressFromMessages(
 
 export type PickupRecord = { messageId: string; transcriptLine?: number | undefined };
 
-export type PickupRead = { totalLines: number; messages: TranscriptMessage[] };
+type PickupRead = { totalLines: number; messages: TranscriptMessage[] };
 
 /**
  * Pickup progress from the transcript lines written since the letter was injected.
@@ -121,7 +132,7 @@ export type PickupRead = { totalLines: number; messages: TranscriptMessage[] };
  * now shorter than that line was rewritten, so it is searched from the first line once rather than
  * reporting a pickup that has not happened, which would inject the same letter again.
  */
-export function pickupProgressFrom(
+function pickupProgressFrom(
   readFrom: (cursor: number) => PickupRead,
   pickup: PickupRecord,
 ): ChatTurnProgress {
@@ -169,7 +180,9 @@ export function armPickup(
     injectedAt,
     ledgerIndex: pick.idx,
     conditional,
-    ...(proof.transcriptLine === undefined ? {} : { transcriptLine: proof.transcriptLine }),
+    ...(proof.transcriptLine === undefined
+      ? {}
+      : { transcriptLine: proof.transcriptLine }),
     ...(proof.native === undefined ? {} : { native: proof.native }),
   };
   if (!conditional) {
@@ -194,7 +207,10 @@ export async function finishPickup(
   if (pickup.conditional) appendAck(m, pickup.messageId, 'daemon', recipient);
   else if (pickup.ledgerIndex !== null) {
     const past = pickup.ledgerIndex + 1;
-    cursors.delivered[recipientKey] = Math.max(cursors.delivered[recipientKey] ?? 0, past);
+    cursors.delivered[recipientKey] = Math.max(
+      cursors.delivered[recipientKey] ?? 0,
+      past,
+    );
     cursors.read[recipientKey] = Math.max(cursors.read[recipientKey] ?? 0, past);
   }
   const { [recipientKey]: _finished, ...remaining } = cursors.pickups;

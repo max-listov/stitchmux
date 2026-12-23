@@ -1,12 +1,22 @@
 import { lstatSync } from 'node:fs';
 import type { z } from 'zod';
+import { loadLedger } from '../chat/ledger.ts';
 import {
+  MESSAGE_OPERATION_LIMITS,
   type MessageOperationEvidence,
+  MessageOperationEvidenceSchema,
+  type MessageOperationJournal,
   MessageOperationReadSchema,
   type MessageOperationRecord,
   MessageOperationResultSchema,
 } from '../chat/messageOperationSchema.ts';
-import { messagePrincipal, readMessageJournal } from '../chat/messageOperationStore.ts';
+import {
+  isPeerLetterPrincipal,
+  messageOfTurn,
+  messagePrincipal,
+  readMessageJournal,
+} from '../chat/messageOperationStore.ts';
+import { nativeId } from '../context/store.ts';
 import {
   inputTurnId,
   type RuntimeInput,
@@ -16,6 +26,7 @@ import {
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { readChatHold } from '../session/status.ts';
+import { readSteeringJournal } from '../steering/store.ts';
 
 import type { ChatPrincipal, MachineConfig, Session } from '../types.ts';
 import { sessionVisibleToGrant } from './grants/policy.ts';
@@ -26,7 +37,7 @@ function canReadMessageRecord(
   m: MachineConfig,
   s: Session,
   principal: ChatPrincipal,
-  record: MessageOperationRecord,
+  record: Pick<MessageOperationRecord, 'principal' | 'visibility'>,
 ): boolean {
   if (record.principal === messagePrincipal(principal)) return true;
   if (record.visibility !== 'session') return false;
@@ -74,7 +85,10 @@ function isActiveDispatchingInput(
   const runtime = readManagedRuntimeStatus(m, s, now);
   if (runtime.status !== 'live' || runtime.snapshot === null) return false;
   const liveTurnId = inputTurnId(liveInput);
-  if (runtime.snapshot.turn?.id === liveTurnId && runtime.snapshot.turn.status !== 'inProgress') {
+  if (
+    runtime.snapshot.turn?.id === liveTurnId &&
+    runtime.snapshot.turn.status !== 'inProgress'
+  ) {
     return false;
   }
   const dispatchedAtMs =
@@ -83,6 +97,54 @@ function isActiveDispatchingInput(
       : safeRuntimeInputMtimeMs(m, s);
   if (dispatchedAtMs === null || !Number.isFinite(dispatchedAtMs)) return false;
   return now - dispatchedAtMs <= DISPATCHING_IN_FLIGHT_MS;
+}
+
+/**
+ * A letter that joined a running turn has no turn of its own, so its end is the end of that turn:
+ * as the letter which began it recorded it, or as the runtime still tells it. Until one of them
+ * knows, the letter is in the turn and nothing more is claimed.
+ */
+function joinedEvidence(
+  m: MachineConfig,
+  s: Session,
+  principal: ChatPrincipal,
+  messageId: string,
+  journal: MessageOperationJournal | null,
+  now: number,
+): MessageOperationEvidence | null {
+  const joined = readSteeringJournal(m, s).operations.find(
+    ({ receipt }) => receipt.operationId === messageId,
+  );
+  if (!joined || (joined.phase !== 'submitted' && joined.receipt.recorded !== true))
+    return null;
+  const letter = loadLedger(m).find((slot) => slot?.id === messageId);
+  if (!letter) return null;
+  const reader = {
+    principal: messagePrincipal(letter.from),
+    ...(isPeerLetterPrincipal(letter.from) ? { visibility: 'session' as const } : {}),
+  };
+  if (!canReadMessageRecord(m, s, principal, reader)) return null;
+  const { turnId, observedAt } = joined.receipt;
+  const began = messageOfTurn(journal, turnId);
+  const { snapshot } = readManagedRuntimeStatus(m, s, now);
+  const told = snapshot?.turn?.id === turnId ? snapshot.turn.status : 'inProgress';
+  const ended =
+    began !== undefined && began.expiresAt !== null
+      ? { state: began.phase, expiresAt: began.expiresAt }
+      : told === 'inProgress'
+        ? { state: 'admitted', expiresAt: null }
+        : {
+            state: told,
+            expiresAt: new Date(
+              Date.parse(observedAt) + MESSAGE_OPERATION_LIMITS.terminalTtlMs,
+            ).toISOString(),
+          };
+  return MessageOperationEvidenceSchema.parse({
+    ...ended,
+    turnId,
+    observedAt,
+    nativeSession: { runtime: s.agent, id: nativeId(s) },
+  });
 }
 
 /** Bounded metadata only: no provider call, transcript read, replay, or mutation on this path. */
@@ -94,18 +156,36 @@ export function readMessageOperation(
 ) {
   const input = MessageOperationReadSchema.parse(request);
   const unavailable = () =>
-    MessageOperationResultSchema.parse({ ...input, outcome: 'unavailable', evidence: null });
+    MessageOperationResultSchema.parse({
+      ...input,
+      outcome: 'unavailable',
+      evidence: null,
+    });
   try {
     const s = controlTarget(m, input.target);
     if (!hasNativeRuntime(s) || s.registrationGeneration !== input.registrationGeneration)
       return unavailable();
     const journal = readMessageJournal(m, s);
     const record = journal?.records.find(
-      (item) => item.messageId === input.messageId && canReadMessageRecord(m, s, principal, item),
+      (item) =>
+        item.messageId === input.messageId && canReadMessageRecord(m, s, principal, item),
     );
-    if (!journal || !record) return unavailable();
+    if (!journal || !record) {
+      const evidence = joinedEvidence(m, s, principal, input.messageId, journal, now);
+      return evidence === null
+        ? unavailable()
+        : MessageOperationResultSchema.parse({
+            ...input,
+            outcome: 'available',
+            evidence,
+          });
+    }
     if (record.expiresAt !== null && Date.parse(record.expiresAt) <= now)
-      return MessageOperationResultSchema.parse({ ...input, outcome: 'expired', evidence: null });
+      return MessageOperationResultSchema.parse({
+        ...input,
+        outcome: 'expired',
+        evidence: null,
+      });
     let state: MessageOperationEvidence['state'] =
       record.phase === 'preparing' ? 'uncertain' : record.phase;
     let turnId = record.turnId;
@@ -143,7 +223,8 @@ export function readMessageOperation(
           } else if (
             record.phase === 'uncertain' &&
             (liveInput.phase === 'queued' ||
-              (liveInput.phase === 'dispatching' && isActiveDispatchingInput(m, s, liveInput, now)))
+              (liveInput.phase === 'dispatching' &&
+                isActiveDispatchingInput(m, s, liveInput, now)))
           ) {
             state = 'queued';
           }
@@ -169,7 +250,11 @@ export function readMessageOperation(
         // and null says "not currently held", never "moving".
         hold:
           hold !== null && hold.msgId === input.messageId
-            ? { kind: hold.kind, text: hold.reason.slice(0, 512), heldForMs: hold.heldForMs }
+            ? {
+                kind: hold.kind,
+                text: hold.reason.slice(0, 512),
+                heldForMs: hold.heldForMs,
+              }
             : null,
       },
     });

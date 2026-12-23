@@ -1,12 +1,18 @@
 import { expect, test } from 'bun:test';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
+import { z } from 'zod';
 import { applyOpenCodeInput } from '../src/agent/opencode/input.ts';
 import { OpenCodeProjection } from '../src/agent/opencode/projection.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
 import { ManagedRuntimeStatusWriter } from '../src/runtime/status.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
-import { attachmentFixture, imageBytes, pin, upload } from './attachments-fixture.test.ts';
+import {
+  attachmentFixture,
+  imageBytes,
+  pin,
+  upload,
+} from './attachments-fixture.test.ts';
 import { makeSession } from './helpers.ts';
 
 test('a sandboxed OpenCode is sent the image inline, never a path into the state directory', async () => {
@@ -34,7 +40,10 @@ test('a sandboxed OpenCode is sent the image inline, never a path into the state
     images: [reference],
     turnOptions: {
       revision: 0,
-      options: { runtime: 'opencode', model: { provider: 'provider-a', model: 'model-a' } },
+      options: {
+        runtime: 'opencode',
+        model: { provider: 'provider-a', model: 'model-a' },
+      },
     },
   });
   new ManagedRuntimeStatusWriter(f.machine, session);
@@ -51,10 +60,20 @@ test('a sandboxed OpenCode is sent the image inline, never a path into the state
   });
   try {
     const client = createOpencodeClient({ baseUrl: server.url.href, throwOnError: true });
-    await applyOpenCodeInput(f.machine, session, client, projection, new AbortController().signal);
+    await applyOpenCodeInput(
+      f.machine,
+      session,
+      client,
+      projection,
+      new AbortController().signal,
+    );
     expect(readRuntimeInput(f.machine, session)?.phase).toBe('accepted');
     expect(bodies).toHaveLength(1);
-    const body = JSON.parse(bodies[0] ?? '{}') as { parts: { type: string; url?: string }[] };
+    const body = z
+      .looseObject({
+        parts: z.array(z.looseObject({ type: z.string(), url: z.string().optional() })),
+      })
+      .parse(JSON.parse(bodies[0] ?? '{}'));
     const file = body.parts.find((part) => part.type === 'file');
     expect(file?.url).toBe(`data:image/png;base64,${bytes.toString('base64')}`);
     expect(bodies[0]).not.toContain(f.machine.stateDir);

@@ -6,19 +6,12 @@ import type {
   AcpPromptResult,
   AcpWatchPromptOutcome,
 } from 'stitchkit/agent-executor/acp';
-import { errnoCode, withReadOnlySqlite } from '../../util/sqliteReadOnly.ts';
+import { errnoCode } from '../../util/errno.ts';
+import { withReadOnlySqlite } from '../../util/sqliteReadOnly.ts';
 import { antigravityManagedPath, canonicalAntigravityRoot } from './managedPath.ts';
 import {
   type AntigravityLastStep,
   type AntigravityTurnOutcomeResult,
-  inspectAntigravityTurnOutcome,
-} from './turnOutcomeParse.ts';
-
-export {
-  type AntigravityLastStep,
-  type AntigravityTurnOutcomeCode,
-  type AntigravityTurnOutcomeResult,
-  type InspectAntigravityTurnOutcomeInput,
   inspectAntigravityTurnOutcome,
 } from './turnOutcomeParse.ts';
 
@@ -61,14 +54,18 @@ type StepsReadResult<T> =
   | { readonly ok: true; readonly hasSteps: false }
   | { readonly ok: false };
 
-function readConversationSteps<T>(dbPath: string, read: (db: Database) => T): StepsReadResult<T> {
+function readConversationSteps<T>(
+  dbPath: string,
+  read: (db: Database) => T,
+): StepsReadResult<T> {
   try {
     return withReadOnlySqlite(
       dbPath,
       (db): StepsReadResult<T> => {
         const hasSteps =
-          db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'").get() !==
-          null;
+          db
+            .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
+            .get() !== null;
         return hasSteps
           ? { ok: true, hasSteps: true, value: read(db) }
           : { ok: true, hasSteps: false };
@@ -81,7 +78,9 @@ function readConversationSteps<T>(dbPath: string, read: (db: Database) => T): St
 }
 
 function queryLastStepIndex(db: Database): number {
-  const row = db.query<{ idx: number | null }, []>('SELECT max(idx) AS idx FROM steps').get();
+  const row = db
+    .query<{ idx: number | null }, []>('SELECT max(idx) AS idx FROM steps')
+    .get();
   return typeof row?.idx === 'number' ? row.idx : -1;
 }
 
@@ -91,7 +90,8 @@ function queryLastStepAfter(
   turnStartIdx: number,
 ): AntigravityLastStep | undefined {
   const hasStatus =
-    db.query("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'status'").get() !== null;
+    db.query("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'status'").get() !==
+    null;
   const row = db
     .query<
       { type: number | null; status: number | null; payload: Uint8Array | string | null },
@@ -113,7 +113,9 @@ function queryLastStepAfter(
     type: row.type,
     status: typeof row.status === 'number' ? row.status : null,
     payload:
-      row.payload instanceof Uint8Array || typeof row.payload === 'string' ? row.payload : null,
+      row.payload instanceof Uint8Array || typeof row.payload === 'string'
+        ? row.payload
+        : null,
     reachedModel,
   };
 }
@@ -125,7 +127,9 @@ function conversationDbSegments(sessionId: string): readonly [string, string] {
 function statFileIdentity(path: string): FileIdentity | null {
   try {
     const stat = lstatSync(path);
-    return !stat.isSymbolicLink() && stat.isFile() ? { dev: stat.dev, ino: stat.ino } : null;
+    return !stat.isSymbolicLink() && stat.isFile()
+      ? { dev: stat.dev, ino: stat.ino }
+      : null;
   } catch {
     return null;
   }
@@ -172,9 +176,16 @@ function probeBeforePrompt(
  * Read the highest `idx` in `<dataDir>/conversations/<sessionId>.db` strictly read-only.
  * Returns `null` when the session ID is invalid, the file is missing/symlinked, or unreadable.
  */
-export function readAntigravityLastStepIndex(dataDir: string, sessionId: string): number | null {
+export function readAntigravityLastStepIndex(
+  dataDir: string,
+  sessionId: string,
+): number | null {
   if (!NATIVE_SESSION_ID_RE.test(sessionId)) return null;
-  const dbPath = antigravityManagedPath(dataDir, conversationDbSegments(sessionId), 'file');
+  const dbPath = antigravityManagedPath(
+    dataDir,
+    conversationDbSegments(sessionId),
+    'file',
+  );
   if (dbPath === null) return null;
   const read = readConversationSteps(dbPath, queryLastStepIndex);
   return read.ok && read.hasSteps ? read.value : null;
@@ -191,11 +202,16 @@ export function hasAntigravityPlannerResponseDoneAfter(
   afterIdx: number,
 ): boolean {
   if (!NATIVE_SESSION_ID_RE.test(sessionId) || !Number.isFinite(afterIdx)) return false;
-  const dbPath = antigravityManagedPath(dataDir, conversationDbSegments(sessionId), 'file');
+  const dbPath = antigravityManagedPath(
+    dataDir,
+    conversationDbSegments(sessionId),
+    'file',
+  );
   if (dbPath === null) return false;
   const read = readConversationSteps(dbPath, (db) => {
     const hasStatus =
-      db.query("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'status'").get() !== null;
+      db.query("SELECT 1 FROM pragma_table_info('steps') WHERE name = 'status'").get() !==
+      null;
     if (!hasStatus) return false;
     const row = db
       .query<{ type: number | null; status: number | null }, [number]>(
@@ -203,7 +219,9 @@ export function hasAntigravityPlannerResponseDoneAfter(
       )
       .get(afterIdx);
     return (
-      row !== null && row.type === PLANNER_RESPONSE_STEP_TYPE && row.status === DONE_STEP_STATUS
+      row !== null &&
+      row.type === PLANNER_RESPONSE_STEP_TYPE &&
+      row.status === DONE_STEP_STATUS
     );
   });
   return read.ok && read.hasSteps && read.value;
@@ -263,10 +281,14 @@ export function createAntigravityWatchPromptOutcome(
       previous.root === root &&
       previous.sessionId === sessionId &&
       previous.startIndex <= before.startIndex &&
-      (previous.identity === undefined || sameIdentity(previous.identity, before.identity));
+      (previous.identity === undefined ||
+        sameIdentity(previous.identity, before.identity));
 
     const turnStartIndex = matchesPrevious ? previous.startIndex : before.startIndex;
-    if (!matchesPrevious || (previous.identity === undefined && before.identity !== undefined)) {
+    if (
+      !matchesPrevious ||
+      (previous.identity === undefined && before.identity !== undefined)
+    ) {
       recordBaseline(turnId, {
         root,
         sessionId,

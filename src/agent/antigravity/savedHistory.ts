@@ -1,5 +1,4 @@
 import { lstatSync, readFileSync } from 'node:fs';
-import { parseTranscriptMessageEnvelope } from '../../chat/envelope.ts';
 import {
   baseSavedRecord,
   createSavedHistoryCollector,
@@ -13,17 +12,18 @@ import {
 } from '../../content/toolPayload.ts';
 import { observedToolName, type ToolObservation } from '../../content/toolSchema.ts';
 import { readManagedRuntimeStatus } from '../../runtime/status.ts';
-import { readSteeringJournal } from '../../steering/store.ts';
+import { steeredTurns } from '../../steering/store.ts';
 import type { MachineConfig, Session } from '../../types.ts';
-import { isRecord, str } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
+import { str } from '../transcript/normalize.ts';
 import { optionalNumber } from './compactionMetrics.ts';
 import { decodeAntigravityArgs } from './plan.ts';
 import { antigravityTranscriptPath, stripTimestampHeaders } from './transcript.ts';
+import { antigravityTurnMark } from './turns.ts';
 import {
   createFullTranscriptLookup,
   isAntigravityContentTruncated,
   isAntigravityToolCallsTruncated,
-  unwrapAntigravityUserInput,
 } from './userInput.ts';
 
 const MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024;
@@ -68,7 +68,9 @@ function emptyTurnUsage(): TurnUsageTotals {
 }
 
 function nonNegInt(value: unknown): number | null {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+    ? value
+    : null;
 }
 
 function accumulateTurnUsage(
@@ -83,7 +85,8 @@ function accumulateTurnUsage(
   const outputTokens = nonNegInt(entry.output_tokens);
   const cacheWriteTokens =
     nonNegInt(entry.cache_write_tokens) ?? nonNegInt(entry.cache_creation_input_tokens);
-  const reasoningTokens = nonNegInt(entry.thought_tokens) ?? nonNegInt(entry.reasoning_tokens);
+  const reasoningTokens =
+    nonNegInt(entry.thought_tokens) ?? nonNegInt(entry.reasoning_tokens);
   if (inputTokens !== null) {
     totals.hasInput = true;
     totals.uncachedInput += inputTokens;
@@ -107,11 +110,18 @@ function accumulateTurnUsage(
 }
 
 function buildUsageBody(totals: TurnUsageTotals): string | null {
-  if (!totals.hasInput && !totals.hasCacheRead && !totals.hasOutput && !totals.hasCacheWrite) {
+  if (
+    !totals.hasInput &&
+    !totals.hasCacheRead &&
+    !totals.hasOutput &&
+    !totals.hasCacheWrite
+  ) {
     return null;
   }
   const inputTokens =
-    totals.hasInput || totals.hasCacheRead ? totals.uncachedInput + totals.cacheRead : null;
+    totals.hasInput || totals.hasCacheRead
+      ? totals.uncachedInput + totals.cacheRead
+      : null;
   const cachedInputTokens = totals.hasCacheRead ? totals.cacheRead : null;
   const cacheCreationInputTokens = totals.hasCacheWrite ? totals.cacheWrite : null;
   const outputTokens = totals.hasOutput ? totals.output : null;
@@ -251,26 +261,21 @@ export function buildAntigravitySavedHistory(
       const rawContent = isAntigravityContentTruncated(entry)
         ? (fullLookup.content(lineNo, stepIndex, 'USER_INPUT') ?? compactContent)
         : compactContent;
-      if (rawContent === null || rawContent === '') continue;
-      const unwrapped = unwrapAntigravityUserInput(rawContent);
-      if (unwrapped === '') continue;
-      const envelope = parseTranscriptMessageEnvelope(unwrapped);
-      const msgId = envelope?.messageId ?? null;
-      const steeredTurn = msgId !== null ? steerTurns?.get(msgId) : undefined;
-      if (steeredTurn !== undefined && msgId !== null) {
-        collector.bind(`steer:${msgId}`, steeredTurn);
-        currentTurnId = steeredTurn;
+      const mark = antigravityTurnMark(rawContent, stepIndex, steerTurns);
+      if (mark === null) continue;
+      if (mark.kind === 'steer') {
+        collector.bind(`steer:${mark.messageId}`, mark.turnId);
+        currentTurnId = mark.turnId;
         lastTurnAt = at;
         continue;
       }
       finishCurrentTurn();
-      const nextTurnId = msgId ?? `agy-turn-${stepIndex}`;
-      currentTurnId = nextTurnId;
+      currentTurnId = mark.turnId;
       hasTurnOutput = false;
       turnFailed = false;
       turnUsage = emptyTurnUsage();
       lastTurnAt = at;
-      if (msgId !== null) collector.bind(msgId, nextTurnId);
+      if (mark.messageId !== null) collector.bind(mark.messageId, mark.turnId);
       continue;
     }
 
@@ -316,7 +321,8 @@ export function buildAntigravitySavedHistory(
           `agy-${stepIndex}:tool:${t}`
         ).slice(0, 256);
         const rawArgs = call.arguments ?? call.args ?? call.input;
-        const decodedArgs = rawArgs === undefined ? undefined : decodeAntigravityArgs(rawArgs);
+        const decodedArgs =
+          rawArgs === undefined ? undefined : decodeAntigravityArgs(rawArgs);
         collector.push({
           ...baseSavedRecord(turnId, callId, at),
           kind: 'tool',
@@ -417,20 +423,9 @@ export async function readAntigravitySavedHistory(
   const status = readManagedRuntimeStatus(m, session);
   const liveTurn = status.status === 'live' ? status.snapshot?.turn : null;
   const activeTurnId = liveTurn?.status === 'inProgress' ? liveTurn.id : null;
-  const steerTurns = new Map<string, string>();
-  try {
-    const journal = readSteeringJournal(m, session);
-    if (journal) {
-      for (const op of journal.operations) {
-        steerTurns.set(op.receipt.operationId, op.receipt.turnId);
-      }
-    }
-  } catch {
-    /* Steering journal is optional metadata for steer reconciliation. */
-  }
   return buildAntigravitySavedHistory(raw.split('\n'), {
     sourcePath: path,
     activeTurnId,
-    steerTurns,
+    steerTurns: steeredTurns(m, session),
   });
 }

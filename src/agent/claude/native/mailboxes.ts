@@ -7,8 +7,14 @@ import {
   readRuntimeInterrupt,
   writeRuntimeInterrupt,
 } from '../../../runtime/interrupt.ts';
-import { readRuntimeMcpRequest, writeRuntimeMcpRequest } from '../../../runtime/mcpControl.ts';
-import { type PermissionMode, PermissionModeSchema } from '../../../runtime/projectionSchema.ts';
+import {
+  readRuntimeMcpRequest,
+  writeRuntimeMcpRequest,
+} from '../../../runtime/mcpControl.ts';
+import {
+  type PermissionMode,
+  PermissionModeSchema,
+} from '../../../runtime/projectionSchema.ts';
 import { answerNativeCommand } from '../../../runtime/response.ts';
 import { readRuntimeRewind, writeRuntimeRewind } from '../../../runtime/rewind.ts';
 import { RewindResultSchema } from '../../../runtime/rewindSchema.ts';
@@ -17,11 +23,16 @@ import {
   shouldRestoreMode,
   writeRuntimeMode,
 } from '../../../runtime/sessionMode.ts';
-import { type RuntimeSteer, readRuntimeSteer, writeRuntimeSteer } from '../../../runtime/steer.ts';
+import { readRuntimeSteer, writeRuntimeSteer } from '../../../runtime/steer.ts';
+import type { RuntimeSteer } from '../../../runtime/steerState.ts';
 import type { MachineConfig, Session } from '../../../types.ts';
 import { type Discovery, refreshMcpServers } from './discovery.ts';
-import { type PendingApproval, toInteractionReply } from './permission.ts';
-import type { NativeProjection } from './projection.ts';
+import {
+  type PendingApproval,
+  toInteractionReply,
+  toQuestionReply,
+} from './permission.ts';
+import type { ClaudeNativeProjection } from './projection.ts';
 import { advanceTurn } from './turn.ts';
 
 /**
@@ -32,7 +43,7 @@ export interface Mailboxes {
   session: Session;
   sdkSession: ClaudeSdkSession | null;
   activeTurn: () => AgentEngineTurn | null;
-  projection: NativeProjection;
+  projection: ClaudeNativeProjection;
   discovery: Discovery;
   pending: Map<string, PendingApproval>;
   resolvedFiles: Map<string, Uint8Array>;
@@ -49,19 +60,23 @@ export async function applyResponse(o: Mailboxes): Promise<void> {
     submit: async (command) => {
       const waiting = o.pending.get(command.requestId);
       const turn = o.activeTurn();
-      if (waiting === undefined || turn === null || command.decision === null)
-        throw new Error('Validated approval disappeared');
-      await turn.respond(
-        command.requestId,
-        toInteractionReply(command.decision, { toolName: waiting.toolName }),
-      );
+      if (waiting === undefined || turn === null)
+        throw new Error('Validated request disappeared');
+      const reply =
+        command.answers !== null
+          ? toQuestionReply(waiting.input, command.answers)
+          : command.decision !== null
+            ? toInteractionReply(command.decision, { toolName: waiting.toolName })
+            : null;
+      if (reply === null) throw new Error('Validated answer disappeared');
+      await turn.respond(command.requestId, reply);
       o.pending.delete(command.requestId);
       o.projection.turn = advanceTurn(o.projection.turn, { step: 'answered' });
       o.projection.content?.buffer.lifecycle(
         'request',
         waiting.request.turnId,
         command.requestId,
-        command.decision,
+        command.decision ?? 'submitted',
       );
       o.projection.content?.publish();
       await o.publish();
@@ -120,13 +135,15 @@ async function setRuntimeMode(o: Mailboxes, requested: PermissionMode): Promise<
   const applied = response?.mode ?? requested;
   const effective = PermissionModeSchema.safeParse(applied);
   o.projection.permissionMode = effective.success ? effective.data : undefined;
-  if (applied !== requested) throw new Error(`Claude applied ${applied} instead of ${requested}`);
+  if (applied !== requested)
+    throw new Error(`Claude applied ${applied} instead of ${requested}`);
 }
 
 export async function restoreMode(o: Mailboxes): Promise<void> {
   o.signal?.throwIfAborted();
   const request = readRuntimeMode(o.m, o.session);
-  if (!shouldRestoreMode(request, o.session.registrationGeneration) || request === null) return;
+  if (!shouldRestoreMode(request, o.session.registrationGeneration) || request === null)
+    return;
   try {
     await setRuntimeMode(o, request.mode);
   } catch (error) {
@@ -161,7 +178,8 @@ export async function applyMcpRequest(o: Mailboxes): Promise<void> {
   if (request === null || request.phase !== 'queued') return;
   if (request.generation !== o.session.registrationGeneration) return;
   try {
-    if (request.action === 'reconnect') await o.sdkSession?.reconnectMcpServer(request.server);
+    if (request.action === 'reconnect')
+      await o.sdkSession?.reconnectMcpServer(request.server);
     else await o.sdkSession?.toggleMcpServer(request.server, request.action === 'enable');
     await refreshMcpServers(o.discovery);
     await o.publish();
@@ -276,7 +294,11 @@ export async function applySteer(o: Mailboxes): Promise<void> {
     });
     return;
   }
-  await writeRuntimeSteer(o.m, o.session, { ...command, phase: 'dispatching', reason: null });
+  await writeRuntimeSteer(o.m, o.session, {
+    ...command,
+    phase: 'dispatching',
+    reason: null,
+  });
   let addedFileKeys: string[] = [];
   try {
     const built = await buildClaudeSteerParts(o, command);
@@ -298,7 +320,8 @@ export async function applySteer(o: Mailboxes): Promise<void> {
     for (const key of addedFileKeys) o.resolvedFiles.delete(key);
     const message = error instanceof Error ? error.message : '';
     const reason =
-      message === 'native-turn-mismatch' || message.startsWith('Expected active Claude turn ')
+      message === 'native-turn-mismatch' ||
+      message.startsWith('Expected active Claude turn ')
         ? 'IDENTITY_MISMATCH'
         : message.length > 0
           ? message.slice(0, 256)

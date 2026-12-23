@@ -9,6 +9,7 @@ import { stableJson } from '../agent/launch/launchInputs.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
+import { isJsonObject } from '../util/record.ts';
 import {
   isRemoteMcpServer,
   type SessionMcpServer,
@@ -166,7 +167,8 @@ export function clearStaleMcpOverlay(
     McpOverlayFileSchema,
     MCP_OVERLAY_MAX_BYTES,
     (row) =>
-      row.registrationGeneration !== undefined && row.registrationGeneration !== currentGeneration,
+      row.registrationGeneration !== undefined &&
+      row.registrationGeneration !== currentGeneration,
   ).removed;
 }
 
@@ -258,8 +260,16 @@ export function toClaudeSdkMcpServers(
           : Object.fromEntries(server.headers.map((h) => [h.name, h.value]));
       out[server.name] =
         server.type === 'sse'
-          ? { type: 'sse', url: server.url, ...(headers === undefined ? {} : { headers }) }
-          : { type: 'http', url: server.url, ...(headers === undefined ? {} : { headers }) };
+          ? {
+              type: 'sse',
+              url: server.url,
+              ...(headers === undefined ? {} : { headers }),
+            }
+          : {
+              type: 'http',
+              url: server.url,
+              ...(headers === undefined ? {} : { headers }),
+            };
     } else {
       const env =
         server.env.length === 0
@@ -314,7 +324,10 @@ export function buildCodexMcpOverlay(servers: readonly SessionMcpServer[]): {
         if (!collidingStdioKeys.has(entry.name) && !(entry.name in env)) {
           env[entry.name] = entry.value;
           inheritedEnvVars.push(entry.name);
-        } else if (!collidingStdioKeys.has(entry.name) && env[entry.name] === entry.value) {
+        } else if (
+          !collidingStdioKeys.has(entry.name) &&
+          env[entry.name] === entry.value
+        ) {
           inheritedEnvVars.push(entry.name);
         } else {
           inlineEnv[entry.name] = entry.value;
@@ -335,7 +348,10 @@ export function buildCodexMcpOverlay(servers: readonly SessionMcpServer[]): {
     for (let j = 0; j < server.headers.length; j++) {
       const header = server.headers[j];
       if (header === undefined) continue;
-      if (header.name.toLowerCase() === 'authorization' && bearerTokenEnvVar === undefined) {
+      if (
+        header.name.toLowerCase() === 'authorization' &&
+        bearerTokenEnvVar === undefined
+      ) {
         const bearerMatch = BEARER_HEADER_RE.exec(header.value.trim());
         if (bearerMatch?.[1] !== undefined) {
           const varName = `STITCHMUX_MCP_BEARER_${i}`;
@@ -352,15 +368,19 @@ export function buildCodexMcpOverlay(servers: readonly SessionMcpServer[]): {
     mcpServers[server.name] = {
       url: server.url,
       enabled: true,
-      ...(bearerTokenEnvVar === undefined ? {} : { bearer_token_env_var: bearerTokenEnvVar }),
-      ...(Object.keys(envHttpHeaders).length === 0 ? {} : { env_http_headers: envHttpHeaders }),
+      ...(bearerTokenEnvVar === undefined
+        ? {}
+        : { bearer_token_env_var: bearerTokenEnvVar }),
+      ...(Object.keys(envHttpHeaders).length === 0
+        ? {}
+        : { env_http_headers: envHttpHeaders }),
     };
   }
 
   return { env, mcpServers };
 }
 
-export type OpenCodeMcpEntry =
+type OpenCodeMcpEntry =
   | {
       type: 'local';
       command: string[];
@@ -376,7 +396,7 @@ export type OpenCodeMcpEntry =
     };
 
 /** Convert per-session MCP servers to OpenCode `mcp` configuration map (`OPENCODE_CONFIG_CONTENT`). */
-export function toOpenCodeMcpConfig(
+function toOpenCodeMcpConfig(
   servers: readonly SessionMcpServer[],
 ): Record<string, OpenCodeMcpEntry> {
   const out: Record<string, OpenCodeMcpEntry> = {};
@@ -416,17 +436,17 @@ export function applyOpenCodeMcpOverlayEnv(
 ): void {
   if (servers.length === 0) return;
   let base: Record<string, unknown> = {};
-  if (env.OPENCODE_CONFIG_CONTENT !== undefined && env.OPENCODE_CONFIG_CONTENT.trim() !== '') {
+  if (
+    env.OPENCODE_CONFIG_CONTENT !== undefined &&
+    env.OPENCODE_CONFIG_CONTENT.trim() !== ''
+  ) {
     const parsed: unknown = JSON.parse(env.OPENCODE_CONFIG_CONTENT);
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    if (!isJsonObject(parsed)) {
       throw new Error('OPENCODE_CONFIG_CONTENT must be a JSON object');
     }
-    base = { ...(parsed as Record<string, unknown>) };
+    base = { ...parsed };
   }
-  const existingMcp =
-    base.mcp !== null && typeof base.mcp === 'object' && !Array.isArray(base.mcp)
-      ? (base.mcp as Record<string, unknown>)
-      : {};
+  const existingMcp = isJsonObject(base.mcp) ? base.mcp : {};
   base.mcp = { ...existingMcp, ...toOpenCodeMcpConfig(servers) };
   env.OPENCODE_CONFIG_CONTENT = JSON.stringify(base);
 }
@@ -434,7 +454,11 @@ export function applyOpenCodeMcpOverlayEnv(
 /** Extract command + args only (never env/headers secrets) from declared stdio MCP definitions. */
 export function extractDeclaredStdioMcpSpecs(
   servers: readonly (SessionMcpServer | AcpMcpServer)[] | undefined,
-): Array<{ readonly name: string; readonly command: string; readonly args: readonly string[] }> {
+): Array<{
+  readonly name: string;
+  readonly command: string;
+  readonly args: readonly string[];
+}> {
   const specs: Array<{
     readonly name: string;
     readonly command: string;
@@ -442,7 +466,11 @@ export function extractDeclaredStdioMcpSpecs(
   }> = [];
   for (const server of servers ?? []) {
     if ('command' in server && server.command.trim() !== '') {
-      specs.push({ name: server.name, command: server.command.trim(), args: [...server.args] });
+      specs.push({
+        name: server.name,
+        command: server.command.trim(),
+        args: [...server.args],
+      });
     }
   }
   return specs;

@@ -27,11 +27,14 @@ writeFileSync(
 writeFileSync(join(root, 'chat-cursors.json'), '{ "delivered": ');
 
 async function doctor(...args: string[]): Promise<string> {
-  const proc = Bun.spawn(['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'doctor', ...args], {
-    env: { ...process.env, STITCHMUX_CONFIG: configPath, STITCHMUX_STATE_DIR: root },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
+  const proc = Bun.spawn(
+    ['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'doctor', ...args],
+    {
+      env: { ...process.env, STITCHMUX_CONFIG: configPath, STITCHMUX_STATE_DIR: root },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    },
+  );
   const [out] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
   return out;
 }

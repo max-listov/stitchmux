@@ -8,9 +8,13 @@ import { hasNativeRuntime } from '../runtime/modes.ts';
 import { readSelection } from '../runtime/selection.ts';
 import { loadSessions } from '../session/registry.ts';
 import type { ChatMessage, MachineConfig } from '../types.ts';
-import { appendJsonl, readJsonl } from '../util/jsonl.ts';
+import { appendJsonl, jsonlReader } from '../util/jsonl.ts';
 import { withLock } from '../util/lock.ts';
-import { CHAT_GENERATION, ChatCursorsSchema, ChatMessageSchema } from './messageSchema.ts';
+import {
+  CHAT_GENERATION,
+  ChatCursorsSchema,
+  ChatMessageSchema,
+} from './messageSchema.ts';
 import { chatPaths } from './store.ts';
 
 /**
@@ -24,7 +28,7 @@ import { chatPaths } from './store.ts';
  * precisely what a newer build is expected to introduce, while a record whose sender is a bare
  * string is not from the future, it is broken.
  */
-export const LedgerCoreSchema = z
+const LedgerCoreSchema = z
   .object({
     v: z.literal(CHAT_GENERATION),
     id: z.string(),
@@ -70,7 +74,8 @@ export type LedgerSlot = ChatMessage | null;
  * answer is "this record predates the identity model" and the next step is obvious.
  */
 export function parseRecord(raw: unknown, where: string): LedgerSlot {
-  const generation = raw !== null && typeof raw === 'object' && 'v' in raw ? raw.v : undefined;
+  const generation =
+    raw !== null && typeof raw === 'object' && 'v' in raw ? raw.v : undefined;
   if (generation !== CHAT_GENERATION) {
     // A NEWER generation is skew by definition — nothing is asked of anyone, the machine reads those
     // records once it is upgraded. An OLDER one is a migration that was never done, and it needs a
@@ -79,7 +84,7 @@ export function parseRecord(raw: unknown, where: string): LedgerSlot {
     const found = generation === undefined ? 'none' : String(generation);
     throw new Error(
       `${where} — chat record generation ${found}, this build reads ${CHAT_GENERATION}. ` +
-        `Records from before the identity model are not readable here; move them under archive/.`,
+        'Records from before the identity model are not readable here; move them under archive/.',
     );
   }
   const message = ChatMessageSchema.safeParse(raw).data;
@@ -103,16 +108,17 @@ export function parseRecord(raw: unknown, where: string): LedgerSlot {
  * real damage is how an append-only history stops being one.
  */
 export function loadLedger(m: MachineConfig): LedgerSlot[] {
-  return readJsonl(chatPaths(m).ledger, LEDGER);
+  return readLedgerRows(chatPaths(m).ledger);
 }
 
 /** A damaged ledger line is refused, never skipped: see `loadLedger`. A line still being written
- *  without its newline is not a record yet, and is read once it is whole (`readJsonl`). */
-export const LEDGER = {
+ *  without its newline is not a record yet, and is read once it is whole (`jsonlReader`). */
+const readLedgerRows = jsonlReader({
   label: 'chat ledger',
   badLine: 'throw',
-  decode: (raw: unknown, line: number): LedgerSlot => parseRecord(raw, `chat ledger:${line}`),
-} as const;
+  decode: (raw: unknown, line: number): LedgerSlot =>
+    parseRecord(raw, `chat ledger:${line}`),
+});
 
 /** Records present in the file that this build cannot read. Reported by `inbox` and `doctor`,
  *  because a skipped record must be VISIBLE somewhere — the alternative is history disappearing
@@ -134,7 +140,9 @@ export function appendMessage(m: MachineConfig, msg: ChatMessage): void {
     const target = parsed.to;
     const session = loadSessions(m).find(
       (row) =>
-        row.name === target.session && row.uuid === target.threadId && row.agent === target.agent,
+        row.name === target.session &&
+        row.uuid === target.threadId &&
+        row.agent === target.agent,
     );
     if (session && hasNativeRuntime(session)) {
       const selected = readSelection(m, session);
@@ -182,7 +190,7 @@ export async function appendMessageOnce(
 
 /** Check and append under the receive lock: a retry of an accepted id is a no-op, a different
  *  request under the same id is a conflict. */
-export function admitOnce(m: MachineConfig, msg: ChatMessage): boolean {
+function admitOnce(m: MachineConfig, msg: ChatMessage): boolean {
   const prior = loadLedger(m).find((item) => item?.id === msg.id);
   if (prior) {
     // Native selection and recipient registrationGeneration can be resolved by the recipient on

@@ -3,18 +3,21 @@ import {
   createSavedHistoryCollector,
 } from '../../content/savedHistoryCollector.ts';
 import type { MachineConfig, Session } from '../../types.ts';
-import { isRecord, rec, str } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
+import { rec, str } from '../transcript/normalize.ts';
 import { codexProfile } from './profileRoot.ts';
 import { visitSavedItems } from './toolImage.ts';
 import { CodexToolFieldsSchema, codexToolObservation } from './toolObservation.ts';
 
 function nonNegInt(value: unknown): number | null {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+    ? value
+    : null;
 }
 
 // The live content cursor belongs to one process. Replay the provider's completed items
 // separately, by their durable identities, without advancing that cursor or reading raw reasoning.
-export function savedHistory() {
+export function codexSavedHistory() {
   const collector = createSavedHistoryCollector();
   let first: string | undefined;
   let initialization: string | undefined;
@@ -28,7 +31,8 @@ export function savedHistory() {
   }
 
   function visit(row: unknown) {
-    if (!isRecord(row) || !isRecord(row.payload) || typeof row.timestamp !== 'string') return null;
+    if (!isRecord(row) || !isRecord(row.payload) || typeof row.timestamp !== 'string')
+      return null;
     if (!Number.isFinite(Date.parse(row.timestamp))) return null;
     const at = new Date(row.timestamp).toISOString();
     const p = row.payload;
@@ -193,8 +197,17 @@ export function savedHistory() {
   };
 }
 
-export async function readSavedHistory(m: MachineConfig, session: Session, signal?: AbortSignal) {
-  const saved = savedHistory();
-  await visitSavedItems(codexProfile(session, m).sessionsDir, session.uuid, saved.visit, signal);
+export async function readSavedHistory(
+  m: MachineConfig,
+  session: Session,
+  signal?: AbortSignal,
+) {
+  const saved = codexSavedHistory();
+  await visitSavedItems(
+    codexProfile(session, m).sessionsDir,
+    session.uuid,
+    saved.visit,
+    signal,
+  );
   return saved.read();
 }

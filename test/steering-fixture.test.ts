@@ -21,7 +21,10 @@ export async function steeringFixture() {
   const expectedTurnId = crypto.randomUUID();
   projection.event({
     method: 'turn/started',
-    params: { threadId: f.session.uuid, turn: { id: expectedTurnId, status: 'inProgress' } },
+    params: {
+      threadId: f.session.uuid,
+      turn: { id: expectedTurnId, status: 'inProgress' },
+    },
   });
   let state: ManagedRuntimeRead = {
     protocol: 1,
@@ -37,15 +40,16 @@ export async function steeringFixture() {
     operationId: crypto.randomUUID(),
     body: 'Focus on the first test.',
   });
-  const calls: string[] = [],
-    submissions: unknown[] = [];
-  let nativeStatus: unknown = { type: 'active', activeFlags: [] },
-    pane = frames.working;
-  let recentlyTyped = false,
-    receipts: unknown[] = [];
-  let onListTurns:
-    | ((params: unknown) => Promise<{ data: unknown[]; nextCursor?: string | null }>)
-    | null = null;
+  const calls: string[] = [];
+  const submissions: unknown[] = [];
+  type Turns = Awaited<ReturnType<SteeringCodexClient['listTurns']>>;
+  let nativeStatus: Awaited<
+    ReturnType<SteeringCodexClient['readThread']>
+  >['thread']['status'] = { type: 'active', activeFlags: [] };
+  let pane = frames.working;
+  let recentlyTyped = false;
+  let receipts: Turns['data'] = [];
+  let onListTurns: ((params: unknown) => Promise<Turns>) | null = null;
   let onSteer: (params: unknown) => Promise<{ readonly turnId: string }> = async () => ({
     turnId: input.expectedTurnId,
   });
@@ -55,16 +59,18 @@ export async function steeringFixture() {
     },
     async readThread() {
       calls.push('thread/read');
-      return { thread: { id: f.session.uuid, status: nativeStatus } } as never;
+      return { thread: { id: f.session.uuid, status: nativeStatus } };
     },
     async listTurns(params) {
       calls.push('thread/turns/list');
-      if (onListTurns) return (await onListTurns(params)) as never;
-      return { data: receipts } as never;
+      if (onListTurns) return await onListTurns(params);
+      return { data: receipts };
     },
     async steerTurn(params) {
       calls.push('turn/steer');
-      expect(readSteeringJournal(f.machine, f.session).operations.at(-1)?.phase).toBe('intent');
+      expect(readSteeringJournal(f.machine, f.session).operations.at(-1)?.phase).toBe(
+        'intent',
+      );
       submissions.push(params);
       return onSteer(params);
     },
@@ -102,7 +108,7 @@ export async function steeringFixture() {
     setPane(value: string) {
       pane = value;
     },
-    setStatus(value: unknown) {
+    setStatus(value: typeof nativeStatus) {
       nativeStatus = value;
     },
     setTyping(value: boolean) {
@@ -111,12 +117,10 @@ export async function steeringFixture() {
     setSteer(value: (params: unknown) => Promise<{ readonly turnId: string }>) {
       onSteer = value;
     },
-    receipts(value: unknown[]) {
+    receipts(value: typeof receipts) {
       receipts = value;
     },
-    setListTurns(
-      value: ((params: unknown) => Promise<{ data: unknown[]; nextCursor?: string | null }>) | null,
-    ) {
+    setListTurns(value: ((params: unknown) => Promise<Turns>) | null) {
       onListTurns = value;
     },
     run: () => steerNativeTurn(f.machine, f.principal, input, f.signal, deps),

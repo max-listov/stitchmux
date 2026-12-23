@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { CodexSession } from 'stitchkit/agent-executor/codex';
 import { applyOwnedCodexInput } from '../src/agent/codex/owned/input.ts';
 import type { OwnedCodexSnapshot } from '../src/agent/codex/owned/schema.ts';
 import { OwnedCodexStatusWriter } from '../src/agent/codex/owned/status.ts';
@@ -17,7 +18,6 @@ import { createControlServer } from '../src/control/transport/server.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
 import { MonitoringSnapshotSchema } from '../src/monitoring/schema.ts';
 import { writeRuntimeInput } from '../src/runtime/input.ts';
-import type { NativeSnapshot } from '../src/runtime/projectionSchema.ts';
 import { seedNativeSelection } from '../src/runtime/selection.ts';
 import { managedRuntimeRoot } from '../src/runtime/status.ts';
 import { privateRuntimeDirectory } from '../src/runtime/store.ts';
@@ -32,9 +32,14 @@ import {
 import type { Session } from '../src/types.ts';
 import frames0174 from './fixtures/codex-pane/v0.174.0.json';
 import { nativeCatalogFixture } from './fixtures/native-catalog.ts';
+import { standIn } from './helpers/present.ts';
 import { makeMachine } from './helpers.ts';
 
-function nativeSnapshot(machine: string, session: Session, generation: string): OwnedCodexSnapshot {
+function nativeSnapshot(
+  machine: string,
+  session: Session,
+  generation: string,
+): OwnedCodexSnapshot {
   const now = new Date();
   return {
     protocol: 1,
@@ -90,38 +95,38 @@ test('applyOwnedCodexInput delivers on 0.174.0 empty » composer and records typ
     phase: 'queued',
     text: 'hello codex 0.174',
   });
-  const snap = nativeSnapshot(m.rcPrefix, session, crypto.randomUUID()) as NativeSnapshot;
+  const snap = nativeSnapshot(m.rcPrefix, session, crypto.randomUUID());
   let turnsStarted = 0;
   const executor = {
-    readThread: async () =>
-      ({
-        thread: {
-          id: session.uuid,
-          name: session.name,
-          source: 'cli',
-          canAcceptDirectInput: true,
-          status: { type: 'idle' },
-          turns: [],
-        },
-      }) as never,
-    resumeThread: async () =>
-      ({
-        thread: {
-          id: session.uuid,
-          name: session.name,
-          source: 'cli',
-          canAcceptDirectInput: true,
-          status: { type: 'idle' },
-          turns: [],
-        },
-        model: 'gpt-6.2-astra',
-      }) as never,
+    readThread: async () => ({
+      thread: {
+        id: session.uuid,
+        name: session.name,
+        source: 'cli',
+        canAcceptDirectInput: true,
+        status: { type: 'idle' as const },
+        turns: [],
+      },
+    }),
+    resumeThread: async () => ({
+      thread: {
+        id: session.uuid,
+        name: session.name,
+        source: 'cli',
+        canAcceptDirectInput: true,
+        status: { type: 'idle' as const },
+        turns: [],
+      },
+      model: 'gpt-6.2-astra',
+    }),
     listSkills: async () => ({ data: [] }),
     listCollaborationModes: async () => ({ data: [] }),
     listTurns: async () => ({ data: [], nextCursor: null }),
     startTurn: async () => {
       turnsStarted += 1;
-      return { turn: { id: 'turn-0174' } } as never;
+      return standIn<Awaited<ReturnType<CodexSession['startTurn']>>>({
+        nativeTurnId: 'turn-0174',
+      });
     },
   };
 
@@ -199,7 +204,13 @@ test('readDeliveryHold clamps oversized fields and rejects invalid timestamps sa
 
     for (const badRecord of [
       { reason: 'huge since', kind: 'other', ts: now, since: 1e20, msgId: 'ok' },
-      { reason: 'extended future year', kind: 'other', ts: now, since: 1e15, msgId: 'ok' },
+      {
+        reason: 'extended future year',
+        kind: 'other',
+        ts: now,
+        since: 1e15,
+        msgId: 'ok',
+      },
       { reason: 'negative year', kind: 'other', ts: now, since: -1e14, msgId: 'ok' },
       { reason: 'future ts without since', kind: 'other', ts: 1e15, msgId: 'ok' },
     ]) {
@@ -215,7 +226,9 @@ test('isHoldWatchEvent matches target hold file and StitchKit atomic staging fil
   const holdFile = 'codex-a.chathold.json';
   expect(isHoldWatchEvent(null, holdFile)).toBe(true);
   expect(isHoldWatchEvent(holdFile, holdFile)).toBe(true);
-  expect(isHoldWatchEvent('.stitchkit-0123456789abcdef01234567.tmp', holdFile)).toBe(true);
+  expect(isHoldWatchEvent('.stitchkit-0123456789abcdef01234567.tmp', holdFile)).toBe(
+    true,
+  );
   expect(isHoldWatchEvent('other.chathold.json', holdFile)).toBe(false);
   expect(isHoldWatchEvent('.codex-a.chathold.json.tmp', holdFile)).toBe(false);
 });
@@ -390,7 +403,8 @@ test('deliveryHold surfaces in watchNative, session.get/watch, and message.send 
       unavailableWithHold.sessions[0].availability = 'unavailable';
     }
     expect(
-      currentControlSnapshot(unavailableWithHold, Date.now() + 60_000).sessions[0]?.deliveryHold,
+      currentControlSnapshot(unavailableWithHold, Date.now() + 60_000).sessions[0]
+        ?.deliveryHold,
     ).toBeUndefined();
 
     // 4. Fresh message.send receipt sees active hold; duplicate receipt only shows hold when messageId matches.

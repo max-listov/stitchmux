@@ -16,7 +16,10 @@ export function finiteWorkloadSandbox(config: FiniteWorkloads): AgentProcessSand
           stderr: 'ignore',
           timeout: 5000,
         });
-        const [code, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+        const [code, output] = await Promise.all([
+          child.exited,
+          new Response(child.stdout).text(),
+        ]);
         if (code === 0 && WorkloadProtocolSchema.safeParse(JSON.parse(output)).success)
           return {
             grade: 'partial',

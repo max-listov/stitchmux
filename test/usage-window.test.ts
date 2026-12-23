@@ -93,13 +93,15 @@ test('a single cold window read finishes in background over a 200 MiB source wit
 }, 20000);
 
 test('past windows cover a fixed source snapshot including out-of-order events and later corrections', () => {
-  const root = mkdtempSync('/tmp/stitchmux-window-tail-'),
-    path = join(root, 'history.jsonl');
+  const root = mkdtempSync('/tmp/stitchmux-window-tail-');
+  const path = join(root, 'history.jsonl');
   const padding = `${JSON.stringify({ type: 'progress', data: 'x'.repeat(1024 * 1024) })}\n`;
   try {
     writeFileSync(
       path,
-      record('after', 99, '2026-01-02T00:00:00Z') + padding.repeat(10) + record('inside', 7),
+      record('after', 99, '2026-01-02T00:00:00Z') +
+        padding.repeat(10) +
+        record('inside', 7),
     );
     const first = readUsageFile('worker', path, 'claude', query, true);
     expect(first.state).toBe('building');
@@ -115,12 +117,17 @@ test('past windows cover a fixed source snapshot including out-of-order events a
     expect(ready.self.values.inputTokens).toBe(7);
     appendFileSync(path, record('inside', 11));
     for (let i = 0; i < 10; i++) readUsageFile('worker', path, 'claude', query, true);
-    expect(readUsageFile('worker', path, 'claude', query).self.values.inputTokens).toBe(11);
+    expect(readUsageFile('worker', path, 'claude', query).self.values.inputTokens).toBe(
+      11,
+    );
     const empty = readUsageFile(
       'worker',
       path,
       'claude',
-      UsageQuerySchema.parse({ since: '2025-01-01T00:00:00Z', until: '2025-01-02T00:00:00Z' }),
+      UsageQuerySchema.parse({
+        since: '2025-01-01T00:00:00Z',
+        until: '2025-01-02T00:00:00Z',
+      }),
     );
     expect(empty.state).toBe('ready');
     expect(empty.reason).toBe('no-usage-observations');

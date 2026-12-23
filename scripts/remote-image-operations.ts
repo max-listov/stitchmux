@@ -34,7 +34,8 @@ export async function remoteImageTurn(
   images: AttachmentReference[],
   body: string,
 ) {
-  const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
+  const acceptanceCommunicationAuthorization =
+    await readAcceptanceCommunicationAuthorization();
   const { target, registrationGeneration } = session;
   const selector = { target, registrationGeneration, messageId: crypto.randomUUID() };
   const request = {
@@ -80,9 +81,19 @@ export async function remoteImageTurn(
     .join(' ');
   check(text.length > 0, 'Image turn returned no native assistant content');
   const encoded = JSON.stringify(native);
-  check(!encoded.includes('data:image/'), 'Inline image bytes leaked into native projection');
-  check(Buffer.byteLength(encoded) <= 512 * 1024, 'Native image projection exceeds its bound');
-  const history = await service['history.read']({ target, registrationGeneration, limit: 64 });
+  check(
+    !encoded.includes('data:image/'),
+    'Inline image bytes leaked into native projection',
+  );
+  check(
+    Buffer.byteLength(encoded) <= 512 * 1024,
+    'Native image projection exceeds its bound',
+  );
+  const history = await service['history.read']({
+    target,
+    registrationGeneration,
+    limit: 64,
+  });
   const received = history.entries
     .filter((row) => row.turnId === turnId)
     .flatMap((row) => row.images);
@@ -91,7 +102,10 @@ export async function remoteImageTurn(
       received.every((image, index) => image.digest === images[index]?.digest),
     'Exact-turn native history changed image order',
   );
-  check(Buffer.byteLength(JSON.stringify(history)) < 384 * 1024, 'Image history exceeds bound');
+  check(
+    Buffer.byteLength(JSON.stringify(history)) < 384 * 1024,
+    'Image history exceeds bound',
+  );
   report('remote-image-turn', {
     runtime: target.agent,
     turnId,
@@ -114,5 +128,8 @@ export async function retainedRemotePreview(
 ) {
   for (const image of images)
     await previewImage({ service }, session.target, image.reference, image.bytes);
-  report('remote-retained-preview', { runtime: session.target.agent, count: images.length });
+  report('remote-retained-preview', {
+    runtime: session.target.agent,
+    count: images.length,
+  });
 }

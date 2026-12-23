@@ -1,5 +1,9 @@
 import type { TranscriptMessage, TranscriptRole } from '../../types.ts';
+import { codexChanges, mergeChanges } from '../transcript/changedFiles.ts';
 import { transcriptEntries } from '../transcript/lines.ts';
+import { notePart } from '../transcript/messageParts.ts';
+import type { MessagePart } from '../transcript/messagePartsSchema.ts';
+import type { TranscriptImage } from '../transcript/messageSchema.ts';
 import {
   clip,
   DEFAULT_TEXT_LIMIT,
@@ -9,6 +13,9 @@ import {
   str,
 } from '../transcript/normalize.ts';
 import { resultSummary } from '../transcript/toolSummary.ts';
+import { NO_TURN, type ParseSource } from '../transcript/turns.ts';
+import { codexImages } from './images.ts';
+import { codexTurn, codexTurnOf } from './turns.ts';
 
 // Codex transcript parser. Rollout JSONL (OpenAI Responses items). Entry shape:
 //   { type:"response_item"|"event_msg"|"session_meta"|…, payload:{…}, timestamp }
@@ -55,13 +62,18 @@ function mapRole(role: string | null): TranscriptRole {
 
 /** function_call args is a JSON string — pull the human-meaningful field, else raw. */
 function toolText(payload: Record<string, unknown>): string {
-  if (payload.type === 'custom_tool_call') return str(payload.input) ?? str(payload.name) ?? '';
+  if (payload.type === 'custom_tool_call')
+    return str(payload.input) ?? str(payload.name) ?? '';
   const argsRaw = str(payload.arguments);
   if (argsRaw) {
     try {
       const a = rec(JSON.parse(argsRaw));
       const picked =
-        str(a?.cmd) ?? str(a?.command) ?? str(a?.description) ?? str(a?.file_path) ?? str(a?.query);
+        str(a?.cmd) ??
+        str(a?.command) ??
+        str(a?.description) ??
+        str(a?.file_path) ??
+        str(a?.query);
       if (picked) return picked;
     } catch {
       // fall through to raw args
@@ -80,6 +92,8 @@ interface Pushed {
   toolCallId: string | null;
   status: 'error' | null;
   rawType: string | null;
+  parts?: MessagePart[];
+  image?: TranscriptImage;
 }
 
 /** One response_item payload → 0..N messages (message → per content item; else single). */
@@ -90,8 +104,24 @@ function fromPayload(payload: Record<string, unknown>, textLimit: number): Pushe
     case 'message': {
       const role = mapRole(str(payload.role));
       const content = Array.isArray(payload.content) ? payload.content : [];
-      return content.flatMap((itemRaw): Pushed[] => {
+      const images = codexImages(payload);
+      return content.flatMap((itemRaw, index): Pushed[] => {
         const item = rec(itemRaw);
+        const image = images.get(index);
+        if (image !== undefined)
+          return [
+            {
+              role,
+              kind: 'image',
+              text: null,
+              title: null,
+              toolName: null,
+              toolCallId: null,
+              status: null,
+              rawType: 'input_image',
+              image,
+            },
+          ];
         const text = cut(str(item?.text) ?? '');
         if (text === null) return [];
         return [
@@ -104,6 +134,14 @@ function fromPayload(payload: Record<string, unknown>, textLimit: number): Pushe
             toolCallId: null,
             status: null,
             rawType: str(item?.type),
+            // What Codex is told besides the conversation: permissions, modes, rules.
+            ...(role === 'system'
+              ? {
+                  parts: [
+                    notePart({ kind: 'instructions', text }),
+                  ] satisfies MessagePart[],
+                }
+              : {}),
           },
         ];
       });
@@ -112,12 +150,17 @@ function fromPayload(payload: Record<string, unknown>, textLimit: number): Pushe
     case 'custom_tool_call':
     case 'local_shell_call':
     case 'web_search_call': {
-      const name = str(payload.name) ?? (ptype === 'web_search_call' ? 'web_search' : 'tool');
+      const name =
+        str(payload.name) ?? (ptype === 'web_search_call' ? 'web_search' : 'tool');
       return [
         {
           role: 'assistant',
           kind: 'tool_call',
-          text: cut(ptype === 'web_search_call' ? (str(payload.query) ?? name) : toolText(payload)),
+          text: cut(
+            ptype === 'web_search_call'
+              ? (str(payload.query) ?? name)
+              : toolText(payload),
+          ),
           title: name,
           toolName: name,
           toolCallId: str(payload.call_id) ?? str(payload.id),
@@ -175,24 +218,32 @@ function fromPayload(payload: Record<string, unknown>, textLimit: number): Pushe
   }
 }
 
-export function parse(
+export function parseCodexTranscript(
   lines: string[],
   startLine: number,
   textLimit: number = DEFAULT_TEXT_LIMIT,
   endLine?: number,
   baseLine = 1,
-  // Codex keeps nothing beside its rollout that this parser would read; the argument exists so
-  // every provider answers the one `parse` contract.
-  _source?: { path: string },
+  source?: ParseSource,
 ): TranscriptMessage[] {
   const out: TranscriptMessage[] = [];
   const callArgs = new Map<string, Record<string, unknown> | null>();
   const callName = new Map<string, string>();
   const results = new Map<string, RawResult>();
+  const isOpenCall = (m: TranscriptMessage): boolean =>
+    m.kind === 'tool_call' && m.toolCallId !== null && !results.has(m.toolCallId);
+  let turn = source?.turn ?? NO_TURN;
   for (const { seq, entry } of transcriptEntries(lines, startLine, endLine, baseLine)) {
-    if (str(entry.type) !== 'response_item') continue;
+    turn = { ...turn, ...codexTurn(entry) };
     const payload = rec(entry.payload);
     if (!payload) continue;
+    if (str(entry.type) !== 'response_item') {
+      // A change of files is reported beside the calls, between the one that made it and its output.
+      const changes = payload.type === 'item_completed' ? codexChanges(payload.item) : [];
+      const call = changes.length > 0 ? out.findLast(isOpenCall) : undefined;
+      if (call) call.changes = mergeChanges(call.changes ?? [], changes);
+      continue;
+    }
     const createdAt = str(entry.timestamp);
     // Stash raw call args + outputs by call-id so the fold can summarize each result.
     const ptype = str(payload.type) ?? '';
@@ -207,23 +258,32 @@ export function parse(
         content: flattenContent(o?.content ?? payload.output) ?? '',
         isError: toolOutputFailed(payload.output),
         at: createdAt,
+        images: [...codexImages(payload).values()],
       });
     }
+    const turnId = codexTurnOf(payload) ?? turn.turnId;
+    // Before its own settings are written, a new turn has those of nobody.
+    const model = turnId === turn.turnId ? turn.model : null;
     fromPayload(payload, textLimit).forEach((p, key) => {
       const args =
-        p.kind === 'tool_call' && p.toolCallId ? (callArgs.get(p.toolCallId) ?? null) : null;
+        p.kind === 'tool_call' && p.toolCallId
+          ? (callArgs.get(p.toolCallId) ?? null)
+          : null;
       out.push({
         id: `${p.toolCallId ?? String(seq)}:${key}`,
         seq,
         createdAt,
         role: p.role,
         kind: p.kind,
+        turnId,
+        ...(p.role === 'assistant' && model !== null ? { model } : {}),
         text: p.text,
         title: p.title,
         toolName: p.toolName,
         toolCallId: p.toolCallId,
         status: p.status,
         rawType: p.rawType,
+        ...(p.parts === undefined ? {} : { parts: p.parts }),
         done: false,
         result: null,
         // Full tool input for the expanded card; result output filled in by foldResults.
@@ -234,9 +294,8 @@ export function parse(
               ? clip(JSON.stringify(args, null, 2), textLimit)
               : null,
         resultText: null,
-        // This provider's records carry neither an image block nor per-answer usage; saying so is
-        // the point — a reader must be able to tell "not reported here" from "zero".
-        image: null,
+        image: p.image ?? null,
+        // The records carry no per-answer usage: "not reported here" is not "zero".
         usage: null,
         doneAt: null,
         agent: null,
@@ -251,6 +310,8 @@ interface RawResult {
   isError: boolean;
   /** When the output line was written: the call's end. */
   at: string | null;
+  /** What the call looked at. */
+  images: TranscriptImage[];
 }
 
 /** function_call.arguments is a JSON string — parse it to a record for the result summarizer. */
@@ -287,16 +348,18 @@ function foldResults(
       r.isError,
     );
     m.resultText = clip(r.content, textLimit); // full output for the expanded card
+    if (r.images.length > 0) m.resultImages = r.images;
     folded.add(m.toolCallId);
   }
   return msgs.filter(
-    (m) => !(m.kind === 'tool_result' && m.toolCallId !== null && folded.has(m.toolCallId)),
+    (m) =>
+      !(m.kind === 'tool_result' && m.toolCallId !== null && folded.has(m.toolCallId)),
   );
 }
 
 /** The rollout's CURRENT model — the most recent `turn_context.payload.model` (each turn stamps it;
  *  `session_meta` carries the initial one). Read from jsonl, not the pane. */
-export function lastModel(lines: string[]): string | null {
+export function codexLastModel(lines: string[]): string | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]?.trim();
     if (!line?.includes('"model"')) continue;
@@ -312,7 +375,7 @@ export function lastModel(lines: string[]): string | null {
 }
 
 /** Context tokens used — the most recent token_count event's prompt size. */
-export function usedTokens(lines: string[]): number | null {
+export function codexUsedTokens(lines: string[]): number | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]?.trim();
     if (!line?.includes('"token_count"')) continue;

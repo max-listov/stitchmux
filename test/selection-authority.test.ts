@@ -2,9 +2,10 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { claudeModels } from '../src/agent/claude/native/catalog.ts';
-import { effortAccepted } from '../src/control/selection.ts';
+import { claudeModels } from '../src/agent/claude/native/models.ts';
+import { effortAccepted } from '../src/control/effort.ts';
 import { runtimeCapabilities } from '../src/runtime/capabilities.ts';
+import type { RuntimeMode } from '../src/runtime/modes.ts';
 import { selectionReceipt, writeSelection } from '../src/runtime/selection.ts';
 import { NativeTurnOptionsSchema } from '../src/runtime/selectionSchema.ts';
 import { makeMachine, makeSession } from './helpers.ts';
@@ -77,7 +78,10 @@ test('every key the catalog publishes is one the admission accepts', () => {
     'x'.repeat(257),
   ]) {
     expect(() =>
-      NativeTurnOptionsSchema.parse({ runtime: 'claude', model: { provider: 'claude', model } }),
+      NativeTurnOptionsSchema.parse({
+        runtime: 'claude',
+        model: { provider: 'claude', model },
+      }),
     ).toThrow();
   }
 });
@@ -116,8 +120,10 @@ test('an application policy is admitted for exactly the runtimes that declare it
   // the list that used to be spelled out at the call site did not: it omitted custom and claude
   // while the declaration includes neither, so reading the declaration is what keeps the admitted
   // set the same rather than quietly widening it.
-  const declares = (agent: 'claude' | 'codex' | 'opencode' | 'custom', runtime: string) =>
-    runtimeCapabilities({ agent, runtime } as never).applicationPolicy;
+  const declares = (
+    agent: 'claude' | 'codex' | 'opencode' | 'custom',
+    runtime: RuntimeMode,
+  ) => runtimeCapabilities({ agent, runtime }).applicationPolicy;
   expect(declares('codex', 'app-server')).toBe(true);
   expect(declares('opencode', 'native')).toBe(true);
   expect(declares('claude', 'native')).toBe(false);

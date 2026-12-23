@@ -54,7 +54,9 @@ export function sentLetter(message: ChatMessage, state: SentLetterState): SentLe
     state,
     id: message.id,
     thread:
-      message.to.kind === 'managed' || message.to.kind === 'codex-app' ? message.to.threadId : null,
+      message.to.kind === 'managed' || message.to.kind === 'codex-app'
+        ? message.to.threadId
+        : null,
     to: targetLabel(message.to),
     task: message.task,
     ts: message.ts,

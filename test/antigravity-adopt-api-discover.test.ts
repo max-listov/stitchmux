@@ -17,6 +17,7 @@ import {
   makeApiTestEnv,
   makeExternal,
 } from './helpers/antigravityAdoptApiFixture.ts';
+import { present } from './helpers/present.ts';
 
 describe('externalAdopt browser-safe schemas', () => {
   test('schema module has zero node:, bun:, or root stitchkit imports', () => {
@@ -38,7 +39,7 @@ describe('externalAdopt browser-safe schemas', () => {
       host: 'host-a',
       threadId: '11111111-1111-4111-8111-111111111111',
       profile: 'work',
-      dir: '/Users/u/work/demo',
+      dir: '/Users/user/work/demo',
       title: null,
       updatedAt: new Date().toISOString(),
       storage: 'stored' as const,
@@ -55,7 +56,10 @@ describe('externalAdopt browser-safe schemas', () => {
       },
     };
     expect(ExternalDiscoverRowSchema.safeParse(base).success).toBe(true);
-    const withPath = ExternalDiscoverRowSchema.safeParse({ ...base, path: '/Users/u/.gemini/x' });
+    const withPath = ExternalDiscoverRowSchema.safeParse({
+      ...base,
+      path: '/Users/user/.gemini/x',
+    });
     expect(withPath.success).toBe(true);
     if (withPath.success) expect('path' in withPath.data).toBe(false);
     const withLastMessage = ExternalDiscoverRowSchema.safeParse({
@@ -63,18 +67,25 @@ describe('externalAdopt browser-safe schemas', () => {
       lastMessage: { text: 'secret' },
     });
     expect(withLastMessage.success).toBe(true);
-    if (withLastMessage.success) expect('lastMessage' in withLastMessage.data).toBe(false);
+    if (withLastMessage.success)
+      expect('lastMessage' in withLastMessage.data).toBe(false);
   });
 
   test('ExternalAdoptRequestSchema requires takeover pair and forbids it in cold/fork', () => {
     const id = crypto.randomUUID();
-    const ok = (payload: unknown) => ExternalAdoptRequestSchema.safeParse(payload).success;
-    expect(ExternalAdoptRequestSchema.parse({ provider: 'antigravity', threadId: id }).mode).toBe(
-      'cold',
-    );
+    const ok = (payload: unknown) =>
+      ExternalAdoptRequestSchema.safeParse(payload).success;
+    expect(
+      ExternalAdoptRequestSchema.parse({ provider: 'antigravity', threadId: id }).mode,
+    ).toBe('cold');
     expect(ok({ provider: 'antigravity', threadId: id, mode: 'takeover' })).toBe(false);
     expect(
-      ok({ provider: 'antigravity', threadId: id, mode: 'takeover', confirmWriterPid: 4242 }),
+      ok({
+        provider: 'antigravity',
+        threadId: id,
+        mode: 'takeover',
+        confirmWriterPid: 4242,
+      }),
     ).toBe(false);
     expect(
       ok({
@@ -161,8 +172,10 @@ describe('external.discover domain handler', () => {
       expect(result.sessions[0]?.profile).toBe('work');
       expect(result.omitted).toBe(0);
       expect(result.truncated).toBe(false);
-      expect('path' in (result.sessions[0] as Record<string, unknown>)).toBe(false);
-      expect('lastMessage' in (result.sessions[0] as Record<string, unknown>)).toBe(false);
+      expect('path' in present(result.sessions[0], 'result.sessions[0]')).toBe(false);
+      expect('lastMessage' in present(result.sessions[0], 'result.sessions[0]')).toBe(
+        false,
+      );
     } finally {
       env.cleanup();
     }
@@ -185,14 +198,16 @@ describe('external.discover domain handler', () => {
         profiles: ['antigravity:default'],
         allowedWorkspaces: [env.allowedDir],
       });
-      const grantPrincipals: ChatPrincipal[] = [emptyGrant, defaultGrant].map(({ grant }) => ({
-        kind: 'app-grant',
-        source: 'stitchmux',
-        machine: 'host-a',
-        grantId: grant.grantId,
-        appId: grant.appId,
-        appNamespace: grant.appNamespace,
-      }));
+      const grantPrincipals: ChatPrincipal[] = [emptyGrant, defaultGrant].map(
+        ({ grant }) => ({
+          kind: 'app-grant',
+          source: 'stitchmux',
+          machine: 'host-a',
+          grantId: grant.grantId,
+          appId: grant.appId,
+          appNamespace: grant.appNamespace,
+        }),
+      );
       const defaultId = crypto.randomUUID();
       const ambiguousId = crypto.randomUUID();
       const rows: ExternalSession[] = [
@@ -253,7 +268,10 @@ describe('external.discover domain handler', () => {
         undefined,
         { discoverAntigravity: async () => rows },
       );
-      expect(allForService.sessions.map((s) => s.threadId)).toEqual([defaultId, ambiguousId]);
+      expect(allForService.sessions.map((s) => s.threadId)).toEqual([
+        defaultId,
+        ambiguousId,
+      ]);
 
       const defaultForService = await discoverExternalControl(
         env.m,
@@ -273,7 +291,10 @@ describe('external.discover domain handler', () => {
     try {
       const caller = servicePrincipal('host-a', 'local');
       const fiveRows = Array.from({ length: 5 }, (_, i) =>
-        makeExternal({ dir: env.allowedDir, lastActivityMs: 1_700_000_000_000 + i * 1_000 }),
+        makeExternal({
+          dir: env.allowedDir,
+          lastActivityMs: 1_700_000_000_000 + i * 1_000,
+        }),
       );
       const limited = await discoverExternalControl(
         env.m,

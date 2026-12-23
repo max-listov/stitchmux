@@ -5,12 +5,13 @@ import {
   isAntigravityContentTruncated,
   unwrapAntigravityUserInput,
 } from '../agent/antigravity/userInput.ts';
-import { isRecord, num, str } from '../agent/transcript/normalize.ts';
+import { num, str } from '../agent/transcript/normalize.ts';
 import { withPinnedAttachments } from '../attachments/pins.ts';
 import { chatPrincipalKey } from '../chat/identity.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
 import { readRuntimeSteer, requestRuntimeSteer } from '../runtime/steer.ts';
 import type { ChatPrincipal, MachineConfig, Session } from '../types.ts';
+import { isRecord } from '../util/record.ts';
 import { requireSteeringTurn } from './preflight.ts';
 import type { SteeringProbeOutcome } from './receipt.ts';
 import {
@@ -35,7 +36,7 @@ function readTranscriptLines(transcriptPath: string): string[] | null {
 }
 
 /** Highest `step_index` currently persisted in an Antigravity transcript, or `-1` when absent. */
-export function readAntigravityTranscriptMaxStep(m: MachineConfig, session: Session): number {
+function readAntigravityTranscriptMaxStep(m: MachineConfig, session: Session): number {
   const path = antigravityTranscriptPath(session, m);
   if (!path) return -1;
   const lines = readTranscriptLines(path);
@@ -114,7 +115,8 @@ export function probeAntigravitySteeringTurn(
         if (!content) continue;
         const unwrapped = unwrapAntigravityUserInput(content);
         if (
-          (expectedDigest !== undefined && steeringBodyDigest(unwrapped) === expectedDigest) ||
+          (expectedDigest !== undefined &&
+            steeringBodyDigest(unwrapped) === expectedDigest) ||
           unwrapped.includes(idMarker)
         ) {
           recorded = true;
@@ -201,13 +203,16 @@ export async function submitAntigravitySteer(
   if (outcome.phase === 'rejected') {
     journal.operations.pop();
     writeSteeringJournal(m, session, journal);
-    if (outcome.reason === 'IDENTITY_MISMATCH') return steeringFailure('IDENTITY_MISMATCH');
+    if (outcome.reason === 'IDENTITY_MISMATCH')
+      return steeringFailure('IDENTITY_MISMATCH');
     return steeringFailure('NOT_IDLE');
   }
 
   operation.phase = outcome.phase === 'submitted' ? 'submitted' : 'uncertain';
   operation.reason =
-    outcome.phase === 'submitted' ? null : (outcome.reason ?? 'native-acceptance-unresolved');
+    outcome.phase === 'submitted'
+      ? null
+      : (outcome.reason ?? 'native-acceptance-unresolved');
   const probe = probeAntigravitySteeringTurn(m, session, operation, readStatus);
   const recorded = probe?.recorded === true;
   const turnSettled = probe?.turnSettled === true;

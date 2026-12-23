@@ -34,7 +34,11 @@ export function parseAntigravityAuthorizationUrl(
     ok: false,
     error: 'Antigravity returned an invalid Google OAuth authorization URL',
   };
-  if (rawUrl.length === 0 || rawUrl.length > MAX_AUTHORIZATION_URL_LENGTH || /\s/.test(rawUrl)) {
+  if (
+    rawUrl.length === 0 ||
+    rawUrl.length > MAX_AUTHORIZATION_URL_LENGTH ||
+    /\s/.test(rawUrl)
+  ) {
     return invalid;
   }
   const url = URL.parse(rawUrl);
@@ -66,7 +70,11 @@ export function parseAntigravityAuthorizationUrl(
   }
   return {
     ok: true,
-    value: { authorizationUrl: rawUrl, redirectUri: ANTIGRAVITY_CODE_REDIRECT_URI, state },
+    value: {
+      authorizationUrl: rawUrl,
+      redirectUri: ANTIGRAVITY_CODE_REDIRECT_URI,
+      state,
+    },
   };
 }
 
@@ -90,14 +98,20 @@ export function parseAntigravityCodeOrUrl(
   expectedState?: string,
 ): ParseAntigravityCodeOrUrlResult {
   if (/[\r\n]/.test(codeOrUrl)) {
-    return { ok: false, error: 'Authorization code or callback URL must not contain line breaks' };
+    return {
+      ok: false,
+      error: 'Authorization code or callback URL must not contain line breaks',
+    };
   }
   const value = codeOrUrl.trim();
   if (value.length === 0) {
     return { ok: false, error: 'Authorization code or callback URL must not be empty' };
   }
   if (/\s/.test(value)) {
-    return { ok: false, error: 'Authorization code or callback URL must not contain whitespace' };
+    return {
+      ok: false,
+      error: 'Authorization code or callback URL must not contain whitespace',
+    };
   }
 
   if (value.includes('://') || /^https?:/i.test(value)) {
@@ -119,7 +133,9 @@ export function parseAntigravityCodeOrUrl(
     }
     const oauthError = url.searchParams.get('error');
     if (oauthError !== null && oauthError.length > 0) {
-      const safeCode = /^[A-Za-z0-9_.-]{1,64}$/.test(oauthError) ? oauthError : 'oauth_error';
+      const safeCode = /^[A-Za-z0-9_.-]{1,64}$/.test(oauthError)
+        ? oauthError
+        : 'oauth_error';
       return {
         ok: false,
         error:
@@ -131,10 +147,16 @@ export function parseAntigravityCodeOrUrl(
     const states = url.searchParams.getAll('state');
     if (expectedState !== undefined) {
       if (states.length !== 1 || states[0] !== expectedState) {
-        return { ok: false, error: 'OAuth callback state does not match the active sign-in flow' };
+        return {
+          ok: false,
+          error: 'OAuth callback state does not match the active sign-in flow',
+        };
       }
     } else if (states.length > 1) {
-      return { ok: false, error: 'OAuth callback URL contains multiple state parameters' };
+      return {
+        ok: false,
+        error: 'OAuth callback URL contains multiple state parameters',
+      };
     }
     const codes = url.searchParams.getAll('code');
     const code = codes[0] ?? '';
@@ -145,7 +167,10 @@ export function parseAntigravityCodeOrUrl(
       /\s/.test(code) ||
       hasControlChar(code)
     ) {
-      return { ok: false, error: 'OAuth callback URL must contain one valid authorization code' };
+      return {
+        ok: false,
+        error: 'OAuth callback URL must contain one valid authorization code',
+      };
     }
     return { ok: true, value };
   }

@@ -65,7 +65,11 @@ test('real resolve CLI through the StitchWire agent refuses before admission, an
       },
     },
   });
-  const receiver = makeMachine({ stateDir: join(root, 'r'), rcPrefix: 'host-b', codexHome: home });
+  const receiver = makeMachine({
+    stateDir: join(root, 'r'),
+    rcPrefix: 'host-b',
+    codexHome: home,
+  });
   const receiverConfig = join(root, 'receiver.json');
   writeFileSync(receiverConfig, JSON.stringify(receiver));
   const calls: string[][] = [];
@@ -87,7 +91,9 @@ test('real resolve CLI through the StitchWire agent refuses before admission, an
       calls.push(input.argv);
       const receive = input.argv[1] === '_chat-receive-v2';
       expect(input.argv).toEqual(
-        receive ? ['stitchmux', '_chat-receive-v2'] : ['stitchmux', '_codex-app-resolve', UUID],
+        receive
+          ? ['stitchmux', '_chat-receive-v2']
+          : ['stitchmux', '_codex-app-resolve', UUID],
       );
       const child = Bun.spawn(
         [
@@ -192,7 +198,9 @@ test('real resolve CLI through the StitchWire agent refuses before admission, an
       threadId: UUID,
     });
     expect(
-      methods.every((method) => ['initialize', 'initialized', 'thread/read'].includes(method)),
+      methods.every((method) =>
+        ['initialize', 'initialized', 'thread/read'].includes(method),
+      ),
     ).toBe(true);
   } finally {
     adapter.stop(true);

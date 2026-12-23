@@ -1,12 +1,8 @@
 import { z } from 'zod';
-import {
-  CONNECTION_REASONS,
-  type ConnectionReason,
-  ExternalTurnStateSchema,
-  remedyFor,
-} from './turnSchema.ts';
-
-const CONNECTION_REASON_SET: ReadonlySet<string> = new Set(CONNECTION_REASONS);
+import { DeclaredProjectSchema, ProductNameSchema } from '../session/identitySchema.ts';
+import { ProjectPresentationSchema } from '../session/presentationSchema.ts';
+import { isOneOf } from '../util/oneOf.ts';
+import { CONNECTION_REASONS, ExternalTurnStateSchema, remedyFor } from './turnSchema.ts';
 
 export const EXTERNAL_MAX_ROWS = 512;
 export const EXTERNAL_MAX_BYTES = 1024 * 1024;
@@ -21,6 +17,10 @@ export const ExternalStatusRowSchema = z.object({
   }),
   name: z.string().max(4096).nullable(),
   dir: z.string().max(4096).nullable(),
+  /** Whose `dir` is and what that project looks like, by the same rules as a managed session's. */
+  project: DeclaredProjectSchema.optional(),
+  productName: ProductNameSchema.optional(),
+  presentation: ProjectPresentationSchema.optional(),
   updatedAt: z.iso.datetime().nullable(),
   turnState: ExternalTurnStateSchema,
 });
@@ -89,8 +89,8 @@ export function currentExternalStatus(
       state.reason =
         current.status !== 'unavailable'
           ? 'deadline'
-          : current.reason !== null && CONNECTION_REASON_SET.has(current.reason)
-            ? (current.reason as ConnectionReason)
+          : isOneOf(CONNECTION_REASONS, current.reason)
+            ? current.reason
             : 'connection-unavailable';
       state.remedy = remedyFor(state.reason);
     }

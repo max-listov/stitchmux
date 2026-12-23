@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { MachineConfig } from '../../types.ts';
-import { initialMenuSettle, type MenuSettleState, type MenuSettleStep } from '../menuSettle.ts';
+import {
+  initialMenuSettle,
+  type MenuSettleState,
+  type MenuSettleStep,
+} from '../menuSettle.ts';
+import { steadyText } from './permissionMenu.ts';
 import {
   liveFrame,
   PICKER_FULL,
@@ -34,7 +39,7 @@ import {
 export function menuFingerprint(paneText: string): string {
   return createHash('sha256')
     .update(
-      paneTail(paneText, 40)
+      steadyText(paneTail(paneText, 40))
         .replaceAll('❯', ' ')
         .split('\n')
         .map((l) => l.trim())
@@ -94,7 +99,10 @@ export function settleMenu(
   if (!armed && state.answered !== null && menu.kind !== state.answered) armed = true;
 
   if (pending?.kind === 'move') {
-    if (menu.selected === pending.expect && menuFingerprint(shown) === pending.fingerprint)
+    if (
+      menu.selected === pending.expect &&
+      menuFingerprint(shown) === pending.fingerprint
+    )
       pending = null;
     else
       return stop(
@@ -144,7 +152,10 @@ export function settleMenu(
 
   if (menu.kind === 'resume-picker') {
     const tail = paneTail(shown, 40);
-    const number = optionNumber(tail, m.resumePicker === 'summary' ? PICKER_SUMMARY : PICKER_FULL);
+    const number = optionNumber(
+      tail,
+      m.resumePicker === 'summary' ? PICKER_SUMMARY : PICKER_FULL,
+    );
     if (number === null) return wait(armed, state);
     return {
       state: {

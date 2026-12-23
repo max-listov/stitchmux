@@ -99,7 +99,7 @@ export interface PeerRunOpts {
   signal?: AbortSignal | undefined;
 }
 
-export async function runRemote(
+async function runRemote(
   alias: string,
   argv: string[],
   opts?: PeerRunOpts,
@@ -159,7 +159,7 @@ export function queuedForRetryNotice(
   if (permanent) {
     return (
       `${what}: refused, and it will be refused identically on every retry (${cause}). ` +
-      `The message is recorded in the outbox, but waiting will not deliver it — fix what was refused.`
+      'The message is recorded in the outbox, but waiting will not deliver it — fix what was refused.'
     );
   }
   return (
@@ -168,7 +168,11 @@ export function queuedForRetryNotice(
   );
 }
 
-export async function relay(r: RemoteResult, what: string, writes = true): Promise<number> {
+export async function relay(
+  r: RemoteResult,
+  what: string,
+  writes = true,
+): Promise<number> {
   if (r.transportFailed) {
     const tail = !writes
       ? ''
@@ -349,7 +353,8 @@ export async function checkFleet(m: MachineConfig): Promise<FleetCheck[]> {
       // shape. We only need one field, so parse for exactly that instead of the strict full schema.
       let reported: string | null = null;
       try {
-        reported = ReportedPrefixSchema.safeParse(JSON.parse(r.stdout)).data?.rcPrefix ?? null;
+        reported =
+          ReportedPrefixSchema.safeParse(JSON.parse(r.stdout)).data?.rcPrefix ?? null;
       } catch {
         reported = null;
       }

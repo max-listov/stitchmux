@@ -12,11 +12,15 @@ import {
   nativeInputFoundByClientId,
   TurnPickup,
 } from '../src/agent/claude/native/pickup.ts';
-import { NativeProjection } from '../src/agent/claude/native/projection.ts';
+import { ClaudeNativeProjection } from '../src/agent/claude/native/projection.ts';
 import { nativeTranscriptPath } from '../src/context/claude.ts';
-import { RuntimeInputSchema, readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
+import {
+  RuntimeInputSchema,
+  readRuntimeInput,
+  writeRuntimeInput,
+} from '../src/runtime/input.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
-import { makeMachine } from './helpers.ts';
+import { inProfile, makeMachine, makeSession } from './helpers.ts';
 
 /**
  * A dispatch cut short mid-flight. The phase file cannot answer whether the turn was sent — it
@@ -25,23 +29,25 @@ import { makeMachine } from './helpers.ts';
  * copy of one already answered.
  */
 
-/** A profile is what the session declares in its env file; the process environment plays no part. */
-function conversation(entries: unknown[]): { session: Session; dir: string; m: MachineConfig } {
+/** A profile is what the session is registered with; the process environment plays no part. */
+function conversation(entries: unknown[]): {
+  session: Session;
+  dir: string;
+  m: MachineConfig;
+} {
   const home = mkdtempSync(join(tmpdir(), 'stitchmux-dispatch-'));
   const dir = join(home, 'work');
   mkdirSync(dir, { recursive: true });
   const id = '11111111-1111-4111-8111-111111111111';
-  const envFile = join(home, 'profile.env');
-  writeFileSync(envFile, `CLAUDE_CONFIG_DIR=${home}\n`);
-  const session = {
+  const session = makeSession({
     name: 'agent-A',
     dir,
     agent: 'claude',
     runtime: 'native',
     uuid: id,
-    envFile,
-    nativeSession: { id, kind: 'claude' },
-  } as unknown as Session;
+    profile: inProfile(home),
+    nativeSession: { id, runtime: 'claude', version: '2.1.0' },
+  });
   const m = makeMachine({
     stateDir: join(home, 'state'),
     projectsDir: join(home, 'machine-default', 'projects'),
@@ -70,7 +76,9 @@ test('a turn present in the transcript after its dispatch counts as delivered', 
       message: { role: 'user', content: [{ type: 'text', text: 'ship the thing' }] },
     },
   ]);
-  expect(nativeInputDelivered(m, session, input(), '2026-09-01T10:00:00.000Z')).toBe(true);
+  expect(nativeInputDelivered(m, session, input(), '2026-09-01T10:00:00.000Z')).toBe(
+    true,
+  );
 });
 
 test('the same words sent before this dispatch are not its receipt', () => {
@@ -83,7 +91,9 @@ test('the same words sent before this dispatch are not its receipt', () => {
   ]);
   // Matching on text alone would read an hour-old turn as an acknowledgement of this one and drop
   // a message that was never sent.
-  expect(nativeInputDelivered(m, session, input(), '2026-09-01T10:00:00.000Z')).toBe(false);
+  expect(nativeInputDelivered(m, session, input(), '2026-09-01T10:00:00.000Z')).toBe(
+    false,
+  );
 });
 
 test('a conversation with no such turn is undelivered, not unknown', () => {
@@ -94,7 +104,9 @@ test('a conversation with no such turn is undelivered, not unknown', () => {
       message: { role: 'user', content: [{ type: 'text', text: 'something else' }] },
     },
   ]);
-  expect(nativeInputDelivered(m, session, input(), '2026-09-01T10:00:00.000Z')).toBe(false);
+  expect(nativeInputDelivered(m, session, input(), '2026-09-01T10:00:00.000Z')).toBe(
+    false,
+  );
 });
 
 test('a dispatch written before this field existed is judged by when its record was written', () => {
@@ -121,7 +133,9 @@ test('a dispatch written before this field existed is judged by when its record 
 
 test('an absent transcript means the turn never arrived', () => {
   const { session, m } = conversation([]);
-  expect(nativeInputDelivered(m, session, input(), '2026-09-01T10:00:00.000Z')).toBe(false);
+  expect(nativeInputDelivered(m, session, input(), '2026-09-01T10:00:00.000Z')).toBe(
+    false,
+  );
 });
 
 test('Claude client-id reconcile via stitchkit findInput matches user uuid and ignores assistant uuid', async () => {
@@ -133,9 +147,9 @@ test('Claude client-id reconcile via stitchkit findInput matches user uuid and i
       message: { role: 'assistant', content: [{ type: 'text', text: 'reply' }] },
     },
   ]);
-  expect(await nativeInputFoundByClientId(assistantOnly.m, assistantOnly.session, input())).toBe(
-    false,
-  );
+  expect(
+    await nativeInputFoundByClientId(assistantOnly.m, assistantOnly.session, input()),
+  ).toBe(false);
 
   const userPresent = conversation([
     {
@@ -144,7 +158,9 @@ test('Claude client-id reconcile via stitchkit findInput matches user uuid and i
       message: { role: 'user', content: [{ type: 'text', text: 'ship the thing' }] },
     },
   ]);
-  expect(await nativeInputFoundByClientId(userPresent.m, userPresent.session, input())).toBe(true);
+  expect(
+    await nativeInputFoundByClientId(userPresent.m, userPresent.session, input()),
+  ).toBe(true);
 
   const linkPath = join(dirname(userPresent.dir), 'work-symlink');
   symlinkSync(userPresent.dir, linkPath);
@@ -162,7 +178,11 @@ test('Codex receipt lookup walks subsequent pages and rejects cursor loops', asy
   const pages: Record<string, CodexTurnsPage> = {
     first: {
       data: [
-        { id: 'turn-1', status: 'completed', items: [{ type: 'userMessage', clientId: 'other' }] },
+        {
+          id: 'turn-1',
+          status: 'completed',
+          items: [{ type: 'userMessage', clientId: 'other' }],
+        },
       ],
       nextCursor: 'page-2',
     },
@@ -194,7 +214,10 @@ test('Codex receipt lookup walks subsequent pages and rejects cursor loops', asy
     listTurns: async () => ({ data: [], nextCursor: 'same-cursor' }),
   };
   await expect(
-    findCodexTurnByClientId(loopingRpc, { threadId: 'thread-1', clientId: targetClientId }),
+    findCodexTurnByClientId(loopingRpc, {
+      threadId: 'thread-1',
+      clientId: targetClientId,
+    }),
   ).rejects.toThrow(/repeated cursor/);
 });
 
@@ -213,7 +236,7 @@ test('TurnPickup resolves interrupted Claude dispatch through findInput without 
   await pickup.run({
     m,
     session,
-    projection: new NativeProjection(),
+    projection: new ClaudeNativeProjection(),
     sdkSession: null,
     selectModel: async () => {},
     setResolvedFiles: () => {},
@@ -233,7 +256,7 @@ test('Claude holds a lost acknowledgement until its exact receipt arrives withou
   const target = {
     m,
     session,
-    projection: new NativeProjection(),
+    projection: new ClaudeNativeProjection(),
     sdkSession: null,
     selectModel: async () => {},
     setResolvedFiles: () => {},
@@ -243,7 +266,7 @@ test('Claude holds a lost acknowledgement until its exact receipt arrives withou
     },
   };
   await expect(new TurnPickup().run(target)).rejects.toThrow('lost acknowledgement');
-  target.projection = new NativeProjection();
+  target.projection = new ClaudeNativeProjection();
   const restarted = new TurnPickup();
   const entry = (uuid: string) =>
     JSON.stringify({

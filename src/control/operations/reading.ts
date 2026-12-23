@@ -1,26 +1,35 @@
 import { createOperationProcesses } from 'stitchkit/process';
 import type { z } from 'zod';
-import { principalLabel } from '../../chat/identity.ts';
+import type { LogFrame } from '../../chat/feedSchema.ts';
+import { CODEX_APP_PREFIX, principalLabel } from '../../chat/identity.ts';
 import { ChatPrincipalSchema } from '../../chat/identitySchema.ts';
 import type { LetterRequest } from '../../chat/letterRequestSchema.ts';
-import { followLog, type LogFrame, parseCursor, ZERO_CURSOR } from '../../chat/logFeed.ts';
+import { parseCursor, readLog, ZERO_CURSOR } from '../../chat/logFeed.ts';
 import { sendLetter } from '../../chat/sendLetter.ts';
 import { sentLetters } from '../../chat/sentLetters.ts';
 import { readExactMessage } from '../../context/exactMessage.ts';
 import { SearchRequestError, searchPlan } from '../../context/searchFleet.ts';
 import { SEARCH_FRAME_MAX_BYTES } from '../../context/searchFrames.ts';
-import { journalEntry, journaledFrames, journalSearch } from '../../context/searchJournal.ts';
+import {
+  journalEntry,
+  journaledFrames,
+  journalSearch,
+} from '../../context/searchJournal.ts';
 import { SearchRequestSchema } from '../../context/searchRequestSchema.ts';
 import { SearchPatternError } from '../../context/transcriptSearch.ts';
 import { routeFor } from '../../fleet/address.ts';
 import { chatLogAnswer } from '../../fleet/chatLog.ts';
 import { fleetAnswer } from '../../fleet/fleetList.ts';
 import type { WhoisEvent } from '../../session/identitySchema.ts';
+import type { ProjectPictureReadSchema } from '../../session/presentationSchema.ts';
+import { projectPicture } from '../../session/project.ts';
 import { findSession, loadSessions } from '../../session/registry.ts';
 import { followIdentities, whoisAll, whoisFleet } from '../../session/whoisFleet.ts';
 import type { ChatPrincipal } from '../../types.ts';
 import { SELF_ARGV } from '../../util/env.ts';
 import { followed } from '../../util/followed.ts';
+import { effectiveMachineConfig } from '../host/profileConfig.ts';
+import { CONTROL_RESPONSE_MAX_BYTES } from '../schema/core.ts';
 import type {
   ChatFollowReadSchema,
   ChatLogReadSchema,
@@ -37,6 +46,8 @@ import { admissionTimeoutMs, controlRefusal, type RemainingBudget } from './refu
 /** A fleet question waits on other machines; its budget is theirs, not a local read's — and it
  *  ends inside the longest wait the service transport carries. */
 const FLEET_READ_MS = 29_000;
+/** A page of letters is one answer; what is around its rows is a machine list. */
+const LETTERS_MAX_BYTES = CONTROL_RESPONSE_MAX_BYTES - 64 * 1024;
 /** Searches reading at once. Each is a process, and each of those deals out more. */
 const SEARCHES_AT_ONCE = 2;
 /** The longest a search may run; a fleet machine is given three minutes of it. */
@@ -55,45 +66,64 @@ const FOLLOW_BACKLOG = 4096;
  * command prints under `--json`, built by the same function.
  */
 export function readingOperations(context: OperationContext) {
-  const { m, reads } = context;
+  const { m, reads, external } = context;
+  /** The profiles and their names change while the daemon runs; every answer is built from the live ones. */
+  const current = () => effectiveMachineConfig(m, context.dependencies.currentMachine);
+  const [executable = process.execPath, ...leading] = SELF_ARGV;
   const searchInProcess = createOperationProcesses({
     command: {
-      executable: SELF_ARGV[0] as string,
-      args: [...SELF_ARGV.slice(1), '_operation'],
+      executable,
+      args: [...leading, '_operation'],
       envPolicy: 'ambient',
     },
     maxConcurrent: SEARCHES_AT_ONCE,
     maxResponseBytes: SEARCH_FRAME_MAX_BYTES,
     timeoutMs: SEARCH_MS,
   }).stream(searchContract, 'search');
+  /** Where a session of this machine works; a thread's directory is the one `external.list` names. */
+  const directoryOf = (name: string): string | null =>
+    name.startsWith(CODEX_APP_PREFIX)
+      ? (external
+          .read()
+          .sessions.find(
+            (row) => row.identity.threadId === name.slice(CODEX_APP_PREFIX.length),
+          )?.dir ?? null)
+      : (findSession(loadSessions(m), name)?.dir ?? null);
   const fleetRead = <T>(run: () => Promise<T>, signal?: AbortSignal) =>
     reads
       .run(undefined, run, { ...(signal ? { signal } : {}), timeoutMs: FLEET_READ_MS })
       .catch(controlRefusal);
   return {
     whois: (input: z.output<typeof IdentityWhoisReadSchema>, signal?: AbortSignal) =>
-      fleetRead(() => whoisFleet(m, input.query, { local: input.local }), signal),
+      fleetRead(() => whoisFleet(current(), input.query, { local: input.local }), signal),
     identities: (input: z.output<typeof IdentityListReadSchema>, signal?: AbortSignal) =>
-      fleetRead(() => whoisAll(m, { local: input.local }), signal),
+      fleetRead(() => whoisAll(current(), { local: input.local }), signal),
     chatLog: (input: z.output<typeof ChatLogReadSchema>, signal?: AbortSignal) =>
-      fleetRead(() => chatLogAnswer(m, input), signal),
-    fleet: (signal?: AbortSignal) => fleetRead(() => fleetAnswer(m), signal),
+      fleetRead(
+        () => chatLogAnswer(current(), { ...input, maxBytes: LETTERS_MAX_BYTES }),
+        signal,
+      ),
+    fleet: (signal?: AbortSignal) => fleetRead(() => fleetAnswer(current()), signal),
     /** Every session's identity, then each change — the stream `stitchmux whois --follow` prints. */
     followIdentities: (
       input: z.output<typeof IdentityListReadSchema>,
       signal: AbortSignal,
     ): AsyncIterable<WhoisEvent> =>
-      followed<WhoisEvent>(signal, (emit) => followIdentities(m, emit, { local: input.local }), {
-        backlog: FOLLOW_BACKLOG,
-        // A reader this far behind would be told changes out of an order it can trust.
-        lagged: () =>
-          refusals.errors.LAGGED({
-            message: 'The identity stream fell behind its reader; follow again',
-          }),
-      }),
+      followed<WhoisEvent>(
+        signal,
+        (emit) => followIdentities(m, emit, { local: input.local }),
+        {
+          backlog: FOLLOW_BACKLOG,
+          // A reader this far behind would be told changes out of an order it can trust.
+          lagged: () =>
+            refusals.errors.LAGGED({
+              message: 'The identity stream fell behind its reader; follow again',
+            }),
+        },
+      ),
     /**
      * This machine's chat log from a cursor, then every row as it is written: the frames
-     * `stitchmux chat log --follow` prints, from the same producer (`followLog`).
+     * `stitchmux chat log --follow` prints, read from the files as the reader takes them (`readLog`).
      */
     followChatLog: (
       input: z.output<typeof ChatFollowReadSchema>,
@@ -105,14 +135,7 @@ export function readingOperations(context: OperationContext) {
           message: `since needs a cursor this log gave: ${from.error}`,
         });
       const cursor = 'cursor' in from ? from.cursor : from;
-      return followed<LogFrame>(signal, (emit) => followLog(m, cursor, emit), {
-        backlog: FOLLOW_BACKLOG,
-        lagged: () =>
-          refusals.errors.LAGGED({
-            message:
-              'The chat log stream fell behind its reader; follow again from its last cursor',
-          }),
-      });
+      return readLog(m, cursor, signal);
     },
     /**
      * One search of every stored conversation, in frames; `collectSearch` makes the object of it.
@@ -138,10 +161,47 @@ export function readingOperations(context: OperationContext) {
       return journaledFrames(searchInProcess(call), (end) =>
         journalSearch(
           m,
-          journalEntry({ via: 'control', caller, dir: null, map: false, answer: end, startedAt }),
+          journalEntry({
+            via: 'control',
+            caller,
+            dir: null,
+            map: false,
+            answer: end,
+            startedAt,
+          }),
         ),
       );
     },
+    projectPicture: (
+      input: z.output<typeof ProjectPictureReadSchema>,
+      signal?: AbortSignal,
+      remainingTimeoutMs?: RemainingBudget,
+    ) =>
+      reads
+        .run(
+          undefined,
+          async () => {
+            const route = routeFor(input.address, m);
+            const dir = route.kind === 'local' ? directoryOf(route.session) : null;
+            if (dir === null)
+              throw refusals.errors.INVALID_TARGET({
+                message:
+                  'A picture is read by the exact address of a session or an App thread on this machine',
+              });
+            const picture = await projectPicture(dir, input.sha256);
+            if (picture === null)
+              throw refusals.errors.PICTURE_CHANGED({
+                message:
+                  "The session's project no longer shows this picture; read its identity",
+              });
+            return picture;
+          },
+          {
+            ...(signal ? { signal } : {}),
+            timeoutMs: admissionTimeoutMs(6_000, remainingTimeoutMs),
+          },
+        )
+        .catch(controlRefusal),
     exactMessage: (
       input: z.output<typeof ExactMessageReadSchema>,
       signal?: AbortSignal,
@@ -153,10 +213,13 @@ export function readingOperations(context: OperationContext) {
           async () => {
             const route = routeFor(input.address, m);
             const session =
-              route.kind === 'local' ? findSession(loadSessions(m), route.session) : undefined;
+              route.kind === 'local'
+                ? findSession(loadSessions(m), route.session)
+                : undefined;
             if (session === undefined)
               throw refusals.errors.INVALID_TARGET({
-                message: 'A message is read by the exact address of a session on this machine',
+                message:
+                  'A message is read by the exact address of a session on this machine',
               });
             return readExactMessage(m, session, input.messageId);
           },
@@ -174,7 +237,7 @@ export function readingOperations(context: OperationContext) {
      * function. A letter that cannot be sent as asked is refused with the sentence the command says.
      */
     sendLetter: async (input: LetterRequest, caller: ChatPrincipal) => {
-      const outcome = await sendLetter(m, caller, input, {
+      const outcome = await sendLetter(current(), caller, input, {
         deadline: Date.now() + LETTER_SEND_MS,
       });
       if (outcome.status === 'refused')

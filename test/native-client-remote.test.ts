@@ -15,33 +15,38 @@ import {
   STITCHMUX_NATIVE_STREAM_PROFILE,
 } from '../src/control/schema/nativeStreamWire.ts';
 import {
+  createRemoteNativeTransport,
+  REMOTE_NATIVE_STREAM_TIMEOUT_MS,
+} from '../src/tui/native/clientTransport.ts';
+import {
   BoundedNdjsonSplitter,
   classifyRemoteStreamEnd,
   classifyRemoteWireError,
-  createRemoteNativeTransport,
   REMOTE_COMPLETED_BACKOFF_MS,
-  REMOTE_NATIVE_STREAM_TIMEOUT_MS,
-} from '../src/tui/native/clientTransport.ts';
+} from '../src/tui/native/remoteStream.ts';
 import {
   GEN_REMOTE,
   MSG_UUID_1,
   makeSnapshot,
   REMOTE_TARGET,
 } from './helpers/nativeClientStateFixture.ts';
+import { instance, standIn } from './helpers/present.ts';
 import { makeMachine } from './helpers.ts';
 
-function asWireFeed(gen: AsyncGenerator<StreamItem, void, unknown>): WireFeed<StreamItem> {
-  return Object.assign(gen, { close() {} }) as unknown as WireFeed<StreamItem>;
+function asWireFeed(
+  gen: AsyncGenerator<StreamItem, void, unknown>,
+): WireFeed<StreamItem> {
+  return Object.assign(gen, { close() {} });
 }
 
 describe('remote transport (src/tui/native/clientTransport.ts)', () => {
   test('BoundedNdjsonSplitter handles mid-UTF-8 chunk splits and rejects >64KiB frames', () => {
     const splitter = new BoundedNdjsonSplitter(STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES);
-    const bytes = new TextEncoder().encode('{"msg":"Привет 🚀"}\n');
+    const bytes = new TextEncoder().encode('{"msg":"Café 🚀"}\n');
     const emojiIdx = bytes.indexOf(0xf0);
     expect(emojiIdx).toBeGreaterThan(0);
     expect(splitter.push(bytes.subarray(0, emojiIdx + 2))).toEqual([]);
-    expect(splitter.push(bytes.subarray(emojiIdx + 2))).toEqual(['{"msg":"Привет 🚀"}']);
+    expect(splitter.push(bytes.subarray(emojiIdx + 2))).toEqual(['{"msg":"Café 🚀"}']);
 
     const oversized = new Uint8Array(STITCHMUX_NATIVE_STREAM_MAX_FRAME_BYTES + 10);
     oversized.fill(0x61);
@@ -89,7 +94,11 @@ describe('remote transport (src/tui/native/clientTransport.ts)', () => {
       timeoutMs: number | undefined;
       cursor: string | null | undefined;
     }> = [];
-    const snap1 = makeSnapshot({ target: REMOTE_TARGET, generation: GEN_REMOTE, sequence: 10 });
+    const snap1 = makeSnapshot({
+      target: REMOTE_TARGET,
+      generation: GEN_REMOTE,
+      sequence: 10,
+    });
     const cursor1 = encodeControlNativeStreamCursor(REMOTE_TARGET, {
       generation: GEN_REMOTE,
       sequence: 10,
@@ -114,28 +123,38 @@ describe('remote transport (src/tui/native/clientTransport.ts)', () => {
         return asWireFeed(
           (async function* (): AsyncGenerator<StreamItem, void, unknown> {
             if (idx === 0) {
-              yield {
+              yield standIn<StreamItem>({
                 kind: 'chunk',
-                frame: { channel: 'stdout', encoding: 'utf8', seq: 1, cursor: null },
+                frame: {
+                  channel: 'stdout',
+                  encoding: 'base64' as const,
+                  seq: 1,
+                  cursor: null,
+                },
                 data: new TextEncoder().encode(frameLine1),
-              } as unknown as StreamItem;
-              yield {
+              });
+              yield standIn<StreamItem>({
                 kind: 'end',
                 frame: { code: 0, reason: 'timeout', cursor: cursor1 },
-              } as unknown as StreamItem;
+              });
               return;
             }
-            yield {
+            yield standIn<StreamItem>({
               kind: 'chunk',
-              frame: { channel: 'stderr', encoding: 'utf8', seq: 1, cursor: null },
+              frame: {
+                channel: 'stderr',
+                encoding: 'base64' as const,
+                seq: 1,
+                cursor: null,
+              },
               data: new TextEncoder().encode(
                 '{"error":"SESSION_SLEEPING","retryable":false,"message":"The session is sleeping; wake it first"}\n',
               ),
-            } as unknown as StreamItem;
-            yield {
+            });
+            yield standIn<StreamItem>({
               kind: 'end',
-              frame: { code: 1, reason: 'exit', cursor: null },
-            } as unknown as StreamItem;
+              frame: { code: 1, reason: 'completed' as const, cursor: null },
+            });
           })(),
         );
       },
@@ -169,8 +188,8 @@ describe('remote transport (src/tui/native/clientTransport.ts)', () => {
     });
     expect(streamCalls[1]?.cursor).toBe(cursor1);
     expect(caught).toBeInstanceOf(AppError);
-    expect((caught as AppError).code).toBe('SESSION_SLEEPING');
-    expect((caught as AppError).retryable).toBe(false);
+    expect(instance(caught, AppError).code).toBe('SESSION_SLEEPING');
+    expect(instance(caught, AppError).retryable).toBe(false);
 
     for (const code of ['ARCHIVED', 'SESSION_BLOCKED', 'DELEGATION_REFUSED'] as const) {
       const endVerdict = classifyRemoteStreamEnd(
@@ -224,9 +243,21 @@ describe('remote transport (src/tui/native/clientTransport.ts)', () => {
 
   test('parses channel:data chunks (single JSON and multi-line NDJSON) and applies bounded backoff on reason:completed reset by data frames', async () => {
     const m = makeMachine({ rcPrefix: 'host-a' });
-    const snap1 = makeSnapshot({ target: REMOTE_TARGET, generation: GEN_REMOTE, sequence: 1 });
-    const snap2 = makeSnapshot({ target: REMOTE_TARGET, generation: GEN_REMOTE, sequence: 2 });
-    const snap3 = makeSnapshot({ target: REMOTE_TARGET, generation: GEN_REMOTE, sequence: 3 });
+    const snap1 = makeSnapshot({
+      target: REMOTE_TARGET,
+      generation: GEN_REMOTE,
+      sequence: 1,
+    });
+    const snap2 = makeSnapshot({
+      target: REMOTE_TARGET,
+      generation: GEN_REMOTE,
+      sequence: 2,
+    });
+    const snap3 = makeSnapshot({
+      target: REMOTE_TARGET,
+      generation: GEN_REMOTE,
+      sequence: 3,
+    });
     const cur1 = encodeControlNativeStreamCursor(REMOTE_TARGET, {
       generation: GEN_REMOTE,
       sequence: 1,
@@ -253,41 +284,56 @@ describe('remote transport (src/tui/native/clientTransport.ts)', () => {
           (async function* (): AsyncGenerator<StreamItem, void, unknown> {
             if (idx === 0) {
               // Raw snapshot on channel:'data' with frame.cursor (no outer wrapper) + multi-line NDJSON on channel:'data'
-              yield {
+              yield standIn<StreamItem>({
                 kind: 'chunk',
-                frame: { channel: 'data', encoding: 'utf8', seq: 1, cursor: cur1 },
+                frame: {
+                  channel: 'data',
+                  encoding: 'base64' as const,
+                  seq: 1,
+                  cursor: cur1,
+                },
                 data: new TextEncoder().encode(JSON.stringify(snap1)),
-              } as unknown as StreamItem;
-              yield {
+              });
+              yield standIn<StreamItem>({
                 kind: 'chunk',
-                frame: { channel: 'data', encoding: 'utf8', seq: 2, cursor: cur2 },
+                frame: {
+                  channel: 'data',
+                  encoding: 'base64' as const,
+                  seq: 2,
+                  cursor: cur2,
+                },
                 data: new TextEncoder().encode(`${JSON.stringify(snap2)}\n`),
-              } as unknown as StreamItem;
-              yield {
+              });
+              yield standIn<StreamItem>({
                 kind: 'end',
                 frame: { code: 0, reason: 'completed', cursor: cur2 },
-              } as unknown as StreamItem;
+              });
               return;
             }
             if (idx >= 1 && idx <= 4) {
               // Repeated clean EOF with no data -> must escalate backoff 500 -> 1000 -> 2000 -> 5000 -> 5000
-              yield {
+              yield standIn<StreamItem>({
                 kind: 'end',
                 frame: { code: 0, reason: 'completed', cursor: cur2 },
-              } as unknown as StreamItem;
+              });
               return;
             }
             if (idx === 5) {
               // Yielding a data frame resets backoff back to 500ms!
-              yield {
+              yield standIn<StreamItem>({
                 kind: 'chunk',
-                frame: { channel: 'data', encoding: 'utf8', seq: 3, cursor: cur3 },
+                frame: {
+                  channel: 'data',
+                  encoding: 'base64' as const,
+                  seq: 3,
+                  cursor: cur3,
+                },
                 data: new TextEncoder().encode(JSON.stringify(snap3)),
-              } as unknown as StreamItem;
-              yield {
+              });
+              yield standIn<StreamItem>({
                 kind: 'end',
                 frame: { code: 0, reason: 'completed', cursor: cur3 },
-              } as unknown as StreamItem;
+              });
               return;
             }
             abort.abort();

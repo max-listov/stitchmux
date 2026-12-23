@@ -1,8 +1,18 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { observedProcessRoots, observedSessionInventory } from '../src/monitoring/tmux.ts';
+import {
+  observedProcessRoots,
+  observedSessionInventory,
+} from '../src/monitoring/tmux.ts';
 import { applyOomPriority, oomPlan, procOomAccess } from '../src/runtime/oomPriority.ts';
 import { readProcTable } from '../src/runtime/procTable.ts';
 import { tmuxArgv } from '../src/tmux/argv.ts';
@@ -63,7 +73,9 @@ time.sleep(600)
       if (descendant !== null)
         try {
           process.kill(descendant, 'SIGTERM');
-        } catch {}
+        } catch {
+          // it may have exited already
+        }
       child.kill('SIGTERM');
       await child.exited;
     }
@@ -76,13 +88,16 @@ test.skipIf(!canLowerOom || !Bun.which('tmux'))(
     const root = mkdtempSync('/tmp/stitchmux-linux-oom-');
     const tmux = Bun.which('tmux');
     if (!tmux) throw new Error('tmux');
-    const m = makeMachine({ tmuxBin: tmux, tmuxSocket: `stitchmux-oom-${crypto.randomUUID()}` });
+    const m = makeMachine({
+      tmuxBin: tmux,
+      tmuxSocket: `stitchmux-oom-${crypto.randomUUID()}`,
+    });
     const previous = readFileSync(`/proc/${process.pid}/oom_score_adj`, 'utf8');
-    const agent = join(root, 'agent.js'),
-      runner = join(root, 'stitchmux.js'),
-      ready = join(root, 'ready'),
-      spawn = join(root, 'spawn'),
-      pids = join(root, 'pids');
+    const agent = join(root, 'agent.js');
+    const runner = join(root, 'stitchmux.js');
+    const ready = join(root, 'ready');
+    const spawn = join(root, 'spawn');
+    const pids = join(root, 'pids');
     mkdirSync(join(root, 'work'));
     writeFileSync(
       agent,
@@ -103,7 +118,16 @@ test.skipIf(!canLowerOom || !Bun.which('tmux'))(
       if (!existsSync(path)) throw new Error('child fixture did not publish');
     }
     try {
-      command('new-session', '-d', '-s', 'agent-a', process.execPath, runner, '_run', 'agent-a');
+      command(
+        'new-session',
+        '-d',
+        '-s',
+        'agent-a',
+        process.execPath,
+        runner,
+        '_run',
+        'agent-a',
+      );
       await wait(ready);
       children.push(Number(readFileSync(ready, 'utf8')));
       writeFileSync(`/proc/${children[0]}/oom_score_adj`, '0');
@@ -113,27 +137,36 @@ test.skipIf(!canLowerOom || !Bun.which('tmux'))(
       expect(plan.spine.length).toBe(4);
       applyOomPriority(plan, -300, procOomAccess(first.rows));
       for (const pid of plan.spine)
-        expect(Number(readFileSync(`/proc/${pid}/oom_score_adj`, 'utf8'))).toBeLessThanOrEqual(
-          -300,
-        );
+        expect(
+          Number(readFileSync(`/proc/${pid}/oom_score_adj`, 'utf8')),
+        ).toBeLessThanOrEqual(-300);
       writeFileSync(spawn, 'go');
       await wait(pids);
       const created = Pids.parse(JSON.parse(readFileSync(pids, 'utf8')));
       children = [created.agent, created.build, created.browser];
-      expect(readFileSync(`/proc/${created.build}/oom_score_adj`, 'utf8').trim()).toBe('-300');
+      expect(readFileSync(`/proc/${created.build}/oom_score_adj`, 'utf8').trim()).toBe(
+        '-300',
+      );
       await observedSessionInventory(m);
       const next = readProcTable([process.pid, ...(observedProcessRoots(m) ?? [])]);
       expect(
-        applyOomPriority(oomPlan(next, process.pid), -300, procOomAccess(next.rows)).released,
+        applyOomPriority(oomPlan(next, process.pid), -300, procOomAccess(next.rows))
+          .released,
       ).toBeGreaterThanOrEqual(1);
-      expect(readFileSync(`/proc/${created.build}/oom_score_adj`, 'utf8').trim()).toBe('0');
-      expect(readFileSync(`/proc/${created.browser}/oom_score_adj`, 'utf8').trim()).toBe('300');
+      expect(readFileSync(`/proc/${created.build}/oom_score_adj`, 'utf8').trim()).toBe(
+        '0',
+      );
+      expect(readFileSync(`/proc/${created.browser}/oom_score_adj`, 'utf8').trim()).toBe(
+        '300',
+      );
     } finally {
       writeFileSync(`/proc/${process.pid}/oom_score_adj`, previous);
       for (const pid of children)
         try {
           process.kill(pid, 'SIGKILL');
-        } catch {}
+        } catch {
+          // it may have exited already
+        }
       Bun.spawnSync(tmuxArgv(m, 'kill-server'));
       rmSync(root, { recursive: true, force: true });
     }

@@ -1,4 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { UNSEEN } from '../src/events/observe.ts';
+import { projectMonitoringRow } from '../src/monitoring/project.ts';
+import { MonitoringRowSchema } from '../src/monitoring/schema.ts';
 import {
   cgroupUnitOf,
   launchInBoundary,
@@ -7,6 +12,7 @@ import {
   SessionBoundarySchema,
   systemdScopeArgs,
 } from '../src/session/boundary.ts';
+import { makeMachine, makeSession } from './helpers.ts';
 
 afterEach(() => resetSystemdScopeProbe());
 
@@ -34,7 +40,12 @@ test('systemd gives a scope only where it can create one', () => {
 test('a session is launched in its own uniquely named scope, or unchanged without one', () => {
   const uuid = '11111111-1111-4111-8111-111111111111';
   expect(
-    launchInBoundary({ uuid }, ['stitchmux', '_run', 'agent-a'], ['/usr/bin/systemd-run'], 0),
+    launchInBoundary(
+      { uuid },
+      ['stitchmux', '_run', 'agent-a'],
+      ['/usr/bin/systemd-run'],
+      0,
+    ),
   ).toEqual([
     '/usr/bin/systemd-run',
     '--scope',
@@ -78,12 +89,6 @@ test('a boundary names each root with its process instance, and is null with no 
 });
 
 test('a running session’s monitoring row carries its boundary, a stopped one carries none', async () => {
-  const { mkdtempSync, realpathSync, rmSync } = await import('node:fs');
-  const { join } = await import('node:path');
-  const { projectMonitoringRow } = await import('../src/monitoring/project.ts');
-  const { MonitoringRowSchema } = await import('../src/monitoring/schema.ts');
-  const { UNSEEN } = await import('../src/events/observe.ts');
-  const { makeMachine, makeSession } = await import('./helpers.ts');
   const root = realpathSync(mkdtempSync('/tmp/stitchmux-boundary-row-'));
   try {
     const m = makeMachine({ stateDir: join(root, 'state'), rcPrefix: 'host-a' });

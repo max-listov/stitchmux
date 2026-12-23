@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import type { TranscriptRead } from '../agent/transcript/transcriptRead.ts';
 import type { TranscriptKind, TranscriptMessage, TranscriptRole } from '../types.ts';
+import { isOneOf } from '../util/oneOf.ts';
 import type { SenderJudge } from './messageSender.ts';
 import type { MessageSender } from './messageSenderSchema.ts';
 import type { TranscriptWindowOptions } from './transcriptWindow.ts';
@@ -109,11 +110,14 @@ export function compilePattern(
   source: string,
   options: { fixed?: boolean; caseMode?: 'smart' | 'ignore' | 'sensitive' } = {},
 ): RegExp {
-  if (source === '') throw new SearchPatternError('empty pattern: it would match every message');
-  const body = options.fixed === true ? source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : source;
+  if (source === '')
+    throw new SearchPatternError('empty pattern: it would match every message');
+  const body =
+    options.fixed === true ? source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : source;
   const mode = options.caseMode ?? 'smart';
   const literal = options.fixed === true ? source : source.replace(/\\./g, '');
-  const ignore = mode === 'ignore' || (mode === 'smart' && literal === literal.toLowerCase());
+  const ignore =
+    mode === 'ignore' || (mode === 'smart' && literal === literal.toLowerCase());
   let pattern: RegExp;
   try {
     // Multiline: a message is many lines, and `^` and `$` mean a line's edges, as in a line search.
@@ -126,7 +130,9 @@ export function compilePattern(
   // A pattern that matches empty text matches every message, and a result listing all of them reads
   // like a search that worked.
   if (pattern.test(''))
-    throw new SearchPatternError('pattern matches empty text, so it would match every message');
+    throw new SearchPatternError(
+      'pattern matches empty text, so it would match every message',
+    );
   pattern.lastIndex = 0;
   return pattern;
 }
@@ -139,7 +145,7 @@ export function compilePattern(
  * start — would then miss it, and one written against the encoding would match quoting instead of
  * content. Each string value stands on its own line, which is how the command was written.
  */
-export function inputText(input: string): string {
+function inputText(input: string): string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(input);
@@ -150,9 +156,11 @@ export function inputText(input: string): string {
   const values: string[] = [];
   const visit = (value: unknown): void => {
     if (typeof value === 'string') values.push(value);
-    else if (typeof value === 'number' || typeof value === 'boolean') values.push(String(value));
+    else if (typeof value === 'number' || typeof value === 'boolean')
+      values.push(String(value));
     else if (Array.isArray(value)) value.forEach(visit);
-    else if (value !== null && typeof value === 'object') Object.values(value).forEach(visit);
+    else if (value !== null && typeof value === 'object')
+      Object.values(value).forEach(visit);
   };
   visit(parsed);
   return values.join('\n');
@@ -168,7 +176,11 @@ function fieldsOf(message: TranscriptMessage): [SearchField, string][] {
 
 const collapse = (text: string): string => text.replace(/\s+/g, ' ');
 
-function excerptAt(text: string, index: number, length: number): TranscriptMatch['excerpt'] {
+function excerptAt(
+  text: string,
+  index: number,
+  length: number,
+): TranscriptMatch['excerpt'] {
   const start = Math.max(0, index - CONTEXT_CHARS);
   const matched = text.slice(index, index + Math.min(length, MATCH_CHARS));
   const tail = index + matched.length;
@@ -295,10 +307,15 @@ export function listed<T extends string>(
   allowed: readonly T[],
 ): Set<T> | undefined {
   if (values.length === 0) return undefined;
-  const unknown = values.filter((value) => !(allowed as readonly string[]).includes(value));
+  const known: T[] = [];
+  const unknown: string[] = [];
+  for (const value of values) {
+    if (isOneOf(allowed, value)) known.push(value);
+    else unknown.push(value);
+  }
   if (unknown.length > 0)
     throw new SearchPatternError(
       `unknown ${what} ${unknown.map((value) => `'${value}'`).join(', ')}; one of: ${allowed.join(', ')}`,
     );
-  return new Set(values as T[]);
+  return new Set(known);
 }

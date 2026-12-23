@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ApiError, AppError } from 'stitchkit';
+import { z } from 'zod';
 import { DEFAULT_APP_GRANT_OPERATIONS } from '../src/control/grants/store.ts';
 import {
   closeActiveAntigravityAuthFlows,
@@ -35,6 +36,8 @@ import {
 import { appendSession } from '../src/session/registry.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { VERSION } from '../src/util/version.ts';
+import { present } from './helpers/present.ts';
+import { makeMachine } from './helpers.ts';
 
 afterEach(() => {
   closeActiveAuthProcesses();
@@ -275,7 +278,10 @@ function makeAntigravitySession(opts: {
   };
 }
 
-async function writeLiveAntigravityStatus(m: MachineConfig, session: Session): Promise<void> {
+async function writeLiveAntigravityStatus(
+  m: MachineConfig,
+  session: Session,
+): Promise<void> {
   const writer = new ManagedRuntimeStatusWriter(m, session);
   const now = Date.now();
   await writer.write({
@@ -284,7 +290,10 @@ async function writeLiveAntigravityStatus(m: MachineConfig, session: Session): P
     machine: m.rcPrefix,
     session: session.name,
     threadId: session.uuid,
-    registrationGeneration: session.registrationGeneration as string,
+    registrationGeneration: present(
+      session.registrationGeneration,
+      'session.registrationGeneration',
+    ),
     generation: crypto.randomUUID(),
     sequence: 1,
     pid: process.pid,
@@ -301,7 +310,7 @@ async function writeLiveAntigravityStatus(m: MachineConfig, session: Session): P
     nativeItems: [],
     pendingRequests: [],
     nativeSelection: null,
-    nativeSession: session.nativeSession as { runtime: 'antigravity'; id: string; version: string },
+    nativeSession: session.nativeSession,
   });
 }
 
@@ -342,7 +351,8 @@ describe('parseAntigravityAuthorizationUrl & parseAntigravityCodeOrUrl', () => {
     const bare = parseAntigravityCodeOrUrl('4/0AeanS0a_valid-code.123');
     expect(bare).toEqual({ ok: true, value: '4/0AeanS0a_valid-code.123' });
 
-    const cbUrl = 'https://antigravity.google/oauth-callback?code=4%2F0AsecretCode&state=st-42';
+    const cbUrl =
+      'https://antigravity.google/oauth-callback?code=4%2F0AsecretCode&state=st-42';
     expect(parseAntigravityCodeOrUrl(cbUrl, 'st-42')).toEqual({ ok: true, value: cbUrl });
 
     const secretCode = '4/0A-SUPER-SECRET-CODE';
@@ -417,7 +427,7 @@ describe('Antigravity remote OAuth and ACP logout lifecycle', () => {
       email: 'remote-a@example.com',
       logoutSupported: true,
     });
-    const m: MachineConfig = {
+    const m: MachineConfig = makeMachine({
       rcPrefix: 'host-a',
       bootLabel: 'com.stitchmux.test-daemon',
       tmuxSocket: 'test-agy-oauth',
@@ -429,7 +439,7 @@ describe('Antigravity remote OAuth and ACP logout lifecycle', () => {
         alpha: { dataDir: alphaDir },
         beta: { dataDir: betaDir },
       },
-    } as unknown as MachineConfig;
+    });
 
     const publisher = new ControlPublisher(m);
     const control = createControlServer(m, publisher, undefined, () => m);
@@ -443,18 +453,22 @@ describe('Antigravity remote OAuth and ACP logout lifecycle', () => {
       });
       expect(startAlpha.outcome).toBe('code-entry');
       if (startAlpha.outcome !== 'code-entry') throw new Error('Expected code-entry');
-      expect(startAlpha.authorizationUrl).toStartWith('https://accounts.google.com/o/oauth2/auth?');
+      expect(startAlpha.authorizationUrl).toStartWith(
+        'https://accounts.google.com/o/oauth2/auth?',
+      );
       expect(Date.parse(startAlpha.expiresAt)).toBeGreaterThan(Date.now());
 
       // Verify subprocess env hygiene: BROWSER=/usr/bin/false, DISPLAY/WAYLAND stripped, no SSH_CONNECTION hack, file storage on.
-      const spawnInfo = JSON.parse(readFileSync(join(logDir, 'last-login-spawn.json'), 'utf8')) as {
-        browser: string | null;
-        display: string | null;
-        waylandDisplay: string | null;
-        sshConnection: string | null;
-        forceFileStorage: string | null;
-        disableAutoUpdate: string | null;
-      };
+      const spawnInfo = z
+        .looseObject({
+          browser: z.string().nullable(),
+          display: z.string().nullable(),
+          waylandDisplay: z.string().nullable(),
+          sshConnection: z.string().nullable(),
+          forceFileStorage: z.string().nullable(),
+          disableAutoUpdate: z.string().nullable(),
+        })
+        .parse(JSON.parse(readFileSync(join(logDir, 'last-login-spawn.json'), 'utf8')));
       expect(spawnInfo.browser).toBe('/usr/bin/false');
       expect(spawnInfo.display).toBeNull();
       expect(spawnInfo.waylandDisplay).toBeNull();
@@ -537,7 +551,8 @@ describe('Antigravity remote OAuth and ACP logout lifecycle', () => {
 
         // App Grant scope check: `beta` is outside grantA's `profiles: ['antigravity:alpha']`.
         for (const call of [
-          () => grantAClient['profile.authStart']({ agent: 'antigravity', profile: 'beta' }),
+          () =>
+            grantAClient['profile.authStart']({ agent: 'antigravity', profile: 'beta' }),
           () =>
             grantAClient['profile.authRespond']({
               agent: 'antigravity',
@@ -545,7 +560,8 @@ describe('Antigravity remote OAuth and ACP logout lifecycle', () => {
               flowId: 'some-flow',
               codeOrUrl: '4/0A-code',
             }),
-          () => grantAClient['profile.authLogout']({ agent: 'antigravity', profile: 'beta' }),
+          () =>
+            grantAClient['profile.authLogout']({ agent: 'antigravity', profile: 'beta' }),
         ]) {
           const forbidden = await catchApiError(call);
           expect(forbidden.status).toBe(403);
@@ -567,7 +583,9 @@ describe('Antigravity remote OAuth and ACP logout lifecycle', () => {
         expect(respondAlpha.email).toBe('remote-a@example.com');
         expect(respondAlpha.authMethod).toBe('file-oauth');
       }
-      expect(readFileSync(join(logDir, 'last-login-stdin.txt'), 'utf8')).toBe('4/0A-bare-code-1');
+      expect(readFileSync(join(logDir, 'last-login-stdin.txt'), 'utf8')).toBe(
+        '4/0A-bare-code-1',
+      );
 
       const alphaStatus = await owner['profile.authStatus']({
         agent: 'antigravity',
@@ -592,7 +610,9 @@ describe('Antigravity remote OAuth and ACP logout lifecycle', () => {
         codeOrUrl: callbackUrl,
       });
       expect(respondBeta.outcome).toBe('authenticated');
-      expect(readFileSync(join(logDir, 'last-login-stdin.txt'), 'utf8')).toBe(callbackUrl);
+      expect(readFileSync(join(logDir, 'last-login-stdin.txt'), 'utf8')).toBe(
+        callbackUrl,
+      );
 
       // 3. Logout guard: live session on `alpha` blocks logout with PRECONDITION_FAILED,
       // while an archived session on `beta` does NOT block logout on `beta`.
@@ -689,7 +709,7 @@ describe('Antigravity remote OAuth and ACP logout lifecycle', () => {
       logoutSupported: false,
     });
 
-    const mBad: MachineConfig = {
+    const mBad: MachineConfig = makeMachine({
       rcPrefix: 'host-a',
       bootLabel: 'com.stitchmux.test-daemon',
       tmuxSocket: 'test-agy-neg',
@@ -698,7 +718,7 @@ describe('Antigravity remote OAuth and ACP logout lifecycle', () => {
       antigravityBin: badUrlAgy,
       antigravityDataDir: join(root, 'agy-default'),
       antigravityProfiles: { work: { dataDir: profileDir } },
-    } as unknown as MachineConfig;
+    });
 
     const publisher = new ControlPublisher(mBad);
     const control = createControlServer(mBad, publisher, undefined, () => mBad);
@@ -731,9 +751,9 @@ describe('Antigravity remote OAuth and ACP logout lifecycle', () => {
       });
       expect(shortFlow.ok).toBe(true);
       if (!shortFlow.ok) throw new Error('Expected flow');
-      const shortSpawn = JSON.parse(
-        readFileSync(join(logDir, 'last-login-spawn.json'), 'utf8'),
-      ) as { pid: number };
+      const shortSpawn = z
+        .looseObject({ pid: z.number() })
+        .parse(JSON.parse(readFileSync(join(logDir, 'last-login-spawn.json'), 'utf8')));
       expect(await waitUntil(() => !isPidAlive(shortSpawn.pid))).toBe(true);
       const afterTtl = await respondAntigravityCodeAuth({
         flowId: shortFlow.flowId,
@@ -754,9 +774,13 @@ describe('Antigravity remote OAuth and ACP logout lifecycle', () => {
         ttlMs: 60_000,
       });
       expect(firstFlow.ok).toBe(true);
-      const firstSpawn = JSON.parse(
-        readFileSync(join(logDir, 'last-login-spawn.json'), 'utf8'),
-      ) as { pid: number; forceFileStorage: string | null; sshConnection: string | null };
+      const firstSpawn = z
+        .looseObject({
+          pid: z.number(),
+          forceFileStorage: z.string().nullable(),
+          sshConnection: z.string().nullable(),
+        })
+        .parse(JSON.parse(readFileSync(join(logDir, 'last-login-spawn.json'), 'utf8')));
       expect(firstSpawn.forceFileStorage).toBeNull();
       expect(firstSpawn.sshConnection).toBeNull();
       expect(isPidAlive(firstSpawn.pid)).toBe(true);
@@ -774,9 +798,9 @@ describe('Antigravity remote OAuth and ACP logout lifecycle', () => {
       // Previous process for same (profile, principalKey) is closed automatically.
       expect(await waitUntil(() => !isPidAlive(firstSpawn.pid))).toBe(true);
 
-      const secondSpawn = JSON.parse(
-        readFileSync(join(logDir, 'last-login-spawn.json'), 'utf8'),
-      ) as { pid: number };
+      const secondSpawn = z
+        .looseObject({ pid: z.number() })
+        .parse(JSON.parse(readFileSync(join(logDir, 'last-login-spawn.json'), 'utf8')));
       expect(isPidAlive(secondSpawn.pid)).toBe(true);
 
       closeActiveAuthProcesses();
@@ -890,7 +914,7 @@ await Bun.sleep(60_000);
 
     const workDir = join(root, 'work');
     mkdirSync(workDir, { recursive: true });
-    const m: MachineConfig = {
+    const m: MachineConfig = makeMachine({
       rcPrefix: 'host-a',
       bootLabel: 'com.stitchmux.test-daemon',
       tmuxSocket: 'test-agy-edge',
@@ -902,7 +926,7 @@ await Bun.sleep(60_000);
         named: { dataDir: namedDir },
         aliasDefault: { dataDir: defaultDataDir },
       },
-    } as unknown as MachineConfig;
+    });
 
     const publisher = new ControlPublisher(m);
     const control = createControlServer(m, publisher, undefined, () => m);
@@ -924,7 +948,10 @@ await Bun.sleep(60_000);
         machine: m.rcPrefix,
         session: startingSession.name,
         threadId: startingSession.uuid,
-        registrationGeneration: startingSession.registrationGeneration as string,
+        registrationGeneration: present(
+          startingSession.registrationGeneration,
+          'startingSession.registrationGeneration',
+        ),
         generation: crypto.randomUUID(),
         sequence: 0,
         pid: process.pid,
@@ -942,11 +969,7 @@ await Bun.sleep(60_000);
         nativeItems: [],
         pendingRequests: [],
         nativeSelection: null,
-        nativeSession: startingSession.nativeSession as {
-          runtime: 'antigravity';
-          id: string;
-          version: string;
-        },
+        nativeSession: startingSession.nativeSession,
       });
       const startingBlocked = await catchAppError(() =>
         logoutAntigravityProfile({
@@ -975,7 +998,11 @@ await Bun.sleep(60_000);
         runtime: 'native',
         promptModules: [],
         chatEnabled: true,
-        nativeSession: { runtime: 'antigravity', id: `ag-${crypto.randomUUID()}`, version: '1' },
+        nativeSession: {
+          runtime: 'antigravity',
+          id: `ag-${crypto.randomUUID()}`,
+          version: '1',
+        },
       };
       await appendSession(m, defaultSession);
       await writeLiveAntigravityStatus(m, defaultSession);
@@ -1006,7 +1033,11 @@ await Bun.sleep(60_000);
       mkdirSync(managedRuntimeRoot(m, lockedSession), { recursive: true, mode: 0o700 });
       writeFileSync(
         nativeOwnerLockPath(m, lockedSession),
-        JSON.stringify({ pid: process.pid, host: 'host-a', acquiredAt: new Date().toISOString() }),
+        JSON.stringify({
+          pid: process.pid,
+          host: 'host-a',
+          acquiredAt: new Date().toISOString(),
+        }),
       );
       const lockBlocked = await catchAppError(() =>
         logoutAntigravityProfile({
@@ -1024,7 +1055,11 @@ await Bun.sleep(60_000);
       // D. Fast-exit newline-free JSON-RPC logout response succeeds cleanly (once lock PID is dead).
       writeFileSync(
         nativeOwnerLockPath(m, lockedSession),
-        JSON.stringify({ pid: 999_999, host: 'host-a', acquiredAt: new Date().toISOString() }),
+        JSON.stringify({
+          pid: 999_999,
+          host: 'host-a',
+          acquiredAt: new Date().toISOString(),
+        }),
       );
       const fastLogout = await logoutAntigravityProfile({
         m,

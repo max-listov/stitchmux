@@ -23,7 +23,20 @@ export type UsageParse =
 const WINDOW_LINE =
   /^Current (session|week)(?: \(([^)]+)\))?:\s*(\d+(?:\.\d+)?)%\s+used(?:\s*·\s*day\s+\d+\s+of\s+\d+)?(?:\s*·\s*resets\s+(.+?))?\s*$/i;
 const ZONE_SUFFIX = /^(.*?)\s*\(([A-Za-z_]+(?:\/[A-Za-z_+\-0-9]+)+|UTC|GMT)\)\s*$/;
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const MONTHS = [
+  'jan',
+  'feb',
+  'mar',
+  'apr',
+  'may',
+  'jun',
+  'jul',
+  'aug',
+  'sep',
+  'oct',
+  'nov',
+  'dec',
+];
 
 /** The offset of `zone` from UTC at `instant`, in ms, as the zone itself reports it. */
 function zoneOffsetMs(instant: number, zone: string): number | null {
@@ -38,7 +51,8 @@ function zoneOffsetMs(instant: number, zone: string): number | null {
       minute: 'numeric',
       second: 'numeric',
     }).formatToParts(new Date(instant));
-    const at = (type: string): number => Number(parts.find((p) => p.type === type)?.value);
+    const at = (type: string): number =>
+      Number(parts.find((p) => p.type === type)?.value);
     const asUtc = Date.UTC(
       at('year'),
       at('month') - 1,
@@ -54,11 +68,17 @@ function zoneOffsetMs(instant: number, zone: string): number | null {
 }
 
 /** The instant at which the wall clock of `zone` reads the given date and time. */
-export function zonedInstant(
+function zonedInstant(
   fields: { year: number; month: number; day: number; hour: number; minute: number },
   zone: string,
 ): number | null {
-  const wall = Date.UTC(fields.year, fields.month - 1, fields.day, fields.hour, fields.minute);
+  const wall = Date.UTC(
+    fields.year,
+    fields.month - 1,
+    fields.day,
+    fields.hour,
+    fields.minute,
+  );
   const first = zoneOffsetMs(wall, zone);
   if (first === null) return null;
   // The offset at the guess can differ from the offset at the answer across a daylight change; one
@@ -100,7 +120,8 @@ export function parseReset(text: string, zone: string, now: number): number | nu
       let best: number | null = null;
       for (const candidate of [year - 1, year, year + 1]) {
         const at = zonedInstant({ year: candidate, month, day, hour, minute }, zone);
-        if (at !== null && (best === null || Math.abs(at - now) < Math.abs(best - now))) best = at;
+        if (at !== null && (best === null || Math.abs(at - now) < Math.abs(best - now)))
+          best = at;
       }
       return best;
     }
@@ -108,7 +129,10 @@ export function parseReset(text: string, zone: string, now: number): number | nu
   return zonedInstant({ year, month, day, hour, minute }, zone);
 }
 
-function windowKey(kind: string, scope: string | undefined): { key: string; scope: string | null } {
+function windowKey(
+  kind: string,
+  scope: string | undefined,
+): { key: string; scope: string | null } {
   if (kind.toLowerCase() === 'session') return { key: 'five_hour', scope: null };
   const named = scope?.trim();
   if (named === undefined || named === '' || /^all models$/i.test(named))

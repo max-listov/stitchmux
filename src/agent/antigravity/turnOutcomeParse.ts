@@ -1,4 +1,7 @@
-import type { ExecutorErrorKind, ExecutorThreadDisposition } from 'stitchkit/agent-executor';
+import type {
+  ExecutorErrorKind,
+  ExecutorThreadDisposition,
+} from 'stitchkit/agent-executor';
 import type { AcpPromptOutcomeOverride } from 'stitchkit/agent-executor/acp';
 import { z } from 'zod';
 
@@ -13,12 +16,14 @@ const QUOTA_EXHAUSTED_RE = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
 const INVALID_THINKING_SIGNATURE_RE =
   /\bmessages\.\d+\.content\.\d+(?:\.thinking\.signature: Field required|: Invalid `signature` in `thinking` block)/;
 const RESET_TIMESTAMP_RE = /\bquotaResetTimeStamp"?\s*:\s*"?([^\s\]",}]+)/;
-const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const ISO_TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const RESET_DELAY_RE =
   /\bquotaResetDelay"?\s*:\s*"?((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]",}])/;
 const RETRY_DELAY_RE =
   /\bretryDelay"?\s*:\s*"?((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]",}])/;
-const RESETS_IN_RE = /\bResets in ((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?!\w|\.\d)/;
+const RESETS_IN_RE =
+  /\bResets in ((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?!\w|\.\d)/;
 const GO_DURATION_PART_RE = /(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|h|m|s)/g;
 const GO_DURATION_UNIT_MS: Readonly<Record<string, number>> = {
   ns: 1e-6,
@@ -47,7 +52,10 @@ const VerificationErrorInfoSchema = z.object({
   metadata: z.object({ validation_url: z.unknown().optional() }).nullish(),
 });
 
-const TRUSTED_VALIDATION_HOSTS = new Set<string>(['accounts.google.com', 'myaccount.google.com']);
+const TRUSTED_VALIDATION_HOSTS = new Set<string>([
+  'accounts.google.com',
+  'myaccount.google.com',
+]);
 
 export type AntigravityTurnOutcomeCode =
   | 'quota-exhausted'
@@ -90,7 +98,8 @@ function buildOutcome(params: {
   readonly validationUrl?: string | undefined;
   readonly transientResume?: boolean | undefined;
 }): AntigravityTurnOutcomeResult {
-  const safeMessage = params.message.trim() || 'Antigravity stopped this turn because of an error.';
+  const safeMessage =
+    params.message.trim() || 'Antigravity stopped this turn because of an error.';
   // Strictly construct only the keys allowed by StitchKit's AcpPromptOutcomeOverrideSchema.
   const override: AcpPromptOutcomeOverride = {
     outcome: 'failed',
@@ -102,8 +111,12 @@ function buildOutcome(params: {
     override,
     code: params.code,
     ...(params.resetsAt !== undefined ? { resetsAt: params.resetsAt } : {}),
-    ...(params.validationUrl !== undefined ? { validationUrl: params.validationUrl } : {}),
-    ...(params.transientResume !== undefined ? { transientResume: params.transientResume } : {}),
+    ...(params.validationUrl !== undefined
+      ? { validationUrl: params.validationUrl }
+      : {}),
+    ...(params.transientResume !== undefined
+      ? { transientResume: params.transientResume }
+      : {}),
     retryable: params.retryable,
   };
 }
@@ -117,7 +130,12 @@ function decodePayload(payload: Uint8Array | string | null | undefined): string 
 function parseApiError(text: string): readonly [string, string, string, string] | null {
   const apiMatch = API_ERROR_RE.exec(text);
   if (apiMatch !== null) {
-    return [apiMatch[0], apiMatch[1] ?? '', apiMatch[2] ?? '', apiMatch[3] ?? ''] as const;
+    return [
+      apiMatch[0],
+      apiMatch[1] ?? '',
+      apiMatch[2] ?? '',
+      apiMatch[3] ?? '',
+    ] as const;
   }
   const statusMatch = STATUS_ERROR_RE.exec(text);
   if (statusMatch !== null) {
@@ -156,7 +174,8 @@ function extractResetsAt(text: string, nowMs: number | undefined): string | unde
     RESET_DELAY_RE.exec(text)?.[1] ??
     RETRY_DELAY_RE.exec(text)?.[1] ??
     RESETS_IN_RE.exec(text)?.[1];
-  if (delay === undefined || nowMs === undefined || !Number.isFinite(nowMs)) return undefined;
+  if (delay === undefined || nowMs === undefined || !Number.isFinite(nowMs))
+    return undefined;
   const delayMs = parseGoDurationMs(delay);
   if (delayMs <= 0 || !Number.isFinite(delayMs)) return undefined;
   return new Date(nowMs + delayMs).toISOString();
@@ -185,7 +204,11 @@ function balancedJsonObject(text: string, start: number): string | undefined {
 }
 
 function sanitizeValidationUrl(raw: unknown): string | undefined {
-  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_VALIDATION_URL_LENGTH) {
+  if (
+    typeof raw !== 'string' ||
+    raw.length === 0 ||
+    raw.length > MAX_VALIDATION_URL_LENGTH
+  ) {
     return undefined;
   }
   if (CONTROL_CHAR_RE.test(raw) || /\s/.test(raw)) return undefined;
@@ -196,7 +219,8 @@ function sanitizeValidationUrl(raw: unknown): string | undefined {
     return undefined;
   }
   if (parsed.protocol !== 'https:') return undefined;
-  if (parsed.port !== '' || parsed.username !== '' || parsed.password !== '') return undefined;
+  if (parsed.port !== '' || parsed.username !== '' || parsed.password !== '')
+    return undefined;
   if (!TRUSTED_VALIDATION_HOSTS.has(parsed.hostname.toLowerCase())) return undefined;
   return raw;
 }
@@ -218,7 +242,9 @@ function extractVerificationErrorInfo(
     for (const detail of response.data.error.details) {
       const info = VerificationErrorInfoSchema.safeParse(detail);
       if (info.success) {
-        return { validationUrl: sanitizeValidationUrl(info.data.metadata?.validation_url) };
+        return {
+          validationUrl: sanitizeValidationUrl(info.data.metadata?.validation_url),
+        };
       }
     }
   }

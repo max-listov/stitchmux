@@ -3,12 +3,15 @@ import type { ControlModelCatalog, ControlModelsReadSchema } from './schema/mode
 import { refusals } from './schema/refusals.ts';
 
 type ModelsReadInput = z.output<typeof ControlModelsReadSchema>;
-type CatalogRead = (input: ModelsReadInput, signal: AbortSignal) => Promise<ControlModelCatalog>;
+type CatalogRead = (
+  input: ModelsReadInput,
+  signal: AbortSignal,
+) => Promise<ControlModelCatalog>;
 
 /** How long a host catalog read counts as current. Models change with releases, not by the minute. */
-export const HOST_CATALOG_LIVE_MS = 10 * 60_000;
+const HOST_CATALOG_LIVE_MS = 10 * 60_000;
 /** The budget of one background read — a cold metadata App Server was measured at 18–22 s. */
-export const HOST_CATALOG_READ_MS = 60_000;
+const HOST_CATALOG_READ_MS = 60_000;
 /** How long a caller waits on a cold or expired read before receiving UNAVAILABLE or a stale fallback. */
 export const HOST_CATALOG_WAIT_MS = 7_000;
 
@@ -103,7 +106,9 @@ export class HostCatalogCache {
       });
     // A read nobody is waiting for must not surface as an unhandled rejection; the next caller
     // starts a fresh one and receives its outcome.
-    pending.catch(() => {});
+    pending.catch(() => {
+      // a caller still waiting receives the failure itself
+    });
     this.inflight.set(key, pending);
     return pending;
   }

@@ -74,7 +74,13 @@ test('rm then new under the same name and dir keeps the new conversation and its
       else process.env[key] = value;
     }
   });
-  const input = { name: 'agent-a', dir, agent: 'claude' as const, flags: [], router: false };
+  const input = {
+    name: 'agent-a',
+    dir,
+    agent: 'claude' as const,
+    flags: [],
+    router: false,
+  };
 
   // The first life of `agent-a`: a conversation under its title, and a sleep it was removed in.
   const first = await createManagedSession(m, input);
@@ -86,7 +92,12 @@ test('rm then new under the same name and dir keeps the new conversation and its
     kept,
     [
       { type: 'custom-title', customTitle: 'host-a-agent-a', sessionId: first.uuid },
-      { type: 'user', timestamp: said, sessionId: first.uuid, message: { content: 'old work' } },
+      {
+        type: 'user',
+        timestamp: said,
+        sessionId: first.uuid,
+        message: { content: 'old work' },
+      },
     ]
       .map((line) => `${JSON.stringify(line)}\n`)
       .join(''),
@@ -109,7 +120,9 @@ test('rm then new under the same name and dir keeps the new conversation and its
   expect(second.uuid).not.toBe(first.uuid);
   // The daemon's heal pass follows forks: the kept conversation is not one of this session's.
   await healOnce();
-  expect(loadSessions(m).map((s) => [s.name, s.uuid])).toEqual([['agent-a', second.uuid]]);
+  expect(loadSessions(m).map((s) => [s.name, s.uuid])).toEqual([
+    ['agent-a', second.uuid],
+  ]);
   const [identity] = await sessionIdentities(m, loadSessions(m));
   expect(identity?.createdAt).toBe(second.registeredAt ?? null);
   expect(identity?.conversations.map((life) => life.id)).toEqual([second.uuid]);

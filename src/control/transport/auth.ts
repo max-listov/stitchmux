@@ -18,10 +18,10 @@ import { controlContract } from '../schema/contract.ts';
 import { refusals } from '../schema/refusals.ts';
 import { ControlTransportCallerSchema } from './boundary.ts';
 
-export { APP_GRANT_HEADER };
-
 /** Exact allowlist of operations exposed through the declared StitchWire service. */
-const DECLARED_SERVICE_OPERATIONS = new Set<string>(Object.keys(controlContract.endpoints));
+const DECLARED_SERVICE_OPERATIONS = new Set<string>(
+  Object.keys(controlContract.endpoints),
+);
 
 /**
  * The socket authenticates the local OS user.
@@ -35,15 +35,20 @@ export function controlPrincipal(m: MachineConfig, headers: Headers): ChatPrinci
   const credential = headers.get('authorization');
   if (grantToken !== null) {
     if (sessionName !== null || credential !== null) {
-      throw refusals.errors.UNAUTHORIZED({ message: 'Conflicting caller authentication headers' });
+      throw refusals.errors.UNAUTHORIZED({
+        message: 'Conflicting caller authentication headers',
+      });
     }
     const grant = resolveActiveAppGrant(m, grantToken);
     if (grant === null) {
-      throw refusals.errors.UNAUTHORIZED({ message: 'Invalid, expired or revoked app grant' });
+      throw refusals.errors.UNAUTHORIZED({
+        message: 'Invalid, expired or revoked app grant',
+      });
     }
     return appGrantPrincipal(m.rcPrefix, grant.grantId, grant.appId, grant.appNamespace);
   }
-  if (sessionName === null && credential === null) return servicePrincipal(m.rcPrefix, 'local');
+  if (sessionName === null && credential === null)
+    return servicePrincipal(m.rcPrefix, 'local');
   if (sessionName === null || credential === null || !credential.startsWith('Bearer ')) {
     throw refusals.errors.UNAUTHORIZED({ message: 'Invalid managed caller credentials' });
   }
@@ -72,7 +77,10 @@ export function refuseOutsideService(
   if (!parsed.success) return;
   const caller = parsed.data;
   if (caller.kind !== 'service' || caller.transport !== 'declared-service') return;
-  if (serviceName === controlContract.meta.prefix && DECLARED_SERVICE_OPERATIONS.has(endpointKey))
+  if (
+    serviceName === controlContract.meta.prefix &&
+    DECLARED_SERVICE_OPERATIONS.has(endpointKey)
+  )
     return;
   throw refusals.errors.FORBIDDEN({
     message: 'This operation is not part of the declared service',
@@ -82,10 +90,14 @@ export function refuseOutsideService(
 export function controlAuth(m: MachineConfig) {
   return createAuthHook<ChatPrincipal>({
     resolve: async (ctx) => {
-      if (!ctx.req) throw refusals.errors.UNAUTHORIZED({ message: 'Local request required' });
+      if (!ctx.req)
+        throw refusals.errors.UNAUTHORIZED({ message: 'Local request required' });
       const caller = serviceCaller(ctx);
       return caller
-        ? servicePrincipal(ControlTransportCallerSchema.parse(caller.caller), 'declared-service')
+        ? servicePrincipal(
+            ControlTransportCallerSchema.parse(caller.caller),
+            'declared-service',
+          )
         : controlPrincipal(m, ctx.req.headers);
     },
     resolveFromContext: async (ctx) => ChatPrincipalSchema.parse(ctx.principal),
@@ -96,7 +108,8 @@ export function controlAuth(m: MachineConfig) {
       ctx.principal = principal;
       // Carried to the request log: a failure nobody can attribute is a failure nobody can fix —
       // 314 catalog timeouts were recorded with no way to say who kept asking.
-      if (principal !== null) setRequestDimensions({ caller: chatPrincipalKey(principal) });
+      if (principal !== null)
+        setRequestDimensions({ caller: chatPrincipalKey(principal) });
     },
   });
 }

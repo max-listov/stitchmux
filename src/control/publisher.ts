@@ -1,13 +1,14 @@
 import { managedPeer } from '../chat/identity.ts';
 import { chatEnabledFor } from '../config/chat.ts';
-import { delegationStopped } from '../delegation/cancel.ts';
 import { readDelegationEvidence } from '../delegation/evidence.ts';
+import { delegationStopped } from '../delegation/stopRecord.ts';
 import type { MonitoringRow, MonitoringSnapshot } from '../monitoring/schema.ts';
 import { sessionApplicationPolicy } from '../policy/projection.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
 import { hasNativeRuntime, runtimeModes } from '../runtime/modes.ts';
 import { readSelectionSafe } from '../runtime/selection.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
+import { ongoingWork } from '../session/ongoing.ts';
 import { loadSessions } from '../session/registry.ts';
 import { readSleepSafe, showsAsSleepingForRecord } from '../session/sleep/store.ts';
 import { readDeliveryHold } from '../session/status.ts';
@@ -32,6 +33,7 @@ type ObservedRowInput = {
   model: string | null;
   observedAt: string;
   memoryBytes?: number | null | undefined;
+  startedAt?: string | null | undefined;
 };
 
 function projectControlRow(
@@ -63,7 +65,9 @@ function projectControlRow(
       : (native?.snapshot?.startupPhase ?? native?.retained?.startupPhase ?? undefined);
   const expiry = new Date(Date.parse(item.observedAt) + maxAgeMs).toISOString();
   return {
-    ...(session.delegation === undefined ? {} : { delegation: readDelegationEvidence(m, session) }),
+    ...(session.delegation === undefined
+      ? {}
+      : { delegation: readDelegationEvidence(m, session) }),
     identity: managedPeer(m.rcPrefix, session),
     registrationGeneration: session.registrationGeneration ?? null,
     // The mode the session runs in, from the one table that knows them; `cli` is what the
@@ -82,7 +86,11 @@ function projectControlRow(
             ? native.snapshot.state
             : 'unknown',
     availability: native?.status ?? 'live',
-    reason: sleeping ? 'sleeping' : stopped ? 'delegation-ended' : (native?.reason ?? null),
+    reason: sleeping
+      ? 'sleeping'
+      : stopped
+        ? 'delegation-ended'
+        : (native?.reason ?? null),
     ...(sleep === null || session.archived
       ? {}
       : {
@@ -95,6 +103,16 @@ function projectControlRow(
     observedAt: native?.snapshot?.observedAt ?? item.observedAt,
     expiresAt: native?.snapshot?.expiresAt ?? expiry,
     turn: native?.snapshot?.turn ?? null,
+    ...(sleeping || stopped || !item.running
+      ? {}
+      : {
+          ongoing: ongoingWork(
+            m,
+            session,
+            item.startedAt ? Date.parse(item.startedAt) / 1000 : undefined,
+            native?.snapshot ?? null,
+          ),
+        }),
     model: native?.snapshot?.nativeSelection?.model.model ?? item.model,
     driverCapabilities: runtimeCapabilities(session),
     ...(session.nativeSession === undefined
@@ -135,7 +153,10 @@ function projectControlRow(
 export class ControlPublisher extends SnapshotPublisher<ControlSnapshot> {
   private freshness = '';
   /** What the last observation pass saw of each session, to re-project one row between passes. */
-  private observed = new Map<string, { uuid: string; item: ObservedRowInput; maxAgeMs: number }>();
+  private observed = new Map<
+    string,
+    { uuid: string; item: ObservedRowInput; maxAgeMs: number }
+  >();
 
   constructor(m: MachineConfig) {
     const now = new Date().toISOString();
@@ -205,7 +226,11 @@ export class ControlPublisher extends SnapshotPublisher<ControlSnapshot> {
    * appears before its first pass. Fields only the pass measures (memory) are kept from it.
    */
   upsertNativeSession(m: MachineConfig, session: import('../types.ts').Session): boolean {
-    if (this.readers.closed || this.snapshot.status !== 'live' || !hasNativeRuntime(session))
+    if (
+      this.readers.closed ||
+      this.snapshot.status !== 'live' ||
+      !hasNativeRuntime(session)
+    )
       return false;
     const native = readManagedRuntimeStatus(m, session);
     if (native.status !== 'live' || native.snapshot === null) return false;
@@ -228,7 +253,8 @@ export class ControlPublisher extends SnapshotPublisher<ControlSnapshot> {
     const at = this.snapshot.sessions.findIndex(
       (existing) => existing.identity.session === row.identity.session,
     );
-    if (at >= 0 && JSON.stringify(this.snapshot.sessions[at]) === JSON.stringify(row)) return true;
+    if (at >= 0 && JSON.stringify(this.snapshot.sessions[at]) === JSON.stringify(row))
+      return true;
     const nextSessions =
       at >= 0
         ? this.snapshot.sessions.map((existing, i) => (i === at ? row : existing))
@@ -293,7 +319,10 @@ export class ControlPublisher extends SnapshotPublisher<ControlSnapshot> {
   expire(now = Date.now()): void {
     if (this.readers.closed) return;
     const state = this.read(now);
-    const freshness = JSON.stringify([state.status, state.sessions.map((s) => s.availability)]);
+    const freshness = JSON.stringify([
+      state.status,
+      state.sessions.map((s) => s.availability),
+    ]);
     if (freshness === this.freshness) return;
     this.freshness = freshness;
     this.snapshot.sequence++;

@@ -74,8 +74,11 @@ test('runtime journals separate writers and expose bounded admission pressure', 
     () => undefined,
   );
   try {
-    await expect(createRuntimeJournal(m, { kind: 'daemon' }, () => undefined)).rejects.toThrow();
-    for (let i = 0; i < RUNTIME_JOURNAL_LIMITS.maxPendingItems + 32; i++) daemon.submit(event());
+    await expect(
+      createRuntimeJournal(m, { kind: 'daemon' }, () => undefined),
+    ).rejects.toThrow();
+    for (let i = 0; i < RUNTIME_JOURNAL_LIMITS.maxPendingItems + 32; i++)
+      daemon.submit(event());
     expect(daemon.getStatus().pendingItems).toBeLessThanOrEqual(
       RUNTIME_JOURNAL_LIMITS.maxPendingItems,
     );
@@ -104,10 +107,16 @@ test('runtime journal reports a partial tail and refuses an unproven stale write
   const path = runtimeJournalPath(m, { kind: 'daemon' });
   await writeFile(path, '{partial-fixture', { mode: 0o600 });
   const second = await createRuntimeJournal(m, { kind: 'daemon' }, () => undefined);
-  expect(second.getStatus()).toMatchObject({ partialTails: 1, rotations: 1, retainedFiles: 2 });
+  expect(second.getStatus()).toMatchObject({
+    partialTails: 1,
+    rotations: 1,
+    retainedFiles: 2,
+  });
   await second.close();
   await writeFile(`${path}.lock`, '', { mode: 0o600 });
-  await expect(createRuntimeJournal(m, { kind: 'daemon' }, () => undefined)).rejects.toThrow();
+  await expect(
+    createRuntimeJournal(m, { kind: 'daemon' }, () => undefined),
+  ).rejects.toThrow();
   expect(await readFile(`${path}.1`, 'utf8')).toBe('{partial-fixture');
 });
 
@@ -121,7 +130,9 @@ test('runtime journal rotation, cancellation and failed rotation remain observab
   // Valid complete frames fill the existing generation; the next accepted event must rotate it.
   await writeFile(
     path,
-    frame.repeat(Math.ceil(RUNTIME_JOURNAL_LIMITS.maxFileBytes / Buffer.byteLength(frame))),
+    frame.repeat(
+      Math.ceil(RUNTIME_JOURNAL_LIMITS.maxFileBytes / Buffer.byteLength(frame)),
+    ),
   );
   const failures: unknown[] = [];
   const next = await createRuntimeJournal(m, { kind: 'daemon' }, (failure) => {
@@ -131,7 +142,9 @@ test('runtime journal rotation, cancellation and failed rotation remain observab
     next.submit(event());
     expect((await next.flush({ timeoutMs: 1000 })).outcome).toBe('settled');
     expect(next.getStatus().rotations).toBeGreaterThanOrEqual(1);
-    expect(next.getStatus().retainedFiles).toBeLessThanOrEqual(RUNTIME_JOURNAL_LIMITS.maxFiles);
+    expect(next.getStatus().retainedFiles).toBeLessThanOrEqual(
+      RUNTIME_JOURNAL_LIMITS.maxFiles,
+    );
     const abort = new AbortController();
     for (let n = 0; n < 128; n++) next.submit(event());
     abort.abort();
@@ -145,7 +158,9 @@ test('runtime journal rotation, cancellation and failed rotation remain observab
   // Startup succeeded; a later conflicting generation causes a real storage failure, not a mock.
   await writeFile(
     path,
-    frame.repeat(Math.floor(RUNTIME_JOURNAL_LIMITS.maxFileBytes / Buffer.byteLength(frame)) - 1),
+    frame.repeat(
+      Math.floor(RUNTIME_JOURNAL_LIMITS.maxFileBytes / Buffer.byteLength(frame)) - 1,
+    ),
   );
   const broken = await createRuntimeJournal(m, { kind: 'daemon' }, (failure) => {
     failures.push(failure);
@@ -222,5 +237,7 @@ test('runtime journal sets an unsafe archive aside and starts, keeping every byt
     await started.close();
   }
   expect(await readFile(outside, 'utf8')).toBe(active);
-  expect((await readdir(dirname(path))).some((name) => name.includes('.quarantined-'))).toBe(true);
+  expect(
+    (await readdir(dirname(path))).some((name) => name.includes('.quarantined-')),
+  ).toBe(true);
 });

@@ -13,7 +13,9 @@ import type { ReplyRoute } from './replyRoute.ts';
  * attributed author's identity or additional authority. Pure: message → framed line.
  */
 export function formatChatInjection(
-  msg: ChatMessage | Pick<ChatMessage, 'task' | 'id' | 'onBehalfOf' | 'from' | 'origin' | 'body'>,
+  msg:
+    | ChatMessage
+    | Pick<ChatMessage, 'task' | 'id' | 'onBehalfOf' | 'from' | 'origin' | 'body'>,
   opts?: { cli?: string; reply?: ReplyRoute | undefined; rawHumanPrompt?: boolean },
 ): string {
   const task = msg.task ? ` · task: ${msg.task}` : '';
@@ -39,7 +41,8 @@ export function formatChatInjection(
   // the pinned instruction, and answered the human instead — while the peer-to-peer hop was working
   // that same minute. A stated cause is checkable; "no route" is only believable.
   const reply =
-    (msg.from.kind !== 'managed' && msg.from.kind !== 'codex-app') || opts?.reply === undefined
+    (msg.from.kind !== 'managed' && msg.from.kind !== 'codex-app') ||
+    opts?.reply === undefined
       ? ''
       : opts.reply.replyable
         ? // The body placeholder matters: the prompt says to use this command verbatim, and a command

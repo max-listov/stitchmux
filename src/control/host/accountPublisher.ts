@@ -126,7 +126,10 @@ export class AccountPublisher extends SnapshotPublisher<AccountWatchSnapshot> {
             accounts: [],
             problems: [],
           });
-          const digest = JSON.stringify([unavailableFrame.status, unavailableFrame.reason]);
+          const digest = JSON.stringify([
+            unavailableFrame.status,
+            unavailableFrame.reason,
+          ]);
           if (digest === lastDigest) continue;
           lastDigest = digest;
           yield unavailableFrame;
@@ -143,7 +146,12 @@ export class AccountPublisher extends SnapshotPublisher<AccountWatchSnapshot> {
           accounts: projected.accounts,
           problems: projected.problems,
         });
-        const digest = JSON.stringify([frame.status, frame.reason, frame.accounts, frame.problems]);
+        const digest = JSON.stringify([
+          frame.status,
+          frame.reason,
+          frame.accounts,
+          frame.problems,
+        ]);
         if (digest === lastDigest) continue;
         lastDigest = digest;
         yield frame;

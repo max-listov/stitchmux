@@ -30,7 +30,9 @@ test('catalog names the inference boundary of every creatable runtime and mode',
   for (const row of rows) {
     if (
       (row.runtime === 'claude' && row.mode === 'native') ||
-      (row.runtime === 'antigravity' && row.mode === 'native' && row.capabilities.delegation)
+      (row.runtime === 'antigravity' &&
+        row.mode === 'native' &&
+        row.capabilities.delegation)
     ) {
       expect(row.capabilities.creation).toEqual({
         noInference: true,
@@ -42,7 +44,11 @@ test('catalog names the inference boundary of every creatable runtime and mode',
     }
     expect(row.capabilities.creation).toEqual(
       row.runtime === 'codex' && row.mode === 'app-server'
-        ? { noInference: true, inference: 'deferred', reason: 'native-rollout-requires-bootstrap' }
+        ? {
+            noInference: true,
+            inference: 'deferred',
+            reason: 'native-rollout-requires-bootstrap',
+          }
         : {
             noInference: false,
             inference: 'not-guaranteed',
@@ -54,9 +60,9 @@ test('catalog names the inference boundary of every creatable runtime and mode',
 
 test('typed no-inference create refuses unsupported modes and missing requirements before effects', async () => {
   const { root, m } = fixture();
-  let providerRequests = 0,
-    createCalls = 0,
-    discoveryCalls = 0;
+  let providerRequests = 0;
+  let createCalls = 0;
+  let discoveryCalls = 0;
   const endpoint = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,

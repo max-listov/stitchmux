@@ -2,7 +2,11 @@ import { z } from 'zod';
 import { supportsManagedInput } from '../agent/index.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { routeFor } from '../fleet/address.ts';
-import { appendOutboxAck, RECEIVE_REFUSED_EXIT, RETRY_WINDOW_MS } from '../fleet/flush.ts';
+import {
+  appendOutboxAck,
+  RECEIVE_REFUSED_EXIT,
+  RETRY_WINDOW_MS,
+} from '../fleet/flush.ts';
 import { appendOutbound } from '../fleet/outbox.ts';
 import { queuedForRetryNotice, remoteFailureCause, runPeer } from '../fleet/transport.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
@@ -20,12 +24,18 @@ import { appendAck, loadAcks } from './ackLog.ts';
 import type { RemoteTransport } from './auth.ts';
 import { resolveCodexAppPeer } from './codexApp.ts';
 import {
-  COMMUNICATION_AUTHORIZATION_HELP,
   requireCommunicationAuthorization,
   requireOriginatingBasis,
 } from './communicationAuthorization.ts';
-import { continuationRef } from './communicationAuthorizationSchema.ts';
-import { managedSenderRegistration } from './communicationBasis.ts';
+import {
+  type CommunicationAuthorization,
+  continuationRef,
+} from './communicationAuthorizationSchema.ts';
+import {
+  exchangedAbout,
+  findContinuation,
+  managedRegistration,
+} from './communicationBasis.ts';
 import { buildEnvelope } from './compose.ts';
 import { isExternalToken, lookupExternal } from './external.ts';
 import {
@@ -47,7 +57,7 @@ import {
   resolveRemotePeer,
 } from './letterParties.ts';
 import type { LetterRequest } from './letterRequestSchema.ts';
-import { localMessageLookup } from './localMessages.ts';
+import { localMessageLookup, localMessages } from './localMessages.ts';
 import { principalOrigin } from './origin.ts';
 import {
   acceptedDespiteNote,
@@ -58,7 +68,11 @@ import {
   unknownPlanNote,
 } from './planStanding.ts';
 import { isRoleToken, resolveRole } from './roleAddress.ts';
-import { type SendReceipt, type SentLetterState, sentLetter } from './sentLetterSchema.ts';
+import {
+  type SendReceipt,
+  type SentLetterState,
+  sentLetter,
+} from './sentLetterSchema.ts';
 import { OWNER, pendingConditional } from './store.ts';
 
 /**
@@ -93,6 +107,16 @@ export interface LetterOptions {
   deadline?: number;
 }
 
+/** The reason a check refused, or `null` when it did not. */
+function refusalOf(check: () => void): string | null {
+  try {
+    check();
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 export async function sendLetter(
   m: MachineConfig,
   from: ChatPrincipal,
@@ -104,8 +128,9 @@ export async function sendLetter(
     options.deadline === undefined
       ? REMOTE_HOP_MS
       : Math.max(1, Math.min(REMOTE_HOP_MS, options.deadline - Date.now()));
-  const { task, onBehalfOf, toAgent, toThread, communicationAuthorization, despitePlanLimit } =
-    request;
+  const { task, onBehalfOf, toAgent, toThread, despitePlanLimit } = request;
+  let communicationAuthorization: CommunicationAuthorization | undefined =
+    request.communicationAuthorization;
   const body = request.body.trim();
   if (body === '') return refused('the letter is empty');
   // Deferred unless the sender explicitly asks to break in: see `buildEnvelope`.
@@ -155,7 +180,8 @@ export async function sendLetter(
 
   let token = request.to;
   if (token === OWNER) {
-    if (toAgent !== null || toThread !== null) return refused('owner has no provider/thread');
+    if (toAgent !== null || toThread !== null)
+      return refused('owner has no provider/thread');
     // The owner has no turn to wait for, so the default deferral is meaningless here.
     const envelope = buildEnvelope(from, ownerTarget(), body, {
       task,
@@ -165,7 +191,9 @@ export async function sendLetter(
     });
     appendMessage(m, envelope);
     warned();
-    return sent(envelope, 'accepted', [`sent ${principalLabel(from)} → owner: ${preview(body)}`]);
+    return sent(envelope, 'accepted', [
+      `sent ${principalLabel(from)} → owner: ${preview(body)}`,
+    ]);
   }
 
   if (isExternalToken(token)) {
@@ -196,37 +224,58 @@ export async function sendLetter(
     return sent(
       envelope,
       'recorded',
-      [`recorded ${principalLabel(from)} → ${targetLabel(target)}: ${preview(body)}`, ...where],
+      [
+        `recorded ${principalLabel(from)} → ${targetLabel(target)}: ${preview(body)}`,
+        ...where,
+      ],
       where.join(' '),
     );
   }
 
-  try {
-    requireCommunicationAuthorization(from, principalOrigin(from), communicationAuthorization);
-  } catch {
-    return refused(
-      `communicationAuthorization must name its basis. ${COMMUNICATION_AUTHORIZATION_HELP}`,
-    );
-  }
   // Resolved lazily and once: reading the ledger and outbox costs nothing on the ordinary path where
   // the basis is the user's own instruction, and the same index answers all three target shapes.
   const lookup = localMessageLookup(m);
-  const senderRegistration = managedSenderRegistration(m.rcPrefix, from, sessions);
   let communicationReceipt: ReturnType<typeof requireOriginatingBasis>;
+  // A letter that names no basis stands on one already exchanged. With none about this task there
+  // is nothing to stand on, whoever the address turns out to be: said before any machine is asked.
+  const exchanged =
+    communicationAuthorization === undefined
+      ? [...localMessages(m).values()].filter((record) =>
+          exchangedAbout(record, from, task),
+        )
+      : [];
+  if (exchanged.length === 0) {
+    const missing = refusalOf(() =>
+      requireCommunicationAuthorization(
+        from,
+        principalOrigin(from),
+        communicationAuthorization,
+      ),
+    );
+    if (missing !== null) return refused(missing);
+  }
   const unverifiedBasis = (to: ChatTarget): string | null => {
-    try {
+    const known = {
+      sender: managedRegistration(m.rcPrefix, from, sessions),
+      recipient: managedRegistration(m.rcPrefix, to, sessions),
+    };
+    return refusalOf(() => {
+      communicationAuthorization ??=
+        findContinuation(from, to, task, exchanged, known) ?? undefined;
+      requireCommunicationAuthorization(
+        from,
+        principalOrigin(from),
+        communicationAuthorization,
+      );
       communicationReceipt = requireOriginatingBasis(
         from,
         to,
         communicationAuthorization,
         lookup,
         task,
-        senderRegistration,
+        known,
       );
-      return null;
-    } catch (error) {
-      return error instanceof Error ? error.message : String(error);
-    }
+    });
   };
   const route = routeFor(token, m);
   if (route.kind === 'error') return { status: 'refused', reason: route.message };
@@ -236,7 +285,14 @@ export async function sendLetter(
     // envelope and the peer's own daemon applies it, which is why only the delay is refused.
     if (notBefore !== null) return refused('--after is local-only');
     const resolved = isCodexAppToken(route.session)
-      ? await resolveRemoteCodexAppPeer(m, route.alias, route.machine, route.session, run, hop())
+      ? await resolveRemoteCodexAppPeer(
+          m,
+          route.alias,
+          route.machine,
+          route.session,
+          run,
+          hop(),
+        )
       : await resolveRemotePeer(m, route.alias, route.machine, route.session, run, hop());
     if ('error' in resolved) return { status: 'refused', reason: resolved.error };
     const mismatch = assertExpected(resolved, toAgent, toThread);
@@ -251,10 +307,16 @@ export async function sendLetter(
       communicationReceipt,
       despitePlanLimit,
     });
-    const result = await run(m, route.machine, route.alias, ['stitchmux', '_chat-receive-v2'], {
-      stdin: JSON.stringify(envelope),
-      timeoutMs: hop(),
-    });
+    const result = await run(
+      m,
+      route.machine,
+      route.alias,
+      ['stitchmux', '_chat-receive-v2'],
+      {
+        stdin: JSON.stringify(envelope),
+        timeoutMs: hop(),
+      },
+    );
     appendOutbound(m, {
       kind: 'msg',
       envelope,
@@ -281,7 +343,12 @@ export async function sendLetter(
       // A refusal that will refuse identically is settled here, so a look back says the same
       // thing this receipt does; anything else is kept and retried.
       if (result.permanent === true) appendOutboxAck(m, envelope.id, 'refused');
-      return sent(envelope, result.permanent === true ? 'refused' : 'held', [notice], notice);
+      return sent(
+        envelope,
+        result.permanent === true ? 'refused' : 'held',
+        [notice],
+        notice,
+      );
     }
     // The far side's own words are for a person: its complaints still reach one, and its refusal
     // is the note of the receipt. Not accepted, and kept: the outbox tries a letter again for as
@@ -295,7 +362,8 @@ export async function sendLetter(
       return sent(envelope, 'refused', [reason], reason, result.code);
     }
     if (result.stderr !== '') remarks.push(result.stderr.trimEnd());
-    const refusal = remoteFailureCause(result.stderr) ?? remoteFailureCause(result.stdout);
+    const refusal =
+      remoteFailureCause(result.stderr) ?? remoteFailureCause(result.stdout);
     return sent(
       envelope,
       result.code === 0 ? 'accepted' : 'held',
@@ -347,7 +415,9 @@ export async function sendLetter(
     );
     if (standing.kind === 'exhausted' && refusesAtPlanLimit(m, despitePlanLimit))
       return refused(
-        await exhaustedRefusal(m, sessions, session, standing, plans, { timedHint: true }),
+        await exhaustedRefusal(m, sessions, session, standing, plans, {
+          timedHint: true,
+        }),
       );
     planNote =
       standing.kind === 'exhausted'
@@ -366,7 +436,11 @@ export async function sendLetter(
   // for a turn boundary is the default, so keying this on deferral would silently eat a message
   // whose only sin was arriving while the recipient was busy.
   if (notBefore !== null && task !== null) {
-    const prior = pendingConditional(loadLedger(m), loadAcks(m), { from, to: target, task });
+    const prior = pendingConditional(loadLedger(m), loadAcks(m), {
+      from,
+      to: target,
+      task,
+    });
     for (const message of prior) appendAck(m, message.id, 'cancel', message.to);
   }
   const envelope: ChatMessage = {
@@ -386,12 +460,19 @@ export async function sendLetter(
   appendMessage(m, envelope);
   warned();
   const sleepNote =
-    localSession !== undefined && !localSession.archived && sleepBlocksStart(m, localSession)
+    localSession !== undefined &&
+    !localSession.archived &&
+    sleepBlocksStart(m, localSession)
       ? `recipient '${localSession.name}' is sleeping and will wake automatically when due`
       : null;
   if (sleepNote !== null) aside.push(`msg: note — ${sleepNote}`);
   if (planNote !== null) aside.push(`msg: note — ${planNote}`);
-  log.info({ msg: 'chat message sent', from: principalLabel(from), to: targetLabel(target), task });
+  log.info({
+    msg: 'chat message sent',
+    from: principalLabel(from),
+    to: targetLabel(target),
+    task,
+  });
   return sent(
     envelope,
     'accepted',

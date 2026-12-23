@@ -1,10 +1,10 @@
 import { fileStamp } from './fileStamp.ts';
 
-/** A per-path cache keyed by the file's mtime. The hot read paths (list rows, transcript pane,
+/** A per-path cache keyed by the file's mtime. The hot read paths (list rows,
  *  external discovery) re-derive the same value from an UNCHANGED jsonl every poll tick — that
  *  re-read + re-parse was the app's dominant idle cost. This returns the SAME object reference
- *  while the file hasn't changed, so (a) no re-read/re-parse happens and (b) downstream React
- *  memo (SessionCard/ChatMessage) sees a stable prop and skips re-rendering. */
+ *  while the file hasn't changed, so (a) no re-read/re-parse happens and (b) a caller
+ *  that compares answers sees at once that nothing moved. */
 export class MtimeCache<T> {
   private map = new Map<string, { signature: string; value: T; bytes: number }>();
   private bytes = 0;
@@ -41,7 +41,8 @@ export class MtimeCache<T> {
     this.drop(path);
     // UTF-16 serialized payload + key, with fixed entry overhead; bounds retained cache payload,
     // not the JS runtime heap or the transient bounded transcript parser window.
-    const bytes = 2 * ((JSON.stringify(value)?.length ?? 0) + path.length + signature.length) + 256;
+    const bytes =
+      2 * ((JSON.stringify(value)?.length ?? 0) + path.length + signature.length) + 256;
     if (bytes <= this.maxBytes && this.maxEntries > 0) {
       while (this.bytes + bytes > this.maxBytes || this.map.size >= this.maxEntries) {
         const oldest = this.map.keys().next().value;

@@ -4,6 +4,7 @@ import type { ExecutorDelta } from 'stitchkit/agent-executor';
 import type { AcpDriver } from 'stitchkit/agent-executor/acp';
 import { createStubAcpSession } from 'stitchkit/agent-executor/testing';
 import { createUnixClientTransport } from 'stitchkit/server';
+import { z } from 'zod';
 import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
 import { loadAckedIds } from '../src/chat/ackLog.ts';
 import { coalesce } from '../src/chat/coalesce.ts';
@@ -22,11 +23,16 @@ import { ControlPublisher } from '../src/control/publisher.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
 import { wireControlDescriptor } from '../src/control/wire/descriptor.ts';
-import { clearRuntimeInput, readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
+import {
+  clearRuntimeInput,
+  readRuntimeInput,
+  writeRuntimeInput,
+} from '../src/runtime/input.ts';
 import { seedNativeSelection } from '../src/runtime/selection.ts';
 import { appendSession } from '../src/session/registry.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
+import { standIn } from './helpers/present.ts';
 import { makeChatMessage, makePeer } from './helpers.ts';
 
 async function waitForCondition(check: () => boolean, timeoutMs = 4_000): Promise<void> {
@@ -44,13 +50,21 @@ describe('control message body limit (256 KiB)', () => {
     expect(CONTROL_MESSAGE_MAX_JSON_BODY_BYTES).toBe(1024 * 1024);
     expect(controlContract.endpoints['message.send'].maxJsonBodyBytes).toBe(1024 * 1024);
 
-    const sendOp = wireControlDescriptor.operations.find((op) => op.id === 'message.send');
-    const startOp = wireControlDescriptor.operations.find((op) => op.id === 'session.start');
+    const sendOp = wireControlDescriptor.operations.find(
+      (op) => op.id === 'message.send',
+    );
+    const startOp = wireControlDescriptor.operations.find(
+      (op) => op.id === 'session.start',
+    );
     expect(sendOp?.limits.requestBytes).toBe(1024 * 1024);
     expect(startOp?.limits.requestBytes).toBeLessThanOrEqual(64 * 1024);
 
     // Exact boundary passes; one character over is rejected.
-    const target = makePeer({ machine: 'host-a', agent: 'antigravity', session: 'agent-a' });
+    const target = makePeer({
+      machine: 'host-a',
+      agent: 'antigravity',
+      session: 'agent-a',
+    });
     const atLimit = ControlMessageSchema.safeParse({
       target,
       communicationAuthorization: null,
@@ -68,7 +82,7 @@ describe('control message body limit (256 KiB)', () => {
     expect(overLimit.success).toBe(false);
   });
 
-  test('positive & negative live control socket controls: 64 KiB Cyrillic prompt delivers to Antigravity ACP; >256 KiB fails validation; other endpoints keep 64 KiB cap', async () => {
+  test('positive & negative live control socket controls: 64 KiB accented-Latin prompt delivers to Antigravity ACP; >256 KiB fails validation; other endpoints keep 64 KiB cap', async () => {
     const f = antigravityFixture();
     const m: MachineConfig = {
       ...f.m,
@@ -98,7 +112,10 @@ describe('control message body limit (256 KiB)', () => {
       ],
       startTurn: async ({ turnId, input }) => {
         const promptText = input
-          .filter((part): part is Extract<typeof part, { type: 'text' }> => part.type === 'text')
+          .filter(
+            (part): part is Extract<typeof part, { type: 'text' }> =>
+              part.type === 'text',
+          )
           .map((part) => part.text)
           .join('\n');
         promptsReceived.push(promptText);
@@ -126,12 +143,16 @@ describe('control message body limit (256 KiB)', () => {
         };
       },
     });
-    const driverFactory = (() =>
-      ({
+    const driverFactory = () =>
+      standIn<AcpDriver>({
         open: async () => stubSession,
-        close: async () => undefined,
-      }) as unknown as AcpDriver) as unknown as ConstructorParameters<typeof AntigravityOwner>[3];
-    const owner = new AntigravityOwner(m, f.session, async () => undefined, driverFactory);
+      });
+    const owner = new AntigravityOwner(
+      m,
+      f.session,
+      async () => undefined,
+      driverFactory,
+    );
     const publisher = new ControlPublisher(m);
     const owned = createControlServer(m, publisher);
     const client = createControlClient({ socket: controlSocket(m) });
@@ -150,9 +171,9 @@ describe('control message body limit (256 KiB)', () => {
       });
 
       const target = managedPeer(m.rcPrefix, session);
-      // 65,536 chars of Cyrillic + Markdown (~125 KiB UTF-8 JSON — exceeds both old 16 KiB body
+      // 65,536 chars of two-byte (accented Latin) text + Markdown (~125 KiB UTF-8 JSON — exceeds both old 16 KiB body
       // limit and old 64 KiB server/client JSON body limit).
-      const row = '| модель-тест | описание таблицы | `128k` |\n';
+      const row = '| éééééé-éééé | éééééé éééééééé | `128k` |\n';
       const longBody = row
         .repeat(Math.ceil(65_536 / row.length))
         .slice(0, 65_536)
@@ -215,7 +236,9 @@ describe('control message body limit (256 KiB)', () => {
         }),
       });
       expect(overBodyRes.status).toBe(400);
-      const overBodyJson = (await overBodyRes.json()) as { error?: { code?: string } };
+      const overBodyJson = z
+        .looseObject({ error: z.looseObject({ code: z.string().optional() }).optional() })
+        .parse(await overBodyRes.json());
       expect(overBodyJson.error?.code).toBe('VALIDATION_ERROR');
 
       // Negative control 2: message.send JSON body over 1 MiB is rejected before handler.
@@ -241,7 +264,11 @@ describe('control message body limit (256 KiB)', () => {
         }),
       });
       expect(otherEndpointRes.status).toBe(400);
-      const otherJson = (await otherEndpointRes.json()) as { error?: { message?: string } };
+      const otherJson = z
+        .looseObject({
+          error: z.looseObject({ message: z.string().optional() }).optional(),
+        })
+        .parse(await otherEndpointRes.json());
       expect(otherJson.error?.message).toContain('65536');
     } finally {
       await rawTransport.close();
@@ -252,10 +279,10 @@ describe('control message body limit (256 KiB)', () => {
     }
   });
 
-  test('runtime input write/read/clear supports 200 KiB Cyrillic messages and coalesce delivers a single 100 KiB letter without deadlocking', async () => {
+  test('runtime input write/read/clear supports 200 KiB two-byte (accented Latin) messages and coalesce delivers a single 100 KiB letter without deadlocking', async () => {
     const f = antigravityFixture();
     try {
-      const text200k = 'б'.repeat(200_000); // 400 KiB UTF-8 serialized JSON
+      const text200k = 'é'.repeat(200_000); // 400 KiB UTF-8 serialized JSON
       const messageId = crypto.randomUUID();
       await writeRuntimeInput(f.m, f.session, {
         messageId,

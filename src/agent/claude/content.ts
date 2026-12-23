@@ -14,8 +14,29 @@ export function queuedCommand(entry: Record<string, unknown>): unknown[] | null 
   if (attachment?.type !== 'queued_command') return null;
   const prompt = attachment.prompt;
   if (Array.isArray(prompt)) return prompt;
-  return typeof prompt === 'string' && prompt !== '' ? [{ type: 'text', text: prompt }] : [];
+  return typeof prompt === 'string' && prompt !== ''
+    ? [{ type: 'text', text: prompt }]
+    : [];
 }
+
+/**
+ * A message that is one paste and nothing else, without the frame the client records around it.
+ *
+ * The client marks what was pasted rather than typed. stitchmux delivers a letter by pasting it, and a
+ * person pastes whole messages too: read with the frame on, a letter had no header where one is
+ * looked for, and both passed for the harness's own records.
+ */
+const WHOLE_PASTE =
+  /^\s*<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?<\/pasted_content id="\1">\s*$/;
+
+const unframed = (text: string): string => WHOLE_PASTE.exec(text)?.[2] ?? text;
+
+const unframedItem = (item: unknown): unknown => {
+  const block = rec(item);
+  if (block?.type !== 'text' || typeof block.text !== 'string') return item;
+  const text = unframed(block.text);
+  return text === block.text ? item : { ...block, text };
+};
 
 /** The native message's original block positions, independent of the displayed window. */
 export function contentItems(entry: Record<string, unknown>): unknown[] {
@@ -24,9 +45,12 @@ export function contentItems(entry: Record<string, unknown>): unknown[] {
   // the second time undated.
   if (entry.type === 'api-request-blob') return [];
   const queued = queuedCommand(entry);
-  if (queued !== null) return queued;
+  if (queued !== null) return queued.map(unframedItem);
   const content = rec(entry.message)?.content;
-  if (Array.isArray(content)) return content;
-  if (typeof content === 'string') return [{ type: 'text', text: content }];
-  return [];
+  const items = Array.isArray(content)
+    ? content
+    : typeof content === 'string'
+      ? [{ type: 'text', text: content }]
+      : [];
+  return entry.type === 'user' ? items.map(unframedItem) : items;
 }

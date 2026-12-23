@@ -7,8 +7,8 @@ import { log } from '../util/log.ts';
 import { parseFlags } from './flags.ts';
 
 const USAGE =
-  `usage: stitchmux role <name> <role>  ·  stitchmux role <name> --none  ·  stitchmux role (list)\n` +
-  `       <machine>:<name> for another fleet machine`;
+  'usage: stitchmux role <name> <role>  ·  stitchmux role <name> --none  ·  stitchmux role (list)\n' +
+  '       <machine>:<name> for another fleet machine';
 
 /**
  * `stitchmux role` — declare what a session is FOR, so an address can select on it.
@@ -43,7 +43,9 @@ export async function cmdRole(args: string[]): Promise<number> {
       return 1;
     }
     console.log(
-      s.role === undefined ? `${name}: no role declared` : `${name}: ${ROLE_SIGIL}${s.role}`,
+      s.role === undefined
+        ? `${name}: no role declared`
+        : `${name}: ${ROLE_SIGIL}${s.role}`,
     );
     return 0;
   }
@@ -91,12 +93,13 @@ function listRoles(): number {
     return 0;
   }
   const byRole = new Map<string, string[]>();
-  for (const s of sessions)
-    byRole.set(s.role as string, [...(byRole.get(s.role as string) ?? []), s.name]);
-  for (const role of [...byRole.keys()].sort()) {
-    const names = byRole.get(role) as string[];
+  for (const { role, name } of sessions)
+    if (role !== undefined) byRole.set(role, [...(byRole.get(role) ?? []), name]);
+  for (const [role, names] of [...byRole].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const shared =
-      names.length > 1 ? '   ← shared: an address on this role refuses until they differ' : '';
+      names.length > 1
+        ? '   ← shared: an address on this role refuses until they differ'
+        : '';
     console.log(`${ROLE_SIGIL}${role}  ${names.join(', ')}${shared}`);
   }
   return 0;

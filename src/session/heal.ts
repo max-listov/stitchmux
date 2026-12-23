@@ -1,26 +1,33 @@
 import { forkedUuid } from '../agent/index.ts';
 import { loadMachineConfig } from '../config/machine.ts';
-import { delegationStopped } from '../delegation/cancel.ts';
+import { delegationStopped } from '../delegation/stopRecord.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { log } from '../util/log.ts';
 import { VERSION } from '../util/version.ts';
 import { observeSessionHostLiveness, stopSessionHost } from './host.ts';
-import { clearBlockOfOlderVersion, readLifecycleBlockForSession } from './lifecycleBlocks.ts';
+import {
+  clearBlockOfOlderVersion,
+  readLifecycleBlockForSession,
+} from './lifecycleBlocks.ts';
 import {
   backfillRegistrationGenerations,
   findSession,
   loadSessions,
   updateSessionUuid,
 } from './registry.ts';
-import { reconcileSleepRecord } from './sleep/operations.ts';
-import { sleepBlocksStart } from './sleep/store.ts';
+import { reconcileSleepRecord } from './sleep/reconcile.ts';
+import { sleepBlocksStart, sleepUnsettled } from './sleep/store.ts';
 import { startSession } from './start.ts';
 
 type EnsureDeps = {
   sessions: () => Session[];
   /** Sessions whose agent runs, and sessions that exist while their agent's pane is gone. */
-  observe: () => Promise<{ live: Set<string>; agentGone: Set<string>; uncertain?: Set<string> }>;
+  observe: () => Promise<{
+    live: Set<string>;
+    agentGone: Set<string>;
+    uncertain?: Set<string>;
+  }>;
   /** Optional predicate for intentionally sleeping sessions skipped before followFork/retire/start. */
   shouldSkip?: (s: Session) => boolean;
   /** Take down a session whose agent is gone, so it can be started again. */
@@ -84,17 +91,48 @@ export async function startHealed(
   await start(name, dir);
 }
 
+/**
+ * Point the registry at the conversation the session lives in now.
+ *
+ * Not while the session is being woken: its sleep record is kept under the conversation it slept
+ * with, and moving the registration then takes the record away from the wake that is waiting on it.
+ * The next pass follows the same move once the session is up.
+ */
+export async function followConversation(m: MachineConfig, s: Session): Promise<Session> {
+  const next = forkedUuid(s, m, loadSessions(m));
+  if (next === null) return s;
+  return withNativeAdmission(m, s, async () => {
+    const fresh = findSession(loadSessions(m), s.name) ?? s;
+    if (fresh.archived || fresh.uuid !== s.uuid || sleepUnsettled(m, fresh)) return fresh;
+    log.info({
+      msg: 'follow fork: conversation moved — re-pinning',
+      name: fresh.name,
+      from: fresh.uuid,
+      to: next,
+    });
+    await updateSessionUuid(m, fresh.name, next);
+    return { ...fresh, uuid: next };
+  });
+}
+
 /** One heal pass over this machine's sessions: start what is down, follow forks, and take down a
  *  session kept alive by another window after its agent died. The daemon runs it every `ensureInterval` (30 s by default). */
 export async function healOnce(): Promise<void> {
   const m = loadMachineConfig(); // fresh
   await backfillRegistrationGenerations(m).catch((error: unknown) => {
-    log.warn({ msg: 'heal: could not backfill registration generations', err: String(error) });
+    log.warn({
+      msg: 'heal: could not backfill registration generations',
+      err: String(error),
+    });
   });
   for (const s of loadSessions(m)) {
     if (s.archived) continue;
     await reconcileSleepRecord(m, s).catch((error: unknown) => {
-      log.warn({ msg: 'heal: could not reconcile sleep record', name: s.name, err: String(error) });
+      log.warn({
+        msg: 'heal: could not reconcile sleep record',
+        name: s.name,
+        err: String(error),
+      });
     });
   }
   await ensureOnce({
@@ -102,25 +140,13 @@ export async function healOnce(): Promise<void> {
     observe: () => observeSessionHostLiveness(m), // direct supervisors + one tmux fork per tick
     shouldSkip: (s) => sleepBlocksStart(m, s),
     retire: async (name) => {
-      log.warn({ msg: 'heal: agent pane gone while the session lived on — taking it down', name });
+      log.warn({
+        msg: 'heal: agent pane gone while the session lived on — taking it down',
+        name,
+      });
       await stopSessionHost(m, name);
     },
-    followFork: async (s) => {
-      const next = forkedUuid(s, m, loadSessions(m));
-      if (next === null) return s;
-      return withNativeAdmission(m, s, async () => {
-        const fresh = findSession(loadSessions(m), s.name) ?? s;
-        if (fresh.archived || sleepBlocksStart(m, fresh)) return fresh;
-        log.info({
-          msg: 'follow fork: conversation moved — re-pinning',
-          name: fresh.name,
-          from: fresh.uuid,
-          to: next,
-        });
-        await updateSessionUuid(m, fresh.name, next);
-        return { ...fresh, uuid: next };
-      });
-    },
+    followFork: (s) => followConversation(m, s),
     start: (name, dir) => startHealed(m, name, dir),
   });
 }

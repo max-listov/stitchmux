@@ -19,7 +19,10 @@ export class AntigravityInputReceipts {
     private readonly session: Session,
   ) {}
 
-  record(turnId: string, outcome?: RuntimeInput['terminal'] | 'uncertain'): Promise<void> {
+  record(
+    turnId: string,
+    outcome?: RuntimeInput['terminal'] | 'uncertain',
+  ): Promise<void> {
     this.pending = this.pending.then(async () => {
       const input = readRuntimeInput(this.machine, this.session);
       if (
@@ -31,7 +34,10 @@ export class AntigravityInputReceipts {
         return;
       if (outcome === 'uncertain') {
         if (input.phase === 'dispatching') {
-          await writeRuntimeInput(this.machine, this.session, { ...input, phase: 'uncertain' });
+          await writeRuntimeInput(this.machine, this.session, {
+            ...input,
+            phase: 'uncertain',
+          });
         }
         return;
       }

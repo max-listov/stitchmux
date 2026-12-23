@@ -21,7 +21,9 @@ export const CustomInputMetadataSchema = z
   .strict();
 
 /** Canonical history holds owner attachment identities, never paths or inline secret bytes. */
-export function customInputParts(input: Pick<RuntimeInput, 'text' | 'images'>): AgentMessagePart[] {
+export function customInputParts(
+  input: Pick<RuntimeInput, 'text' | 'images'>,
+): AgentMessagePart[] {
   return [
     { type: 'text', text: input.text },
     ...(input.images ?? []).map(

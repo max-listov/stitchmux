@@ -21,7 +21,8 @@ export type AntigravityVersionProbe =
   | { ok: false; reason: 'timeout' | 'exec-failed' | 'unparseable'; detail: string };
 
 export type AntigravityAcpHelpProbe =
-  { ok: true; stdout: string } | { ok: false; reason: 'timeout' | 'exec-failed'; detail: string };
+  | { ok: true; stdout: string }
+  | { ok: false; reason: 'timeout' | 'exec-failed'; detail: string };
 
 interface CachedVersion {
   stamp: string;
@@ -64,7 +65,9 @@ function writeDiskVersionCache(executable: string, stamp: string, version: strin
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     let entries: Record<string, { stamp: string; version: string }> = {};
     try {
-      const parsed = VersionDiskCacheSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+      const parsed = VersionDiskCacheSchema.safeParse(
+        JSON.parse(readFileSync(file, 'utf8')),
+      );
       if (parsed.success) entries = parsed.data;
     } catch {
       // Missing or corrupt cache is rebuilt from the fresh probe.
@@ -176,7 +179,9 @@ export function antigravityDirFlags(dataDir: string, home = HOME): string[] {
 }
 
 /** Resolve the configured `agy` binary path, if present on disk. */
-export function antigravityBin(m: Pick<MachineConfig, 'antigravityBin'>): string | undefined {
+export function antigravityBin(
+  m: Pick<MachineConfig, 'antigravityBin'>,
+): string | undefined {
   if (m.antigravityBin && existsSync(m.antigravityBin)) return m.antigravityBin;
   return undefined;
 }
@@ -197,7 +202,9 @@ export function supportsAntigravityVersion(
   return version !== null && compareSemver(version, minVersion) >= 0;
 }
 
-function definedEnv(source: Readonly<Record<string, string | undefined>>): Record<string, string> {
+function definedEnv(
+  source: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(source)) {
     if (value !== undefined) out[key] = value;
@@ -388,9 +395,11 @@ export async function antigravityAvailability(
   timeoutMs?: number,
 ): Promise<AntigravityAvailability> {
   const executable = antigravityBin(m);
-  if (!executable) return { availability: 'unavailable', reason: 'runtime-not-configured' };
+  if (!executable)
+    return { availability: 'unavailable', reason: 'runtime-not-configured' };
   const probe = await readAntigravityVersion(executable, timeoutMs);
-  if (!probe.ok) return { availability: 'unavailable', reason: 'runtime-version-probe-failed' };
+  if (!probe.ok)
+    return { availability: 'unavailable', reason: 'runtime-version-probe-failed' };
   if (compareSemver(probe.version, ANTIGRAVITY_MIN_VERSION) < 0)
     return { availability: 'unavailable', reason: 'runtime-version-unsupported' };
   if (!antigravityAuthPresent(m))
@@ -412,9 +421,12 @@ export async function preflightAntigravity(
   opts: PreflightAntigravityOptions = {},
 ): Promise<string> {
   if (flags.length > 0)
-    throw new Error('Antigravity native launch accepts typed configuration, not caller flags');
+    throw new Error(
+      'Antigravity native launch accepts typed configuration, not caller flags',
+    );
   const executable = antigravityBin(m);
-  if (!executable) throw new Error('Antigravity CLI (agy) is not configured on this host');
+  if (!executable)
+    throw new Error('Antigravity CLI (agy) is not configured on this host');
   const minVersion = opts.minVersion ?? ANTIGRAVITY_MIN_VERSION;
   const probe = await readAntigravityVersion(executable, opts.timeoutMs);
   if (!probe.ok)

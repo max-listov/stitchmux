@@ -33,6 +33,7 @@ import {
   communicationAuthorization,
   communicationAuthorizationFile,
 } from './communication-fixture.ts';
+import { present } from './helpers/present.ts';
 import { makeChatMessage, makeMachine, makeSession } from './helpers.ts';
 
 const roots: string[] = [];
@@ -52,14 +53,21 @@ function fixture() {
   const path = join(root, 'machine.json');
   writeFileSync(path, JSON.stringify(machine));
   writeFileSync(sessionsPath(machine), `${JSON.stringify(session)}\n`);
-  const env: Record<string, string | undefined> = { ...process.env, STITCHMUX_CONFIG: path };
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    STITCHMUX_CONFIG: path,
+  };
   delete env.STITCHMUX_SESSION;
   delete env.STITCHMUX_CHAT_CREDENTIAL;
   delete env.CODEX_THREAD_ID;
   delete env.CODEX_SESSION_ID;
   delete env.CODEX_APP_TOOLS_PIPE_PATH;
   delete env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE;
-  async function run(args: string[], envelope?: unknown, command: 'msg' | 'relay' = 'msg') {
+  async function run(
+    args: string[],
+    envelope?: unknown,
+    command: 'msg' | 'relay' = 'msg',
+  ) {
     const file = envelope === undefined ? 'msg.ts' : 'receive-chat.ts';
     const invocation =
       command === 'relay'
@@ -95,7 +103,9 @@ test('local, role, exact App and fleet-prefixed addresses refuse before routing 
   ]) {
     const result = await f.run([address, 'must not be sent']);
     expect(result.code).toBe(1);
-    expect(result.stderr).toContain('--communication-authorization <JSON file> is required');
+    expect(result.stderr).toContain(
+      '--communication-authorization <JSON file> is required',
+    );
     expect(loadLedger(f.machine)).toEqual([]);
     expect(loadOutbox(f.machine)).toEqual([]);
   }
@@ -116,7 +126,10 @@ test('local, role, exact App and fleet-prefixed addresses refuse before routing 
 test('malformed file and duplicate flags refuse without leaking quotes; owner and cancel are exempt', async () => {
   const f = fixture();
   const bad = join(f.root, 'bad.json');
-  writeFileSync(bad, JSON.stringify({ ...communicationAuthorization, sourceMessageRef: '' }));
+  writeFileSync(
+    bad,
+    JSON.stringify({ ...communicationAuthorization, sourceMessageRef: '' }),
+  );
   const invalid = await f.run(['worker', 'text', '--communication-authorization', bad]);
   expect(invalid.code).toBe(1);
   expect(invalid.stderr).toContain('invalid communication authorization');
@@ -149,7 +162,9 @@ test('relay to a session cannot bypass message admission', async () => {
   const args = ['owner/specialist', '--task', 'relay-test', 'answer'];
   const refused = await f.run(args, undefined, 'relay');
   expect(refused.code).toBe(1);
-  expect(refused.stderr).toContain('--communication-authorization <JSON file> is required');
+  expect(refused.stderr).toContain(
+    '--communication-authorization <JSON file> is required',
+  );
   expect(loadLedger(f.machine)).toHaveLength(1);
   expect(
     (
@@ -161,7 +176,10 @@ test('relay to a session cannot bypass message admission', async () => {
     ).code,
   ).toBe(0);
   expect(loadLedger(f.machine)).toHaveLength(2);
-  expect(loadLedger(f.machine)[1]).toMatchObject({ body: 'answer', communicationAuthorization });
+  expect(loadLedger(f.machine)[1]).toMatchObject({
+    body: 'answer',
+    communicationAuthorization,
+  });
 });
 
 test('authenticated remote receiver rejects missing evidence and self-attested human bypass', async () => {
@@ -201,13 +219,18 @@ test('authenticated remote receiver rejects missing evidence and self-attested h
   });
   expect(conflict.code).toBe(1);
   expect(loadLedger(f.machine)).toHaveLength(1);
-  expect(loadLedger(f.machine)[0]?.communicationAuthorization).toEqual(communicationAuthorization);
+  expect(loadLedger(f.machine)[0]?.communicationAuthorization).toEqual(
+    communicationAuthorization,
+  );
 });
 
 test('remote reception retains a resolved continuation and rejects an unresolved one', async () => {
   const f = fixture();
   const to = managedPeer('host-a', f.session);
-  const from = managedPeer('host-b', makeSession({ uuid: crypto.randomUUID(), name: 'sender' }));
+  const from = managedPeer(
+    'host-b',
+    makeSession({ uuid: crypto.randomUUID(), name: 'sender' }),
+  );
   const openingReceipt = requireOriginatingBasis(
     from,
     to,
@@ -243,10 +266,15 @@ test('remote reception retains a resolved continuation and rejects an unresolved
   expect((await f.run([], message)).code).toBe(0);
   expect((await f.run([], message)).code).toBe(0);
   expect(loadLedger(f.machine)).toHaveLength(1);
-  expect(loadLedger(f.machine)[0]?.communicationReceipt).toEqual(opening.communicationReceipt);
+  expect(loadLedger(f.machine)[0]?.communicationReceipt).toEqual(
+    opening.communicationReceipt,
+  );
   const conflict = {
     ...message,
-    communicationReceipt: { ...message.communicationReceipt, rootMessageId: crypto.randomUUID() },
+    communicationReceipt: {
+      ...message.communicationReceipt,
+      rootMessageId: crypto.randomUUID(),
+    },
   };
   expect((await f.run([], conflict)).code).toBe(1);
 });
@@ -298,7 +326,9 @@ test('a successful send names its own letter, and that value is accepted verbati
   expect(listed.code).toBe(0);
   expect(listed.stdout).toContain(ref);
   const asJson = await f.run(['sent', 'receipt-check', '--json']);
-  const rows = JSON.parse(asJson.stdout).sent as { ref: string; id: string; task: string }[];
+  const rows = z
+    .array(z.looseObject({ ref: z.string(), id: z.string(), task: z.string() }))
+    .parse(JSON.parse(asJson.stdout).sent);
   expect(rows.map((row) => row.ref)).toContain(ref);
   expect(rows.every((row) => row.task === 'receipt-check')).toBe(true);
 });
@@ -335,7 +365,10 @@ test('a fabricated reference is refused for having no record, not for being unre
 
 test('a letter still held for retry is listed with its state and WITHOUT a reference', async () => {
   const f = fixture();
-  const away = managedPeer('host-b', makeSession({ uuid: crypto.randomUUID(), name: 'peer' }));
+  const away = managedPeer(
+    'host-b',
+    makeSession({ uuid: crypto.randomUUID(), name: 'peer' }),
+  );
   const envelope = buildEnvelope(cliPrincipal('host-a'), away, 'queued abroad', {
     task: 'held-check',
     communicationAuthorization,
@@ -352,11 +385,11 @@ test('a letter still held for retry is listed with its state and WITHOUT a refer
     envelope,
     result: { ok: false, detail: 'transport failed' },
   });
-  const held = JSON.parse((await f.run(['sent', 'held-check', '--json'])).stdout).sent as {
-    ref: string | null;
-    state: string;
-    id: string;
-  }[];
+  const held = z
+    .array(
+      z.looseObject({ ref: z.string().nullable(), state: z.string(), id: z.string() }),
+    )
+    .parse(JSON.parse((await f.run(['sent', 'held-check', '--json'])).stdout).sent);
   expect(held).toHaveLength(1);
   expect(held[0]?.state).toBe('held');
   // The id is the sender's own record and stays visible; the REFERENCE is what a letter that never
@@ -370,10 +403,9 @@ test('a letter still held for retry is listed with its state and WITHOUT a refer
 
   // CONTROL, the other direction: the same row once transit settles it. Nothing else changes.
   appendOutboxAck(f.machine, envelope.id);
-  const delivered = JSON.parse((await f.run(['sent', 'held-check', '--json'])).stdout).sent as {
-    ref: string | null;
-    state: string;
-  }[];
+  const delivered = z
+    .array(z.looseObject({ ref: z.string().nullable(), state: z.string() }))
+    .parse(JSON.parse((await f.run(['sent', 'held-check', '--json'])).stdout).sent);
   expect(delivered[0]?.state).toBe('accepted');
   expect(delivered[0]?.ref).toBe(`${away.threadId}#${envelope.id}`);
 });
@@ -382,14 +414,14 @@ test('a program that sends a letter is answered with one line: the receipt of th
   const f = fixture();
   const authorized = ['--communication-authorization', communicationAuthorizationFile];
   const receiptSchema = z.fromJSONSchema(
-    (JSON.parse((await f.run(['--schema'])).stdout) as { receipt: never }).receipt,
+    JSON.parse((await f.run(['--schema'])).stdout).receipt,
   );
   const send = async (args: string[]) => {
     const result = await f.run([...args, '--json']);
     const lines = result.stdout.split('\n').filter((line) => line !== '');
     // Exactly one line, and it is the receipt: nothing a person would be told is mixed into it.
     expect({ lines: lines.length, said: result.stderr }).toMatchObject({ lines: 1 });
-    const receipt = SendReceiptSchema.parse(JSON.parse(lines[0] as string));
+    const receipt = SendReceiptSchema.parse(JSON.parse(present(lines[0], 'lines[0]')));
     expect(receiptSchema.safeParse(receipt).success).toBe(true);
     return { ...result, receipt };
   };
@@ -412,9 +444,11 @@ test('a program that sends a letter is answered with one line: the receipt of th
     note: null,
     preview: 'the heron plan',
   });
-  expect(accepted.receipt.ref).toContain(inLedger?.id as string);
+  expect(accepted.receipt.ref).toContain(present(inLedger?.id, 'inLedger?.id'));
   // The same letter, in the same shape, when the sender looks back.
-  const listed = SentListSchema.parse(JSON.parse((await f.run(['sent', '--json'])).stdout));
+  const listed = SentListSchema.parse(
+    JSON.parse((await f.run(['sent', '--json'])).stdout),
+  );
   const { from: _from, notBefore: _notBefore, note: _note, ...letter } = accepted.receipt;
   expect(listed.sent).toEqual([letter]);
 
@@ -441,7 +475,9 @@ test('a program that sends a letter is answered with one line: the receipt of th
   // A refusal is not a receipt, and the other verbs do not pretend to have one.
   const refused = await f.run(['host-a:nobody', 'text', '--json', ...authorized]);
   expect([refused.code, refused.stdout]).toEqual([1, '']);
-  expect((await f.run(['pending', '--json'])).stderr).toContain("--json answers a send and 'sent'");
+  expect((await f.run(['pending', '--json'])).stderr).toContain(
+    "--json answers a send and 'sent'",
+  );
   // A person is still told in sentences.
   const person = await f.run(['host-a:worker', 'plain', ...authorized]);
   expect(person.stdout).toContain('sent ');
@@ -450,7 +486,10 @@ test('a program that sends a letter is answered with one line: the receipt of th
 
 test('a letter refused for good is listed as refused, is not retried and offers no reference', async () => {
   const f = fixture();
-  const away = managedPeer('host-b', makeSession({ uuid: crypto.randomUUID(), name: 'peer' }));
+  const away = managedPeer(
+    'host-b',
+    makeSession({ uuid: crypto.randomUUID(), name: 'peer' }),
+  );
   const envelope = buildEnvelope(cliPrincipal('host-a'), away, 'never welcome', {
     task: 'refused-check',
     communicationAuthorization,
@@ -468,10 +507,12 @@ test('a letter refused for good is listed as refused, is not retried and offers 
     result: { ok: false, detail: 'transport failed' },
   });
   const listed = async () =>
-    SentListSchema.parse(JSON.parse((await f.run(['sent', 'refused-check', '--json'])).stdout))
-      .sent[0];
+    SentListSchema.parse(
+      JSON.parse((await f.run(['sent', 'refused-check', '--json'])).stdout),
+    ).sent[0];
   const pending = () =>
-    retryCandidates(loadOutbox(f.machine), loadOutboxSettled(f.machine), Date.now()).length;
+    retryCandidates(loadOutbox(f.machine), loadOutboxSettled(f.machine), Date.now())
+      .length;
   expect([(await listed())?.state, pending()]).toEqual(['held', 1]);
   // The far side said no for good: settled, so nothing more is tried — and it was not delivered,
   // so the look back does not call it accepted or hand out a reference to continue it by.
@@ -563,14 +604,23 @@ test('a letter sent through the client is answered with the receipt stitchmux ms
     // it is: a program on the control socket is this machine's service, the command its command
     // line — an agent's session is the same managed sender on both roads. Every other field is
     // the same.
-    const same = ({ id: _id, ref: _ref, ts: _ts, from: _from, ...rest }: typeof byClient) => rest;
+    const same = ({
+      id: _id,
+      ref: _ref,
+      ts: _ts,
+      from: _from,
+      ...rest
+    }: typeof byClient) => rest;
     expect(same(byClient)).toEqual(same(byCommand));
     expect([byClient.from, byCommand.from]).toEqual([
       'stitchmux/service@host-a',
       'stitchmux/cli@host-a',
     ]);
     expect(byClient).toMatchObject({ state: 'accepted', task: 'kestrel', note: null });
-    expect(loadLedger(f.machine).map((row) => row?.id)).toEqual([byClient.id, byCommand.id]);
+    expect(loadLedger(f.machine).map((row) => row?.id)).toEqual([
+      byClient.id,
+      byCommand.id,
+    ]);
 
     // A letter that cannot be sent is refused with the sentence the command says, and not written.
     await expect(
@@ -603,7 +653,11 @@ test('a letter sent through the client is answered with the receipt stitchmux ms
 test("a letter to another machine spends the caller's time, not twenty seconds a hop", async () => {
   const root = mkdtempSync('/tmp/stitchmux-letter-budget-');
   roots.push(root);
-  const machine = makeMachine({ stateDir: root, rcPrefix: 'host-a', fleet: { 'host-b': 'b' } });
+  const machine = makeMachine({
+    stateDir: root,
+    rcPrefix: 'host-a',
+    fleet: { 'host-b': 'b' },
+  });
   const asked: number[] = [];
   const run: typeof runPeer = async (_m, _machine, _alias, _argv, opts) => {
     asked.push(opts?.timeoutMs ?? -1);

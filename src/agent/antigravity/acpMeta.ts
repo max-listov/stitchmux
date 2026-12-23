@@ -3,7 +3,11 @@ import type { AcpDriverConfig } from 'stitchkit/agent-executor/acp';
 import type { ToolLocation } from '../../content/toolSchema.ts';
 import type { DelegatedAntigravityOptions } from '../../delegation/antigravity.ts';
 import { RUNTIME_IMAGE_BYTES } from '../../runtime/capabilities.ts';
-import { mergeMcpServers, readMcpOverlay, toAcpMcpServers } from '../../runtime/mcpOverlay.ts';
+import {
+  mergeMcpServers,
+  readMcpOverlay,
+  toAcpMcpServers,
+} from '../../runtime/mcpOverlay.ts';
 import {
   createSessionProcessSandbox,
   declaredSessionEnvKeys,
@@ -16,15 +20,12 @@ import type {
 import type { SandboxPolicy } from '../../runtime/sandboxSchema.ts';
 import { readSelection } from '../../runtime/selection.ts';
 import { readRuntimeMode, shouldRestoreMode } from '../../runtime/sessionMode.ts';
-import type {
-  PermissionMode as LaunchPermissionMode,
-  MachineConfig,
-  Session,
-} from '../../types.ts';
+import type { MachineConfig, PermissionMode, Session } from '../../types.ts';
 import { UID } from '../../util/home.ts';
+import { isRecord } from '../../util/record.ts';
 import { clipUtf8, redactInlineSecrets } from '../../util/redactText.ts';
 import { resolvePermissionMode } from '../claude/launch.ts';
-import { isRecord, str } from '../transcript/normalize.ts';
+import { str } from '../transcript/normalize.ts';
 import { buildAntigravityProcessEnv } from './envHygiene.ts';
 import { antigravityAcpArgs, toAcpMode } from './preflight.ts';
 import { antigravityStdoutLineFilter } from './stdoutFilter.ts';
@@ -50,7 +51,9 @@ export function extractAcpToolMeta(
   const antigravityMeta =
     rawMeta && isRecord(rawMeta.antigravity) ? rawMeta.antigravity : undefined;
   const swarm =
-    antigravityMeta && isRecord(antigravityMeta.swarm) ? antigravityMeta.swarm : undefined;
+    antigravityMeta && isRecord(antigravityMeta.swarm)
+      ? antigravityMeta.swarm
+      : undefined;
   let locations: ToolLocation[] | undefined;
   if (Array.isArray(data.locations)) {
     const parsed: ToolLocation[] = [];
@@ -183,7 +186,9 @@ export function buildAcpPendingRequest(
     const labels = deduplicateOptionLabels(boundedOptions);
     const reason = (delta.prompt ?? (delta.toolName || 'Input required')).slice(0, 2_048);
     const header = (
-      delta.toolName && delta.toolName !== reason && !delta.toolName.startsWith('interaction_')
+      delta.toolName &&
+      delta.toolName !== reason &&
+      !delta.toolName.startsWith('interaction_')
         ? delta.toolName
         : 'Question'
     ).slice(0, 256);
@@ -261,7 +266,9 @@ export function buildAcpUsageRecord(delta: Extract<ExecutorDelta, { type: 'usage
     cachedInputTokens,
     cacheCreationInputTokens,
     reasoningOutputTokens,
-    ...(delta.costUsd === undefined ? {} : { costValue: delta.costUsd, costCurrency: 'USD' }),
+    ...(delta.costUsd === undefined
+      ? {}
+      : { costValue: delta.costUsd, costCurrency: 'USD' }),
   };
   return {
     body,
@@ -281,7 +288,10 @@ export function buildAcpContextUsage(
   delta: Extract<ExecutorDelta, { type: 'context-usage' }>,
 ): NonNullable<NativeSnapshot['contextUsage']> | null {
   if (delta.windowTokens <= 0) return null;
-  const percent = Math.min(100, Math.round((delta.usedTokens / delta.windowTokens) * 1000) / 10);
+  const percent = Math.min(
+    100,
+    Math.round((delta.usedTokens / delta.windowTokens) * 1000) / 10,
+  );
   return {
     usedTokens: delta.usedTokens,
     limitTokens: delta.windowTokens,
@@ -302,7 +312,7 @@ export function buildAcpContextUsage(
  * without `allowEscalatedUnderRoot`, escalated modes are downgraded via `resolvePermissionMode`.
  */
 export function configuredAntigravityAcpMode(
-  configured: LaunchPermissionMode,
+  configured: PermissionMode,
   isRoot = UID === 0,
   allowEscalatedUnderRoot = false,
 ): string | undefined {
@@ -357,7 +367,16 @@ export function buildAntigravityDriverConfig(input: {
     event: Parameters<NonNullable<AcpDriverConfig['onPermissionRequest']>>[0],
   ) => Promise<void> | void;
 }): AcpDriverConfig {
-  const { m, session, executable, dirFlags, dataDir, extraEnv, delegated, sandboxProfile } = input;
+  const {
+    m,
+    session,
+    executable,
+    dirFlags,
+    dataDir,
+    extraEnv,
+    delegated,
+    sandboxProfile,
+  } = input;
   const savedMode = delegated === null ? readRuntimeMode(m, session) : null;
   const hasSavedModeForGeneration =
     savedMode !== null &&
@@ -365,7 +384,9 @@ export function buildAntigravityDriverConfig(input: {
     savedMode.phase === 'complete' &&
     savedMode.generation === session.registrationGeneration;
   const allowBypassFlag =
-    delegated === null && sandboxProfile === undefined && input.dangerouslySkipPermissions === true;
+    delegated === null &&
+    sandboxProfile === undefined &&
+    input.dangerouslySkipPermissions === true;
   const desiredMode =
     delegated !== null
       ? undefined
@@ -391,7 +412,9 @@ export function buildAntigravityDriverConfig(input: {
       : session.modelSelection?.effort;
   const overlayMcp = delegated === null ? readMcpOverlay(m, session) : null;
   const mergedMcp =
-    delegated === null ? mergeMcpServers(m.antigravityMcpServers, overlayMcp ?? undefined) : [];
+    delegated === null
+      ? mergeMcpServers(m.antigravityMcpServers, overlayMcp ?? undefined)
+      : [];
   const sandbox =
     sandboxProfile === undefined
       ? undefined

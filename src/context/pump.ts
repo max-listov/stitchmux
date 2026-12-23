@@ -59,7 +59,12 @@ export async function observeContextCompletion(
         row.generation === generation &&
         ['dispatching', 'running', 'uncertain'].includes(row.state),
     );
-    if (operation && completionId !== undefined && completionId === operation.markerBefore) return;
+    if (
+      operation &&
+      completionId !== undefined &&
+      completionId === operation.markerBefore
+    )
+      return;
     if (
       !operation &&
       (completionId === undefined ||
@@ -73,7 +78,8 @@ export async function observeContextCompletion(
       operation.updatedAt = Date.now();
       operation.revision = journal.revision;
     }
-    if (completionId !== undefined) journal.lastCompletion = { generation, id: completionId };
+    if (completionId !== undefined)
+      journal.lastCompletion = { generation, id: completionId };
     await persist();
   });
 }
@@ -88,7 +94,8 @@ export async function observeContextFailure(
 ): Promise<void> {
   await withContextJournal(m, s, async (journal, persist) => {
     const operation = journal.operations.find(
-      (row) => row.generation === generation && ['dispatching', 'running'].includes(row.state),
+      (row) =>
+        row.generation === generation && ['dispatching', 'running'].includes(row.state),
     );
     if (!operation) return;
     operation.state = 'rejected';
@@ -114,7 +121,10 @@ async function history(
     const page = NativeHistoryPageSchema.parse(
       await api.history(
         request.query,
-        AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, request.expiresAt - Date.now()))]),
+        AbortSignal.any([
+          signal,
+          AbortSignal.timeout(Math.max(1, request.expiresAt - Date.now())),
+        ]),
       ),
     );
     if (page.revision !== revision || readContextJournal(m, s).revision !== revision)
@@ -156,7 +166,13 @@ export async function applyContextCommands(
       try {
         const marker = await api.compactionMarker(signal);
         if (marker !== null && marker !== active.markerBefore) {
-          await observeContextCompletion(m, s, active.generation, marker, publishBoundary);
+          await observeContextCompletion(
+            m,
+            s,
+            active.generation,
+            marker,
+            publishBoundary,
+          );
           return;
         }
       } catch (error) {
@@ -164,7 +180,9 @@ export async function applyContextCommands(
       }
       if (active.generation !== generation)
         await withContextJournal(m, s, async (journal, persist) => {
-          const row = journal.operations.find((item) => item.operationId === active.operationId);
+          const row = journal.operations.find(
+            (item) => item.operationId === active.operationId,
+          );
           if (row && row.state !== 'completed') {
             row.state = 'uncertain';
             row.updatedAt = Date.now();
@@ -182,7 +200,9 @@ export async function applyContextCommands(
       status.snapshot.pendingRequests.length !== 0
     ) {
       await withContextJournal(m, s, async (journal, persist) => {
-        const row = journal.operations.find((item) => item.operationId === active.operationId);
+        const row = journal.operations.find(
+          (item) => item.operationId === active.operationId,
+        );
         if (row?.state === 'queued') {
           row.state = 'rejected';
           row.updatedAt = Date.now();
@@ -194,7 +214,9 @@ export async function applyContextCommands(
     const marker = await api.compactionMarker(signal);
     signal.throwIfAborted();
     await withContextJournal(m, s, async (journal, persist) => {
-      const row = journal.operations.find((item) => item.operationId === active.operationId);
+      const row = journal.operations.find(
+        (item) => item.operationId === active.operationId,
+      );
       if (row?.state !== 'queued') throw new Error('Context admission changed');
       row.state = 'dispatching';
       row.markerBefore = marker;
@@ -204,7 +226,9 @@ export async function applyContextCommands(
     try {
       await api.compact(signal);
       await withContextJournal(m, s, async (journal, persist) => {
-        const row = journal.operations.find((item) => item.operationId === active.operationId);
+        const row = journal.operations.find(
+          (item) => item.operationId === active.operationId,
+        );
         if (row?.state === 'dispatching') {
           row.state = 'running';
           row.updatedAt = Date.now();
@@ -214,7 +238,9 @@ export async function applyContextCommands(
     } catch (error) {
       await recordRuntimeDiagnostic(m, s.name, 'native-compact', error);
       await withContextJournal(m, s, async (journal, persist) => {
-        const row = journal.operations.find((item) => item.operationId === active.operationId);
+        const row = journal.operations.find(
+          (item) => item.operationId === active.operationId,
+        );
         if (row?.state === 'dispatching') {
           row.state = 'uncertain';
           row.updatedAt = Date.now();

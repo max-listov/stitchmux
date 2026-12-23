@@ -11,12 +11,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { shimContents } from '../src/boot/installedApp.ts';
+import { controlNativeStreamFrame } from '../src/control/schema/nativeStreamContract.ts';
 import {
   ControlNativeStreamFrameSchema,
-  controlNativeStreamFrame,
   createStitchMuxNativeStreamProfile,
-} from '../src/control/schema/nativeStreamContract.ts';
-import { replaceBundle } from '../src/release/update.ts';
+} from '../src/control/schema/nativeStreamWire.ts';
 import { makePeer } from './helpers.ts';
 
 function bundle(path: string, sequence: number): void {
@@ -49,7 +48,10 @@ async function firstFrame(executable: string) {
   const child = Bun.spawn([profile.bin, ...profile.argv], {
     env: profile.env.set,
     stdin: new TextEncoder().encode(
-      JSON.stringify({ target: makePeer({ agent: 'codex', session: 'agent-a' }), cursor: null }),
+      JSON.stringify({
+        target: makePeer({ agent: 'codex', session: 'agent-a' }),
+        cursor: null,
+      }),
     ),
     stdout: 'pipe',
     stderr: 'pipe',
@@ -76,16 +78,18 @@ test('standard installed executable runs the native profile with an empty enviro
     const installed = await firstFrame(executable);
     expect(JSON.parse(installed.data).sequence).toBe(1);
 
-    const candidate = join(root, 'candidate');
-    bundle(candidate, 2);
-    await replaceBundle(candidate, app);
+    copyFileSync(app, `${app}.bak`);
+    bundle(app, 2);
     expect(JSON.parse((await firstFrame(executable)).data).sequence).toBe(2);
 
     copyFileSync(`${app}.bak`, app);
     expect(JSON.parse((await firstFrame(executable)).data).sequence).toBe(1);
     expect(readFileSync(executable, 'utf8')).toStartWith('#!/bin/sh\n');
     expect(shimContents()).toStartWith('#!/bin/sh\n');
-    expect(createStitchMuxNativeStreamProfile(executable).env).toEqual({ inherit: [], set: {} });
+    expect(createStitchMuxNativeStreamProfile(executable).env).toEqual({
+      inherit: [],
+      set: {},
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

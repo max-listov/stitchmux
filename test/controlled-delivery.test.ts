@@ -24,7 +24,7 @@ import { MonitoringPublisher } from '../src/monitoring/publish.ts';
 import { readRuntimeInput } from '../src/runtime/input.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
 import { tmuxArgv } from '../src/tmux/argv.ts';
-import { capturePaneStyled, newSession } from '../src/tmux/tmux.ts';
+import { capturePaneStyled, newTmuxSession } from '../src/tmux/tmux.ts';
 import { run } from '../src/util/spawn.ts';
 import { communicationAuthorization } from './communication-fixture.ts';
 import { nativeCatalogFixture } from './fixtures/native-catalog.ts';
@@ -102,17 +102,19 @@ test('controlled managed delivery: real menu hold, one provider admission, termi
   const rpc: OwnedCodexInputClient = {
     async listCollaborationModes() {
       return {
-        data: [{ name: 'Default', mode: 'default', model: null, reasoning_effort: 'medium' }],
+        data: [
+          { name: 'Default', mode: 'default', model: null, reasoning_effort: 'medium' },
+        ],
       };
     },
     async listSkills() {
       return { data: [] };
     },
     async readThread() {
-      return threadContext() as never;
+      return threadContext();
     },
     async resumeThread() {
-      return threadContext() as never;
+      return threadContext();
     },
     async listTurns() {
       return { data: [] };
@@ -175,7 +177,11 @@ test('controlled managed delivery: real menu hold, one provider admission, termi
       { mode: 0o600 },
     );
     console.log(
-      JSON.stringify({ phase, manifest, evidence: await client['message.operation'](readInput) }),
+      JSON.stringify({
+        phase,
+        manifest,
+        evidence: await client['message.operation'](readInput),
+      }),
     );
     const reader = createInterface({ input: process.stdin, output: process.stdout });
     const abort = new AbortController();
@@ -216,7 +222,7 @@ test('controlled managed delivery: real menu hold, one provider admission, termi
     await content.writer.flushPending();
     await writer.write(projection.snapshot());
     writeFileSync(state, 'menu');
-    await newSession(m, s.name, root, [
+    await newTmuxSession(m, s.name, root, [
       process.execPath,
       join(import.meta.dir, 'fixtures/controlledDeliveryPane.ts'),
       state,
@@ -249,7 +255,12 @@ test('controlled managed delivery: real menu hold, one provider admission, termi
     expect(await owner()).toBe(false);
     expect(starts).toBe(0);
     expect(
-      (await client['message.operation']({ ...readInput, messageId: crypto.randomUUID() })).outcome,
+      (
+        await client['message.operation']({
+          ...readInput,
+          messageId: crypto.randomUUID(),
+        })
+      ).outcome,
     ).toBe('unavailable');
     await pane('idle');
     expect(await owner()).toBe(true);

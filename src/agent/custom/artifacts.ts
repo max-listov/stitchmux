@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
 import { withLock } from '../../util/lock.ts';
 
-export const CUSTOM_ARTIFACT_LIMITS = {
+const CUSTOM_ARTIFACT_LIMITS = {
   maxItems: 256,
   maxBytes: 1024 * 1024,
   maxReadBytes: 64 * 1024,
@@ -40,7 +40,10 @@ export function customArtifactStore(root: string): AgentCodingArtifactStore {
           const reference = randomUUID();
           const file = await open(
             join(root, reference),
-            constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+            constants.O_WRONLY |
+              constants.O_CREAT |
+              constants.O_EXCL |
+              constants.O_NOFOLLOW,
             0o600,
           );
           try {
@@ -69,7 +72,9 @@ export function customArtifactStore(root: string): AgentCodingArtifactStore {
           (stat.mode & 0o077) !== 0
         )
           throw new Error('Custom output artifact is unavailable');
-        const data = Buffer.alloc(Math.min(input.maxBytes, Math.max(0, stat.size - input.offset)));
+        const data = Buffer.alloc(
+          Math.min(input.maxBytes, Math.max(0, stat.size - input.offset)),
+        );
         const { bytesRead } = await file.read(data, 0, data.length, input.offset);
         return { data: data.subarray(0, bytesRead), totalBytes: stat.size };
       } finally {

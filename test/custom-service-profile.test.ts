@@ -26,7 +26,9 @@ test('a session declaring a service survives the profile its own composition pro
     root: join(root, 'engine'),
     session: s,
     host,
-    provider: { create: () => fromAiSdkModel(new MockLanguageModelV4({ doStream: textStream() })) },
+    provider: {
+      create: () => fromAiSdkModel(new MockLanguageModelV4({ doStream: textStream() })),
+    },
     publish: () => undefined,
     onError: (error) => {
       throw error;
@@ -85,7 +87,12 @@ test('the retained profile admits every name the largest valid recipe can declar
     defaultModel: { provider: 'openrouter', model: 'fixture/model' },
     trustedRoots: ['/srv/fixture'],
     resources: [
-      { id: 'instruction', kind: 'instruction', path: '/srv/fixture/i.md', sha256: 'a'.repeat(64) },
+      {
+        id: 'instruction',
+        kind: 'instruction',
+        path: '/srv/fixture/i.md',
+        sha256: 'a'.repeat(64),
+      },
     ],
     tools: [
       'read_file',

@@ -3,7 +3,11 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentEngineTurn, ExecutorDelta } from 'stitchkit/agent-executor';
-import type { AcpDriver, AcpDriverConfig, AcpSession } from 'stitchkit/agent-executor/acp';
+import type {
+  AcpDriver,
+  AcpDriverConfig,
+  AcpSession,
+} from 'stitchkit/agent-executor/acp';
 import {
   buildAcpPendingRequest,
   buildAntigravityDriverConfig,
@@ -42,17 +46,26 @@ import {
   readNativeReceipt,
   writeNativeCommand,
 } from '../src/runtime/response.ts';
-import { ManagedRuntimeStatusWriter, readManagedRuntimeStatus } from '../src/runtime/status.ts';
+import {
+  ManagedRuntimeStatusWriter,
+  readManagedRuntimeStatus,
+} from '../src/runtime/status.ts';
 import { validateRuntimeLiveness } from '../src/runtime/statusFile.ts';
 import { appendSession } from '../src/session/registry.ts';
 import type { Session } from '../src/types.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
 import { publishLiveSnapshot } from './helpers/antigravityAdoptApiFixture.ts';
+import { instance, standIn } from './helpers/present.ts';
 
 function createConversationStepsDb(
   dataDir: string,
   sessionId: string,
-  rows: ReadonlyArray<{ idx: number; stepType: number; status: number | null; payload: string }>,
+  rows: ReadonlyArray<{
+    idx: number;
+    stepType: number;
+    status: number | null;
+    payload: string;
+  }>,
 ): void {
   const dir = join(dataDir, 'conversations');
   mkdirSync(dir, { recursive: true });
@@ -180,7 +193,11 @@ test('interaction_* questions, optionId/label matching, allow_always acceptForSe
 
   // Positive controls: accept either optionId (`value`) or deduplicated `label`.
   expect(
-    nativeResponseRefusal(makeInputCmd({ answer: ['opt-staging'] }), pendingQuestion, generation),
+    nativeResponseRefusal(
+      makeInputCmd({ answer: ['opt-staging'] }),
+      pendingQuestion,
+      generation,
+    ),
   ).toBeNull();
   expect(
     nativeResponseRefusal(
@@ -191,7 +208,11 @@ test('interaction_* questions, optionId/label matching, allow_always acceptForSe
   ).toBeNull();
   // Negative controls: reject unknown option and multiple selections.
   expect(
-    nativeResponseRefusal(makeInputCmd({ answer: ['unknown-opt'] }), pendingQuestion, generation),
+    nativeResponseRefusal(
+      makeInputCmd({ answer: ['unknown-opt'] }),
+      pendingQuestion,
+      generation,
+    ),
   ).toBe('answer-is-not-available');
   expect(
     nativeResponseRefusal(
@@ -267,7 +288,11 @@ test('interaction_* questions, optionId/label matching, allow_always acceptForSe
   try {
     const session: Session & { nativeSession: NonNullable<Session['nativeSession']> } = {
       ...f.session,
-      nativeSession: { runtime: 'antigravity', id: crypto.randomUUID(), version: '1.5.18' },
+      nativeSession: {
+        runtime: 'antigravity',
+        id: crypto.randomUUID(),
+        version: '1.5.18',
+      },
     };
     const content = new ContentBuffer(f.m, session, generation);
     const projection = new AntigravityProjection(f.m, session, content, generation);
@@ -276,11 +301,11 @@ test('interaction_* questions, optionId/label matching, allow_always acceptForSe
     projection.applyDelta(interactionDelta);
 
     const replies: Array<{ interactionId: string; reply: unknown }> = [];
-    const fakeAcpSession = {
+    const fakeAcpSession = standIn<AcpSession>({
       respond: async (interactionId: string, reply: unknown) => {
         replies.push({ interactionId, reply });
       },
-    } as unknown as AcpSession;
+    });
 
     const ctx = {
       m: f.m,
@@ -373,13 +398,13 @@ test('interaction_* questions, optionId/label matching, allow_always acceptForSe
     },
   });
   expect(swarmMeta?.swarm).toEqual({ member: 'worker-1', board: 'main' });
-  expect(extractToolSummary('post_message', { to: 'worker-1', body: 'sync schema' })).toBe(
-    '→ worker-1: sync schema',
-  );
+  expect(
+    extractToolSummary('post_message', { to: 'worker-1', body: 'sync schema' }),
+  ).toBe('→ worker-1: sync schema');
   expect(extractToolSummary('read_board', { channel: 'updates' })).toBe('updates');
-  expect(extractToolSummary('swarm_wait', { member: 'worker-1', timeoutSeconds: 30 })).toBe(
-    'worker-1 (30s)',
-  );
+  expect(
+    extractToolSummary('swarm_wait', { member: 'worker-1', timeoutSeconds: 30 }),
+  ).toBe('worker-1 (30s)');
 });
 
 test('AntigravityProjection propagates numeric exitCode and failed outcome on run_command results and backfills', () => {
@@ -388,7 +413,11 @@ test('AntigravityProjection propagates numeric exitCode and failed outcome on ru
     const generation = crypto.randomUUID();
     const session: Session & { nativeSession: NonNullable<Session['nativeSession']> } = {
       ...f.session,
-      nativeSession: { runtime: 'antigravity', id: crypto.randomUUID(), version: '1.5.18' },
+      nativeSession: {
+        runtime: 'antigravity',
+        id: crypto.randomUUID(),
+        version: '1.5.18',
+      },
     };
     const content = new ContentBuffer(f.m, session, generation);
     const projection = new AntigravityProjection(f.m, session, content, generation);
@@ -473,7 +502,8 @@ test('AntigravityProjection propagates numeric exitCode and failed outcome on ru
       callId: 'call-backfill',
       toolName: 'run_command',
       outcome: 'succeeded',
-      output: 'Completed At: 2026-12-10T00:00:01Z\nCommand exited with code 127.\nnot found',
+      output:
+        'Completed At: 2026-12-10T00:00:01Z\nCommand exited with code 127.\nnot found',
     });
 
     const records = content.snapshot().records;
@@ -482,7 +512,10 @@ test('AntigravityProjection propagates numeric exitCode and failed outcome on ru
 
     expect(findTool('call-fail')).toMatchObject({ outcome: 'failed', exitCode: 2 });
     expect(findTool('call-ok')).toMatchObject({ outcome: 'succeeded', exitCode: 0 });
-    expect(findTool('call-spoof')).toMatchObject({ outcome: 'succeeded', exitCode: null });
+    expect(findTool('call-spoof')).toMatchObject({
+      outcome: 'succeeded',
+      exitCode: null,
+    });
     expect(findTool('call-backfill')).toMatchObject({ outcome: 'failed', exitCode: 127 });
   } finally {
     rmSync(f.dir, { recursive: true, force: true });
@@ -529,11 +562,15 @@ test('pre-admission startupPhase survives status.json validation and projects to
 
     // Negative control 1: connected: true without nativeSession is still identity-mismatch.
     await writer.write({ ...baseSnapshot, connected: true, reason: null });
-    expect(readManagedRuntimeStatus(f.m, f.session, now).reason).toBe('identity-mismatch');
+    expect(readManagedRuntimeStatus(f.m, f.session, now).reason).toBe(
+      'identity-mismatch',
+    );
 
     // Negative control 2: connected: false with reason !== 'starting' without nativeSession is still identity-mismatch.
     await writer.write({ ...baseSnapshot, connected: false, reason: 'stopped' });
-    expect(readManagedRuntimeStatus(f.m, f.session, now).reason).toBe('identity-mismatch');
+    expect(readManagedRuntimeStatus(f.m, f.session, now).reason).toBe(
+      'identity-mismatch',
+    );
 
     // Negative control 3: dead producer never retains startupPhase.
     await writer.write({ ...baseSnapshot, pid: 999_999, providerPid: 999_999 });
@@ -578,7 +615,7 @@ test('AntigravityOwner wires startupPhase, two-stage stopState, watchPromptOutco
     const queueRef: { current: DeltaQueue | null } = { current: null };
     let closeCalls = 0;
 
-    const fakeDriverFactory = ((config: AcpDriverConfig): AcpDriver => {
+    const fakeDriverFactory = (config: AcpDriverConfig): AcpDriver => {
       capturedConfig = config;
       return {
         engine: 'acp',
@@ -675,7 +712,7 @@ test('AntigravityOwner wires startupPhase, two-stage stopState, watchPromptOutco
           return session;
         },
       };
-    }) as typeof import('stitchkit/agent-executor/acp').createAcpDriver;
+    };
 
     let clockMs = 1_000_000;
     const watchdog = new AntigravityPromptWatchdog({
@@ -685,10 +722,18 @@ test('AntigravityOwner wires startupPhase, two-stage stopState, watchPromptOutco
       now: () => clockMs,
     });
 
-    owner = new AntigravityOwner(f.m, f.session, async () => undefined, fakeDriverFactory, 50, 10, {
-      promptWatchdog: watchdog,
-      stopUnresponsiveMs: 40,
-    });
+    owner = new AntigravityOwner(
+      f.m,
+      f.session,
+      async () => undefined,
+      fakeDriverFactory,
+      50,
+      10,
+      {
+        promptWatchdog: watchdog,
+        stopUnresponsiveMs: 40,
+      },
+    );
     await owner.open();
     const admitted = owner.identity;
     await appendSession(f.m, admitted);
@@ -708,7 +753,12 @@ test('AntigravityOwner wires startupPhase, two-stage stopState, watchPromptOutco
     }> = [];
     const feedTask = (async () => {
       try {
-        for await (const frame of subscribeControlNative(f.m, peer, null, abortFeed.signal)) {
+        for await (const frame of subscribeControlNative(
+          f.m,
+          peer,
+          null,
+          abortFeed.signal,
+        )) {
           seenFrames.push({
             stopState: frame.stopState,
             usageLimit: frame.usageLimit,
@@ -729,7 +779,9 @@ test('AntigravityOwner wires startupPhase, two-stage stopState, watchPromptOutco
       kind: 'message',
     });
     await owner.tick();
-    await waitFor(() => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'working');
+    await waitFor(
+      () => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'working',
+    );
 
     const gen = readManagedRuntimeStatus(f.m, admitted).snapshot?.generation ?? '';
     await writeRuntimeInterrupt(f.m, admitted, {
@@ -742,7 +794,8 @@ test('AntigravityOwner wires startupPhase, two-stage stopState, watchPromptOutco
     expect(readControlNative(f.m, peer, null).stopState).toBe('stopping');
 
     await waitFor(
-      () => readManagedRuntimeStatus(f.m, admitted).snapshot?.stopState === 'unresponsive',
+      () =>
+        readManagedRuntimeStatus(f.m, admitted).snapshot?.stopState === 'unresponsive',
     );
     const nativeUnresponsive = readControlNative(f.m, peer, null);
     expect(ControlNativeSnapshotSchema.safeParse(nativeUnresponsive).success).toBe(true);
@@ -869,7 +922,9 @@ test('AntigravityOwner wires startupPhase, two-stage stopState, watchPromptOutco
       raw: { source: 'acp', type: 'session/prompt/end_turn' },
     });
     queueRef.current?.finish();
-    await waitFor(() => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'idle');
+    await waitFor(
+      () => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'idle',
+    );
 
     const finalNative = readControlNative(f.m, peer, null);
     expect(finalNative.stopState).toBeUndefined();
@@ -905,7 +960,9 @@ test('AntigravityOwner wires startupPhase, two-stage stopState, watchPromptOutco
       kind: 'message',
     });
     await owner.tick();
-    await waitFor(() => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'working');
+    await waitFor(
+      () => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'working',
+    );
     // usageLimit clears on new turn start.
     expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.usageLimit).toBeUndefined();
 
@@ -950,7 +1007,9 @@ test('AntigravityOwner wires startupPhase, two-stage stopState, watchPromptOutco
       kind: 'message',
     });
     await owner.tick();
-    await waitFor(() => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'working');
+    await waitFor(
+      () => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'working',
+    );
 
     clockMs += 2_000;
     await owner.tick();
@@ -976,9 +1035,9 @@ test('subagentDb refuses symlinked conversation_summaries.db and public UI signa
 
     expect(summariesDbPresence(symlinkDb)).toBe('unreadable');
     expect(withReadOnlySummariesDb(symlinkDb, () => 'should-not-read')).toBeNull();
-    expect(querySubagentStatesById(f.dataDir, ['11111111-1111-4111-8111-111111111111']).size).toBe(
-      0,
-    );
+    expect(
+      querySubagentStatesById(f.dataDir, ['11111111-1111-4111-8111-111111111111']).size,
+    ).toBe(0);
     expect(subagentDbStamp(f.dataDir)).toBe('absent|absent');
   } finally {
     rmSync(f.dir, { recursive: true, force: true });
@@ -1106,7 +1165,10 @@ test('buildAntigravityDriverConfig passes sanitized ambient env without leaking 
       dirFlags: [],
       dataDir: f.dataDir,
       extraEnv: {},
-      delegated: { includeDefaultCustomizations: false, sandboxProfile: 'workspace-readonly' },
+      delegated: {
+        includeDefaultCustomizations: false,
+        sandboxProfile: 'workspace-readonly',
+      },
       sandboxProfile: undefined,
       resolveFile: async () => new Uint8Array(),
       onDelegatedUnrejectableRequest: () => {
@@ -1161,7 +1223,7 @@ test('AntigravityOwner guards armStopUnresponsiveTimer on finished turns, preser
     let currentTurnId = '';
     let interruptFinishesImmediately = true;
 
-    const fakeDriverFactory = ((config: AcpDriverConfig): AcpDriver => {
+    const fakeDriverFactory = (config: AcpDriverConfig): AcpDriver => {
       capturedConfig = config;
       return {
         engine: 'acp',
@@ -1257,7 +1319,7 @@ test('AntigravityOwner guards armStopUnresponsiveTimer on finished turns, preser
           },
         }),
       };
-    }) as typeof import('stitchkit/agent-executor/acp').createAcpDriver;
+    };
 
     let clockMs = 2_000_000;
     const watchdog = new AntigravityPromptWatchdog({
@@ -1293,7 +1355,9 @@ test('AntigravityOwner guards armStopUnresponsiveTimer on finished turns, preser
       kind: 'message',
     });
     await owner.tick();
-    await waitFor(() => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'working');
+    await waitFor(
+      () => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'working',
+    );
     const gen = readManagedRuntimeStatus(f.m, admitted).snapshot?.generation ?? '';
     await writeRuntimeInterrupt(f.m, admitted, {
       generation: gen,
@@ -1301,7 +1365,9 @@ test('AntigravityOwner guards armStopUnresponsiveTimer on finished turns, preser
       phase: 'queued',
     });
     await owner.tick();
-    await waitFor(() => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'idle');
+    await waitFor(
+      () => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'idle',
+    );
     expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.stopState).toBeUndefined();
     await Bun.sleep(60);
     expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.stopState).toBeUndefined();
@@ -1340,7 +1406,9 @@ test('AntigravityOwner guards armStopUnresponsiveTimer on finished turns, preser
       kind: 'message',
     });
     await owner.tick();
-    await waitFor(() => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'working');
+    await waitFor(
+      () => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'working',
+    );
 
     clockMs += 2_000;
     await owner.tick();
@@ -1350,9 +1418,9 @@ test('AntigravityOwner guards armStopUnresponsiveTimer on finished turns, preser
     await expect(owner.tick()).rejects.toThrow(/no progress/i);
     await Bun.sleep(30);
     expect(owner.failed).toBeInstanceOf(Error);
-    expect((owner.failed as Error).message).toMatch(/no progress/i);
+    expect(instance(owner.failed, Error).message).toMatch(/no progress/i);
     expect(reportedErrors).toHaveLength(1);
-    expect((reportedErrors[0] as Error).message).toMatch(/no progress/i);
+    expect(instance(reportedErrors[0], Error).message).toMatch(/no progress/i);
   } finally {
     await owner?.close();
     rmSync(f.dir, { recursive: true, force: true });

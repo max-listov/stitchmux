@@ -27,7 +27,10 @@ function escapeHtml(s: string): string {
  * separates nothing a reader needs. What stays exact is the pane tag, where an agent really does
  * copy the address to answer.
  */
-export function formatForTg(msg: ChatMessage, externals: Record<string, string> = {}): string {
+export function formatForTg(
+  msg: ChatMessage,
+  externals: Record<string, string> = {},
+): string {
   // A letter addressed OUTSIDE the fleet is not a notification, it is an errand: the person reading
   // it is the transport, so it carries where to take it and the one command that brings the answer
   // back. Rendering it like ordinary mail would leave the reader to work out that they are the
@@ -81,7 +84,10 @@ async function sendTelegram(
  * cursor (retry next pass, so a restart resends only the backlog); a permanent failure (bad
  * token/chat) SKIPS that one message so it never freezes the mirror. Cheap when caught up.
  */
-export async function mirrorPending(m: MachineConfig, send = sendTelegram): Promise<void> {
+export async function mirrorPending(
+  m: MachineConfig,
+  send = sendTelegram,
+): Promise<void> {
   const tg = m.telegram;
   if (tg === undefined) return;
   const ledger = loadLedger(m);
@@ -90,7 +96,10 @@ export async function mirrorPending(m: MachineConfig, send = sendTelegram): Prom
   // a live feed of what happens from now on; replaying history would dump every past conversation
   // into the chat the moment someone configures a bot.
   if (cursors.telegram === null) {
-    await commitCursors(m, (fresh) => ({ ...fresh, telegram: fresh.telegram ?? ledger.length }));
+    await commitCursors(m, (fresh) => ({
+      ...fresh,
+      telegram: fresh.telegram ?? ledger.length,
+    }));
     log.info({
       msg: 'telegram mirror armed — starting from now, history not replayed',
       from: ledger.length,
@@ -115,7 +124,10 @@ export async function mirrorPending(m: MachineConfig, send = sendTelegram): Prom
       log.info({
         msg: 'telegram mirror suppressed',
         messageId: msg.id,
-        reason: msg.origin === undefined ? 'historical-origin-unknown' : 'conversation-audience',
+        reason:
+          msg.origin === undefined
+            ? 'historical-origin-unknown'
+            : 'conversation-audience',
       });
       cur++;
       continue;
@@ -138,10 +150,14 @@ export async function mirrorPending(m: MachineConfig, send = sendTelegram): Prom
         to: targetLabel(msg.to),
       });
     }
-    if (result === 'ok') log.info({ msg: 'telegram mirror delivered', messageId: msg.id });
+    if (result === 'ok')
+      log.info({ msg: 'telegram mirror delivered', messageId: msg.id });
     cur++; // ok or permanent → move past it
   }
   if (cur !== start) {
-    await commitCursors(m, (fresh) => ({ ...fresh, telegram: Math.max(fresh.telegram ?? 0, cur) }));
+    await commitCursors(m, (fresh) => ({
+      ...fresh,
+      telegram: Math.max(fresh.telegram ?? 0, cur),
+    }));
   }
 }

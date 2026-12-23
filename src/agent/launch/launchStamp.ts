@@ -1,9 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
-import { z } from 'zod';
 import { chatEnabledFor } from '../../config/chat.ts';
-import { LaunchRecipeMetadataSchema, ModelSelectionSchema } from '../../config/launchSchema.ts';
-import { ApplicationPolicyMetadataSchema } from '../../policy/reference.ts';
 import { readEnvOverlayKeysSafe } from '../../runtime/envOverlay.ts';
 import { hasNativeRuntime } from '../../runtime/modes.ts';
 import type { MachineConfig, Session } from '../../types.ts';
@@ -11,68 +8,15 @@ import { runningBundlePath } from '../../util/env.ts';
 import { VERSION } from '../../util/version.ts';
 import { providerFor } from '../index.ts';
 import { envInput, type LaunchInput } from './launchInputs.ts';
-
-/**
- * What a session was LAUNCHED with — so "does this one still need a restart?" is a fact you can
- * read, not something the operator has to remember.
- *
- * Everything that shapes an agent's behaviour is injected at launch: the system prompt (chat block,
- * prompt modules, its own fleet address), `--settings` (the chat Stop hook, statusline, RC), the
- * permission mode, and the supervisor code itself. So a change to any of them lands only on the next
- * restart. stitchmux already SAYS this at the moment you act ("applies on: stitchmux restart …"), but a line
- * that scrolls away is not a state you can check an hour later.
- *
- * The question is deliberately NOT "is the version older". That measure lies in both directions: a
- * release that didn't touch the prompt would flag every session for nothing, while `stitchmux chat on`
- * doesn't move the version at all yet absolutely requires a restart. The honest question is
- * **"would relaunching now give it something different?"** — which is directly computable.
- */
-export const LaunchStampSchema = z.object({
-  version: z.string(),
-  hash: z.string(), // normalized launch argv
-  permissionMode: z.string(),
-  chatEnabled: z.boolean(),
-  promptModules: z.array(z.string()).default([]),
-  /** The stitchmux-controlled env var NAMES this launch injected — never their values. `null` means the
-   *  stamp predates this field: unknown, never reported as stale (same doctrine as a missing stamp). */
-  envKeys: z.array(z.string()).nullable().default(null),
-  /**
-   * Digests of what the launch read OUTSIDE argv, keyed by the reason each one would print: the
-   * agent's global rule set, its MCP configuration, the env files the supervisor's runtime mixes in.
-   * A `null` value inside the map is a stable "this input does not exist here"; the whole field being
-   * `null` means the stamp predates it — unknown, and never reported as stale, the same doctrine that
-   * governs a missing stamp.
-   */
-  inputs: z.record(z.string(), z.string().nullable()).nullable().default(null),
-  /** Safe immutable host recipe identity. Older stamps omit it and therefore remain unknown rather
-   * than stale; recipe definitions and environment values never enter the stamp. */
-  launchRecipe: LaunchRecipeMetadataSchema.optional(),
-  modelSelection: ModelSelectionSchema.optional(),
-  applicationPolicy: ApplicationPolicyMetadataSchema.optional(),
-  /**
-   * The directory this launch ran in.
-   *
-   * Not derivable from argv: the cwd is given to tmux, not to the agent, so a session whose declared
-   * directory changed would otherwise look identical to one that never moved. `null` is a stamp
-   * written before this field — unknown, never stale, the same doctrine as the rest.
-   */
-  dir: z.string().nullable().default(null),
-  /**
-   * Short SHA-256 digest of the `stitchmux.js` bundle this resident native owner was launched
-   * from. `null` for interactive TUI sessions (whose hooks resolve the binary on each run), dev
-   * TypeScript runs, or legacy stamps written before this field existed.
-   */
-  runtimeBundle: z.string().nullable().optional(),
-  ts: z.number(),
-});
-export type LaunchStamp = z.infer<typeof LaunchStampSchema>;
+import type { LaunchStamp } from './launchStampSchema.ts';
 
 export interface RuntimeBundleInfo {
   readonly digest: string;
   readonly mtimeMs: number;
 }
 
-const sha = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16);
+const sha = (s: string): string =>
+  createHash('sha256').update(s).digest('hex').slice(0, 16);
 
 let cachedBundlePath: string | null = null;
 let cachedBundleStamp = '';
@@ -95,11 +39,18 @@ export function currentRuntimeBundleInfo(
     return null;
   }
   const stamp = `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
-  if (cachedBundlePath === bundlePath && cachedBundleStamp === stamp && cachedBundleInfo !== null) {
+  if (
+    cachedBundlePath === bundlePath &&
+    cachedBundleStamp === stamp &&
+    cachedBundleInfo !== null
+  ) {
     return cachedBundleInfo;
   }
   try {
-    const digest = createHash('sha256').update(readFileSync(bundlePath)).digest('hex').slice(0, 16);
+    const digest = createHash('sha256')
+      .update(readFileSync(bundlePath))
+      .digest('hex')
+      .slice(0, 16);
     const info: RuntimeBundleInfo = { digest, mtimeMs: stat.mtimeMs };
     cachedBundlePath = bundlePath;
     cachedBundleStamp = stamp;
@@ -167,7 +118,9 @@ export function computeStamp(
     promptModules: [...s.promptModules].sort(),
     ...(s.launchRecipe === undefined ? {} : { launchRecipe: s.launchRecipe }),
     ...(s.modelSelection === undefined ? {} : { modelSelection: s.modelSelection }),
-    ...(s.applicationPolicy === undefined ? {} : { applicationPolicy: s.applicationPolicy }),
+    ...(s.applicationPolicy === undefined
+      ? {}
+      : { applicationPolicy: s.applicationPolicy }),
   };
 }
 
@@ -190,7 +143,10 @@ export function launchStaleReasons(
     now = computeStamp(s, m, cli, bundleInfo);
   } catch (error) {
     const cause = error instanceof Error ? error.message : String(error);
-    return { reasons: [], unknown: `launch recipe cannot be built: ${cause}`.slice(0, 200) };
+    return {
+      reasons: [],
+      unknown: `launch recipe cannot be built: ${cause}`.slice(0, 200),
+    };
   }
   return {
     reasons: staleReasons(stamp, now, { bundleMtimeMs: bundleInfo?.mtimeMs ?? null }),
@@ -240,7 +196,8 @@ export function staleReasons(
     for (const reason of [
       ...new Set([...Object.keys(stamp.inputs), ...Object.keys(now.inputs ?? {})]),
     ].sort()) {
-      if (stamp.inputs[reason] !== now.inputs?.[reason] && !out.includes(reason)) out.push(reason);
+      if (stamp.inputs[reason] !== now.inputs?.[reason] && !out.includes(reason))
+        out.push(reason);
     }
   }
   // Where a restart would put it. A moved checkout leaves the session registered on a path that may

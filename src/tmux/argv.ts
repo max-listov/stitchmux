@@ -10,5 +10,7 @@ export function tmuxArgv(m: MachineConfig, ...args: string[]): string[] {
   // `-u`: UTF-8 output without depending on the caller's locale. Without LANG (a launchd service, a
   // Git hook run by a GUI editor) tmux rewrites control characters in format output, and the tab
   // every `-F` line is split on arrives as `_`.
-  return m.tmuxSocket ? [m.tmuxBin, '-u', '-L', m.tmuxSocket, ...args] : [m.tmuxBin, '-u', ...args];
+  return m.tmuxSocket
+    ? [m.tmuxBin, '-u', '-L', m.tmuxSocket, ...args]
+    : [m.tmuxBin, '-u', ...args];
 }

@@ -23,8 +23,6 @@ import type { ChatMessage, ChatPrincipal, MachineConfig } from '../types.ts';
 import { EXTERNAL_PREFIX, externalAddress, samePrincipal } from './identity.ts';
 import type { LedgerSlot } from './ledger.ts';
 
-export { EXTERNAL_PREFIX };
-
 /** Is this token addressed to someone outside the fleet? */
 export function isExternalToken(token: string): boolean {
   return token.startsWith(EXTERNAL_PREFIX) && token.length > EXTERNAL_PREFIX.length;
@@ -83,7 +81,8 @@ export function outstandingExternal(
   // answer closes the letter that has been waiting longest.
   const answers = new Map<string, number>();
   for (const msg of ledger) {
-    if (msg === null || msg.onBehalfOf === null || !isExternalToken(msg.onBehalfOf)) continue;
+    if (msg === null || msg.onBehalfOf === null || !isExternalToken(msg.onBehalfOf))
+      continue;
     const key = `${externalNameOf(msg.onBehalfOf)}\u0000${msg.task ?? ''}`;
     answers.set(key, (answers.get(key) ?? 0) + 1);
   }
@@ -118,7 +117,7 @@ export function courierNote(
   const forTask = task === null ? '' : `\ntask: ${task}`;
   return (
     `To ${name} — outside the fleet, reached through you.\nwhere: ${where}${forTask}\n\n${body}\n\n` +
-    `When they answer, record it so the sender is told and the letter stops waiting:\n` +
+    'When they answer, record it so the sender is told and the letter stops waiting:\n' +
     `  stitchmux relay ${externalAddress(name)}${task === null ? '' : ` --task ${task}`} "<their answer>"`
   );
 }

@@ -11,7 +11,10 @@ export const NativeTurnSchema = z.object({
   startedAt: z.number().int().nonnegative().max(253_402_300_799).nullable().optional(),
 });
 export type NativeTurn = z.infer<typeof NativeTurnSchema>;
-export const NativeTurnEventSchema = z.object({ threadId: z.uuid(), turn: NativeTurnSchema });
+export const NativeTurnEventSchema = z.object({
+  threadId: z.uuid(),
+  turn: NativeTurnSchema,
+});
 const PageSchema = z.object({
   data: z
     .array(
@@ -24,13 +27,21 @@ const PageSchema = z.object({
   nextCursor: z.string().max(4096).nullable(),
 });
 
-export function withNativeTurn(state: ExternalTurnState, turn?: NativeTurn): ExternalTurnState {
-  if (state.state === 'unknown' || state.state === 'idle' || turn?.status !== 'inProgress')
+export function withNativeTurn(
+  state: ExternalTurnState,
+  turn?: NativeTurn,
+): ExternalTurnState {
+  if (
+    state.state === 'unknown' ||
+    state.state === 'idle' ||
+    turn?.status !== 'inProgress'
+  )
     return { ...state, turnId: null, startedAt: null };
   return {
     ...state,
     turnId: turn.id,
-    startedAt: turn.startedAt == null ? null : new Date(turn.startedAt * 1000).toISOString(),
+    startedAt:
+      turn.startedAt == null ? null : new Date(turn.startedAt * 1000).toISOString(),
   };
 }
 

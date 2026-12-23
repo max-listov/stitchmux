@@ -12,8 +12,9 @@ import {
   readAntigravityVersion,
 } from '../../agent/antigravity/preflight.ts';
 import { profileAccount } from '../../agent/claude/account.ts';
-import { namedClaudeProfiles } from '../../agent/claude/namedProfiles.ts';
-import { profileAuthStatus } from '../../quota/probe.ts';
+import { findClaudeProfile } from '../../agent/claude/namedProfiles.ts';
+import { processEnv } from '../../env.ts';
+import { profileAuthStatus } from '../../quota/probeClaude.ts';
 import { readQuotaRecord } from '../../quota/store.ts';
 import { antigravityProfileEmail } from '../../quota/view.ts';
 import type { MachineConfig } from '../../types.ts';
@@ -23,7 +24,10 @@ import { compareSemver } from '../../util/version.ts';
 import { profileAllowedForGrant } from '../grants/policy.ts';
 import type { AppGrantRecord } from '../grants/schema.ts';
 import { refusals } from '../schema/refusals.ts';
-import { respondAntigravityCodeAuth, startAntigravityCodeAuth } from './antigravityAuthFlow.ts';
+import {
+  respondAntigravityCodeAuth,
+  startAntigravityCodeAuth,
+} from './antigravityAuthFlow.ts';
 import { logoutAntigravityProfile } from './antigravityLogoutRpc.ts';
 import {
   type BrowserAuthLaunchResult,
@@ -58,7 +62,9 @@ function resolveAntigravityBinding(
   try {
     return selectAntigravityProfile(m, profile, { allowMissingDir: true, createDir });
   } catch {
-    throw refusals.errors.NOT_FOUND({ message: `Unknown Antigravity profile: ${profile}` });
+    throw refusals.errors.NOT_FOUND({
+      message: `Unknown Antigravity profile: ${profile}`,
+    });
   }
 }
 
@@ -87,11 +93,12 @@ async function resolveAntigravityCli(
 }
 
 function assertGrantProfileAllowed(
+  m: MachineConfig,
   grant: AppGrantRecord | null,
   agent: ProfileAgent,
   profile: string,
 ): void {
-  if (grant !== null && !profileAllowedForGrant(grant, agent, profile)) {
+  if (grant !== null && !profileAllowedForGrant(m, grant, agent, profile)) {
     throw refusals.errors.FORBIDDEN({
       message: `App grant does not allow profile ${agent}:${profile}`,
     });
@@ -102,15 +109,23 @@ async function codexAuthStatus(
   m: MachineConfig,
   codexDir: string,
   signal?: AbortSignal,
-): Promise<{ loggedIn: boolean | null; authMethod: string | null; error: string | null }> {
+): Promise<{
+  loggedIn: boolean | null;
+  authMethod: string | null;
+  error: string | null;
+}> {
   if (!m.codexBin || !existsSync(m.codexBin)) {
-    return { loggedIn: null, authMethod: null, error: 'Codex CLI is not configured on this host' };
+    return {
+      loggedIn: null,
+      authMethod: null,
+      error: 'Codex CLI is not configured on this host',
+    };
   }
   if (!existsSync(codexDir)) {
     return { loggedIn: false, authMethod: null, error: null };
   }
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
+  for (const [key, value] of Object.entries(processEnv)) {
     if (value !== undefined) env[key] = value;
   }
   env.CODEX_HOME = codexDir;
@@ -144,7 +159,7 @@ export async function getHostProfileAuthStatus(
   signal?: AbortSignal,
 ): Promise<ProfileAuthStatusResult> {
   const input = ProfileSelectorInputSchema.parse(rawInput);
-  assertGrantProfileAllowed(grant, input.agent, input.profile);
+  assertGrantProfileAllowed(m, grant, input.agent, input.profile);
 
   if (input.agent === 'antigravity') {
     const binding = resolveAntigravityBinding(m, input.profile);
@@ -170,18 +185,22 @@ export async function getHostProfileAuthStatus(
   }
 
   if (input.agent === 'claude') {
-    const found = namedClaudeProfiles(m).find((p) => p.name === input.profile);
+    const found = findClaudeProfile(m, input.profile);
     if (!found) {
-      throw refusals.errors.NOT_FOUND({ message: `Unknown Claude profile: ${input.profile}` });
+      throw refusals.errors.NOT_FOUND({
+        message: `Unknown Claude profile: ${input.profile}`,
+      });
     }
     const configFile =
-      found.configDir === null ? join(HOME, '.claude.json') : join(found.configDir, '.claude.json');
+      found.directory === null
+        ? join(HOME, '.claude.json')
+        : join(found.directory, '.claude.json');
     const fileEmail = profileAccount(configFile)?.label ?? null;
     if (!m.claudeBin || !existsSync(m.claudeBin)) {
       return ProfileAuthStatusResultSchema.parse({
         agent: 'claude',
         profile: input.profile,
-        directory: found.configDir,
+        directory: found.directory,
         loggedIn: null,
         authMethod: null,
         email: fileEmail,
@@ -189,12 +208,12 @@ export async function getHostProfileAuthStatus(
         error: 'Claude CLI is not configured on this host',
       });
     }
-    const result = await profileAuthStatus(m, found.configDir);
+    const result = await profileAuthStatus(m, found.directory);
     if (!result.ok) {
       return ProfileAuthStatusResultSchema.parse({
         agent: 'claude',
         profile: input.profile,
-        directory: found.configDir,
+        directory: found.directory,
         loggedIn: null,
         authMethod: null,
         email: fileEmail,
@@ -205,7 +224,7 @@ export async function getHostProfileAuthStatus(
     return ProfileAuthStatusResultSchema.parse({
       agent: 'claude',
       profile: input.profile,
-      directory: found.configDir,
+      directory: found.directory,
       loggedIn: result.status.loggedIn,
       authMethod: result.status.authMethod ?? null,
       email: result.status.email ?? fileEmail,
@@ -215,7 +234,9 @@ export async function getHostProfileAuthStatus(
   }
 
   if (input.profile !== 'default') {
-    throw refusals.errors.NOT_FOUND({ message: 'Codex supports only the default profile' });
+    throw refusals.errors.NOT_FOUND({
+      message: 'Codex supports only the default profile',
+    });
   }
   const codexDir = m.codexHome ?? join(HOME, '.codex');
   const status = await codexAuthStatus(m, codexDir, signal);
@@ -305,7 +326,7 @@ export async function startHostProfileAuth(
   signal?: AbortSignal,
 ): Promise<ProfileAuthStartResult> {
   const input = ProfileAuthStartInputSchema.parse(rawInput);
-  assertGrantProfileAllowed(grant, input.agent, input.profile);
+  assertGrantProfileAllowed(m, grant, input.agent, input.profile);
 
   if (input.agent === 'codex' && input.profile !== 'default') {
     return unsupportedAuth(
@@ -360,9 +381,11 @@ export async function startHostProfileAuth(
   }
 
   if (input.agent === 'claude') {
-    const found = namedClaudeProfiles(m).find((p) => p.name === input.profile);
+    const found = findClaudeProfile(m, input.profile);
     if (!found) {
-      throw refusals.errors.NOT_FOUND({ message: `Unknown Claude profile: ${input.profile}` });
+      throw refusals.errors.NOT_FOUND({
+        message: `Unknown Claude profile: ${input.profile}`,
+      });
     }
     if (!m.claudeBin || !existsSync(m.claudeBin)) {
       return unsupportedAuth(
@@ -371,12 +394,12 @@ export async function startHostProfileAuth(
         'Claude CLI binary is not configured or missing on this host',
       );
     }
-    if (found.configDir !== null && !existsSync(found.configDir)) {
-      mkdirSync(found.configDir, { recursive: true, mode: 0o700 });
+    if (found.directory !== null && !existsSync(found.directory)) {
+      mkdirSync(found.directory, { recursive: true, mode: 0o700 });
     }
     const command = [m.claudeBin, 'auth', 'login'];
     const env: Record<string, string> =
-      found.configDir === null ? {} : { CLAUDE_CONFIG_DIR: found.configDir };
+      found.directory === null ? {} : { CLAUDE_CONFIG_DIR: found.directory };
     if (!input.openBrowser || !canOpenDesktopBrowser()) {
       return externalAuthRequired(
         'claude',
@@ -386,7 +409,11 @@ export async function startHostProfileAuth(
         'Run claude auth login in a browser-capable session to complete OAuth sign-in',
       );
     }
-    const launched = await launchNonBlockingBrowserAuth(`claude:${input.profile}`, command, env);
+    const launched = await launchNonBlockingBrowserAuth(
+      `claude:${input.profile}`,
+      command,
+      env,
+    );
     return formatBrowserLaunchResult(
       'claude',
       input.profile,
@@ -439,7 +466,7 @@ export async function respondHostProfileAuth(
   signal?: AbortSignal,
 ): Promise<ProfileAuthRespondResult> {
   const input = ProfileAuthRespondInputSchema.parse(rawInput);
-  assertGrantProfileAllowed(grant, input.agent, input.profile);
+  assertGrantProfileAllowed(m, grant, input.agent, input.profile);
 
   if (input.agent !== 'antigravity') {
     throw refusals.errors.INVALID_INPUT({
@@ -457,7 +484,8 @@ export async function respondHostProfileAuth(
     codeOrUrl: input.codeOrUrl,
     signal,
   });
-  if (response.kind === 'not-found') throw refusals.errors.NOT_FOUND({ message: response.reason });
+  if (response.kind === 'not-found')
+    throw refusals.errors.NOT_FOUND({ message: response.reason });
   if (response.kind === 'invalid-input') {
     throw refusals.errors.INVALID_INPUT({ message: response.reason });
   }
@@ -508,7 +536,7 @@ export async function logoutHostProfileAuth(
   signal?: AbortSignal,
 ): Promise<ProfileAuthLogoutResult> {
   const input = ProfileAuthLogoutInputSchema.parse(rawInput);
-  assertGrantProfileAllowed(grant, input.agent, input.profile);
+  assertGrantProfileAllowed(m, grant, input.agent, input.profile);
 
   if (input.agent !== 'antigravity') {
     return ProfileAuthLogoutResultSchema.parse({

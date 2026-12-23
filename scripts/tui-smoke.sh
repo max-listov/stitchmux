@@ -1,43 +1,53 @@
 #!/usr/bin/env bash
 # Drive the real TUI inside a throwaway tmux pane (a real pty) and dump frames after each
-# keypress — the only way to e2e-test an interactive terminal UI headlessly. Safe keys
-# only (nav / f / PgDn / q); never s/r/D so live sessions are untouched.
+# keypress — the only way to e2e-test an interactive terminal UI headlessly. Safe keys only
+# (moving, grouping, search, inspector, help, external, q); never s/r/R/z/D, so live sessions are
+# untouched.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SESS="tuismoke-$$"
-TMUX="${TMUX_BIN:-tmux}"
+TMUX_CMD="${TMUX_BIN:-tmux}"
+ERR="$(mktemp -t "$SESS.XXXXXX")"
 
+finish() { "$TMUX_CMD" kill-session -t "$SESS" 2>/dev/null; rm -f "$ERR"; }
+trap finish EXIT
+
+screen() { "$TMUX_CMD" capture-pane -t "$SESS" -p 2>/dev/null; }
 wait_for() { # $1=pattern $2=tries
   for _ in $(seq 1 "${2:-30}"); do
-    "$TMUX" capture-pane -t "$SESS" -p 2>/dev/null | grep -qE "$1" && return 0
-    perl -e 'select(undef,undef,undef,0.2)'
+    screen | grep -qE "$1" && return 0
+    sleep 0.2
   done
   return 1
 }
-frame() { echo "── $1 ──"; "$TMUX" capture-pane -t "$SESS" -p 2>/dev/null | sed '/^[[:space:]]*$/d'; echo; }
-key()   { "$TMUX" send-keys -t "$SESS" "$@"; perl -e 'select(undef,undef,undef,0.5)'; }
+fail()  { echo "FAIL: $1"; screen; cat "$ERR"; exit 1; }
+frame() { echo "── $1 ──"; screen | sed '/^[[:space:]]*$/d'; echo; }
+key()   { "$TMUX_CMD" send-keys -t "$SESS" "$@"; sleep 0.5; }
 
-"$TMUX" kill-session -t "$SESS" 2>/dev/null
-"$TMUX" new-session -d -s "$SESS" -x 150 -y 34 "cd $ROOT && exec bun run src/cli.ts 2>/tmp/$SESS.err"
+"$TMUX_CMD" new-session -d -s "$SESS" -x 150 -y 34 "cd '$ROOT' && exec bun run src/cli.ts 2>'$ERR'"
 
-# Wait on the FOOTER, not the header: the inline view lives in the terminal stream, so once the
-# fleet loads, a list taller than the pane scrolls the header off the top. The footer is the one
-# line always on screen.
-wait_for "q quit" 30 || { echo "FAIL: TUI never rendered"; cat "/tmp/$SESS.err"; "$TMUX" kill-session -t "$SESS" 2>/dev/null; exit 1; }
-wait_for "cc-" 30 # let the poll load real sessions (best-effort)
-frame "initial (inline)"
+wait_for "q quit" 50 || fail "the TUI never rendered"
+wait_for "[0-9]+ sessions?" 50 || fail "the sessions were never read"
+frame "initial"
 key Down;  frame "after ↓"
-key f;     frame "after f (fullscreen)"
-# The header is pinned in fullscreen (alt-screen, fixed height), so this is where its state is
-# readable. `x` toggles the external inventory; off is the default, so the first press turns it on.
-header() { echo "── header: $1 ──"; "$TMUX" capture-pane -t "$SESS" -p 2>/dev/null | grep -m1 "fleet"; echo; }
-header "default (inventory off)"
-key x;     header "after x (inventory on)"
-# ...and once the pass returns, the count replaces the working state.
-wait_for "managed · [0-9]* external" 40 || echo "NOTE: scan did not settle within the window"
-header "after the scan settled"
-key x;     header "after x (inventory off again)"
-key f;     frame "after f (back to inline)"
+key 2;     frame "grouped by profile"
+key 4;     frame "grouped by state"
+key 1
+key /; key -l "sleeping"
+wait_for "/sleeping .*[0-9]+ of [0-9]+ sessions" 10 || fail "the search did not narrow the list"
+frame "searching"
+key Escape
+key '?';   wait_for "FIND" 10 || fail "the help did not open"
+key '?'
+# `x` toggles the external inventory; it starts off unless the machine says otherwise.
+key x;     wait_for "[0-9]+ external|external off" 100 || echo "NOTE: scan did not settle within the window"
+frame "external inventory toggled"
+key x
+key i;     frame "inspector toggled"
+key i
 key q
-"$TMUX" kill-session -t "$SESS" 2>/dev/null
-echo "smoke done"
+for _ in $(seq 1 20); do
+  "$TMUX_CMD" has-session -t "$SESS" 2>/dev/null || { echo "smoke done"; exit 0; }
+  sleep 0.2
+done
+fail "q did not end the TUI"

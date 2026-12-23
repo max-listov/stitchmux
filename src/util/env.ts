@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { APP_BUNDLE } from '../config/paths.ts';
+import { processEnv } from '../env.ts';
 import { HOME } from './home.ts';
 
 /**
@@ -51,7 +52,7 @@ export function runningBundlePath(moduleUrl: string = import.meta.url): string |
  * re-exec executes the StitchMux script instead of entering the host runner's default entrypoint.
  */
 export function selfExecEnv(
-  base: Record<string, string | undefined> = process.env,
+  base: Record<string, string | undefined> = processEnv,
   execPath: string = process.execPath,
   moduleUrl: string = import.meta.url,
 ): Record<string, string> {
@@ -85,7 +86,10 @@ export function withNoEnvFile(argv: readonly string[]): readonly string[] {
   // A compiled single-file build is `[binary]` with no runtime in front of it, and the flag would
   // land in the app's own argv — accepted, ignored, and quietly misleading. Left alone there on
   // purpose: `agent/launch/sessionEnv.ts` is what holds the guarantee in that shape.
-  return argv.length > 1 ? [argv[0] as string, '--no-env-file', ...argv.slice(1)] : argv;
+  const [runtime, ...rest] = argv;
+  return runtime !== undefined && rest.length > 0
+    ? [runtime, '--no-env-file', ...rest]
+    : argv;
 }
 
 export const SELF_ARGV_NO_ENV_FILE: readonly string[] = withNoEnvFile(SELF_ARGV);
@@ -121,7 +125,7 @@ export function promptInvocation(): string {
   // An isolated instance (its own cache) must teach its OWN re-exec, not the shared shim — that
   // shim runs the default cache's bundle, i.e. the wrong code and config for a dev instance.
   const onDefaultCache =
-    (process.env.STITCHMUX_CACHE_DIR ?? DEFAULT_CACHE_DIR) === DEFAULT_CACHE_DIR;
+    (processEnv.STITCHMUX_CACHE_DIR ?? DEFAULT_CACHE_DIR) === DEFAULT_CACHE_DIR;
   return pickInvocation(onDefaultCache && existsSync(SHIM_PATH), SELF_DISPLAY);
 }
 

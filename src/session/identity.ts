@@ -1,8 +1,15 @@
 import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { conversationTitle, lastMessageMs, predatesRegistration } from '../agent/claude/fork.ts';
+import {
+  conversationTitle,
+  lastMessageMs,
+  predatesRegistration,
+} from '../agent/claude/fork.ts';
 import { providerFor } from '../agent/index.ts';
-import { readTailActivity, type TailMessageParser } from '../agent/transcript/activity.ts';
+import {
+  readTailActivity,
+  type TailMessageParser,
+} from '../agent/transcript/activity.ts';
 import { rec, str } from '../agent/transcript/normalize.ts';
 import { rcName } from '../config/machine.ts';
 import { readInventory } from '../events/inventory.ts';
@@ -11,7 +18,7 @@ import type { MachineConfig, Session } from '../types.ts';
 import { entryNames } from '../util/entryNames.ts';
 import { readFirstLine, readHeadLines } from '../util/readLines.ts';
 import type { SessionIdentity, SessionLife } from './identitySchema.ts';
-import { declaredProject, repositoryOf } from './repository.ts';
+import { directoryProject } from './project.ts';
 import { showsAsSleeping } from './sleep/store.ts';
 
 /**
@@ -24,7 +31,8 @@ import { showsAsSleeping } from './sleep/store.ts';
  * they were, including for the lives that ended before anyone asked.
  */
 
-const UUID_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/;
+const UUID_FILE =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/;
 /** How far into a file its first dated record is looked for: a conversation opens with undated
  *  bookkeeping records, and one of them — a file snapshot — runs to tens of kilobytes. */
 const HEAD_BYTES = 256 * 1024;
@@ -83,7 +91,8 @@ function factsOf(path: string, cache: IdentityCache): FileFacts | null {
     return null;
   }
   const kept = cache.get(path);
-  if (kept !== undefined && kept.size === stat.size && kept.mtimeMs === stat.mtimeMs) return kept;
+  if (kept !== undefined && kept.size === stat.size && kept.mtimeMs === stat.mtimeMs)
+    return kept;
   const facts: FileFacts = { size: stat.size, mtimeMs: stat.mtimeMs };
   cache.set(path, facts);
   return facts;
@@ -97,7 +106,9 @@ function titleOf(path: string, facts: FileFacts): string | null {
 function timesOf(path: string, facts: FileFacts, parse?: TailMessageParser): FileTimes {
   facts.times ??= {
     firstAt: iso(firstMessageMs(path)),
-    lastAt: iso(parse ? readTailActivity(path, parse).lastActivityMs : lastMessageMs(path)),
+    lastAt: iso(
+      parse ? readTailActivity(path, parse).lastActivityMs : lastMessageMs(path),
+    ),
   };
   return facts.times;
 }
@@ -129,7 +140,8 @@ export function claudeLineage(
     owners.set(key, owners.has(key) ? null : session);
   }
   return (path, title, lastMessageAt) => {
-    const owner = title === null ? null : (owners.get(`${dirname(path)}\n${title}`) ?? null);
+    const owner =
+      title === null ? null : (owners.get(`${dirname(path)}\n${title}`) ?? null);
     if (owner === null || owner.registeredAt === undefined) return owner;
     return predatesRegistration(
       owner,
@@ -165,7 +177,9 @@ function claudeLives(
   );
   const ownerOf = claudeLineage(m, sameTitle);
   // An id another session reads now is that session's, whatever title its file opens with.
-  const taken = new Set(sessions.filter((other) => other !== session).map((other) => other.uuid));
+  const taken = new Set(
+    sessions.filter((other) => other !== session).map((other) => other.uuid),
+  );
   const lives: SessionLife[] = [];
   for (const name of entryNames(project)) {
     const id = UUID_FILE.exec(name)?.[1];
@@ -199,7 +213,8 @@ function livesOf(
     const provider = providerFor(session);
     const path = provider.historyFile(session, m);
     const facts = path === null ? null : factsOf(path, cache);
-    const times = path === null || facts === null ? null : timesOf(path, facts, provider.parse);
+    const times =
+      path === null || facts === null ? null : timesOf(path, facts, provider.parse);
     lives.push({
       id: session.uuid,
       current: true,
@@ -229,8 +244,15 @@ export async function sessionIdentities(
   const inventoryByName = new Map(
     (readInventory(m)?.sessions ?? []).map((row) => [row.name, row] as const),
   );
-  // Asked together: each is a `git` process, and one after another they are most of the answer's time.
-  await Promise.all(targets.map((session) => repositoryOf(session.dir)));
+  // Asked together: a first answer may take a `git` process, and one after another they are most of
+  // the answer's time.
+  const projects = new Map(
+    await Promise.all(
+      [...new Set(targets.map((session) => session.dir))].map(
+        async (dir) => [dir, await directoryProject(dir)] as const,
+      ),
+    ),
+  );
   const out: SessionIdentity[] = [];
   for (const session of targets) {
     const conversations = livesOf(m, session, sessions, cache);
@@ -238,7 +260,8 @@ export async function sessionIdentities(
     const last = conversations.map((life) => ms(life.lastAt)).filter((at) => at > 0);
     const invRow = inventoryByName.get(session.name);
     const isRunning = invRow?.running ?? null;
-    const isSleeping = invRow?.sleeping === true || showsAsSleeping(m, session, isRunning);
+    const isSleeping =
+      invRow?.sleeping === true || showsAsSleeping(m, session, isRunning);
     out.push({
       address: selfAddress(m, session.name),
       machine: m.rcPrefix,
@@ -246,8 +269,7 @@ export async function sessionIdentities(
       provider: session.agent,
       title: rcName(m, session.name),
       dir: session.dir,
-      repository: await repositoryOf(session.dir),
-      ...(await declaredProject(session.dir)),
+      ...(projects.get(session.dir) ?? { repository: null }),
       archived: session.archived,
       running: isRunning,
       ...(isSleeping ? { sleeping: true } : {}),
@@ -255,7 +277,8 @@ export async function sessionIdentities(
       model: observedModel(invRow?.model),
       conversation: session.uuid,
       conversations,
-      createdAt: session.registeredAt ?? (first.length === 0 ? null : iso(Math.min(...first))),
+      createdAt:
+        session.registeredAt ?? (first.length === 0 ? null : iso(Math.min(...first))),
       lastActivityAt: last.length === 0 ? null : iso(Math.max(...last)),
     });
   }

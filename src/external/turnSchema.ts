@@ -65,7 +65,9 @@ export const ExternalTurnStateSchema = z
     }
     if (
       value.evidence === 'observed' &&
-      (value.observedAt === null || value.expiresAt === null || value.source !== 'codex-app-server')
+      (value.observedAt === null ||
+        value.expiresAt === null ||
+        value.source !== 'codex-app-server')
     ) {
       ctx.addIssue({
         code: 'custom',

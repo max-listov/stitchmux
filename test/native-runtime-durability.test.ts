@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenCodeProjection } from '../src/agent/opencode/projection.ts';
 import { managedPeer, managedPeerKey } from '../src/chat/identity.ts';
-import { prepareMessageOperation, readMessageJournal } from '../src/chat/messageOperationStore.ts';
+import {
+  prepareMessageOperation,
+  readMessageJournal,
+} from '../src/chat/messageOperationStore.ts';
 import { ChatCursorsSchema } from '../src/chat/messageSchema.ts';
 import { deliverNativeRuntimePending } from '../src/chat/nativeRuntime.ts';
 import {
@@ -34,8 +37,8 @@ async function fixture() {
   projection.status({ type: 'idle' });
   const writer = new ManagedRuntimeStatusWriter(m, s);
   await writer.write(projection.snapshot());
-  const peer = managedPeer(m.rcPrefix, s),
-    key = managedPeerKey(peer);
+  const peer = managedPeer(m.rcPrefix, s);
+  const key = managedPeerKey(peer);
   const msg = makeChatMessage({ to: peer });
   prepareMessageOperation(m, s, msg.from, msg.id, 'a'.repeat(64));
   const cursors = ChatCursorsSchema.parse({});
@@ -52,10 +55,14 @@ async function fixture() {
 
 test('native cursor intent recovers the mailbox crash gap exactly once', async () => {
   const { m, s, msg, cursors } = await fixture();
-  expect(await deliverNativeRuntimePending(m, s, [msg], cursors, new Set(), false)).toBe(1);
+  expect(await deliverNativeRuntimePending(m, s, [msg], cursors, new Set(), false)).toBe(
+    1,
+  );
   const queued = readRuntimeInput(m, s);
   expect(queued).toMatchObject({ messageId: msg.id, phase: 'queued' });
-  expect(await deliverNativeRuntimePending(m, s, [msg], cursors, new Set(), false)).toBe(0);
+  expect(await deliverNativeRuntimePending(m, s, [msg], cursors, new Set(), false)).toBe(
+    0,
+  );
   expect(readRuntimeInput(m, s)).toEqual(queued);
 });
 
@@ -97,12 +104,16 @@ test('a corrupt or uncertain native receipt cannot be repaired into a second dis
     text: 'old',
     phase: 'uncertain',
   });
-  expect(await deliverNativeRuntimePending(m, s, [msg], cursors, new Set(), false)).toBe(0);
-  expect(readRuntimeInput(m, s)?.phase).toBe('uncertain');
-  writeFileSync(join(managedRuntimeRoot(m, s), 'input.json'), '{invalid', { mode: 0o600 });
-  await expect(deliverNativeRuntimePending(m, s, [msg], cursors, new Set(), false)).rejects.toThrow(
-    'journal is invalid',
+  expect(await deliverNativeRuntimePending(m, s, [msg], cursors, new Set(), false)).toBe(
+    0,
   );
+  expect(readRuntimeInput(m, s)?.phase).toBe('uncertain');
+  writeFileSync(join(managedRuntimeRoot(m, s), 'input.json'), '{invalid', {
+    mode: 0o600,
+  });
+  await expect(
+    deliverNativeRuntimePending(m, s, [msg], cursors, new Set(), false),
+  ).rejects.toThrow('journal is invalid');
 });
 
 test('native cursor recovery replaces only a proven terminal previous receipt', async () => {
@@ -123,18 +134,22 @@ test('native cursor recovery replaces only a proven terminal previous receipt', 
     text: 'old',
     phase: 'accepted',
   });
-  expect(await deliverNativeRuntimePending(m, s, [msg], cursors, new Set(), false)).toBe(1);
+  expect(await deliverNativeRuntimePending(m, s, [msg], cursors, new Set(), false)).toBe(
+    1,
+  );
   expect(readRuntimeInput(m, s)?.messageId).toBe(msg.id);
 });
 
 test('text deltas retain role and causal order while private native errors stay out of projection', () => {
-  const m = makeMachine(),
-    s = makeSession({
-      agent: 'opencode',
-      nativeSession: { runtime: 'opencode', id: 'ses_native', version: '1.18.20' },
-    });
-  const errors: unknown[] = [],
-    projection = new OpenCodeProjection(m, s, process.pid, (error) => errors.push(error));
+  const m = makeMachine();
+  const s = makeSession({
+    agent: 'opencode',
+    nativeSession: { runtime: 'opencode', id: 'ses_native', version: '1.18.20' },
+  });
+  const errors: unknown[] = [];
+  const projection = new OpenCodeProjection(m, s, process.pid, (error) =>
+    errors.push(error),
+  );
   projection.start('msg_user');
   projection.status({ type: 'idle' });
   expect(projection.snapshot()).toMatchObject({
@@ -191,16 +206,26 @@ test('text deltas retain role and causal order while private native errors stay 
       output: 'secret-like-fixture',
     },
   });
-  expect(projection.snapshot().nativeItems.at(-1)).toMatchObject({ kind: 'tool', text: null });
-  projection.message({ ...message, error: { name: 'NativeError', data: 'secret-like-fixture' } });
+  expect(projection.snapshot().nativeItems.at(-1)).toMatchObject({
+    kind: 'tool',
+    text: null,
+  });
+  projection.message({
+    ...message,
+    error: { name: 'NativeError', data: 'secret-like-fixture' },
+  });
   expect(errors).toHaveLength(1);
   expect(JSON.stringify(errors)).toContain('secret-like-fixture');
   expect(JSON.stringify(projection.snapshot())).not.toContain('secret-like-fixture');
-  expect(projection.snapshot().events.filter((event) => event.kind === 'turn-end')).toHaveLength(1);
+  expect(
+    projection.snapshot().events.filter((event) => event.kind === 'turn-end'),
+  ).toHaveLength(1);
 });
 
 test('native diagnostic capture is bounded and written only to a private owner file', async () => {
-  const m = makeMachine({ stateDir: mkdtempSync(join(tmpdir(), 'stitchmux-native-diagnostic-')) });
+  const m = makeMachine({
+    stateDir: mkdtempSync(join(tmpdir(), 'stitchmux-native-diagnostic-')),
+  });
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(Buffer.from(`${'a'.repeat(80_000)}secret-like-fixture`));
@@ -210,7 +235,13 @@ test('native diagnostic capture is bounded and written only to a private owner f
   const stderr = captureNativeStderr(stream);
   await stderr.closed;
   expect(Buffer.byteLength(stderr.text())).toBe(32_768);
-  await recordRuntimeDiagnostic(m, 'native', 'probe', new Error('native failure'), stderr.text());
+  await recordRuntimeDiagnostic(
+    m,
+    'native',
+    'probe',
+    new Error('native failure'),
+    stderr.text(),
+  );
   const file = join(
     m.stateDir,
     'native-diagnostics',
@@ -225,11 +256,29 @@ test('a recorded diagnostic is reachable by the session name an operator has', a
   const m = makeMachine({ stateDir });
 
   // Nothing recorded is its own answer, and it must not be confused with the other two below.
-  expect(await readRuntimeDiagnostics(m, 'agent-a')).toEqual({ matched: [], unattributed: 0 });
+  expect(await readRuntimeDiagnostics(m, 'agent-a')).toEqual({
+    matched: [],
+    unattributed: 0,
+  });
 
-  await recordRuntimeDiagnostic(m, 'agent-a', 'claude-native-runtime', new Error('child is gone'));
-  await recordRuntimeDiagnostic(m, 'agent-a', 'model-catalog', new Error('catalog refused'));
-  await recordRuntimeDiagnostic(m, 'agent-b', 'claude-native-runtime', new Error('not yours'));
+  await recordRuntimeDiagnostic(
+    m,
+    'agent-a',
+    'claude-native-runtime',
+    new Error('child is gone'),
+  );
+  await recordRuntimeDiagnostic(
+    m,
+    'agent-a',
+    'model-catalog',
+    new Error('catalog refused'),
+  );
+  await recordRuntimeDiagnostic(
+    m,
+    'agent-b',
+    'claude-native-runtime',
+    new Error('not yours'),
+  );
 
   const mine = await readRuntimeDiagnostics(m, 'agent-a');
   expect(mine.matched).toHaveLength(2);
@@ -247,7 +296,9 @@ test('a recorded diagnostic is reachable by the session name an operator has', a
   const root = join(stateDir, 'native-diagnostics');
   const [first] = readdirSync(root).filter((entry) => entry.endsWith('.json'));
   if (first === undefined) throw new Error('fixture wrote no diagnostic');
-  const legacy: Record<string, unknown> = JSON.parse(readFileSync(join(root, first), 'utf8'));
+  const legacy: Record<string, unknown> = JSON.parse(
+    readFileSync(join(root, first), 'utf8'),
+  );
   delete legacy.name;
   writeFileSync(join(root, 'legacy.json'), JSON.stringify(legacy));
 

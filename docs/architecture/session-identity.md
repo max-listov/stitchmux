@@ -1,222 +1,228 @@
 ---
-title: Идентичность сессии (`whois`)
-description: Как программа вне stitchmux узнаёт, какая это сессия, по заголовку окна, адресу или идентификатору провайдера — одним типизированным ответом, списком флота и потоком изменений
+title: Session identity (`whois`)
+description: How a program outside stitchmux learns which session this is, from a window title, an address or a provider identifier — with one typed answer, a fleet list and a change stream
 type: architecture
 status: active
 created: 2026-11-10 21:47 +07:00
 updated: 2026-12-05 23:45 +04:00
 ---
 
-# Идентичность сессии
+# Session identity
 
-Программа вне stitchmux встречает сессию по одному из её имён: по заголовку окна или панели, по
-идентификатору, который провайдер дал разговору, или по адресу. `stitchmux whois` отвечает на любое
-из них одной формой — `SessionIdentity`: что это за сессия, где её папка, какому репозиторию папка
-принадлежит, какой проект этот репозиторий называет своим и под какими идентификаторами провайдера сессия жила.
+A program outside stitchmux meets a session by one of its names: by a window or pane title, by the
+identifier the provider gave the conversation, or by an address. `stitchmux whois` answers any of
+these with one form — `SessionIdentity`: what session this is, where its folder is, which repository the folder
+belongs to, which project that repository calls its own and under which provider identifiers the session has lived.
 
-Реализация: `src/session/identitySchema.ts` (форма ответа), `src/session/identity.ts` (сборка),
-`src/session/whois.ts` (разбор вопроса и сопоставление), `src/session/repository.ts` (репозиторий
-и проект папки), `src/commands/whois.ts` (CLI, флот, поток).
+Implementation: `src/session/identitySchema.ts` (the answer's form), `src/session/identity.ts` (assembly),
+`src/session/whois.ts` (parsing the question and matching), `src/session/repository.ts` (the folder's repository
+and project), `src/commands/whois.ts` (CLI, fleet, stream).
 
-## Что входит в идентичность
+## What an identity contains
 
-| поле | откуда |
+| field | source |
 |---|---|
-| `address`, `machine`, `name`, `provider`, `archived` | реестр сессий |
-| `title` | имя, под которым сессия запускается (`<rcPrefix>-<имя без cc->`); его провайдер показывает в заголовке окна |
-| `dir` | зарегистрированная рабочая папка, на машине самой сессии |
-| `repository` | `owner/name` из адреса `origin` этой папки; `null`, если папки нет, она не checkout или у неё нет `origin` |
-| `project` | проект, к которому репозитории относят эту папку своими объявлениями в `.passport.json` — правила ниже; поля нет, когда никто его не объявил или объявления расходятся |
-| `checkouts` | checkout проекта на машине сессии: папка, репозиторий, роль и признак «сессия здесь»; есть вместе с `project` |
-| `running` | последнее наблюдение демона; `null`, когда демон не запущен |
-| `model` | активная модель, которую демон этой машины последним наблюдал в своём `inventory` (сырой model id либо метка провайдера, до 512 знаков); `null`, если сессия не запущена, демон недоступен или модель ещё не наблюдалась; отсутствует только у более старых пиров флота |
-| `conversation` | идентификатор провайдера, который сессия читает сейчас |
-| `conversations` | все идентификаторы за жизнь сессии, от старого к новому, с временем первой и последней записи |
-| `createdAt`, `lastActivityAt` | время регистрации сессии (`registeredAt`: `new`, `adopt`, форк сессии), у строк без него — первая запись самого старого разговора; последняя запись любого разговора |
+| `address`, `machine`, `name`, `provider`, `archived` | the session registry |
+| `title` | the name the session is launched under (`<rcPrefix>-<name without cc->`); the provider shows it in the window title |
+| `dir` | the registered working folder, on the session's own machine |
+| `repository` | `owner/name`: how the checkout of this folder named itself (`identity.repositoryId`), and without a declaration — from the `origin` address; `null` if the folder does not exist, is not a checkout or nobody named it |
+| `project` | the project to which repositories assign this folder by their declarations in `.passport.json` — the rules are below; the field is absent when nobody declared it or the declarations diverge |
+| `productName` | the name people write that project with (`identity.productName`), of the session's checkout or else of the project's others; the field is absent when none declares it. `project` stays the key to compare by |
+| `checkouts` | the project's checkouts on the session's machine: folder, repository, role and a "the session is here" flag; present together with `project` |
+| `presentation` | the project's face: an icon, a short name and a description of the picture (`sha256`, size, type); the field is absent when no checkout of the project declared a face |
+| `running` | the daemon's last observation; `null` when the daemon is not running |
+| `model` | the active model that this machine's daemon last observed in its `inventory` (a raw model id or a provider label, up to 512 characters); `null` if the session is not running, the daemon is unavailable or the model has not been observed yet; absent only on older fleet peers |
+| `conversation` | the provider identifier the session reads now |
+| `conversations` | all identifiers over the session's life, from oldest to newest, with the time of the first and last record |
+| `createdAt`, `lastActivityAt` | the session's registration time (`registeredAt`: `new`, `adopt`, a session fork), and for rows without it — the first record of the oldest conversation; the last record of any conversation |
 
-**Репозиторий отвечает «где», проект — «чей».** Публичный исходник продукта, его приватная рабочая
-половина и компаньоны — разные репозитории одного проекта, и сказать это могут только сами
-репозитории. Считаются два объявления, оба в `.passport.json` в корне checkout (ближайший вверх от
-папки сессии каталог с `.git`, со снятыми ссылками):
+**The repository answers "where", the project answers "whose".** A product's public source, its private working
+half and companions are different repositories of one project, and only the repositories themselves can say so,
+in `.passport.json` at the checkout root. The declaration format and the reading rules belong to
+DevKit: `src/session/project.ts` calls `describeProject` from `stitchdevkit/project`, and one function
+answers every program that shows a project. Its code is bundled into stitchmux, it is not needed separately on the
+machine. Under these rules:
 
-- собственное `identity.project` этого checkout;
-- если его нет — checkout рядом, в том же родительском каталоге, чьё объявление называет этот
-  репозиторий своим источником (`source.repositoryId`) и несёт `identity.project`. Публичный и
-  клиентский исходник о своей рабочей половине молчат, поэтому за пару говорит половина. Репозиторий
-  исходника для сравнения — `identity.repositoryId` его объявления, а без него `owner/name` из
-  `origin`; регистр не различается.
+- a checkout belongs to its own `identity.project`, and if it has none — to the project of a neighbour in the parent
+  directory whose declaration names this repository as its source (`source.repositoryId`);
+- a folder outside a checkout that itself contains checkouts belongs to the project to which each of
+  them reduces, and to none if any of them reduces to another or to no project;
+- two neighbours with different projects give none, and the name of the folder or repository does not
+  become a project. The `project` field is then absent, and `repository` remains the key.
 
-Папка, которая сама не лежит в checkout, но содержит их, — каталог, где сидят половины продукта, —
-принадлежит проекту, к которому сводится каждый checkout в ней, и никакому, если хоть один сводится
-к другому или ни к какому. Репозитория у такой папки нет.
+The project is determined by the machine where the folder lies: a question to the fleet brings it along with the rest of the
+answer. What has been read is remembered per file and reset when the file changes. The stream therefore reports
+the session anew when `origin` was added to a checkout, a declaration was rewritten or a half appeared nearby,
+and a repeat pass costs only a `stat`.
 
-Ключ проекта отдаётся ровно как записан; значение с косой чертой, пустое или длиннее 200 знаков
-проектом не считается — так же его отвергает формат объявления. Имя репозитория или папки проектом
-не становится: сосед с именем `<имя>-dev`, который ничего не объявляет, ничьей половиной не
-является. Два соседа, называющие разные проекты, не дают ни одного. Поле `project` тогда
-отсутствует.
+**The project's face is the `presentation` of the same declaration.** The session's checkout is asked first, then
+the project's source, then the others. A picture outside the checkout, a substituted type and an SVG with a script do not
+become a face. No declaration — no face: it is not guessed from the folder name or from a favicon.
 
-Репозиторий без единого объявления остаётся без проекта: он сам себе продукт, и его ключ —
-`repository`. Сводится только то, что видно из одной папки: соседи одного родительского каталога и
-прямые дети папки сессии, не глубже. Проверяется ключ проекта, а не объявление целиком: каталог
-продуктов с ролями половин и отказом неверному объявлению ведёт не stitchmux. Проект определяет машина, на которой лежит папка: вопрос к флоту приносит его вместе
-с остальным ответом.
+The identity carries only the digest. The bytes themselves are served by `project.picture` by the address of any session of the project
+and the digest: they are read by the machine where the folder lies. The same picture has one digest on all
+machines, so a consumer asks for it once and stores it by that digest. If the file has been rewritten since,
+the old digest answers nothing.
 
-Ответы о папке помнятся по файлам и сбрасываются, когда файл меняется, — одно правило для
-`origin` (по `.git/config`), объявления и списка соседей. Поток поэтому сообщает о сессии заново,
-когда к checkout добавили `origin`, переписали объявление или рядом появилась половина.
+Codex App threads carry the same `project`, `productName` and `presentation` in `external.list` and its stream, by the thread's folder.
+The picture is read by the address `<machine>:app/<thread id>` while the thread is in this list.
 
-Ничего нового ради этого ответа не записывается. Реестр хранит один идентификатор — текущий, и
-журнала прежних нет: он был бы верен только с дня своего появления. Прежние жизни сессии читаются
-из хранилища провайдера.
+The reader may be older than the daemon. A picture of a type unknown to it arrives as `null`, while the session and
+the rest of the stream remain. The list of providers is closed: a new provider is a breaking change of the
+contract and is announced by a release
+([decision](../decisions/2026-12-08-control-response-additive-tolerance.md)).
 
-## Жизни сессии
+Nothing new is recorded for the sake of this answer. The registry keeps one identifier — the current one, and
+there is no journal of previous ones: it would be correct only from the day it appeared. The session's previous lives are read
+from the provider's storage.
 
-Claude Code не держит один идентификатор на всю жизнь сессии: `/clear`, форк при переполнении
-контекста и сжатие начинают новый файл под новым идентификатором. Каждый такой файл открывается
-записью `custom-title` с именем, под которым сессия запущена, — той же меткой, по которой демон
-[следует за форком](follow-the-fork.md). Жизнь сессии — файл `<uuid>.jsonl` в её проектной папке,
-который открывается её заголовком.
+## Session lives
 
-Три ограждения, каждое в пользу «не приписать»:
+Claude Code does not keep one identifier for the whole life of a session: `/clear`, a fork on context overflow
+and compaction start a new file under a new identifier. Each such file is opened by
+a `custom-title` record with the name the session is launched under — the same mark by which the daemon
+[follows a fork](follow-the-fork.md). A session life is a `<uuid>.jsonl` file in its project folder
+that is opened by its title.
 
-- идентификатор, который сейчас читает другая сессия, принадлежит ей, каким бы заголовком ни
-  открывался файл;
-- заголовок, общий для двух сессий одной папки (`cc-x` и `x` запускаются под одним), не даёт
-  прежних файлов ни одной из них — остаётся только текущий идентификатор;
-- файл без заголовка (разговор, начатый руками) и файл с заголовком удалённой сессии — ничьи;
-- файл, последняя запись которого раньше регистрации сессии, — не её, даже с её заголовком: это
-  разговор удалённой сессии того же имени в той же папке. Правило одно для жизней `whois`,
-  `ofSession` поиска и [следования за форком](follow-the-fork.md) (`predatesRegistration`).
+Three fences, each in favour of "do not attribute":
 
-У Codex и OpenCode идентификатор один на всю жизнь сессии, и список состоит из него.
+- an identifier that another session is reading now belongs to that session, whatever title the file
+  was opened with;
+- a title shared by two sessions of one folder (`cc-x` and `x` are launched under the same one) gives
+  neither of them any previous files — only the current identifier remains;
+- a file without a title (a conversation started by hand) and a file with the title of a deleted session belong to nobody;
+- a file whose last record is earlier than the session's registration is not its own, even with its title: it is
+  the conversation of a deleted session of the same name in the same folder. One rule for the `whois` lives,
+  the `ofSession` of search and [following the fork](follow-the-fork.md) (`predatesRegistration`).
 
-## Вопрос и сопоставление
+For Codex and OpenCode the identifier is one for the whole life of the session, and the list consists of it.
 
-Вопрос — одна строка, и каждый её вид сопоставляется точно:
+## Question and matching
 
-- **идентификатор провайдера** (UUID или `ses_…`) — с любым идентификатором из `conversations`,
-  текущим или прежним;
-- **адрес** `<машина>:<имя>` — спрашивается только названная машина;
-- **слова** — заголовок окна или голое имя. Заголовок делится по пробелам, и сессия найдена, когда
-  одно из слов целиком равно её `title`. Префикс, более длинное имя и похожее имя совпадением не
-  являются: ближайшая по имени сессия — другая сессия, и работа, отнесённая к ней, отнесена
-  неверно без единого признака ошибки.
+The question is one string, and every kind of it is matched exactly:
 
-Поле `found` называет исход: `session` — ровно одна сессия; `ambiguous` — вопрос подходит
-нескольким, все они в `candidates`, ни одна не выбрана (голое имя, которое есть на двух машинах);
-`conversation` — идентификатор, который не читает и не читала ни одна сессия: ответ говорит, на
-какой машине лежит разговор, каким адресом `stitchmux transcript` его открывает, в какой папке он шёл
-и каким заголовком открывается; `none` — ничего.
+- **a provider identifier** (a UUID or `ses_…`) — against any identifier in `conversations`,
+  current or previous;
+- **an address** `<machine>:<name>` — only the named machine is asked;
+- **words** — a window title or a bare name. The title is split on spaces, and the session is found when
+  one of the words is wholly equal to its `title`. A prefix, a longer name and a similar name are not a
+  match: the session nearest by name is a different session, and work attributed to it is attributed
+  wrongly without a single sign of the error.
 
-## Флот
+The `found` field names the outcome: `session` — exactly one session; `ambiguous` — the question fits
+several, all of them are in `candidates`, none is chosen (a bare name that exists on two machines);
+`conversation` — an identifier that no session reads or has read: the answer says on
+which machine the conversation lies, by which address `stitchmux transcript` opens it, in which folder it went
+and by which title it is opened; `none` — nothing.
 
-Каждая машина отвечает за свои сессии: только она читает свой реестр и файлы провайдера рядом с
-ним. Команда спрашивает каждую (`whois --local --json`) и складывает ответы; `machines` называет
-спрошенные и те, что не ответили, с причиной. Ответ, в котором названа другая машина, чем
-спрошенная, ответом этой машины не считается. Exit 0 — найдена сессия или разговор, 1 — не сессия
-или неоднозначно, 2 — не найдено, и при этом какая-то машина не была спрошена.
+## Fleet
 
-`whois --all` отдаёт все сессии флота той же формой.
+Each machine answers for its own sessions: only it reads its registry and the provider files next to
+it. The command asks each (`whois --local --json`) and merges the answers; `machines` names
+the ones asked and those that did not answer, with the reason. An answer that names a machine other than
+the one asked does not count as that machine's answer. Exit 0 — a session or a conversation is found, 1 — not a session
+or ambiguous, 2 — not found, and some machine was not asked.
 
-## Поток изменений
+`whois --all` returns all the fleet's sessions in the same form.
 
-`whois --follow` — идентичности сессий этой машины по мере изменения, NDJSON:
+## Change stream
 
-- `{"event":"session","session":{…}}` — сессия, как она есть сейчас. Каждая приходит один раз при
-  открытии потока, поэтому отдельного первого чтения не нужно и между ним и потоком нельзя
-  провалиться; затем — снова, когда меняется что-либо, кроме времён активности: папка, репозиторий, проект,
-  активная модель, идентификатор провайдера, запущена ли она, архив;
-- `{"event":"gone","address":…}` — сессия ушла из реестра.
+`whois --follow` — the identities of this machine's sessions as they change, NDJSON:
 
-Времена активности в сравнение не входят: они двигаются с каждым сообщением, и поток стал бы
-лентой «кто занят», которой уже служит [лента событий](session-events.md). Новое значение они
-получают в очередной строке `session`.
+- `{"event":"session","session":{…}}` — the session as it is now. Each arrives once when
+  the stream opens, so no separate first read is needed and nothing can fall
+  between it and the stream; then — again when anything changes other than the activity times: the folder, repository, project,
+  active model, provider identifier, whether it is running, the archive;
+- `{"event":"gone","address":…}` — the session left the registry.
 
-Изменения замечаются по двум файлам, которые их записывают, — реестру и inventory демона; каталог
-состояния наблюдается целиком, потому что оба файла заменяются переименованием. Под наблюдением
-идёт редкое перечитывание (30 с): потерянное файловое событие иначе оставило бы потребителя со
-старой папкой или идентификатором без единого исправления. Прочитанное из файлов разговоров
-хранится, пока файл не изменился, и повторный проход по неизменному хранилищу файлов не читает.
+The activity times are not part of the comparison: they move with every message, and the stream would become
+a "who is busy" feed, which the [event feed](session-events.md) already serves. They
+get a new value in the next `session` line.
 
-### Поток по флоту
+Changes are noticed by the two files that record them — the registry and the daemon's inventory; the state
+directory is watched as a whole, because both files are replaced by rename. Under the watch
+there is a rare re-read (30 s): a lost file event would otherwise leave the consumer with
+an old folder or identifier without a single correction. What was read from the conversation files
+is kept until the file changes, and a repeat pass over unchanged storage does not read the files.
 
-Поток ведёт все машины флота; `--local` оставляет одну. Свою машину он наблюдает по файлам, как
-описано выше. Каждую другую спрашивает заново через 15 секунд после её прошлого ответа — у её
-демона, по изменению (`_peer-read identities`): строки, которые читатель уже держит, возвращаются
-отпечатком, а демон отвечает из прогретого чтения файлов разговоров. Следующий вопрос машине
-уходит только после ответа на предыдущий, поэтому медленная машина спрашивается реже и никогда —
-дважды сразу.
+### Fleet stream
 
-Третья строка потока — `{"event":"machine","machine":…,"status":"asked"}` либо
-`{"status":"unavailable","error":…}`. Она приходит после первых строк `session` этой машины и
-значит «машина прочитана»; затем — только когда состояние машины или причина меняется. Сессии машины, которая
-перестала отвечать, ушедшими не объявляются: их не смотрели. Что ушло за время её молчания,
-сообщается, когда она ответит снова. Сессия различается адресом: одинаковые имена на двух машинах —
-две сессии.
+The stream covers all the fleet's machines; `--local` leaves one. It observes its own machine by files, as
+described above. Every other one it asks again 15 seconds after its previous answer — of its
+daemon, by change (`_peer-read identities`): the rows the reader already holds are returned
+as a fingerprint, and the daemon answers from a warmed read of the conversation files. The next question to a machine
+goes out only after the answer to the previous one, so a slow machine is asked less often and never
+twice at once.
 
-Машина, чей stitchmux или демон старше этого вопроса, называется `unavailable` с причиной, а не
-опрашивается обходным путём. Машина без запущенного демона отвечает тем же ответом, собранным
-самой командой. Вопрос, который ещё в пути, когда поток останавливают, обрывается вместе с ним. Состав флота читается при открытии потока.
+The third kind of stream line is `{"event":"machine","machine":…,"status":"asked"}` or
+`{"status":"unavailable","error":…}`. It arrives after the first `session` lines of this machine and
+means "the machine has been read"; then — only when the machine's state or the reason changes. The sessions of a machine that
+stopped answering are not announced as gone: they were not looked at. What went away during its silence
+is reported when it answers again. A session is distinguished by its address: identical names on two machines are
+two sessions.
 
-## Где остальной проект
+A machine whose stitchmux or daemon is older than this question is called `unavailable` with a reason, and is not
+asked by a workaround. A machine without a running daemon answers with the same answer, assembled by
+the command itself. A question still in flight when the stream is stopped is aborted with it. The fleet's composition is read when the stream opens.
 
-Сессия сидит в одном checkout — обычно в исходнике продукта, — а очередь задач и рабочие правила
-продукта лежат в приватной половине рядом. Какая это папка, сессии больше неоткуда узнать: те же
-объявления, что называют проект, называют и его checkout. `checkouts` — это checkout в одном
-каталоге (рядом с checkout сессии либо внутри папки, на которой она открыта), которые сводятся к
-тому же проекту. Роль — `identity.role` объявления; без неё `private-workspace` у checkout, который
-называет свой источник, и `source` у остальных. В ответах поиска поля нет: строка называет свою
-папку, а не соседние.
+## Where the rest of the project is
 
-Изнутри сессии `stitchmux whois` без аргумента отвечает о ней самой — по `STITCHMUX_SESSION`, только на
-своей машине. При адресном запросе (`<машина>:<имя>`, включая self-вызов) и запросе по словам/заголовку
-`whoisHere` сужает список целевых сессий по реестру до сборки идентичности, поэтому self-запрос не
-вызывает `git` и не читает транскрипты остальных сессий машины (при сохранении полного реестра для
-правил `claudeLineage` и занятых идентификаторов). Так агент и инструменты вроде `StitchDevKit` находят
-собственный адрес, модель и рабочую половину без обхода всей машины и без реестра проектов.
+A session sits in one checkout — usually in the product's source — while the task queue and the product's working rules
+lie in the private half alongside. Which folder that is, the session has no other way to learn: the same
+declarations that name the project name its checkouts too. `checkouts` are the checkouts in one
+directory (next to the session's checkout, or inside the folder it is opened on) that reduce to
+the same project. The role is the declaration's `identity.role`; without it, `private-workspace` for a checkout that
+names its source, and `source` for the others. The field is absent from search answers: a row names its own
+folder, not the neighbouring ones.
 
-## Свой адрес в окружении
+From inside a session, `stitchmux whois` without an argument answers about the session itself — by `STITCHMUX_SESSION`, only on
+its own machine. For an address query (`<machine>:<name>`, including a self call) and a query by words/title,
+`whoisHere` narrows the list of target sessions by the registry before assembling the identity, so a self query does not
+call `git` and does not read the transcripts of the machine's other sessions (while keeping the full registry for the
+`claudeLineage` rules and the identifiers in use). This is how an agent and tools like `StitchDevKit` find their
+own address, model and working half without walking the whole machine and without a project registry.
 
-Процесс внутри управляемой сессии узнаёт, кто он, из окружения: `STITCHMUX_SESSION` — имя сессии на её
-машине, `STITCHMUX_ADDRESS` — `<машина>:<имя>`, тот же ключ, что в `address` выше и в `stitchmux fleet`.
-Программа, которая подписывает свою работу сессией, берёт адрес отсюда и не собирает его из имени
-хоста: имя хоста не равно имени машины во флоте. Заголовок окна — третье имя той же сессии
-(`title`), и по нему её находит `whois`.
+## Own address in the environment
 
-Все три переменные идентичности (имя, адрес и chat-capability) ставит одна функция,
-`src/agent/launch/identityEnv.ts`, для каждого провайдера, предварительно убрав унаследованные:
-супервизор, запущенный из управляемой сессии, несёт её идентичность, и следующей сессии она не
-достаётся. Сессия, запущенная до появления `STITCHMUX_ADDRESS`, показывает пометку `env` в
-`list`/`fleet` до своего рестарта; сам рестарт stitchmux не делает.
+A process inside a managed session learns who it is from the environment: `STITCHMUX_SESSION` — the session's name on its
+machine, `STITCHMUX_ADDRESS` — `<machine>:<name>`, the same key as in `address` above and in `stitchmux fleet`.
+A program that signs its work with the session takes the address from here and does not assemble it from the host
+name: the host name is not the machine's name in the fleet. The window title is the third name of the same session
+(`title`), and `whois` finds it by that.
 
-## Схема
+All three identity variables (name, address and chat capability) are set by one function,
+`src/agent/launch/identityEnv.ts`, for every provider, after first removing the inherited ones:
+a supervisor started from a managed session carries its identity, and it does not
+pass to the next session. A session started before `STITCHMUX_ADDRESS` existed shows an `env` mark in
+`list`/`fleet` until its restart; stitchmux does not perform the restart itself.
 
-`whois --schema` печатает JSON Schema трёх ответов (`answer`, `list`, `event`), построенную из тех
-же Zod-схем, которыми ответы проверяются между машинами. Потребитель читает по схеме и не разбирает
-вывод для человека.
+## Schema
 
-## Реплики человека по сессиям
+`whois --schema` prints the JSON Schema of the three answers (`answer`, `list`, `event`), built from the same
+Zod schemas that the answers are validated with between machines. A consumer reads by the schema and does not parse
+the human-readable output.
 
-Выгрузка сказанного — режим [поиска по всем разговорам](transcript-adapters.md), а не второй
-читатель хранилища: `search --role user --since 1d --json --full --limit 100000` отдаёт каждую
-реплику человека за сутки по флоту с её временем и целым текстом. У каждой строки и разговора —
-`machine`, `address`, `dir`, `repository`, `project` (то же поле и то же правило, что у сессии) и
-`ofSession`: сессия, которой разговор принадлежит или принадлежал, по тем же правилам, что и жизни
-сессии выше. `session` остаётся ответом на другой вопрос — кто читает этот разговор сейчас.
+## A person's lines across sessions
 
-## Куда попало сообщение с меткой
+Exporting what was said is a mode of [search across all conversations](transcript-adapters.md), not a second
+storage reader: `search --role user --since 1d --json --full --limit 100000` returns every
+line of the person over a day across the fleet, with its time and full text. Each row and conversation carries
+`machine`, `address`, `dir`, `repository`, `project` (the same field and the same rule as for a session) and
+`ofSession`: the session the conversation belongs or belonged to, by the same rules as the session lives
+above. `session` remains the answer to another question — who reads this conversation now.
 
-Программа, которая вставляет человеку в сессию сообщение со своей меткой — идентификатором записи,
-номером заявки, — узнаёт, какая сессия его получила, не по заголовку окна, а по самому сообщению:
-`search PATTERN --receipts --json` отдаёт `receipts.marks` — по одной записи на каждое разное
-значение, которое нашёл шаблон (первая скобочная группа, а без групп всё совпадение), и в ней
-`deliveries`: разговоры, где оно есть, с теми же полями принадлежности, строкой `seq`, ролью,
-`messageId` и `receivedAt` — временем первого сообщения с меткой в этом разговоре. `--limit` на
-квитанции не действует; разных меток не больше 10 000 на машину, и `truncated` говорит, что их было
-больше. Сессия Claude, продолженная в новом файле, несёт копии прежних сообщений под их же id — такая
-копия считается той же доставкой и остаётся за разговором, который сессия читает сейчас. Ничто
-другое копией не считается: у Codex id сообщения — номер строки файла. Адрес сессии-получателя —
-`machine` и `ofSession` доставки; `ofSession: null` значит, что разговор не принадлежит ни одной
-управляемой сессии. Метка,
-встретившаяся в двух сессиях, — две доставки: выбор между ними остаётся потребителю.
+## Where a labelled message landed
+
+A program that inserts into a session, for a person, a message with its own mark — a record identifier,
+a ticket number — learns which session received it not from the window title but from the message itself:
+`search PATTERN --receipts --json` returns `receipts.marks` — one entry per each distinct
+value the pattern found (the first capture group, and with no groups the whole match), and in it
+`deliveries`: the conversations where it is present, with the same ownership fields, the `seq` line, the role,
+`messageId` and `receivedAt` — the time of the first message with the mark in that conversation. `--limit`
+does not apply to the receipt; there are at most 10,000 distinct marks per machine, and `truncated` says there were
+more. A Claude session continued in a new file carries copies of the previous messages under their own ids — such a
+copy counts as the same delivery and stays with the conversation the session reads now. Nothing
+else counts as a copy: for Codex the message id is the line number of the file. The recipient session's address is
+the delivery's `machine` and `ofSession`; `ofSession: null` means the conversation belongs to no
+managed session. A mark
+that occurred in two sessions is two deliveries: the choice between them is left to the consumer.

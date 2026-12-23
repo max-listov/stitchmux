@@ -32,7 +32,10 @@ export const SessionMcpStdioServerSchema = z
     type: z.literal('stdio').optional(),
     name: z.string().min(1).max(MCP_OVERLAY_LIMITS.name),
     command: z.string().min(1).max(MCP_OVERLAY_LIMITS.command),
-    args: z.array(z.string().max(MCP_OVERLAY_LIMITS.arg)).max(MCP_OVERLAY_LIMITS.args).default([]),
+    args: z
+      .array(z.string().max(MCP_OVERLAY_LIMITS.arg))
+      .max(MCP_OVERLAY_LIMITS.args)
+      .default([]),
     env: z.array(McpNameValueSchema).max(MCP_OVERLAY_LIMITS.entries).default([]),
   })
   .strict();

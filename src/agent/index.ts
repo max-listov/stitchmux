@@ -1,9 +1,10 @@
 import { existsSync, statSync } from 'node:fs';
 import type { ChatPaneState } from '../chat/holdKind.ts';
+import type { ReportedTurn } from '../chat/turnState.ts';
 import { rcName } from '../config/machine.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
-
 import { nativeProvider } from '../runtime/provider.ts';
+import { conversationSeen } from '../session/conversationSeen.ts';
 import type {
   AgentKind,
   ContextInfo,
@@ -12,24 +13,28 @@ import type {
   TranscriptMessage,
 } from '../types.ts';
 import { MtimeCache } from '../util/mtimeCache.ts';
-import { readTailLines, readTailUntil } from '../util/readLines.ts';
+import { readFirstLine, readTailUntil } from '../util/readLines.ts';
 import { claudeProvider } from './claude/index.ts';
 import { subagentFile } from './claude/subagent.ts';
+import { contextMark } from './claude/transcript.ts';
 import { codexProvider } from './codex/index.ts';
 import type { HistorySearch } from './historySearch.ts';
 import type { LaunchInput } from './launch/launchInputs.ts';
 import type { MenuSettleState, MenuSettleStep } from './menuSettle.ts';
-import { messageActivityMs, readTailActivity, type TailActivity } from './transcript/activity.ts';
+import {
+  messageActivityMs,
+  readTailActivity,
+  type TailActivity,
+} from './transcript/activity.ts';
 import {
   readTranscriptFile,
   type TranscriptRead,
   unavailableTranscript,
 } from './transcript/transcriptRead.ts';
+import type { ParseSource, TurnRule } from './transcript/turns.ts';
 
 // Format sniff lives in its own light module (normalize-only deps) so the public library seam can
 // re-export it without pulling in the full providers; re-exported here to keep the existing name.
-export { detect } from './transcript/detect.ts';
-export type { TranscriptRead } from './transcript/transcriptRead.ts';
 
 /** Live status scraped from a rendered pane (pure: text → status). The MODEL is NOT here — it's
  *  conversation metadata read from jsonl (source of truth), not a live pane signal. */
@@ -45,8 +50,6 @@ export interface PaneScan {
   contextLabel: string; // human, "-" if none
   context: ContextInfo; // structured
 }
-
-export type { ChatPaneState };
 
 export interface ChatPaneInspection {
   state: ChatPaneState;
@@ -114,14 +117,19 @@ export interface AgentProvider {
     textLimit?: number,
     endLine?: number,
     baseLine?: number,
-    source?: { path: string },
+    source?: ParseSource,
   ): TranscriptMessage[];
+  /** Where this runtime's history says a turn begins. Absent: it says nothing of turns. */
+  readonly turns?: TurnRule;
   usedTokens(lines: string[]): number | null;
   // The conversation's CURRENT model, read from history (source of truth), or null if not yet
   // written / undetectable. Raw id (e.g. "claude-fable-5"); display formatting is prettyModel's job.
   lastModel(lines: string[]): string | null;
   // live pane status
   scanPane(paneText: string): PaneScan;
+  /** What the live process says of its own turn, for a runtime that says it. Null: it says nothing
+   *  that can be trusted now, and the pane, the hooks and the conversation decide. */
+  reportedTurn?(s: Session, m: MachineConfig, nowMs?: number): ReportedTurn | null;
   // Claude shows BLOCKING menus at startup (folder trust, and on `--resume` of a large session the
   // "Resume from summary?" picker); an unattended launch strands there. Given the state of the
   // answer so far and the current visible screen, say what the supervisor may do next: wait, press
@@ -133,21 +141,24 @@ export interface AgentProvider {
   // states have different wait semantics and different hold explanations. Styled capture is kept so
   // providers can distinguish real input from dim placeholders. Missing capability means fail closed.
   inspectChatPane?(styledPaneText: string): ChatPaneInspection;
+  /** A program that keeps text typed into a running turn in a queue of its own, and the keys that
+   *  make it read that queue now. Absent: it has no such queue, or no way to say so. */
+  sendQueued?: { waiting(paneText: string): boolean; readonly keys: readonly string[] };
   /** Codex has no lifecycle hook at turn start, so wait must observe the exact injected user record
    * before an older assistant record can count as this turn's completion. */
   chatPickup?: 'transcript';
 }
 
-const REGISTRY: Record<AgentKind, AgentProvider> = {
-  claude: claudeProvider,
-  codex: codexProvider,
+const native = {
   opencode: nativeProvider('opencode'),
   custom: nativeProvider('custom'),
   antigravity: nativeProvider('antigravity'),
 };
 
+/** Chosen when asked, not at load: a provider reads sessions and through them comes back to this module. */
 export function getProvider(agent: AgentKind): AgentProvider {
-  return REGISTRY[agent];
+  if (agent === 'claude') return claudeProvider;
+  return agent === 'codex' ? codexProvider : native[agent];
 }
 
 /**
@@ -163,8 +174,9 @@ export function getProvider(agent: AgentKind): AgentProvider {
  * transcript and pane are real; the other native runtimes were never in this registry's pane path.
  */
 export function providerFor(session: Session): AgentProvider {
-  if (session.agent === 'claude' && hasNativeRuntime(session)) return nativeProvider('claude');
-  return REGISTRY[session.agent];
+  if (session.agent === 'claude' && hasNativeRuntime(session))
+    return nativeProvider('claude');
+  return getProvider(session.agent);
 }
 
 export function supportsManagedInput(session: Session): boolean {
@@ -200,20 +212,19 @@ export function readTranscript(
     );
   const agentPath = subagentFile(path, opts.agent);
   if (agentPath === null)
-    return unavailableTranscript(provider.id, path, 'agent id is not one this runtime issues');
+    return unavailableTranscript(
+      provider.id,
+      path,
+      'agent id is not one this runtime issues',
+    );
   return readTranscriptFile(agentPath, provider, opts);
 }
 
 // mtime-keyed caches: skip the tail-read + JSON parse when the transcript hasn't moved, and (just
-// as important) return a STABLE message reference so SessionCard's memo can bail out. An idle
+// as important) return a STABLE message reference so the memo downstream can bail out. An idle
 // fleet thus does ZERO transcript reads/parses per poll — only a statSync per file.
 const lastTailCache = new MtimeCache<TailActivity>();
-const usedTokensCache = new MtimeCache<number | null>();
-
-/** Where this session's conversation is written, or null for a runtime that keeps none on disk. */
-export function transcriptPath(session: Session, m: MachineConfig): string | null {
-  return providerFor(session).historyFile(session, m);
-}
+const contextMarkCache = new MtimeCache<ContextMark>();
 
 function lastTail(session: Session, m: MachineConfig): TailActivity | null {
   const provider = providerFor(session);
@@ -222,6 +233,39 @@ function lastTail(session: Session, m: MachineConfig): TailActivity | null {
   return lastTailCache.get(path, () =>
     readTailActivity(path, provider.parse, undefined, provider.lastModel),
   );
+}
+
+/** What the end of a session's transcript says, as one answer. */
+export interface SessionTail {
+  readonly lastMessage: TranscriptMessage | null;
+  readonly turnMessage: TranscriptMessage | null;
+  readonly activityMs: number | null;
+  readonly turnActivityMs: number | null;
+  readonly modelId: string | null;
+}
+
+/** The fields the functions below answer one at a time, for a reader that needs them all: finding
+ *  a Codex transcript walks its whole sessions tree, and asked per field it is walked per field. */
+export function sessionTail(session: Session, m: MachineConfig): SessionTail {
+  const tail = lastTail(session, m);
+  return {
+    lastMessage: tail?.lastMessage ?? null,
+    turnMessage: tail?.lastConversationMessage ?? null,
+    activityMs: tail?.lastActivityMs ?? null,
+    turnActivityMs: turnActivityOf(tail, session, m),
+    modelId: tail?.lastModel ?? null,
+  };
+}
+
+function turnActivityOf(
+  tail: TailActivity | null,
+  session: Session,
+  m: MachineConfig,
+): number | null {
+  if (!tail?.lastConversationMessage) return null;
+  if (messageActivityMs(tail.lastConversationMessage) === null)
+    return transcriptMtimeMs(session, m);
+  return tail.lastActivityMs;
 }
 
 /** The single most-recent parsed message — for `list --json` lastMessage and monitoring `step`.
@@ -235,21 +279,11 @@ export function lastTranscriptMessage(
 
 /** The most-recent real conversation message (excluding runtime task-notifications and local
  *  slash-command harness wrappers such as `/clear`) — used for turn-boundary evidence. */
-export function lastTurnMessage(session: Session, m: MachineConfig): TranscriptMessage | null {
-  return lastTail(session, m)?.lastConversationMessage ?? null;
-}
-
-/** Tail window for live rendering (TUI transcript pane) — no absolute line numbers,
- *  cheap on big files. The exact/cursor contract stays on readTranscript. */
-export function tailTranscript(
+export function lastTurnMessage(
   session: Session,
   m: MachineConfig,
-  tail: number,
-): TranscriptMessage[] {
-  const provider = providerFor(session);
-  const path = provider.historyFile(session, m);
-  if (!path || !existsSync(path)) return [];
-  return provider.parse(readTailLines(path, tail, TRANSCRIPT_PANE_BYTES), 1);
+): TranscriptMessage | null {
+  return lastTail(session, m)?.lastConversationMessage ?? null;
 }
 
 /** When the conversation last had a real message/step (epoch ms from the transcript's own record
@@ -268,12 +302,11 @@ export function lastActivityMs(session: Session, m: MachineConfig): number | nul
  * `bridge-session`, `cost-state`, `custom-title`, system records of subtype `local_command`) and local slash-command
  * wrappers (`/clear`) never produce or advance this signal.
  */
-export function transcriptTurnActivityMs(session: Session, m: MachineConfig): number | null {
-  const tail = lastTail(session, m);
-  if (!tail?.lastConversationMessage) return null;
-  if (messageActivityMs(tail.lastConversationMessage) === null)
-    return transcriptMtimeMs(session, m);
-  return tail.lastActivityMs;
+export function transcriptTurnActivityMs(
+  session: Session,
+  m: MachineConfig,
+): number | null {
+  return turnActivityOf(lastTail(session, m), session, m);
 }
 
 /** When the transcript file itself was last modified on disk (epoch ms). Kept separate from
@@ -295,19 +328,38 @@ export function transcriptMtimeMs(session: Session, m: MachineConfig): number | 
  *  (readTailUntil), because a line cap alone bounds nothing on transcripts with huge records. */
 const USED_TOKENS_WINDOW = 2000;
 
-/** The transcript pane renders recent messages; this caps what one render may pull off disk. */
-const TRANSCRIPT_PANE_BYTES = 4 * 1024 * 1024;
+/** The tokens of the newest answer; no answer to measure because nothing was answered yet
+ *  (`empty`) or a compaction came after it (`compacted`); null when the record does not say. */
+export type ContextMark = number | 'empty' | 'compacted' | null;
 
-/** Context tokens used — agent-specific, for the `list` CTX fallback (no statusline). */
-export function sessionUsedTokens(session: Session, m: MachineConfig): number | null {
+/** What the conversation file says about the context: the answer where no status line does. */
+export function sessionContextMark(session: Session, m: MachineConfig): ContextMark {
   const provider = providerFor(session);
   const path = provider.historyFile(session, m);
   if (!path) return null;
-  return usedTokensCache.get(path, () =>
-    provider.usedTokens(
-      readTailUntil(path, USED_TOKENS_WINDOW, (lines) => provider.usedTokens(lines) !== null),
-    ),
-  );
+  // Claude writes the file with the first message. One that has been seen and is gone is not that.
+  if (session.agent === 'claude' && !existsSync(path))
+    return conversationSeen(session.name, session.uuid) ? null : 'empty';
+  return contextMarkCache.get(path, () => {
+    if (session.agent !== 'claude')
+      return provider.usedTokens(
+        readTailUntil(
+          path,
+          USED_TOKENS_WINDOW,
+          (lines) => provider.usedTokens(lines) !== null,
+        ),
+      );
+    const lines = readTailUntil(
+      path,
+      USED_TOKENS_WINDOW,
+      (read) => contextMark(read) !== null,
+    );
+    const mark = contextMark(lines);
+    if (mark !== null) return mark;
+    // Only a window that reaches the first record can say that there is no answer at all.
+    const whole = lines.length < USED_TOKENS_WINDOW && lines[0] === readFirstLine(path);
+    return whole && lines.length > 0 ? 'empty' : null;
+  });
 }
 
 /** The session's current model as a RAW id (from jsonl, the source of truth) — the model banner
@@ -322,7 +374,11 @@ export function sessionModel(session: Session, m: MachineConfig): string | null 
 /** Where the session's conversation lives NOW, if the agent forked it away from the
  *  pinned uuid (see AgentProvider.detectFork) — null when unmoved or not detectable.
  *  `all` = every managed session, so another session's pinned uuid is never claimed. */
-export function forkedUuid(session: Session, m: MachineConfig, all: Session[]): string | null {
+export function forkedUuid(
+  session: Session,
+  m: MachineConfig,
+  all: Session[],
+): string | null {
   const provider = providerFor(session);
   if (!provider.detectFork) return null;
   const taken = new Set(all.filter((x) => x.name !== session.name).map((x) => x.uuid));

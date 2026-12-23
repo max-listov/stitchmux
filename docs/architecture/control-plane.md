@@ -7,24 +7,51 @@ created: 2026-08-28
 updated: 2026-12-20 22:35 +04:00
 ---
 
-# Terminal-меню
+# Terminal menu
 
-`terminal.prompt` / CLI `stitchmux control terminal_prompt` принимает exact managed target и
-возвращает распознанное меню с option ids, текущим выбором и одноразовым `observationId`
-со сроком 30 секунд. `terminal.respond` / `terminal_respond` принимает target, observationId
-и optionId. Поддержаны интерактивные Claude folder trust, declared permissions, resume picker
-и external imports. Неизвестное меню наблюдаемо, но не получает права на ответ.
+`terminal.prompt` / CLI `stitchmux control terminal_prompt` takes an exact managed target and
+returns the recognized menu with option ids, the current selection and a one-time `observationId`
+with a 30-second lifetime. `terminal.respond` / `terminal_respond` takes the target, the observationId
+and the optionId. The supported ones are the interactive Claude folder trust, declared permissions, the resume picker,
+external imports and the permission request "Do you want to…?". An unknown menu is observable, but gets
+no right to be answered; its screen comes in `detail`.
 
-Owner читает текущий экран без scrollback и закрепляет pane id, tmux server pid, pane pid и
-время создания сессии. Перед каждой клавишей сверяются lifetime и fingerprint меню; после
-стрелки owner ждёт изменения выбора, а не повторяет её. Наблюдение расходуется до первой
-мутации. Ввод клиента tmux блокируется на время проверки и восстанавливается в `finally`.
-Повторный или устаревший ответ отклоняется. Receipt `submitted` подтверждает отправку Enter,
-не успешное завершение действия провайдера.
+A permission request (`permission`, `src/agent/claude/permissionMenu.ts`) also occurs when
+permissions are off, for example for `rm -rf` on a variable that may be empty. It is not in the transcript:
+Claude writes the message after the answer, so the question is read from the screen. `detail` carries the visible
+part of the command and the reason, `permission.hiddenLines` — how many lines of the command remain above the screen,
+`permission.autoDenySeconds` — after how long Claude will refuse by itself. On the wire the `kind` of such a menu is
+`unrecognised`: a new enum value would break released clients, and this way they read the question and
+can answer. The ticking seconds and the
+key hint under the answers (it changes with the cursor) are not part of the fingerprint.
+The supervisor does not answer such a question under any setting.
 
-Terminal runtime не предоставляет атомарного compare-and-submit: автономная смена экрана
-между capture и обработкой клавиши остаётся ограничением TUI. Контракт не обещает native CAS.
-Для native approval/input используется `native.respond` с provider request identity.
+The owner reads the current screen without scrollback and pins the pane id, the tmux server pid, the pane pid and the
+session creation time. Before each key the lifetime and the menu fingerprint are checked; after
+an arrow the owner waits for the selection to change, and does not repeat it. The observation is consumed before the first
+mutation. The tmux client's input is blocked for the duration of the check and restored in `finally`.
+A repeated or stale answer is rejected. The `submitted` receipt confirms that Enter was sent,
+not the successful completion of the provider's action.
+
+The terminal runtime does not provide an atomic compare-and-submit: an autonomous screen change
+between the capture and the handling of the key remains a limitation of the TUI. The contract does not promise a native CAS.
+For native approval/input, `native.respond` with the provider request identity is used.
+
+# Model of a terminal session
+
+`terminal.model` sets the model, and with `effort` its effort, of one interactive Claude session
+(`src/control/terminalModel.ts`). `model` is a name `model.list` of the same session gives; that list
+is what the installation offers under the profile of the session. The capability is `terminalModel`.
+
+Claude's `/model <name>` and Enter in its picker also make the choice the default of every new session
+of the profile. So the picker is opened, the cursor is moved to the row by its name, one key at a time
+and each seen on the screen, and `s` is pressed: for this session only. The older models are unfolded
+when the name is not among the first. A conversation that is cached for another model gets a second
+question, answered only when it names the model asked for. The receipt carries what Claude said.
+
+It is refused, before any key, while a turn runs, at a menu and with unsent text in the composer; and,
+with the picker closed again, when the model or the effort is not offered. A person's keys are held
+off while it lasts, one to two seconds.
 
 # Ownership
 
@@ -83,8 +110,8 @@ Object-valued flags such as `--target` accept JSON; `--json` selects compact out
 
 | Client method / CLI | HTTP | Result |
 | --- | --- | --- |
-| `usage.read` / `usage` | POST `/control/usage` | Измеренный расход exact адреса без переписки |
-| `usage.list` / `usage_list` | POST `/control/usage/list` | Bounded machine page с coverage |
+| `usage.read` / `usage` | POST `/control/usage` | Measured usage of an exact address without the conversation |
+| `usage.list` / `usage_list` | POST `/control/usage/list` | A bounded machine page with coverage |
 | `list` / `sessions` | GET `/control/sessions` | Prepared complete bounded snapshot |
 | `get` / `session` | POST `/control/session` | One exact registered identity |
 | `create` / `create-session` | POST `/control/create` | Idempotent workspace-scoped runtime selection; omitted runtime is Codex |
@@ -102,6 +129,7 @@ Object-valued flags such as `--target` accept JSON; `--json` selects compact out
 | `external` | GET `/control/external` | Prepared external native status; no lifecycle rights |
 | `watchExternal` / `watch-external` | GET `/control-events/external` | External absolute snapshots, separate from managed rows; the CLI encodes them as snapshot and renewal frames |
 | `watchNative` / `watch-native` | POST `/control-events/native` | Cursored native item frames with explicit resync |
+| `watchTranscript` | POST `/control-events/transcript` | The stored conversation of a session on any machine: its recent end, then every change by message id |
 | `selection` / `select` | POST `/control/selection` / `/control/selection/update` | Revisioned defaults, compare-and-swap between turns, or while no owner runs (Claude native, Antigravity, OpenCode) |
 | `permissionRead` / `permissionUpdate` | POST `/control/permission` / `/control/permission/update` | Observed permission mode with its observation time; replacement checks the observed value |
 | `attachmentBegin/Chunk/Finalize/Cancel/Read` | POST `/control/attachment/<operation>` | Bounded authenticated PNG/JPEG transfer and preview |
@@ -383,94 +411,103 @@ cancel a queued delivery. Outcomes distinguish `idle`, `completed`, `interrupted
 `timeout` and `unavailable`. They do not assert that a business task is complete. Client cancellation
 only cancels that wait. Deadlines never acknowledge a message or declare a running operation done.
 
-## Чтения, которые раньше были только командой
+## Reads that used to be only a command
 
-Команда человека и операция контракта — два представления одной функции домена. `stitchmux whois`,
-`search`, `fleet`, `chat log`, `transcript --message`, `msg` и `msg sent` читают флаги и
-печатают; тот же ответ программа получает по имени, тем же объектом, что команда печатает под
-`--json`. Схему этого ответа команда печатает под `--schema` из одной таблицы
-(`src/commands/answerSchemas.ts`), которая читает её из самого контракта; тест сравнивает то, что
-печатает каждая команда, с контрактом, так что команда не может описать ответ, которого её
-операция не даёт. Грамматика команды — короткие флаги, позиционные аргументы, слова `chat log` и
-`msg sent` — остаётся в `src/commands/help.ts`: она для человека, а значение запроса проверяет
-схема входа операции.
+A person's command and a contract operation are two representations of one domain function. `stitchmux whois`,
+`search`, `fleet`, `chat log`, `transcript --message`, `msg` and `msg sent` read the flags and
+print; a program gets the same answer by name, the same object that the command prints under
+`--json`. The schema of this answer is printed by the command under `--schema` from one table
+(`src/commands/answerSchemas.ts`) that reads it from the contract itself; a test compares what
+each command prints with the contract, so a command cannot describe an answer that its
+operation does not give. The command grammar — short flags, positional arguments, the words `chat log` and
+`msg sent` — stays in `src/commands/help.ts`: it is for the human, while the meaning of the request is checked by
+the operation's input schema.
 
-| Операция | Ответ | Функция домена |
+| Operation | Answer | Domain function |
 |---|---|---|
 | `identity.whois` | `WhoisAnswerSchema` | `session/whoisFleet.ts` |
 | `identity.list` | `WhoisListSchema` | `session/whoisFleet.ts` |
-| `watchIdentities` (поток) | `WhoisEventSchema` | `followIdentities` |
-| `search` (поток) | `SearchFrameSchema` | `context/searchFleet.ts` |
+| `watchIdentities` (stream) | `WhoisEventSchema` | `followIdentities` |
+| `search` (stream) | `SearchFrameSchema` | `context/searchFleet.ts` |
 | `message.read` | `ExactMessageResultSchema` | `context/exactMessage.ts` |
 | `letter.list` | `SentListSchema` | `chat/sentLetters.ts` |
 | `letter.send` | `SendReceiptSchema` | `chat/sendLetter.ts` |
 | `chat.log` | `LogPayloadSchema` | `fleet/chatLog.ts` |
-| `watchChatLog` (поток) | `LogFrameSchema` | `followLog` в `chat/logFeed.ts` |
+| `watchChatLog` (stream) | `LogFrameSchema` | `readLog` in `chat/logFeed.ts` |
 | `fleet.list` | `FleetAnswerSchema` | `fleet/fleetList.ts` |
 | `session.stop`, `session.remove` | `ControlStopReceiptSchema` | `session/lifecycle.ts` |
 | `session.restart`, `session.keys` | `ControlActionReceiptSchema` | `session/lifecycle.ts`, `session/keys.ts` |
 
-Запрос поиска — `SearchRequestSchema`: его же собирает команда из флагов, поэтому команда и
-операция не могут начать значить разные поиски.
+The search request is `SearchRequestSchema`: the command builds the same one from its flags, so the command and the
+operation cannot start to mean different searches.
 
-**Поиск отвечает кадрами.** Один ответ может быть всем, что человек написал за день, целыми
-текстами, — это больше любого ограниченного ответа. Кадры: `conversation`, `match`, `mark` и
-последний `end` с тем, какие машины опрошены и какие нет. `collectSearch` собирает из них объект
-`stitchmux search --json`. Поток, оборванный до `end`, — `SearchStreamCutError`: читатель не узнал,
-что было опрошено, и не вправе считать полученное ответом.
+**Search answers in frames.** One answer may be everything a person wrote in a day, in whole
+texts — this is larger than any bounded answer. The frames: `conversation`, `match`, `mark` and the
+last `end` with which machines were asked and which were not. `collectSearch` assembles from them the object of
+`stitchmux search --json`. A stream cut off before `end` is a `SearchStreamCutError`: the reader did not learn
+what was asked, and has no right to treat what it received as the answer.
 
-**Поиск исполняется не в цикле демона.** Демон отвечает о состоянии всех сессий из одного цикла;
-чтение гигабайтов внутри него — ожидание для всех остальных. Обработчик — StitchKit
-`createOperationProcesses(...).stream(searchContract, 'search')`: на вызов запускается этот же
-бинарь со скрытой командой `_operation`, которая исполняет `searchContract` через
-`runOperationProcess`. Отмена вызывающим завершает процесс; одновременно идут не больше двух
-поисков, третий получает `OPERATION_BUSY`.
+**Search is not executed in the daemon's loop.** The daemon answers about the state of all sessions from one loop;
+reading gigabytes inside it is a wait for everything else. The handler is StitchKit's
+`createOperationProcesses(...).stream(searchContract, 'search')`: on a call it starts this same
+binary with the hidden command `_operation`, which executes `searchContract` through
+`runOperationProcess`. A cancellation by the caller terminates the process; no more than two
+searches run at once, the third gets `OPERATION_BUSY`.
 
-**Клиент знает, с каким демоном говорит.** Демон обновляется сам и на каждой машине в свой
-момент, поэтому клиент часто новее демона. Демон монтирует `withContractIdentity`; клиент
-читает `client.identity()` — отпечаток своего контракта и демона, по каждой операции. Операции нет
-в `server.operations` — у этого демона её нет; дайджест другой — схема изменилась, и отсутствующее
-поле значит «эта версия его не шлёт», а не «значения нет». Демон до 0.90.0 отпечатка не знает
-(`server: undefined`); с 0.90.0 неизвестный маршрут — `UNKNOWN_OPERATION` с именем операции.
+**The client knows which daemon it is talking to.** The daemon updates itself and on each machine at its
+own moment, so the client is often newer than the daemon. The daemon mounts `withContractIdentity`; the client
+reads `client.identity()` — the fingerprint of its contract and of the daemon's, per operation. If an operation is not
+in `server.operations` — this daemon does not have it; a different digest — the schema changed, and a missing
+field means "this version does not send it", not "there is no value". A daemon before 0.90.0 does not know the fingerprint
+(`server: undefined`); since 0.90.0 an unknown route is `UNKNOWN_OPERATION` with the operation's name.
 
-**Схема отдельно от кода, который её наполняет.** Клиент собирается в один файл и не должен
-тянуть чтение журналов, SQLite и запуск процессов. Поэтому схемы ответов лежат в модулях без
-логики (`searchRequestSchema.ts`, `exactMessageSchema.ts`, `messageSenderSchema.ts`,
-`fleet/fleetSchema.ts`), а контракт импортирует только их. Проверка упакованного клиента падает,
-если это нарушить.
+**The schema is separate from the code that fills it.** The client is built into one file and must not
+pull in journal reading, SQLite and process launching. So the answer schemas lie in modules without
+logic (`searchRequestSchema.ts`, `exactMessageSchema.ts`, `messageSenderSchema.ts`,
+`fleet/fleetSchema.ts`), and the contract imports only them. The packed-client check fails
+if this is broken.
 
-Ответы по флоту (`identity.*`, `search`, `fleet.list`, `chat.log` с `fleet`) опрашивают
-остальные машины сами и называют каждую, которая не ответила.
+Fleet answers (`identity.*`, `search`, `fleet.list`, `chat.log` with `fleet`) poll the
+other machines themselves and name each one that did not answer.
 
-**Операцию с сессией другой машины исполняет демон той машины.** `message.read`, `session.idle`,
+**An operation on another machine's session is executed by that machine's daemon.** `message.read`, `message.now`, `message.cancel`, `session.idle`,
 `session.sleep`, `session.wake`, `session.pin`, `session.chat`, `session.start`, `session.stop`, `session.restart`,
-`session.remove`, `session.rename` и `session.keys` с целью на другой машине
-демон не исполняет и не отклоняет: он передаёт тот же вызов — имя операции и проверенный вход —
-машине цели (`src/control/peerOperation.ts`). Та запускает `stitchmux _peer-operation <операция>` со
-входом на stdin; программа спрашивает свой демон через локальный сокет и печатает одну строку —
-ответ или отказ с его кодом. Транспорт тот же, что у чтений флота: удалённый маршрут, где он
-настроен, иначе ssh. Отказ машины цели возвращается под её кодом; машина, чей выпуск ещё не знает
-`_peer-operation` или чей демон не знает операцию, даёт `UNKNOWN_OPERATION` с именем операции.
+`session.remove`, `session.rename` and `session.keys` with a target on another machine
+are neither executed nor rejected by the daemon: it passes on the same call — the operation name and the validated input —
+to the target's machine (`src/control/peerOperation.ts`). That machine runs `stitchmux _peer-operation <operation>` with
+the input on stdin; the program asks its own daemon through the local socket and prints one line —
+the answer or a refusal with its code. The transport is the same as for fleet reads: a remote route where it is
+configured, ssh otherwise. A refusal by the target machine is returned under its code; a machine whose release does not yet know
+`_peer-operation` or whose daemon does not know the operation gives `UNKNOWN_OPERATION` with the operation's name.
 
-Права решаются там, где сессия. Демон цели видит вызов как командную строку своей машины —
-ровно так, как туда всегда приходила `stitchmux stop <машина>:<имя>`, — поэтому делегированная сессия
-отказывает, если правила её машины не разрешают это командной строке. Вызывающего через
-объявленный сервис (`declared-service`) демон не передаёт: его досягаемость — машина, чей сервис
-его аутентифицировал, а переданный вызов действовал бы на другой машине с правами её командной
-строки, которых ему никто там не давал. Такой вызывающий обращается к сервису машины цели.
+Rights are decided where the session is. The target's daemon sees the call as a command line of its own machine —
+exactly as `stitchmux stop <machine>:<name>` has always arrived there — so a delegated session
+is refused if its machine's rules do not allow it to a command line. A caller through a
+declared service (`declared-service`) is not passed on by the daemon: its reach is the machine whose service
+authenticated it, and a passed-on call would act on another machine with the rights of its command
+line, which nobody gave it there. Such a caller addresses the target machine's service.
 
-**Письмо — одна функция.** `stitchmux msg` и `letter.send` вызывают `sendLetter`
-(`src/chat/sendLetter.ts`): кто может отправить, куда разрешается имя, что пишется в журнал и что
-отвечает квитанция, у двух дорог одно. Отправитель — тот, кто вызвал: сессия со своим
-удостоверением, командная строка (`cli`) или программа на сокете (`service`). `message.send` —
-другая операция: ввод хода управляемой сессии от приложения, с параметрами хода, вложениями и
-происхождением; письмом он не является.
+**A letter is one function.** `stitchmux msg` and `letter.send` call `sendLetter`
+(`src/chat/sendLetter.ts`): who may send, where the name resolves, what is written to the journal and what the
+receipt answers are the same for the two roads. The sender is whoever called: a session with its own
+credential, a command line (`cli`) or a program on the socket (`service`). `message.send` is
+a different operation: input of a managed session's turn from an application, with turn parameters, attachments and
+origin; it is not a letter.
 
-**Лента чата потоком.** `watchChatLog` отдаёт ленту этой машины от курсора, который она же дала:
-сначала кадр машины, затем каждую строку по мере записи. Это кадры `stitchmux chat log --follow` от
-того же источника (`followLog`); курсор, которого лента не давала, — `INVALID_INPUT`, а не «с
-этого момента». Читатель, отставший больше чем на 4096 кадров, получает `LAGGED` и продолжает со
-своего последнего курсора.
+**The chat feed as a stream.** `watchChatLog` returns this machine's feed from a cursor that it itself gave:
+first the machine's frame, then each line as it is written. These are the frames of `stitchmux chat log --follow` from
+the same files; a cursor that the feed did not give is `INVALID_INPUT`, not "from
+this moment". Nothing is queued for a reader (`readLog` in `chat/logFeed.ts`): a cursor says where it is, and the
+rest is read from the files when it takes the next frame, so a slow one or one that starts from zero is
+never refused.
+
+**Older letters.** `chat.log` returns the newest `limit` letters. A page whose letters are
+larger than one answer leaves the oldest of them for the next page; `more` says whether older letters may exist, and
+a reader stops on it, not on the number of rows. `until` moves that end back to a moment,
+inclusive: several letters may share it, so a page begins with the last one of the page before and is joined by
+`messageId`. `between` with one `machine:session` keeps the letters from or to it, with two the letters between them;
+the addresses are compared in the short form of `shortenSenderLabel`. A fleet answer passes both to every machine.
+`cursor` is where this machine's log ended before the rows were read, and `watchChatLog` goes on from it.
 
 # Resident consumption
 
@@ -651,14 +688,26 @@ in crash-safe order (`clearRuntimeInput` → `cancel` ack → `clearChatHold` �
 `message.operation` cleanup → per-recipient pickup removal) and wakes observation and delivery so
 `deliveryHold` clears immediately and queued follow-up mail proceeds; once native dispatch has
 started (`dispatching`, `uncertain`, or `accepted`) or a non-native TUI pickup has been pasted,
-`message.cancel` reports `delivered`.
+`message.cancel` reports `delivered`. A letter that waits on another machine is withdrawn there: the optional `target`
+names the session it waits for.
+
+`message.now` (`POST /message/now`, `effect: 'write'`) has one waiting letter read now, by the `target` it waits for
+and its id: the same letter, not a second one ([peer-routing.md](peer-routing.md)). Outcomes: `now`, it goes into the
+running turn or starts one; `next`, the program of the session takes nothing while it works, so it comes when the turn
+ends; the others are those of `message.cancel`. The session that sent the letter may ask, and the person at the
+machine; an App Grant only for its own letters. Asked twice, it changes nothing. A letter on another machine is hurried
+by that machine's daemon.
+
+A letter that joined a running turn has no turn of its own. `message.operation` names the turn it is in as `admitted`,
+and once that turn has ended, how it ended.
 
 `message.pending` (`POST /message/pending`, `effect: 'read'`, covered by `service-read` and App
 Grant session scoping) lists all undelivered, uncancelled letters waiting for one managed `target`
 in planned delivery order (unadmitted active native `intent` pickup → immediate `defer: false`
 Track A → due conditional `defer: true` Track B → future `notBefore` ascending), returning
-`{ items: [{ messageId, ts, from, body, defer, task, notBefore, cancellable }] }` where
-`cancellable` shares `canCancelControlMessage` with `message.cancel`. `turn.interrupt` runs under a
+`{ items: [{ messageId, ts, from, body, defer, task, notBefore, cancellable, hurryable }] }` where
+`cancellable` shares `canCancelControlMessage` with `message.cancel` and `hurryable` shares `canHurryLetter` with
+`message.now` (`false` for a letter that already breaks in, absent from a machine that does not know it yet). `turn.interrupt` runs under a
 dedicated per-session `interrupt/<session>` mutation key without holding `withSessionRegistryLock`
 across mailbox polling and wakes delivery/observation on acceptance, so concurrent or back-to-back
 `turn.interrupt` + `message.send({ defer: false })` proceed without `429 BUSY` and preempt queued
@@ -671,6 +720,19 @@ it. It exists because a consumer watching several conversations was paying a pro
 question; the read itself costs its window rather than the file (see the transcript index), and this
 removes what was left. The window is bounded in the request schema, so an over-large ask is refused
 by name instead of by a transport size error after the work is done.
+
+`transcript.image` returns one picture of a conversation by the address a message gives it. Messages carry
+no bytes, so a reader asks for a picture when it shows it
+([transcript-adapters.md](transcript-adapters.md)).
+
+`watchTranscript` is the same conversation as a stream (`src/context/followTranscript.ts`), so a
+consumer does not ask again on a timer. It sends the recent end, then only messages that are new or say
+something else, and with each the totals of the whole conversation. The consumer sets the pace: the next reading starts when the last frame is taken, and
+nothing is queued for a slow one. Lines are read again from a fixed one, which moves up as the
+conversation grows; a result whose call is above it arrives as a message of its own and the client joins
+the two. A local file is watched, with a slow check for a lost event. A session of another machine is
+read through its own daemon: one small request asks what comes after the last line, less often while
+the answer is nothing.
 
 For managed Codex, `nativeHistory: true` additionally projects saved assistant items, tool observations,
 terminal records and client-message bindings from the registered thread. The bounded result carries
@@ -702,7 +764,7 @@ shows a code's sentence and branches on its `retryable` without a dictionary of 
 codes each handler can reach, on the local path, through the hand-over to the target machine and
 through the mutation and admission wrappers. A typed client's `client['session.sleep'].refusal(error)`
 narrows `code` to those codes plus StitchKit's own, and a code the operation does not declare does
-not type-check (`scripts/client-consumer-probe.ts`, under `Bundler` and `NodeNext`). The server holds the
+not type-check (`scripts/client-consumer.typecheck.ts`, under `Bundler` and `NodeNext`). The server holds the
 handler to the list: an undeclared code leaves as `INTERNAL_SERVER_ERROR` (500), and the daemon logs
 `control operation refused with a code it does not declare` with the code it replaced
 (`test/peer-operation.test.ts`), which is how a missing entry, or a target machine on another
@@ -831,27 +893,27 @@ cleanup. SIGINT/SIGTERM retain exit codes 130/143 for boot-unit restart policy. 
 provider writers and tmux sessions are not application resources and survive daemon shutdown.
 Operation audit records contain action/outcome/duration, never payloads or capability headers.
 
-Процессный ledger принадлежит StitchKit: `createProcessLifecycleLedger` с atomic
-`createFileStateStore` сохраняет до 20 запусков в `native-diagnostics/daemon-lifecycle.json`.
-`lifecycleLedgerResource` запускается после получения lifetime-lock диагностического журнала;
-ready отмечается после готовности required resource graph. Штатное закрытие, forced cleanup
-и crash предыдущего процесса различаются, runId не подменяется PID. Повреждённый ledger
-останавливает startup и сохраняется для диагностики. Это новый диагностический файл,
-не миграция registry, истории бесед или delivery receipts.
+The process ledger belongs to StitchKit: `createProcessLifecycleLedger` with an atomic
+`createFileStateStore` keeps up to 20 launches in `native-diagnostics/daemon-lifecycle.json`.
+`lifecycleLedgerResource` starts after the diagnostic journal's lifetime lock is acquired;
+ready is marked after the required resource graph is ready. A normal shutdown, a forced cleanup
+and a crash of the previous process are distinguished, and runId is not replaced by the PID. A corrupted ledger
+stops startup and is kept for diagnostics. This is a new diagnostic file,
+not a migration of the registry, the conversation history or the delivery receipts.
 
-В журнал попадает проекция этих же lifecycle facts, а не независимо вычисленная причина рестарта.
-Процессные факты не дают права объявлять готовыми provider sessions: те наблюдаются отдельно.
+The journal receives a projection of these same lifecycle facts, not an independently computed restart reason.
+The process facts give no right to declare provider sessions ready: those are observed separately.
 
-Структурные логи проходят через StitchKit `createBoundedLogger`: секретные поля, URL с query,
-fragment или userinfo маскируются, Error и циклические значения безопасно сериализуются.
-Запись вместе с envelope ограничена 16 KiB; `ts`, `pid`, `src`, `level` назначает sink.
-StitchMux сохраняет свой JSONL sink, rotation, динамический threshold и выключаемое stderr mirror.
-Логгер не заменяет metadata-only audit и не делает произвольный текст безопасным для публикации.
+Structured logs go through StitchKit's `createBoundedLogger`: secret fields, URLs with a query,
+fragment or userinfo are masked, Error and circular values are serialized safely.
+A record together with the envelope is limited to 16 KiB; `ts`, `pid`, `src`, `level` are assigned by the sink.
+StitchMux keeps its own JSONL sink, rotation, dynamic threshold and a switchable stderr mirror.
+The logger does not replace the metadata-only audit and does not make arbitrary text safe to publish.
 
-`RuntimeWake` использует `createRevisionSignal` для единственного ожидающего runtime owner:
-монотонная revision сохраняет уведомление во время работы, deadline допускает reconciliation,
-abort/close освобождает ожидание. Наблюдение точных файлов команд и фильтрация output-only
-filesystem events остаются в StitchMux; provider outputs не будят собственного producer.
+`RuntimeWake` uses `createRevisionSignal` for the single waiting runtime owner:
+a monotonic revision preserves a notification while it is working, a deadline allows reconciliation,
+abort/close releases the wait. Watching the exact command files and filtering output-only
+filesystem events stay in StitchMux; provider outputs do not wake their own producer.
 
 StitchKit 0.70.5 owns cooperative HTTP stream cancellation when admission closes. Native feed
 sources receive their existing signal and finish before the server resource reports closed;
@@ -944,12 +1006,12 @@ before sending the resulting policy into a real native turn; the installed prese
 `model: null`. The probe records this distinction rather than claiming a provider-advertised mismatch.
 
 
-# Делегированные executors и sleep
+# Delegated executors and sleep
 
-`session.create.delegation`, `delegation.cancel`, `session.idle`, `session.sleep` и
-`session.wake` используют exact registration, native evidence и общий admission lock.
-Authority, границы поддержки, receipts и durable state machine описаны в
-[Права executors и обратимый сон](./delegation-and-sleep.md).
+`session.create.delegation`, `delegation.cancel`, `session.idle`, `session.sleep` and
+`session.wake` use the exact registration, native evidence and the shared admission lock.
+Authority, support boundaries, receipts and the durable state machine are described in
+[Rights of delegated executors and reversible sleep](./delegation-and-sleep.md).
 
 ## App Grants and local host administration
 
@@ -1034,4 +1096,9 @@ dedicated `x-stitchmux-grant` header (mutually exclusive with `x-stitchmux-sessi
   (`POST /profiles/auth-logout`, performing an ACP `initialize` → `logout` handshake while refusing
   with `PRECONDITION_FAILED` if active or starting sessions use that profile), and
   `profile.setProviderBin` allow GUI onboarding without CLI commands or manual `machine.json` edits.
+  `profile.update` (`POST /profiles/update`) changes the name and the label of a Claude profile. It is the
+  owner's alone and cannot be granted: grants name profiles. `profile.list` gives each profile its `label`,
+  with `ownLabel` where a person gave it.
+  `account.price` (`POST /accounts/price`) says what a subscription costs a month where its plan is sold at
+  several prices ([usage.md](usage.md)); it is the owner's alone too.
   None of these `controlHostContract` operations are exported by `wireControlDescriptor`.

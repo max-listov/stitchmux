@@ -2,15 +2,17 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildArgv } from '../src/agent/claude/launch.ts';
-import {
-  claudeModels,
-  type SupportedModel,
-  writeClaudeCatalog,
-} from '../src/agent/claude/native/catalog.ts';
+import type { ModelInfo } from '@anthropic-ai/claude-agent-sdk';
+import { z } from 'zod';
+import { buildClaudeArgv } from '../src/agent/claude/launch.ts';
+import { writeClaudeCatalog } from '../src/agent/claude/native/catalog.ts';
 import { type Discovery, loadCatalog } from '../src/agent/claude/native/discovery.ts';
-import { claudeSdkDriverConfig } from '../src/agent/claude/native/driver.ts';
-import { NativeProjection } from '../src/agent/claude/native/projection.ts';
+import {
+  type AgentSdk,
+  claudeSdkDriverConfig,
+} from '../src/agent/claude/native/driver.ts';
+import { claudeModels } from '../src/agent/claude/native/models.ts';
+import { ClaudeNativeProjection } from '../src/agent/claude/native/projection.ts';
 import { buildEnvelope } from '../src/chat/compose.ts';
 import { cliPrincipal, managedPeer } from '../src/chat/identity.ts';
 import { appendMessage, loadLedger } from '../src/chat/ledger.ts';
@@ -27,6 +29,7 @@ import { privateRuntimeDirectory } from '../src/runtime/store.ts';
 import { createManagedSession } from '../src/session/create.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
 import { communicationAuthorization } from './communication-fixture.ts';
+import { offTheWire, standIn } from './helpers/present.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
 /**
@@ -43,7 +46,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-const supported: readonly SupportedModel[] = [
+const supported: readonly ModelInfo[] = [
   { value: 'default', displayName: 'Default', description: '' },
   { value: 'sonnet', displayName: 'Sonnet', description: '' },
 ];
@@ -51,7 +54,7 @@ const supported: readonly SupportedModel[] = [
 async function discover(
   requested?: string,
   initialization?: 'no-inference',
-  catalog: readonly SupportedModel[] = supported,
+  catalog: readonly ModelInfo[] = supported,
 ): Promise<Discovery> {
   const stateDir = mkdtempSync(join(tmpdir(), 'stitchmux-admission-selection-'));
   roots.push(stateDir);
@@ -78,8 +81,8 @@ async function discover(
   const d: Discovery = {
     m,
     session,
-    sdkSession: { supportedModels: async () => [...catalog] } as never,
-    projection: new NativeProjection(),
+    sdkSession: standIn({ supportedModels: async () => [...catalog] }),
+    projection: new ClaudeNativeProjection(),
     report: async (error: unknown) => {
       throw error;
     },
@@ -125,7 +128,7 @@ test('a model the runtime does not offer is never published as accepted', async 
 });
 
 test('a session opened without an explicit model seeds the runtime-offered default alias and works for selection.* and messaging', async () => {
-  const reversedCatalog: readonly SupportedModel[] = [
+  const reversedCatalog: readonly ModelInfo[] = [
     { value: 'sonnet', displayName: 'Sonnet', description: '' },
     { value: 'default', displayName: 'Default', description: '' },
   ];
@@ -140,14 +143,20 @@ test('a session opened without an explicit model seeds the runtime-offered defau
     },
   });
   expect(d.projection.selection?.model).toEqual({ provider: 'claude', model: 'default' });
-  expect(await currentSelection(d.m, d.session, new AbortController().signal)).toEqual(selection);
+  expect(await currentSelection(d.m, d.session, new AbortController().signal)).toEqual(
+    selection,
+  );
 
   const target = managedPeer(d.m.rcPrefix, d.session);
   const registrationGeneration = d.session.registrationGeneration ?? '';
   const signal = new AbortController().signal;
 
   // `selection.read` succeeds at revision 0.
-  const readResult = await readControlSelection(d.m, { target, registrationGeneration }, signal);
+  const readResult = await readControlSelection(
+    d.m,
+    { target, registrationGeneration },
+    signal,
+  );
   expect(readResult.current).toEqual(selection);
 
   // Both message paths (`message.send` and `stitchmux msg` -> `appendMessage`) succeed on seeded default.
@@ -170,12 +179,17 @@ test('a session opened without an explicit model seeds the runtime-offered defau
   expect(controlReceipt.accepted).toBe(true);
   expect(controlReceipt.turnOptions).toEqual(selection);
 
-  const cliEnvelope = buildEnvelope(cliPrincipal(d.m.rcPrefix), target, 'hello via cli msg', {
-    defer: false,
-    notBefore: null,
-    task: null,
-    communicationAuthorization,
-  });
+  const cliEnvelope = buildEnvelope(
+    cliPrincipal(d.m.rcPrefix),
+    target,
+    'hello via cli msg',
+    {
+      defer: false,
+      notBefore: null,
+      task: null,
+      communicationAuthorization,
+    },
+  );
   appendMessage(d.m, cliEnvelope);
   const stored = loadLedger(d.m).find((row) => row?.id === cliEnvelope.id);
   expect(stored?.turnOptions).toEqual(selection);
@@ -200,7 +214,7 @@ test('a session opened without an explicit model seeds the runtime-offered defau
 });
 
 test('a session without an explicit model never invents an arbitrary catalog entry when default is absent', async () => {
-  const withoutDefault: readonly SupportedModel[] = [
+  const withoutDefault: readonly ModelInfo[] = [
     { value: 'sonnet', displayName: 'Sonnet', description: '' },
     { value: 'opus', displayName: 'Opus', description: '' },
   ];
@@ -241,27 +255,36 @@ test('a session without an explicit model never invents an arbitrary catalog ent
     code: 'PRECONDITION_FAILED',
     message: 'Initial native selection has not been observed',
   });
-  const cliEnvelope = buildEnvelope(cliPrincipal(d.m.rcPrefix), target, 'cli must refuse', {
-    defer: false,
-    notBefore: null,
-    task: null,
-    communicationAuthorization,
-  });
+  const cliEnvelope = buildEnvelope(
+    cliPrincipal(d.m.rcPrefix),
+    target,
+    'cli must refuse',
+    {
+      defer: false,
+      notBefore: null,
+      task: null,
+      communicationAuthorization,
+    },
+  );
   expect(() => appendMessage(d.m, cliEnvelope)).toThrow(
     'Native selection is unavailable before message acceptance',
   );
 });
 
 test('inference-free admission fails closed when the runtime cannot verify the requested model', async () => {
-  await expect(discover(undefined, 'no-inference')).rejects.toThrow('verify the explicit model');
+  await expect(discover(undefined, 'no-inference')).rejects.toThrow(
+    'verify the explicit model',
+  );
   await expect(discover('unknown-model', 'no-inference')).rejects.toThrow(
     'verify the explicit model',
   );
   const selected = await discover('haiku');
   selected.session.initialization = 'no-inference';
   selected.session.modelSelection = { provider: 'claude', model: 'sonnet' };
-  selected.sdkSession = { supportedModels: async () => undefined } as never;
-  await expect(loadCatalog(selected)).rejects.toThrow('requires the runtime model catalog');
+  selected.sdkSession = standIn({ supportedModels: async () => offTheWire(undefined) });
+  await expect(loadCatalog(selected)).rejects.toThrow(
+    'requires the runtime model catalog',
+  );
   const valid = await discover('sonnet', 'no-inference');
   expect(readSelection(valid.m, valid.session)?.options.model).toEqual({
     provider: 'claude',
@@ -301,7 +324,7 @@ test('stopped selection.update + restart prefers stored selection.json over reti
   });
   await writeSessionsUnlocked(m, [session, sibling]);
 
-  const catalogWithEffort: SupportedModel[] = [
+  const catalogWithEffort: ModelInfo[] = [
     { value: 'default', displayName: 'Default', description: '' },
     {
       value: 'sonnet',
@@ -312,7 +335,7 @@ test('stopped selection.update + restart prefers stored selection.json over reti
   ];
   await writeClaudeCatalog(m, sibling, claudeModels(catalogWithEffort, null));
 
-  const fakeSdk = { query: (() => {}) as never };
+  const fakeSdk: AgentSdk = { query: () => standIn({}) };
   // Negative control: before selection.json exists, driver config uses create-time modelSelection.
   expect(claudeSdkDriverConfig({ m, session, sdk: fakeSdk }).model).toBe('retired-model');
 
@@ -338,8 +361,8 @@ test('stopped selection.update + restart prefers stored selection.json over reti
   const dCleared: Discovery = {
     m,
     session,
-    sdkSession: { supportedModels: async () => catalogWithEffort } as never,
-    projection: new NativeProjection(),
+    sdkSession: standIn({ supportedModels: async () => catalogWithEffort }),
+    projection: new ClaudeNativeProjection(),
     report: async (error: unknown) => {
       throw error;
     },
@@ -351,11 +374,19 @@ test('stopped selection.update + restart prefers stored selection.json over reti
     source: 'admission',
     turnId: null,
   });
-  const persistedModels = JSON.parse(
-    readFileSync(join(managedRuntimeRoot(m, session), 'models.json'), 'utf8'),
-  ) as { models: Array<{ id: string; isDefault: boolean }> };
+  const persistedModels = z
+    .looseObject({
+      models: z.array(z.looseObject({ id: z.string(), isDefault: z.boolean() })),
+    })
+    .parse(
+      JSON.parse(
+        readFileSync(join(managedRuntimeRoot(m, session), 'models.json'), 'utf8'),
+      ),
+    );
   expect(persistedModels.models.find((row) => row.id === 'sonnet')?.isDefault).toBe(true);
-  expect(persistedModels.models.find((row) => row.id === 'default')?.isDefault).toBe(false);
+  expect(persistedModels.models.find((row) => row.id === 'default')?.isDefault).toBe(
+    false,
+  );
 
   // Second stopped `updateControlSelection` adds `effort: 'high'`, and `loadCatalog` reflects it.
   await updateControlSelection(
@@ -376,8 +407,8 @@ test('stopped selection.update + restart prefers stored selection.json over reti
   const dEffort: Discovery = {
     m,
     session,
-    sdkSession: { supportedModels: async () => catalogWithEffort } as never,
-    projection: new NativeProjection(),
+    sdkSession: standIn({ supportedModels: async () => catalogWithEffort }),
+    projection: new ClaudeNativeProjection(),
     report: async (error: unknown) => {
       throw error;
     },
@@ -413,15 +444,18 @@ test('stopped selection.update + restart prefers stored selection.json over reti
   const dNoInitial: Discovery = {
     m,
     session: noInitialSession,
-    sdkSession: { supportedModels: async () => catalogWithEffort } as never,
-    projection: new NativeProjection(),
+    sdkSession: standIn({ supportedModels: async () => catalogWithEffort }),
+    projection: new ClaudeNativeProjection(),
     report: async (error: unknown) => {
       throw error;
     },
   };
   await loadCatalog(dNoInitial);
   expect(dNoInitial.projection.selection?.source).toBe('admission');
-  expect(dNoInitial.projection.selection?.model).toEqual({ provider: 'claude', model: 'sonnet' });
+  expect(dNoInitial.projection.selection?.model).toEqual({
+    provider: 'claude',
+    model: 'sonnet',
+  });
 
   // Negative control: corrupt selection.json fails closed in `claudeSdkDriverConfig`.
   privateRuntimeDirectory(managedRuntimeRoot(m, session));
@@ -439,7 +473,11 @@ test('native Claude preflight and createManagedSession refuse caller flags befor
   const sdkDir = join(root, 'sdk');
   mkdirSync(sdkDir);
   writeFileSync(join(sdkDir, 'sdk.mjs'), 'export function query() {}\n');
-  const m = makeMachine({ stateDir: root, claudeNativeRuntime: true, claudeNativeSdk: sdkDir });
+  const m = makeMachine({
+    stateDir: root,
+    claudeNativeRuntime: true,
+    claudeNativeSdk: sdkDir,
+  });
   const mMissingSdk = makeMachine({
     stateDir: root,
     claudeNativeRuntime: true,
@@ -451,7 +489,9 @@ test('native Claude preflight and createManagedSession refuse caller flags befor
   const expectedFlagsError =
     'Claude native launch accepts typed configuration (modelSelection / selection.update), not caller flags after --';
   // Flags are rejected BEFORE checking SDK availability.
-  expect(() => driver.preflight(mMissingSdk, ['--model', 'haiku'])).toThrow(expectedFlagsError);
+  expect(() => driver.preflight(mMissingSdk, ['--model', 'haiku'])).toThrow(
+    expectedFlagsError,
+  );
   expect(() => driver.preflight(m, [])).not.toThrow();
 
   // Real create path (`createManagedSession` -> `nativeDriver.preflight`) rejects non-empty flags too.
@@ -473,7 +513,7 @@ test('native Claude preflight and createManagedSession refuse caller flags befor
     agent: 'claude',
     flags: ['--model', 'haiku'],
   });
-  const argv = buildArgv(tuiSession, m, 'stitchmux', false);
+  const argv = buildClaudeArgv(tuiSession, m, 'stitchmux', false);
   expect(argv).toContain('--model');
   expect(argv).toContain('haiku');
 });

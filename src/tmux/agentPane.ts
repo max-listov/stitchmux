@@ -1,7 +1,11 @@
 import type { MachineConfig } from '../types.ts';
 import { run } from '../util/spawn.ts';
 import { tmuxArgv } from './argv.ts';
-import { AGENT_PANE_OPTION, PANE_INVENTORY_FORMAT, parsePaneInventory } from './paneInventory.ts';
+import {
+  AGENT_PANE_OPTION,
+  PANE_INVENTORY_FORMAT,
+  parsePaneInventory,
+} from './paneInventory.ts';
 import { exactTarget, paneTarget, sessionOptionTarget } from './target.ts';
 
 /**
@@ -18,7 +22,8 @@ import { exactTarget, paneTarget, sessionOptionTarget } from './target.ts';
  *  goes stale when another process restarts the session; `onAgentPane` re-resolves on failure. */
 const agentPanes = new Map<string, string>();
 
-const paneKey = (m: MachineConfig, name: string): string => `${m.tmuxSocket ?? ''}\u0000${name}`;
+const paneKey = (m: MachineConfig, name: string): string =>
+  `${m.tmuxSocket ?? ''}\u0000${name}`;
 
 /**
  * The target for this session's agent pane: its recorded pane id, or — for a session created before
@@ -58,9 +63,12 @@ export async function agentPaneTarget(
   }
   const only = panes.length === 1 ? panes[0]?.[0] : undefined;
   if (only === undefined) return paneTarget(name);
-  await run(tmuxArgv(m, 'set-option', '-t', sessionOptionTarget(name), AGENT_PANE_OPTION, only), {
-    signal,
-  });
+  await run(
+    tmuxArgv(m, 'set-option', '-t', sessionOptionTarget(name), AGENT_PANE_OPTION, only),
+    {
+      signal,
+    },
+  );
   agentPanes.set(key, only);
   return only;
 }
@@ -102,7 +110,9 @@ export async function onAgentPane(
  * agent pane. A session that recorded none (created before this) counts as alive while it exists.
  */
 export async function listAgentLiveness(m: MachineConfig) {
-  const { code, stdout } = await run(tmuxArgv(m, 'list-panes', '-a', '-F', PANE_INVENTORY_FORMAT));
+  const { code, stdout } = await run(
+    tmuxArgv(m, 'list-panes', '-a', '-F', PANE_INVENTORY_FORMAT),
+  );
   return parsePaneInventory(code === 0 ? stdout : '');
 }
 
@@ -136,6 +146,8 @@ export async function openAuxWindow(
   );
   const [paneId, windowId, index] = stdout.trim().split(' ');
   if (code !== 0 || !paneId?.startsWith('%') || !windowId?.startsWith('@'))
-    throw new Error(`tmux could not open a window in '${name}': ${stderr.trim() || stdout.trim()}`);
+    throw new Error(
+      `tmux could not open a window in '${name}': ${stderr.trim() || stdout.trim()}`,
+    );
   return { paneId, windowId, windowIndex: Number.parseInt(index ?? '', 10) };
 }

@@ -7,7 +7,7 @@ import { parseFlags } from './flags.ts';
 
 export async function cmdRuntime(args: string[]): Promise<number> {
   const flags = parseFlags('runtime', args, [1, 1]);
-  const name = flags.positionals[0] as string;
+  const name = flags.required(0);
   const forward = await forwardIfRemote(name, 'runtime', flags.flagArgs);
   if (forward.done) return forward.code;
   const s = findSession(loadSessions(forward.m), forward.session);

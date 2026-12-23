@@ -16,8 +16,12 @@ import { loadPendingSessions, reservePendingSession } from '../src/session/pendi
 import { appendSession, findSession, loadSessions } from '../src/session/registry.ts';
 import { writeSleep } from '../src/session/sleep/store.ts';
 import { startBootstrapSession, startSession } from '../src/session/start.ts';
-import { ensureTuiWrapper, shellQuote, tuiWrapperArgv } from '../src/session/tuiWrapper.ts';
-import { killSession } from '../src/tmux/tmux.ts';
+import {
+  ensureTuiWrapper,
+  shellQuote,
+  tuiWrapperArgv,
+} from '../src/session/tuiWrapper.ts';
+import { killTmuxSession } from '../src/tmux/tmux.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { run } from '../src/util/spawn.ts';
 import { killTmuxServer } from './helpers.ts';
@@ -138,7 +142,9 @@ while :; do printf '\\033[0m' || exit 0; sleep 1; done
             .map((x) => ({ pid: Number(x[1]), ppid: Number(x[2]), cmd: x[3] ?? '' }));
         },
         (rows) => {
-          const hasSh = rows.some((r) => r.pid === shPid && r.cmd.includes('tui-supervisor.sh'));
+          const hasSh = rows.some(
+            (r) => r.pid === shPid && r.cmd.includes('tui-supervisor.sh'),
+          );
           const residentBun = rows.filter(
             (r) =>
               (r.pid === shPid || r.ppid === shPid) &&
@@ -149,7 +155,9 @@ while :; do printf '\\033[0m' || exit 0; sleep 1; done
         },
         4_000,
       );
-      expect(snapshotRows.find((r) => r.pid === shPid)?.cmd).toContain('tui-supervisor.sh');
+      expect(snapshotRows.find((r) => r.pid === shPid)?.cmd).toContain(
+        'tui-supervisor.sh',
+      );
       const bunChildren = snapshotRows.filter(
         (r) =>
           (r.pid === shPid || r.ppid === shPid) &&
@@ -329,9 +337,13 @@ while :; do printf '\\033[0m' || exit 0; sleep 1; done
         10_000,
       );
       expect(promoted?.uuid).toBe(rolloutUuid);
-      expect(loadPendingSessions(m).find((p) => p.generation === generation)).toBeUndefined();
+      expect(
+        loadPendingSessions(m).find((p) => p.generation === generation),
+      ).toBeUndefined();
 
-      const [codexPidStr, shPidStr] = readFileSync(codexPidFile, 'utf8').trim().split(' ');
+      const [codexPidStr, shPidStr] = readFileSync(codexPidFile, 'utf8')
+        .trim()
+        .split(' ');
       const shPid = Number(shPidStr);
       expect(Number(codexPidStr)).toBeGreaterThan(1);
       // Poll briefly so the one-shot `_tui-bootstrap-correlate` helper exits and is proven non-resident
@@ -346,15 +358,16 @@ while :; do printf '\\033[0m' || exit 0; sleep 1; done
             .map((x) => ({ pid: Number(x[1]), ppid: Number(x[2]), cmd: x[3] ?? '' }));
         },
         (snapshot) =>
-          snapshot.filter((r) => (r.pid === shPid || r.ppid === shPid) && isBunExecutable(r.cmd))
-            .length === 0,
+          snapshot.filter(
+            (r) => (r.pid === shPid || r.ppid === shPid) && isBunExecutable(r.cmd),
+          ).length === 0,
         5_000,
       );
       const residentBun = rows.filter(
         (r) => (r.pid === shPid || r.ppid === shPid) && isBunExecutable(r.cmd),
       );
       expect(residentBun).toHaveLength(0);
-      await killSession(m, 'cdx-posix');
+      await killTmuxSession(m, 'cdx-posix');
     } finally {
       if (savedCfg === undefined) delete process.env.STITCHMUX_CONFIG;
       else process.env.STITCHMUX_CONFIG = savedCfg;

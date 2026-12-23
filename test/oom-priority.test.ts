@@ -39,7 +39,9 @@ test('cached tmux roots require the same birth time; missing and reused PIDs fai
     [200, 'second'],
   ]);
   expect(matchingProcessRoots(roots, (pid) => actual.get(pid) ?? null)).toEqual([200]);
-  expect(matchingProcessRoots(roots, (pid) => roots.get(pid) ?? null)).toEqual([100, 200, 300]);
+  expect(matchingProcessRoots(roots, (pid) => roots.get(pid) ?? null)).toEqual([
+    100, 200, 300,
+  ]);
 });
 
 function fakeAccess(
@@ -73,7 +75,10 @@ test('the spine is lowered and what merely inherited it goes back to 0', () => {
     240: 300,
     300: 0,
   });
-  expect(applyOomPriority(oomPlan(table, 100), -300, access)).toEqual({ lowered: 3, released: 3 });
+  expect(applyOomPriority(oomPlan(table, 100), -300, access)).toEqual({
+    lowered: 3,
+    released: 3,
+  });
   expect(access.values).toEqual({
     100: -300,
     101: 0,
@@ -86,7 +91,10 @@ test('the spine is lowered and what merely inherited it goes back to 0', () => {
     300: 0,
   });
   // A second pass changes nothing: the agent stays protected, its children stay releasable.
-  expect(applyOomPriority(oomPlan(table, 100), -300, access)).toEqual({ lowered: 0, released: 0 });
+  expect(applyOomPriority(oomPlan(table, 100), -300, access)).toEqual({
+    lowered: 0,
+    released: 0,
+  });
 });
 
 test('a spine process protected further on purpose keeps its value; a lack of privilege stops the pass', () => {
@@ -108,7 +116,10 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 test('the table is read from /proc: parent links, and the pane runners among interpreters', () => {
   const proc = (pid: number, comm: string, parent: number, argv: string[]) => {
     mkdirSync(join(root, String(pid)));
-    writeFileSync(join(root, String(pid), 'stat'), `${pid} (${comm}) S ${parent} ${pid} ${pid} 0`);
+    writeFileSync(
+      join(root, String(pid), 'stat'),
+      `${pid} (${comm}) S ${parent} ${pid} ${pid} 0`,
+    );
     writeFileSync(join(root, String(pid), 'cmdline'), `${argv.join('\0')}\0`);
     mkdirSync(join(root, String(pid), 'task', String(pid)), { recursive: true });
     writeFileSync(

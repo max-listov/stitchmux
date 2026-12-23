@@ -5,12 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encode } from 'jpeg-js';
 import { PNG } from 'pngjs';
+import { finalizeAttachmentUpload } from '../src/attachments/finalize.ts';
 import { withPinnedAttachments } from '../src/attachments/pins.ts';
-import { ATTACHMENT_LIMITS, type AttachmentReference } from '../src/attachments/reference.ts';
+import {
+  ATTACHMENT_LIMITS,
+  type AttachmentReference,
+} from '../src/attachments/reference.ts';
 import {
   appendAttachmentChunk,
   beginAttachmentUpload,
-  finalizeAttachmentUpload,
 } from '../src/attachments/service.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
@@ -57,8 +60,8 @@ export async function attachmentFixture() {
     registrationGeneration: crypto.randomUUID(),
   });
   await writeSessionsUnlocked(machine, [session]);
-  const principal = makeCli('host-b'),
-    target = managedPeer(machine.rcPrefix, session);
+  const principal = makeCli('host-b');
+  const target = managedPeer(machine.rcPrefix, session);
   const signal = new AbortController().signal;
   return { root, machine, session, principal, target, signal };
 }
@@ -84,7 +87,9 @@ export async function upload(
       {
         ...selector,
         offset,
-        data: bytes.subarray(offset, offset + ATTACHMENT_LIMITS.chunkBytes).toString('base64'),
+        data: bytes
+          .subarray(offset, offset + ATTACHMENT_LIMITS.chunkBytes)
+          .toString('base64'),
       },
       f.signal,
     );
@@ -99,6 +104,14 @@ export async function pin<T>(
   accept: () => Promise<T>,
 ) {
   return withSessionRegistryLock(f.machine, () =>
-    withPinnedAttachments(f.machine, f.principal, f.target, messageId, refs, accept, f.signal),
+    withPinnedAttachments(
+      f.machine,
+      f.principal,
+      f.target,
+      messageId,
+      refs,
+      accept,
+      f.signal,
+    ),
   );
 }

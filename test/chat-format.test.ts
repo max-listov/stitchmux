@@ -86,7 +86,9 @@ test('rawHumanPrompt omits [application input via ...] only for host-opted-in hu
 
   // Positive control: opted-in host binding + service + human + no task -> clean body.
   expect(allowsRawHumanPrompt(m, humanMsg)).toBe(true);
-  expect(formatChatInjection(humanMsg, { rawHumanPrompt: true })).toBe('fix the bug directly');
+  expect(formatChatInjection(humanMsg, { rawHumanPrompt: true })).toBe(
+    'fix the bug directly',
+  );
 
   // Negative control 1: default formatChatInjection without opt-in still emits the wrapper.
   expect(formatChatInjection(humanMsg)).toContain(
@@ -130,9 +132,9 @@ test('rawHumanPrompt omits [application input via ...] only for host-opted-in hu
 
   // Negative control 4: task or onBehalfOf keeps framing even on opted-in human binding.
   expect(allowsRawHumanPrompt(m, { ...humanMsg, task: 't-1' })).toBe(false);
-  expect(formatChatInjection({ ...humanMsg, task: 't-1' }, { rawHumanPrompt: true })).toContain(
-    'task: t-1',
-  );
+  expect(
+    formatChatInjection({ ...humanMsg, task: 't-1' }, { rawHumanPrompt: true }),
+  ).toContain('task: t-1');
   expect(allowsRawHumanPrompt(m, { ...humanMsg, onBehalfOf: 'owner' })).toBe(false);
 
   // Negative control 5: app-grant principal, peer mail, and unknown ingress never get raw prompt.
@@ -157,7 +159,9 @@ test('rawHumanPrompt omits [application input via ...] only for host-opted-in hu
 
   // Negative control 6: App Grant messageOrigin input schema rejects rawHumanPrompt strictly.
   expect(
-    GrantMessageOriginInputSchema.safeParse({ channels: ['composer'], rawHumanPrompt: true })
-      .success,
+    GrantMessageOriginInputSchema.safeParse({
+      channels: ['composer'],
+      rawHumanPrompt: true,
+    }).success,
   ).toBe(false);
 });

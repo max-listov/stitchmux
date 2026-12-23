@@ -1,5 +1,4 @@
 import { lstatSync, readFileSync } from 'node:fs';
-import { parseTranscriptMessageEnvelope } from '../../chat/envelope.ts';
 import {
   baseSavedRecord,
   createSavedHistoryCollector,
@@ -14,17 +13,18 @@ import {
 import { observedToolName, type ToolObservation } from '../../content/toolSchema.ts';
 import { nativeTranscriptPath } from '../../context/claude.ts';
 import { readManagedRuntimeStatus } from '../../runtime/status.ts';
-import { readSteeringJournal } from '../../steering/store.ts';
+import { steeredTurns } from '../../steering/store.ts';
 import type { MachineConfig, Session } from '../../types.ts';
-import { flattenContent, isRecord, rec, str } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
+import { flattenContent, rec, str } from '../transcript/normalize.ts';
 import { contentItems } from './content.ts';
 import { usageOf } from './transcript.ts';
+import { claudeTurnMark } from './turns.ts';
 
 const MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024;
 const MAX_ASSISTANT_CHARS = 16_000;
 const MAX_THINKING_CHARS = 4_000;
 const MAX_HISTORY_TOOL_BYTES = 512;
-const TASK_NOTIFICATION_RE = /^\s*<task-notification>/;
 
 interface ClaudeMessageUsage {
   readonly inputTokens: number;
@@ -33,7 +33,9 @@ interface ClaudeMessageUsage {
   readonly cacheCreationTokens: number;
 }
 
-function buildClaudeUsageBody(steps: ReadonlyMap<string, ClaudeMessageUsage>): string | null {
+function buildClaudeUsageBody(
+  steps: ReadonlyMap<string, ClaudeMessageUsage>,
+): string | null {
   if (steps.size === 0) return null;
   let uncachedInput = 0;
   let outputTokens = 0;
@@ -169,7 +171,9 @@ export function buildClaudeSavedHistory(
     const items = contentItems(entry);
 
     if (entryType === 'user') {
-      const toolResults = items.filter((raw) => isRecord(raw) && str(raw.type) === 'tool_result');
+      const toolResults = items.filter(
+        (raw) => isRecord(raw) && str(raw.type) === 'tool_result',
+      );
       for (const raw of toolResults) {
         const item = rec(raw);
         const callId = str(item?.tool_use_id);
@@ -194,54 +198,30 @@ export function buildClaudeSavedHistory(
         }
       }
 
-      if (entry.isMeta === true) continue;
-      const nonToolItems = items.filter((raw) => isRecord(raw) && str(raw.type) !== 'tool_result');
-      if (nonToolItems.length === 0) continue;
-      const userText = nonToolItems
-        .map((raw) => (isRecord(raw) && str(raw.type) === 'text' ? (str(raw.text) ?? '') : ''))
-        .join('\n')
-        .trim();
-      if (TASK_NOTIFICATION_RE.test(userText)) continue;
-
-      const envelope = userText !== '' ? parseTranscriptMessageEnvelope(userText) : null;
-      const uuid = str(entry.uuid);
-      const mergedUuids = Array.isArray(entry.mergedSendUuids)
-        ? entry.mergedSendUuids.filter((item): item is string => typeof item === 'string')
-        : [];
-      const matchedSteerTurn =
-        (uuid !== null ? steerTurns?.get(uuid) : undefined) ??
-        (envelope?.messageId ? steerTurns?.get(envelope.messageId) : undefined) ??
-        mergedUuids.map((id) => steerTurns?.get(id)).find((turn) => turn !== undefined);
-      if (matchedSteerTurn !== undefined) {
-        const targetTurnId: string = currentTurnId ?? matchedSteerTurn;
+      const mark = claudeTurnMark(entry, i + 1, steerTurns);
+      if (mark === null) continue;
+      const { uuid, messageId, merged } = mark;
+      if (mark.kind === 'steer') {
+        const targetTurnId: string = currentTurnId ?? mark.turnId;
         currentTurnId = targetTurnId;
         lastTurnAt = at;
-        if (uuid !== null && steerTurns?.has(uuid)) {
-          collector.bind(`steer:${uuid}`, targetTurnId);
-        }
-        if (envelope?.messageId && steerTurns?.has(envelope.messageId)) {
-          collector.bind(`steer:${envelope.messageId}`, targetTurnId);
-        }
-        for (const mergedId of mergedUuids) {
-          if (steerTurns?.has(mergedId)) collector.bind(`steer:${mergedId}`, targetTurnId);
-          else if (mergedId !== uuid) collector.bind(mergedId, targetTurnId);
+        for (const id of [uuid, messageId])
+          if (id !== null && steerTurns?.has(id))
+            collector.bind(`steer:${id}`, targetTurnId);
+        for (const id of merged) {
+          if (steerTurns?.has(id)) collector.bind(`steer:${id}`, targetTurnId);
+          else if (id !== uuid) collector.bind(id, targetTurnId);
         }
         continue;
       }
 
       finishCurrentTurn();
-      const nextTurnId = uuid ?? envelope?.messageId ?? `claude-turn-${i + 1}`;
-      currentTurnId = nextTurnId;
+      currentTurnId = mark.turnId;
       hasTurnOutput = false;
       turnUsageSteps = new Map();
       lastTurnAt = at;
-      if (uuid !== null) collector.bind(uuid, nextTurnId);
-      if (envelope?.messageId && envelope.messageId !== uuid) {
-        collector.bind(envelope.messageId, nextTurnId);
-      }
-      for (const mergedId of mergedUuids) {
-        if (mergedId !== uuid) collector.bind(mergedId, nextTurnId);
-      }
+      for (const id of new Set([uuid, messageId, ...merged]))
+        if (id !== null) collector.bind(id, mark.turnId);
       continue;
     }
 
@@ -349,14 +329,8 @@ export async function readClaudeSavedHistory(
   const status = readManagedRuntimeStatus(m, session);
   const liveTurn = status.status === 'live' ? status.snapshot?.turn : null;
   const activeTurnId = liveTurn?.status === 'inProgress' ? liveTurn.id : null;
-  const steerTurns = new Map<string, string>();
-  try {
-    const journal = readSteeringJournal(m, session);
-    for (const op of journal.operations) {
-      steerTurns.set(op.receipt.operationId, op.receipt.turnId);
-    }
-  } catch {
-    /* Steering journal is optional metadata for steer reconciliation. */
-  }
-  return buildClaudeSavedHistory(raw.split('\n'), { activeTurnId, steerTurns });
+  return buildClaudeSavedHistory(raw.split('\n'), {
+    activeTurnId,
+    steerTurns: steeredTurns(m, session),
+  });
 }

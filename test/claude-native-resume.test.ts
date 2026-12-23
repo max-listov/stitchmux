@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createClaudeSdkDriver } from 'stitchkit/agent-executor/claude-sdk';
 import { histFile } from '../src/agent/claude/resume.ts';
+import { record } from './helpers/present.ts';
 
 /**
  * StitchKit's Claude SDK driver decides `sessionId` vs `resume` from whether the transcript file
@@ -16,7 +17,9 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function probeOpenOptions(withTranscript: boolean): Promise<Record<string, unknown>> {
+async function probeOpenOptions(
+  withTranscript: boolean,
+): Promise<Record<string, unknown>> {
   const root = mkdtempSync(join(tmpdir(), 'stitchmux-native-resume-'));
   roots.push(root);
   const work = join(root, 'work');
@@ -30,7 +33,7 @@ async function probeOpenOptions(withTranscript: boolean): Promise<Record<string,
   let captured: Record<string, unknown> = {};
   const driver = createClaudeSdkDriver({
     query: ({ options }) => {
-      captured = (options ?? {}) as Record<string, unknown>;
+      captured = record(options ?? {});
       return {
         async *[Symbol.asyncIterator]() {},
         interrupt: async () => {},

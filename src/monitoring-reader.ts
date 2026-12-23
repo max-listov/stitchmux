@@ -1,5 +1,11 @@
 /** Public resident monitoring API. Importing this module never starts a CLI or observer. */
 
+import pkg from '../package.json' with { type: 'json' };
+
+export {
+  type ModelReason,
+  ModelReasonSchema,
+} from './monitoring/modelReasonSchema.ts';
 export {
   MONITORING_CONFIG_MAX_BYTES,
   MONITORING_DEFAULT_TIMEOUT_MS,
@@ -9,8 +15,6 @@ export {
   readMonitoringStatus,
 } from './monitoring/nativeRead.ts';
 export {
-  type ModelReason,
-  ModelReasonSchema,
   type MonitoringIdleSleep,
   MonitoringIdleSleepSchema,
   type MonitoringProfile,
@@ -31,4 +35,4 @@ export {
   STATUS_MAX_BYTES,
   STATUS_MAX_ITEMS,
 } from './monitoring/schema.ts';
-export { VERSION as MONITORING_READER_VERSION } from './util/version.ts';
+export const MONITORING_READER_VERSION: string = pkg.version;

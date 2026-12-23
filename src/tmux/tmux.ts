@@ -1,4 +1,5 @@
 import { waitForManagedTmuxReady } from '../boot/macos/tmuxAgent.ts';
+import { processEnv } from '../env.ts';
 import { captureSessionTree, reapSessionTree } from '../session/descendants.ts';
 import { clearStatus } from '../session/status.ts';
 import type { MachineConfig } from '../types.ts';
@@ -12,18 +13,22 @@ import { exactTarget, sessionOptionTarget } from './target.ts';
 // Typed tmux wrappers — every call is an argv array via util/spawn. All targeting
 // goes through target.ts; no bare `-t name` anywhere.
 
-export async function hasSession(
+export async function hasTmuxSession(
   m: MachineConfig,
   name: string,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  const { code } = await run(tmuxArgv(m, 'has-session', '-t', exactTarget(name)), { signal });
+  const { code } = await run(tmuxArgv(m, 'has-session', '-t', exactTarget(name)), {
+    signal,
+  });
   return code === 0;
 }
 
 /** One fork per tick instead of N has-session calls (P3-15). */
 export async function listSessionNames(m: MachineConfig): Promise<Set<string>> {
-  const { code, stdout } = await run(tmuxArgv(m, 'list-sessions', '-F', '#{session_name}'));
+  const { code, stdout } = await run(
+    tmuxArgv(m, 'list-sessions', '-F', '#{session_name}'),
+  );
   if (code !== 0) return new Set();
   return new Set(
     stdout
@@ -35,7 +40,9 @@ export async function listSessionNames(m: MachineConfig): Promise<Set<string>> {
 
 /** name → session_created (epoch seconds) for every live session — one fork, for `list`
  *  uptime. Parses the trailing epoch so session names containing spaces still work. */
-export async function listSessionsCreated(m: MachineConfig): Promise<Map<string, number>> {
+export async function listSessionsCreated(
+  m: MachineConfig,
+): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   const { code, stdout } = await run(
     tmuxArgv(m, 'list-sessions', '-F', '#{session_name} #{session_created}'),
@@ -67,13 +74,13 @@ const INSTANCE_ENV_KEYS = [
 function instanceEnvArgs(): string[] {
   const out: string[] = [];
   for (const key of INSTANCE_ENV_KEYS) {
-    const v = process.env[key];
+    const v = processEnv[key];
     if (v !== undefined && v !== '') out.push('-e', `${key}=${v}`);
   }
   return out;
 }
 
-export async function newSession(
+export async function newTmuxSession(
   m: MachineConfig,
   name: string,
   dir: string,
@@ -87,7 +94,8 @@ export async function newSession(
   // `-s NAME` (plain, for creation), `-e` pins the instance env into the pane (see above), `--` so
   // tmux treats the rest as command tokens.
   const envArgs = [...instanceEnvArgs()];
-  for (const [key, value] of Object.entries(extraEnv)) envArgs.push('-e', `${key}=${value}`);
+  for (const [key, value] of Object.entries(extraEnv))
+    envArgs.push('-e', `${key}=${value}`);
   forgetAgentPane(m, name);
   const result = await run(
     tmuxArgv(
@@ -114,7 +122,14 @@ export async function newSession(
   const pane = result.stdout.trim();
   const recorded = pane.startsWith('%')
     ? await run(
-        tmuxArgv(m, 'set-option', '-t', sessionOptionTarget(name), AGENT_PANE_OPTION, pane),
+        tmuxArgv(
+          m,
+          'set-option',
+          '-t',
+          sessionOptionTarget(name),
+          AGENT_PANE_OPTION,
+          pane,
+        ),
         { signal },
       )
     : null;
@@ -124,17 +139,26 @@ export async function newSession(
   else log.warn({ msg: 'agent pane id not recorded — addressed by index', name, pane });
 }
 
-export async function killSessionIfGeneration(
+export async function killTmuxSessionIfGeneration(
   m: MachineConfig,
   name: string,
   generation: string,
 ): Promise<boolean> {
   const result = await run(
-    tmuxArgv(m, 'show-environment', '-t', exactTarget(name), 'STITCHMUX_BOOTSTRAP_GENERATION'),
+    tmuxArgv(
+      m,
+      'show-environment',
+      '-t',
+      exactTarget(name),
+      'STITCHMUX_BOOTSTRAP_GENERATION',
+    ),
   );
-  if (result.code !== 0 || result.stdout.trim() !== `STITCHMUX_BOOTSTRAP_GENERATION=${generation}`)
+  if (
+    result.code !== 0 ||
+    result.stdout.trim() !== `STITCHMUX_BOOTSTRAP_GENERATION=${generation}`
+  )
     return false;
-  return (await killSession(m, name)).killed;
+  return (await killTmuxSession(m, name)).killed;
 }
 
 /**
@@ -157,7 +181,7 @@ export function lingeringNotice(processGroup: number, name: string): string {
   return `warning: process group ${processGroup} from ${name} is still running`;
 }
 
-export async function killSession(
+export async function killTmuxSession(
   m: MachineConfig,
   name: string,
   // Injectable so the straggler branch can be driven in a test without waiting out the real bound;
@@ -172,7 +196,8 @@ export async function killSession(
     '#{session_name}|#{pane_pid}',
   ]);
   const [owner, panePid] = pane.stdout.trim().split('|');
-  const tree = pane.code === 0 && owner === name ? await captureSessionTree(Number(panePid)) : null;
+  const tree =
+    pane.code === 0 && owner === name ? await captureSessionTree(Number(panePid)) : null;
   forgetAgentPane(m, name);
   const { code } = await run(tmuxArgv(m, 'kill-session', '-t', exactTarget(name)));
   // Single funnel for stop/rm/restart (CLI + TUI) — drop the session's structured status files so a
@@ -183,7 +208,10 @@ export async function killSession(
     const deadline = Date.now() + lingerDeadlineMs;
     const lingering = await reapSessionTree(tree, deadline);
     do {
-      const ps = Bun.spawnSync(['ps', '-axo', 'pgid='], { stdout: 'pipe', stderr: 'ignore' });
+      const ps = Bun.spawnSync(['ps', '-axo', 'pgid='], {
+        stdout: 'pipe',
+        stderr: 'ignore',
+      });
       if (ps.exitCode !== 0) {
         log.warn({ msg: 'could not check process group after shutdown', processGroup });
         return { killed: true, lingering: processGroup };
@@ -207,19 +235,9 @@ export async function setOption(
   value: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  await run(tmuxArgv(m, 'set-option', '-t', sessionOptionTarget(name), key, value), { signal }); // best-effort
-}
-
-/** Pane-scoped option on the session's single pane (e.g. allow-passthrough) — kept
- *  session-local so stitchmux never mutates the shared tmux server's global options. */
-export async function setPaneOption(
-  m: MachineConfig,
-  name: string,
-  key: string,
-  value: string,
-  signal?: AbortSignal,
-): Promise<void> {
-  await onAgentPane(m, name, (target) => ['set-option', '-p', '-t', target, key, value], signal); // best-effort
+  await run(tmuxArgv(m, 'set-option', '-t', sessionOptionTarget(name), key, value), {
+    signal,
+  }); // best-effort
 }
 
 /**
@@ -274,8 +292,17 @@ export async function sendKeysLiteral(
 /** Named keys (NO `-l`) — Enter/Up/Escape/C-c (P3-13: distinct from literal). */
 /** Returns whether tmux accepted the key — a dead pane reports failure, and a caller that submits a
  *  message needs to know its Enter never landed rather than record a delivery that did not happen. */
-export async function sendKeysNamed(m: MachineConfig, name: string, key: string): Promise<boolean> {
-  const { code } = await onAgentPane(m, name, (target) => ['send-keys', '-t', target, key]);
+export async function sendKeysNamed(
+  m: MachineConfig,
+  name: string,
+  key: string,
+): Promise<boolean> {
+  const { code } = await onAgentPane(m, name, (target) => [
+    'send-keys',
+    '-t',
+    target,
+    key,
+  ]);
   return code === 0;
 }
 
@@ -283,9 +310,14 @@ export async function sendKeysNamed(m: MachineConfig, name: string, key: string)
  * Load one private paste buffer for a chat delivery attempt. The random name prevents concurrent
  * recipients from replacing each other's payload while the daemon is fanning out a pass.
  */
-export async function loadPasteBuffer(m: MachineConfig, text: string): Promise<string | null> {
+export async function loadPasteBuffer(
+  m: MachineConfig,
+  text: string,
+): Promise<string | null> {
   const buffer = `stitchmux-chat-${crypto.randomUUID()}`;
-  const loaded = await run(tmuxArgv(m, 'load-buffer', '-b', buffer, '-'), { input: text });
+  const loaded = await run(tmuxArgv(m, 'load-buffer', '-b', buffer, '-'), {
+    input: text,
+  });
   return loaded.code === 0 ? buffer : null;
 }
 
@@ -344,8 +376,31 @@ export async function submitPasteBuffer(
   return code === 0;
 }
 
+/** Re-enable input and press keys in one tmux command queue, for the same reason. */
+export async function submitKeys(
+  m: MachineConfig,
+  name: string,
+  keys: readonly string[],
+): Promise<boolean> {
+  const { code } = await onAgentPane(m, name, (target) => [
+    'select-pane',
+    '-e',
+    '-t',
+    target,
+    ';',
+    'send-keys',
+    '-t',
+    target,
+    ...keys,
+  ]);
+  return code === 0;
+}
+
 /** Last chat id whose paste+Enter command queue completed on this pane. */
-export async function submittedChatId(m: MachineConfig, name: string): Promise<string | null> {
+export async function submittedChatId(
+  m: MachineConfig,
+  name: string,
+): Promise<string | null> {
   const { code, stdout } = await onAgentPane(m, name, (target) => [
     'show-options',
     '-p',
@@ -361,7 +416,11 @@ export async function deletePasteBuffer(m: MachineConfig, buffer: string): Promi
   await run(tmuxArgv(m, 'delete-buffer', '-b', buffer));
 }
 
-export async function capturePane(m: MachineConfig, name: string, lines: number): Promise<string> {
+export async function capturePane(
+  m: MachineConfig,
+  name: string,
+  lines: number,
+): Promise<string> {
   const { stdout } = await onAgentPane(m, name, (target) => [
     'capture-pane',
     '-t',
@@ -416,7 +475,10 @@ export async function capturePaneStyled(
 }
 
 /** Most recent attached client keystroke timestamp in epoch milliseconds, or null if none attached. */
-export async function lastClientActivityMs(m: MachineConfig, name: string): Promise<number | null> {
+export async function lastClientActivityMs(
+  m: MachineConfig,
+  name: string,
+): Promise<number | null> {
   const { code, stdout } = await run(
     tmuxArgv(m, 'list-clients', '-t', exactTarget(name), '-F', '#{client_activity}'),
   );

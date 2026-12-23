@@ -49,7 +49,10 @@ import type { ChatMessage, MachineConfig, Session } from '../src/types.ts';
 import frames0174 from './fixtures/codex-pane/v0.174.0.json';
 import { makeMachine, makeSession } from './helpers.ts';
 
-const recipient = makeSession({ name: 'agent-b', uuid: '22222222-2222-4222-8222-222222222222' });
+const recipient = makeSession({
+  name: 'agent-b',
+  uuid: '22222222-2222-4222-8222-222222222222',
+});
 
 function setup(): { m: MachineConfig } {
   return {
@@ -60,7 +63,9 @@ function setup(): { m: MachineConfig } {
   };
 }
 
-function makeNativeSession(name = `codex-cancel-${crypto.randomUUID().slice(0, 8)}`): Session {
+function makeNativeSession(
+  name = `codex-cancel-${crypto.randomUUID().slice(0, 8)}`,
+): Session {
   return makeSession({
     name,
     dir: mkdtempSync(join(tmpdir(), 'stitchmux-cancel-ws-')),
@@ -137,10 +142,14 @@ test('a waiting letter of the caller is withdrawn, and says so a second time', a
   const { m } = setup();
   const me = cliPrincipal(m.rcPrefix);
   const message = letter(m, me, true);
-  expect((await cancelControlMessage(m, { messageId: message.id }, me)).outcome).toBe('cancelled');
+  expect((await cancelControlMessage(m, { messageId: message.id }, me)).outcome).toBe(
+    'cancelled',
+  );
   expect(loadAcks(m).get(message.id)).toBe('cancelled');
   // Idempotent, and still the truth: it was cancelled, and asking again does not make it delivered.
-  expect((await cancelControlMessage(m, { messageId: message.id }, me)).outcome).toBe('cancelled');
+  expect((await cancelControlMessage(m, { messageId: message.id }, me)).outcome).toBe(
+    'cancelled',
+  );
   // And it writes nothing the second time. The ack log is append-only, so a repeat that tombstones
   // again leaves two records of one act — history that reads as two cancellations.
   expect(readFileSync(chatAckPath(m), 'utf8').trim().split('\n')).toHaveLength(1);
@@ -153,14 +162,18 @@ test('a letter that already arrived says delivered, not cancelled', async () => 
   appendAck(m, message.id, 'daemon', message.to);
   // Both outcomes suppress future delivery, which is exactly why they must not share a word: a
   // caller rendering this as "cancelled" tells its user the opposite of what happened.
-  expect((await cancelControlMessage(m, { messageId: message.id }, me)).outcome).toBe('delivered');
+  expect((await cancelControlMessage(m, { messageId: message.id }, me)).outcome).toBe(
+    'delivered',
+  );
 });
 
 test('an undelivered immediate letter can be withdrawn and is skipped by delivery', async () => {
   const { m } = setup();
   const me = cliPrincipal(m.rcPrefix);
   const message = letter(m, me, false);
-  expect((await cancelControlMessage(m, { messageId: message.id }, me)).outcome).toBe('cancelled');
+  expect((await cancelControlMessage(m, { messageId: message.id }, me)).outcome).toBe(
+    'cancelled',
+  );
   expect(loadAcks(m).get(message.id)).toBe('cancelled');
   const key = chatTargetKey(message.to);
   const acked = new Set(loadAcks(m).keys());
@@ -182,8 +195,12 @@ test('an immediate letter already passed by the cursor or armed in a non-native 
     conditional: false,
   };
   await saveCursors(m, cursors);
-  expect((await cancelControlMessage(m, { messageId: passed.id }, me)).outcome).toBe('delivered');
-  expect((await cancelControlMessage(m, { messageId: armed.id }, me)).outcome).toBe('delivered');
+  expect((await cancelControlMessage(m, { messageId: passed.id }, me)).outcome).toBe(
+    'delivered',
+  );
+  expect((await cancelControlMessage(m, { messageId: armed.id }, me)).outcome).toBe(
+    'delivered',
+  );
   expect(loadAcks(m).has(passed.id)).toBe(false);
   expect(loadAcks(m).has(armed.id)).toBe(false);
 });
@@ -204,8 +221,13 @@ test("another party's letter is refused by name, not reported as missing", async
 test('a letter this machine never accepted is unknown', async () => {
   const { m } = setup();
   expect(
-    (await cancelControlMessage(m, { messageId: crypto.randomUUID() }, cliPrincipal(m.rcPrefix)))
-      .outcome,
+    (
+      await cancelControlMessage(
+        m,
+        { messageId: crypto.randomUUID() },
+        cliPrincipal(m.rcPrefix),
+      )
+    ).outcome,
   ).toBe('unknown');
 });
 
@@ -236,9 +258,9 @@ for (const defer of [true, false]) {
     );
     expect(delivered).toBe(1);
     expect(readRuntimeInput(m, s)?.phase).toBe('queued');
-    expect(loadCursors(m).pickups[managedPeerKey(managedPeer(m.rcPrefix, s))]?.native?.phase).toBe(
-      'intent',
-    );
+    expect(
+      loadCursors(m).pickups[managedPeerKey(managedPeer(m.rcPrefix, s))]?.native?.phase,
+    ).toBe('intent');
 
     // 2. Owner sees draft in Codex 0.174.0 composer -> holds with `input-busy` and starts 0 turns.
     let turnsStarted = 0;
@@ -276,21 +298,32 @@ for (const defer of [true, false]) {
         return {
           nativeTurnId: 'turn-should-not-start',
           deltas: (async function* () {})(),
-        } as never;
+          interrupt: async () => {},
+          respond: async () => {},
+        };
       },
     };
     try {
-      const startedWhileDraft = await applyOwnedCodexInput(m, s, executor, () => snapshot, {
-        sessions: () => [s],
-        typing: async () => false,
-        gate: async () => true,
-        capture: async () => frames0174.draft,
-        hold: writeChatHold,
-        clearHold: clearChatHold,
-      });
+      const startedWhileDraft = await applyOwnedCodexInput(
+        m,
+        s,
+        executor,
+        () => snapshot,
+        {
+          sessions: () => [s],
+          typing: async () => false,
+          gate: async () => true,
+          capture: async () => frames0174.draft,
+          hold: writeChatHold,
+          clearHold: clearChatHold,
+        },
+      );
       expect(startedWhileDraft).toBe(false);
       expect(turnsStarted).toBe(0);
-      expect(readDeliveryHold(s.name)).toMatchObject({ messageId: msg.id, kind: 'input-busy' });
+      expect(readDeliveryHold(s.name)).toMatchObject({
+        messageId: msg.id,
+        kind: 'input-busy',
+      });
 
       // 3. Cancel the held letter: must report `cancelled` (not `delivered`), clear hold, mailbox,
       //    pickup, and stale `uncertain` operation receipt, and agree with `letterState`.
@@ -299,7 +332,9 @@ for (const defer of [true, false]) {
       expect(letterState(msg, 0, loadAcks(m), loadCursors(m))).toBe('cancelled');
       expect(readRuntimeInput(m, s)).toBeNull();
       expect(readDeliveryHold(s.name)).toBeNull();
-      expect(loadCursors(m).pickups[managedPeerKey(managedPeer(m.rcPrefix, s))]).toBeUndefined();
+      expect(
+        loadCursors(m).pickups[managedPeerKey(managedPeer(m.rcPrefix, s))],
+      ).toBeUndefined();
       const generation = s.registrationGeneration ?? '';
       expect(
         readMessageOperation(m, me, {
@@ -310,18 +345,26 @@ for (const defer of [true, false]) {
       ).toBe('unavailable');
 
       // Idempotent repeat writes no duplicate ack line.
-      expect((await cancelControlMessage(m, { messageId: msg.id }, me)).outcome).toBe('cancelled');
+      expect((await cancelControlMessage(m, { messageId: msg.id }, me)).outcome).toBe(
+        'cancelled',
+      );
       expect(readFileSync(chatAckPath(m), 'utf8').trim().split('\n')).toHaveLength(1);
 
       // 4. Draft cleared: neither owner nor daemon ever starts a turn for the cancelled letter.
-      const startedAfterClear = await applyOwnedCodexInput(m, s, executor, () => snapshot, {
-        sessions: () => [s],
-        typing: async () => false,
-        gate: async () => true,
-        capture: async () => frames0174.idle,
-        hold: writeChatHold,
-        clearHold: clearChatHold,
-      });
+      const startedAfterClear = await applyOwnedCodexInput(
+        m,
+        s,
+        executor,
+        () => snapshot,
+        {
+          sessions: () => [s],
+          typing: async () => false,
+          gate: async () => true,
+          capture: async () => frames0174.idle,
+          hold: writeChatHold,
+          clearHold: clearChatHold,
+        },
+      );
       expect(startedAfterClear).toBe(false);
       const redelivered = await deliverNativeRuntimePending(
         m,
@@ -350,7 +393,9 @@ test('native letter held pre-pickup cancels cleanly and clears hold + queued ope
   advanceMessageOperation(m, s, msg.id, 'queued');
   await writeChatHold(s.name, msg.id, 'native runtime is working', 'working');
   try {
-    expect((await cancelControlMessage(m, { messageId: msg.id }, me)).outcome).toBe('cancelled');
+    expect((await cancelControlMessage(m, { messageId: msg.id }, me)).outcome).toBe(
+      'cancelled',
+    );
     expect(readDeliveryHold(s.name)).toBeNull();
     const generation = s.registrationGeneration ?? '';
     expect(
@@ -392,7 +437,9 @@ for (const phase of ['dispatching', 'uncertain', 'accepted'] as const) {
       phase,
       ...(phase === 'accepted' ? { turnId: 'turn-1' } : {}),
     });
-    expect((await cancelControlMessage(m, { messageId: msg.id }, me)).outcome).toBe('delivered');
+    expect((await cancelControlMessage(m, { messageId: msg.id }, me)).outcome).toBe(
+      'delivered',
+    );
     expect(readRuntimeInput(m, s)?.phase).toBe(phase);
     expect(loadCursors(m).pickups[key]?.messageId).toBe(msg.id);
     expect(loadAcks(m).has(msg.id)).toBe(false);
@@ -423,7 +470,9 @@ test('negative control: corrupt input.json fails closed as delivered without mut
     phase: 'queued',
   });
   writeFileSync(runtimeInputPath(m, s), '{not-valid-json', { mode: 0o600 });
-  expect((await cancelControlMessage(m, { messageId: msg.id }, me)).outcome).toBe('delivered');
+  expect((await cancelControlMessage(m, { messageId: msg.id }, me)).outcome).toBe(
+    'delivered',
+  );
   expect(loadCursors(m).pickups[key]?.messageId).toBe(msg.id);
   expect(loadAcks(m).has(msg.id)).toBe(false);
 });
@@ -488,8 +537,15 @@ test('removeUnadmittedMessageOperation refuses admitted/terminal records with a 
 });
 
 test('controlRefusal maps ExclusiveLockError LOCK_TIMEOUT to BUSY', () => {
-  const lockErr = new ExclusiveLockError('LOCK_TIMEOUT', 'native-admission', null, 'timed out');
-  expect(() => controlRefusal(lockErr)).toThrow(expect.objectContaining({ code: 'BUSY' }));
+  const lockErr = new ExclusiveLockError(
+    'LOCK_TIMEOUT',
+    'native-admission',
+    null,
+    'timed out',
+  );
+  expect(() => controlRefusal(lockErr)).toThrow(
+    expect.objectContaining({ code: 'BUSY' }),
+  );
 });
 
 test('app-grant scope check enforces visibility on archived sessions and fails closed for revoked grants', async () => {
@@ -527,9 +583,9 @@ test('app-grant scope check enforces visibility on archived sessions and fails c
   const msg = letter(m, ownerPrincipal, true, archived);
 
   // Narrow grant must NOT cancel an archived out-of-scope session's pending letter.
-  expect((await cancelControlMessage(m, { messageId: msg.id }, narrowPrincipal)).outcome).toBe(
-    'not-yours',
-  );
+  expect(
+    (await cancelControlMessage(m, { messageId: msg.id }, narrowPrincipal)).outcome,
+  ).toBe('not-yours');
   expect(loadAcks(m).has(msg.id)).toBe(false);
 
   // Revoked grant must fail closed even on an archived target session.
@@ -588,17 +644,17 @@ test('app-grant session scope prevents a narrower grant for the same appId from 
     text: 'text',
     phase: 'queued',
   });
-  expect((await cancelControlMessage(m, { messageId: msg.id }, narrowPrincipal)).outcome).toBe(
-    'not-yours',
-  );
+  expect(
+    (await cancelControlMessage(m, { messageId: msg.id }, narrowPrincipal)).outcome,
+  ).toBe('not-yours');
   expect(readRuntimeInput(m, s)?.phase).toBe('queued');
   expect(loadCursors(m).pickups[key]?.messageId).toBe(msg.id);
   expect(loadAcks(m).has(msg.id)).toBe(false);
 
   // Meanwhile the in-scope grant cancels cleanly.
-  expect((await cancelControlMessage(m, { messageId: msg.id }, senderPrincipal)).outcome).toBe(
-    'cancelled',
-  );
+  expect(
+    (await cancelControlMessage(m, { messageId: msg.id }, senderPrincipal)).outcome,
+  ).toBe('cancelled');
 });
 
 test('deliverNativeRuntimePending crash-recovery reaps cancelled intent pickup even while runtime is unavailable and never recreates input.json', async () => {
@@ -703,7 +759,14 @@ test('deliverNativeRuntimePending catch path does not stamp a deliveryHold onto 
       native: { phase: 'intent', turnId: null },
     };
     await expect(
-      deliverNativeRuntimePending(m, staleSession, loadLedger(m), staleCursors, new Set(), false),
+      deliverNativeRuntimePending(
+        m,
+        staleSession,
+        loadLedger(m),
+        staleCursors,
+        new Set(),
+        false,
+      ),
     ).rejects.toThrow(/Managed identity changed/);
     expect(readDeliveryHold(s.name)).toBeNull();
   } finally {
@@ -727,14 +790,30 @@ test('stale-snapshot cursor writers (deliverNativeRuntimePending, finishPickup, 
 
   // 1. `deliverNativeRuntimePending` with stale `cursors` containing `keyA`:
   const msgA1 = letter(m, me, true, sA);
-  await deliverNativeRuntimePending(m, sA, loadLedger(m), loadCursors(m), new Set(), false);
+  await deliverNativeRuntimePending(
+    m,
+    sA,
+    loadLedger(m),
+    loadCursors(m),
+    new Set(),
+    false,
+  );
   const msgB1 = letter(m, me, true, sB);
   const staleForNative = loadCursors(m);
   expect(staleForNative.pickups[keyA]?.messageId).toBe(msgA1.id);
   // Concurrent cancel deletes `keyA` on disk while `deliverNativeRuntimePending` still holds `staleForNative`.
-  expect((await cancelControlMessage(m, { messageId: msgA1.id }, me)).outcome).toBe('cancelled');
+  expect((await cancelControlMessage(m, { messageId: msgA1.id }, me)).outcome).toBe(
+    'cancelled',
+  );
   expect(
-    await deliverNativeRuntimePending(m, sB, loadLedger(m), staleForNative, new Set(), false),
+    await deliverNativeRuntimePending(
+      m,
+      sB,
+      loadLedger(m),
+      staleForNative,
+      new Set(),
+      false,
+    ),
   ).toBe(1);
   expect(loadCursors(m).pickups[keyA]).toBeUndefined();
   expect(loadCursors(m).pickups[keyB]?.messageId).toBe(msgB1.id);
@@ -751,7 +830,9 @@ test('stale-snapshot cursor writers (deliverNativeRuntimePending, finishPickup, 
   );
   const staleForFinish = loadCursors(m);
   expect(staleForFinish.pickups[keyA]?.messageId).toBe(msgA2.id);
-  expect((await cancelControlMessage(m, { messageId: msgA2.id }, me)).outcome).toBe('cancelled');
+  expect((await cancelControlMessage(m, { messageId: msgA2.id }, me)).outcome).toBe(
+    'cancelled',
+  );
   await finishPickup(m, staleForFinish, keyB, managedPeer(m.rcPrefix, sB));
   expect(loadCursors(m).pickups[keyA]).toBeUndefined();
   expect(loadCursors(m).pickups[keyB]).toBeUndefined();
@@ -787,10 +868,14 @@ test('stale-snapshot cursor writers (deliverNativeRuntimePending, finishPickup, 
     },
   };
   appendMessage(m, ownerNotice);
-  const mTg: MachineConfig = { ...m, telegram: { botToken: 'test-token', chatId: '123' } };
+  const mTg: MachineConfig = {
+    ...m,
+    telegram: { botToken: 'test-token', chatId: '123' },
+  };
   let cancelDuringSend = '';
   await mirrorPending(mTg, async () => {
-    cancelDuringSend = (await cancelControlMessage(m, { messageId: msgA3.id }, me)).outcome;
+    cancelDuringSend = (await cancelControlMessage(m, { messageId: msgA3.id }, me))
+      .outcome;
     return 'ok';
   });
   expect(cancelDuringSend).toBe('cancelled');

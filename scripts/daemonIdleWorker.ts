@@ -5,7 +5,6 @@ import { createDaemonApplication } from '../src/daemon/application.ts';
 import '../src/monitoring/tmux.ts';
 import '../src/session/pendingStore.ts';
 import '../src/session/readyStore.ts';
-import '../src/usage/store.ts';
 import { producerMetrics } from '../src/util/producerMetrics.ts';
 
 /** One producer's counters, read through the same channel the daemon serves. */

@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { loadMachineConfig } from '../src/config/machine.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
+import { processEnv } from '../src/env.ts';
 import type { AgentPolicies } from '../src/policy/schema.ts';
 import { policySha256 } from '../src/policy/sources.ts';
 import type { MachineConfig } from '../src/types.ts';
@@ -27,10 +28,15 @@ export const retainReports = (root: string) => {
 };
 export const report = (phase: string, evidence: unknown) => {
   const text = JSON.stringify({ phase, evidence });
-  if (evidencePath !== undefined) appendFileSync(evidencePath, `${text}\n`, { mode: 0o600 });
+  if (evidencePath !== undefined)
+    appendFileSync(evidencePath, `${text}\n`, { mode: 0o600 });
   console.log(text);
 };
-export async function until(label: string, probe: () => Promise<boolean>, timeoutMs = 120_000) {
+export async function until(
+  label: string,
+  probe: () => Promise<boolean>,
+  timeoutMs = 120_000,
+) {
   const deadline = Date.now() + timeoutMs;
   while (!(await probe())) {
     check(Date.now() < deadline, `Deadline: ${label}`);
@@ -62,7 +68,10 @@ export async function createPolicyFixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'stitchmux-policy-e2e-')));
   chmodSync(root, 0o700);
   const source = loadMachineConfig();
-  check(source.codexBin && source.opencodeBin, 'Both native runtimes must already be configured');
+  check(
+    source.codexBin && source.opencodeBin,
+    'Both native runtimes must already be configured',
+  );
   const agentPolicies: AgentPolicies = {};
   const secret = `fixture-private-${crypto.randomUUID()}`;
   for (const variant of ['alpha', 'beta']) {
@@ -133,7 +142,7 @@ export async function createPolicyFixture() {
   return {
     root,
     env: {
-      ...process.env,
+      ...processEnv,
       STITCHMUX_CONFIG: config,
       STITCHMUX_STATE_DIR: join(root, 'state'),
       STITCHMUX_CACHE_DIR: join(root, 'cache'),

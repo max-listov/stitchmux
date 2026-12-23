@@ -17,6 +17,11 @@ export function sgrReports(raw: string): MouseReport[] {
   const re = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
   const reports: MouseReport[] = [];
   for (let m = re.exec(raw); m !== null; m = re.exec(raw))
-    reports.push({ button: Number(m[1]), x: Number(m[2]), y: Number(m[3]), release: m[4] === 'm' });
+    reports.push({
+      button: Number(m[1]),
+      x: Number(m[2]),
+      y: Number(m[3]),
+      release: m[4] === 'm',
+    });
   return reports;
 }

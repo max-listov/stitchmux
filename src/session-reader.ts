@@ -12,8 +12,8 @@
  * (`stitchmux/session-reader`). No build/publish step — this is not shipped to the fleet (the fleet
  * gets the bundle built from `cli.ts`).
  */
-import { parse as parseClaude } from './agent/claude/transcript.ts';
-import { parse as parseCodex } from './agent/codex/transcript.ts';
+import { parseClaudeTranscript } from './agent/claude/transcript.ts';
+import { parseCodexTranscript } from './agent/codex/transcript.ts';
 import type { AgentKind, TranscriptMessage } from './types.ts';
 import { readLines } from './util/readLines.ts';
 
@@ -22,12 +22,17 @@ import { readLines } from './util/readLines.ts';
 export { detect } from './agent/transcript/detect.ts';
 export { DEFAULT_TEXT_LIMIT } from './agent/transcript/normalize.ts';
 // ── Public types + helpers ───────────────────────────────────────────────────
-export type { AgentKind, TranscriptKind, TranscriptMessage, TranscriptRole } from './types.ts';
+export type {
+  AgentKind,
+  TranscriptKind,
+  TranscriptMessage,
+  TranscriptRole,
+} from './types.ts';
 export { readLines } from './util/readLines.ts';
 
-const PARSERS: Partial<Record<AgentKind, typeof parseClaude>> = {
-  claude: parseClaude,
-  codex: parseCodex,
+const PARSERS: Partial<Record<AgentKind, typeof parseClaudeTranscript>> = {
+  claude: parseClaudeTranscript,
+  codex: parseCodexTranscript,
 };
 
 /**

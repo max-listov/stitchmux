@@ -27,7 +27,8 @@ export class AdmissionBacklog {
   /** Hold an event; an error when it cannot be held and is not a delta that may be shed. */
   event(event: CodexRpcEvent): Error | null {
     const size = Buffer.byteLength(JSON.stringify(event));
-    const full = () => this.events.length >= MAX_EVENTS || this.bytes + size > MAX_EVENT_BYTES;
+    const full = () =>
+      this.events.length >= MAX_EVENTS || this.bytes + size > MAX_EVENT_BYTES;
     while (full()) {
       const index = this.events.findIndex((item) => isDelta(item.method));
       if (index < 0) break;

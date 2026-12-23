@@ -21,6 +21,8 @@ export async function buildCodexRuntimeReader(directory: string): Promise<void> 
 if (import.meta.main) {
   const directory = Bun.argv[2];
   if (!directory)
-    throw new Error('usage: bun scripts/build-codex-runtime-reader.ts <output-directory>');
+    throw new Error(
+      'usage: bun scripts/build-codex-runtime-reader.ts <output-directory>',
+    );
   await buildCodexRuntimeReader(directory);
 }

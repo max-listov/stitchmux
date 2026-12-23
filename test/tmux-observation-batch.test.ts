@@ -9,14 +9,13 @@ import {
   processRoots,
 } from '../src/monitoring/tmux.ts';
 import { applyOomPriority, oomPlan } from '../src/runtime/oomPriority.ts';
-import { producerMetrics } from '../src/util/producerMetrics.ts';
-
-const observationExecCount = () => producerMetrics.snapshot().observation?.execCount ?? 0;
-
 import { rememberAgentPane } from '../src/tmux/agentPane.ts';
 import { tmuxArgv } from '../src/tmux/argv.ts';
 import { capturePane } from '../src/tmux/tmux.ts';
+import { producerMetrics } from '../src/util/producerMetrics.ts';
 import { makeMachine } from './helpers.ts';
+
+const observationExecCount = () => producerMetrics.snapshot().observation?.execCount ?? 0;
 
 test.skipIf(!Bun.which('tmux'))(
   'batch captures exact panes, reduces forks, and preserves surviving evidence on pane death',
@@ -58,7 +57,8 @@ test.skipIf(!Bun.which('tmux'))(
         if (names.every((name, i) => captured.get(name)?.includes(`pane-${i}`))) break;
         await Bun.sleep(20);
       }
-      for (const [i, name] of names.entries()) expect(captured.get(name)).toContain(`pane-${i}`);
+      for (const [i, name] of names.entries())
+        expect(captured.get(name)).toContain(`pane-${i}`);
       const before = observationExecCount();
       await observedPanes(m, names);
       expect(observationExecCount() - before).toBe(2);
@@ -71,8 +71,8 @@ test.skipIf(!Bun.which('tmux'))(
       const serverPid = Number(command('display-message', '-p', '#{pid}'));
       const runnerPid = freshRoots.find((pid) => pid !== serverPid);
       if (runnerPid === undefined) throw new Error('missing pane root');
-      const agentPid = 800001,
-        toolPid = 800002;
+      const agentPid = 800001;
+      const toolPid = 800002;
       const full = {
         rows: [
           { pid: process.pid, parent: 1 },
@@ -269,7 +269,18 @@ test.skipIf(!Bun.which('tmux'))(
     try {
       for (const name of names) {
         const r = Bun.spawnSync(
-          tmuxArgv(m, 'new-session', '-d', '-s', name, '-P', '-F', '#{pane_id}', 'sleep', '600'),
+          tmuxArgv(
+            m,
+            'new-session',
+            '-d',
+            '-s',
+            name,
+            '-P',
+            '-F',
+            '#{pane_id}',
+            'sleep',
+            '600',
+          ),
         );
         panesById.set(name, r.stdout.toString().trim());
         rememberAgentPane(m, name, r.stdout.toString().trim());
@@ -277,7 +288,10 @@ test.skipIf(!Bun.which('tmux'))(
       // A tmux that answers after the deadline, whatever the host's speed: a zero deadline only
       // races the child's exit against a timer, and a fast host wins that race.
       const slowTmux = join(root, 'slow-tmux');
-      writeFileSync(slowTmux, `#!/bin/sh\nsleep 5 >/dev/null 2>&1\nexec ${m.tmuxBin} "$@"\n`);
+      writeFileSync(
+        slowTmux,
+        `#!/bin/sh\nsleep 5 >/dev/null 2>&1\nexec ${m.tmuxBin} "$@"\n`,
+      );
       chmodSync(slowTmux, 0o755);
       const slow = { ...m, tmuxBin: slowTmux };
       for (const name of names) rememberAgentPane(slow, name, panesById.get(name) ?? '');

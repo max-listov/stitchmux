@@ -26,7 +26,9 @@ const record = (n: number) =>
     timestamp: '2026-01-01T00:00:00Z',
     payload: {
       type: 'token_count',
-      info: { total_token_usage: { input_tokens: n, output_tokens: 5, total_tokens: n + 5 } },
+      info: {
+        total_token_usage: { input_tokens: n, output_tokens: 5, total_tokens: n + 5 },
+      },
     },
   })}\n`;
 
@@ -38,7 +40,11 @@ test('external source skips prepared work, catches append/archive, and never byp
     const path = join(sessions, `rollout-test-${id}.jsonl`);
     const body = `${JSON.stringify({ type: 'session_meta', payload: { id, cwd: root } })}\n${record(10)}`;
     writeFileSync(path, body, { mode: 0o600 });
-    const m = makeMachine({ stateDir: root, codexSessionsDir: sessions, rcPrefix: 'host-a' });
+    const m = makeMachine({
+      stateDir: root,
+      codexSessionsDir: sessions,
+      rcPrefix: 'host-a',
+    });
     const gate = new UsagePreparation();
     const address = `host-a:app/${id}`;
     const inspect = (inventory: ReturnType<typeof makeSession>[] = []) =>

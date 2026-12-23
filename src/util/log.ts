@@ -73,7 +73,10 @@ function writeRecord(level: LogLevel, msg: string, data?: Record<string, unknown
 // rotation and terminal mirror. Reserve space for the sink's timestamp/process envelope.
 const bounded = createBoundedLogger({
   bounds: { entryBytes: 16 * 1024 - 256 },
-  sensitiveUrlPatterns: [/\bhttps?:\/\/[^\s]*[?#][^\s]*/i, /\bhttps?:\/\/[^\s/]+@[^\s]*/i],
+  sensitiveUrlPatterns: [
+    /\bhttps?:\/\/[^\s]*[?#][^\s]*/i,
+    /\bhttps?:\/\/[^\s/]+@[^\s]*/i,
+  ],
   sink: {
     debug: (msg, data) => writeRecord('debug', msg, data),
     info: (msg, data) => writeRecord('info', msg, data),

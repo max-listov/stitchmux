@@ -10,7 +10,7 @@ import {
   type MenuSettleStep,
 } from '../agent/menuSettle.ts';
 import { loadMachineConfig } from '../config/machine.ts';
-import { delegationStopped } from '../delegation/cancel.ts';
+import { delegationStopped } from '../delegation/stopRecord.ts';
 import { nativeDriver } from '../runtime/driver.ts';
 import { ManagedRuntimeExit } from '../runtime/exit.ts';
 import { missingConversation } from '../session/conversationGuard.ts';
@@ -23,7 +23,10 @@ import { findSession, loadSessions } from '../session/registry.ts';
 import { sleepBlocksStart } from '../session/sleep/store.ts';
 import { writeLaunchStamp } from '../session/status.ts';
 import { supervisorIsStale } from '../session/supervisorCode.ts';
-import { workingDirectoryIssue, workingDirectoryReason } from '../session/workingDirectory.ts';
+import {
+  workingDirectoryIssue,
+  workingDirectoryReason,
+} from '../session/workingDirectory.ts';
 import { tmuxArgv } from '../tmux/argv.ts';
 import { capturePane, capturePaneScreen, sendKeysNamed } from '../tmux/tmux.ts';
 import type { MachineConfig, Session } from '../types.ts';
@@ -211,7 +214,11 @@ export async function cmdRun(name: string | undefined): Promise<number> {
 
 /** Stop for good. The block is what keeps the daemon from starting the session again until an
  *  explicit start or restart clears it; the line says why to whoever attaches to the pane. */
-export async function refuse(m: MachineConfig, s: Session, error: string): Promise<number> {
+export async function refuse(
+  m: MachineConfig,
+  s: Session,
+  error: string,
+): Promise<number> {
   await writeLifecycleBlock(m, sessionBlock(s, error));
   console.error(`stitchmux: ${error}`);
   return 1;
@@ -321,7 +328,11 @@ export async function superviseReady(
     const dropped = droppedDeadAgentKeys(env);
     if (dropped.length > 0) {
       env = withoutDeadAgentEnv(env);
-      log.info({ msg: 'dropped a dead agent socket from the session launch', name, dropped });
+      log.info({
+        msg: 'dropped a dead agent socket from the session launch',
+        name,
+        dropped,
+      });
     }
     grantIdentity(env, m, s);
     // The invocation TAUGHT to the agent (bare `stitchmux` shim when installed) — NOT the
@@ -335,7 +346,11 @@ export async function superviseReady(
     // Re-check sleep/delegation immediately before spawn so a sleep request admitted after the top
     // of the loop cannot race a fresh child launch.
     const beforeSpawn = findSession(loadSessions(m), name);
-    if (!beforeSpawn || delegationStopped(m, beforeSpawn) || sleepBlocksStart(m, beforeSpawn))
+    if (
+      !beforeSpawn ||
+      delegationStopped(m, beforeSpawn) ||
+      sleepBlocksStart(m, beforeSpawn)
+    )
       return 0;
     // Stamp BEFORE spawning, with the very argv about to be used: that is what makes "does this
     // session still need a restart?" a readable fact instead of something to remember.
@@ -373,7 +388,8 @@ export async function superviseReady(
     // Re-check before fast-fail classification and backoff sleep: an intentional sleep/stop exit
     // (even within the first 5s on Codex) must exit cleanly with 0 and never write a LifecycleBlock.
     const afterExit = findSession(loadSessions(m), name);
-    if (!afterExit || delegationStopped(m, afterExit) || sleepBlocksStart(m, afterExit)) return 0;
+    if (!afterExit || delegationStopped(m, afterExit) || sleepBlocksStart(m, afterExit))
+      return 0;
 
     // An exit judged by the code of an older version is not judged at all: the daemon starts the
     // session again under the installed one.

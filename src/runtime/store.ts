@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import type { z } from 'zod';
 import { refusals } from '../control/schema/refusals.ts';
+import { errnoCode } from '../util/errno.ts';
 import { settled, statStamp } from '../util/fileStamp.ts';
 
 const snapshots = new Map<string, { stamp: string; value: unknown }>();
@@ -45,7 +46,12 @@ function generationCacheFor(schema: z.ZodType): Map<string, CachedGenerationEntr
 }
 
 function isEnoent(error: unknown): boolean {
-  return error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT';
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    'code' in error &&
+    error.code === 'ENOENT'
+  );
 }
 
 function readVerifiedJson<T>(
@@ -180,12 +186,21 @@ export function removePrivateJsonIf<T>(
   }
 }
 
+export type PrivateJsonState<T> =
+  { status: 'value'; value: T } | { status: 'missing' } | { status: 'invalid' };
+
 /** Private bounded state, never symlinks, devices or shared-writable files. */
 export function readPrivateJsonState<T>(
   path: string,
   schema: z.ZodType<T>,
   maxBytes = 128 * 1024,
-): { status: 'value'; value: T } | { status: 'missing' } | { status: 'invalid' } {
+): PrivateJsonState<T> {
+  const read = readRaw(path, maxBytes);
+  return read.status === 'value' ? parsedState(schema, read.value) : read;
+}
+
+/** The file's JSON as it is, the same object until the file changes: never handed out as it is. */
+function readRaw(path: string, maxBytes: number): PrivateJsonState<unknown> {
   let fd: number | undefined;
   try {
     const before = lstatSync(path, { bigint: true });
@@ -195,7 +210,7 @@ export function readPrivateJsonState<T>(
     }
     const stamp = statStamp(before);
     const cached = snapshots.get(path);
-    if (cached?.stamp === stamp) return parsedState(schema, cached.value);
+    if (cached?.stamp === stamp) return { status: 'value', value: cached.value };
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = fstatSync(fd, { bigint: true });
     if (!privateFile(stat, maxBytes)) return { status: 'invalid' };
@@ -212,14 +227,11 @@ export function readPrivateJsonState<T>(
       if (snapshots.size >= 256 && !snapshots.has(path)) snapshots.clear();
       snapshots.set(path, { stamp, value });
     }
-    return parsedState(schema, value);
+    return { status: 'value', value };
   } catch (error) {
     snapshots.delete(path);
     return {
-      status:
-        error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT'
-          ? 'missing'
-          : 'invalid',
+      status: errnoCode(error) === 'ENOENT' ? 'missing' : 'invalid',
     };
   } finally {
     if (fd !== undefined) closeSync(fd);
@@ -233,6 +245,39 @@ function parsedState<T>(
   const parsed = schema.safeParse(structuredClone(value));
   return parsed.success ? { status: 'value', value: parsed.data } : { status: 'invalid' };
 }
+
+function frozen<T>(value: T): T {
+  if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const part of Object.values(value)) frozen(part);
+  return value;
+}
+
+/**
+ * The same reading for a caller that only looks at it: one frozen object while the file stands.
+ *
+ * A status is asked for on every poll of every session, and most of them have not moved: copying and
+ * validating an unchanged file again was a fifth of an idle screen's work.
+ */
+export function sharedPrivateJson<T>(
+  schema: z.ZodType<T>,
+  maxBytes = 128 * 1024,
+): (path: string) => PrivateJsonState<T> {
+  /** What a cached reading was made into, for as long as the reading stands. */
+  const made = new WeakMap<object, PrivateJsonState<T>>();
+  return (path) => {
+    const read = readRaw(path, maxBytes);
+    if (read.status !== 'value') return read;
+    const key = read.value;
+    if (key === null || typeof key !== 'object') return parsedState(schema, key);
+    const held = made.get(key);
+    if (held !== undefined) return held;
+    const parsed = parsedState(schema, key);
+    if (parsed.status === 'value') made.set(key, frozen(parsed));
+    return parsed;
+  };
+}
+
 export function readPrivateJson<T>(
   path: string,
   schema: z.ZodType<T>,
@@ -264,6 +309,8 @@ export function privateRuntimeDirectory(path: string): void {
     stat.uid !== process.getuid?.() ||
     (stat.mode & 0o077) !== 0
   ) {
-    throw new Error('Runtime directory must be a private directory owned by the current user');
+    throw new Error(
+      'Runtime directory must be a private directory owned by the current user',
+    );
   }
 }

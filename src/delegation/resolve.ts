@@ -3,17 +3,18 @@ import { realpathSync } from 'node:fs';
 import { isAbsolute, relative } from 'node:path';
 import { stableJson } from '../agent/launch/launchInputs.ts';
 import { sameTarget } from '../chat/identity.ts';
-import { refusals } from '../control/schema/refusals.ts';
 import { controlTarget } from '../control/target.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import type { ChatPrincipal, MachineConfig, Session } from '../types.ts';
 import { applicationAuthorityEnded, requireApplicationAuthority } from './application.ts';
-import { type DelegatedPolicy, type DelegationRequest, DelegationSchema } from './schema.ts';
+import { delegationRefused } from './refusal.ts';
+import {
+  type DelegatedPolicy,
+  type DelegationRequest,
+  DelegationSchema,
+} from './schema.ts';
 
-export function delegationRefused(message: string): never {
-  throw refusals.errors.DELEGATION_REFUSED({ message });
-}
-export function withinWorkspace(root: string, path: string): boolean {
+function withinWorkspace(root: string, path: string): boolean {
   const part = relative(root, path);
   return part === '' || (!isAbsolute(part) && part !== '..' && !part.startsWith('../'));
 }
@@ -55,13 +56,21 @@ export function resolveDelegation(
   if (input.parent.target.kind === 'application') {
     const parent = { ...input.parent, target: input.parent.target };
     const row = requireApplicationAuthority(m, principal, parent);
-    inherited = { policy: row.policy, deadlineAt: row.deadlineAt, applicationAuthority: parent };
+    inherited = {
+      policy: row.policy,
+      deadlineAt: row.deadlineAt,
+      applicationAuthority: parent,
+    };
   } else {
     const target = input.parent.target;
     const parent = controlTarget(m, input.parent.target);
-    if (parent.archived || parent.registrationGeneration !== input.parent.registrationGeneration)
+    if (
+      parent.archived ||
+      parent.registrationGeneration !== input.parent.registrationGeneration
+    )
       delegationRefused('Parent registration is unavailable');
-    if (!hasNativeRuntime(parent)) delegationRefused('Parent has no owned native runtime');
+    if (!hasNativeRuntime(parent))
+      delegationRefused('Parent has no owned native runtime');
     inherited =
       parent.delegation ??
       m.delegationAuthorities?.find(
@@ -71,15 +80,22 @@ export function resolveDelegation(
           grant.parent.registrationGeneration === input.parent.registrationGeneration,
       );
     const root = parent.delegation?.applicationAuthority;
-    if (root !== undefined && (principal?.kind !== 'managed' || !sameTarget(principal, target)))
+    if (
+      root !== undefined &&
+      (principal?.kind !== 'managed' || !sameTarget(principal, target))
+    )
       requireApplicationAuthority(m, principal, root);
     if (root !== undefined && applicationAuthorityEnded(m, root))
       delegationRefused('Parent application authority has ended');
   }
   const authority = inherited?.policy;
-  if (authority === undefined) delegationRefused('Parent authority is not declared by this host');
+  if (authority === undefined)
+    delegationRefused('Parent authority is not declared by this host');
   const canonicalRoot = realpathSync(authority.workspace);
-  if (canonicalRoot !== authority.workspace || realpathSync(input.policy.workspace) !== workspace)
+  if (
+    canonicalRoot !== authority.workspace ||
+    realpathSync(input.policy.workspace) !== workspace
+  )
     delegationRefused('Policy workspace must be canonical and match the child');
   const policy = { ...input.policy, workspace };
   const parentDeadline = inherited?.deadlineAt;

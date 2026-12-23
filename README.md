@@ -24,28 +24,64 @@ Antigravity runs over its native ACP driver.
         ▲ Typed control SDK (`@stitchmux/client`) — local socket, or fleet via StitchWire/SSH
 ```
 
+**New in 0.111: a native macOS app.** Every session of every machine in the menu bar and in a window:
+who waits for you, what each agent is doing, and what it costs. Install it with `stitchmux app install`
+and [take the tour](#the-macos-app).
+
+![The menu bar panel and the list of all sessions](docs/assets/app-opened.webp)
+
 ## Install
 
-One command — installs `bun` if missing, downloads the latest verified bundle, drops a
-`stitchmux` shim on your `PATH`, and starts a self-updating daemon:
+Two commands. The first installs StitchMux from its latest signed release, and `bun` when it is
+missing; the second sets this machine up:
 
 ```bash
 curl -fsSL https://github.com/max-listov/stitchmux/releases/latest/download/install.sh | bash
+stitchmux install
 ```
 
-Set the RC prefix with `STITCHMUX_RC_PREFIX=prod` (default `local`) — **on a new machine only**. A
-machine that already has a `machine.json` keeps its identity: the installer reads the prefix rather
-than re-declaring it, and refuses a rename outright, because the prefix is the machine's fleet name
-and changing it renames every session's Remote Control identity.
+`stitchmux install` names the machine after its host, starts the self-updating daemon, and brings
+[StitchWire](https://github.com/max-listov/stitchwire) when the machine has none. Give another name as
+`stitchmux install laptop`. The name is part of every session's Remote Control identity, so a machine
+that has one keeps it, and a rename is refused.
 
-That is what makes this the **repair** command as well as the install command. Every step converges:
-the bundle is fetched only when the bytes on disk differ from the manifest, the shim and boot unit
-are written only when they say the wrong thing, and nothing restarts unless something actually
-changed. On a healthy machine it prints *nothing to do* and writes no files. Point it at a machine
-whose bundle was deleted and it comes back whole.
+The first command also updates and repairs: it installs what is missing or older, keeps everything
+when nothing changed, and never goes back to an older version. An interrupted run leaves the previous
+version working. For a machine without a network, download the files of a release into a folder and run
+`bash install.sh --from <folder>`; the signature and every checksum are verified the same way.
+`install.sh --help` lists the options and exit codes, and an application that installs StitchMux takes
+what it needs from `@stitchmux/client/product`
+([installation.md](docs/architecture/installation.md)).
 
 Requires macOS (launchd) or Linux (systemd) and `tmux`. Single-machine installations work standalone
 and do not require SSH fleet config or StitchWire.
+
+### The macOS app
+
+`stitchmux app install` adds an optional native client: every session in the menu bar and in a window,
+conversations side by side, approvals, letters, accounts and their limits. It is built on your Mac from
+sources the release carries, and needs the Command Line Tools with Swift 6. Nothing else depends on it.
+See [the macOS app](docs/architecture/desktop-app.md).
+
+**1.** Click StitchMux in the menu bar: the sessions that wait for you come first, then the ones at work, with
+the limits of every account above them. **2.** The window lists every session on every machine, with
+its state, model and how full its context is. Both are in the [picture at the top](#stitchmux).
+
+**3.** Start a new session: choose an account by what is left of its limits, then a project. **4.** When the
+agent wants to run something risky or needs a decision, it asks, and you answer in the conversation.
+
+![A new session, and an agent that asks before a command](docs/assets/app-answer.webp)
+
+**5.** Sessions write to each other, also between machines, and every letter shows who sent it. **6.** Long work
+such as a release or a gate stands above the input with each of its stages.
+
+![A letter from another session, and a release in progress](docs/assets/app-conversation.webp)
+
+**7.** Usage counts the work of all agents at API prices, by day, machine and model. **8.** A dial shows how
+fast the last hour went, and which sessions spent it. **9.** Below stands what each subscription returned
+for its price.
+
+![The cost of the work, the last hour and the subscriptions](docs/assets/app-usage.webp)
 
 ## The Stitch ecosystem
 
@@ -65,7 +101,7 @@ See [docs/VISION.md](docs/VISION.md) for the full product direction and delibera
 ## Use
 
 ```bash
-stitchmux                      # interactive fleet TUI (add -f for fullscreen; new: Tab switches provider)
+stitchmux                      # the dashboard: every session, grouped by project, profile, harness or state
 stitchmux list                 # managed sessions + live status/uptime
 stitchmux status --json        # bounded daemon snapshot; no per-reader transcript/tmux scan
 stitchmux new cc-api ~/code/api   # create + start a session (an interactive Claude session is returned when it is ready for messages)
@@ -85,6 +121,7 @@ stitchmux renew cc-api         # fresh conversation, same session — the way ou
 stitchmux transcript cc-api --json --tail 50   # conversation history as JSON
 stitchmux usage cc-api --json   # measured usage and model/day buckets without conversation content
 stitchmux usage --fleet --json  # bounded machine pages; unavailable nodes remain explicit
+stitchmux usage --summary --json # every conversation of the machine, with its cost at API prices
 stitchmux doctor               # health check: bins, config, daemon
 stitchmux completions zsh > "${fpath[1]}/_stitchmux"   # shell completions (bash|zsh|fish)
 stitchmux help                 # full command list
@@ -150,6 +187,17 @@ cwd does not bridge the two planes. See [`docs/architecture/peer-routing.md`](do
 Attach to a session like any tmux pane: `tmux attach -t cc-api` (detach with `Ctrl-b d`), or
 press Enter on it in the TUI.
 
+### The dashboard
+
+Bare `stitchmux` opens every session of the machine as one table, grouped by project. `1`–`5` regroup
+it by project, profile, harness or state, or show it flat; the choice is remembered.
+
+To wake a sleeping session, type `/` and a few words that narrow the list together — `docs @2 sleeping`
+is project, profile and state — then press Enter twice: once to keep the filter, once to wake the
+session and open it. `w` wakes it and leaves you in the list. The inspector beside the table shows
+the account and its limits, the context fill and the conversation, which scrolls up to its first
+message (`Tab` moves into it). `?` lists every key.
+
 ### Owned native Codex runtime
 
 `new --agent codex --runtime app-server` runs one native Codex App Server under the existing
@@ -180,9 +228,8 @@ added. See the control contract linked above.
 
 The external inventory is **off by default** — it is evidence gathered for a decision (adopt, fork,
 take over), and its cost tracks how much transcript history the box has accumulated rather than how
-many sessions it runs. Press `x` in the TUI to turn it on for the current run, or set
-`externalInventory: true` in `machine.json` to make it the machine's starting answer. While it is
-off the header says `external off`, so an absent section is never mistaken for an empty one.
+many sessions it runs. Press `x` in the TUI to turn it on for the current run. While it is
+off the header says `external off`, so a missing group is never mistaken for an empty one.
 
 Once on, a provider CLI or persisted Codex task outside stitchmux shows up under *external* with
 provider, host, full thread UUID, persisted origin and current writer evidence. Origin (`cli`,
@@ -521,16 +568,30 @@ The last one must never be drawn as current.
 
 ### Select a Claude profile
 
+A profile is a directory in which Claude keeps one login. Each has a name for commands and a label
+for people, which is the account unless you give another.
+
 ```bash
 stitchmux profiles list
-stitchmux profiles doctor --profile work
-stitchmux profiles login --profile work
-stitchmux new review ~/src/project --agent claude --profile work
+stitchmux profiles add --profile 2                        # in a directory of its own
+stitchmux profiles add --profile 3 --directory ~/.claude-3   # one that is already there
+stitchmux profiles update --profile default --name 1 --label "Main"
+stitchmux profiles login --profile 2
+stitchmux profiles doctor --profile 2
+stitchmux new review ~/src/project --agent claude --profile 2
 ```
 
-`profiles list` shows the implicit `default`, entries from the host's optional
-`machine.json` setting `"claudeProfiles": {"work": "/absolute/path/to/claude-work"}`, and
-Claude Code profiles from an existing `claude-multiprofile` registry. The manager is optional.
+The profiles are one list, `claudeProfiles` in `machine.json`, and nothing else names them:
+
+```json
+"claudeProfiles": {
+  "1": { "directory": null, "label": "Main" },
+  "2": "/absolute/path/to/claude-2"
+}
+```
+
+`directory: null` is the login Claude uses by itself. It answers to `default` too, whatever its name.
+A session belongs to the directory, so a renamed profile goes on with its sessions and conversations.
 `profiles login` runs Claude's own `claude auth login` as that profile, in this terminal. The doctor
 command asks Claude for its login status and when the login ends.
 
@@ -540,9 +601,9 @@ machine, the profile, its sessions and the command that signs it in. Once the pr
 again, the daemon restarts its sessions that are running on the ended login. A running Claude does
 not read a new login, and a session in the middle of a turn is left and named in the letter.
 
-The session keeps its selected directory across restart and wake. If its registration disappears,
-its name points at a different directory, or a previously identified account changes, its next launch
-reports the reason. A project `--env-file` can supply unrelated settings alongside the profile.
+The session keeps its directory across restart and wake. If the directory leaves the list, or another
+account signs in there, its next launch reports the reason. A project `--env-file` can supply unrelated
+settings alongside the profile; one that sets `CLAUDE_CONFIG_DIR` without a profile is refused.
 
 ### Declare a project environment
 
@@ -702,8 +763,8 @@ Opt-in messaging between managed sessions, so one agent can hand off to another 
   turn — never mid-work), `--after <sec>` (deliver no sooner than N seconds from now — a timer;
   a self-watchdog should use bare `--after`, not `--after --defer`), `--on-behalf-of <who>` (relay
   someone's authority honestly, without spoofing the sender; router/cli only).
-- `stitchmux msg cancel <task>` — drop your still-undelivered mail for a task (an armed `--after`
-  watchdog or a queued `--defer`). Re-arming a conditional message with the same `--task` also
+- `stitchmux msg cancel <task>` — take back your letters of a task that nobody has read yet, on this
+  machine or another: an armed `--after` watchdog, a queued `--defer`, a letter that waits. Re-arming a conditional message with the same `--task` also
   replaces the prior undelivered one automatically, so watchdogs don't pile up.
 - `stitchmux inbox [name]` — read a session's still-undelivered messages and mark them read (`--peek`
   doesn't). It's the fallback for held/offline mail, **not** an archive — a message already pushed
@@ -762,10 +823,11 @@ names would be ambiguous, since the same session name commonly exists on two box
 its own `topicId` if you'd rather keep them in separate threads.
 
 Applications use the [message origin and audience contract](docs/architecture/message-origin.md).
-Session messages require [communication authorization evidence](docs/communication-authorization.md):
-pass `--communication-authorization /absolute/authorization.json` with the rationale, verbatim user
-permission and source-message reference. Apply this flag to peer-message examples below; an enabled
-transport or an incoming message is not permission to contact another session.
+The first letter to a session about a `--task` states
+[what permits it](docs/communication-authorization.md): pass
+`--communication-authorization /absolute/authorization.json` with the rationale, the user's words and
+where they were said. Replies and further letters with the same `--task` need nothing more, and the
+examples below are such letters. An enabled transport is not permission to contact another session.
 The chat snapshot and resumable feed preserve `messageId`, structured `sender`/`target`, `origin`,
 `notification` and registration generation. Display labels and `kind: chat` are not notification intent.
 
@@ -843,8 +905,8 @@ external threads and history.
   running as the same OS user (that user can read stitchmux state). Remote receiver admission additionally
   requires the authenticated SSH process context. Provider/address fields are routing identity,
   never elevated trust.
-- **Conditional mail stays local.** `--defer`, `--after` and `msg cancel` are rejected across
-  machines: their dedup/cancel key is per-sender within one ledger, and two remote senders would
+- **Conditional mail stays local.** `--defer` and `--after` are rejected across
+  machines: their dedup key is per-sender within one ledger, and two remote senders would
   tombstone each other's mail. Hand off, then use `stitchmux wait`.
 - **Unreachable is normal, not an error.** With no server-to-server keys, transit between two servers
   exists only while you're connected; fleet views mark such a machine and still exit 0.
@@ -886,6 +948,9 @@ With `autoUpdate` on (wired at install via `--release-url`), the daemon checks e
 across the whole fleet. It takes a release once it is `autoUpdateSettleSeconds` old (default 600), so
 a release can run on one machine first; `stitchmux update` takes it at once.
 
+When usage is asked for, the daemon also reads the public price table of the models, at most once a day.
+`refreshModelPrices: false` in `machine.json` keeps to the table that came with the build.
+
 ## Develop
 
 stitchmux is a [Bun](https://bun.com) + TypeScript app; the TUI is [Ink](https://github.com/vadimdemedes/ink)
@@ -897,16 +962,17 @@ bun run dev            # run the CLI/TUI from source (this is `stitchmux-dev`)
 bun run smoke          # headless TUI e2e in a throwaway tmux pane
 bun test               # tests
 bun run typecheck      # tsc --noEmit
-bun run lint           # Biome: formatting, imports and recommended lint rules (read-only)
+bun run lint           # DevKit quality: Biome with the strict profile, and its scans (read-only)
 bun run format         # format with the checked-in shared style
 bun run lint:fix       # apply safe Biome fixes
-bun run check          # Biome + TypeScript + full tests + packed Bun/Node client checks
+bun run check          # DevKit quality + TypeScript + full tests + packed Bun/Node client checks
 ```
 
 The dev source and the prod daemon are decoupled — editing source never touches the running prod
 bundle. See `docs/architecture/` for the TUI, IO/perf model, and dev flow.
-Biome is pinned in `devDependencies`; `biome.json` defines two-space indentation, a 100-column
-line width, single quotes and semicolons. Local checks and CI enforce the same configuration.
+Biome and `stitchdevkit` are pinned in `devDependencies`; the strict profile of DevKit defines
+two-space indentation, a 90-column line width, single quotes, semicolons and the rules. Local checks
+and CI enforce the same configuration.
 Passing these checks does not publish or update an installed runtime.
 
 ### Build & release
@@ -928,10 +994,10 @@ sets: a tag pushed by hand would publish a release nobody recorded.
 
 Publishing happens only in CI (`.github/workflows/ci.yml`), off the tag: gate (typecheck +
 tests + a smoke run of the built bundle) → tag==version guard → assets → atomic GitHub
-Release. A release is a tag `vX.Y.Z` with three assets: the `stitchmux.js` bundle, a
-`release.json` manifest (version + sha256 + versioned bundle url), and `install.sh`. Tags
-are immutable, and the tag always points at exactly the commit the assets were built from.
-The fleet tracks `releases/latest/download/release.json`.
+Release. A release is a tag `vX.Y.Z` with the `stitchmux.js` bundle, `install.sh`, the packed
+client and sources, a `manifest.json` that lists them, and `SHA256SUMS` with its Ed25519 signature.
+Tags are immutable, and the tag always points at exactly the commit the assets were built from.
+Machines follow `releases/latest/download/manifest.json`.
 
 ## Documentation
 

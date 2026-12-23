@@ -19,8 +19,10 @@ const PaneSubmissionSchema = z
   .object({ messageId: z.string().min(1).max(256), at: z.number().int().positive() })
   .strict();
 
-const markPath = (m: Pick<MachineConfig, 'stateDir'>, s: Pick<Session, 'name' | 'uuid'>) =>
-  join(managedRuntimeRoot(m, s), 'pane-submission.json');
+const markPath = (
+  m: Pick<MachineConfig, 'stateDir'>,
+  s: Pick<Session, 'name' | 'uuid'>,
+) => join(managedRuntimeRoot(m, s), 'pane-submission.json');
 
 export function recordPaneSubmission(
   m: Pick<MachineConfig, 'stateDir'>,

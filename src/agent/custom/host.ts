@@ -1,6 +1,7 @@
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { resolveControlLaunchRecipe } from '../../config/launchRecipes.ts';
 import { refusals } from '../../control/schema/refusals.ts';
+import { processEnv } from '../../env.ts';
 import { MAX_POLICY_BYTES, readPolicySource } from '../../policy/sources.ts';
 import { modelSelectionLabel } from '../../runtime/selectionSchema.ts';
 import type { MachineConfig, Session } from '../../types.ts';
@@ -30,11 +31,15 @@ export function prepareCustomHost(
     launch.envFile !== session.envFile ||
     session.flags.length !== 0
   )
-    throw refusals.errors.LAUNCH_RECIPE_UNAVAILABLE({ message: 'Launch recipe is unavailable' });
+    throw refusals.errors.LAUNCH_RECIPE_UNAVAILABLE({
+      message: 'Launch recipe is unavailable',
+    });
   const config = m.launchRecipes[accepted.id]?.custom;
   if (!config)
-    throw refusals.errors.PRECONDITION_FAILED({ message: 'Custom runtime is unavailable' });
-  const environment = sessionEnvRecipe(session, process.env, process.env.NODE_ENV);
+    throw refusals.errors.PRECONDITION_FAILED({
+      message: 'Custom runtime is unavailable',
+    });
+  const environment = sessionEnvRecipe(session, processEnv, processEnv.NODE_ENV);
   const credentialEnv = config.provider.credentialEnv;
   const serviceCredentialEnvs = config.services.flatMap((service) =>
     service.credentialEnv === undefined ? [] : [service.credentialEnv],
@@ -50,7 +55,8 @@ export function prepareCustomHost(
   // Absence of a declared credential env means this provider needs none, which is a property of the
   // provider and not of the environment. Declaring one and not receiving it is still fatal here,
   // because the alternative is a provider rejection at the first turn attributed to that turn.
-  const credential = credentialEnv === undefined ? undefined : environment.env[credentialEnv];
+  const credential =
+    credentialEnv === undefined ? undefined : environment.env[credentialEnv];
   if (credentialEnv !== undefined && !credential)
     throw new Error('Custom execution credentials are unavailable or invalid');
   const approvalSecret = environment.env[config.approvalSecretEnv];
@@ -63,7 +69,8 @@ export function prepareCustomHost(
   for (const service of config.services) {
     if (service.credentialEnv === undefined) continue;
     const value = environment.env[service.credentialEnv];
-    if (!value) throw new Error('Custom execution credentials are unavailable or invalid');
+    if (!value)
+      throw new Error('Custom execution credentials are unavailable or invalid');
     serviceCredentials[service.id] = value;
   }
   const commandEnvironment: Record<string, string> = {};
@@ -81,7 +88,8 @@ export function prepareCustomHost(
   const resources = config.resources.map((source) => {
     const body = readPolicySource(accepted.id, config.trustedRoots, source);
     bytes += Buffer.byteLength(body);
-    if (bytes > MAX_POLICY_BYTES) throw new Error('Custom resources exceed the composition budget');
+    if (bytes > MAX_POLICY_BYTES)
+      throw new Error('Custom resources exceed the composition budget');
     return { ...source, body };
   });
   return {
@@ -101,7 +109,10 @@ export function customProviderLabel(config: CustomLaunchConfig): string | null {
   return config.provider.kind === 'local' ? (config.provider.label ?? null) : null;
 }
 
-export function customModel(config: CustomLaunchConfig, selection: Session['modelSelection']) {
+export function customModel(
+  config: CustomLaunchConfig,
+  selection: Session['modelSelection'],
+) {
   const selected = selection ?? config.defaultModel;
   const model = config.models.find(
     ({ selection: candidate }) =>

@@ -2,31 +2,45 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createClient, createHttpClient } from 'stitchkit';
 import { createUnixClientTransport, UnixClientTransportError } from 'stitchkit/server';
 import { machineConfigPath, resolveMonitoringLocation } from '../config/location.ts';
+import { loadMachineConfig } from '../config/machine.ts';
 import { controlSocket } from '../control/transport/socketPath.ts';
 import { parseKnown } from '../fleet/peerDelta.ts';
 import { peerReadContract } from '../fleet/peerReadContract.ts';
+import { loadOnDemand } from '../util/loadOnDemand.ts';
 import { writeOut } from '../util/stdout.ts';
 
 const USAGE =
-  'usage: stitchmux _peer-read list [--known <digests>] | identities [--known <digests>] | chat-log -n <N> [--known <digests>]';
+  'usage: stitchmux _peer-read list [--known <digests>] | identities [--known <digests>] | chat-log -n <N> [--until <time>] [--between <address>]… [--known <digests>]';
 
 type Request =
   | { kind: 'list' | 'identities'; known: string[] }
-  | { kind: 'chat-log'; limit: number; known: string[] };
+  | {
+      kind: 'chat-log';
+      limit: number;
+      until: string | null;
+      between: string[];
+      known: string[];
+    };
 
 function parse(args: readonly string[]): Request | null {
   const [kind, ...rest] = args;
   let known: string[] = [];
   let limit: number | null = null;
+  let until: string | null = null;
+  const between: string[] = [];
   for (let i = 0; i < rest.length; i += 2) {
     const value = rest[i + 1];
     if (value === undefined) return null;
     if (rest[i] === '--known') known = [...parseKnown(value)];
     else if (rest[i] === '-n' && /^\d+$/.test(value)) limit = Number(value);
+    else if (rest[i] === '--until') until = value;
+    else if (rest[i] === '--between') between.push(value);
     else return null;
   }
-  if ((kind === 'list' || kind === 'identities') && limit === null) return { kind, known };
-  if (kind === 'chat-log' && limit !== null) return { kind, limit, known };
+  if ((kind === 'list' || kind === 'identities') && limit === null)
+    return { kind, known };
+  if (kind === 'chat-log' && limit !== null)
+    return { kind, limit, until, between, known };
   return null;
 }
 
@@ -37,7 +51,8 @@ function parse(args: readonly string[]): Request | null {
  */
 function neverDispatched(error: unknown): boolean {
   for (let cause = error, depth = 0; cause instanceof Error && depth < 8; depth++) {
-    if (cause instanceof UnixClientTransportError) return cause.delivery === 'not-dispatched';
+    if (cause instanceof UnixClientTransportError)
+      return cause.delivery === 'not-dispatched';
     cause = cause.cause;
   }
   return false;
@@ -85,7 +100,12 @@ export async function cmdPeerRead(args: string[]): Promise<number> {
     try {
       answer =
         request.kind === 'chat-log'
-          ? await client['chat-log']({ limit: request.limit, known: request.known })
+          ? await client['chat-log']({
+              limit: request.limit,
+              until: request.until,
+              between: request.between,
+              known: request.known,
+            })
           : await client[request.kind]({ known: request.known });
     } catch (error) {
       if (!neverDispatched(error)) throw error;
@@ -94,14 +114,13 @@ export async function cmdPeerRead(args: string[]): Promise<number> {
     }
   }
   if (answer === null) {
-    const { loadMachineConfig } = await import('../config/machine.ts');
-    const { peerChatLogAnswer, peerIdentitiesAnswer, peerListAnswer } = await import(
-      '../fleet/peerRead.ts'
-    );
+    // load-on-demand: the whole inventory costs 100 ms, and a daemon that answers makes it needless.
+    const { peerChatLogAnswer, peerIdentitiesAnswer, peerListAnswer } =
+      await loadOnDemand(() => import('../fleet/peerRead.ts'));
     const m = loadMachineConfig();
     answer =
       request.kind === 'chat-log'
-        ? peerChatLogAnswer(m, request.limit, request.known)
+        ? peerChatLogAnswer(m, request, request.known)
         : request.kind === 'identities'
           ? await peerIdentitiesAnswer(m, request.known)
           : await peerListAnswer(m, request.known);

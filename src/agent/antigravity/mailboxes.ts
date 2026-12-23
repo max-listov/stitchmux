@@ -11,7 +11,8 @@ import {
 import { answerNativeCommand } from '../../runtime/response.ts';
 import { readSelection } from '../../runtime/selection.ts';
 import { readRuntimeMode, writeRuntimeMode } from '../../runtime/sessionMode.ts';
-import { type RuntimeSteer, readRuntimeSteer, writeRuntimeSteer } from '../../runtime/steer.ts';
+import { readRuntimeSteer, writeRuntimeSteer } from '../../runtime/steer.ts';
+import type { RuntimeSteer } from '../../runtime/steerState.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { elicitationAnswer } from './elicitation.ts';
 import { toAcpMode } from './preflight.ts';
@@ -34,7 +35,11 @@ export interface AntigravityMailboxes {
   publishNow: () => Promise<void>;
   report: (error: unknown) => Promise<void>;
   onInterruptAccepted?: (turnId: string) => void;
-  onSteerSubmitted?: (op: { operationId: string; generation: string; turnId: string }) => void;
+  onSteerSubmitted?: (op: {
+    operationId: string;
+    generation: string;
+    turnId: string;
+  }) => void;
 }
 
 export async function applyAntigravityMode(ctx: AntigravityMailboxes): Promise<void> {
@@ -56,7 +61,11 @@ export async function applyAntigravityMode(ctx: AntigravityMailboxes): Promise<v
     const updated = await session.setConfigOption('mode', toAcpMode(request.mode));
     await ctx.syncConfigState(updated, 'settings', null);
     ctx.projection.setPermissionMode(request.mode);
-    await writeRuntimeMode(ctx.m, ctx.session, { ...request, phase: 'complete', reason: null });
+    await writeRuntimeMode(ctx.m, ctx.session, {
+      ...request,
+      phase: 'complete',
+      reason: null,
+    });
     await ctx.publishNow();
   } catch (error) {
     await writeRuntimeMode(ctx.m, ctx.session, {
@@ -83,7 +92,8 @@ export async function applyAntigravityResponse(ctx: AntigravityMailboxes): Promi
       if (command.kind === 'input') {
         const fields = ctx.projection.elicitationFields(command.requestId);
         if (fields !== null) {
-          if (command.answers === null) throw new Error('Validated input answers disappeared');
+          if (command.answers === null)
+            throw new Error('Validated input answers disappeared');
           await session.respond(command.requestId, {
             kind: 'input',
             value: elicitationAnswer(fields, command.answers),
@@ -126,7 +136,9 @@ export async function applyAntigravityResponse(ctx: AntigravityMailboxes): Promi
   });
 }
 
-export async function applyAntigravityInterrupt(ctx: AntigravityMailboxes): Promise<void> {
+export async function applyAntigravityInterrupt(
+  ctx: AntigravityMailboxes,
+): Promise<void> {
   const command = readRuntimeInterrupt(ctx.m, ctx.session);
   if (command === null || !['queued', 'uncertain'].includes(command.phase)) return;
   const cancellable = () =>
@@ -183,7 +195,11 @@ export async function applyAntigravitySteer(ctx: AntigravityMailboxes): Promise<
     });
     return;
   }
-  await writeRuntimeSteer(ctx.m, ctx.session, { ...command, phase: 'dispatching', reason: null });
+  await writeRuntimeSteer(ctx.m, ctx.session, {
+    ...command,
+    phase: 'dispatching',
+    reason: null,
+  });
   try {
     const parts = await buildAntigravitySteerParts(ctx, command);
     await session.steerTurn({ input: parts });
@@ -242,14 +258,17 @@ export async function applyAntigravitySelectionForTurn(
 ): Promise<void> {
   const session = ctx.acpSession;
   if (!session) return;
-  const desired = input.turnOptions?.options ?? readSelection(ctx.m, ctx.session)?.options;
+  const desired =
+    input.turnOptions?.options ?? readSelection(ctx.m, ctx.session)?.options;
   if (desired?.runtime !== 'antigravity') return;
   let currentOptions = session.configOptions;
   const currentModel = currentOptions.find((o) => o.category === 'model')?.currentValue;
   if (desired.model.model !== currentModel) {
     currentOptions = await session.setConfigOption('model', desired.model.model);
   }
-  const currentEffort = currentOptions.find((o) => o.category === 'thought_level')?.currentValue;
+  const currentEffort = currentOptions.find(
+    (o) => o.category === 'thought_level',
+  )?.currentValue;
   if (desired.effort !== undefined && desired.effort !== currentEffort) {
     currentOptions = await session.setConfigOption('thought_level', desired.effort);
   }

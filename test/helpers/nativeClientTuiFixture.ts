@@ -16,7 +16,7 @@ export const TARGET: ManagedPeerTarget = {
 };
 
 export const REG_1 = '00000000-0000-4000-8000-000000000011';
-export const GEN_1 = '00000000-0000-4000-8000-000000000021';
+const GEN_1 = '00000000-0000-4000-8000-000000000021';
 export const SUB_1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 export const NOW = '2026-12-04T08:00:00.000Z';
 
@@ -82,10 +82,15 @@ export function makeEmptyTranscript(): ControlTranscriptResult {
       name: 'agent-a',
       uuid: TARGET.threadId,
       rc: 'host-a:agent-a',
-      dir: '/Users/u/work',
+      dir: '/Users/user/work',
       machine: 'host-a',
     },
-    source: { kind: 'claude', path: '/Users/u/work/t.jsonl', available: true, error: null },
+    source: {
+      kind: 'claude',
+      path: '/Users/user/work/t.jsonl',
+      available: true,
+      error: null,
+    },
     cursor: { opaque: null, line: 0, byteOffset: null, mtimeMs: null },
     window: { firstLine: 1, lastLine: 0, reachedStart: true, earlierFiles: 0 },
     stats: { messages: 0, user: 0, assistant: 0, toolCalls: 0, thinking: 0 },
@@ -165,10 +170,14 @@ export function createMockTransport(
   };
 }
 
-export async function waitFor(predicate: () => boolean, timeoutMs = 4_000): Promise<void> {
+export async function waitFor(
+  predicate: () => boolean,
+  timeoutMs = 4_000,
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error('Timed out waiting for expected TUI state');
+    if (Date.now() >= deadline)
+      throw new Error('Timed out waiting for expected TUI state');
     await Bun.sleep(15);
   }
 }

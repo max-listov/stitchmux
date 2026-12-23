@@ -34,7 +34,7 @@ describe('Antigravity writer classification and env isolation', () => {
         ANTIGRAVITY_CONVERSATION_ID: '11111111-1111-4111-8111-111111111111',
         ANTIGRAVITY_SOURCE_METADATA:
           '{"rootConversationId":"11111111-1111-4111-8111-111111111111"}',
-        ANTIGRAVITY_APP_DATA_DIR: '/Users/u/.gemini/antigravity-cli',
+        ANTIGRAVITY_APP_DATA_DIR: '/Users/user/.gemini/antigravity-cli',
         ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:4242',
         ANTIGRAVITY_CSRF_TOKEN: 'secret-token',
         ANTIGRAVITY_FUTURE_KEY: 'strip-any-prefix',
@@ -78,7 +78,10 @@ describe('Antigravity writer classification and env isolation', () => {
 
     // Argv matching: both `=` and space forms, case-insensitive, profile-disambiguated.
     expect(
-      extractArgvAntigravityClaims(`agy --conversation=${ROOT_ID.toUpperCase()}`, profiles),
+      extractArgvAntigravityClaims(
+        `agy --conversation=${ROOT_ID.toUpperCase()}`,
+        profiles,
+      ),
     ).toEqual([{ profile: 'default', threadId: ROOT_ID }]);
     expect(
       extractArgvAntigravityClaims(
@@ -119,7 +122,10 @@ describe('Antigravity writer classification and env isolation', () => {
       ),
     ).toEqual([{ profile: 'spaced', threadId: ROOT_ID }]);
     expect(
-      extractArgvAntigravityClaims(`agy --app_data_dir --conversation ${ROOT_ID}`, spaceProfiles),
+      extractArgvAntigravityClaims(
+        `agy --app_data_dir --conversation ${ROOT_ID}`,
+        spaceProfiles,
+      ),
     ).toEqual([{ profile: 'default', threadId: ROOT_ID }]);
 
     // Cursor.app integrated terminal (`pty-host`) -> dedicated-cli!
@@ -283,7 +289,8 @@ describe('Antigravity writer classification and env isolation', () => {
         ppid: 200,
         processGroup: 200,
         startTime: 'Fri Dec 4 10:00:00 2026',
-        command: 'bun /opt/stitchkit/run.js --stitchkit-owner-loss-guard-v1 group agy acp --stdio',
+        command:
+          'bun /opt/stitchkit/run.js --stitchkit-owner-loss-guard-v1 group agy acp --stdio',
       },
       {
         pid: 201,
@@ -340,7 +347,8 @@ describe('Antigravity writer classification and env isolation', () => {
     expect(selfKeysFromMeta.has(`default\0${OTHER_ROOT}`)).toBe(true);
     // Malformed JSON does not crash.
     expect(
-      selfEnvConversationKeys({ ANTIGRAVITY_SOURCE_METADATA: '{bad-json' }, profiles).size,
+      selfEnvConversationKeys({ ANTIGRAVITY_SOURCE_METADATA: '{bad-json' }, profiles)
+        .size,
     ).toBe(0);
 
     // Self runtime blocks takeover even when no PID is matched in ps.

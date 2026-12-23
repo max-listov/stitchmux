@@ -18,7 +18,8 @@ import type { CustomService } from './config.ts';
  * of this were the reason to choose it over reading a document or importing a module: no
  * third-party code enters the supervisor process, which holds every session's approval secret and
  * provider credential, and no schema is written down twice, so there is no second place to go
- * stale. The trust boundary is exactly the one `executables` already draws — a child process the
+ * stale. StitchKit's connections reach a server by URL only, so this module is the one place that
+ * holds an MCP client of its own. The trust boundary is exactly the one `executables` already draws — a child process the
  * host declared.
  */
 
@@ -50,7 +51,10 @@ const NodeSchema = z
  */
 function nullableBranch(node: z.output<typeof NodeSchema>): unknown | null {
   if (Array.isArray(node.type)) {
-    if (node.type.length !== 2 || node.type.filter((type) => type === 'null').length !== 1)
+    if (
+      node.type.length !== 2 ||
+      node.type.filter((type) => type === 'null').length !== 1
+    )
       return null;
     const concrete = node.type.find((type) => type !== 'null');
     return concrete === undefined ? null : { ...node, type: concrete };
@@ -62,7 +66,7 @@ function nullableBranch(node: z.output<typeof NodeSchema>): unknown | null {
   return parsed.find((branch) => branch.type !== 'null') ?? null;
 }
 
-export class UnsupportedOperationShape extends Error {}
+class UnsupportedOperationShape extends Error {}
 
 /**
  * The part of JSON Schema this mounts, and a refusal for the rest.
@@ -82,7 +86,7 @@ function toZod(value: unknown): z.ZodType {
     const options = node.enum.filter((item): item is string => typeof item === 'string');
     if (options.length !== node.enum.length || options.length === 0)
       throw new UnsupportedOperationShape('enum values must be strings');
-    return described(z.enum(options as [string, ...string[]]));
+    return described(z.enum(options));
   }
   switch (node.type) {
     case 'string':
@@ -93,7 +97,8 @@ function toZod(value: unknown): z.ZodType {
     case 'boolean':
       return described(z.boolean());
     case 'array': {
-      if (node.items === undefined) throw new UnsupportedOperationShape('array without items');
+      if (node.items === undefined)
+        throw new UnsupportedOperationShape('array without items');
       return described(z.array(toZod(node.items)));
     }
     case 'object':
@@ -169,7 +174,7 @@ export async function mountCustomService(
         handler: async ({ input: value }) => {
           const result = await client.callTool({
             name: offered.name,
-            arguments: value as Record<string, unknown>,
+            arguments: value,
           });
           const body = result.structuredContent ?? result.content;
           const text = JSON.stringify(body ?? null);
@@ -177,10 +182,11 @@ export async function mountCustomService(
             // Bounded like every other tool output here: the context window is the resource being
             // spent, and a service is free to answer with more than a turn can hold.
             throw new Error(`Service ${service.id} answered beyond the response bound`);
-          if (result.isError === true) throw new Error(`Service ${service.id} refused: ${text}`);
+          if (result.isError === true)
+            throw new Error(`Service ${service.id} refused: ${text}`);
           return body ?? null;
         },
-      } as RuntimeToolDefinition);
+      });
     }
     return { tools, refused, close: () => client.close() };
   } catch (error) {

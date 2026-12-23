@@ -14,8 +14,10 @@ import {
   DEFAULT_STATE_DIR,
   STATE_DIR,
 } from '../config/paths.ts';
+import { listProfiles } from '../control/host/profileMigration.ts';
 import { createDaemonApplication } from '../daemon/application.ts';
 import { recordForcedStop } from '../daemon/lifecycle.ts';
+import { processEnv } from '../env.ts';
 import { bootGuardStart } from '../util/bootGuard.ts';
 import { IS_DEV, runningBundlePath } from '../util/env.ts';
 import { log, setLogLevel } from '../util/log.ts';
@@ -30,7 +32,9 @@ export function parseDaemonArgs(args: readonly string[]): DaemonOptions {
     if (arg === '--plugin-mode') {
       pluginMode = true;
     } else {
-      throw new Error(`Unknown daemon flag: ${arg} (usage: stitchmux daemon [--plugin-mode])`);
+      throw new Error(
+        `Unknown daemon flag: ${arg} (usage: stitchmux daemon [--plugin-mode])`,
+      );
     }
   }
   return { pluginMode };
@@ -54,21 +58,29 @@ export function assertPluginIsolation(
 ): void {
   const stateDir = roots.stateDir ?? STATE_DIR;
   const defaultStateDir = roots.defaultStateDir ?? DEFAULT_STATE_DIR;
-  const envStateDir = 'envStateDir' in roots ? roots.envStateDir : process.env.STITCHMUX_STATE_DIR;
+  const envStateDir =
+    'envStateDir' in roots ? roots.envStateDir : processEnv.STITCHMUX_STATE_DIR;
   const dataDir = roots.dataDir ?? DATA_DIR;
   const defaultDataDir = roots.defaultDataDir ?? DEFAULT_DATA_DIR;
-  const envDataDir = 'envDataDir' in roots ? roots.envDataDir : process.env.STITCHMUX_DATA_DIR;
+  const envDataDir =
+    'envDataDir' in roots ? roots.envDataDir : processEnv.STITCHMUX_DATA_DIR;
   const cacheDir = roots.cacheDir ?? CACHE_DIR;
   const defaultCacheDir = roots.defaultCacheDir ?? DEFAULT_CACHE_DIR;
-  const envCacheDir = 'envCacheDir' in roots ? roots.envCacheDir : process.env.STITCHMUX_CACHE_DIR;
+  const envCacheDir =
+    'envCacheDir' in roots ? roots.envCacheDir : processEnv.STITCHMUX_CACHE_DIR;
   const envConfigPath =
-    'envConfigPath' in roots ? roots.envConfigPath : process.env.STITCHMUX_CONFIG;
+    'envConfigPath' in roots ? roots.envConfigPath : processEnv.STITCHMUX_CONFIG;
   const defaultConfigPath = roots.defaultConfigPath ?? DEFAULT_CONFIG_PATH;
   const checks: Array<[string, string | undefined, string, string]> = [
     ['STITCHMUX_STATE_DIR', envStateDir, stateDir, defaultStateDir],
     ['STITCHMUX_DATA_DIR', envDataDir, dataDir, defaultDataDir],
     ['STITCHMUX_CACHE_DIR', envCacheDir, cacheDir, defaultCacheDir],
-    ['STITCHMUX_CONFIG', envConfigPath, envConfigPath ?? defaultConfigPath, defaultConfigPath],
+    [
+      'STITCHMUX_CONFIG',
+      envConfigPath,
+      envConfigPath ?? defaultConfigPath,
+      defaultConfigPath,
+    ],
   ];
   for (const [envName, envValue, effective, def] of checks) {
     if (!envValue || resolve(effective) === resolve(def)) {
@@ -80,7 +92,7 @@ export function assertPluginIsolation(
 }
 
 function envPluginModeEnabled(): boolean {
-  const raw = process.env.STITCHMUX_PLUGIN_MODE?.trim().toLowerCase();
+  const raw = processEnv.STITCHMUX_PLUGIN_MODE?.trim().toLowerCase();
   return raw === '1' || raw === 'true';
 }
 
@@ -93,7 +105,7 @@ export async function cmdDaemon(args: readonly string[] = []): Promise<number> {
     // Intentional process boundary: `--plugin-mode` must propagate to `loadMachineConfig()`,
     // `ownsInstallation()`, and `tmux.ts` `instanceEnvArgs()` when spawning panes so the
     // embedded daemon never claims the default installation or emits non-plugin panes.
-    process.env.STITCHMUX_PLUGIN_MODE = '1';
+    processEnv.STITCHMUX_PLUGIN_MODE = '1';
   }
   const bundleTarget = pluginActive ? (runningBundlePath() ?? APP_BUNDLE) : APP_BUNDLE;
   if (!IS_DEV && bootGuardStart(BOOT_ATTEMPTS, bundleTarget) === 'revert') return 1;
@@ -103,6 +115,7 @@ export async function cmdDaemon(args: readonly string[] = []): Promise<number> {
     if (m.pluginMode) assertPluginIsolation({ stateDir: m.stateDir });
     setLogLevel(m.logLevel);
     if (!IS_DEV) await ensureInstalledApp(m);
+    m = await listProfiles(m);
     const managedTmux = await waitForManagedTmuxReady(m);
     if (managedTmux !== null) {
       log.info({

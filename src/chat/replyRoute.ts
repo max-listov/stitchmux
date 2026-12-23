@@ -33,7 +33,11 @@ export type ReplyRoute = { replyable: true } | { replyable: false; reason: strin
  * Whether the far side is up is not asked and cannot be answered cheaply; the hop itself says so, and
  * says it honestly (queued, retried) when it fails.
  */
-export function replyRouteFor(m: MachineConfig, machine: string, session: string): ReplyRoute {
+export function replyRouteFor(
+  m: MachineConfig,
+  machine: string,
+  session: string,
+): ReplyRoute {
   const route = routeFor(`${machine}:${session}`, m);
   if (route.kind === 'error') return { replyable: false, reason: route.message };
   if (route.kind === 'local') return { replyable: true };
@@ -50,7 +54,10 @@ export function replyRouteFor(m: MachineConfig, machine: string, session: string
 
 /** The verdict for a message's sender. `undefined` for a non-managed (`cli`) sender: there is no
  *  agent behind it to reply to, so the tag says nothing about routing rather than inventing a fact. */
-export function replyRouteToSender(m: MachineConfig, from: ChatPrincipal): ReplyRoute | undefined {
+export function replyRouteToSender(
+  m: MachineConfig,
+  from: ChatPrincipal,
+): ReplyRoute | undefined {
   if (from.kind === 'managed') return replyRouteFor(m, from.machine, from.session);
   if (from.kind === 'codex-app')
     return replyRouteFor(m, from.machine, codexAppAddress(from.threadId));

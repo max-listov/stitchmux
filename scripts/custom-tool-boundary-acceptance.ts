@@ -1,24 +1,37 @@
 #!/usr/bin/env bun
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createAgentCodingTools } from 'stitchkit/agent-runtime/coding-tools';
 import { z } from 'zod';
+import { loadOnDemand } from '../src/util/loadOnDemand.ts';
 import { invoke, output, refused } from './custom-tool-observation';
 import { processState as sharedProcessState } from './process-state.ts';
 
 // Optional explicit packed-consumer module for qualifying the upstream mount separately.
 const mountSpecifier = process.argv[2] ?? 'stitchkit/tools';
-const { mountAgentTools }: typeof import('stitchkit/tools') = await import(mountSpecifier);
+// load-on-demand: the module to qualify is named on the command line.
+const { mountAgentTools }: typeof import('stitchkit/tools') = await loadOnDemand(
+  () => import(mountSpecifier),
+);
 const versionSchema = z.object({ version: z.string() });
 async function readNearestPackageVersion(entry: string | URL): Promise<string> {
   let dir = dirname(fileURLToPath(entry));
   for (let i = 0; i < 8; i++) {
     const candidate = join(dir, 'package.json');
-    if (existsSync(candidate)) return versionSchema.parse(await Bun.file(candidate).json()).version;
+    if (existsSync(candidate))
+      return versionSchema.parse(await Bun.file(candidate).json()).version;
     const parent = dirname(dir);
     if (parent === dir) break;
     dir = parent;
@@ -31,7 +44,8 @@ const mountEntry =
     ? import.meta.resolve('stitchkit/tools')
     : pathToFileURL(mountSpecifier);
 const mountVersion = await readNearestPackageVersion(mountEntry);
-if (factoryVersion !== mountVersion) throw new Error('Qualification package versions differ');
+if (factoryVersion !== mountVersion)
+  throw new Error('Qualification package versions differ');
 
 /** Dependency qualification, not a managed-session/model E2E or a substitute tool implementation. */
 const root = await mkdtemp(join(tmpdir(), 'stitchmux-custom-tool-boundary-'));
@@ -112,7 +126,10 @@ async function patchBoundary() {
     { path: 'nested/source.txt' },
   );
   if (textRead.safeParse(output(positive)).data?.text !== 'same-content') {
-    record('patch-race-qualified', false, { reason: 'positive-read-control-failed', positive });
+    record('patch-race-qualified', false, {
+      reason: 'positive-read-control-failed',
+      positive,
+    });
     return;
   }
   const entered = Promise.withResolvers<void>();
@@ -140,7 +157,8 @@ async function patchBoundary() {
   await symlink(outside, join(workspace, 'nested'));
   allow.resolve();
   const result = await pending;
-  const escapedWrite = (await readFile(join(outside, 'source.txt'), 'utf8')) !== 'same-content';
+  const escapedWrite =
+    (await readFile(join(outside, 'source.txt'), 'utf8')) !== 'same-content';
   record('parent-swap-patch-refused', refused(result) && !escapedWrite, {
     escapedWrite,
     refused: refused(result),
@@ -166,13 +184,17 @@ async function cancellation() {
     cwd: '.',
   });
   const shell = z.object({ exitCode: z.number().nullable(), outcome: z.string() });
-  record('command-success', shell.safeParse(output(success)).data?.exitCode === 0, { success });
+  record('command-success', shell.safeParse(output(success)).data?.exitCode === 0, {
+    success,
+  });
   const nonzero = await invoke(tools, 'run_command', {
     executable: 'runtime',
     args: ['--no-env-file', '-e', 'process.exit(7)'],
     cwd: '.',
   });
-  record('command-exit-code', shell.safeParse(output(nonzero)).data?.exitCode === 7, { nonzero });
+  record('command-exit-code', shell.safeParse(output(nonzero)).data?.exitCode === 7, {
+    nonzero,
+  });
   const abort = new AbortController();
   const started = join(workspace, 'started');
   const effect = join(workspace, 'effect');
@@ -230,7 +252,9 @@ try {
   await fileBoundary();
   await patchBoundary();
   await cancellation();
-  console.log(JSON.stringify({ dependency: `stitchkit@${factoryVersion}`, observations }, null, 2));
+  console.log(
+    JSON.stringify({ dependency: `stitchkit@${factoryVersion}`, observations }, null, 2),
+  );
   if (observations.some(({ passed }) => !passed)) process.exitCode = 1;
 } finally {
   // Every command descendant is self-terminating; no service or user session uses this fixture.

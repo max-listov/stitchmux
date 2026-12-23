@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { imageDescriptor, readImage } from '../src/agent/claude/images.ts';
-import { parse, usageOf } from '../src/agent/claude/transcript.ts';
+import { parseClaudeTranscript, usageOf } from '../src/agent/claude/transcript.ts';
 
 /**
  * What a transcript says about a picture and about what a turn cost.
@@ -20,8 +20,12 @@ const line = (content: unknown[], usage?: Record<string, number>) =>
   });
 
 test('an image becomes an addressed message instead of the word for one', () => {
-  const messages = parse(
-    [line([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG } }])],
+  const messages = parseClaudeTranscript(
+    [
+      line([
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG } },
+      ]),
+    ],
     1,
   );
   const image = messages[0];
@@ -44,9 +48,9 @@ test('an image that cannot be fetched says which way, and is not silence', () =>
   );
   // Somebody else's to fetch; handing back an address this project cannot answer would be worse.
   expect(url.unavailable).toBe('unsupported-source');
-  expect(imageDescriptor({ type: 'image', source: { type: 'base64' } }, UUID, 1).unavailable).toBe(
-    'malformed',
-  );
+  expect(
+    imageDescriptor({ type: 'image', source: { type: 'base64' } }, UUID, 1).unavailable,
+  ).toBe('malformed');
   const huge = imageDescriptor(
     { type: 'image', source: { type: 'base64', data: 'A'.repeat(20 * 1024 * 1024) } },
     UUID,
@@ -59,7 +63,9 @@ test('an image that cannot be fetched says which way, and is not silence', () =>
 
 test('the bytes are readable by the address the message carried', () => {
   const lines = [
-    line([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG } }]),
+    line([
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG } },
+    ]),
   ];
   const found = readImage(lines, `${UUID}#0`);
   expect(found).toEqual({ mediaType: 'image/png', data: PNG });
@@ -69,7 +75,7 @@ test('the bytes are readable by the address the message carried', () => {
 });
 
 test('an answer carries what it cost, and silence stays unknown rather than zero', () => {
-  const [message] = parse(
+  const [message] = parseClaudeTranscript(
     [
       line([{ type: 'text', text: 'ok' }], {
         input_tokens: 12,
@@ -86,7 +92,27 @@ test('an answer carries what it cost, and silence stays unknown rather than zero
     // The source did not report this one; null says so instead of claiming none were created.
     cacheCreationTokens: null,
   });
-  const [silent] = parse([line([{ type: 'text', text: 'ok' }])], 1);
+  const [silent] = parseClaudeTranscript([line([{ type: 'text', text: 'ok' }])], 1);
   expect(silent?.usage).toBeNull();
   expect(usageOf({ message: { role: 'assistant' } })).toBeNull();
+});
+
+test('the blocks of one answer say which answer it is: its usage is on each of them', () => {
+  const block = (uuid: string, id: string | undefined, text: string) =>
+    JSON.stringify({
+      type: 'assistant',
+      uuid,
+      message: {
+        id,
+        role: 'assistant',
+        content: [{ type: 'text', text }],
+        usage: { input_tokens: 5 },
+      },
+    });
+  const read = parseClaudeTranscript(
+    [block('a', 'msg_1', 'one'), block('b', 'msg_1', 'two'), block('c', undefined, 'x')],
+    1,
+  );
+  expect(read.map(({ answerId }) => answerId)).toEqual(['msg_1', 'msg_1', undefined]);
+  expect(read[2]).not.toHaveProperty('answerId');
 });

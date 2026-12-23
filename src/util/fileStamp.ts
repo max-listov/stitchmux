@@ -6,7 +6,10 @@ import { type BigIntStats, lstatSync, statSync } from 'node:fs';
  * back; inode catches an atomic replacement. Five modules used to build this each their own way,
  * with different precision, symlink handling and error rules — this is the one.
  */
-export function statStamp(stat: BigIntStats, { ctime = true }: { ctime?: boolean } = {}): string {
+export function statStamp(
+  stat: BigIntStats,
+  { ctime = true }: { ctime?: boolean } = {},
+): string {
   return [
     stat.dev,
     stat.ino,

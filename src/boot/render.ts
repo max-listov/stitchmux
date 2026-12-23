@@ -1,5 +1,11 @@
-import * as serviceHost from 'stitchkit/service-host';
-import { MACOS_DEFAULT_BUNDLE_ID, MACOS_LAUNCHD_PROCESS_TYPE } from './macos/launcherSource.ts';
+import {
+  renderLaunchdPlist as renderServicePlist,
+  renderSystemdServiceUnit,
+} from 'stitchkit/service-host';
+import {
+  MACOS_DEFAULT_BUNDLE_ID,
+  MACOS_LAUNCHD_PROCESS_TYPE,
+} from './macos/launcherSource.ts';
 
 // Pure boot-unit template builders — no I/O, fully unit-testable. Both render the
 // SAME `<self> daemon` invocation; `selfArgv` comes from process.execPath (P1-6:
@@ -43,7 +49,7 @@ export function renderSystemdUnit(ctx: BootContext): string {
   //   marking the unit failed; paired with `restart: 'always'` so the bounce still restarts it.
   // - `killMode: 'process'` + `oomPolicy: 'continue'`: live tmux sessions and spawned agents outlive
   //   daemon restarts and survive an OOM kill of a child process in the unit's cgroup.
-  return serviceHost.renderSystemdServiceUnit({
+  return renderSystemdServiceUnit({
     description: 'stitchmux — persistent self-healing Claude Code tmux fleet',
     scope: 'system',
     after: ['network-online.target'],
@@ -78,13 +84,17 @@ function launchAgent(
   // and I/O throttling on macOS. Both the supervisor daemon and managed `tmux` sessions serve live
   // interactive work and must run unthrottled (`Interactive`, PRI=31) so host load does not starve
   // the event loop, admission locks, shutdown drain, or supervised agent sessions.
-  return serviceHost.renderLaunchdPlist({
+  return renderServicePlist({
     label: ctx.label,
     ...(associatedBundleId !== undefined
       ? { associatedBundleIdentifiers: [associatedBundleId] }
       : {}),
     programArguments,
-    environmentVariables: { HOME: ctx.home, STITCHMUX_CONFIG: ctx.configPath, PATH: ctx.pathEnv },
+    environmentVariables: {
+      HOME: ctx.home,
+      STITCHMUX_CONFIG: ctx.configPath,
+      PATH: ctx.pathEnv,
+    },
     standardOutPath: `${ctx.logDir}/${ctx.label}.log`,
     standardErrorPath: `${ctx.logDir}/${ctx.label}.err`,
     processType: MACOS_LAUNCHD_PROCESS_TYPE,
@@ -106,7 +116,13 @@ export function renderLaunchdPlist(ctx: BootContext): string {
 export function renderLaunchdTmuxPlist(ctx: TmuxBootContext): string {
   return launchAgent(
     ctx,
-    [ctx.macosLauncher, ctx.tmuxBin, '-u', ...(ctx.tmuxSocket ? ['-L', ctx.tmuxSocket] : []), '-D'],
+    [
+      ctx.macosLauncher,
+      ctx.tmuxBin,
+      '-u',
+      ...(ctx.tmuxSocket ? ['-L', ctx.tmuxSocket] : []),
+      '-D',
+    ],
     true,
   );
 }

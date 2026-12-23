@@ -2,13 +2,16 @@ import { expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { serviceCaller } from '@stitchwire/client';
-import { type ServiceDeclaration, ServiceDeclarationSchema } from '@stitchwire/client/contracts';
+import {
+  type ServiceDeclaration,
+  ServiceDeclarationSchema,
+} from '@stitchwire/client/contracts';
 import { createUnixClientTransport } from 'stitchkit/server';
 import { ControlPublisher } from '../src/control/publisher.ts';
 import { controlContract } from '../src/control/schema/contract.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
-import { wireControlDescriptor as descriptor } from '../src/control/wire/descriptor.ts';
+import { wireControlDescriptor } from '../src/control/wire/descriptor.ts';
 import { VERSION } from '../src/util/version.ts';
 import { makeMachine, shortTempDir } from './helpers.ts';
 
@@ -59,16 +62,23 @@ test('the configured daemon serves its own control contract and revokes invalid 
       endpointPath: '/invoke',
     });
     const artifact = JSON.parse(await readFile(declared.binding.descriptorPath, 'utf8'));
-    expect(artifact).toEqual(descriptor);
+    expect(artifact).toEqual(wireControlDescriptor);
     expect(artifact.revision).toBe(VERSION);
-    expect(Object.fromEntries(descriptor.operations.map((op) => [op.id, op.effect]))).toEqual(
+    expect(
+      Object.fromEntries(
+        wireControlDescriptor.operations.map((op) => [op.id, op.effect]),
+      ),
+    ).toEqual(
       Object.fromEntries(
         Object.entries(controlContract.endpoints).map(([id, op]) => [id, op.effect]),
       ),
     );
     const ok = await invoke('external.list');
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toMatchObject({ machine: 'host-a', source: 'codex-app-server' });
+    expect(await ok.json()).toMatchObject({
+      machine: 'host-a',
+      source: 'codex-app-server',
+    });
     const usageSummary = await invoke('usage.summary');
     expect(usageSummary.status).toBe(200);
     expect(await usageSummary.json()).toMatchObject({
@@ -99,7 +109,9 @@ test('the configured daemon serves its own control contract and revokes invalid 
     for (const invalid of [
       '{',
       JSON.stringify([...policy, ...policy]),
-      JSON.stringify([{ caller: 'reader', scope: { kind: 'operation', operation: 'gone' } }]),
+      JSON.stringify([
+        { caller: 'reader', scope: { kind: 'operation', operation: 'gone' } },
+      ]),
     ]) {
       await writeFile(callersPath, invalid);
       await wire.refresh();
@@ -126,14 +138,18 @@ test('the configured daemon serves its own control contract and revokes invalid 
 });
 
 test('a machine configured for SSH alone exposes its local control API and no Wire ingress', async () => {
-  const m = makeMachine({ stateDir: shortTempDir('ssh-'), fleet: { 'host-b': 'example.invalid' } });
+  const m = makeMachine({
+    stateDir: shortTempDir('ssh-'),
+    fleet: { 'host-b': 'example.invalid' },
+  });
   const publisher = new ControlPublisher(m);
   const owned = createControlServer(m, publisher);
   const http = createUnixClientTransport({ socketPath: controlSocket(m) });
   try {
     expect(owned.wire).toBeUndefined();
     expect(
-      (await http.fetch('http://stitchmux.local/invoke', { method: 'POST', body: '{}' })).status,
+      (await http.fetch('http://stitchmux.local/invoke', { method: 'POST', body: '{}' }))
+        .status,
     ).toBe(404);
     expect(
       (

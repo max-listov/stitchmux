@@ -11,7 +11,10 @@ import {
 } from '../src/chat/messageOperationStore.ts';
 import { readMessageOperation } from '../src/control/messageOperation.ts';
 import { runtimeInputPath, writeRuntimeInput } from '../src/runtime/input.ts';
-import { NATIVE_RUNTIME_TTL_MS, type NativeTurn } from '../src/runtime/projectionSchema.ts';
+import {
+  NATIVE_RUNTIME_TTL_MS,
+  type NativeTurn,
+} from '../src/runtime/projectionSchema.ts';
 import { ManagedRuntimeSnapshotSchema } from '../src/runtime/schema.ts';
 import { ManagedRuntimeStatusWriter, managedRuntimeRoot } from '../src/runtime/status.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
@@ -88,13 +91,18 @@ test('caller/target/registration isolation, missing evidence and corruption fail
   const f = await fixture();
   f.prepare();
   f.advance('queued');
-  expect(readMessageOperation(f.m, makeCli('host-c'), f.input).outcome).toBe('unavailable');
+  expect(readMessageOperation(f.m, makeCli('host-c'), f.input).outcome).toBe(
+    'unavailable',
+  );
   expect(
-    readMessageOperation(f.m, f.from, { ...f.input, messageId: crypto.randomUUID() }).outcome,
+    readMessageOperation(f.m, f.from, { ...f.input, messageId: crypto.randomUUID() })
+      .outcome,
   ).toBe('unavailable');
   expect(
-    readMessageOperation(f.m, f.from, { ...f.input, registrationGeneration: crypto.randomUUID() })
-      .outcome,
+    readMessageOperation(f.m, f.from, {
+      ...f.input,
+      registrationGeneration: crypto.randomUUID(),
+    }).outcome,
   ).toBe('unavailable');
   expect(
     readMessageOperation(f.m, f.from, {
@@ -135,9 +143,9 @@ test('identical input fingerprints keep distinct UUIDs and immutable native bind
   const second = { ...f.input, messageId: crypto.randomUUID() };
   prepareMessageOperation(f.m, f.s, f.from, second.messageId, 'a'.repeat(64));
   advanceMessageOperation(f.m, f.s, second.messageId, 'queued');
-  expect(() => advanceMessageOperation(f.m, f.s, second.messageId, 'admitted', 'first')).toThrow(
-    'evidence is unavailable',
-  );
+  expect(() =>
+    advanceMessageOperation(f.m, f.s, second.messageId, 'admitted', 'first'),
+  ).toThrow('evidence is unavailable');
   expect(readMessageOperation(f.m, f.from, second).evidence).toMatchObject({
     state: 'queued',
     turnId: null,
@@ -177,7 +185,8 @@ async function writeLiveStatus(
     providerPid: options.pid ?? process.pid,
     version: '1.0.0',
     connected: options.connected ?? true,
-    state: options.turn?.status === 'inProgress' ? ('working' as const) : ('idle' as const),
+    state:
+      options.turn?.status === 'inProgress' ? ('working' as const) : ('idle' as const),
     reason: null,
     observedAt: new Date(now).toISOString(),
     expiresAt: new Date(now + ttlMs).toISOString(),

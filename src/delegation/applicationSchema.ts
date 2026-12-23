@@ -80,10 +80,12 @@ export const ApplicationAuthoritySelectorSchema = z
       .strict(),
   })
   .strict();
-export const ApplicationAuthorityUpdateSchema = ApplicationAuthoritySelectorSchema.extend({
-  operationId: z.uuid(),
-  expectedExpiresAt: z.iso.datetime().optional(),
-}).strict();
+export const ApplicationAuthorityUpdateSchema = ApplicationAuthoritySelectorSchema.extend(
+  {
+    operationId: z.uuid(),
+    expectedExpiresAt: z.iso.datetime().optional(),
+  },
+).strict();
 
 const applicationAuthorityTailFields = {
   caller: z.string().regex(RC_PREFIX_RE),

@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { encodeDir } from '../src/agent/claude/resume.ts';
@@ -16,7 +23,10 @@ import { boundedHistoryPage } from '../src/context/history.ts';
 import { applyContextCommands, type NativeContextApi } from '../src/context/pump.ts';
 import { readControlHandoff } from '../src/control/context.ts';
 import { forkControlSession } from '../src/control/fork.ts';
-import { DEFAULT_APP_GRANT_OPERATIONS, issueAppGrant } from '../src/control/grants/store.ts';
+import {
+  DEFAULT_APP_GRANT_OPERATIONS,
+  issueAppGrant,
+} from '../src/control/grants/store.ts';
 import { runtimeCapabilities } from '../src/runtime/capabilities.ts';
 import { readMcpOverlay } from '../src/runtime/mcpOverlay.ts';
 import { seedNativeSelection } from '../src/runtime/selection.ts';
@@ -50,7 +60,10 @@ function setupEnv() {
 }
 
 function writeSessions(m: ReturnType<typeof makeMachine>, list: Session[]) {
-  writeFileSync(sessionsPath(m), `${list.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  writeFileSync(
+    sessionsPath(m),
+    `${list.map((row) => JSON.stringify(row)).join('\n')}\n`,
+  );
 }
 
 describe('RuntimeCapabilities handoffExport & forkWorkspace', () => {
@@ -75,7 +88,9 @@ describe('RuntimeCapabilities handoffExport & forkWorkspace', () => {
       fork: false,
       forkWorkspace: false,
     });
-    expect(runtimeCapabilities({ agent: 'antigravity', runtime: 'native' })).toMatchObject({
+    expect(
+      runtimeCapabilities({ agent: 'antigravity', runtime: 'native' }),
+    ).toMatchObject({
       handoffExport: true,
       fork: false,
       forkWorkspace: false,
@@ -329,7 +344,9 @@ describe('context.handoff', () => {
             projection.snapshot().generation,
             api,
             pumpStop.signal,
-          ).catch(() => {});
+          ).catch(() => {
+            // the operation under test reports its own failure
+          });
           await Bun.sleep(10);
         }
       })();

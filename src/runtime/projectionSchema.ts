@@ -31,7 +31,12 @@ export const NativeStateSchema = z.enum([
   'unknown',
 ]);
 export type NativeState = z.infer<typeof NativeStateSchema>;
-export const TurnWakeupReasonSchema = z.enum(['timer', 'background-task', 'subagent', 'unknown']);
+export const TurnWakeupReasonSchema = z.enum([
+  'timer',
+  'background-task',
+  'subagent',
+  'unknown',
+]);
 export type TurnWakeupReason = z.infer<typeof TurnWakeupReasonSchema>;
 
 /** Pre-ready startup lifecycle phase observed while a managed native runtime boots or resumes. */
@@ -85,7 +90,10 @@ export const NativeTurnErrorSchema = z.object({
 });
 export type NativeTurnError = z.infer<typeof NativeTurnErrorSchema>;
 
-export function makeNativeTurnError(code: NativeTurnErrorCode, message: string): NativeTurnError {
+export function makeNativeTurnError(
+  code: NativeTurnErrorCode,
+  message: string,
+): NativeTurnError {
   const cleaned = redactInlineSecrets(message)
     .replace(/[\r\n\t]+/g, ' ')
     .trim();
@@ -131,7 +139,7 @@ export function nativeEventTurn(turn: NativeTurn | null): NativeEventTurn | null
   return summary;
 }
 
-export const NativeEventSchema = z.object({
+const NativeEventSchema = z.object({
   sequence: z.number().int().positive(),
   at: z.iso.datetime(),
   kind: z.enum(['state', 'turn-start', 'turn-end', 'unavailable']),
@@ -160,7 +168,14 @@ export const NativeItemSchema = z.object({
     'usage',
     'terminal',
   ]),
-  stage: z.enum(['started', 'completed', 'updated', 'requested', 'submitted', 'resolved']),
+  stage: z.enum([
+    'started',
+    'completed',
+    'updated',
+    'requested',
+    'submitted',
+    'resolved',
+  ]),
   nativeId: z.string().min(1).max(256),
   turnId: z.string().min(1).max(256).nullable(),
   requestId: z.string().min(1).max(256).nullable(),
@@ -217,7 +232,12 @@ export const NativePendingRequestSchema = z.object({
 /**
  * How much a turn may do without asking. The set is the runtime's, not this project's invention.
  */
-export const PermissionModeSchema = z.enum(['default', 'plan', 'acceptEdits', 'bypassPermissions']);
+export const PermissionModeSchema = z.enum([
+  'default',
+  'plan',
+  'acceptEdits',
+  'bypassPermissions',
+]);
 export type PermissionMode = z.infer<typeof PermissionModeSchema>;
 
 /**
@@ -249,7 +269,9 @@ export const CLAUDE_FIRST_PARTY_API_PROVIDER = 'firstParty';
  * Maps Claude's raw internal `apiProvider` (`firstParty`) to `'claude'`, clips to 64 characters,
  * and treats empty/whitespace values as `null`.
  */
-export function normalizeAccountProvider(value: string | null | undefined): string | null {
+export function normalizeAccountProvider(
+  value: string | null | undefined,
+): string | null {
   const trimmed = (value ?? '').trim();
   if (trimmed.length === 0) return null;
   const clipped = trimmed.slice(0, 64);
@@ -286,14 +308,16 @@ export const NativeAccountSchema = z.object({
 export type NativeAccount = z.infer<typeof NativeAccountSchema>;
 
 /** Normalize a `NativeAccount`'s provider field on read (mapping legacy `firstParty` to `claude`). */
-export function normalizeNativeAccount(account: NativeAccount | null): NativeAccount | null {
+export function normalizeNativeAccount(
+  account: NativeAccount | null,
+): NativeAccount | null {
   if (account === null) return null;
   const provider = normalizeAccountProvider(account.provider);
   return provider === account.provider ? account : { ...account, provider };
 }
 
 /** Cumulative spend the runtime reports for this conversation. Null when it reports none. */
-export const NativeSpendSchema = z.object({
+const NativeSpendSchema = z.object({
   totalCostUsd: z.number().nonnegative().nullable(),
   observedAt: z.iso.datetime(),
 });
@@ -338,7 +362,12 @@ export const RuntimePlanSchema = z.object({
 });
 export type RuntimePlan = z.infer<typeof RuntimePlanSchema>;
 
-export const RuntimeSubagentStateSchema = z.enum(['working', 'idle', 'killed', 'unknown']);
+export const RuntimeSubagentStateSchema = z.enum([
+  'working',
+  'idle',
+  'killed',
+  'unknown',
+]);
 export type RuntimeSubagentState = z.infer<typeof RuntimeSubagentStateSchema>;
 
 /** Measured context window fill of a child subagent, absent/null when unmeasured. */
@@ -354,7 +383,9 @@ export const RuntimeSubagentActiveStepKindSchema = z.enum([
   'responding',
   'waiting',
 ]);
-export type RuntimeSubagentActiveStepKind = z.infer<typeof RuntimeSubagentActiveStepKindSchema>;
+export type RuntimeSubagentActiveStepKind = z.infer<
+  typeof RuntimeSubagentActiveStepKindSchema
+>;
 
 /** Short description of the step a working subagent is currently executing. */
 export const RuntimeSubagentActiveStepSchema = z.object({
@@ -385,8 +416,12 @@ export const RuntimeSubagentSchema = z.object({
 });
 export type RuntimeSubagent = z.infer<typeof RuntimeSubagentSchema>;
 
-export const RuntimeBackgroundTaskStateSchema = z.enum(['running', 'exited', 'stopped', 'unknown']);
-export type RuntimeBackgroundTaskState = z.infer<typeof RuntimeBackgroundTaskStateSchema>;
+const RuntimeBackgroundTaskStateSchema = z.enum([
+  'running',
+  'exited',
+  'stopped',
+  'unknown',
+]);
 
 /** Background shell command or daemon launched by a runtime that outlives its originating tool call. */
 export const RuntimeBackgroundTaskSchema = z.object({
@@ -405,8 +440,7 @@ export const RuntimeBackgroundTaskSchema = z.object({
 });
 export type RuntimeBackgroundTask = z.infer<typeof RuntimeBackgroundTaskSchema>;
 
-export const RuntimeScheduleWaitStateSchema = z.enum(['waiting', 'fired', 'cancelled']);
-export type RuntimeScheduleWaitState = z.infer<typeof RuntimeScheduleWaitStateSchema>;
+const RuntimeScheduleWaitStateSchema = z.enum(['waiting', 'fired', 'cancelled']);
 
 /** Scheduled timer or recurring wait opened by the runtime between turns. */
 export const RuntimeScheduleWaitSchema = z.object({
@@ -441,7 +475,10 @@ export const NativeSnapshotSchema = z
     turn: NativeTurnSchema.nullable(),
     events: z.array(NativeEventSchema).max(NATIVE_RUNTIME_MAX_EVENTS),
     nativeSequence: z.number().int().nonnegative().default(0),
-    nativeItems: z.array(NativeItemSchema).max(NATIVE_RUNTIME_MAX_NATIVE_ITEMS).default([]),
+    nativeItems: z
+      .array(NativeItemSchema)
+      .max(NATIVE_RUNTIME_MAX_NATIVE_ITEMS)
+      .default([]),
     pendingRequests: z.array(NativePendingRequestSchema).max(16).default([]),
     applicationPolicy: ApplicationPolicyEvidenceSchema.optional(),
     nativeProfile: RuntimeAppliedProfileSchema.optional(),

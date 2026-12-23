@@ -2,14 +2,14 @@ import type {
   CodexApprovalPolicy,
   CodexControlClient,
   CodexTurnInput as CodexExecutorTurnInput,
+  CodexSkillInput,
   CodexTurnInputPart,
 } from 'stitchkit/agent-executor/codex';
 import { z } from 'zod';
 import { refusals } from '../../control/schema/refusals.ts';
-import { delegationStopped } from '../../delegation/cancel.ts';
 import { delegatedCodexPolicy } from '../../delegation/codex.ts';
-import { delegationRefused } from '../../delegation/resolve.ts';
-import type { PolicySkillInput } from '../../policy/codex.ts';
+import { delegationRefused } from '../../delegation/refusal.ts';
+import { delegationStopped } from '../../delegation/stopRecord.ts';
 import { policySkillInputs } from '../../policy/codex.ts';
 import { verifyApplicationPolicy } from '../../policy/resolve.ts';
 import type { NativeTurnOptions } from '../../runtime/selectionSchema.ts';
@@ -57,7 +57,7 @@ const CollaborationModePresetSchema = z.looseObject({
 export type CodexAppTurnPolicy = {
   model: string;
   effort?: string;
-  skillInputs?: PolicySkillInput[];
+  skillInputs?: CodexSkillInput[];
   beforeStart?: () => void;
   approvalPolicy?: CodexApprovalPolicy;
   sandboxPolicy?: ReturnType<typeof delegatedCodexPolicy>['sandboxPolicy'];
@@ -65,7 +65,11 @@ export type CodexAppTurnPolicy = {
   runtimeWorkspaceRoots?: string[];
   collaborationMode?: {
     mode: CodexCollaborationMode;
-    settings: { model: string; reasoning_effort: string | null; developer_instructions: null };
+    settings: {
+      model: string;
+      reasoning_effort: string | null;
+      developer_instructions: null;
+    };
   };
 };
 
@@ -128,7 +132,10 @@ export async function prepareManagedCodexTurn(
   const model = selected?.model ?? context.model;
   if (model === undefined) {
     if (application !== undefined)
-      collaborationUnavailable(session, 'Native model context is unavailable for policy admission');
+      collaborationUnavailable(
+        session,
+        'Native model context is unavailable for policy admission',
+      );
     if (session.delegation !== undefined)
       collaborationUnavailable(session, 'Model context required for delegated policy');
     return undefined;
@@ -153,7 +160,10 @@ export async function prepareManagedCodexTurn(
       .parse(await controls.listCollaborationModes());
     presets = response.data;
   } catch (error) {
-    return collaborationUnavailable(session, `provider capability probe failed: ${String(error)}`);
+    return collaborationUnavailable(
+      session,
+      `provider capability probe failed: ${String(error)}`,
+    );
   }
   const preset = presets.find((candidate) => candidate.mode === mode);
   if (preset === undefined)
@@ -196,14 +206,18 @@ export async function readCodexAppThread(
     .object({ thread: ThreadSchema })
     .parse(await controls.readThread({ threadId, includeTurns }));
   if (response.thread.id !== threadId)
-    throw new CodexAppIdentityMismatch('Codex App Server returned a different thread identity');
+    throw new CodexAppIdentityMismatch(
+      'Codex App Server returned a different thread identity',
+    );
   return response.thread;
 }
 
 export function appThreadHoldReason(thread: CodexAppThread): string | null {
   if (thread.status.type === 'active') {
     const flags =
-      thread.status.activeFlags.length > 0 ? ` (${thread.status.activeFlags.join(', ')})` : '';
+      thread.status.activeFlags.length > 0
+        ? ` (${thread.status.activeFlags.join(', ')})`
+        : '';
     return `Codex App thread is active${flags}; delivery waits for an idle turn boundary`;
   }
   if (thread.status.type === 'systemError') return 'Codex App thread is in systemError';
@@ -238,7 +252,9 @@ export async function resumeCodexAppThreadContext(
     await controls.resumeThread({ threadId, excludeTurns: true }),
   );
   if (response.thread.id !== threadId)
-    throw new CodexAppIdentityMismatch('Codex App Server resumed a different thread identity');
+    throw new CodexAppIdentityMismatch(
+      'Codex App Server resumed a different thread identity',
+    );
   return response;
 }
 
@@ -264,8 +280,12 @@ export function buildCodexExecutorTurnInput(
     ...(policy?.collaborationMode === undefined
       ? {}
       : { collaborationMode: policy.collaborationMode }),
-    ...(policy?.approvalPolicy === undefined ? {} : { approvalPolicy: policy.approvalPolicy }),
-    ...(policy?.sandboxPolicy === undefined ? {} : { sandboxPolicy: policy.sandboxPolicy }),
+    ...(policy?.approvalPolicy === undefined
+      ? {}
+      : { approvalPolicy: policy.approvalPolicy }),
+    ...(policy?.sandboxPolicy === undefined
+      ? {}
+      : { sandboxPolicy: policy.sandboxPolicy }),
     ...(policy?.runtimeWorkspaceRoots === undefined
       ? {}
       : { runtimeWorkspaceRoots: policy.runtimeWorkspaceRoots }),

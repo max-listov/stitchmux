@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { ControlCommandSchema } from '../../agent/claude/native/commandSchema.ts';
 import { ManagedPeerOutputSchema } from '../../chat/identitySchema.ts';
-import { NativeMcpServerSchema, PermissionModeSchema } from '../../runtime/projectionSchema.ts';
+import {
+  NativeMcpServerSchema,
+  PermissionModeSchema,
+} from '../../runtime/projectionSchema.ts';
 import { RewindResultSchema } from '../../runtime/rewindSchema.ts';
 import { ControlRowSchema, type ControlSnapshot, ControlTargetSchema } from './core.ts';
 
@@ -60,7 +63,9 @@ export const ControlPermissionResultSchema = z.object({
   target: ManagedPeerOutputSchema,
   /** What the runtime reports, and when it was seen. Null while it is not live: not knowing is
    * a different answer from running without a mode. */
-  native: z.object({ mode: PermissionModeSchema, observedAt: z.string().max(64) }).nullable(),
+  native: z
+    .object({ mode: PermissionModeSchema, observedAt: z.string().max(64) })
+    .nullable(),
   /** What this runtime accepts, reported rather than assumed: the sets differ per runtime. */
   supported: z.array(PermissionModeSchema).max(16),
 });
@@ -134,7 +139,14 @@ export const ControlWaitSchema = ControlTargetSchema.extend({
 }).strict();
 export const ControlWaitResultSchema = z.object({
   target: ManagedPeerOutputSchema,
-  outcome: z.enum(['idle', 'completed', 'interrupted', 'failed', 'timeout', 'unavailable']),
+  outcome: z.enum([
+    'idle',
+    'completed',
+    'interrupted',
+    'failed',
+    'timeout',
+    'unavailable',
+  ]),
   state: ControlRowSchema.nullable(),
 });
 

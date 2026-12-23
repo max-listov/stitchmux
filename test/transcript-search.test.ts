@@ -27,7 +27,7 @@ const say = (uuid: string, text: string, role: 'user' | 'assistant' = 'assistant
     type: role,
     uuid,
     timestamp: '2026-09-23T00:00:00.000Z',
-    cwd: '/Users/u/project',
+    cwd: '/Users/user/project',
     message: { role, content: [{ type: 'text', text }] },
   });
 
@@ -41,7 +41,12 @@ const call = (uuid: string, id: string, command: string) =>
     message: {
       role: 'assistant',
       content: [
-        { type: 'tool_use', id, name: 'Bash', input: { command, description: 'Run a command' } },
+        {
+          type: 'tool_use',
+          id,
+          name: 'Bash',
+          input: { command, description: 'Run a command' },
+        },
       ],
     },
   });
@@ -51,29 +56,41 @@ const result = (uuid: string, id: string, content: string) =>
     type: 'user',
     uuid,
     timestamp: '2026-09-23T00:00:02.000Z',
-    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] },
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: id, content }],
+    },
   });
 
 const filler = (count: number, from = 0) =>
-  Array.from({ length: count }, (_, i) => say(`f${from + i}`, `routine line ${from + i}`));
+  Array.from({ length: count }, (_, i) =>
+    say(`f${from + i}`, `routine line ${from + i}`),
+  );
 
 async function searching<T>(
   lines: string[],
   run: (
-    read: (window: TranscriptWindowOptions) => Promise<ReturnType<typeof readTranscriptFile>>,
+    read: (
+      window: TranscriptWindowOptions,
+    ) => Promise<ReturnType<typeof readTranscriptFile>>,
   ) => Promise<T>,
 ): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'stitchmux-search-'));
   try {
     const path = join(dir, 'session.jsonl');
     writeFileSync(path, lines.map((line) => `${line}\n`).join(''));
-    return await run(async (window) => readTranscriptFile(path, getProvider('claude'), window));
+    return await run(async (window) =>
+      readTranscriptFile(path, getProvider('claude'), window),
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-const query = (pattern: string, extra: Partial<TranscriptQuery> = {}): TranscriptQuery => ({
+const query = (
+  pattern: string,
+  extra: Partial<TranscriptQuery> = {},
+): TranscriptQuery => ({
   pattern: compilePattern(pattern),
   limit: 50,
   ...extra,
@@ -90,7 +107,11 @@ test('a match at the very start of a long history is found, and the answer says 
     const found = await searchTranscript(read, query('producer clock'));
     expect(found.total).toBe(1);
     expect(found.matches[0]?.seq).toBe(1);
-    expect(found.scanned).toEqual({ firstLine: 1, lastLine: lines.length, messages: lines.length });
+    expect(found.scanned).toEqual({
+      firstLine: 1,
+      lastLine: lines.length,
+      messages: lines.length,
+    });
     expect(searchSummary(found, 'host-a:agent-a')[0]).toBe(
       `1 match in ${lines.length} messages, lines 1–${lines.length} (whole history)`,
     );
@@ -121,7 +142,7 @@ test('a pattern present only in ids, paths and timestamps matches nothing', asyn
     L({
       type: 'assistant',
       uuid: 'u2',
-      cwd: '/Users/u/needle',
+      cwd: '/Users/user/needle',
       timestamp: '2026-09-23T00:00:00.000Z',
       message: { role: 'assistant', content: [{ type: 'text', text: 'still nothing' }] },
     }),
@@ -136,7 +157,10 @@ test('a pattern present only in ids, paths and timestamps matches nothing', asyn
 test("a tool call's arguments are searched as written, not as their JSON encoding", async () => {
   // The command has a backslash; in the serialized input it is doubled. A literal written against
   // the command must find it, and one written against the encoding must not.
-  const lines = [call('u1', 'c1', "rg '0\\.3\\.7' CHANGELOG.md"), result('u2', 'c1', 'no hits')];
+  const lines = [
+    call('u1', 'c1', "rg '0\\.3\\.7' CHANGELOG.md"),
+    result('u2', 'c1', 'no hits'),
+  ];
   await searching(lines, async (read) => {
     const written = await searchTranscript(read, {
       pattern: compilePattern("'0\\.3\\.7'", { fixed: true }),
@@ -208,10 +232,18 @@ test('role and kind narrow the search, and an unknown value is refused by name',
       roles: ['assistant'],
       kinds: ['message'],
     });
-    expect((await searchTranscript(read, q)).matches.map((match) => match.seq)).toEqual([2]);
+    expect((await searchTranscript(read, q)).matches.map((match) => match.seq)).toEqual([
+      2,
+    ]);
   });
   expect(() =>
-    searchQuery({ grep: 'x', fixed: false, caseMode: 'smart', roles: [], kinds: ['tool'] }),
+    searchQuery({
+      grep: 'x',
+      fixed: false,
+      caseMode: 'smart',
+      roles: [],
+      kinds: ['tool'],
+    }),
   ).toThrow(
     "unknown kind 'tool'; one of: message, tool_call, tool_result, thinking, image, event, unknown",
   );

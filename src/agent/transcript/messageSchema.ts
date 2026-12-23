@@ -1,13 +1,23 @@
 import { z } from 'zod';
 import { TranscriptMessageEnvelopeSchema } from '../../chat/envelope.ts';
+import { TranscriptLetterSchema } from '../../chat/transcriptLetterSchema.ts';
 import { MessageSenderSchema } from '../../context/messageSenderSchema.ts';
+import { ChangedFileSchema } from './changedFiles.ts';
+import { MessagePartSchema } from './messagePartsSchema.ts';
+import { StepSchema } from './step.ts';
 
 /*
  * Transcript records — one message of a conversation, in the provider-neutral contract. Every
  * persisted or remote shape has one schema; its type is `z.infer` of it.
  */
 
-export const TranscriptRoleSchema = z.enum(['user', 'assistant', 'tool', 'system', 'unknown']);
+export const TranscriptRoleSchema = z.enum([
+  'user',
+  'assistant',
+  'tool',
+  'system',
+  'unknown',
+]);
 export const TranscriptKindSchema = z.enum([
   'message',
   'tool_call',
@@ -93,6 +103,20 @@ export const TranscriptMessageSchema = z.object({
   createdAt: z.string().nullable(),
   role: TranscriptRoleSchema,
   kind: TranscriptKindSchema,
+  /**
+   * The turn this message belongs to: the id the live feed knows it by, as `turn.id` and as
+   * `turnId` of what is being said. Null when the storage does not say.
+   */
+  turnId: z.string().nullable().optional(),
+  /** The model that gave this answer, and whose it is. Omitted when the storage does not say. */
+  model: z.string().optional(),
+  provider: z.string().optional(),
+  /**
+   * The answer of the model this is a block of. A runtime that stores an answer block by block
+   * repeats the `usage` of the whole on each: count it once for an `answerId`. Omitted where every
+   * message has a usage of its own.
+   */
+  answerId: z.string().optional(),
   text: z.string().nullable(),
   title: z.string().nullable(),
   toolName: z.string().nullable(),
@@ -112,6 +136,21 @@ export const TranscriptMessageSchema = z.object({
   image: TranscriptImageSchema.nullable().default(null),
   /** Images carried by a tool result, folded into its call when that call is in the window. */
   resultImages: z.array(TranscriptImageSchema).optional(),
+  /**
+   * The files this call changed, with the lines added and removed, as the runtime recorded them;
+   * a shell command that edited files names them too. Omitted when the runtime recorded none.
+   */
+  changes: z.array(ChangedFileSchema).optional(),
+  /** What this call does — a command, an edit, a search — whichever runtime made it. On a tool call. */
+  step: StepSchema.optional(),
+  /** The letters this call sent with `stitchmux msg`. Omitted when it sent none. */
+  letters: z.array(TranscriptLetterSchema).optional(),
+  /**
+   * What the user said and what the runtime wrote beside it, in order: a command, the end of a
+   * task, a reminder, pasted text. Omitted when the message is only what was said, and then `text`
+   * — or `envelope.body`, for a framed message — is all of it.
+   */
+  parts: z.array(MessagePartSchema).optional(),
   /**
    * What this answer cost, when the source said. Null is "the source did not say" — a line written
    * before this existed reports unknown, and unknown is not zero tokens.

@@ -6,10 +6,14 @@ import {
   verdictLines,
   verifyCustomRegistry,
 } from '../src/agent/custom/verify.ts';
+import { fetchStub } from './helpers/present.ts';
 
 const config = (
   models: { model: string; contextWindow: number }[],
-  provider: Record<string, unknown> = { kind: 'local', endpoint: 'http://127.0.0.1:1234/v1' },
+  provider: Record<string, unknown> = {
+    kind: 'local',
+    endpoint: 'http://127.0.0.1:1234/v1',
+  },
 ) =>
   CustomLaunchConfigSchema.parse({
     provider,
@@ -29,11 +33,13 @@ const config = (
   });
 
 const serve = (body: unknown, status = 200) =>
-  (async () =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { 'content-type': 'application/json' },
-    })) as unknown as typeof globalThis.fetch;
+  fetchStub(
+    async () =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      }),
+  );
 
 test('a model the server does not list is missing, and one it lists is served', () => {
   const declared = config([
@@ -50,7 +56,10 @@ test('a model the server does not list is missing, and one it lists is served', 
 test('an unreachable provider makes every model unknown, never missing', () => {
   // The whole point of the check. Collapsing "we could not look" into "it is not there" would
   // report a registry as broken every time the model server happened to be off.
-  const verdicts = compareRegistry(config([{ model: 'a/one', contextWindow: 8192 }]), null);
+  const verdicts = compareRegistry(
+    config([{ model: 'a/one', contextWindow: 8192 }]),
+    null,
+  );
   expect(verdicts[0]).toMatchObject({ served: 'unknown', context: 'unverified' });
 });
 
@@ -128,9 +137,9 @@ test('a connection that throws is unreachable and carries its own message', asyn
   const verdict = await verifyCustomRegistry(
     config([{ model: 'a/one', contextWindow: 8192 }]),
     undefined,
-    (async () => {
+    fetchStub(async () => {
       throw new Error('connection refused');
-    }) as unknown as typeof globalThis.fetch,
+    }),
   );
   expect(verdict).toMatchObject({ probe: 'unreachable', reason: 'connection refused' });
   expect(verdict.models.every((model) => model.served === 'unknown')).toBe(true);

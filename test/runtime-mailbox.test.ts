@@ -44,8 +44,10 @@ async function fixture() {
     connected: true,
     observedAt: new Date(now).toISOString(),
     expiresAt: new Date(now + 5_000).toISOString(),
-    mcpServers: [{ name: 'files', status: 'connected', scope: null, tools: 3, error: null }],
-  } as never);
+    mcpServers: [
+      { name: 'files', status: 'connected', scope: null, tools: 3, error: null },
+    ],
+  });
   return { m, s, generation };
 }
 

@@ -42,7 +42,10 @@ export const NativeResponseReceiptSchema = z
 export type NativeResponseReceipt = z.infer<typeof NativeResponseReceiptSchema>;
 
 export function nativeResponseFingerprint(
-  input: Pick<NativeResponseCommand, 'generation' | 'requestId' | 'kind' | 'decision' | 'answers'>,
+  input: Pick<
+    NativeResponseCommand,
+    'generation' | 'requestId' | 'kind' | 'decision' | 'answers'
+  >,
 ): string {
   const answers =
     input.answers === null
@@ -54,30 +57,49 @@ export function nativeResponseFingerprint(
         );
   return createHash('sha256')
     .update(
-      JSON.stringify([input.generation, input.requestId, input.kind, input.decision, answers]),
+      JSON.stringify([
+        input.generation,
+        input.requestId,
+        input.kind,
+        input.decision,
+        answers,
+      ]),
     )
     .digest('hex');
 }
 
-const key = (name: string): string => createHash('sha256').update(name).digest('hex').slice(0, 24);
+const key = (name: string): string =>
+  createHash('sha256').update(name).digest('hex').slice(0, 24);
 const root = (m: Pick<MachineConfig, 'stateDir'>, name: string): string =>
   join(m.stateDir, 'codex-control', key(name));
-export const nativeCommandPath = (m: Pick<MachineConfig, 'stateDir'>, name: string): string =>
-  join(root(m, name), 'command.json');
-export const nativeReceiptPath = (m: Pick<MachineConfig, 'stateDir'>, name: string): string =>
-  join(root(m, name), 'receipt.json');
+export const nativeCommandPath = (
+  m: Pick<MachineConfig, 'stateDir'>,
+  name: string,
+): string => join(root(m, name), 'command.json');
+export const nativeReceiptPath = (
+  m: Pick<MachineConfig, 'stateDir'>,
+  name: string,
+): string => join(root(m, name), 'receipt.json');
 
 export function readNativeCommand(
   m: Pick<MachineConfig, 'stateDir'>,
   name: string,
 ): NativeResponseCommand | null {
-  return readPrivateJson(nativeCommandPath(m, name), NativeResponseCommandSchema, 64 * 1024);
+  return readPrivateJson(
+    nativeCommandPath(m, name),
+    NativeResponseCommandSchema,
+    64 * 1024,
+  );
 }
 export function readNativeReceipt(
   m: Pick<MachineConfig, 'stateDir'>,
   name: string,
 ): NativeResponseReceipt | null {
-  return readPrivateJson(nativeReceiptPath(m, name), NativeResponseReceiptSchema, 64 * 1024);
+  return readPrivateJson(
+    nativeReceiptPath(m, name),
+    NativeResponseReceiptSchema,
+    64 * 1024,
+  );
 }
 export async function writeNativeCommand(
   m: Pick<MachineConfig, 'stateDir'>,
@@ -103,7 +125,10 @@ export async function writeNativeReceipt(
     0o600,
   );
 }
-export function clearNativeCommand(m: Pick<MachineConfig, 'stateDir'>, name: string): void {
+export function clearNativeCommand(
+  m: Pick<MachineConfig, 'stateDir'>,
+  name: string,
+): void {
   try {
     unlinkSync(nativeCommandPath(m, name));
   } catch {
@@ -138,13 +163,16 @@ export function nativeResponseRefusal(
     const answers = command.answers[question.id] ?? [];
     // Only what the runtime declared: a question that did not say whether it takes several answers
     // is not held to one, and a question without options, or one that accepts its own, takes any.
-    if (question.multiple === false && answers.length !== 1) return 'answer-is-not-available';
+    if (question.multiple === false && answers.length !== 1)
+      return 'answer-is-not-available';
     if (
       !question.isOther &&
       question.options !== null &&
       answers.some(
         (answer) =>
-          !question.options?.some((option) => option.value === answer || option.label === answer),
+          !question.options?.some(
+            (option) => option.value === answer || option.label === answer,
+          ),
       )
     )
       return 'answer-is-not-available';
@@ -165,7 +193,10 @@ export async function answerNativeCommand(
   runtime: {
     generation: string | undefined;
     pending: (requestId: string) => NativePendingRequest | null;
-    submit: (command: NativeResponseCommand, request: NativePendingRequest) => Promise<void>;
+    submit: (
+      command: NativeResponseCommand,
+      request: NativePendingRequest,
+    ) => Promise<void>;
   },
 ): Promise<void> {
   const command = readNativeCommand(m, name);

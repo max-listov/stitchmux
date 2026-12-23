@@ -8,7 +8,11 @@ import type { AttachmentReference } from './reference.ts';
 import type { AttachmentRecord } from './schema.ts';
 import type { AttachmentTransaction } from './store.ts';
 
-export function attachmentSession(m: MachineConfig, target: ManagedPeer, write: boolean): Session {
+export function attachmentSession(
+  m: MachineConfig,
+  target: ManagedPeer,
+  write: boolean,
+): Session {
   const session = controlTarget(m, target);
   assertAttachment(
     // One definition of "this session has a native runtime", rather than a copy that drifts from it.
@@ -43,7 +47,10 @@ export function ownedAttachment(
   return row;
 }
 
-export function sameReferences(left: AttachmentReference[], right: AttachmentReference[]): boolean {
+export function sameReferences(
+  left: AttachmentReference[],
+  right: AttachmentReference[],
+): boolean {
   return (
     left.length === right.length &&
     left.every((value, index) => {
@@ -53,7 +60,7 @@ export function sameReferences(left: AttachmentReference[], right: AttachmentRef
   );
 }
 
-export function sameReference(left: AttachmentReference, right: AttachmentReference): boolean {
+function sameReference(left: AttachmentReference, right: AttachmentReference): boolean {
   return (
     left.id === right.id &&
     left.digest === right.digest &&
@@ -68,7 +75,10 @@ export function verifiedReference(
   row: AttachmentRecord,
   reference?: AttachmentReference,
 ): AttachmentReference {
-  assertAttachment(row.phase !== 'uploading' && row.reference !== null, 'attachment-incomplete');
+  assertAttachment(
+    row.phase !== 'uploading' && row.reference !== null,
+    'attachment-incomplete',
+  );
   assertAttachment(
     reference === undefined || sameReference(row.reference, reference),
     'attachment-reference-changed',

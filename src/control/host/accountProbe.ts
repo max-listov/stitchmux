@@ -2,13 +2,22 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { antigravityCanProbeUsage } from '../../agent/antigravity/account.ts';
 import { antigravityBin, antigravityDataDir } from '../../agent/antigravity/preflight.ts';
+import {
+  claudeProfileEntries,
+  keptProfileName,
+} from '../../config/claudeProfileSchema.ts';
 import { STATE_DIR } from '../../config/paths.ts';
 import { discoverTargets, type QuotaTarget } from '../../quota/discover.ts';
 import { loginTouchedAt } from '../../quota/loginFiles.ts';
 import { probe } from '../../quota/probe.ts';
-import { loginTouchedSince, nextQuotaRecord, quotaProbeSkipReason } from '../../quota/refresh.ts';
+import {
+  loginTouchedSince,
+  nextQuotaRecord,
+  quotaProbeSkipReason,
+} from '../../quota/refresh.ts';
 import { readQuotaRecord, writeQuotaRecord } from '../../quota/store.ts';
 import { profileViews } from '../../quota/view.ts';
+import { canonicalAccountPath, profileNames } from '../../session/profileName.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { HOME } from '../../util/home.ts';
 import { withLock } from '../../util/lock.ts';
@@ -18,12 +27,9 @@ import { profileAllowedForGrant } from '../grants/policy.ts';
 import type { AppGrantRecord } from '../grants/schema.ts';
 import { refusals } from '../schema/refusals.ts';
 import {
-  antigravityNamedDirMap,
-  canonicalAccountPath,
-  claudeNamedDirMap,
+  configuredTarget,
   filterVisibleAccountSessions,
   projectLocalAccounts,
-  resolveProfileNameForHome,
   supplementConfiguredViews,
 } from './accounts.ts';
 import {
@@ -38,40 +44,31 @@ import {
 const MINUTE = 60_000;
 const PROBE_LOCK_WAIT_MS = 120_000;
 
-function collectProbeTargets(m: MachineConfig, visibleSessions: readonly Session[]): QuotaTarget[] {
+function collectProbeTargets(
+  m: MachineConfig,
+  visibleSessions: readonly Session[],
+): QuotaTarget[] {
   const targets = discoverTargets(m, visibleSessions, { scan: true });
   const byKey = new Map(targets.map((t) => [t.key, t]));
   const seenClaude = new Set(
-    targets
-      .filter((t) => t.provider === 'claude' && t.home !== null)
-      .map((t) => canonicalAccountPath(t.home as string)),
+    targets.flatMap(({ provider, home }) =>
+      provider === 'claude' && home !== null ? [canonicalAccountPath(home)] : [],
+    ),
   );
-  for (const configDir of Object.values(m.claudeProfiles ?? {})) {
-    const canon = canonicalAccountPath(configDir);
-    if (seenClaude.has(canon)) continue;
-    const key = `claude:${configDir}`;
-    if (!byKey.has(key)) {
-      byKey.set(key, { provider: 'claude', key, home: configDir, envFile: null, sessions: [] });
-    }
+  for (const { directory } of claudeProfileEntries(m)) {
+    if (directory === null || seenClaude.has(canonicalAccountPath(directory))) continue;
+    const target = configuredTarget('claude', directory);
+    if (!byKey.has(target.key)) byKey.set(target.key, target);
   }
   const seenAntigravity = new Set(
-    targets
-      .filter((t) => t.provider === 'antigravity' && t.home !== null)
-      .map((t) => canonicalAccountPath(t.home as string)),
+    targets.flatMap(({ provider, home }) =>
+      provider === 'antigravity' && home !== null ? [canonicalAccountPath(home)] : [],
+    ),
   );
-  for (const entry of Object.values(m.antigravityProfiles ?? {})) {
-    const canon = canonicalAccountPath(entry.dataDir);
-    if (seenAntigravity.has(canon)) continue;
-    const key = `antigravity:${entry.dataDir}`;
-    if (!byKey.has(key)) {
-      byKey.set(key, {
-        provider: 'antigravity',
-        key,
-        home: entry.dataDir,
-        envFile: null,
-        sessions: [],
-      });
-    }
+  for (const { dataDir } of Object.values(m.antigravityProfiles ?? {})) {
+    if (seenAntigravity.has(canonicalAccountPath(dataDir))) continue;
+    const target = configuredTarget('antigravity', dataDir);
+    if (!byKey.has(target.key)) byKey.set(target.key, target);
   }
   return [...byKey.values()];
 }
@@ -93,7 +90,8 @@ async function checkProbePrecondition(
     return gate.ok ? { ok: true } : { ok: false, why: 'auth-unavailable' };
   }
   if (target.provider === 'claude') {
-    if (!m.claudeBin || !existsSync(m.claudeBin)) return { ok: false, why: 'unconfigured' };
+    if (!m.claudeBin || !existsSync(m.claudeBin))
+      return { ok: false, why: 'unconfigured' };
     if (target.home !== null && !existsSync(target.home)) {
       return { ok: false, why: 'auth-unavailable' };
     }
@@ -101,7 +99,8 @@ async function checkProbePrecondition(
   }
   if (!m.codexBin || !existsSync(m.codexBin)) return { ok: false, why: 'unconfigured' };
   const codexDir = target.home ?? m.codexHome ?? join(HOME, '.codex');
-  if (!existsSync(join(codexDir, 'auth.json'))) return { ok: false, why: 'auth-unavailable' };
+  if (!existsSync(join(codexDir, 'auth.json')))
+    return { ok: false, why: 'auth-unavailable' };
   return { ok: true };
 }
 
@@ -124,9 +123,11 @@ export async function probeLocalAccounts(
   const input = AccountProbeInputSchema.parse(rawInput);
   if (grant !== null && input.profile !== undefined) {
     const providersToCheck: AccountProvider[] =
-      input.provider !== undefined ? [input.provider] : ['claude', 'codex', 'antigravity'];
+      input.provider !== undefined
+        ? [input.provider]
+        : ['claude', 'codex', 'antigravity'];
     const anyAllowed = providersToCheck.some((p) =>
-      profileAllowedForGrant(grant, p, input.profile),
+      profileAllowedForGrant(m, grant, p, input.profile),
     );
     if (!anyAllowed) {
       throw refusals.errors.FORBIDDEN({
@@ -135,31 +136,28 @@ export async function probeLocalAccounts(
     }
   }
 
-  const claudeMap = claudeNamedDirMap(m);
-  const antigravityMap = antigravityNamedDirMap(m);
-  const visibleSessions = filterVisibleAccountSessions(m, grant, claudeMap);
+  const names = profileNames(m);
+  const visibleSessions = filterVisibleAccountSessions(m, grant, names);
   const ask = opts.ask ?? probe;
   const refreshMs = (m.quota?.refreshMinutes ?? 15) * MINUTE;
   const probeMode = m.quota?.probe ?? 'auto';
   const views = new Map(
-    supplementConfiguredViews(m, profileViews(m, visibleSessions, { scan: true })).map((v) => [
-      v.key,
-      v,
-    ]),
+    supplementConfiguredViews(m, profileViews(m, visibleSessions, { scan: true })).map(
+      (v) => [v.key, v],
+    ),
   );
 
   const candidates = collectProbeTargets(m, visibleSessions).filter((target) => {
     if (input.provider !== undefined && target.provider !== input.provider) return false;
-    const profileName = resolveProfileNameForHome(
-      target.provider,
-      target.home,
-      claudeMap,
-      antigravityMap,
-    );
-    if (grant !== null && !profileAllowedForGrant(grant, target.provider, profileName))
+    const name = names.name(target.provider, target.home);
+    if (grant !== null && !profileAllowedForGrant(m, grant, target.provider, name))
       return false;
-    if (input.profile !== undefined && profileName !== input.profile) return false;
-    return true;
+    if (input.profile === undefined) return true;
+    return (
+      name !== null &&
+      keptProfileName(m, target.provider, name) ===
+        keptProfileName(m, target.provider, input.profile)
+    );
   });
 
   const outcomes: AccountProbeOutcome[] = [];
@@ -168,9 +166,7 @@ export async function probeLocalAccounts(
   for (const target of candidates) {
     opts.signal?.throwIfAborted();
     const profileLabel =
-      resolveProfileNameForHome(target.provider, target.home, claudeMap, antigravityMap) ??
-      target.home ??
-      'default';
+      names.name(target.provider, target.home) ?? target.home ?? 'default';
     const precondition = await checkProbePrecondition(m, target);
     if (!precondition.ok) {
       outcomes.push({
@@ -236,7 +232,11 @@ export async function probeLocalAccounts(
           ok: true,
         };
       }
-      log.warn({ msg: 'account probe failed', profile: target.key, error: outcome.error });
+      log.warn({
+        msg: 'account probe failed',
+        profile: target.key,
+        error: outcome.error,
+      });
       return {
         key: target.key,
         provider: target.provider,

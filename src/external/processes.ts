@@ -36,9 +36,12 @@ export function parseProcessSnapshot(output: string): ProcessSnapshot[] {
 
 export function processSnapshot(): ProcessSnapshot[] | null {
   try {
-    const result = Bun.spawnSync(['ps', '-axww', '-o', 'pid=,ppid=,pgid=,lstart=,command='], {
-      stderr: 'ignore',
-    });
+    const result = Bun.spawnSync(
+      ['ps', '-axww', '-o', 'pid=,ppid=,pgid=,lstart=,command='],
+      {
+        stderr: 'ignore',
+      },
+    );
     if (!result.success) return null;
     return parseProcessSnapshot(result.stdout.toString());
   } catch {
@@ -79,7 +82,10 @@ export function isDescendantProcess(
   return false;
 }
 
-export function processAncestors(rows: readonly ProcessSnapshot[], pid: number): ProcessSnapshot[] {
+export function processAncestors(
+  rows: readonly ProcessSnapshot[],
+  pid: number,
+): ProcessSnapshot[] {
   const byPid = new Map(rows.map((row) => [row.pid, row]));
   const ancestors: ProcessSnapshot[] = [];
   const seen = new Set<number>();

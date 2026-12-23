@@ -8,27 +8,33 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { histFile } from '../src/agent/claude/resume.ts';
 import { cliPrincipal, managedPeer } from '../src/chat/identity.ts';
 import { resetWakeCoordinator, triggerSleepingWake } from '../src/chat/wakeDelivery.ts';
 import { cmdWake } from '../src/commands/sleep.ts';
+import { rcName } from '../src/config/machine.ts';
 import { innerBudget } from '../src/control/operations/refusal.ts';
 import { createControlOperations } from '../src/control/operations.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
 import { ControlMessageSchema } from '../src/control/schema/message.ts';
 import { ExternalStatusPublisher } from '../src/external/residentPublisher.ts';
 import { managedRuntimeRoot } from '../src/runtime/status.ts';
-import { writeSessionsUnlocked } from '../src/session/registry.ts';
+import { followConversation } from '../src/session/heal.ts';
+import {
+  loadSessions,
+  updateSessionUuid,
+  writeSessionsUnlocked,
+} from '../src/session/registry.ts';
+import { type SleepRecord, SleepRecordSchema } from '../src/session/sleep/schema.ts';
+import { clearSleepState, readSleep, writeSleep } from '../src/session/sleep/store.ts';
+import { wakeSession, wakeSessionByName } from '../src/session/sleep/wake.ts';
 import {
   WAKE_COMMAND_TIMEOUT_MS,
   WAKE_READY_BUDGET_MS,
-  wakeSession,
-  wakeSessionByName,
-} from '../src/session/sleep/operations.ts';
-import { type SleepRecord, SleepRecordSchema } from '../src/session/sleep/schema.ts';
-import { readSleep, writeSleep } from '../src/session/sleep/store.ts';
-import { withinWakeBudget } from '../src/session/sleep/wakeBudget.ts';
-import { hasSession, newSession } from '../src/tmux/tmux.ts';
+  withinWakeBudget,
+} from '../src/session/sleep/wakeBudget.ts';
+import { hasTmuxSession, newTmuxSession } from '../src/tmux/tmux.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { shellQuote } from '../src/util/shellQuote.ts';
 import { communicationAuthorization } from './communication-fixture.ts';
@@ -66,7 +72,9 @@ afterEach(async () => {
   }
   const leaks: unknown[] = [];
   for (const { tmuxBin, socket, root } of socketsToKill.splice(0)) {
-    await killTmuxServer(tmuxBin, socket, root).catch((error: unknown) => leaks.push(error));
+    await killTmuxServer(tmuxBin, socket, root).catch((error: unknown) =>
+      leaks.push(error),
+    );
   }
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
@@ -85,7 +93,10 @@ setInterval(() => process.stdout.write('\\x1b[0m'), 500);`;
  * start that lasts exactly as long as the test needs, however busy the machine is. `silent` never
  * paints.
  */
-function writeFakeClaude(binDir: string, mode: { kind: 'gated' } | { kind: 'silent' }): string {
+function writeFakeClaude(
+  binDir: string,
+  mode: { kind: 'gated' } | { kind: 'silent' },
+): string {
   mkdirSync(binDir, { recursive: true });
   const fakeClaude = join(binDir, 'claude');
   const paint = join(binDir, 'paint');
@@ -241,7 +252,9 @@ test('a timed-out wake names the stage it was at when the budget ran out', async
     progress.stage = 'waiting for the agent process to start';
     await Bun.sleep(0);
     progress.stage = 'agent process is running, waiting for its interactive UI to render';
-    await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    await new Promise((_, reject) =>
+      signal.addEventListener('abort', () => reject(signal.reason)),
+    );
   };
   await expect(
     withinWakeBudget(
@@ -311,7 +324,10 @@ test('cold-start claude TUI past the transport cap wakes via wakeSessionByName w
   });
 
   // Reset to sleeping for the CLI-budget path: the same cold start, outlasting the same cap.
-  Bun.spawnSync([tmuxBin, '-L', socket, 'kill-server'], { stdout: 'ignore', stderr: 'ignore' });
+  Bun.spawnSync([tmuxBin, '-L', socket, 'kill-server'], {
+    stdout: 'ignore',
+    stderr: 'ignore',
+  });
   await writeSleep(m, session, sleepingRecord(m, session));
 
   const wake = wakeSessionByName(m, session.name);
@@ -319,7 +335,7 @@ test('cold-start claude TUI past the transport cap wakes via wakeSessionByName w
   const result = await wake;
   expect(result.woke).toBe(true);
   expect(readSleep(m, session)?.phase).toBe('awake');
-  expect(await hasSession(m, session.name)).toBe(true);
+  expect(await hasTmuxSession(m, session.name)).toBe(true);
 }, 60_000);
 
 test('daemon wakeDelivery wakes a cold-starting TUI session past the transport cap', async () => {
@@ -334,7 +350,7 @@ test('daemon wakeDelivery wakes a cold-starting TUI session past the transport c
   // Bounded below the test's own timeout, so a wake that gave up reads as one, not as a hang.
   const awake = await waitForPhase(m, session, 'awake', 45_000);
   expect(awake.phase).toBe('awake');
-  expect(await hasSession(m, session.name)).toBe(true);
+  expect(await hasTmuxSession(m, session.name)).toBe(true);
 }, 60_000);
 
 test('unresponsive agent refuses WAKE_PENDING with exact stage and duration; exited agent fails cmdWake with exit 1', async () => {
@@ -355,7 +371,7 @@ test('unresponsive agent refuses WAKE_PENDING with exact stage and duration; exi
   // the `waking` phase, then outlives it by far more than one turn of the wake loop (100 ms), so the
   // loop has seen it (`sawHost`) before it is gone. No test-side sleep decides who wins.
   const sleepFile = join(managedRuntimeRoot(exited.m, exited.session), 'sleep.json');
-  await newSession(
+  await newTmuxSession(
     exited.m,
     exited.session.name,
     exited.root,
@@ -373,7 +389,10 @@ test('unresponsive agent refuses WAKE_PENDING with exact stage and duration; exi
   try {
     const code = await cmdWake([exited.session.name]);
     // A different refusal names the sleep record it read, so a recurrence says what changed it.
-    expect({ code, err: errLines.join('\n') }, `sleep.json: ${readSleepFile(sleepFile)}`).toEqual({
+    expect(
+      { code, err: errLines.join('\n') },
+      `sleep.json: ${readSleepFile(sleepFile)}`,
+    ).toEqual({
       code: 1,
       err: expect.stringContaining('exited before becoming ready'),
     });
@@ -401,6 +420,65 @@ test('rolling sleep.json back to sleeping during an active wake refuses WAKE_FAI
   expect(readSleep(m, session)?.phase).toBe('sleeping');
 });
 
+/** Another conversation of the session, ended later than the one it slept with. */
+function laterConversation(m: MachineConfig, session: Session): string {
+  const uuid = crypto.randomUUID();
+  const path = histFile(session.dir, uuid, m.projectsDir);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(
+    path,
+    [
+      { type: 'custom-title', customTitle: rcName(m, session.name) },
+      {
+        type: 'assistant',
+        timestamp: new Date().toISOString(),
+        message: { content: 'later' },
+      },
+    ]
+      .map((record) => `${JSON.stringify(record)}\n`)
+      .join(''),
+  );
+  return uuid;
+}
+
+test('a conversation that moved is followed once the wake is over, never under it', async () => {
+  const { root, m, session } = await setupTuiSession(
+    'wake-follow-',
+    { kind: 'gated' },
+    { projectsDir: join(realpathSync('/tmp'), `wake-follow-projects-${process.pid}`) },
+  );
+  tempDirs.push(m.projectsDir);
+  const later = laterConversation(m, session);
+  const waking = wakeSessionByName(m, session.name);
+  await waitForPhase(m, session, 'waking');
+  expect((await followConversation(m, session)).uuid).toBe(session.uuid);
+  paint(root);
+  expect((await waking).woke).toBe(true);
+  expect(readSleep(m, session)?.phase).toBe('awake');
+  expect((await followConversation(m, session)).uuid).toBe(later);
+  expect(loadSessions(m)[0]?.uuid).toBe(later);
+}, 60_000);
+
+test('a wake outlives its registration being moved to another conversation', async () => {
+  // The owner settles a session that is up but has not drawn yet, and then follows its conversation.
+  const { root, m, session } = await setupTuiSession('wake-moved-', { kind: 'gated' });
+  const waking = wakeSessionByName(m, session.name);
+  await waitForPhase(m, session, 'waking');
+  await updateSessionUuid(m, session.name, crypto.randomUUID());
+  expect(readSleep(m, session)).toBeNull();
+  paint(root);
+  expect((await waking).woke).toBe(true);
+  expect(await hasTmuxSession(m, session.name)).toBe(true);
+}, 60_000);
+
+test('a sleep record that is simply gone still refuses the wake', async () => {
+  const { m, session } = await setupTuiSession('wake-gone-', { kind: 'gated' });
+  const waking = wakeSessionByName(m, session.name);
+  await waitForPhase(m, session, 'waking');
+  clearSleepState(m, session);
+  await expect(waking).rejects.toMatchObject({ code: 'SLEEP_SUPERSEDED' });
+}, 60_000);
+
 test('native session whose host exits during wake fails fast with WAKE_FAILED instead of waiting the whole budget', async () => {
   const tmuxBin = Bun.which('tmux');
   if (!tmuxBin) throw new Error('tmux is required');
@@ -426,7 +504,7 @@ test('native session whose host exits during wake fails fast with WAKE_FAILED in
   // The host the wake finds running ends by itself once the wake has begun, three seconds after the
   // `waking` phase — thirty turns of the wake loop. Killed from here after a fixed pause, it could go
   // before the wake reached `startSession`, which then launched a fresh host that never reported.
-  await newSession(
+  await newTmuxSession(
     m,
     session.name,
     root,
@@ -473,7 +551,7 @@ test('operations.message on a sleeping native session bounds wake to its remaini
   });
   await writeSessionsUnlocked(m, [session]);
   await writeSleep(m, session, sleepingRecord(m, session));
-  await newSession(m, session.name, root, ['/bin/sleep', '10'], {});
+  await newTmuxSession(m, session.name, root, ['/bin/sleep', '10'], {});
 
   const control = createControlOperations(
     m,

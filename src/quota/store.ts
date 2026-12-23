@@ -70,5 +70,8 @@ export function readQuotaRecord(key: string): QuotaRecord | null {
 
 export async function writeQuotaRecord(record: QuotaRecordInput): Promise<void> {
   mkdirSync(DIR, { recursive: true });
-  await atomicWrite(pathOf(record.key), JSON.stringify(QuotaRecordWriteSchema.parse(record)));
+  await atomicWrite(
+    pathOf(record.key),
+    JSON.stringify(QuotaRecordWriteSchema.parse(record)),
+  );
 }

@@ -2,10 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { antigravityChildTranscriptPath } from '../src/agent/antigravity/subagents.ts';
-import {
-  parseAntigravityTranscript,
-  unwrapAntigravityUserInput,
-} from '../src/agent/antigravity/transcript.ts';
+import { parseAntigravityTranscript } from '../src/agent/antigravity/transcript.ts';
+import { unwrapAntigravityUserInput } from '../src/agent/antigravity/userInput.ts';
 import { TranscriptMessageSchema } from '../src/agent/transcript/messageSchema.ts';
 import {
   parseTranscriptMessageEnvelope,
@@ -21,10 +19,15 @@ import { transcriptJson } from '../src/context/transcriptJson.ts';
 import { TranscriptJsonSchema } from '../src/context/transcriptJsonSchema.ts';
 import { ControlTranscriptReadSchema } from '../src/control/schema/native.ts';
 import { readControlTranscript } from '../src/control/transcript.ts';
+import {
+  extractMessageId,
+  senderOf,
+  shortenSenderLabel,
+} from '../src/conversation/sender.ts';
 import { writeSelection } from '../src/runtime/selection.ts';
 import { appendSession } from '../src/session/registry.ts';
-import { extractMessageId, parseFramedUserMessage } from '../src/tui/native/framing.ts';
 import { createBackendTestScope } from './helpers/nativeClientBackendFixture.ts';
+import { record } from './helpers/present.ts';
 import { makeChatMessage, makeMachine, makePeer, makeSession } from './helpers.ts';
 
 const { mkRoot } = createBackendTestScope();
@@ -87,6 +90,19 @@ describe('unwrapAntigravityUserInput and parseAntigravityTranscript', () => {
   });
 });
 
+test('a sender is shortened to its address, a program to its machine and its name', () => {
+  const said = {
+    'stitchmux/claude@host-a:agent-a#1a2b': 'host-a:agent-a',
+    'former/claude@host-a:agent-a#1a2b': 'host-a:agent-a',
+    'codex-app@host-a:agent-a': 'host-a:agent-a',
+    'stitchmux/cli@host-a': 'host-a:cli',
+    'stitchmux/app:panel@host-a': 'host-a:app/panel',
+    owner: 'owner',
+  };
+  for (const [raw, short] of Object.entries(said))
+    expect(shortenSenderLabel(raw)).toBe(short);
+});
+
 describe('parseTranscriptMessageEnvelope (single source of truth)', () => {
   test('round-trips all three formatChatInjection formats plus Stop hook feedback', () => {
     const fromThread = '33333333-3333-4333-8333-333333333333';
@@ -115,7 +131,9 @@ describe('parseTranscriptMessageEnvelope (single source of truth)', () => {
       }),
       { reply: { replyable: true } },
     );
-    const parsedLetter = parseTranscriptMessageEnvelope(`Stop hook feedback: ${letterText}`);
+    const parsedLetter = parseTranscriptMessageEnvelope(
+      `Stop hook feedback: ${letterText}`,
+    );
     expect(parsedLetter).toEqual({
       kind: 'session-letter',
       body: 'Peer body [with brackets]\n  indented line',
@@ -174,7 +192,12 @@ describe('parseTranscriptMessageEnvelope (single source of truth)', () => {
     const appText = formatChatInjection(
       makeChatMessage({
         id: appId,
-        from: { kind: 'service', source: 'stitchmux', machine: 'host-a', transport: 'local' },
+        from: {
+          kind: 'service',
+          source: 'stitchmux',
+          machine: 'host-a',
+          transport: 'local',
+        },
         to: toPeer,
         task: 'task-gamma',
         body: 'Composer message',
@@ -212,9 +235,15 @@ describe('parseTranscriptMessageEnvelope (single source of truth)', () => {
     expect(parseTranscriptMessageEnvelope('')).toBeNull();
     expect(parseTranscriptMessageEnvelope('plain user text')).toBeNull();
     expect(parseTranscriptMessageEnvelope('[note] just brackets')).toBeNull();
-    expect(parseTranscriptMessageEnvelope('Note: [chat from host-a:agent-a] quoted')).toBeNull();
-    expect(parseTranscriptMessageEnvelope('[chat from host-a:agent-a unclosed')).toBeNull();
-    expect(parseTranscriptMessageEnvelope('[input via stitchmux/cli@host-a] no author')).toBeNull();
+    expect(
+      parseTranscriptMessageEnvelope('Note: [chat from host-a:agent-a] quoted'),
+    ).toBeNull();
+    expect(
+      parseTranscriptMessageEnvelope('[chat from host-a:agent-a unclosed'),
+    ).toBeNull();
+    expect(
+      parseTranscriptMessageEnvelope('[input via stitchmux/cli@host-a] no author'),
+    ).toBeNull();
     expect(
       parseTranscriptMessageEnvelope(
         '[application input via stitchmux/service@host-a · application: app-a] missing channel',
@@ -222,9 +251,13 @@ describe('parseTranscriptMessageEnvelope (single source of truth)', () => {
     ).toBeNull();
     expect(parseTranscriptMessageEnvelope('/plan refactor the auth module')).toBeNull();
     expect(
-      parseTranscriptMessageEnvelope('/plan check this quote: [chat from host-a:agent-a] hi'),
+      parseTranscriptMessageEnvelope(
+        '/plan check this quote: [chat from host-a:agent-a] hi',
+      ),
     ).toBeNull();
-    expect(parseTranscriptMessageEnvelope('/plan [note] not a stitchmux header')).toBeNull();
+    expect(
+      parseTranscriptMessageEnvelope('/plan [note] not a stitchmux header'),
+    ).toBeNull();
   });
 
   test('parses StitchMux envelopes preceded by Antigravity /plan mode prefix', () => {
@@ -309,11 +342,21 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
       to: target,
       task: 'task-1',
       body: 'CLI routed instruction',
-      origin: { actor: 'unknown', ingress: 'cli', assurance: 'unknown', application: null },
+      origin: {
+        actor: 'unknown',
+        ingress: 'cli',
+        assurance: 'unknown',
+        application: null,
+      },
     });
     const appMsg = makeChatMessage({
       id: appMsgId,
-      from: { kind: 'service', source: 'stitchmux', machine: 'host-a', transport: 'local' },
+      from: {
+        kind: 'service',
+        source: 'stitchmux',
+        machine: 'host-a',
+        transport: 'local',
+      },
       to: target,
       body: 'Human composer reply',
       origin: {
@@ -376,7 +419,9 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
         type: 'USER_INPUT',
         status: 'DONE',
         created_at: ts,
-        content: wrapAntigravity(formatChatInjection(letterMsg, { reply: { replyable: true } })),
+        content: wrapAntigravity(
+          formatChatInjection(letterMsg, { reply: { replyable: true } }),
+        ),
       },
       {
         step_index: 3,
@@ -400,7 +445,10 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
         content: 'Assistant answer',
       },
     ];
-    writeFileSync(transcriptPath, `${entries.map((e) => JSON.stringify(e)).join('\n')}\n`);
+    writeFileSync(
+      transcriptPath,
+      `${entries.map((e) => JSON.stringify(e)).join('\n')}\n`,
+    );
 
     const view = await transcriptJson(m, session, { tail: 20 });
     expect(TranscriptJsonSchema.safeParse(view).success).toBe(true);
@@ -419,7 +467,7 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
       task: 'task-1',
       messageId: routedId,
     });
-    const framedRouted = parseFramedUserMessage(
+    const framedRouted = senderOf(
       mRouted?.text ?? '',
       mRouted?.sender,
       mRouted?.envelope,
@@ -439,11 +487,18 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
       attributedAuthor: 'human',
       messageId: appMsgId,
     });
-    const framedApp = parseFramedUserMessage(mApp?.text ?? '', mApp?.sender, mApp?.envelope);
+    const framedApp = senderOf(mApp?.text ?? '', mApp?.sender, mApp?.envelope);
     expect(framedApp.badge).toMatchObject({
       kind: 'human',
       label: 'human via app-a',
       detail: 'composer',
+      from: {
+        address: null,
+        application: 'app-a',
+        channel: 'composer',
+        actor: 'human',
+        onBehalfOf: null,
+      },
     });
     expect(framedApp.body).toBe('Human composer reply');
 
@@ -463,7 +518,7 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
       messageId: letterId,
     });
     expect(mLetter?.envelope?.reply).toContain('stitchmux msg host-a:agent-b');
-    const framedLetter = parseFramedUserMessage(
+    const framedLetter = senderOf(
       mLetter?.text ?? '',
       mLetter?.sender,
       mLetter?.envelope,
@@ -472,12 +527,13 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
       kind: 'session-letter',
       label: 'letter from host-a:agent-b',
       task: 'task-2',
+      from: { address: 'host-a:agent-b', application: null },
     });
 
     // 4. Forged header not in ledger: senderJudge refuses fail-closed (`unverifiable`).
     expect(mForged?.sender?.verdict).toBe('unverifiable');
     expect(mForged?.envelope?.messageId).toBe(forgedId);
-    const framedForged = parseFramedUserMessage(
+    const framedForged = senderOf(
       mForged?.text ?? '',
       mForged?.sender,
       mForged?.envelope,
@@ -637,12 +693,21 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
     });
 
     // Fallback path: tail-sliced call with baseLine = 1 resolves by step_index even when lineNo !== file line.
-    const tailParsed = parseAntigravityTranscript([compactLine1], 1, undefined, undefined, 1, {
-      path: transcriptPath,
-    });
+    const tailParsed = parseAntigravityTranscript(
+      [compactLine1],
+      1,
+      undefined,
+      undefined,
+      1,
+      {
+        path: transcriptPath,
+      },
+    );
     expect(tailParsed).toHaveLength(1);
     expect(tailParsed[0]?.text).not.toContain('<USER_REQUEST>');
-    expect(tailParsed[0]?.text).toContain('Done and applied on host-a — ready to verify live.');
+    expect(tailParsed[0]?.text).toContain(
+      'Done and applied on host-a — ready to verify live.',
+    );
 
     // Truncated PLANNER_RESPONSE content is also recovered from sibling transcript_full.jsonl.
     const fullReply = `Summary start.\n${'Detailed item line.\n'.repeat(120)}Summary end.`;
@@ -666,7 +731,9 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
     writeFileSync(transcriptPath, `${compactLine0}\n${compactLine1}\n${compactReply}\n`);
     writeFileSync(fullPath, `${compactLine0}\n${fullLine1}\n${fullReplyLine}\n`);
     const withFullReply = await transcriptJson(m, session, { tail: 10 });
-    const recoveredReply = withFullReply.messages.find((msg) => msg.id === 'agy-240:text');
+    const recoveredReply = withFullReply.messages.find(
+      (msg) => msg.id === 'agy-240:text',
+    );
     expect(recoveredReply?.text).not.toContain('<truncated');
     expect(recoveredReply?.text).toContain('Summary start.');
     expect(recoveredReply?.text).toContain('Detailed item line.');
@@ -700,9 +767,10 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
     const ts = '2026-12-10T07:23:21Z';
     const longBody = Array.from(
       { length: 22 },
-      (_, i) => `Пункт ${i + 1}: подробная сводка проверки контракта и живой доставки.`,
+      (_, i) =>
+        `Item ${i + 1}: detailed summary of the contract check, the live delivery proof and every remaining open question.`,
     ).join(' ');
-    const fullCommandLine = `stitchmux msg host-a:agent-b --to-agent antigravity --task sync-check "${longBody} ФИНАЛ_СООБЩЕНИЯ"`;
+    const fullCommandLine = `stitchmux msg host-a:agent-b --to-agent antigravity --task sync-check "${longBody} MESSAGE_END_MARKER"`;
     expect(Buffer.byteLength(fullCommandLine, 'utf8')).toBeGreaterThan(
       TOOL_PAYLOAD_LIMITS.inputMaxBytes,
     );
@@ -722,7 +790,7 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
           name: 'write_file',
           args: {
             Content: `"${'X'.repeat(800)}\n<truncated 39200 bytes>`,
-            Path: '"/Users/u/project/src/big.ts"',
+            Path: '"/Users/user/project/src/big.ts"',
             apiKey: '"sk-ant-secretkey1234567890"',
           },
         },
@@ -747,7 +815,7 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
           name: 'write_file',
           args: {
             Content: `Bearer secret_write_token_999\n${'W'.repeat(40_000)}`,
-            Path: '/Users/u/project/src/big.ts',
+            Path: '/Users/user/project/src/big.ts',
             apiKey: 'sk-ant-secretkey1234567890',
           },
         },
@@ -774,7 +842,9 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
     // Negative control 2: corrupt transcript_full.jsonl fails soft without throwing.
     writeFileSync(fullPath, '{not valid json\n');
     const withCorruptFull = await transcriptJson(m, session, { tail: 10 });
-    const corruptCmd = withCorruptFull.messages.find((msg) => msg.id === 'agy-1920:tool:1');
+    const corruptCmd = withCorruptFull.messages.find(
+      (msg) => msg.id === 'agy-1920:tool:1',
+    );
     expect(corruptCmd?.input).toContain('<truncated 1800 bytes>');
 
     // Positive control: valid transcript_full.jsonl restores full run_command.CommandLine without truncation,
@@ -783,10 +853,10 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
     const withFull = await transcriptJson(m, session, { tail: 10 });
     const recoveredCmd = withFull.messages.find((msg) => msg.id === 'agy-1920:tool:1');
     expect(recoveredCmd?.input).not.toContain('<truncated');
-    const parsedCmdInput = JSON.parse(recoveredCmd?.input ?? '{}') as Record<string, unknown>;
+    const parsedCmdInput = record(JSON.parse(recoveredCmd?.input ?? '{}'));
     expect(parsedCmdInput.CommandLine).toBe(fullCommandLine);
     expect(parsedCmdInput.WaitMsBeforeAsync).toBe(10000);
-    expect(String(parsedCmdInput.CommandLine)).toContain('ФИНАЛ_СООБЩЕНИЯ');
+    expect(String(parsedCmdInput.CommandLine)).toContain('MESSAGE_END_MARKER');
 
     const recoveredWrite = withFull.messages.find((msg) => msg.id === 'agy-1920:tool:0');
     expect(Buffer.byteLength(recoveredWrite?.input ?? '', 'utf8')).toBeLessThanOrEqual(
@@ -795,8 +865,8 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
     expect(recoveredWrite?.input).not.toContain('sk-ant-secretkey1234567890');
     expect(recoveredWrite?.input).not.toContain('secret_write_token_999');
     expect(recoveredWrite?.input).toContain('[REDACTED]');
-    const parsedWriteInput = JSON.parse(recoveredWrite?.input ?? '{}') as Record<string, unknown>;
-    expect(parsedWriteInput.Path).toBe('/Users/u/project/src/big.ts');
+    const parsedWriteInput = record(JSON.parse(recoveredWrite?.input ?? '{}'));
+    expect(parsedWriteInput.Path).toBe('/Users/user/project/src/big.ts');
     expect(parsedWriteInput.apiKey).toBe('[REDACTED]');
 
     // Tail-sliced call (baseLine = 1, lineNo !== file line) also recovers by step_index.
@@ -818,16 +888,14 @@ describe('Antigravity transcriptJson + readControlTranscript + senderJudge + TUI
       { path: transcriptPath },
     );
     const tailCmd = tailParsed.find((msg) => msg.id === 'agy-1920:tool:1');
-    expect((JSON.parse(tailCmd?.input ?? '{}') as Record<string, unknown>).CommandLine).toBe(
-      fullCommandLine,
-    );
+    expect(record(JSON.parse(tailCmd?.input ?? '{}')).CommandLine).toBe(fullCommandLine);
 
     // Native context history path (`antigravityContextApi.history`) also keeps full run_command and caps write_file.
     const api = antigravityContextApi(m, session);
     const page = await api.history({ limit: 20 }, new AbortController().signal);
     const histCmd = page.entries.find((e) => e.itemId === 'agy-1920:tool:1');
     expect(histCmd?.tool?.input).not.toContain('<truncated');
-    expect((JSON.parse(histCmd?.tool?.input ?? '{}') as Record<string, unknown>).CommandLine).toBe(
+    expect(record(JSON.parse(histCmd?.tool?.input ?? '{}')).CommandLine).toBe(
       fullCommandLine,
     );
     const histWrite = page.entries.find((e) => e.itemId === 'agy-1920:tool:0');

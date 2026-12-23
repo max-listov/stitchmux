@@ -1,6 +1,13 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -13,15 +20,13 @@ import {
   DEFAULT_PROMPT_WATCHDOG_SLEEP_SLACK_MS,
   DEFAULT_PROMPT_WATCHDOG_SLICE_MS,
 } from '../src/agent/antigravity/promptWatchdog.ts';
+import { antigravitySummariesDbPath } from '../src/agent/antigravity/subagentDb.ts';
 import {
   discoverAntigravitySubagents,
   type SubagentDiscoveryStamps,
   syncAntigravitySubagents,
 } from '../src/agent/antigravity/subagentDiscovery.ts';
-import {
-  antigravitySummariesDbPath,
-  checkAntigravitySleepChildren,
-} from '../src/agent/antigravity/subagents.ts';
+import { checkAntigravitySleepChildren } from '../src/agent/antigravity/subagents.ts';
 import {
   mapSwarmMemberState,
   readAntigravitySwarmMembers,
@@ -84,7 +89,9 @@ test('hasPendingAntigravityReply and canEnterBackgroundWait block on unread HIGH
       'logs',
       'transcript.jsonl',
     );
-    mkdirSync(join(dataDir, 'brain', PARENT_ID, '.system_generated', 'logs'), { recursive: true });
+    mkdirSync(join(dataDir, 'brain', PARENT_ID, '.system_generated', 'logs'), {
+      recursive: true,
+    });
     writeFileSync(
       transcriptPath,
       `${JSON.stringify({ step_index: 0, type: 'USER_INPUT', status: 'DONE', content: 'start' })}\n`,
@@ -93,7 +100,13 @@ test('hasPendingAntigravityReply and canEnterBackgroundWait block on unread HIGH
     const tracker = new AntigravityBackgroundWaitTracker();
     tracker.beginLogicalTurn(transcriptPath, 1_000);
     tracker.observeDelta(
-      { type: 'text', turnId: 't1', itemId: 'm1', text: 'Waiting for workers...', raw: rawDelta },
+      {
+        type: 'text',
+        turnId: 't1',
+        itemId: 'm1',
+        text: 'Waiting for workers...',
+        raw: rawDelta,
+      },
       1_100,
     );
     writeFileSync(
@@ -115,7 +128,13 @@ test('hasPendingAntigravityReply and canEnterBackgroundWait block on unread HIGH
     ).toBe(true);
 
     // 2. Unread MESSAGE_PRIORITY_LOW does not block background wait.
-    const messagesDir = join(dataDir, 'brain', PARENT_ID, '.system_generated', 'messages');
+    const messagesDir = join(
+      dataDir,
+      'brain',
+      PARENT_ID,
+      '.system_generated',
+      'messages',
+    );
     mkdirSync(messagesDir, { recursive: true });
     writeFileSync(
       join(messagesDir, 'low-1.json'),
@@ -174,7 +193,10 @@ test('hasPendingAntigravityReply and canEnterBackgroundWait block on unread HIGH
     ).toBe(false);
 
     // 5. Marking the message read in read.json (by id) unblocks background wait.
-    writeFileSync(join(messagesDir, 'read.json'), JSON.stringify({ 'wake-msg-id-1': true }));
+    writeFileSync(
+      join(messagesDir, 'read.json'),
+      JSON.stringify({ 'wake-msg-id-1': true }),
+    );
     expect(hasPendingAntigravityReply(dataDir, PARENT_ID)).toBe(false);
     expect(
       tracker.canEnterBackgroundWait({
@@ -255,7 +277,8 @@ test('AntigravityPromptWatchdog enforces 15m inactivity, adjusts for OS sleep, p
     expect(watchdog.evaluate({ paused: false })).toEqual({
       status: 'ok',
       turnId: 'turn-1',
-      remainingMs: DEFAULT_PROMPT_INACTIVITY_TIMEOUT_MS - slice * DEFAULT_PROMPT_WATCHDOG_SLICE_MS,
+      remainingMs:
+        DEFAULT_PROMPT_INACTIVITY_TIMEOUT_MS - slice * DEFAULT_PROMPT_WATCHDOG_SLICE_MS,
     });
   }
 
@@ -325,7 +348,9 @@ test('swarm.ts parses members.json safely, subagentDiscovery merges and invalida
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(outsideDir, { recursive: true });
 
-  const machine: Pick<MachineConfig, 'antigravityDataDir'> = { antigravityDataDir: dataDir };
+  const machine: Pick<MachineConfig, 'antigravityDataDir'> = {
+    antigravityDataDir: dataDir,
+  };
   const session: Pick<Session, 'nativeSession' | 'profile'> = {
     nativeSession: { runtime: 'antigravity', id: PARENT_ID, version: '1.5.27' },
   };
@@ -594,7 +619,9 @@ test('swarm.ts parses members.json safely, subagentDiscovery merges and invalida
 
       // Parked, stopped, and killed swarm workers do NOT block sleep — even if a stale cached
       // liveSubagents snapshot still marks WORKER_A as 'working'.
-      expect(checkAntigravitySleepChildren(machine, session, firstSync ?? [])).toMatchObject({
+      expect(
+        checkAntigravitySleepChildren(machine, session, firstSync ?? []),
+      ).toMatchObject({
         blocked: false,
         count: 0,
       });
@@ -620,22 +647,30 @@ test('mapSwarmMemberState maps terminal phases (COMPLETED/FAILED/EXITED/etc.) to
   ];
   for (const phase of terminalPhases) {
     expect(mapSwarmMemberState({ phase, desired_state: 'RUNNING' })).toBe('idle');
-    expect(mapSwarmMemberState({ phase: phase.toLowerCase(), desired_state: 'RUNNING' })).toBe(
-      'idle',
-    );
+    expect(
+      mapSwarmMemberState({ phase: phase.toLowerCase(), desired_state: 'RUNNING' }),
+    ).toBe('idle');
     expect(mapSwarmMemberState({ desired_state: phase })).toBe('idle');
   }
   // Positive controls: active and killed states still map truthfully.
-  expect(mapSwarmMemberState({ phase: 'WORKING', desired_state: 'RUNNING' })).toBe('working');
-  expect(mapSwarmMemberState({ phase: 'RUNNING', desired_state: 'RUNNING' })).toBe('working');
-  expect(mapSwarmMemberState({ phase: 'KILLED', desired_state: 'RUNNING' })).toBe('killed');
+  expect(mapSwarmMemberState({ phase: 'WORKING', desired_state: 'RUNNING' })).toBe(
+    'working',
+  );
+  expect(mapSwarmMemberState({ phase: 'RUNNING', desired_state: 'RUNNING' })).toBe(
+    'working',
+  );
+  expect(mapSwarmMemberState({ phase: 'KILLED', desired_state: 'RUNNING' })).toBe(
+    'killed',
+  );
   expect(mapSwarmMemberState({ killed: true, phase: 'COMPLETED' })).toBe('killed');
 
   // End-to-end check: roster containing COMPLETED, FAILED, and EXITED workers does not block sleep.
   const root = mkdtempSync(join(tmpdir(), 'stitchmux-agy-swarm-term-'));
   const dataDir = join(root, 'data');
   mkdirSync(dataDir, { recursive: true });
-  const machine: Pick<MachineConfig, 'antigravityDataDir'> = { antigravityDataDir: dataDir };
+  const machine: Pick<MachineConfig, 'antigravityDataDir'> = {
+    antigravityDataDir: dataDir,
+  };
   const session: Pick<Session, 'nativeSession' | 'profile'> = {
     nativeSession: { runtime: 'antigravity', id: PARENT_ID, version: '1.5.27' },
   };
@@ -643,9 +678,21 @@ test('mapSwarmMemberState maps terminal phases (COMPLETED/FAILED/EXITED/etc.) to
     writeSwarmMembers(dataDir, PARENT_ID, {
       members: {
         coordinator: { conversation_id: PARENT_ID, role: 'coordinator' },
-        'done-worker': { conversation_id: WORKER_A, phase: 'COMPLETED', desired_state: 'RUNNING' },
-        'failed-worker': { conversation_id: WORKER_B, phase: 'FAILED', desired_state: 'RUNNING' },
-        'exited-worker': { conversation_id: WORKER_C, phase: 'EXITED', desired_state: 'RUNNING' },
+        'done-worker': {
+          conversation_id: WORKER_A,
+          phase: 'COMPLETED',
+          desired_state: 'RUNNING',
+        },
+        'failed-worker': {
+          conversation_id: WORKER_B,
+          phase: 'FAILED',
+          desired_state: 'RUNNING',
+        },
+        'exited-worker': {
+          conversation_id: WORKER_C,
+          phase: 'EXITED',
+          desired_state: 'RUNNING',
+        },
       },
     });
     const parsed = readAntigravitySwarmMembers(dataDir, PARENT_ID);

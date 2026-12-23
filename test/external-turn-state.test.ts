@@ -12,6 +12,7 @@ import {
   observeExternalTurns,
   TURN_OBSERVATION_TTL_MS,
 } from '../src/external/turnState.ts';
+import { offTheWire } from './helpers/present.ts';
 import { makeMachine, UUID } from './helpers.ts';
 
 const OTHER = '22222222-2222-4222-8222-222222222222';
@@ -50,10 +51,12 @@ const row = (id = UUID) =>
     lastMessage: null,
   });
 const active = { type: 'active' as const, activeFlags: [] };
-const rpc = (handler: (method: string, params: unknown) => unknown): ExternalTurnControlClient => ({
+const rpc = (
+  handler: (method: string, params: unknown) => unknown,
+): ExternalTurnControlClient => ({
   userAgent: 'Codex Desktop/0.149.0 (test)',
-  listThreads: async (params) => handler('thread/list', params) as never,
-  listTurns: async (params) => handler('thread/turns/list', params) as never,
+  listThreads: async (params) => offTheWire(handler('thread/list', params)),
+  listTurns: async (params) => offTheWire(handler('thread/turns/list', params)),
   close: async () => {},
 });
 
@@ -74,8 +77,12 @@ describe('independent native external turn evidence', () => {
     const result = await observeExternalTurns(machine, sessions, async () => client);
     expect(result.map((s) => s.turnState.state)).toEqual(['working', 'idle']);
     expect(result.map((s) => s.writerEvidence)).toEqual(['observed', 'observed']);
-    expect(result.map((s) => s.writerRuntime)).toEqual(sessions.map((s) => s.writerRuntime));
-    expect(result.map((s) => s.capabilities)).toEqual(sessions.map((s) => s.capabilities));
+    expect(result.map((s) => s.writerRuntime)).toEqual(
+      sessions.map((s) => s.writerRuntime),
+    );
+    expect(result.map((s) => s.capabilities)).toEqual(
+      sessions.map((s) => s.capabilities),
+    );
   });
 
   test('native start, completion, interruption and waiting flags have independent states', () => {
@@ -100,9 +107,9 @@ describe('independent native external turn evidence', () => {
     for (const s of statuses) {
       const observed = ExternalTurnStateSchema.parse(nativeTurnState(s, 1000));
       expect(observed.source).toBe('codex-app-server');
-      expect(Date.parse(observed.expiresAt ?? '') - Date.parse(observed.observedAt ?? '')).toBe(
-        TURN_OBSERVATION_TTL_MS,
-      );
+      expect(
+        Date.parse(observed.expiresAt ?? '') - Date.parse(observed.observedAt ?? ''),
+      ).toBe(TURN_OBSERVATION_TTL_MS);
     }
   });
 
@@ -132,7 +139,10 @@ describe('independent native external turn evidence', () => {
     rows = await observeExternalTurns(machine, rows, async () => {
       throw new Error('offline');
     });
-    expect(rows[0]?.turnState).toMatchObject({ state: 'unknown', evidence: 'unavailable' });
+    expect(rows[0]?.turnState).toMatchObject({
+      state: 'unknown',
+      evidence: 'unavailable',
+    });
     rows = await observeExternalTurns(machine, rows, async () =>
       rpc(() => ({ data: [{ id: UUID, status: { type: 'idle' } }], nextCursor: null })),
     );
@@ -140,7 +150,10 @@ describe('independent native external turn evidence', () => {
     rows = await observeExternalTurns(machine, rows, async () =>
       rpc(() => ({ data: [], nextCursor: null })),
     );
-    expect(rows[0]?.turnState).toMatchObject({ state: 'unknown', reason: 'not-reported' });
+    expect(rows[0]?.turnState).toMatchObject({
+      state: 'unknown',
+      reason: 'not-reported',
+    });
   });
 
   test('100 reads use one bounded native request each, no transcript or mutation requests', async () => {
@@ -323,9 +336,9 @@ describe('bounded real control-socket transport', () => {
   test('oversize response fails closed and an already-aborted connect opens nothing', async () => {
     const f = await fixture('oversize');
     try {
-      expect((await observeExternalTurns(f.machine, [row()]))[0]?.turnState.evidence).toBe(
-        'unavailable',
-      );
+      expect(
+        (await observeExternalTurns(f.machine, [row()]))[0]?.turnState.evidence,
+      ).toBe('unavailable');
       const controller = new AbortController();
       controller.abort();
       await expect(

@@ -31,7 +31,11 @@ export async function refreshPeers(
         { timeoutMs: PEER_REFRESH_TIMEOUT_MS, connectTimeoutSeconds: 3 },
       );
       if (r.transportFailed)
-        return { machine: peer.machine, ok: false, error: r.failureDetail ?? 'unreachable' };
+        return {
+          machine: peer.machine,
+          ok: false,
+          error: r.failureDetail ?? 'unreachable',
+        };
       if (r.code !== 0)
         return {
           machine: peer.machine,

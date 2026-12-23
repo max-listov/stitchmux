@@ -39,7 +39,11 @@ test('idle content does not rewrite files; omissions and closure still publish',
   }
 });
 
-async function deadline<T>(promise: Promise<T>, label: string, boundMs = 1500): Promise<T> {
+async function deadline<T>(
+  promise: Promise<T>,
+  label: string,
+  boundMs = 1500,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -83,14 +87,17 @@ test('coalesced content publication, slow reader recovery and cancellation stay 
     expect(readFileSync(contentPath(m, s), 'utf8')).toBe(before);
     await producer.writer.flush();
     expect(readContent(m, s).sequence).toBeGreaterThan(first.value?.sequence ?? 0);
-    const next = await deadline(iterator.next(), 'changed content notification did not arrive');
+    const next = await deadline(
+      iterator.next(),
+      'changed content notification did not arrive',
+    );
     expect(next.value?.reset).toBe('gap');
     expect(next.value?.baseline[0]?.text).toBe('hello'.repeat(700));
     abort.abort();
     await iterator.return?.();
-    expect(() => readContent(m, { ...s, registrationGeneration: crypto.randomUUID() })).toThrow(
-      'Native content is unavailable',
-    );
+    expect(() =>
+      readContent(m, { ...s, registrationGeneration: crypto.randomUUID() }),
+    ).toThrow('Native content is unavailable');
   } finally {
     abort.abort();
     await producer.close();
@@ -114,7 +121,11 @@ test('reader does not publish content from a retired observer generation', async
     old.buffer.text('assistant', 'old-turn', 'old-item', 'old content', 'replace', true);
     old.publish();
     await old.writer.flush();
-    expect(readContent(m, s)).toMatchObject({ status: 'unavailable', records: [], baseline: [] });
+    expect(readContent(m, s)).toMatchObject({
+      status: 'unavailable',
+      records: [],
+      baseline: [],
+    });
   } finally {
     await old.close();
     rmSync(root, { recursive: true, force: true });
@@ -148,7 +159,11 @@ test('failed subscriber construction closes partially opened filesystem watchers
     // A retained watcher keeps the child alive forever; the bound covers starting a whole Bun
     // process on a loaded machine, which alone outlasted 1.5 s at load average 100.
     expect(
-      await deadline(child.exited, 'Failed content subscriptions retained watchers', 10_000),
+      await deadline(
+        child.exited,
+        'Failed content subscriptions retained watchers',
+        10_000,
+      ),
     ).toBe(0);
     expect(await new Response(child.stderr).text()).toBe('');
   } finally {
@@ -178,9 +193,12 @@ test('idle lease and native settings updates stream without inventing content se
   producer.publish();
   await producer.writer.flush();
   const abort = new AbortController();
-  const iterator = subscribeControlNative(m, managedPeer(m.rcPrefix, s), null, abort.signal)[
-    Symbol.asyncIterator
-  ]();
+  const iterator = subscribeControlNative(
+    m,
+    managedPeer(m.rcPrefix, s),
+    null,
+    abort.signal,
+  )[Symbol.asyncIterator]();
   try {
     const first = await deadline(iterator.next(), 'Initial native metadata missing');
     projection.reconcile({ type: 'idle' }, 0);

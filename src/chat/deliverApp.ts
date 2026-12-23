@@ -28,7 +28,11 @@ export const lastAppHold = new Map<string, string>();
 
 /** Is this a new answer for that recipient? Records it when it is. Pure over the map it is given,
  *  so the rule can be exercised without the module's own state. */
-export function holdChanged(seen: Map<string, string>, key: string, reason: string): boolean {
+export function holdChanged(
+  seen: Map<string, string>,
+  key: string,
+  reason: string,
+): boolean {
   if (seen.get(key) === reason) return false;
   seen.set(key, reason);
   return true;
@@ -133,7 +137,13 @@ export async function deliverAppPending(
       // This barrier was created in this process immediately before the first submission, so there
       // is no prior accepted turn to scan for. A restarted process takes the activePickup path above
       // and performs the persisted client-id proof before it retries.
-      const result = await deliverCodexAppMessage(m, pick.msg, text, undefined, async () => false);
+      const result = await deliverCodexAppMessage(
+        m,
+        pick.msg,
+        text,
+        undefined,
+        async () => false,
+      );
       if (!result.delivered) {
         log.info({
           msg: 'Codex App chat delivery held',

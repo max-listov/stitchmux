@@ -6,7 +6,10 @@ import { HOME, PLATFORM, UID } from '../../util/home.ts';
 import { type RunResult, run } from '../../util/spawn.ts';
 import { MACOS_LAUNCHD_PROCESS_TYPE } from './launcherSource.ts';
 
-export type SpawnRunner = (argv: string[], opts?: { signal?: AbortSignal }) => Promise<RunResult>;
+export type SpawnRunner = (
+  argv: string[],
+  opts?: { signal?: AbortSignal },
+) => Promise<RunResult>;
 
 export interface LaunchdJobInfo {
   loaded: boolean;
@@ -38,9 +41,12 @@ export interface ManagedTmuxReadyResult {
 }
 
 /** Label of the dedicated macOS LaunchAgent that hosts the managed tmux server. */
-export function tmuxBootLabel(m: Pick<MachineConfig, 'bootLabel' | 'tmuxBootLabel'>): string {
+export function tmuxBootLabel(
+  m: Pick<MachineConfig, 'bootLabel' | 'tmuxBootLabel'>,
+): string {
   if (m.tmuxBootLabel) return m.tmuxBootLabel;
-  if (m.bootLabel.endsWith('.daemon')) return `${m.bootLabel.slice(0, -'.daemon'.length)}.tmux`;
+  if (m.bootLabel.endsWith('.daemon'))
+    return `${m.bootLabel.slice(0, -'.daemon'.length)}.tmux`;
   return `${m.bootLabel}.tmux`;
 }
 
@@ -72,8 +78,11 @@ export function managedTmuxPlistPath(
 }
 
 /** True when this macOS instance has a managed tmux LaunchAgent plist installed on disk. */
-export function hasManagedTmuxUnit(
-  m: Pick<MachineConfig, 'bootLabel' | 'tmuxBootLabel' | 'tmuxSocket' | 'pluginMode' | 'tmuxBin'>,
+function hasManagedTmuxUnit(
+  m: Pick<
+    MachineConfig,
+    'bootLabel' | 'tmuxBootLabel' | 'tmuxSocket' | 'pluginMode' | 'tmuxBin'
+  >,
   home: string = HOME,
   platform: NodeJS.Platform = PLATFORM,
 ): boolean {
@@ -225,13 +234,18 @@ export async function readLaunchAgentPlist(
 
     const rawArgs = Reflect.get(parsed, 'ProgramArguments');
     const programArguments =
-      Array.isArray(rawArgs) && rawArgs.every((item) => typeof item === 'string') ? rawArgs : null;
+      Array.isArray(rawArgs) && rawArgs.every((item) => typeof item === 'string')
+        ? rawArgs
+        : null;
 
     const rawAssoc = Reflect.get(parsed, 'AssociatedBundleIdentifiers');
     let associatedBundleIds: string[] | null;
     if (rawAssoc === undefined) associatedBundleIds = [];
     else if (typeof rawAssoc === 'string') associatedBundleIds = [rawAssoc];
-    else if (Array.isArray(rawAssoc) && rawAssoc.every((item) => typeof item === 'string'))
+    else if (
+      Array.isArray(rawAssoc) &&
+      rawAssoc.every((item) => typeof item === 'string')
+    )
       associatedBundleIds = rawAssoc;
     else associatedBundleIds = null;
 
@@ -287,7 +301,8 @@ export function launchdJobMatchesPlist(
     if (!job.arguments.every((arg, index) => arg === plistArgs[index])) return false;
   }
   if (plistProcessType !== undefined && job.spawnType !== null) {
-    const expectedSpawn = LAUNCHD_PROCESS_TYPE_TO_SPAWN_TYPE[plistProcessType ?? 'Standard'];
+    const expectedSpawn =
+      LAUNCHD_PROCESS_TYPE_TO_SPAWN_TYPE[plistProcessType ?? 'Standard'];
     if (expectedSpawn !== undefined && job.spawnType !== expectedSpawn) return false;
   }
   return true;

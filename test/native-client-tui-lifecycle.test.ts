@@ -3,12 +3,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { TERMINAL_MODES_RESET } from '../src/tmux/attach.ts';
 import {
   ALT_SCREEN_EXIT,
   installCrashTrail,
   installExitOnTerminalDeath,
   restoreTerminalModes,
-  TERMINAL_MODES_RESET,
 } from '../src/tui/lifecycle.ts';
 
 // Same background-pty harness as test/tui-terminal-death.test.ts to prove shared lifecycle
@@ -76,7 +76,10 @@ while True:
         break
 `;
 
-async function runPtySignal(argv: string[], signal: 'SIGHUP' | 'SIGTERM'): Promise<string> {
+async function runPtySignal(
+  argv: string[],
+  signal: 'SIGHUP' | 'SIGTERM',
+): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), 'stitchmux-native-pty-'));
   try {
     const harness = join(dir, 'harness.py');
@@ -157,7 +160,10 @@ describe('shared terminal lifecycle (src/tui/lifecycle.ts)', () => {
       'setInterval(() => {}, 1000);',
     ].join(' ');
     expect(
-      await runPtySignal([process.execPath, '--no-env-file', '-e', controlCode], 'SIGHUP'),
+      await runPtySignal(
+        [process.execPath, '--no-env-file', '-e', controlCode],
+        'SIGHUP',
+      ),
     ).toBe('stopped:SIGTTOU');
   });
 });

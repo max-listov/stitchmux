@@ -1,0 +1,144 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { compilerProblem } from '../src/boot/desktop/build.ts';
+import { DESKTOP_APP } from '../src/boot/desktop/identity.ts';
+import {
+  desktopStatus,
+  installDesktop,
+  packagedSources,
+  uninstallDesktop,
+} from '../src/boot/desktop/install.ts';
+import { cmdApp } from '../src/commands/app.ts';
+import { VERSION } from '../src/util/version.ts';
+
+const mac = process.platform === 'darwin';
+/** The smallest program: these tests are about the bundle around it, `bun run app:check` about the app. */
+const program = {
+  files: { 'Main.swift': '@main enum Main { static func main() {} }\n' },
+};
+const problem = await compilerProblem();
+if (problem !== null)
+  console.warn(`desktop-app.test.ts does not build the app: ${problem}`);
+
+let folder: string;
+let app: string;
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), 'stitchmux-desktop-test-'));
+  app = join(folder, `${DESKTOP_APP.name}.app`);
+});
+afterEach(() => rmSync(folder, { recursive: true, force: true }));
+
+function plant(plist: string | null): string {
+  mkdirSync(join(app, 'Contents'), { recursive: true });
+  const file = join(app, 'Contents', 'Info.plist');
+  writeFileSync(file, plist ?? 'not a property list');
+  return file;
+}
+const plist = (bundleId: string, version = '0.0.1') =>
+  `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>${bundleId}</string>
+<key>CFBundleShortVersionString</key><string>${version}</string>
+</dict></plist>
+`;
+
+test.skipIf(mac)(
+  'elsewhere the command says what it needs and that nothing else does',
+  async () => {
+    await expect(cmdApp(['status'])).rejects.toThrow('The app needs macOS');
+  },
+);
+
+describe.skipIf(!mac)('the optional app', () => {
+  test("another product's bundle is neither replaced, removed nor reported as ours", async () => {
+    for (const [content, owner] of [
+      [plist('com.example.other'), 'com.example.other'],
+      [null, 'an unknown app'],
+    ] as const) {
+      const file = plant(content);
+      const before = readFileSync(file, 'utf8');
+      await expect(installDesktop(program, { app, open: false })).rejects.toThrow(
+        `${app} belongs to ${owner}`,
+      );
+      await expect(uninstallDesktop(app)).rejects.toThrow(`belongs to ${owner}`);
+      expect(await desktopStatus(app)).toEqual({
+        installed: false,
+        version: null,
+        running: false,
+        path: app,
+      });
+      expect(readFileSync(file, 'utf8')).toBe(before);
+    }
+  });
+
+  test('status reads the installed version, and removing leaves nothing', async () => {
+    expect((await desktopStatus(app)).installed).toBe(false);
+    plant(plist(DESKTOP_APP.bundleId, '9.8.7'));
+    expect(await desktopStatus(app)).toEqual({
+      installed: true,
+      version: '9.8.7',
+      running: false,
+      path: app,
+    });
+    expect((await uninstallDesktop(app)).installed).toBe(false);
+    expect(existsSync(app)).toBe(false);
+  });
+
+  test.skipIf(problem !== null)(
+    'an installed app replaces the older one and carries the version of this StitchMux',
+    async () => {
+      plant(plist(DESKTOP_APP.bundleId));
+      // A signature of this Mac's own: no keychain is asked.
+      const chosen = process.env.STITCHMUX_SIGNING_IDENTITY;
+      process.env.STITCHMUX_SIGNING_IDENTITY = '-';
+      try {
+        expect(await installDesktop(program, { app, open: false })).toEqual({
+          installed: true,
+          version: VERSION,
+          running: false,
+          path: app,
+        });
+      } finally {
+        if (chosen === undefined) delete process.env.STITCHMUX_SIGNING_IDENTITY;
+        else process.env.STITCHMUX_SIGNING_IDENTITY = chosen;
+      }
+    },
+    120_000,
+  );
+
+  test('a checkout has no packaged sources and names the command that has them', async () => {
+    expect(() => packagedSources()).toThrow('bun run app:install');
+    await expect(cmdApp(['install', '--json'])).rejects.toThrow('bun run app:install');
+  });
+
+  test('status --json is one line of the status; an unknown action is refused', async () => {
+    const write = spyOn(process.stdout, 'write').mockImplementation(
+      (_text, encoding, done = encoding) => {
+        if (typeof done === 'function') done(null);
+        return true;
+      },
+    );
+    try {
+      expect(await cmdApp(['status', '--json'])).toBe(0);
+      const text = write.mock.calls.map(([part]) => String(part)).join('');
+      expect(Object.keys(JSON.parse(text)).sort()).toEqual([
+        'installed',
+        'path',
+        'running',
+        'version',
+      ]);
+    } finally {
+      write.mockRestore();
+    }
+    await expect(cmdApp(['open'])).rejects.toThrow("Unknown action 'open'");
+  });
+});

@@ -4,7 +4,10 @@ import { join } from 'node:path';
 import { AppError } from 'stitchkit/contract';
 import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
 import { managedPeer } from '../src/chat/identity.ts';
-import { changedTurnOptions, describeTurnDefaultsChange } from '../src/commands/restartModel.ts';
+import {
+  changedTurnOptions,
+  describeTurnDefaultsChange,
+} from '../src/commands/restartModel.ts';
 import { SelectionUpdateSchema } from '../src/control/schema/selection.ts';
 import { updateControlSelection } from '../src/control/selection.ts';
 import type { NativeTurnOptions } from '../src/runtime/selectionSchema.ts';
@@ -49,7 +52,9 @@ function update(m: MachineConfig, s: Session, model: string, expectedRevision = 
   );
 }
 
-async function refusal(run: Promise<unknown>): Promise<{ code: string; message: string }> {
+async function refusal(
+  run: Promise<unknown>,
+): Promise<{ code: string; message: string }> {
   const error = await run.then(
     () => null,
     (caught: unknown) => caught,
@@ -193,7 +198,9 @@ test('restart --model drops the old effort unless one is named, and names what c
     runtime: 'antigravity',
     model: { provider: 'antigravity', model: 'claude-opus-5-5' },
   });
-  expect(changedTurnOptions(current, { model: 'claude-opus-5-5', effort: 'medium' })).toEqual({
+  expect(
+    changedTurnOptions(current, { model: 'claude-opus-5-5', effort: 'medium' }),
+  ).toEqual({
     runtime: 'antigravity',
     model: { provider: 'antigravity', model: 'claude-opus-5-5' },
     effort: 'medium',

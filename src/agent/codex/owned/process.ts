@@ -2,7 +2,7 @@ import net from 'node:net';
 import { dirname, join } from 'node:path';
 import { verifyManagedLaunchRecipe } from '../../../config/launchRecipes.ts';
 import { contextMutationPending } from '../../../context/store.ts';
-import { delegationStopped } from '../../../delegation/cancel.ts';
+import { delegationStopped } from '../../../delegation/stopRecord.ts';
 import { verifyApplicationPolicy } from '../../../policy/resolve.ts';
 import { readEnvOverlayRecord, removeEnvOverlay } from '../../../runtime/envOverlay.ts';
 import { ManagedRuntimeExit } from '../../../runtime/exit.ts';
@@ -30,7 +30,7 @@ import { withLock } from '../../../util/lock.ts';
 import { log } from '../../../util/log.ts';
 import { grantIdentity, IDENTITY_ENV_KEYS } from '../../launch/identityEnv.ts';
 import { computeStamp } from '../../launch/launchStamp.ts';
-import { launchEnv } from '../launch.ts';
+import { codexLaunchEnv } from '../launch.ts';
 import { codexHistoryPresent } from '../resume.ts';
 import { ownedChildAlive, stopOwnedChildGroup } from './child.ts';
 import { OwnedCodexConnection } from './connection.ts';
@@ -64,7 +64,9 @@ async function socketOccupied(path: string): Promise<boolean> {
     const timer = setTimeout(() => finish(true), 500);
     socket.once('connect', () => finish(true));
     socket.once('error', (error) =>
-      finish(!('code' in error && ['ENOENT', 'ECONNREFUSED'].includes(String(error.code)))),
+      finish(
+        !('code' in error && ['ENOENT', 'ECONNREFUSED'].includes(String(error.code))),
+      ),
     );
   });
 }
@@ -110,12 +112,15 @@ export function buildOwnedCodexProcessEnv(
   readonly serverEnv: Record<string, string | undefined>;
   readonly mcpOverlayEnv: Record<string, string>;
 } {
-  const clientEnv = launchEnv(m, initial);
+  const clientEnv = codexLaunchEnv(m, initial);
   grantIdentity(clientEnv, m, initial);
-  const envOverlay = initial.delegation === undefined ? readEnvOverlayRecord(m, initial) : null;
+  const envOverlay =
+    initial.delegation === undefined ? readEnvOverlayRecord(m, initial) : null;
   const mcpOverlay = initial.delegation === undefined ? readMcpOverlay(m, initial) : null;
   const mcpOverlayEnv =
-    mcpOverlay !== null && mcpOverlay.length > 0 ? buildCodexMcpOverlay(mcpOverlay).env : {};
+    mcpOverlay !== null && mcpOverlay.length > 0
+      ? buildCodexMcpOverlay(mcpOverlay).env
+      : {};
   const serverEnv: Record<string, string | undefined> =
     envOverlay !== null || Object.keys(mcpOverlayEnv).length > 0
       ? { ...clientEnv, ...(envOverlay ?? {}), ...mcpOverlayEnv }
@@ -134,7 +139,9 @@ export function buildOwnedCodexProcessEnv(
  * tmpfs; macOS Seatbelt shares the host's `/tmp`, so there the directory must be writable or
  * Codex exits with `Operation not permitted` before it listens.
  */
-export function codexDaemonDir(platform: NodeJS.Platform = process.platform): string | null {
+export function codexDaemonDir(
+  platform: NodeJS.Platform = process.platform,
+): string | null {
   if (platform !== 'darwin') return null;
   return join('/private/tmp', `codex-daemon-${process.getuid?.() ?? 0}`);
 }
@@ -174,7 +181,11 @@ async function run(
   initial: Session,
   promote?: (uuid: string) => Promise<Session>,
 ): Promise<void> {
-  const { clientEnv: env, serverEnv, mcpOverlayEnv } = buildOwnedCodexProcessEnv(m, initial);
+  const {
+    clientEnv: env,
+    serverEnv,
+    mcpOverlayEnv,
+  } = buildOwnedCodexProcessEnv(m, initial);
   const abort = new AbortController();
   let stopping = false;
   const stop = () => {
@@ -210,7 +221,8 @@ async function run(
         }),
       );
       const cleanEnv: Record<string, string> = {};
-      for (const [k, v] of Object.entries(serverEnv)) if (v !== undefined) cleanEnv[k] = v;
+      for (const [k, v] of Object.entries(serverEnv))
+        if (v !== undefined) cleanEnv[k] = v;
       const wrapped = await sandbox.wrapCommand({
         executable,
         args: rawArgv.slice(1),
@@ -238,7 +250,9 @@ async function run(
     })();
     const deadline = Date.now() + m.codexCorrelationTimeoutMs;
     while (!abort.signal.aborted) {
-      const candidate = new OwnedCodexConnection(m, initial, child.pid, () => wake?.notify());
+      const candidate = new OwnedCodexConnection(m, initial, child.pid, () =>
+        wake?.notify(),
+      );
       try {
         await candidate.open(abort.signal);
         connection = candidate;
@@ -315,12 +329,16 @@ async function run(
             current.runtime !== session.runtime ||
             current.registrationGeneration !== session.registrationGeneration
           ) {
-            throw new Error('Managed identity changed while the native runtime was alive');
+            throw new Error(
+              'Managed identity changed while the native runtime was alive',
+            );
           }
         }
         try {
           if (connection === null) {
-            const candidate = new OwnedCodexConnection(m, session, child.pid, () => wake?.notify());
+            const candidate = new OwnedCodexConnection(m, session, child.pid, () =>
+              wake?.notify(),
+            );
             connection = candidate;
             await candidate.open(abort.signal);
             await candidate.admit(false, abort.signal);
@@ -349,11 +367,12 @@ async function run(
               name: session.name,
               error: String(error),
             });
-          await connection
-            ?.close('disconnected')
-            .catch((error: unknown) =>
-              log.error({ msg: 'native disconnect publication failed', error: String(error) }),
-            );
+          await connection?.close('disconnected').catch((error: unknown) =>
+            log.error({
+              msg: 'native disconnect publication failed',
+              error: String(error),
+            }),
+          );
           connection = null;
           reconnectAt = Date.now() + reconnectDelay;
           reconnectDelay = Math.min(reconnectDelay * 2, 10_000);
@@ -361,19 +380,22 @@ async function run(
       }
       await wake.wait(500);
     }
-    if (!stopping) throw new ManagedRuntimeExit('Native App Server exited after admission');
+    if (!stopping)
+      throw new ManagedRuntimeExit('Native App Server exited after admission');
   } catch (error) {
     if (stopping) return;
     // A server that exited before admission has usually said why on stderr: read it to the end
     // before reporting, or the line that explains the failure is still in the pipe.
-    if (server !== null && server.exitCode !== null) await Promise.race([drain, Bun.sleep(1_000)]);
+    if (server !== null && server.exitCode !== null)
+      await Promise.race([drain, Bun.sleep(1_000)]);
     log.error({
       msg: 'owned Codex runtime failure',
       name: initial.name,
       error: String(error),
       stderr: stderrTail,
     });
-    if (admitted && server?.exitCode !== null) throw new ManagedRuntimeExit(String(error));
+    if (admitted && server?.exitCode !== null)
+      throw new ManagedRuntimeExit(String(error));
     throw error;
   } finally {
     abort.abort();

@@ -6,8 +6,10 @@ import { providerFor } from '../agent/index.ts';
 import { grantIdentity } from '../agent/launch/identityEnv.ts';
 import { computeStamp } from '../agent/launch/launchStamp.ts';
 import { droppedDeadAgentKeys, withoutDeadAgentEnv } from '../agent/launch/sshEnv.ts';
+import { AgentKindSchema } from '../chat/identitySchema.ts';
 import { loadMachineConfig } from '../config/machine.ts';
-import { delegationStopped } from '../delegation/cancel.ts';
+import { delegationStopped } from '../delegation/stopRecord.ts';
+import { processEnv } from '../env.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import { privateRuntimeDirectory } from '../runtime/store.ts';
 import { missingConversation } from '../session/conversationGuard.ts';
@@ -23,7 +25,7 @@ import { currentBundleStamp, installedCodeDiffers } from '../session/supervisorC
 import { buildTuiPlanScript, sweepStaleTuiPlans } from '../session/tuiWrapper.ts';
 import { workingDirectoryIssue } from '../session/workingDirectory.ts';
 import { capturePane } from '../tmux/tmux.ts';
-import type { Session } from '../types.ts';
+
 import { promptInvocation } from '../util/env.ts';
 import { log, setStderrLogging } from '../util/log.ts';
 import { VERSION } from '../util/version.ts';
@@ -70,7 +72,8 @@ function logHandOver(name: string): void {
  * Runs every safety check from `superviseReady` and writes a `0600` shell plan file, then exits.
  */
 export async function cmdTuiPrepare(args: string[]): Promise<number> {
-  const [name, planPath, forkNextFlag, loadedStampRaw, firstIterFlag, expectedAgentRaw] = args;
+  const [name, planPath, forkNextFlag, loadedStampRaw, firstIterFlag, expectedAgentRaw] =
+    args;
   if (!name || !planPath) return 1;
   setStderrLogging(false);
 
@@ -80,7 +83,8 @@ export async function cmdTuiPrepare(args: string[]): Promise<number> {
   if (firstIterFlag === '1' && readLifecycleBlockForSession(m, s)) return 1;
 
   const installed = currentBundleStamp();
-  const loadedStamp = loadedStampRaw && loadedStampRaw !== '' ? loadedStampRaw : installed;
+  const loadedStamp =
+    loadedStampRaw && loadedStampRaw !== '' ? loadedStampRaw : installed;
   if (installedCodeDiffers(loadedStamp, installed)) {
     logHandOver(name);
     return CLEAN_EXIT_CODE;
@@ -93,7 +97,7 @@ export async function cmdTuiPrepare(args: string[]): Promise<number> {
       sessionBlock(
         s,
         `provider changed from ${expectedAgentRaw} to ${s.agent} while supervisor was alive`,
-        expectedAgentRaw as Session['agent'],
+        AgentKindSchema.safeParse(expectedAgentRaw).data,
       ),
     );
     return 1;
@@ -121,7 +125,11 @@ export async function cmdTuiPrepare(args: string[]): Promise<number> {
   const dropped = droppedDeadAgentKeys(env);
   if (dropped.length > 0) {
     env = withoutDeadAgentEnv(env);
-    log.info({ msg: 'dropped a dead agent socket from the session launch', name, dropped });
+    log.info({
+      msg: 'dropped a dead agent socket from the session launch',
+      name,
+      dropped,
+    });
   }
   grantIdentity(env, m, s);
 
@@ -131,7 +139,11 @@ export async function cmdTuiPrepare(args: string[]): Promise<number> {
   }
 
   const beforeSpawn = findSession(loadSessions(m), name);
-  if (!beforeSpawn || delegationStopped(m, beforeSpawn) || sleepBlocksStart(m, beforeSpawn)) {
+  if (
+    !beforeSpawn ||
+    delegationStopped(m, beforeSpawn) ||
+    sleepBlocksStart(m, beforeSpawn)
+  ) {
     return CLEAN_EXIT_CODE;
   }
 
@@ -141,7 +153,7 @@ export async function cmdTuiPrepare(args: string[]): Promise<number> {
     buildTuiPlanScript({
       cwd: s.dir,
       env,
-      inheritedEnv: process.env,
+      inheritedEnv: processEnv,
       argv,
       loadedStamp,
       needsSettle: provider.settleMenu !== undefined,
@@ -156,7 +168,8 @@ export async function cmdTuiPrepare(args: string[]): Promise<number> {
  * Prints `exit <code>` or `retry <backoffSec> <fastFails> <forkNext>` to stdout and exits 0.
  */
 export async function cmdTuiAfterExit(args: string[]): Promise<number> {
-  const [name, elapsedSecRaw, exitCodeRaw, fastFailsRaw, backoffSecRaw, loadedStampRaw] = args;
+  const [name, elapsedSecRaw, exitCodeRaw, fastFailsRaw, backoffSecRaw, loadedStampRaw] =
+    args;
   if (!name) return 1;
   setStderrLogging(false);
 
@@ -192,7 +205,10 @@ export async function cmdTuiAfterExit(args: string[]): Promise<number> {
   const exitCode = Number.parseInt(exitCodeRaw ?? '1', 10);
   const crashed = exitCode === 126 || exitCode === 127;
   let fastFails = Math.max(0, Number.parseInt(fastFailsRaw ?? '0', 10) || 0);
-  let backoffMs = Math.max(MIN_BACKOFF_MS, (Number.parseInt(backoffSecRaw ?? '2', 10) || 2) * 1000);
+  let backoffMs = Math.max(
+    MIN_BACKOFF_MS,
+    (Number.parseInt(backoffSecRaw ?? '2', 10) || 2) * 1000,
+  );
   let forkNext = 0;
 
   if (crashed || elapsedMs < FAST_FAIL_MS) {
@@ -209,7 +225,9 @@ export async function cmdTuiAfterExit(args: string[]): Promise<number> {
     if (provider.id === 'codex') {
       let writerConflict = false;
       try {
-        writerConflict = (await capturePane(m, name, 30)).includes('already has an active writer');
+        writerConflict = (await capturePane(m, name, 30)).includes(
+          'already has an active writer',
+        );
       } catch {
         writerConflict = false;
       }

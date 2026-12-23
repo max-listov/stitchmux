@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
+import { standIn } from './helpers/present.ts';
 
 // The whole path of `stitchmux accounts`: profiles found in a home folder, each asked of the vendor's own
 // program, the answers merged and printed — run as the real command, against stand-in programs.
@@ -93,13 +94,17 @@ for await (const chunk of Bun.stdin.stream()) {
 
 async function run(w: ReturnType<typeof world>, args: string[]) {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.STITCHMUX_CONFIG = w.config;
   env.STITCHMUX_STATE_DIR = w.state;
   env.HOME = w.home;
   delete env.CLAUDE_CONFIG_DIR;
   const proc = Bun.spawn(['bun', CLI, ...args], { env, stdout: 'pipe', stderr: 'pipe' });
-  const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+  const [stdout, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    proc.exited,
+  ]);
   return { stdout, code };
 }
 
@@ -107,7 +112,7 @@ test('one request names every account, with its windows, source and plan', async
   const w = world();
   const { stdout, code } = await run(w, ['accounts', '--local', '--refresh', '--json']);
   expect(code).toBe(0);
-  const answer = JSON.parse(stdout) as {
+  const answer = standIn<{
     accounts: {
       id: string;
       provider: string | null;
@@ -118,7 +123,7 @@ test('one request names every account, with its windows, source and plan', async
       limits: { source: string; windows: { key: string; percent: number }[] } | null;
     }[];
     problems: unknown[];
-  };
+  }>(JSON.parse(stdout));
   const byId = new Map(answer.accounts.map((a) => [a.id, a]));
   expect([...byId.keys()].sort()).toEqual([
     'chatgpt:agent-g@example.test',

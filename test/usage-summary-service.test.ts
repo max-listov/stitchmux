@@ -23,7 +23,10 @@ import { controlSocket } from '../src/control/transport/socketPath.ts';
 import { UsageStore } from '../src/usage/store.ts';
 import { UsageSummaryCache, usageSummaryCachePath } from '../src/usage/summary/cache.ts';
 import { discoverUsageRoots } from '../src/usage/summary/roots.ts';
-import { MachineUsageClosedError, MachineUsageService } from '../src/usage/summary/service.ts';
+import {
+  MachineUsageClosedError,
+  MachineUsageService,
+} from '../src/usage/summary/service.ts';
 import { classifyScanError } from '../src/usage/summary/walkAndRefresh.ts';
 import {
   MachineUsageBucketSchema,
@@ -34,6 +37,7 @@ import {
   UsageSourceReasonSchema,
 } from '../src/usage/summarySchema.ts';
 import { ReadOnlySqliteOpenError } from '../src/util/sqliteReadOnly.ts';
+import { standIn } from './helpers/present.ts';
 import { makeMachine } from './helpers.ts';
 
 const tempDirs: string[] = [];
@@ -127,7 +131,11 @@ test('MachineUsageService separates promptTier and costBasis, deduplicates disti
         message: {
           id: 'm1',
           model: 'claude-opus-5-5',
-          usage: { input_tokens: 1000, cache_read_input_tokens: 5000, output_tokens: 200 },
+          usage: {
+            input_tokens: 1000,
+            cache_read_input_tokens: 5000,
+            output_tokens: 200,
+          },
         },
       }),
       // Long-context (>200k prompt) unreported turn on next UTC day in same session
@@ -139,7 +147,11 @@ test('MachineUsageService separates promptTier and costBasis, deduplicates disti
         message: {
           id: 'm2',
           model: 'claude-opus-5-5',
-          usage: { input_tokens: 5000, cache_read_input_tokens: 210_000, output_tokens: 300 },
+          usage: {
+            input_tokens: 5000,
+            cache_read_input_tokens: 210_000,
+            output_tokens: 300,
+          },
         },
       }),
     ].join('\n'),
@@ -244,7 +256,9 @@ test('MachineUsageService separates promptTier and costBasis, deduplicates disti
     awaitRefresh: true,
   });
   expect(hourly.buckets.length).toBeGreaterThan(0);
-  expect(hourly.buckets.every((b) => b.hourStart?.endsWith(':00:00.000Z') === true)).toBe(true);
+  expect(hourly.buckets.every((b) => b.hourStart?.endsWith(':00:00.000Z') === true)).toBe(
+    true,
+  );
 
   // Explicit byte-budget truncation (never silent)
   const tiny = await svc.readSummary(
@@ -316,9 +330,14 @@ test('usage.summary over Unix control server enforces App Grant scope and profil
       appId: 'app-default',
       scope: 'owned-only',
     });
-    const defaultClient = createControlClient({ socket: sock, grantToken: defaultGrant.token });
+    const defaultClient = createControlClient({
+      socket: sock,
+      grantToken: defaultGrant.token,
+    });
     try {
-      await expect(defaultClient['usage.summary']({})).rejects.toThrow(/does not allow operation/);
+      await expect(defaultClient['usage.summary']({})).rejects.toThrow(
+        /does not allow operation/,
+      );
     } finally {
       await defaultClient.close();
     }
@@ -329,7 +348,10 @@ test('usage.summary over Unix control server enforces App Grant scope and profil
       scope: 'owned-only',
       operations: ['usage.summary'],
     });
-    const narrowClient = createControlClient({ socket: sock, grantToken: narrowGrant.token });
+    const narrowClient = createControlClient({
+      socket: sock,
+      grantToken: narrowGrant.token,
+    });
     try {
       await expect(narrowClient['usage.summary']({})).rejects.toThrow(/scope "all"/);
     } finally {
@@ -343,7 +365,10 @@ test('usage.summary over Unix control server enforces App Grant scope and profil
       operations: ['usage.summary'],
       profiles: ['claude:default'],
     });
-    const scopedClient = createControlClient({ socket: sock, grantToken: scopedAll.token });
+    const scopedClient = createControlClient({
+      socket: sock,
+      grantToken: scopedAll.token,
+    });
     try {
       const res = await scopedClient['usage.summary']({
         since: '2026-12-02T00:00:00.000Z',
@@ -617,12 +642,17 @@ test('MachineUsageSummary schemas enforce strict invariants, unattributed byte b
     providers: ['claude'],
     awaitRefresh: true,
   });
-  expect(tzRes.buckets.find((b) => b.model === 'claude-opus-5-5')?.day).toBe('2026-07-02');
-  expect(tzRes.buckets.find((b) => b.model === 'claude-sonnet-4-5')?.day).toBe('2026-12-01');
+  expect(tzRes.buckets.find((b) => b.model === 'claude-opus-5-5')?.day).toBe(
+    '2026-07-02',
+  );
+  expect(tzRes.buckets.find((b) => b.model === 'claude-sonnet-4-5')?.day).toBe(
+    '2026-12-01',
+  );
 
   // Warm cache hit must NOT re-scan or rewrite `updatedAt` for an unchanged settled file.
   const cacheProbe = new UsageSummaryCache(usageSummaryCachePath(host.stateDir));
-  const claudeFp = tzRes.sources.find((s) => s.profileLabel === 'default')?.fingerprint ?? '';
+  const claudeFp =
+    tzRes.sources.find((s) => s.profileLabel === 'default')?.fingerprint ?? '';
   const canonicalF1 = realpathSync(f1);
   const beforeRow = cacheProbe.listFilesForRoots([claudeFp]).get(canonicalF1);
   expect(beforeRow).toBeDefined();
@@ -699,18 +729,22 @@ test('MachineUsageSummary schemas enforce strict invariants, unattributed byte b
   expect(r2.status).toBe('rejected');
   if (r1.status === 'rejected') expect(r1.reason).toBeInstanceOf(MachineUsageClosedError);
   if (r2.status === 'rejected') expect(r2.reason).toBeInstanceOf(MachineUsageClosedError);
-  await expect(svc.readSummary(host.machine, { providers: ['claude'] })).rejects.toBeInstanceOf(
-    MachineUsageClosedError,
-  );
+  await expect(
+    svc.readSummary(host.machine, { providers: ['claude'] }),
+  ).rejects.toBeInstanceOf(MachineUsageClosedError);
 
   // Operation error mapping: caller AbortSignal -> CANCELLED; closed service -> UNAVAILABLE
   const opSvc = new MachineUsageService();
   services.push(opSvc);
-  const ops = usageOperations({
-    m: host.machine,
-    machineUsage: opSvc,
-    dependencies: {},
-  } as unknown as OperationContext);
+  const ops = usageOperations(
+    standIn<OperationContext>({
+      m: host.machine,
+      machineUsage: opSvc,
+      external: undefined,
+      reads: undefined,
+      dependencies: {},
+    }),
+  );
   const aborted = new AbortController();
   aborted.abort();
   await expect(
@@ -728,7 +762,9 @@ test('MachineUsageSummary schemas enforce strict invariants, unattributed byte b
 test('classifyScanError preserves too-large and parser version bump auto-rescans stale cached Claude/Antigravity files', async () => {
   expect(UsageSourceReasonSchema.parse('too-large')).toBe('too-large');
   expect(
-    classifyScanError(new ReadOnlySqliteOpenError('too-large', 'DB exceeds snapshot copy limit')),
+    classifyScanError(
+      new ReadOnlySqliteOpenError('too-large', 'DB exceeds snapshot copy limit'),
+    ),
   ).toBe('too-large');
 
   const host = makeIsolatedHost();
@@ -775,7 +811,12 @@ test('classifyScanError preserves too-large and parser version bump auto-rescans
         payload: {
           response_id: 'resp-upgrade-x',
           note: 'c\u2029d',
-          usage: { input_tokens: 44, cached_input_tokens: 4, output_tokens: 9, total_tokens: 53 },
+          usage: {
+            input_tokens: 44,
+            cached_input_tokens: 4,
+            output_tokens: 9,
+            total_tokens: 53,
+          },
         },
       }),
     ].join('\n')}\n`,
@@ -796,7 +837,8 @@ test('classifyScanError preserves too-large and parser version bump auto-rescans
     } while (v > 0);
     return Buffer.from(out);
   };
-  const pbV = (f: number, n: number) => Buffer.concat([encVarint((f << 3) | 0), encVarint(n)]);
+  const pbV = (f: number, n: number) =>
+    Buffer.concat([encVarint((f << 3) | 0), encVarint(n)]);
   const pbB = (f: number, data: Buffer | string) => {
     const buf = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
     return Buffer.concat([encVarint((f << 3) | 2), encVarint(buf.length), buf]);
@@ -804,7 +846,10 @@ test('classifyScanError preserves too-large and parser version bump auto-rescans
   const tsSec = Math.floor(Date.parse('2026-12-06T12:00:00.000Z') / 1000);
   const stepBlob = Buffer.concat([
     pbB(8, pbV(1, tsSec)),
-    pbB(9, Buffer.concat([pbV(1, 1535), pbV(2, 55), pbV(3, 15), pbB(11, 'ag-upgrade-1')])),
+    pbB(
+      9,
+      Buffer.concat([pbV(1, 1535), pbV(2, 55), pbV(3, 15), pbB(11, 'ag-upgrade-1')]),
+    ),
     pbB(24, pbV(1, 1535)),
   ]);
   agDb.query('INSERT INTO steps (idx, metadata) VALUES (?, ?)').run(0, stepBlob);
@@ -827,11 +872,13 @@ test('classifyScanError preserves too-large and parser version bump auto-rescans
     providers: ['claude', 'codex', 'antigravity'],
     awaitRefresh: true,
   });
-  const claudeFp = initial.sources.find((s) => s.provider === 'claude')?.fingerprint ?? '';
+  const claudeFp =
+    initial.sources.find((s) => s.provider === 'claude')?.fingerprint ?? '';
   const codexFp =
     initial.sources.find((s) => s.provider === 'codex' && s.profileLabel === 'default')
       ?.fingerprint ?? '';
-  const agFp = initial.sources.find((s) => s.provider === 'antigravity')?.fingerprint ?? '';
+  const agFp =
+    initial.sources.find((s) => s.provider === 'antigravity')?.fingerprint ?? '';
   const cache = new UsageSummaryCache(usageSummaryCachePath(host.stateDir));
   const cRow = cache.listFilesForRoots([claudeFp]).get(realpathSync(claudeFile));
   const xRow = cache.listFilesForRoots([codexFp]).get(realpathSync(codexFile));
@@ -904,14 +951,18 @@ test('classifyScanError preserves too-large and parser version bump auto-rescans
   });
   expect(upgraded.provisional).toBe(false);
   expect(upgraded.sources.find((s) => s.provider === 'claude')?.malformedRecords).toBe(0);
-  expect(upgraded.buckets.find((b) => b.provider === 'claude')?.totals.uncachedInputTokens).toBe(
-    77,
-  );
+  expect(
+    upgraded.buckets.find((b) => b.provider === 'claude')?.totals.uncachedInputTokens,
+  ).toBe(77);
   expect(
     upgraded.sources.find((s) => s.provider === 'codex' && s.profileLabel === 'default')
       ?.malformedRecords,
   ).toBe(0);
-  expect(upgraded.buckets.find((b) => b.provider === 'codex')?.totals.uncachedInputTokens).toBe(40);
+  expect(
+    upgraded.buckets.find((b) => b.provider === 'codex')?.totals.uncachedInputTokens,
+  ).toBe(40);
   expect(upgraded.buckets.some((b) => b.model === 'antigravity-model-1535')).toBe(false);
-  expect(upgraded.buckets.find((b) => b.provider === 'antigravity')?.model).toBe('gemini-4-neon');
+  expect(upgraded.buckets.find((b) => b.provider === 'antigravity')?.model).toBe(
+    'gemini-4-neon',
+  );
 });

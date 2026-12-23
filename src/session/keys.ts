@@ -26,7 +26,10 @@ export function menuRefusal(screen: string, text: string, name: string): string 
 }
 
 /** Why keys were not typed: the runtime has no composer, a menu is open, or nothing is running. */
-export type KeysRefusal = { reason: 'no-composer' | 'menu' | 'not-running'; message: string };
+export type KeysRefusal = {
+  reason: 'no-composer' | 'menu' | 'not-running';
+  message: string;
+};
 
 /**
  * Type text and Enter into a session's pane, and record that stitchmux did it.
@@ -50,7 +53,11 @@ export async function typeKeys(
         'with the control service `command` operation (`commands` lists what it offers).',
     };
   if (target.agent === 'claude') {
-    const refused = menuRefusal(await capturePaneScreen(m, name).catch(() => ''), text, name);
+    const refused = menuRefusal(
+      await capturePaneScreen(m, name).catch(() => ''),
+      text,
+      name,
+    );
     if (refused !== null) return { reason: 'menu', message: refused };
   }
   if (!(await sendKeysLiteral(m, name, text)))

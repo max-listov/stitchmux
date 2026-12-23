@@ -3,7 +3,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { formatChatInjection } from '../src/chat/format.ts';
-import { isAddressError, parseAddress, routeFor, selfAddress } from '../src/fleet/address.ts';
+import {
+  isAddressError,
+  parseAddress,
+  routeFor,
+  selfAddress,
+} from '../src/fleet/address.ts';
 import { SessionSchema } from '../src/session/schema.ts';
 import type { ChatMessage } from '../src/types.ts';
 import { shellJoin, shellQuote } from '../src/util/shellQuote.ts';
@@ -129,7 +134,9 @@ test('the reply command is offered only when this machine can actually route bac
     cli: 'stitchmux',
     reply: { replyable: false, reason: "unknown machine 'host-b'" },
   });
-  expect(noReply).toContain('stitchmux/codex@host-b:api#11111111-1111-4111-8111-111111111111');
+  expect(noReply).toContain(
+    'stitchmux/codex@host-b:api#11111111-1111-4111-8111-111111111111',
+  );
   expect(noReply).not.toContain('reply: stitchmux msg host-b:api');
 });
 
@@ -145,7 +152,9 @@ test('an unroutable sender is TOLD so — with the reason, and the channel that 
     cli: 'stitchmux',
     reply: { replyable: false, reason: "unknown machine 'host-b' — known: host-c" },
   });
-  expect(out).toContain("cannot reach host-b from here (unknown machine 'host-b' — known: host-c)");
+  expect(out).toContain(
+    "cannot reach host-b from here (unknown machine 'host-b' — known: host-c)",
+  );
   expect(out).toContain('stitchmux msg owner "<your reply>"');
 });
 
@@ -182,9 +191,13 @@ test('sub-verbs keep their word order across the remote transport: `chat on <nam
   try {
     const argv = join(root, 'argv');
     // The transport endpoint only captures what the real forwarder actually sent.
-    writeFileSync(join(root, 'ssh'), `#!/bin/sh\nprintf '%s\\n' "$@" > ${shellQuote(argv)}\n`, {
-      mode: 0o700,
-    });
+    writeFileSync(
+      join(root, 'ssh'),
+      `#!/bin/sh\nprintf '%s\\n' "$@" > ${shellQuote(argv)}\n`,
+      {
+        mode: 0o700,
+      },
+    );
     const module = join(import.meta.dir, '..', 'src', 'fleet', 'forward.ts');
     const m = makeMachine({ rcPrefix: 'host-a', fleet: { 'host-b': 'alias-b' } });
     for (const [verb, action] of [

@@ -1,6 +1,6 @@
 import { chatAckPath } from '../config/paths.ts';
 import type { ChatTarget, MachineConfig } from '../types.ts';
-import { appendJsonl, readJsonl } from '../util/jsonl.ts';
+import { appendJsonl, jsonlReader } from '../util/jsonl.ts';
 import { chatTargetKey } from './identity.ts';
 
 /** What became of a conditional message: it reached the pane, or it never will. All three suppress
@@ -13,26 +13,35 @@ export type AckOutcome = 'delivered' | 'cancelled' | 'undeliverable';
  *  hook must never wedge a session's ability to stop over a bad ack line. A later line wins, so a
  *  cancel racing a delivery settles on whichever actually happened last. */
 export function loadAcks(m: MachineConfig): Map<string, AckOutcome> {
-  return new Map(readJsonl(chatAckPath(m), ACKS));
+  return new Map(readAckRows(chatAckPath(m)));
 }
 
-export const ACKS = {
+const readAckRows = jsonlReader({
   label: 'chat ack log',
   // A best-effort dedup log, not authoritative history: a bad line is skipped, never thrown — the
   // hook must never wedge a session's ability to stop over one.
   badLine: 'skip',
   decode: (raw: unknown): [string, AckOutcome] | undefined => {
-    if (raw === null || typeof raw !== 'object' || !('id' in raw) || typeof raw.id !== 'string')
+    if (
+      raw === null ||
+      typeof raw !== 'object' ||
+      !('id' in raw) ||
+      typeof raw.id !== 'string'
+    )
       return undefined;
     const by = 'by' in raw ? raw.by : undefined;
     // Named explicitly, never by exclusion: a reason this build does not know is a delivery it
     // cannot attest, and reporting it as one would put a letter's fate in the log wrongly.
     return [
       raw.id,
-      by === 'cancel' ? 'cancelled' : by === 'undeliverable' ? 'undeliverable' : 'delivered',
+      by === 'cancel'
+        ? 'cancelled'
+        : by === 'undeliverable'
+          ? 'undeliverable'
+          : 'delivered',
     ];
   },
-} as const;
+});
 
 /** Set of message ids already resolved (defer channel), delivered or cancelled alike — which is
  *  what every delivery gate needs to know. Derived from the one reader above rather than parsed a
@@ -54,5 +63,10 @@ export function appendAck(
   by: 'hook' | 'daemon' | 'cancel' | 'undeliverable',
   to: ChatTarget,
 ): void {
-  appendJsonl(chatAckPath(m), { id, ts: new Date().toISOString(), by, to: chatTargetKey(to) });
+  appendJsonl(chatAckPath(m), {
+    id,
+    ts: new Date().toISOString(),
+    by,
+    to: chatTargetKey(to),
+  });
 }

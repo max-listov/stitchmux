@@ -5,6 +5,7 @@ import { InventorySnapshotSchema } from '../events/schema.ts';
 import { ModelReasonSchema } from '../monitoring/modelReasonSchema.ts';
 import { PlanLimitsSchema } from '../runtime/planLimitsSchema.ts';
 import { NativeAccountSchema } from '../runtime/projectionSchema.ts';
+import { OngoingWorkSchema } from '../session/ongoingSchema.ts';
 
 /*
  * The `list --json` / fleet row contract. Every persisted or remote shape has one schema; its type
@@ -48,6 +49,12 @@ export const ContextInfoSchema = z.object({
    * `model-limit`, and answering with it would be inventing the half that is missing.
    */
   window: z.enum(['model-limit', 'compaction-window']).nullable().default(null),
+  /**
+   * Why there is no number yet although nothing is missing: nothing has been answered in this
+   * conversation (`empty`), or it was compacted after its last answer (`compacted`). The next answer
+   * measures it. Absent when there is a number, or when nobody knows.
+   */
+  fresh: z.enum(['empty', 'compacted']).optional(),
 });
 
 export const ListItemSchema = z.object({
@@ -84,6 +91,9 @@ export const ListItemSchema = z.object({
   // Why `model` is null, or null whenever `model` is known. Defaults to null for peers that predate
   // this field so mixed-version fleet reads stay valid.
   modelReason: ModelReasonSchema.nullable().default(null),
+  // The reasoning effort a Claude session in a terminal is set to, as Claude itself reports it.
+  // Absent when the model takes none or nothing was reported.
+  effort: z.string().optional(),
   context: ContextInfoSchema,
   uptime: z.object({ text: z.string().nullable(), seconds: z.number().nullable() }),
   // What a restart would change for this session; empty = nothing (or launched before stamping).
@@ -113,6 +123,9 @@ export const ListItemSchema = z.object({
    * show as working without a counter rather than as a turn that began just now.
    */
   turnStartedAt: z.string().nullable().default(null),
+  /** What runs for this session outside its turn: commands left in the background, and named runs
+   *  with their progress. Absent for one that is not running, and for a peer too old to report it. */
+  ongoing: OngoingWorkSchema.optional(),
   /**
    * Which account this session runs on, for the runtimes that name one, and what it has spent.
    *
@@ -138,8 +151,12 @@ export const ListItemSchema = z.object({
    *  a session that will not boot is worse for a supervisor than one variable short — so this is how a
    *  reader finds out at all. Null = nothing declared. */
   envFile: z.object({ path: z.string(), present: z.boolean() }).nullable().default(null),
-  /** Operator-selected profile name. Older registrations can still use an env file. */
+  /** The profile the session runs under, by its name on that machine. Absent for a profile directory
+   *  that has no name there. */
   profile: z.string().optional(),
+  /** How that profile is shown: the label its machine gives it, else the account it is signed in as.
+   *  Absent when neither is known. */
+  profileLabel: z.string().optional(),
   createdAt: z.string().nullable(),
   lastMessage: TranscriptMessageSchema.nullable(),
   /**
@@ -219,6 +236,12 @@ export const MachineProfileSchema = z
     error: z.string().nullable().default(null),
     attemptedAt: z.string().nullable().default(null),
     home: z.string().nullable().default(null),
+    /** What its machine calls the profile, and how it is shown. */
+    name: z.string().optional(),
+    label: z.string().nullable().optional(),
+    /** When the subscription began and until when it is paid; null when the vendor does not say. */
+    subscribedAt: z.string().nullable().optional(),
+    paidUntil: z.string().nullable().optional(),
     sessions: z.array(z.string()).default([]),
     /** When the vendor says the profile's login ends; null when unsaid or from an older peer. */
     loginExpiresAt: z.string().nullable().optional(),
@@ -226,7 +249,6 @@ export const MachineProfileSchema = z
     signedOutAt: z.string().nullable().optional(),
   })
   .loose();
-export type MachineProfile = z.infer<typeof MachineProfileSchema>;
 
 export const ListJsonSchema = z.object({
   version: z.string(),

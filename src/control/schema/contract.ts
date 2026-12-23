@@ -1,5 +1,4 @@
-import { defineContract, type OperationEffect } from 'stitchkit/contract';
-import { z } from 'zod';
+import type { OperationEffect } from 'stitchkit/contract';
 import {
   ATTACHMENT_FINALIZE_CLIENT_TIMEOUT_MS,
   AttachmentReferenceOutputSchema,
@@ -21,6 +20,10 @@ import {
 } from '../../chat/messageOperationSchema.ts';
 import { SendReceiptSchema, SentListSchema } from '../../chat/sentLetterSchema.ts';
 import { ExactMessageResultSchema } from '../../context/exactMessageSchema.ts';
+import {
+  ControlHandoffReadSchema,
+  ControlHandoffResultSchema,
+} from '../../context/handoffSchema.ts';
 import { NativeForkRequestSchema } from '../../context/schema.ts';
 import {
   ApplicationAuthorityCapabilitiesSchema,
@@ -28,7 +31,10 @@ import {
   ApplicationAuthoritySchema,
   ApplicationAuthorityUpdateSchema,
 } from '../../delegation/applicationSchema.ts';
-import { DelegationCancelReceiptSchema, DelegationCancelSchema } from '../../delegation/schema.ts';
+import {
+  DelegationCancelReceiptSchema,
+  DelegationCancelSchema,
+} from '../../delegation/schema.ts';
 import {
   ExternalContentCapabilitiesSchema,
   ExternalContentReadSchema,
@@ -40,8 +46,15 @@ import {
   ExternalMessageResultSchema,
 } from '../../external/messageSchema.ts';
 import { FleetAnswerSchema } from '../../fleet/fleetSchema.ts';
-import { RuntimeCatalogInputSchema, RuntimeCatalogSchema } from '../../runtime/capabilities.ts';
+import {
+  RuntimeCatalogInputSchema,
+  RuntimeCatalogSchema,
+} from '../../runtime/capabilities.ts';
 import { WhoisAnswerSchema, WhoisListSchema } from '../../session/identitySchema.ts';
+import {
+  ProjectPictureReadSchema,
+  ProjectPictureResultSchema,
+} from '../../session/presentationSchema.ts';
 import {
   IdleProofSchema,
   PinReceiptSchema,
@@ -60,6 +73,10 @@ import {
   SteeringSelectorSchema,
 } from '../../steering/schema.ts';
 import {
+  MachineUsagePaceInputSchema,
+  MachineUsagePaceSchema,
+} from '../../usage/paceSchema.ts';
+import {
   UsageListResultSchema,
   UsageListSchema,
   UsageReadSchema,
@@ -73,12 +90,11 @@ import {
   ControlCompactSchema,
   ControlContextOperationReadSchema,
   ControlContextOperationResultSchema,
-  ControlHandoffReadSchema,
-  ControlHandoffResultSchema,
   ControlHistoryReadSchema,
   ControlHistoryResultSchema,
 } from './context.ts';
 import { ControlRowSchema, ControlSnapshotSchema, ControlTargetSchema } from './core.ts';
+import { defineContract, EmptyInputSchema } from './define.ts';
 import { ControlDirectoryReadSchema, ControlDirectoryResultSchema } from './directory.ts';
 import {
   ExternalAdoptReceiptSchema,
@@ -94,7 +110,8 @@ import {
   ControlKeysSchema,
   ControlMessageCancelReceiptSchema,
   ControlMessageCancelSchema,
-  ControlMessagePendingReadSchema,
+  ControlMessageNowReceiptSchema,
+  ControlMessageNowSchema,
   ControlMessagePendingResultSchema,
   ControlMessageReceiptSchema,
   ControlMessageSchema,
@@ -108,6 +125,8 @@ import {
   ControlNativeSnapshotSchema,
   ControlTranscriptReadSchema,
   ControlTranscriptResultSchema,
+  TranscriptImageReadSchema,
+  TranscriptImageResultSchema,
 } from './native.ts';
 import { performanceContract } from './performance.ts';
 import {
@@ -139,7 +158,11 @@ import {
   ControlWaitResultSchema,
   ControlWaitSchema,
 } from './runtimeOps.ts';
-import { SelectionReadSchema, SelectionResultSchema, SelectionUpdateSchema } from './selection.ts';
+import {
+  SelectionReadSchema,
+  SelectionResultSchema,
+  SelectionUpdateSchema,
+} from './selection.ts';
 import {
   ControlArchiveReceiptSchema,
   ControlCreateReceiptSchema,
@@ -149,6 +172,8 @@ import {
 } from './session.ts';
 import { SessionChatRequestSchema, SessionChatResponseSchema } from './sessionChat.ts';
 import {
+  TerminalModelReceiptSchema,
+  TerminalModelSchema,
   TerminalPromptReadSchema,
   TerminalPromptReceiptSchema,
   TerminalPromptRespondSchema,
@@ -211,6 +236,17 @@ export const controlContract = defineContract(
       tool: { name: 'terminal_respond' },
       timeout: 7_000,
     },
+    'terminal.model': {
+      method: 'POST',
+      path: '/terminal/model',
+      effect: 'write',
+      desc: 'Change the model of one terminal Claude session between its turns, leaving the default of new sessions as it is',
+      input: TerminalModelSchema,
+      output: TerminalModelReceiptSchema,
+      expose: ['HTTP', 'CLI', 'MCP'],
+      tool: { name: 'terminal_model' },
+      timeout: 30_000,
+    },
     'usage.read': {
       method: 'POST',
       path: '/usage',
@@ -247,6 +283,18 @@ export const controlContract = defineContract(
       timeout: 20_000,
       tool: { name: 'usage_summary' },
     },
+    'usage.pace': {
+      method: 'POST',
+      path: '/usage/pace',
+      effect: 'read',
+      desc: 'Read what a machine spent in the last hour, by the minute and by session, at published API prices',
+      input: MachineUsagePaceInputSchema,
+      output: MachineUsagePaceSchema,
+      idempotent: true,
+      expose: ['HTTP', 'CLI', 'MCP'],
+      timeout: 20_000,
+      tool: { name: 'usage_pace' },
+    },
     'identity.whois': {
       method: 'POST',
       path: '/identity/whois',
@@ -275,7 +323,7 @@ export const controlContract = defineContract(
       method: 'POST',
       path: '/chat/log',
       effect: 'read',
-      desc: 'The newest letters received and sent, of this machine or merged across the fleet in time order; a machine that did not answer is named',
+      desc: 'The newest letters received and sent, or those up to a moment, of this machine or merged across the fleet in time order, all or between two sessions; a machine that did not answer is named',
       input: ChatLogReadSchema,
       output: LogPayloadSchema,
       idempotent: true,
@@ -288,7 +336,7 @@ export const controlContract = defineContract(
       path: '/fleet/list',
       effect: 'read',
       desc: 'Every session on every fleet machine with its state, the release each machine runs and the accounts they spend on; a machine that did not answer is a row that says why',
-      input: z.object({}).strict(),
+      input: EmptyInputSchema,
       output: FleetAnswerSchema,
       idempotent: true,
       expose: ['HTTP', 'CLI', 'MCP'],
@@ -307,6 +355,16 @@ export const controlContract = defineContract(
       // Another machine's message is read there: the hop is inside this budget.
       timeout: 30_000,
       tool: { name: 'read_message' },
+    },
+    'project.picture': {
+      method: 'POST',
+      path: '/project/picture',
+      effect: 'read',
+      desc: "The picture of a session's project, by the digest its identity names; another machine's is read by that machine's daemon",
+      input: ProjectPictureReadSchema,
+      output: ProjectPictureResultSchema,
+      idempotent: true,
+      timeout: 30_000,
     },
     'letter.list': {
       method: 'POST',
@@ -394,6 +452,15 @@ export const controlContract = defineContract(
       output: ControlMessageCancelReceiptSchema,
       idempotent: true,
     },
+    'message.now': {
+      method: 'POST',
+      path: '/message/now',
+      effect: 'write',
+      desc: 'Have one waiting letter read now instead of at the end of the turn',
+      input: ControlMessageNowSchema,
+      output: ControlMessageNowReceiptSchema,
+      idempotent: true,
+    },
     'message.operation': {
       method: 'POST',
       path: '/message/operation',
@@ -408,7 +475,7 @@ export const controlContract = defineContract(
       path: '/message/pending',
       effect: 'read',
       desc: 'List undelivered and uncancelled pending messages for one managed session in planned delivery order',
-      input: ControlMessagePendingReadSchema,
+      input: ControlTargetSchema,
       output: ControlMessagePendingResultSchema,
       idempotent: true,
     },
@@ -421,6 +488,16 @@ export const controlContract = defineContract(
       output: ControlTranscriptResultSchema,
       idempotent: true,
       timeout: 7_000,
+    },
+    'transcript.image': {
+      method: 'POST',
+      path: '/transcript/image',
+      effect: 'read',
+      desc: "A picture of a session's conversation, by the address its message gives; another machine's is read by that machine's daemon",
+      input: TranscriptImageReadSchema,
+      output: TranscriptImageResultSchema,
+      idempotent: true,
+      timeout: 30_000,
     },
     'history.read': {
       method: 'POST',
@@ -464,7 +541,7 @@ export const controlContract = defineContract(
       method: 'POST',
       path: '/delegation/application/capabilities',
       effect: 'read',
-      input: z.object({}).strict(),
+      input: EmptyInputSchema,
       output: ApplicationAuthorityCapabilitiesSchema,
       idempotent: true,
       timeout: 7000,
@@ -884,7 +961,7 @@ export const controlContract = defineContract(
       method: 'POST',
       path: '/commands',
       effect: 'read',
-      desc: 'Read the slash commands this session runtime offers',
+      desc: 'Read the slash commands this session offers; those of a terminal Claude session are typed there, not run with command.run',
       expose: ['HTTP', 'CLI', 'MCP'],
       idempotent: true,
       input: ControlCommandsReadSchema,
@@ -1017,6 +1094,7 @@ type UndeclaredEffect = {
 }[keyof typeof controlContract.endpoints];
 // Every operation says whether it reads or writes: one that says nothing is
 // named by the compiler here, instead of a transport guessing.
+// unused-export: a check the compiler makes; no code reads it.
 export const everyOperationDeclaresItsEffect: [UndeclaredEffect] extends [never]
   ? true
   : UndeclaredEffect = true;

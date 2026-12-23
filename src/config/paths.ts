@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { processEnv } from '../env.ts';
 import type { MachineConfig } from '../types.ts';
 import { HOME } from '../util/home.ts';
 
@@ -29,8 +30,13 @@ import { HOME } from '../util/home.ts';
  * loads it, and a `bun test` started from another directory does not. That run once deleted the
  * operator's installed app. `bun test` sets `NODE_ENV=test`; the preload sets `STITCHMUX_TEST_HOME`.
  * One without the other is a test run aimed at the real directories: refuse before any path exists.
+ * The built command is not such a run: another project's tests may well call it, and mean it.
  */
-if (process.env.NODE_ENV === 'test' && process.env.STITCHMUX_TEST_HOME === undefined)
+if (
+  import.meta.url.endsWith('.ts') &&
+  processEnv.NODE_ENV === 'test' &&
+  processEnv.STITCHMUX_TEST_HOME === undefined
+)
   throw new Error(
     'stitchmux paths were loaded by a test run without test/preload.ts — run `bun test` from the repository root',
   );
@@ -44,10 +50,10 @@ export function xdgRoot(envValue: string | undefined, fallback: string): string 
 /** Durable: the registry, the chat ledger and its cursors, the outbox, per-session status, the log.
  *  `STITCHMUX_STATE_DIR` is the single knob an isolated instance flips to get its own. */
 export const DEFAULT_STATE_DIR = join(
-  xdgRoot(process.env.XDG_STATE_HOME, join(HOME, '.local', 'state')),
+  xdgRoot(processEnv.XDG_STATE_HOME, join(HOME, '.local', 'state')),
   'stitchmux',
 );
-export const STATE_DIR: string = process.env.STITCHMUX_STATE_DIR ?? DEFAULT_STATE_DIR;
+export const STATE_DIR: string = processEnv.STITCHMUX_STATE_DIR ?? DEFAULT_STATE_DIR;
 
 /** Durable: the code itself. The bundle used to live in the cache root under the reasoning that
  *  losing it "costs exactly one `stitchmux update`". That reasoning was wrong in a way only an incident
@@ -56,22 +62,22 @@ export const STATE_DIR: string = process.env.STITCHMUX_STATE_DIR ?? DEFAULT_STAT
  *  alive only as an already-loaded process. A directory whose contract invites deletion must not hold
  *  the one artifact that deletion makes unrecoverable. */
 export const DEFAULT_DATA_DIR = join(
-  xdgRoot(process.env.XDG_DATA_HOME, join(HOME, '.local', 'share')),
+  xdgRoot(processEnv.XDG_DATA_HOME, join(HOME, '.local', 'share')),
   'stitchmux',
 );
-export const DATA_DIR: string = process.env.STITCHMUX_DATA_DIR ?? DEFAULT_DATA_DIR;
+export const DATA_DIR: string = processEnv.STITCHMUX_DATA_DIR ?? DEFAULT_DATA_DIR;
 
 /** Disposable: a locally staged build and downloaded releases. Both are re-derivable WITHOUT the
  *  tool being intact — a stage command or a fresh download — so deleting them really does cost
  *  nothing but time. */
 export const DEFAULT_CACHE_DIR = join(
-  xdgRoot(process.env.XDG_CACHE_HOME, join(HOME, '.cache')),
+  xdgRoot(processEnv.XDG_CACHE_HOME, join(HOME, '.cache')),
   'stitchmux',
 );
-export const CACHE_DIR: string = process.env.STITCHMUX_CACHE_DIR ?? DEFAULT_CACHE_DIR;
+export const CACHE_DIR: string = processEnv.STITCHMUX_CACHE_DIR ?? DEFAULT_CACHE_DIR;
 
 export const DEFAULT_CONFIG_PATH = join(
-  xdgRoot(process.env.XDG_CONFIG_HOME, join(HOME, '.config')),
+  xdgRoot(processEnv.XDG_CONFIG_HOME, join(HOME, '.config')),
   'stitchmux',
   'machine.json',
 );
@@ -90,8 +96,6 @@ export const NATIVE_BACKEND_DIR = join(DATA_DIR, 'native');
 export const STAGED_BUNDLE = join(CACHE_DIR, 'staged', 'stitchmux.js');
 /** A published release (bundle + manifest) the daemon pulls from the configured release URL. */
 export const RELEASES_DIR = join(CACHE_DIR, 'releases');
-export const RELEASE_BUNDLE = join(RELEASES_DIR, 'stitchmux.js');
-export const RELEASE_MANIFEST = join(RELEASES_DIR, 'release.json');
 
 // ── state: what must survive ─────────────────────────────────────────────────────────────────────
 
@@ -117,20 +121,29 @@ export const STATUS_DIR = join(STATE_DIR, 'status');
 // where the PATH says it is not live.
 // The registry keeps its canonical path too: strict parsing now requires every row to carry
 // agent+UUID, so an implicit older row fails loudly instead of making the fleet disappear on upgrade.
-export const sessionsPath = (m: MachineConfig): string => join(m.stateDir, 'sessions.jsonl');
+export const sessionsPath = (m: MachineConfig): string =>
+  join(m.stateDir, 'sessions.jsonl');
 export const pendingSessionsPath = (m: MachineConfig): string =>
   join(m.stateDir, 'pending-sessions.json');
 export const sessionRegistryLockPath = (m: MachineConfig): string =>
   join(m.stateDir, 'sessions.lock');
 export const lifecycleBlockPath = (m: MachineConfig, name: string): string =>
   join(m.stateDir, 'lifecycle-blocks', `${name}.json`);
-export const chatLedgerPath = (m: MachineConfig): string => join(m.stateDir, 'chat.jsonl');
-export const chatCursorsPath = (m: MachineConfig): string => join(m.stateDir, 'chat-cursors.json');
-export const chatAckPath = (m: MachineConfig): string => join(m.stateDir, 'chat-ack.jsonl');
+export const chatLedgerPath = (m: MachineConfig): string =>
+  join(m.stateDir, 'chat.jsonl');
+export const chatCursorsPath = (m: MachineConfig): string =>
+  join(m.stateDir, 'chat-cursors.json');
+export const chatAckPath = (m: MachineConfig): string =>
+  join(m.stateDir, 'chat-ack.jsonl');
+/** Letters their senders asked to have read now instead of at the end of a turn. */
+export const chatHurryPath = (m: MachineConfig): string =>
+  join(m.stateDir, 'chat-hurry.jsonl');
 export const outboxPath = (m: MachineConfig): string => join(m.stateDir, 'outbox.jsonl');
 /** Which way each peer was last reached — advisory, so a held route is logged on change only. */
-export const routeStatePath = (m: MachineConfig): string => join(m.stateDir, 'route-state.json');
-export const outboxAckPath = (m: MachineConfig): string => join(m.stateDir, 'outbox-ack.jsonl');
+export const routeStatePath = (m: MachineConfig): string =>
+  join(m.stateDir, 'route-state.json');
+export const outboxAckPath = (m: MachineConfig): string =>
+  join(m.stateDir, 'outbox-ack.jsonl');
 /** The session event feed — what HAPPENED, as opposed to what IS. Rotated like the log, because it
  *  is a stream with no natural end, and read by outside surfaces that must not have to know the
  *  file layout (that is what `stitchmux events` is for). */

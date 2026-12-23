@@ -1,6 +1,6 @@
 ---
-title: Codex остаётся per-session process TUI provider
-description: stitchmux сохраняет обычный Codex TUI как production driver; внешний App Server остаётся versioned research boundary до production support
+title: Codex remains a per-session process TUI provider
+description: stitchmux keeps the ordinary Codex TUI as the production driver; the external App Server remains a versioned research boundary until it is production-supported
 type: decision
 status: active
 created: 2026-08-10
@@ -8,105 +8,105 @@ updated: 2026-08-10
 tags: [codex, app-server, tui, ownership, persistence]
 ---
 
-# Codex остаётся per-session process TUI provider
+# Codex remains a per-session process TUI provider
 
-## Контекст
+## Context
 
-Codex CLI `0.147.0` содержит публичный App Server protocol, remote TUI и persistent thread store.
-При этом обычный Codex TUI уже использует App Server **in-process**: вопрос не в том, использовать ли
-эти внутренние primitives, а в том, должен ли stitchmux заменить один интерактивный CLI-процесс на
-внешний App Server с отдельным remote TUI и control client.
+Codex CLI `0.147.0` contains a public App Server protocol, a remote TUI and a persistent thread store.
+At the same time the ordinary Codex TUI already uses the App Server **in-process**: the question is not whether to use
+these internal primitives, but whether stitchmux should replace one interactive CLI process with an
+external App Server with a separate remote TUI and control client.
 
-Официальная документация описывает App Server как JSON-RPC integration surface. CLI помечает
-команду `app-server`, `--remote` и `remote-control` experimental; документация отдельно называет
-WebSocket transport experimental и production-unsupported. Stdio/unix и stable methods
-документированы, но end-to-end remote TUI runtime не имеет доказанной production maturity.
-Generated stable schema — surface с отфильтрованными experimental methods/fields; experimental
-runtime calls дополнительно требуют `initialize.capabilities.experimentalApi`. Ни одно из этих
-понятий само по себе не является production guarantee.
+The official documentation describes the App Server as a JSON-RPC integration surface. The CLI marks the
+`app-server` command, `--remote` and `remote-control` as experimental; the documentation separately calls the
+WebSocket transport experimental and production-unsupported. Stdio/unix and the stable methods are
+documented, but the end-to-end remote TUI runtime has no proven production maturity.
+The generated stable schema is a surface with the experimental methods/fields filtered out; experimental
+runtime calls additionally require `initialize.capabilities.experimentalApi`. None of these
+notions is a production guarantee by itself.
 
-## Факты версии 0.147.0
+## Facts of version 0.147.0
 
-- Обычный TUI запускает `InProcessAppServerClient`; remote TUI подключает
-  `RemoteAppServerClient`. Это один protocol с разной process boundary.
-- `thread/list` без `sourceKinds` возвращает только interactive origins (`cli`, `vscode`). Source
-  описывает происхождение thread, но не provider stitchmux, не владельца writer и не адрес получателя.
-- `thread.status` и `thread/loaded/list` отражают память конкретного App Server. `notLoaded` не
-  означает, что внешний writer отсутствует.
-- Writer защищён cross-process file lock. Изолированный probe подтвердил: второй App Server видит
-  persisted thread как `notLoaded`, но `thread/resume` получает `already has an active writer`;
-  после завершения владельца тот же UUID успешно resume.
-- До первого turn `thread/start` уже создаёт live runtime identity, но rollout ещё не существует:
-  другой процесс получает `no rollout found`. Значит registry reconciliation нельзя строить только
-  на немедленном поиске JSONL.
-- Version-matched schema обязательна. Например, web-пример использует camel-case sandbox value,
-  тогда как binary `0.147.0` принимает CLI-style `read-only | workspace-write |
+- The ordinary TUI starts an `InProcessAppServerClient`; the remote TUI connects a
+  `RemoteAppServerClient`. This is one protocol with a different process boundary.
+- `thread/list` without `sourceKinds` returns only interactive origins (`cli`, `vscode`). The source
+  describes the origin of a thread, but not the stitchmux provider, not the writer's owner and not the recipient's address.
+- `thread.status` and `thread/loaded/list` reflect the memory of a specific App Server. `notLoaded` does not
+  mean that an external writer is absent.
+- The writer is protected by a cross-process file lock. An isolated probe confirmed: a second App Server sees a
+  persisted thread as `notLoaded`, but `thread/resume` gets `already has an active writer`;
+  after the owner exits, the same UUID resumes successfully.
+- Before the first turn, `thread/start` already creates a live runtime identity, but the rollout does not exist yet:
+  another process gets `no rollout found`. So registry reconciliation cannot be built only
+  on an immediate JSONL lookup.
+- A version-matched schema is mandatory. For example, the web example uses a camel-case sandbox value,
+  whereas the `0.147.0` binary accepts the CLI-style `read-only | workspace-write |
   danger-full-access`.
-- Desktop task tools не являются свойством standalone App Server. Built-in methods,
-  config-backed MCP/plugins, experimental client dynamic tools и Desktop-host injected tools —
-  разные capability sources.
+- Desktop task tools are not a property of the standalone App Server. Built-in methods,
+  config-backed MCP/plugins, experimental client dynamic tools and Desktop-host injected tools are
+  different capability sources.
 
-Воспроизводимый probe: `bun scripts/codex-app-server-probe.ts`. Он использует временный
-`CODEX_HOME`/workspace, копирует только auth во временную директорию, делает один синтетический turn
-без tools и полностью удаляет временный state.
+A reproducible probe: `bun scripts/codex-app-server-probe.ts`. It uses a temporary
+`CODEX_HOME`/workspace, copies only auth into a temporary directory, makes one synthetic turn
+without tools and fully deletes the temporary state.
 
-## Решение
+## Decision
 
-Production driver остаётся **одним обычным Codex TUI process на одну managed stitchmux session** под
-tmux. stitchmux не запускает shared/per-session external App Server, не подключает второй mutating
-protocol client и не использует внутренний Desktop control socket.
+The production driver remains **one ordinary Codex TUI process per managed stitchmux session** under
+tmux. stitchmux does not start a shared/per-session external App Server, does not attach a second mutating
+protocol client and does not use the internal Desktop control socket.
 
-Источники правды разделены так:
+The sources of truth are divided as follows:
 
-| Сущность | Источник правды |
+| Entity | Source of truth |
 |---|---|
-| stitchmux identity | registry record: `agent + machine + session name` |
-| Codex thread identity | однозначно reconciled Codex UUID в registry; placeholder до reconcile не является identity |
-| Беседа, модель, токены, activity | persisted Codex rollout JSONL через provider adapter |
-| Live TUI state | pane scanner конкретного managed process |
-| Writer ownership | atomic admission при фактическом `thread/resume`; discovery — только advisory |
-| Runtime source (`cli`, `vscode`, `appServer`) | origin metadata, не routing key и не ownership proof |
+| stitchmux identity | the registry record: `agent + machine + session name` |
+| Codex thread identity | the unambiguously reconciled Codex UUID in the registry; a placeholder before reconciliation is not an identity |
+| Conversation, model, tokens, activity | the persisted Codex rollout JSONL via the provider adapter |
+| Live TUI state | the pane scanner of the specific managed process |
+| Writer ownership | atomic admission at the actual `thread/resume`; discovery is advisory only |
+| Runtime source (`cli`, `vscode`, `appServer`) | origin metadata, not a routing key and not ownership proof |
 
-Process TUI сохраняет per-session environment (`STITCHMUX_SESSION`), flags, cwd, root guard,
-management prompt, subscription auth, slash commands и существующий daemon→tmux self-heal без
-нового failure domain.
+The process TUI keeps the per-session environment (`STITCHMUX_SESSION`), flags, cwd, root guard,
+management prompt, subscription auth, slash commands and the existing daemon→tmux self-heal without a
+new failure domain.
 
-Успешный `thread/resume` самим будущим managed Codex process — единственный authoritative
-ownership transition: cross-process lock делает его атомарным. Любой отдельный read-only precheck
-имеет TOCTOU и не разрешает takeover. Conflict означает rollback pending pane/registry change без
-повторной попытки и без полузарегистрированной session; после остановки владельца takeover всё равно
-завершается тем же atomic resume.
+A successful `thread/resume` by the future managed Codex process itself is the only authoritative
+ownership transition: the cross-process lock makes it atomic. Any separate read-only precheck
+has a TOCTOU and does not permit takeover. A conflict means rolling back the pending pane/registry change without
+a retry and without a half-registered session; after the owner stops, takeover still
+completes with the same atomic resume.
 
-Текущий first-launch reconciler выбирает newest rollout по cwd/mtime и поэтому не различает два
-одновременных старта в одном cwd. Это открытая lifecycle boundary: cwd/mtime запрещены как identity,
-а placeholder UUID не становится authoritative до provider-correlated reconciliation.
+The current first-launch reconciler picks the newest rollout by cwd/mtime and therefore does not distinguish two
+simultaneous starts in one cwd. This is an open lifecycle boundary: cwd/mtime are forbidden as an identity,
+and a placeholder UUID does not become authoritative until provider-correlated reconciliation.
 
-## Отклонённые варианты
+## Rejected options
 
-### Один внешний App Server на машину
+### One external App Server per machine
 
-Отклонён: общий failure domain и Code Mode host, а process-level env не доказывает отдельную
-`STITCHMUX_SESSION` identity для каждого thread. Один restart затрагивает весь Codex-флот машины.
+Rejected: a shared failure domain and Code Mode host, and process-level env does not prove a separate
+`STITCHMUX_SESSION` identity for each thread. One restart affects the machine's entire Codex fleet.
 
-### Один внешний App Server на session + remote TUI
+### One external App Server per session + remote TUI
 
-Отклонён сейчас: сохраняет изоляцию, но добавляет sidecar/process supervision и reconnect protocol
-на production-unsupported boundary без необходимой stitchmux функции, которой нет у обычного TUI.
+Rejected for now: it keeps isolation, but adds sidecar/process supervision and a reconnect protocol
+on a production-unsupported boundary without a needed stitchmux function that the ordinary TUI lacks.
 
-### Hybrid: обычный TUI writer + внешний mutating client
+### Hybrid: an ordinary TUI writer + an external mutating client
 
-Отклонён: два mutation-capable владельца нарушают single-writer invariant. stitchmux read-only observer
-не должен вызывать `thread/resume`, `turn/start`, `turn/steer` или `thread/inject_items`.
+Rejected: two mutation-capable owners violate the single-writer invariant. A stitchmux read-only observer
+must not call `thread/resume`, `turn/start`, `turn/steer` or `thread/inject_items`.
 
-## Последствия
+## Consequences
 
-- Codex chat по-прежнему требует доказанный TUI detector; App Server не используется как shortcut
-  вокруг partial input, approval/menu и human composer.
-- External discovery может читать persisted metadata, но `notLoaded`, mtime и source никогда не
-  разрешают takeover. Оно advisory; ownership доказывает только atomic resume будущего managed
-  process, а до его успеха registry не меняется.
-- App Server остаётся future boundary. Решение пересматривается, когда OpenAI объявит внешний
-  runtime production-supported и versioned probes докажут remote TUI parity, per-thread identity,
-  reconnect semantics и один writer.
-- Официальный contract: [Codex App Server](https://learn.chatgpt.com/docs/app-server). Source для
-  сверки версии: `openai/codex`, `codex-rs/app-server*`, `thread-store` и `tui`.
+- Codex chat still requires a proven TUI detector; the App Server is not used as a shortcut
+  around partial input, approval/menu and the human composer.
+- External discovery may read persisted metadata, but `notLoaded`, mtime and source never
+  permit takeover. It is advisory; ownership is proven only by the atomic resume of the future managed
+  process, and until it succeeds the registry does not change.
+- The App Server remains a future boundary. The decision is revisited when OpenAI declares the external
+  runtime production-supported and versioned probes prove remote TUI parity, per-thread identity,
+  reconnect semantics and a single writer.
+- The official contract: [Codex App Server](https://learn.chatgpt.com/docs/app-server). Sources for
+  version cross-checking: `openai/codex`, `codex-rs/app-server*`, `thread-store` and `tui`.

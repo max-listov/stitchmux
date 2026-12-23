@@ -2,9 +2,18 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { agentPaneTarget, listAgentLiveness, openAuxWindow } from '../src/tmux/agentPane.ts';
+import {
+  agentPaneTarget,
+  listAgentLiveness,
+  openAuxWindow,
+} from '../src/tmux/agentPane.ts';
 import { tmuxArgv } from '../src/tmux/argv.ts';
-import { capturePane, newSession, sendKeysLiteral, setOption } from '../src/tmux/tmux.ts';
+import {
+  capturePane,
+  newTmuxSession,
+  sendKeysLiteral,
+  setOption,
+} from '../src/tmux/tmux.ts';
 import type { MachineConfig } from '../src/types.ts';
 import { makeMachine, makeSession } from './helpers.ts';
 
@@ -46,7 +55,7 @@ const tmux = (m: MachineConfig, ...args: string[]): string =>
 
 test('a dead agent pane is dead: nothing is typed into the window beside it, and heal sees it', async () => {
   const { m, dir } = server();
-  await newSession(m, 'agent-a', dir, ['sleep', '300']);
+  await newTmuxSession(m, 'agent-a', dir, ['sleep', '300']);
   const agent = await agentPaneTarget(m, 'agent-a');
   expect(agent).toMatch(/^%\d+$/);
   const aux = await openAuxWindow(m, 'agent-a', dir);
@@ -62,13 +71,15 @@ test('a dead agent pane is dead: nothing is typed into the window beside it, and
   expect(after.agentGone.has('agent-a')).toBe(true);
   expect(await sendKeysLiteral(m, 'agent-a', 'for the agent only')).toBe(false);
   await Bun.sleep(100);
-  expect(tmux(m, 'capture-pane', '-p', '-t', aux.paneId)).not.toContain('for the agent only');
+  expect(tmux(m, 'capture-pane', '-p', '-t', aux.paneId)).not.toContain(
+    'for the agent only',
+  );
   expect(await capturePane(m, 'agent-a', 10)).toBe('');
 });
 
 test('session options reach the session', async () => {
   const { m, dir } = server();
-  await newSession(m, 'agent-a', dir, ['sleep', '300']);
+  await newTmuxSession(m, 'agent-a', dir, ['sleep', '300']);
   await setOption(m, 'agent-a', 'history-limit', '12345');
   expect(tmux(m, 'show-options', '-v', '-t', '=agent-a:', 'history-limit')).toBe('12345');
 });
@@ -78,12 +89,14 @@ test('a session created before the id was recorded is given it when it has one p
   tmux(m, 'new-session', '-d', '-s', 'agent-old', '-c', dir, '--', 'sleep', '300');
   const only = tmux(m, 'list-panes', '-t', '=agent-old', '-F', '#{pane_id}');
   expect(await agentPaneTarget(m, 'agent-old')).toBe(only);
-  expect(tmux(m, 'show-options', '-v', '-t', '=agent-old:', '@stitchmux-agent-pane')).toBe(only);
+  expect(
+    tmux(m, 'show-options', '-v', '-t', '=agent-old:', '@stitchmux-agent-pane'),
+  ).toBe(only);
 });
 
 test('stitchmux window opens beside a registered running session and declares where', async () => {
   const { m, dir } = server();
-  await newSession(m, 'agent-a', dir, ['sleep', '300']);
+  await newTmuxSession(m, 'agent-a', dir, ['sleep', '300']);
   const configPath = join(dir, 'machine.json');
   writeFileSync(configPath, `${JSON.stringify(m)}\n`);
   writeFileSync(
@@ -91,12 +104,18 @@ test('stitchmux window opens beside a registered running session and declares wh
     `# v2\n${JSON.stringify(makeSession({ name: 'agent-a', dir }))}\n`,
   );
   const run = async (...args: string[]) => {
-    const proc = Bun.spawn(['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), ...args], {
-      env: { ...process.env, STITCHMUX_CONFIG: configPath, STITCHMUX_STATE_DIR: dir },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+    const proc = Bun.spawn(
+      ['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), ...args],
+      {
+        env: { ...process.env, STITCHMUX_CONFIG: configPath, STITCHMUX_STATE_DIR: dir },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      },
+    );
+    const [out, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      proc.exited,
+    ]);
     return { out, code };
   };
   const opened = await run('window', 'agent-a', '--json');
@@ -107,8 +126,8 @@ test('stitchmux window opens beside a registered running session and declares wh
     tmux: { socket: m.tmuxSocket, session: 'agent-a' },
     lifetime: 'session',
   });
-  expect(tmux(m, 'list-panes', '-s', '-t', '=agent-a', '-F', '#{pane_id}').split('\n')).toContain(
-    answer.window.paneId,
-  );
+  expect(
+    tmux(m, 'list-panes', '-s', '-t', '=agent-a', '-F', '#{pane_id}').split('\n'),
+  ).toContain(answer.window.paneId);
   expect((await run('window', 'agent-z')).code).toBe(3);
 });

@@ -1,10 +1,18 @@
-import { defineContract } from 'stitchkit/contract';
 import { LOG_FRAME_MAX_BYTES, LogFrameSchema } from '../../chat/feedSchema.ts';
-import { EXTERNAL_MAX_BYTES, ExternalStatusSnapshotSchema } from '../../external/residentSchema.ts';
+import { TranscriptEventSchema } from '../../context/transcriptEventSchema.ts';
+import {
+  EXTERNAL_MAX_BYTES,
+  ExternalStatusSnapshotSchema,
+} from '../../external/residentSchema.ts';
 import { WhoisEventSchema } from '../../session/identitySchema.ts';
 import { ACCOUNT_WATCH_MAX_BYTES, AccountWatchSnapshotSchema } from '../host/schema.ts';
 import { CONTROL_MAX_BYTES, ControlSnapshotSchema } from './core.ts';
-import { ControlNativeReadSchema, ControlNativeSnapshotSchema } from './native.ts';
+import { defineContract } from './define.ts';
+import {
+  ControlNativeReadSchema,
+  ControlNativeSnapshotSchema,
+  ControlTranscriptWatchSchema,
+} from './native.ts';
 import { ChatFollowReadSchema, IdentityListReadSchema } from './reading.ts';
 import { searchContract } from './searchContract.ts';
 
@@ -53,6 +61,19 @@ export const controlEventsContract = defineContract(
         item: ControlNativeSnapshotSchema,
         format: 'ndjson',
         maxFrameBytes: CONTROL_MAX_BYTES + 1024,
+        heartbeatMs: 2000,
+      },
+    },
+    watchTranscript: {
+      method: 'POST',
+      path: '/transcript',
+      desc: "A session's stored conversation, on any machine of the fleet: its recent end once, then each message that is new or says something else now. Earlier ones are read with transcript.read",
+      input: ControlTranscriptWatchSchema,
+      stream: {
+        item: TranscriptEventSchema,
+        format: 'ndjson',
+        // A frame holds a mebibyte of messages, or one message of any length the limits allow.
+        maxFrameBytes: 8 * 1024 * 1024,
         heartbeatMs: 2000,
       },
     },

@@ -14,7 +14,9 @@ import {
   stableJson,
   tomlTableDigest,
 } from '../src/agent/launch/launchInputs.ts';
-import { type LaunchStamp, staleReasons } from '../src/agent/launch/launchStamp.ts';
+import { staleReasons } from '../src/agent/launch/launchStamp.ts';
+import type { LaunchStamp } from '../src/agent/launch/launchStampSchema.ts';
+import { RACY_WINDOW_MS } from '../src/util/fileStamp.ts';
 
 // The blind spot these cover, measured: a global rule set changed, every session on the fleet was
 // running yesterday's rules, and RESTART was blank for all of them. The only remedy left was bouncing
@@ -36,7 +38,10 @@ const write = (rel: string, text: string): string => {
 // ── a rule set is a file PLUS what it pulls in ───────────────────────────────────────────────────
 
 test('a rule set expands its imports, machine-specific ones included', () => {
-  const entry = write('rules/GLOBAL.md', 'base rules\n@./machine.md\n@../shared/team.md\n');
+  const entry = write(
+    'rules/GLOBAL.md',
+    'base rules\n@./machine.md\n@../shared/team.md\n',
+  );
   write('rules/machine.md', 'this machine only');
   write('shared/team.md', 'team rules');
   const files = ruleSetFiles(entry);
@@ -107,15 +112,23 @@ test('an MCP table digest ignores everything else in the file it lives in', () =
 });
 
 test('an MCP table digest DOES move when a server is added', () => {
-  const path = write('cfg2/config.json', JSON.stringify({ mcpServers: { a: { command: 'x' } } }));
+  const path = write(
+    'cfg2/config.json',
+    JSON.stringify({ mcpServers: { a: { command: 'x' } } }),
+  );
   const before = jsonFieldDigest(path, 'mcpServers');
-  writeFileSync(path, JSON.stringify({ mcpServers: { a: { command: 'x' }, b: { command: 'y' } } }));
+  writeFileSync(
+    path,
+    JSON.stringify({ mcpServers: { a: { command: 'x' }, b: { command: 'y' } } }),
+  );
   utimesSync(path, new Date(), new Date(Date.now() + 5_000));
   expect(jsonFieldDigest(path, 'mcpServers')).not.toBe(before);
 });
 
 test('the same configuration written in a different key order is not a change', () => {
-  expect(stableJson({ b: 1, a: { d: 2, c: 3 } })).toBe(stableJson({ a: { c: 3, d: 2 }, b: 1 }));
+  expect(stableJson({ b: 1, a: { d: 2, c: 3 } })).toBe(
+    stableJson({ a: { c: 3, d: 2 }, b: 1 }),
+  );
 });
 
 test('a TOML table digest ignores the project list the agent appends to the same file', () => {
@@ -151,7 +164,10 @@ test('the env files considered are the ones the runtime actually reads', () => {
 });
 
 test('env parsing yields NAMES and never values', () => {
-  const path = write('proj/.env', '# comment\nexport TOKEN=super-secret\nPLAIN=1\n\nbad line\n');
+  const path = write(
+    'proj/.env',
+    '# comment\nexport TOKEN=super-secret\nPLAIN=1\n\nbad line\n',
+  );
   expect(envFileKeys(path)).toEqual(['PLAIN', 'TOKEN']);
   const input = envInput({ dir: join(dir, 'proj'), envFile: '.env' });
   expect(input.keys).toEqual(['PLAIN', 'TOKEN']);
@@ -196,24 +212,27 @@ const now = (over: Partial<LaunchStamp> = {}): Omit<LaunchStamp, 'ts'> => {
 test("a changed rule set is reported as 'rules', not as a generic 'config'", () => {
   // The word matters: "restart to pick up new rules" and "restart to pick up a new MCP server" are
   // different sentences to somebody deciding whether to bounce a session mid-task.
-  expect(staleReasons(stamp(), now({ inputs: { rules: 'r2', mcp: 'm1', env: null } }))).toEqual([
-    'rules',
-  ]);
-  expect(staleReasons(stamp(), now({ inputs: { rules: 'r1', mcp: 'm2', env: null } }))).toEqual([
-    'mcp',
-  ]);
+  expect(
+    staleReasons(stamp(), now({ inputs: { rules: 'r2', mcp: 'm1', env: null } })),
+  ).toEqual(['rules']);
+  expect(
+    staleReasons(stamp(), now({ inputs: { rules: 'r1', mcp: 'm2', env: null } })),
+  ).toEqual(['mcp']);
 });
 
 test('an env file that appeared (or changed) since launch is reported', () => {
-  expect(staleReasons(stamp(), now({ inputs: { rules: 'r1', mcp: 'm1', env: 'e1' } }))).toEqual([
-    'env',
-  ]);
+  expect(
+    staleReasons(stamp(), now({ inputs: { rules: 'r1', mcp: 'm1', env: 'e1' } })),
+  ).toEqual(['env']);
 });
 
 test('a stamp written before inputs existed is UNKNOWN, never stale', () => {
   // Same doctrine as a missing stamp: the first upgrade of stitchmux itself must not paint the fleet red.
   expect(
-    staleReasons(stamp({ inputs: null }), now({ inputs: { rules: 'r9', mcp: 'm9', env: 'e9' } })),
+    staleReasons(
+      stamp({ inputs: null }),
+      now({ inputs: { rules: 'r9', mcp: 'm9', env: 'e9' } }),
+    ),
   ).toEqual([]);
 });
 
@@ -225,4 +244,17 @@ test('nothing changed → nothing reported, and the env reason is not doubled', 
     now({ envKeys: ['A', 'B'], inputs: { rules: 'r1', mcp: 'm1', env: 'e1' } }),
   );
   expect(out).toEqual(['env']);
+});
+
+test('an import added to a rule file, or a file it was missing, is seen on the next look', async () => {
+  const entry = write('grown/ENTRY.md', 'rules\n@./one.md\n');
+  await Bun.sleep(RACY_WINDOW_MS + 20);
+  const names = (): string[] =>
+    ruleSetFiles(entry).map((file) => file.split('/').at(-1) ?? '');
+  expect(names()).toEqual(['ENTRY.md', 'one.md']);
+  expect(names()).toEqual(['ENTRY.md', 'one.md']);
+  write('grown/one.md', '@./two.md\n');
+  expect(names()).toEqual(['ENTRY.md', 'one.md', 'two.md']);
+  write('grown/ENTRY.md', 'rules\n');
+  expect(names()).toEqual(['ENTRY.md']);
 });

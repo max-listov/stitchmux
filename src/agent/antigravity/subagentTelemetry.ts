@@ -1,12 +1,13 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
-import { extractToolSummary, redactToolText } from '../../content/toolPayload.ts';
+import { extractToolSummary } from '../../content/toolPayload.ts';
 import type {
   RuntimeSubagentActiveStep,
   RuntimeSubagentContext,
   RuntimeSubagentState,
 } from '../../runtime/projectionSchema.ts';
-import { clipUtf8 } from '../../util/redactText.ts';
-import { isRecord, str } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
+import { clipUtf8, redactInlineSecrets } from '../../util/redactText.ts';
+import { str } from '../transcript/normalize.ts';
 import { decodeAntigravityArgs } from './plan.ts';
 
 const TAIL_MAX_BYTES = 128 * 1024;
@@ -35,13 +36,15 @@ const EMPTY_TELEMETRY: SubagentTranscriptTelemetry = {
 
 function clipStepSummary(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string') return null;
-  const flat = redactToolText(raw).replace(/\s+/g, ' ').trim();
+  const flat = redactInlineSecrets(raw).replace(/\s+/g, ' ').trim();
   if (flat === '') return null;
   return flat.length <= 256 ? flat : clipUtf8(flat, 256, true).text.slice(0, 256);
 }
 
 function nonNegInt(value: unknown): number | null {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+    ? value
+    : null;
 }
 
 /**
@@ -52,13 +55,15 @@ export function normalizeIsoTimestamp(raw: string | null | undefined): string | 
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (trimmed === '') return null;
-  const isoLike = /^\d{4}-\d{2}-\d{2} /.test(trimmed) ? trimmed.replace(' ', 'T') : trimmed;
+  const isoLike = /^\d{4}-\d{2}-\d{2} /.test(trimmed)
+    ? trimmed.replace(' ', 'T')
+    : trimmed;
   const ms = Date.parse(isoLike);
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
 /** Pick the newer valid RFC-3339 timestamp between two nullable candidates. */
-export function newerIsoTimestamp(a: string | null, b: string | null): string | null {
+function newerIsoTimestamp(a: string | null, b: string | null): string | null {
   if (a === null) return b;
   if (b === null) return a;
   return Date.parse(b) > Date.parse(a) ? b : a;
@@ -186,14 +191,18 @@ export function readSubagentTranscriptTelemetry(
         if (!isRecord(call)) continue;
         const name = str(call.name) ?? str(call.tool_name);
         if (!name) continue;
-        const callId = str(call.id) ?? str(call.call_id) ?? str(call.tool_call_id) ?? null;
+        const callId =
+          str(call.id) ?? str(call.call_id) ?? str(call.tool_call_id) ?? null;
         const rawArgs = call.arguments ?? call.args ?? call.input;
-        const decodedArgs = rawArgs === undefined ? undefined : decodeAntigravityArgs(rawArgs);
+        const decodedArgs =
+          rawArgs === undefined ? undefined : decodeAntigravityArgs(rawArgs);
         pendingTools.push({ callId, name, decodedArgs, running: false });
       }
       const content = str(entry.content);
       lastPlannerHasContent = content !== null && content.trim() !== '';
-      lastPlannerResponseSummary = lastPlannerHasContent ? clipStepSummary(content) : null;
+      lastPlannerResponseSummary = lastPlannerHasContent
+        ? clipStepSummary(content)
+        : null;
       lastPlannerThinking = clipStepSummary(str(entry.thinking));
       continue;
     }
@@ -217,7 +226,9 @@ export function readSubagentTranscriptTelemetry(
             lastCompletedTool = {
               name: completed.name.slice(0, 128),
               summary:
-                summary !== null && summary.trim() !== '' ? summary.trim().slice(0, 256) : null,
+                summary !== null && summary.trim() !== ''
+                  ? summary.trim().slice(0, 256)
+                  : null,
             };
           }
         }
@@ -243,11 +254,16 @@ export function readSubagentTranscriptTelemetry(
       workingStep = {
         kind: 'tool',
         toolName: active.name.slice(0, 128),
-        summary: summary !== null && summary.trim() !== '' ? summary.trim().slice(0, 256) : null,
+        summary:
+          summary !== null && summary.trim() !== '' ? summary.trim().slice(0, 256) : null,
       };
     }
   } else if (lastEntryType === 'PLANNER_RESPONSE' && lastPlannerHasContent) {
-    workingStep = { kind: 'responding', toolName: null, summary: lastPlannerResponseSummary };
+    workingStep = {
+      kind: 'responding',
+      toolName: null,
+      summary: lastPlannerResponseSummary,
+    };
   } else if (lastEntryType === 'PLANNER_RESPONSE' && lastPlannerThinking !== null) {
     workingStep = { kind: 'thinking', toolName: null, summary: lastPlannerThinking };
   } else if (lastEntryType === 'GENERIC') {
@@ -278,14 +294,19 @@ function fileStamp(path: string): string {
 
 /** Per-owner stamp cache so unchanged child transcripts never incur repeated disk reads. */
 export class SubagentTelemetryCache {
-  private entries = new Map<string, { stamp: string; data: SubagentTranscriptTelemetry }>();
+  private entries = new Map<
+    string,
+    { stamp: string; data: SubagentTranscriptTelemetry }
+  >();
 
   read(transcriptPath: string): SubagentTranscriptTelemetry {
     const stamp = fileStamp(transcriptPath);
     const cached = this.entries.get(transcriptPath);
     if (cached !== undefined && cached.stamp === stamp) return cached.data;
     const data =
-      stamp === 'absent' ? EMPTY_TELEMETRY : readSubagentTranscriptTelemetry(transcriptPath);
+      stamp === 'absent'
+        ? EMPTY_TELEMETRY
+        : readSubagentTranscriptTelemetry(transcriptPath);
     this.entries.set(transcriptPath, { stamp, data });
     while (this.entries.size > CACHE_LIMIT) {
       const oldest = this.entries.keys().next().value;

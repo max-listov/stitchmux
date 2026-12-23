@@ -24,7 +24,12 @@ process.exit(7);
   for (const [entry, label, kind, args] of [
     ['gate', 'stitchmux-gate', 'gate', []],
     ['test-shards', 'stitchmux-tests', 'test', ['test/plan-limits.test.ts']],
-    ['test-shards', 'stitchmux-tests-serial', 'test', ['--serial', 'test/plan-limits.test.ts']],
+    [
+      'test-shards',
+      'stitchmux-tests-serial',
+      'test',
+      ['--serial', 'test/plan-limits.test.ts'],
+    ],
   ] as const) {
     const script = join(root, 'scripts', `${entry}.ts`);
     const result = Bun.spawnSync([process.execPath, script, ...args], { cwd: root, env });

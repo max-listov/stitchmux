@@ -1,22 +1,30 @@
+import { join } from 'node:path';
 import {
   antigravityAuthoritativeFileAccount,
   antigravityFileAccount,
 } from '../agent/antigravity/account.ts';
 import { antigravityDataDir } from '../agent/antigravity/preflight.ts';
-import { profileAccount } from '../agent/claude/account.ts';
+import { claudeLogin, profileAccount } from '../agent/claude/account.ts';
 import { claudeProfile } from '../agent/claude/profileRoot.ts';
+import { codexPaidUntil } from '../agent/codex/subscription.ts';
 import { statusLinePlanLimits } from '../runtime/planLimits.ts';
 import type { PlanLimits } from '../runtime/planLimitsSchema.ts';
-import { type NativeAccount, normalizeNativeAccount } from '../runtime/projectionSchema.ts';
+import {
+  type NativeAccount,
+  normalizeNativeAccount,
+} from '../runtime/projectionSchema.ts';
 import type { ManagedRuntimeRead } from '../runtime/schema.ts';
 import { readMetricsFile } from '../session/metricsFile.ts';
+import {
+  type ProfileNames,
+  profileNames,
+  unlistedProfileName,
+} from '../session/profileName.ts';
 import type { MachineConfig, Session } from '../types.ts';
 import { HOME } from '../util/home.ts';
 import { discoverTargets, type QuotaTarget } from './discover.ts';
 import { freshestLimits } from './merge.ts';
 import { type QuotaProvider, type QuotaRecord, readQuotaRecord } from './store.ts';
-
-export { freshestLimits } from './merge.ts';
 
 /**
  * What this machine knows about each profile's account and quota, from every source at once.
@@ -37,8 +45,15 @@ export interface ProfileView {
   /** Why the newest probe attempt failed, if it did. */
   error: string | null;
   attemptedAt: string | null;
-  /** The profile's directory; null for the default profile. */
+  /** The profile's directory; null for the login the agent uses by itself. */
   home: string | null;
+  /** What this machine calls the profile. */
+  name: string;
+  /** How the profile is shown: its label here, else the account it is signed in as. */
+  label: string | null;
+  /** When the subscription began and until when it is paid, as far as the vendor's files say. */
+  subscribedAt: string | null;
+  paidUntil: string | null;
   /** This machine's registered sessions under the profile. */
   sessions: string[];
   /** The profile now holds a different login than its stored probe record was taken for. */
@@ -72,19 +87,18 @@ function viewOf(
   stored: QuotaRecord | null,
   byName: ReadonlyMap<string, Session>,
   m: MachineConfig,
+  names: ProfileNames,
   platform?: NodeJS.Platform,
 ): ProfileView {
   // The login the profile holds NOW. A record belongs to the account that was signed in when it was
   // taken: if the profile has been signed in as someone else since, the record describes another
   // account and is not used — and the profile is due a fresh probe, whatever a status line says.
   let current: NativeAccount | null = null;
+  let subscribedAt: string | null = null;
   if (target.provider === 'claude') {
-    const profile = claudeProfile(
-      { dir: HOME, ...(target.envFile === null ? {} : { envFile: target.envFile }) },
-      m,
-    );
-    const file = target.home === null ? profile.globalConfigFile : `${target.home}/.claude.json`;
+    const file = join(target.home ?? HOME, '.claude.json');
     current = profileAccount(file);
+    subscribedAt = claudeLogin(file)?.subscribedAt ?? null;
   } else if (target.provider === 'antigravity') {
     const dir = target.home ?? antigravityDataDir(m);
     current = antigravityAuthoritativeFileAccount(dir, {
@@ -113,7 +127,7 @@ function viewOf(
       ? {
           label: record.label,
           organization: null,
-          subscription: null,
+          subscription: current?.subscription ?? null,
           provider: record.accountProvider,
         }
       : current;
@@ -125,6 +139,14 @@ function viewOf(
     error: record?.error ?? null,
     attemptedAt: record?.attemptedAt ?? null,
     home: target.home,
+    name:
+      names.name(target.provider, target.home) ?? unlistedProfileName(target.home ?? ''),
+    label: names.label(target.provider, target.home, account?.label ?? null),
+    subscribedAt,
+    paidUntil:
+      target.provider === 'codex'
+        ? codexPaidUntil(target.home ?? m.codexHome ?? join(HOME, '.codex'))
+        : null,
     sessions: target.sessions,
     identityChanged,
     loginExpiresAt: record?.loginExpiresAt ?? null,
@@ -156,7 +178,11 @@ export function antigravityProfileEmail(
     ...(opts.platform === undefined ? {} : { platform: opts.platform }),
   })?.label;
   if (fileEmail !== undefined) return fileEmail;
-  if (!opts.forceFileStorage && opts.allowQuotaFallback !== false && opts.authSource !== null) {
+  if (
+    !opts.forceFileStorage &&
+    opts.allowQuotaFallback !== false &&
+    opts.authSource !== null
+  ) {
     return readQuotaRecord('antigravity:default')?.label ?? null;
   }
   return null;
@@ -172,9 +198,21 @@ export function profileViews(
   sessions: readonly Session[],
   opts: { scan?: boolean; platform?: NodeJS.Platform } = {},
 ): ProfileView[] {
+  const targets = discoverTargets(m, sessions, { scan: opts.scan ?? false });
+  return targetViews(m, targets, sessions, opts.platform);
+}
+
+/** The merged answer of each of these profiles. */
+export function targetViews(
+  m: MachineConfig,
+  targets: readonly QuotaTarget[],
+  sessions: readonly Session[],
+  platform?: NodeJS.Platform,
+): ProfileView[] {
   const byName = new Map(sessions.map((s) => [s.name, s]));
-  return discoverTargets(m, sessions, { scan: opts.scan ?? false }).map((target) =>
-    viewOf(target, readQuotaRecord(target.key), byName, m, opts.platform),
+  const names = profileNames(m);
+  return targets.map((target) =>
+    viewOf(target, readQuotaRecord(target.key), byName, m, names, platform),
   );
 }
 
@@ -194,7 +232,8 @@ export function viewsBySession(
     for (const name of view.sessions) {
       const session = byName.get(name);
       if (session === undefined) continue;
-      if (session.agent === 'claude' && claudeProfile(session, m).ownCredentials) continue;
+      if (session.agent === 'claude' && claudeProfile(session, m).ownCredentials)
+        continue;
       out.set(name, view);
     }
   return out;
@@ -224,5 +263,8 @@ export function machineProfiles(
   m: MachineConfig,
   sessions: readonly Session[],
 ): { machine: string; view: ProfileView }[] {
-  return profileViews(m, sessions, { scan: true }).map((view) => ({ machine: m.rcPrefix, view }));
+  return profileViews(m, sessions, { scan: true }).map((view) => ({
+    machine: m.rcPrefix,
+    view,
+  }));
 }

@@ -1,4 +1,10 @@
 #!/usr/bin/env bun
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { NativeCommandError, runNativeCommand } from 'stitchkit/process';
+import { bootstrapPackageProcess } from 'stitchkit/process/bootstrap';
+import { enterCheckRunner } from './checkRunner.ts';
 /**
  * The test suite, dealt out to several `bun test` processes at once.
  *
@@ -24,19 +30,13 @@
  *
  *   bun scripts/test-shards.ts [--shares N] [bun test flags…] [files…]
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { availableParallelism, loadavg, constants as osConstants, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { NativeCommandError, runNativeCommand } from 'stitchkit/process';
-import { bootstrapPackageProcess } from 'stitchkit/process/bootstrap';
-import { enterCheckRunner } from './checkRunner.ts';
+import { exitCodeOf, installStopLifecycle } from './stopLifecycle.ts';
 import { parseTestTimingsMap, sharesFor } from './testShares.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const MAX_SHARD_OUTPUT_BYTES = 32 * 1024 * 1024;
 const SHARD_STOP_GRACE_MS = 500;
 const SHARD_CLEANUP_TIMEOUT_MS = 5_000;
-const PARENT_POLL_MS = 250;
 
 /**
  * Run alone, after everything else: each fails under the load of the other shares, not on its own.
@@ -54,80 +54,6 @@ const ALONE = new Set([
 const TIMINGS = join(ROOT, '.cache', 'test-timings.json');
 /** What a file costs beyond its tests: loading the modules it imports, in a fresh registry. */
 const PER_FILE_MS = 400;
-
-type StopSignalName = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
-const STOP_SIGNALS: readonly StopSignalName[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
-
-function signalExitCode(signal: string | null): number {
-  if (signal !== null) {
-    const number = (osConstants.signals as Record<string, number | undefined>)[signal];
-    if (typeof number === 'number' && number > 0) return 128 + number;
-  }
-  return 1;
-}
-
-function exitCodeOf(exitCode: number | null, signal: string | null): number {
-  return exitCode !== null ? exitCode : signalExitCode(signal);
-}
-
-interface ShardLifecycle {
-  readonly signal: AbortSignal;
-  readonly killSignal: AbortSignal;
-  stopExitCode(): number | null;
-  dispose(): void;
-}
-
-function installShardLifecycle(): ShardLifecycle {
-  const shutdown = new AbortController();
-  const forceKill = new AbortController();
-  let exitCode: number | null = null;
-  const initialPpid = process.ppid;
-
-  let parentWatcher: ReturnType<typeof setInterval> | undefined;
-
-  const stop = (reason: string, code: number): void => {
-    if (parentWatcher !== undefined) {
-      clearInterval(parentWatcher);
-      parentWatcher = undefined;
-    }
-    if (!shutdown.signal.aborted) {
-      exitCode = code;
-      shutdown.abort(new Error(reason));
-      return;
-    }
-    if (!forceKill.signal.aborted) {
-      forceKill.abort(new Error(`${reason} (forced)`));
-    }
-  };
-
-  const listeners = new Map<StopSignalName, () => void>();
-  for (const name of STOP_SIGNALS) {
-    const onSignal = () => stop(`test-shards stopped by ${name}`, signalExitCode(name));
-    listeners.set(name, onSignal);
-    process.on(name, onSignal);
-  }
-
-  parentWatcher =
-    initialPpid > 1
-      ? setInterval(() => {
-          if (process.ppid !== initialPpid) {
-            stop('test-shards parent exited', signalExitCode('SIGTERM'));
-          }
-        }, PARENT_POLL_MS)
-      : undefined;
-  parentWatcher?.unref();
-
-  return {
-    signal: shutdown.signal,
-    killSignal: forceKill.signal,
-    stopExitCode: () => exitCode,
-    dispose() {
-      if (parentWatcher !== undefined) clearInterval(parentWatcher);
-      for (const [name, listener] of listeners) process.off(name, listener);
-      listeners.clear();
-    },
-  };
-}
 
 interface Share {
   files: string[];
@@ -148,7 +74,7 @@ async function main(rawArgs: string[]): Promise<number> {
   const serial = args[0] === '--serial';
   enterCheckRunner(ROOT, serial ? 'stitchmux-tests-serial' : 'stitchmux-tests', 'test');
 
-  const lifecycle = installShardLifecycle();
+  const lifecycle = installStopLifecycle('test-shards');
   try {
     if (serial) {
       try {
@@ -206,7 +132,8 @@ async function main(rawArgs: string[]): Promise<number> {
     const seen = files
       .map((file) => known[file])
       .filter((ms): ms is number => typeof ms === 'number');
-    const average = seen.length === 0 ? 1 : seen.reduce((sum, ms) => sum + ms, 0) / seen.length;
+    const average =
+      seen.length === 0 ? 1 : seen.reduce((sum, ms) => sum + ms, 0) / seen.length;
     const cost = (file: string): number => (known[file] ?? average) + PER_FILE_MS;
 
     const wanted = asked ?? sharesFor(availableParallelism(), loadavg()[0] ?? 0);
@@ -215,7 +142,9 @@ async function main(rawArgs: string[]): Promise<number> {
     const count = Math.max(1, Math.min(wanted, together.length));
     const shares = Array.from({ length: count }, (): Share => ({ files: [], ms: 0 }));
     for (const file of [...together].sort((a, b) => cost(b) - cost(a))) {
-      const lightest = shares.reduce((least, share) => (share.ms < least.ms ? share : least));
+      const lightest = shares.reduce((least, share) =>
+        share.ms < least.ms ? share : least,
+      );
       lightest.files.push(file);
       lightest.ms += cost(file);
     }
@@ -284,7 +213,9 @@ async function main(rawArgs: string[]): Promise<number> {
         } catch (error) {
           if (lifecycle.signal.aborted) {
             if (error instanceof NativeCommandError && error.code === 'COMMAND_CLEANUP') {
-              console.error(`test-shards: cleanup failed for share ${index + 1}: ${error.message}`);
+              console.error(
+                `test-shards: cleanup failed for share ${index + 1}: ${error.message}`,
+              );
             }
             return {
               index,
@@ -346,7 +277,9 @@ async function main(rawArgs: string[]): Promise<number> {
         totals.files += Number(/across (\d+) files?/.exec(result.output)?.[1] ?? 0);
         try {
           const perFile = new Map<string, number>();
-          for (const test of readFileSync(result.junit, 'utf8').matchAll(/<testcase\b[^>]*>/g)) {
+          for (const test of readFileSync(result.junit, 'utf8').matchAll(
+            /<testcase\b[^>]*>/g,
+          )) {
             const file = /\bfile="([^"]+)"/.exec(test[0])?.[1];
             const seconds = Number(/\btime="([\d.]+)"/.exec(test[0])?.[1] ?? 0);
             if (file === undefined) continue;

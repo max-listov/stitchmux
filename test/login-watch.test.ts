@@ -1,20 +1,31 @@
 import { afterEach, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { accountLines } from '../src/commands/accounts.ts';
 import { cmdProfiles } from '../src/commands/profiles.ts';
+import { fleetAccounts } from '../src/fleet/accounts.ts';
 import { refreshPeers } from '../src/fleet/peerAccounts.ts';
-import type { RemoteResult } from '../src/fleet/transport.ts';
 import { loginTouchedAt } from '../src/quota/loginFiles.ts';
 import { type SessionRun, watchLogins } from '../src/quota/loginWatch.ts';
-import type { ProbeOutcome, ProbeTarget } from '../src/quota/probe.ts';
-import { probeClaude } from '../src/quota/probe.ts';
-import { nextQuotaRecord, quotaProbeSkipReason, refreshQuota } from '../src/quota/refresh.ts';
+import { probeClaude } from '../src/quota/probeClaude.ts';
+import type { ProbeOutcome, ProbeTarget } from '../src/quota/probeEnv.ts';
+import {
+  nextQuotaRecord,
+  quotaProbeSkipReason,
+  refreshQuota,
+} from '../src/quota/refresh.ts';
 import { readQuotaRecord, writeQuotaRecord } from '../src/quota/store.ts';
 import type { ProfileView } from '../src/quota/view.ts';
 import type { Session } from '../src/types.ts';
-import { makeMachine, makeSession, UUID } from './helpers.ts';
+import { inProfile, makeMachine, makeSession, UUID } from './helpers.ts';
 
 // A profile whose login ended stopped six sessions for four days and nobody was told; a profile
 // signed in again went on being reported "not signed in" for up to an hour, and its sessions stayed
@@ -60,9 +71,9 @@ function profileFixture(name: string, sessionNames: string[] = [`agent-${name}`]
     join(profile, '.claude.json'),
     JSON.stringify({ oauthAccount: { emailAddress: `${name}@example.test` } }),
   );
-  const env = join(tmp(), 'p.env');
-  writeFileSync(env, `CLAUDE_CONFIG_DIR=${profile}\n`);
-  const sessions = sessionNames.map((n) => makeSession({ name: n, uuid: UUID, envFile: env }));
+  const sessions = sessionNames.map((n) =>
+    makeSession({ name: n, uuid: UUID, profile: inProfile(profile) }),
+  );
   const m = makeMachine({ stateDir: tmp(), rcPrefix: 'host-a' });
   return { m, profile, sessions, key: `claude:${profile}` };
 }
@@ -96,7 +107,11 @@ test('the Claude probe says signed out as such, carries when the login ends, and
 
 test('a signed-out episode starts at its first answer, survives a timeout, and ends at a good answer', () => {
   const target = { ...TARGET, sessions: [] };
-  const out: ProbeOutcome = { ok: false, error: 'the profile is not signed in', signedOut: true };
+  const out: ProbeOutcome = {
+    ok: false,
+    error: 'the profile is not signed in',
+    signedOut: true,
+  };
   const first = nextQuotaRecord(target, null, out, Date.parse('2026-12-12T09:00:00Z'));
   expect(first.signedOutAt).toBe('2026-12-12T09:00:00.000Z');
   const second = nextQuotaRecord(target, first, out, Date.parse('2026-12-12T10:00:00Z'));
@@ -188,7 +203,10 @@ test('a refresh re-reads a signed-out profile the moment its credentials are wri
   utimesSync(join(profile, '.claude.json'), old, old);
   signedIn = true;
   const held = await refreshQuota(m, sessions, { ask, scan: false });
-  expect(held.find((r) => r.key === key)).toMatchObject({ action: 'skipped', why: 'backing-off' });
+  expect(held.find((r) => r.key === key)).toMatchObject({
+    action: 'skipped',
+    why: 'backing-off',
+  });
   // The sign-in writes the credentials: the next pass asks and the failure is gone.
   const later = new Date(Date.now() + 1000);
   utimesSync(credentials, later, later);
@@ -309,6 +327,10 @@ const view = (over: Partial<ProfileView>): ProfileView => ({
   error: null,
   attemptedAt: new Date().toISOString(),
   home: null,
+  name: 'default',
+  label: 'shared',
+  subscribedAt: null,
+  paidUntil: null,
   sessions: ['agent-a'],
   identityChanged: false,
   loginExpiresAt: null,
@@ -318,20 +340,23 @@ const view = (over: Partial<ProfileView>): ProfileView => ({
 
 test('a failing sign-in where nothing runs does not mark the account, and each login end is listed', () => {
   const now = Date.now();
-  const lines = accountLines([], now, [
-    {
-      machine: 'host-a',
-      view: view({ loginExpiresAt: new Date(now + 2 * 86_400_000).toISOString() }),
-    },
-    {
-      machine: 'host-c',
-      view: view({
-        sessions: [],
-        error: 'the profile is not signed in',
-        signedOutAt: new Date(now).toISOString(),
-      }),
-    },
-  ]);
+  const lines = accountLines(
+    fleetAccounts([], now, [
+      {
+        machine: 'host-a',
+        view: view({ loginExpiresAt: new Date(now + 2 * 86_400_000).toISOString() }),
+      },
+      {
+        machine: 'host-c',
+        view: view({
+          sessions: [],
+          error: 'the profile is not signed in',
+          signedOutAt: new Date(now).toISOString(),
+        }),
+      },
+    ]),
+    now,
+  );
   expect(lines.some((l) => l.includes('probe failed'))).toBe(false);
   expect(lines).toContain(
     '    not in use: host-c default — the profile is not signed in (no sessions there)',
@@ -341,18 +366,22 @@ test('a failing sign-in where nothing runs does not mark the account, and each l
   );
 
   // Positive control: the same failure where a session runs is the account's problem.
-  const used = accountLines([], now, [
-    {
-      machine: 'host-b',
-      view: view({
-        home: '/home/u/.claude-2',
-        error: 'the profile is not signed in',
-        signedOutAt: new Date(now - 3_600_000).toISOString(),
-      }),
-    },
-  ]);
+  const used = accountLines(
+    fleetAccounts([], now, [
+      {
+        machine: 'host-b',
+        view: view({
+          home: '/home/user/.claude-2',
+          name: '2',
+          error: 'the profile is not signed in',
+          signedOutAt: new Date(now - 3_600_000).toISOString(),
+        }),
+      },
+    ]),
+    now,
+  );
   expect(used.find((l) => l.includes('signed out:'))).toContain(
-    'signed out: host-b .claude-2 since 1h ago — 1 session(s) there cannot work',
+    'signed out: host-b 2 since 1h ago — 1 session(s) there cannot work',
   );
 });
 
@@ -366,24 +395,30 @@ test('a fleet refresh asks every other machine to re-read its own profiles, and 
   const answers = await refreshPeers(m, async (_m, machine, _alias, argv) => {
     asked.push([machine, ...argv]);
     return machine === 'host-b'
-      ? ({
+      ? {
           code: 0,
           stdout: '{}',
           stderr: '',
           transportFailed: false,
           delivery: 'received',
-        } as RemoteResult)
-      : ({
+        }
+      : {
           code: 1,
           stdout: '',
           stderr: '',
           transportFailed: true,
           delivery: 'not-sent',
           failureDetail: 'unreachable',
-        } as RemoteResult);
+        };
   });
   expect(asked.map((a) => a[0]).sort()).toEqual(['host-b', 'host-c']);
-  expect(asked[0]?.slice(1)).toEqual(['stitchmux', 'accounts', '--refresh', '--local', '--json']);
+  expect(asked[0]?.slice(1)).toEqual([
+    'stitchmux',
+    'accounts',
+    '--refresh',
+    '--local',
+    '--json',
+  ]);
   expect(answers).toContainEqual({ machine: 'host-b', ok: true, error: null });
   expect(answers).toContainEqual({ machine: 'host-c', ok: false, error: 'unreachable' });
 });
@@ -403,7 +438,11 @@ esac`,
   const config = join(dir, 'machine.json');
   writeFileSync(
     config,
-    JSON.stringify({ rcPrefix: 'host-a', claudeBin: claude, claudeProfiles: { work: profile } }),
+    JSON.stringify({
+      rcPrefix: 'host-a',
+      claudeBin: claude,
+      claudeProfiles: { work: profile },
+    }),
   );
   const previous = process.env.STITCHMUX_CONFIG;
   process.env.STITCHMUX_CONFIG = config;

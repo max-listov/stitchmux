@@ -1,6 +1,10 @@
 import type { Key } from 'ink';
 import { normalizeComposerNewlines } from './composer.ts';
-import type { NativeApprovalDecision, NativePendingItem, NativePendingQuestion } from './types.ts';
+import type {
+  NativeApprovalDecision,
+  NativePendingItem,
+  NativePendingQuestion,
+} from './types.ts';
 
 export const MAX_VISIBLE_CHOICES = 6;
 
@@ -99,7 +103,10 @@ export function pasteIntoPendingDraft(
   };
 }
 
-function answerForQuestion(q: NativePendingQuestion, draft: PendingPromptDraft): string[] {
+function answerForQuestion(
+  q: NativePendingQuestion,
+  draft: PendingPromptDraft,
+): string[] {
   const text = (draft.textValues[q.id] ?? '').trim();
   const chosen = draft.selectedOptions[q.id] ?? [];
   if (q.options === null || q.options.length === 0) {
@@ -116,7 +123,7 @@ function answerForQuestion(q: NativePendingQuestion, draft: PendingPromptDraft):
   return [];
 }
 
-export function buildPendingAnswers(
+function buildPendingAnswers(
   item: NativePendingItem,
   draft: PendingPromptDraft,
 ):
@@ -269,7 +276,9 @@ export function applyPendingKey(
     const label = opts[draft.optionIndex]?.label;
     if (label === undefined) return null;
     const prev = draft.selectedOptions[q.id] ?? [];
-    const next = prev.includes(label) ? prev.filter((v) => v !== label) : [...prev, label];
+    const next = prev.includes(label)
+      ? prev.filter((v) => v !== label)
+      : [...prev, label];
     return {
       kind: 'update',
       draft: {
@@ -309,8 +318,10 @@ export function pendingPromptRowCount(
     if (item.reason !== null) inner += 1;
     if (item.scope !== null) {
       inner += 1;
-      if (item.scope.requested.patterns.length > 0 || item.scope.requested.omitted > 0) inner += 1;
-      if (item.scope.session.patterns.length > 0 || item.scope.session.omitted > 0) inner += 1;
+      if (item.scope.requested.patterns.length > 0 || item.scope.requested.omitted > 0)
+        inner += 1;
+      if (item.scope.session.patterns.length > 0 || item.scope.session.omitted > 0)
+        inner += 1;
     }
   } else {
     const q = activeQuestion(item, draft);
@@ -318,7 +329,11 @@ export function pendingPromptRowCount(
     inner += 1; // question text
     const freeText = q.options === null || q.options.length === 0 || draft.typingOther;
     if (freeText) inner += 1;
-    else inner += Math.min(Math.max(1, maxChoices), (q.options?.length ?? 0) + (q.isOther ? 1 : 0));
+    else
+      inner += Math.min(
+        Math.max(1, maxChoices),
+        (q.options?.length ?? 0) + (q.isOther ? 1 : 0),
+      );
   }
   if (draft.error !== null) inner += 1;
   return inner + 2; // round border top + bottom

@@ -24,7 +24,8 @@ export function attachmentRoot(m: MachineConfig): string {
   try {
     mkdirSync(root, { mode: 0o700 });
   } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST'))
+      throw error;
   }
   const info = lstatSync(root);
   assertAttachment(
@@ -113,7 +114,10 @@ export function writePrivateJson(root: string, name: string, value: unknown): vo
     closeSync(fd);
   }
   const temporary = join(root, `${name}.${crypto.randomUUID()}.tmp`);
-  const fd = openPrivate(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL);
+  const fd = openPrivate(
+    temporary,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+  );
   try {
     writePrivate(fd, Buffer.from(JSON.stringify(value)), 0);
   } finally {
@@ -128,7 +132,8 @@ export function lstatExists(path: string): boolean {
     lstatSync(path);
     return true;
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      return false;
     throw error;
   }
 }

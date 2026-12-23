@@ -1,11 +1,15 @@
 import { lstatSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { isRecord, num, str } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
+import { num, str } from '../transcript/normalize.ts';
 import { antigravityManagedPath, readManagedFileUtf8 } from './managedPath.ts';
 
 const MAX_FULL_TRANSCRIPT_BYTES = 32 * 1024 * 1024;
 
-const TRAILING_AGY_METADATA_TAGS = ['ADDITIONAL_METADATA', 'USER_SETTINGS_CHANGE'] as const;
+const TRAILING_AGY_METADATA_TAGS = [
+  'ADDITIONAL_METADATA',
+  'USER_SETTINGS_CHANGE',
+] as const;
 
 function stripTrailingAntigravityBlock(text: string): string | null {
   const trimmed = text.trimEnd();
@@ -40,7 +44,10 @@ export function unwrapAntigravityUserInput(raw: string): string {
     : raw.startsWith('<USER_REQUEST>\n')
       ? '<USER_REQUEST>\n'.length
       : '<USER_REQUEST>'.length;
-  if (openEnd === '<USER_REQUEST>'.length && !raw.slice(openEnd).startsWith('</USER_REQUEST>')) {
+  if (
+    openEnd === '<USER_REQUEST>'.length &&
+    !raw.slice(openEnd).startsWith('</USER_REQUEST>')
+  ) {
     return raw;
   }
 
@@ -63,12 +70,16 @@ export function unwrapAntigravityUserInput(raw: string): string {
 
 /** Whether an Antigravity compact transcript entry reports `content` in `truncated_fields`. */
 export function isAntigravityContentTruncated(entry: Record<string, unknown>): boolean {
-  return Array.isArray(entry.truncated_fields) && entry.truncated_fields.includes('content');
+  return (
+    Array.isArray(entry.truncated_fields) && entry.truncated_fields.includes('content')
+  );
 }
 
 /** Whether an Antigravity compact transcript entry reports `tool_calls` in `truncated_fields`. */
 export function isAntigravityToolCallsTruncated(entry: Record<string, unknown>): boolean {
-  return Array.isArray(entry.truncated_fields) && entry.truncated_fields.includes('tool_calls');
+  return (
+    Array.isArray(entry.truncated_fields) && entry.truncated_fields.includes('tool_calls')
+  );
 }
 
 function fullTranscriptSiblingPath(transcriptPath: string | undefined): string | null {
@@ -127,13 +138,15 @@ function parseFullToolCallsLine(
 ): { stepIndex: number | null; toolCalls: unknown[] } | null {
   if (!raw) return null;
   const trimmed = raw.trim();
-  if (!trimmed.includes('"PLANNER_RESPONSE"') || !trimmed.includes('"tool_calls"')) return null;
+  if (!trimmed.includes('"PLANNER_RESPONSE"') || !trimmed.includes('"tool_calls"'))
+    return null;
   try {
     const parsed: unknown = JSON.parse(trimmed);
     if (!isRecord(parsed) || isAntigravityToolCallsTruncated(parsed)) {
       return null;
     }
-    if (str(parsed.type) !== 'PLANNER_RESPONSE' || !Array.isArray(parsed.tool_calls)) return null;
+    if (str(parsed.type) !== 'PLANNER_RESPONSE' || !Array.isArray(parsed.tool_calls))
+      return null;
     return { stepIndex: num(parsed.step_index), toolCalls: parsed.tool_calls };
   } catch {
     return null;

@@ -40,21 +40,25 @@ export async function readExactMessage(
   try {
     for await (const { lines, base } of fileLines({ path, compressed: false })) {
       // The record's id is in the line that holds it: lines without it are not parsed at all.
-      const record = messageId.split(':')[0] as string;
+      const [record = messageId] = messageId.split(':');
       if (!lines.some((line) => line.includes(record))) continue;
       for (const message of parser.parse(lines, base, PARSE_CHARS, undefined, base))
-        if (message.id === messageId || message.id.startsWith(`${messageId}:`)) found.push(message);
+        if (message.id === messageId || message.id.startsWith(`${messageId}:`))
+          found.push(message);
     }
   } catch {
     return answer('unavailable');
   }
   if (found.length === 0) return answer('not-found');
-  const said = found.filter((message) => message.role === 'user' && message.kind === 'message');
-  if (said.length === 0) return answer('not-user-input');
-  if (said.length > 1) return answer('ambiguous');
-  const message = said[0] as TranscriptMessage;
+  const said = found.filter(
+    (message) => message.role === 'user' && message.kind === 'message',
+  );
+  const [message, another] = said;
+  if (message === undefined) return answer('not-user-input');
+  if (another !== undefined) return answer('ambiguous');
   const text = message.text ?? '';
-  if (Buffer.byteLength(text, 'utf8') > EXACT_MESSAGE_LIMITS.textBytes) return answer('too-large');
+  if (Buffer.byteLength(text, 'utf8') > EXACT_MESSAGE_LIMITS.textBytes)
+    return answer('too-large');
   const sender = senderJudge(m, session.name)(message);
   if (sender === null) return answer('not-user-input');
   return answer('resolved', {

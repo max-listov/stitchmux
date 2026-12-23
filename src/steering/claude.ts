@@ -138,13 +138,16 @@ export async function submitClaudeSteer(
   if (outcome.phase === 'rejected') {
     journal.operations.pop();
     writeSteeringJournal(m, session, journal);
-    if (outcome.reason === 'IDENTITY_MISMATCH') return steeringFailure('IDENTITY_MISMATCH');
+    if (outcome.reason === 'IDENTITY_MISMATCH')
+      return steeringFailure('IDENTITY_MISMATCH');
     return steeringFailure('NOT_IDLE');
   }
 
   operation.phase = outcome.phase === 'submitted' ? 'submitted' : 'uncertain';
   operation.reason =
-    outcome.phase === 'submitted' ? null : (outcome.reason ?? 'native-acceptance-unresolved');
+    outcome.phase === 'submitted'
+      ? null
+      : (outcome.reason ?? 'native-acceptance-unresolved');
   const probe = await probeClaudeSteeringTurn(m, session, operation, readStatus);
   const recorded = probe?.recorded === true;
   const turnSettled = probe?.turnSettled === true;

@@ -42,7 +42,9 @@ describe('POSIX TUI supervisor unit invariants', () => {
     expect(script).toContain("STITCHMUX_AGENT='claude'");
     expect(script).toContain("CDPATH= cd -- '/tmp/work dir' || return 127");
     expect(script).toContain("SECRET_TOKEN='val'\\''with $dollar'");
-    expect(script).toContain("/usr/bin/env -u 'FOREIGN_DEAD_SOCK' -- '/usr/bin/fake-agent'");
+    expect(script).toContain(
+      "/usr/bin/env -u 'FOREIGN_DEAD_SOCK' -- '/usr/bin/fake-agent'",
+    );
     // Unchanged inherited env and shell-readonly variables must not be emitted in the prefix.
     expect(script).not.toContain("PATH='/usr/bin:/bin'");
     expect(script).not.toContain('UID=');
@@ -125,7 +127,8 @@ describe('POSIX TUI supervisor unit invariants', () => {
           ppid: 200,
           processGroup: 210,
           startTime: 't1',
-          command: '/bin/sh /tmp/state/tui-supervisor.sh agent-a /usr/local/bin/stitchmux',
+          command:
+            '/bin/sh /tmp/state/tui-supervisor.sh agent-a /usr/local/bin/stitchmux',
         },
         {
           pid: 220,
@@ -139,7 +142,8 @@ describe('POSIX TUI supervisor unit invariants', () => {
           ppid: 210,
           processGroup: 210,
           startTime: 't3',
-          command: '/usr/local/bin/stitchmux _tui-settle agent-a 210 %1 /tmp/settle.210.alive',
+          command:
+            '/usr/local/bin/stitchmux _tui-settle agent-a 210 %1 /tmp/settle.210.alive',
         },
         {
           pid: 222,

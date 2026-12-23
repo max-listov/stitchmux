@@ -18,7 +18,9 @@ export interface RuntimeAvailability {
 }
 
 const answer = (present: boolean, reason: string): RuntimeAvailability =>
-  present ? { availability: 'configured', reason: null } : { availability: 'unavailable', reason };
+  present
+    ? { availability: 'configured', reason: null }
+    : { availability: 'unavailable', reason };
 
 export async function runtimeAvailability(
   m: MachineConfig,
@@ -40,11 +42,16 @@ export async function runtimeAvailability(
     if (!('unavailable' in resolved)) return answer(true, '');
     return answer(
       false,
-      resolved.unavailable === 'not-enabled' ? 'runtime-not-enabled' : 'runtime-sdk-unavailable',
+      resolved.unavailable === 'not-enabled'
+        ? 'runtime-not-enabled'
+        : 'runtime-sdk-unavailable',
     );
   }
   if (agent === 'codex')
-    return answer(Boolean(m.codexBin && existsSync(m.codexBin)), 'runtime-not-configured');
+    return answer(
+      Boolean(m.codexBin && existsSync(m.codexBin)),
+      'runtime-not-configured',
+    );
   if (agent === 'opencode') return openCodeAvailability(m);
   if (agent === 'antigravity') return antigravityAvailability(m);
   return answer(

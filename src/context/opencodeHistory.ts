@@ -10,6 +10,8 @@ const MessageSchema = z.object({
     sessionID: Id,
     role: z.enum(['user', 'assistant']),
     parentID: Id.optional(),
+    modelID: z.string().optional(),
+    providerID: z.string().optional(),
     summary: z.union([z.boolean(), z.object({}).strip()]).optional(),
     time: z.object({ completed: z.number().optional() }),
     error: z.unknown().optional(),
@@ -36,7 +38,9 @@ const CursorSchema = z
 type Message = z.infer<typeof MessageSchema>;
 
 function invalidCursor(): never {
-  throw refusals.errors.HISTORY_CURSOR({ message: 'Native history cursor is no longer current' });
+  throw refusals.errors.HISTORY_CURSOR({
+    message: 'Native history cursor is no longer current',
+  });
 }
 
 function parseCursor(value: string): z.infer<typeof CursorSchema> {
@@ -50,7 +54,8 @@ function parseCursor(value: string): z.infer<typeof CursorSchema> {
 /** Native header cursors stay opaque. Pending parts carry only source identities, never text. */
 export function openCodeHistoryReader(client: OpenCodeClient, sessionID: string) {
   const validate = (message: Message) => {
-    if (message.info.sessionID !== sessionID) throw new Error('Native history identity mismatch');
+    if (message.info.sessionID !== sessionID)
+      throw new Error('Native history identity mismatch');
     return message;
   };
   const messages = async (limit: number, signal: AbortSignal, before?: string) => {

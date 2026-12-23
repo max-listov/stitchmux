@@ -30,7 +30,8 @@ class FakePane {
   text(): string {
     if (this.gone) return '❯ \n────\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n';
     const lines = this.options.map(
-      (o, i) => `${i === this.cursor ? '❯' : ' '} ${this.numbered ? `${i + 1}. ` : ''}${o}`,
+      (o, i) =>
+        `${i === this.cursor ? '❯' : ' '} ${this.numbered ? `${i + 1}. ` : ''}${o}`,
     );
     return `\n ${this.header}\n Security guide\n${lines.join('\n')}\n Enter to confirm · Esc to cancel\n`;
   }
@@ -69,7 +70,10 @@ test('a trust menu with the cursor on "No, exit" is moved to "Yes" and only then
 });
 
 test('the option is chosen by its text, not by where the cursor or the number happens to be', () => {
-  expect(drive(new FakePane([TRUST_YES, NO_EXIT], 1, true)).pressed).toEqual(['Up', 'Enter']);
+  expect(drive(new FakePane([TRUST_YES, NO_EXIT], 1, true)).pressed).toEqual([
+    'Up',
+    'Enter',
+  ]);
   expect(drive(new FakePane([NO_EXIT, TRUST_YES], 1)).pressed).toEqual(['Enter']);
   expect(drive(new FakePane([TRUST_YES, NO_EXIT], 0, true)).pressed).toEqual(['Enter']);
 });
@@ -123,7 +127,11 @@ test('a different menu after the answered one is answered on its own terms', () 
 test('the picker: the number moves the cursor and Enter follows only once the cursor is on it', () => {
   const m = makeMachine({ resumePicker: 'full' });
   const text = (cursor: number) =>
-    ['Resume from summary (recommended)', 'Resume full session as-is', "Don't ask me again"]
+    [
+      'Resume from summary (recommended)',
+      'Resume full session as-is',
+      "Don't ask me again",
+    ]
       .map((o, i) => `${i === cursor ? '❯' : ' '} ${i + 1}. ${o}`)
       .join('\n')
       .concat('\n Enter to confirm · Esc to cancel\n');
@@ -132,15 +140,18 @@ test('the picker: the number moves the cursor and Enter follows only once the cu
   // Cursor still on 1: the number did not register, and Enter would confirm the WRONG option.
   expect(settleMenu(first.state, text(0), m).action.act).toBe('stop');
   // Cursor on 2: confirm.
-  expect(settleMenu(first.state, text(1), m).action).toEqual({ act: 'press', key: 'Enter' });
+  expect(settleMenu(first.state, text(1), m).action).toEqual({
+    act: 'press',
+    key: 'Enter',
+  });
   // Gone: the number alone was enough — no Enter into whatever replaced it.
   expect(settleMenu(first.state, 'composer\n', m).action).toEqual({ act: 'wait' });
 });
 
 test('the policy decides: a declined menu is never pressed', () => {
-  expect(drive(new FakePane([NO_EXIT, TRUST_YES], 0), makeMachine({ trustPrompt: 'off' }))).toEqual(
-    { pressed: [], stopped: null },
-  );
+  expect(
+    drive(new FakePane([NO_EXIT, TRUST_YES], 0), makeMachine({ trustPrompt: 'off' })),
+  ).toEqual({ pressed: [], stopped: null });
   const declared = new FakePane(
     [NO_EXIT, TRUST_YES],
     0,
@@ -190,7 +201,10 @@ const DOUBLED = `
 
 test('the menu drawn beneath an older frame of itself is the one answered', () => {
   const m = makeMachine();
-  expect(settleMenu(initialMenuSettle, DOUBLED, m).action).toEqual({ act: 'press', key: 'Down' });
+  expect(settleMenu(initialMenuSettle, DOUBLED, m).action).toEqual({
+    act: 'press',
+    key: 'Down',
+  });
 });
 
 test('a frame with something drawn below it is not a menu to press keys into', () => {
@@ -208,10 +222,19 @@ test('a frame with something drawn below it is not a menu to press keys into', (
 
 test('a menu that changes while the cursor is being moved ends the attempt', () => {
   const m = makeMachine();
-  const first = settleMenu(initialMenuSettle, new FakePane([NO_EXIT, TRUST_YES], 0).text(), m);
+  const first = settleMenu(
+    initialMenuSettle,
+    new FakePane([NO_EXIT, TRUST_YES], 0).text(),
+    m,
+  );
   expect(first.action).toEqual({ act: 'press', key: 'Down' });
   // The cursor is where it should be, but the question is a different one (new header).
-  const other = new FakePane([NO_EXIT, TRUST_YES], 1, false, 'A different question entirely');
+  const other = new FakePane(
+    [NO_EXIT, TRUST_YES],
+    1,
+    false,
+    'A different question entirely',
+  );
   expect(settleMenu(first.state, other.text(), m).action.act).toBe('stop');
   // And a menu that vanished after a navigation key is not waited out: the key may have landed in
   // whatever replaced it.
@@ -220,7 +243,11 @@ test('a menu that changes while the cursor is being moved ends the attempt', () 
 
 test('the next menu is answered even when no empty frame was seen between them', () => {
   const m = makeMachine();
-  const trust = settleMenu(initialMenuSettle, new FakePane([NO_EXIT, TRUST_YES], 1).text(), m);
+  const trust = settleMenu(
+    initialMenuSettle,
+    new FakePane([NO_EXIT, TRUST_YES], 1).text(),
+    m,
+  );
   expect(trust.action).toEqual({ act: 'press', key: 'Enter' });
   const picker = `
   ❯ 1. Resume from summary (recommended)
@@ -230,7 +257,7 @@ test('the next menu is answered even when no empty frame was seen between them',
   // The pane went straight from the trust menu to the picker: a different kind, a new question.
   expect(settleMenu(trust.state, picker, m).action).toEqual({ act: 'press', key: '2' });
   // The same kind still up is the old menu, and is not answered twice.
-  expect(settleMenu(trust.state, new FakePane([NO_EXIT, TRUST_YES], 1).text(), m).action.act).toBe(
-    'stop',
-  );
+  expect(
+    settleMenu(trust.state, new FakePane([NO_EXIT, TRUST_YES], 1).text(), m).action.act,
+  ).toBe('stop');
 });

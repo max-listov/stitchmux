@@ -10,7 +10,11 @@ import { loadLedger } from '../src/chat/ledger.ts';
 import { sendLetter } from '../src/chat/sendLetter.ts';
 import { cmdReceiveChat } from '../src/commands/receiveChat.ts';
 import { sessionsPath } from '../src/config/paths.ts';
-import { flushOutbox, loadOutboxSettled, RECEIVE_REFUSED_EXIT } from '../src/fleet/flush.ts';
+import {
+  flushOutbox,
+  loadOutboxSettled,
+  RECEIVE_REFUSED_EXIT,
+} from '../src/fleet/flush.ts';
 import { appendOutbound } from '../src/fleet/outbox.ts';
 import { listAnswer } from '../src/fleet/peerRead.ts';
 import type { RemoteResult } from '../src/fleet/transport.ts';
@@ -22,7 +26,14 @@ import {
   communicationAuthorization,
   communicationAuthorizationFile,
 } from './communication-fixture.ts';
-import { makeChatMessage, makeCli, makeMachine, makeSession } from './helpers.ts';
+import { present } from './helpers/present.ts';
+import {
+  inProfile,
+  makeChatMessage,
+  makeCli,
+  makeMachine,
+  makeSession,
+} from './helpers.ts';
 
 /**
  * A letter to a session whose account has used its whole plan window is refused when it is sent,
@@ -84,16 +95,17 @@ function fleet(machine: Record<string, unknown> = {}): {
   roots.push(root);
   const project = join(root, 'project');
   mkdirSync(project);
-  const dirs = { worker: join(root, '.claude-worker'), helper: join(root, '.claude-helper') };
+  const dirs = {
+    worker: join(root, '.claude-worker'),
+    helper: join(root, '.claude-helper'),
+  };
   const sessions = (['worker', 'helper'] as const).map((name) => {
     mkdirSync(dirs[name]);
-    const envFile = join(root, `${name}.env`);
-    writeFileSync(envFile, `CLAUDE_CONFIG_DIR=${dirs[name]}\n`);
     return makeSession({
       name,
       dir: project,
       uuid: randomUUID(),
-      envFile,
+      profile: inProfile(dirs[name], name),
       chatEnabled: name === 'worker',
     });
   });
@@ -105,7 +117,7 @@ function fleet(machine: Record<string, unknown> = {}): {
   });
   mkdirSync(m.stateDir, { recursive: true });
   writeFileSync(sessionsPath(m), sessions.map((s) => JSON.stringify(s)).join('\n'));
-  return { m, worker: sessions[0] as Session, dirs };
+  return { m, worker: present(sessions[0], 'sessions[0]'), dirs };
 }
 
 const letter = (afterSeconds: number | null = null, despitePlanLimit = false) => ({
@@ -134,7 +146,9 @@ test('a full plan window refuses the letter and names the project session that h
   expect(outcome.status).toBe('refused');
   const reason = outcome.status === 'refused' ? outcome.reason : '';
   expect(reason).toContain("recipient 'worker' cannot take a turn");
-  expect(reason).toContain('full@example.test (claude) is at 100% of the 7d plan window until');
+  expect(reason).toContain(
+    'full@example.test (claude) is at 100% of the 7d plan window until',
+  );
   expect(reason).toContain('(in 2d15h)');
   expect(reason).toContain('host-a:helper — spare@example.test (claude), plan 7d 33%');
   expect(reason).toContain(
@@ -191,7 +205,9 @@ test('a letter timed past the reset is accepted: it comes due in a fresh window'
     window(100, { resetsAt: new Date(Date.now() + HOUR).toISOString() }),
   ]);
 
-  expect((await sendLetter(m, cliPrincipal('host-a'), letter(1800))).status).toBe('refused');
+  expect((await sendLetter(m, cliPrincipal('host-a'), letter(1800))).status).toBe(
+    'refused',
+  );
   const outcome = await sendLetter(m, cliPrincipal('host-a'), letter(2 * 3600));
   expect(outcome.status).toBe('sent');
 });
@@ -228,7 +244,9 @@ test('the receiving machine refuses with a settling exit, and the sender settles
     else process.env.STITCHMUX_CONFIG = previous;
   }
   expect(code).toBe(RECEIVE_REFUSED_EXIT);
-  expect(errors.join('\n')).toContain("chat receive: recipient 'worker' cannot take a turn");
+  expect(errors.join('\n')).toContain(
+    "chat receive: recipient 'worker' cannot take a turn",
+  );
   expect(errors.join('\n')).toContain('host-a:helper');
   expect(errors.join('\n')).not.toContain('--after');
   expect(loadLedger(m)).toEqual([]);
@@ -311,7 +329,11 @@ test('an outbox retry answered with the settling exit is settled as refused, not
       from: makeCli('host-a'),
       to: managedPeer('host-b', makeSession({ name: 'agent-b' })),
     });
-    appendOutbound(sender, { kind: 'msg', envelope, result: { ok: false, detail: 'held' } });
+    appendOutbound(sender, {
+      kind: 'msg',
+      envelope,
+      result: { ok: false, detail: 'held' },
+    });
     await flushOutbox(sender);
     expect(calls).toBe(1);
     expect(loadOutboxSettled(sender).has(envelope.id)).toBe(true);
@@ -365,13 +387,18 @@ test('the override travels in the envelope: the receiving machine accepts a lett
   const configPath = join(m.stateDir, 'machine.json');
   writeFileSync(configPath, JSON.stringify(m));
   const receive = async (despitePlanLimit: boolean): Promise<number> => {
-    const envelope = buildEnvelope(cliPrincipal('host-b'), managedPeer('host-a', worker), 'task', {
-      task: null,
-      defer: true,
-      onBehalfOf: null,
-      communicationAuthorization,
-      despitePlanLimit,
-    });
+    const envelope = buildEnvelope(
+      cliPrincipal('host-b'),
+      managedPeer('host-a', worker),
+      'task',
+      {
+        task: null,
+        defer: true,
+        onBehalfOf: null,
+        communicationAuthorization,
+        despitePlanLimit,
+      },
+    );
     const previous = process.env.STITCHMUX_CONFIG;
     const write = console.error;
     console.error = () => {};

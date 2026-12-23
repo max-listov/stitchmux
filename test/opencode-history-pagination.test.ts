@@ -1,4 +1,3 @@
-import '../src/agent/index.ts';
 import { expect, test } from 'bun:test';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
 import { openCodeContextApi } from '../src/context/opencode.ts';
@@ -6,7 +5,12 @@ import { makeMachine, makeSession } from './helpers.ts';
 
 function message(id: number, count: number) {
   return {
-    info: { id: `msg_${id}`, sessionID: 'ses_parts', role: 'user', time: { created: id } },
+    info: {
+      id: `msg_${id}`,
+      sessionID: 'ses_parts',
+      role: 'user',
+      time: { created: id },
+    },
     parts: Array.from({ length: count }, (_, i) => ({
       id: `part_${id}_${i}`,
       type: 'text',
@@ -16,7 +20,9 @@ function message(id: number, count: number) {
 }
 function fixture(data: ReturnType<typeof message>[]) {
   const calls: URL[] = [];
-  const m = makeMachine({ stateDir: `/tmp/stitchmux-unused-history-${crypto.randomUUID()}` });
+  const m = makeMachine({
+    stateDir: `/tmp/stitchmux-unused-history-${crypto.randomUUID()}`,
+  });
   const s = makeSession({
     agent: 'opencode',
     runtime: 'native',
@@ -33,7 +39,9 @@ function fixture(data: ReturnType<typeof message>[]) {
         const id = url.pathname.split('/message/')[1];
         if (id !== undefined) {
           const row = data.find((item) => item.info.id === id);
-          return row === undefined ? new Response(null, { status: 404 }) : Response.json(row);
+          return row === undefined
+            ? new Response(null, { status: 404 })
+            : Response.json(row);
         }
         const before = url.searchParams.get('before');
         const end =
@@ -78,7 +86,9 @@ async function all(f: ReturnType<typeof fixture>, limit = 64) {
 
 test('64 messages with two parts retain all 128 identities including the newest answer', async () => {
   const data = Array.from({ length: 64 }, (_, i) => message(i, 2));
-  expect(await all(fixture(data))).toEqual(data.flatMap((row) => row.parts.map((part) => part.id)));
+  expect(await all(fixture(data))).toEqual(
+    data.flatMap((row) => row.parts.map((part) => part.id)),
+  );
 });
 
 test('one large message pages every part at the requested entry limit', async () => {
@@ -106,7 +116,9 @@ test('pending exact identities survive appended messages and parts without dupli
 
 test('pending parts finish before the next opaque upstream page', async () => {
   const data = Array.from({ length: 70 }, (_, i) => message(i, 3));
-  expect(await all(fixture(data))).toEqual(data.flatMap((row) => row.parts.map((part) => part.id)));
+  expect(await all(fixture(data))).toEqual(
+    data.flatMap((row) => row.parts.map((part) => part.id)),
+  );
 });
 
 test('a removed anchor, invalid cursor and wrong native identity fail honestly', async () => {

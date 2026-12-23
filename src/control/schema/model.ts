@@ -10,7 +10,7 @@ import {
   LaunchRecipeReferenceSchema,
 } from '../../config/launchSchema.ts';
 
-export const CONTROL_MODELS_MAX_PAGE = 64;
+const CONTROL_MODELS_MAX_PAGE = 64;
 export const ControlModelsReadSchema = z
   .object({
     runtime: AgentKindSchema.optional(),
@@ -18,7 +18,12 @@ export const ControlModelsReadSchema = z
     launchRecipe: LaunchRecipeReferenceSchema.optional(),
     profile: ProfileNameSchema.optional(),
     cursor: z.string().min(1).max(4_096).nullable().default(null),
-    limit: z.number().int().min(1).max(CONTROL_MODELS_MAX_PAGE).default(CONTROL_MODELS_MAX_PAGE),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(CONTROL_MODELS_MAX_PAGE)
+      .default(CONTROL_MODELS_MAX_PAGE),
     includeHidden: z.boolean().default(false),
   })
   .strict()

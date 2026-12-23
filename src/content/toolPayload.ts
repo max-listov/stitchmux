@@ -1,5 +1,9 @@
 import { clipUtf8, redactInlineSecrets, utf8ByteLength } from '../util/redactText.ts';
-import { TOOL_PAYLOAD_LIMITS, type ToolLocation, type ToolObservation } from './toolSchema.ts';
+import {
+  TOOL_PAYLOAD_LIMITS,
+  type ToolLocation,
+  type ToolObservation,
+} from './toolSchema.ts';
 
 const REDACTED = '[REDACTED]';
 const MAX_REDACT_DEPTH = 8;
@@ -41,7 +45,12 @@ const PATH_KEYS = [
   'notebook_path',
 ] as const;
 
-const SEARCH_PATH_KEYS = ['SearchPath', 'DirectoryPath', 'SearchDirectory', 'cwd'] as const;
+const SEARCH_PATH_KEYS = [
+  'SearchPath',
+  'DirectoryPath',
+  'SearchDirectory',
+  'cwd',
+] as const;
 const LINE_KEYS = ['StartLine', 'start_line', 'startLine', 'line', 'offset'] as const;
 const END_LINE_KEYS = ['EndLine', 'end_line', 'endLine'] as const;
 const COMMAND_KEYS = ['CommandLine', 'command', 'cmd', 'script'] as const;
@@ -90,21 +99,20 @@ function normalizeKey(key: string): string {
 }
 
 /** True when a key carries credential/secret material rather than ordinary token counters. */
-export function isSecretKey(key: string, value?: unknown): boolean {
+function isSecretKey(key: string, value?: unknown): boolean {
   const normalized = normalizeKey(key);
   if (TOKEN_COUNT_KEYS.has(normalized) && typeof value === 'number') return false;
   return SECRET_KEY_RE.test(normalized);
 }
 
-/** Scrub inline credential patterns from any tool string before projection. */
-export const redactToolText = redactInlineSecrets;
-
-export { clipUtf8 };
-
 /** Recursively redact secret keys and inline secret patterns without throwing on cycles. */
-export function redactToolValue(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
+function redactToolValue(
+  value: unknown,
+  depth = 0,
+  seen = new WeakSet<object>(),
+): unknown {
   if (value === null || value === undefined) return value;
-  if (typeof value === 'string') return redactToolText(value);
+  if (typeof value === 'string') return redactInlineSecrets(value);
   if (typeof value === 'number' || typeof value === 'boolean') return value;
   if (typeof value !== 'object') return String(value);
   if (depth >= MAX_REDACT_DEPTH) return '[DepthLimit]';
@@ -115,8 +123,10 @@ export function redactToolValue(value: unknown, depth = 0, seen = new WeakSet<ob
       return value.map((item) => redactToolValue(item, depth + 1, seen));
     }
     const result: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      result[key] = isSecretKey(key, entry) ? REDACTED : redactToolValue(entry, depth + 1, seen);
+    for (const [key, entry] of Object.entries(value)) {
+      result[key] = isSecretKey(key, entry)
+        ? REDACTED
+        : redactToolValue(entry, depth + 1, seen);
     }
     return result;
   } finally {
@@ -125,13 +135,18 @@ export function redactToolValue(value: unknown, depth = 0, seen = new WeakSet<ob
 }
 
 function singleLineClip(text: string, maxChars: number): string {
-  const flat = redactToolText(text).replace(/\s+/g, ' ').trim();
+  const flat = redactInlineSecrets(text).replace(/\s+/g, ' ').trim();
   if (flat.length <= maxChars && utf8ByteLength(flat) <= maxChars) return flat;
   const clipped = clipUtf8(flat, maxChars, true).text;
   return clipped.length <= maxChars ? clipped : `${clipped.slice(0, maxChars - 1)}…`;
 }
 
-function shrinkValue(value: unknown, maxLeafBytes: number, maxArray: number, depth = 0): unknown {
+function shrinkValue(
+  value: unknown,
+  maxLeafBytes: number,
+  maxArray: number,
+  depth = 0,
+): unknown {
   if (
     value === null ||
     value === undefined ||
@@ -207,7 +222,10 @@ export function boundToolPayloadValue(
   return { text: clipped.text, truncated: true };
 }
 
-function firstStringFromKeys(obj: Record<string, unknown>, keys: readonly string[]): string | null {
+function firstStringFromKeys(
+  obj: Record<string, unknown>,
+  keys: readonly string[],
+): string | null {
   for (const key of keys) {
     const val = nonEmptyString(obj[key]);
     if (val !== null) return val;
@@ -215,7 +233,10 @@ function firstStringFromKeys(obj: Record<string, unknown>, keys: readonly string
   return null;
 }
 
-function firstLineFromKeys(obj: Record<string, unknown>, keys: readonly string[]): number | null {
+function firstLineFromKeys(
+  obj: Record<string, unknown>,
+  keys: readonly string[],
+): number | null {
   for (const key of keys) {
     const val = positiveInt(obj[key]);
     if (val !== null) return val;
@@ -272,7 +293,9 @@ function summarizeUpdateSteps(input: Record<string, unknown>): string | null {
   if (!Array.isArray(input.steps)) return null;
   const steps = input.steps.filter(isPlainRecord);
   if (steps.length === 0) return '0 steps';
-  const done = steps.filter((s) => s.status === 'done' || s.status === 'completed').length;
+  const done = steps.filter(
+    (s) => s.status === 'done' || s.status === 'completed',
+  ).length;
   const current = steps.find((s) => s.status === 'in_progress');
   const title = current ? nonEmptyString(current.title) : null;
   return title ? `${done}/${steps.length} · ${title}` : `${done}/${steps.length} steps`;
@@ -288,7 +311,9 @@ export function extractToolSummary(
 
   if (name === 'update_steps') {
     const planSummary = summarizeUpdateSteps(input);
-    return planSummary ? singleLineClip(planSummary, TOOL_PAYLOAD_LIMITS.summaryMaxChars) : null;
+    return planSummary
+      ? singleLineClip(planSummary, TOOL_PAYLOAD_LIMITS.summaryMaxChars)
+      : null;
   }
   if (name === 'invoke_subagent') {
     const role = nonEmptyString(input.Role ?? input.role);
@@ -302,8 +327,12 @@ export function extractToolSummary(
     const recipient = nonEmptyString(input.Recipient ?? input.recipient);
     const message = nonEmptyString(input.Message ?? input.message);
     if (recipient && message)
-      return singleLineClip(`→ ${recipient}: ${message}`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
-    if (recipient) return singleLineClip(`→ ${recipient}`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+      return singleLineClip(
+        `→ ${recipient}: ${message}`,
+        TOOL_PAYLOAD_LIMITS.summaryMaxChars,
+      );
+    if (recipient)
+      return singleLineClip(`→ ${recipient}`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
   }
   if (name === 'manage_subagents' || name === 'manage_task') {
     const action = nonEmptyString(input.Action ?? input.action);
@@ -344,12 +373,18 @@ export function extractToolSummary(
     if (action) return singleLineClip(action, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
   }
   if (name === 'post_message') {
-    const recipient = nonEmptyString(input.to ?? input.recipient ?? input.target ?? input.channel);
+    const recipient = nonEmptyString(
+      input.to ?? input.recipient ?? input.target ?? input.channel,
+    );
     const body = nonEmptyString(input.body ?? input.message ?? input.text);
     if (recipient && body)
-      return singleLineClip(`→ ${recipient}: ${body}`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+      return singleLineClip(
+        `→ ${recipient}: ${body}`,
+        TOOL_PAYLOAD_LIMITS.summaryMaxChars,
+      );
     if (body) return singleLineClip(body, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
-    if (recipient) return singleLineClip(`→ ${recipient}`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+    if (recipient)
+      return singleLineClip(`→ ${recipient}`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
   }
   if (name === 'read_board') {
     const channel = nonEmptyString(input.channel ?? input.board ?? input.filter);
@@ -361,11 +396,17 @@ export function extractToolSummary(
   }
   if (name === 'swarm_wait') {
     const target = nonEmptyString(input.name ?? input.member ?? input.target);
-    const timeout = positiveInt(input.timeout_seconds ?? input.timeoutSeconds ?? input.timeout);
+    const timeout = positiveInt(
+      input.timeout_seconds ?? input.timeoutSeconds ?? input.timeout,
+    );
     if (target && timeout !== null)
-      return singleLineClip(`${target} (${timeout}s)`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+      return singleLineClip(
+        `${target} (${timeout}s)`,
+        TOOL_PAYLOAD_LIMITS.summaryMaxChars,
+      );
     if (target) return singleLineClip(target, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
-    if (timeout !== null) return singleLineClip(`${timeout}s`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+    if (timeout !== null)
+      return singleLineClip(`${timeout}s`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
     return 'waiting for swarm';
   }
 
@@ -374,7 +415,11 @@ export function extractToolSummary(
     if (typeof raw === 'string' && raw.trim() !== '') {
       return singleLineClip(raw, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
     }
-    if (Array.isArray(raw) && raw.every((part) => typeof part === 'string') && raw.length > 0) {
+    if (
+      Array.isArray(raw) &&
+      raw.every((part) => typeof part === 'string') &&
+      raw.length > 0
+    ) {
       return singleLineClip(raw.join(' '), TOOL_PAYLOAD_LIMITS.summaryMaxChars);
     }
   }
@@ -409,13 +454,18 @@ export function extractToolSummary(
   const query = firstStringFromKeys(input, SEARCH_QUERY_KEYS);
   const searchPath = firstStringFromKeys(input, SEARCH_PATH_KEYS);
   if (query !== null && searchPath !== null) {
-    return singleLineClip(`${query} in ${searchPath}`, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+    return singleLineClip(
+      `${query} in ${searchPath}`,
+      TOOL_PAYLOAD_LIMITS.summaryMaxChars,
+    );
   }
   if (query !== null) return singleLineClip(query, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
 
   const fallback = firstStringFromKeys(input, FALLBACK_KEYS);
-  if (fallback !== null) return singleLineClip(fallback, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
-  if (searchPath !== null) return singleLineClip(searchPath, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+  if (fallback !== null)
+    return singleLineClip(fallback, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
+  if (searchPath !== null)
+    return singleLineClip(searchPath, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
   return null;
 }
 
@@ -425,7 +475,8 @@ export function inferToolKind(
   explicitKind?: string | null,
 ): string | null {
   const explicit = nonEmptyString(explicitKind);
-  if (explicit !== null) return singleLineClip(explicit, TOOL_PAYLOAD_LIMITS.kindMaxChars);
+  if (explicit !== null)
+    return singleLineClip(explicit, TOOL_PAYLOAD_LIMITS.kindMaxChars);
   if (!toolName) return null;
   if (READ_TOOL_RE.test(toolName)) return 'read';
   if (EDIT_TOOL_RE.test(toolName)) return 'edit';
@@ -479,7 +530,8 @@ export function buildToolPayload(opts: ToolPayloadInput): ToolPayloadFields {
   if (titleRaw !== null) {
     out.title = singleLineClip(titleRaw, TOOL_PAYLOAD_LIMITS.titleMaxChars);
   }
-  const summaryRaw = nonEmptyString(opts.summary) ?? extractToolSummary(opts.toolName, opts.input);
+  const summaryRaw =
+    nonEmptyString(opts.summary) ?? extractToolSummary(opts.toolName, opts.input);
   if (summaryRaw !== null) {
     out.summary = singleLineClip(summaryRaw, TOOL_PAYLOAD_LIMITS.summaryMaxChars);
   }
@@ -499,7 +551,10 @@ export function buildToolPayload(opts: ToolPayloadInput): ToolPayloadFields {
     }
   }
   if (opts.output !== undefined) {
-    const bounded = boundToolPayloadValue(opts.output, TOOL_PAYLOAD_LIMITS.outputMaxBytes);
+    const bounded = boundToolPayloadValue(
+      opts.output,
+      TOOL_PAYLOAD_LIMITS.outputMaxBytes,
+    );
     if (bounded.text !== null) {
       out.output = bounded.text;
       if (bounded.truncated) out.outputTruncated = true;

@@ -101,7 +101,11 @@ describe('install --restart-tmux', () => {
     const m = machine();
     const host = fakeHost({ plistOnDisk: 'an older definition' });
     await convergeManagedTmuxAgent(m, app, { restartTmux: true }, host.io);
-    expect(host.calls).toEqual([`inspect ${LABEL}`, `apply ${LABEL} ${LAUNCHER}`, 'wait-ready']);
+    expect(host.calls).toEqual([
+      `inspect ${LABEL}`,
+      `apply ${LABEL} ${LAUNCHER}`,
+      'wait-ready',
+    ]);
   });
 
   test('a loaded job that drifted from the plist is replaced, not kickstarted', async () => {
@@ -111,15 +115,19 @@ describe('install --restart-tmux', () => {
       job: { program: '/old/stitchmux.app/Contents/MacOS/stitchmux' },
     });
     await convergeManagedTmuxAgent(m, app, { restartTmux: true }, host.io);
-    expect(host.calls).toEqual([`inspect ${LABEL}`, `apply ${LABEL} ${LAUNCHER}`, 'wait-ready']);
+    expect(host.calls).toEqual([
+      `inspect ${LABEL}`,
+      `apply ${LABEL} ${LAUNCHER}`,
+      'wait-ready',
+    ]);
   });
 
   test('a refused kickstart fails instead of reporting the old server as restarted', async () => {
     const m = machine();
     const host = fakeHost({ plistOnDisk: await renderedPlist(m), kickstartCode: 1 });
-    await expect(convergeManagedTmuxAgent(m, app, { restartTmux: true }, host.io)).rejects.toThrow(
-      `cannot restart ${LABEL}: Operation not permitted`,
-    );
+    await expect(
+      convergeManagedTmuxAgent(m, app, { restartTmux: true }, host.io),
+    ).rejects.toThrow(`cannot restart ${LABEL}: Operation not permitted`);
     expect(host.calls).not.toContain('wait-ready');
     expect(host.lines).toEqual([]);
   });

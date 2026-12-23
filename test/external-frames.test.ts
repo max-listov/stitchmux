@@ -11,7 +11,10 @@ import {
 const GENERATION = '33333333-3333-4333-8333-333333333333';
 const THREAD = (n: number) => `44444444-4444-4444-8444-${String(n).padStart(12, '0')}`;
 
-function snapshot(sequence: number, state: 'idle' | 'working' = 'idle'): ExternalStatusSnapshot {
+function snapshot(
+  sequence: number,
+  state: 'idle' | 'working' = 'idle',
+): ExternalStatusSnapshot {
   const at = new Date(Date.UTC(2026, 0, 1, 0, 0, sequence * 2)).toISOString();
   const until = new Date(Date.UTC(2026, 0, 1, 0, 0, sequence * 2 + 5)).toISOString();
   return ExternalStatusSnapshotSchema.parse({
@@ -88,7 +91,10 @@ test('a row observed at another moment than the snapshot travels in a snapshot, 
   if (row === undefined) throw new Error('fixture');
   row.turnState.observedAt = first.observedAt;
   row.turnState.expiresAt = first.expiresAt;
-  expect([first, second].map(encode).map((f) => f.frame)).toEqual(['snapshot', 'snapshot']);
+  expect([first, second].map(encode).map((f) => f.frame)).toEqual([
+    'snapshot',
+    'snapshot',
+  ]);
 });
 
 test('a renewal that does not follow what the reader holds is refused, so the reader reopens', () => {
@@ -97,7 +103,9 @@ test('a renewal that does not follow what the reader holds is refused, so the re
   const [first, , third] = frames;
   if (first === undefined || third === undefined) throw new Error('fixture');
   // Missed the renewal to sequence 2: the one to 3 follows 2, not 1.
-  expect(applyExternalStatusFrame(applyExternalStatusFrame(null, first), third)).toBeNull();
+  expect(
+    applyExternalStatusFrame(applyExternalStatusFrame(null, first), third),
+  ).toBeNull();
   expect(applyExternalStatusFrame(null, third)).toBeNull();
   const other = { ...snapshot(2), generation: '55555555-5555-4555-8555-555555555555' };
   expect(applyExternalStatusFrame(other, third)).toBeNull();

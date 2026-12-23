@@ -39,13 +39,17 @@ export async function packageSourceAsync(
 ): Promise<string> {
   const { archive, argv } = sourceArchiveSpec(outputDirectory, version);
   const proc = Bun.spawn([...argv], { stdout: 'ignore', stderr: 'pipe' });
-  const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+  const [stderr, exitCode] = await Promise.all([
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
   if (exitCode !== 0) throw Error(stderr);
   return archive;
 }
 
 if (import.meta.main) {
   const [outputDirectory, version] = Bun.argv.slice(2);
-  if (!outputDirectory || !version) throw Error('package-source <output-directory> <version>');
+  if (!outputDirectory || !version)
+    throw Error('package-source <output-directory> <version>');
   console.log(packageSource(resolve(outputDirectory), version));
 }

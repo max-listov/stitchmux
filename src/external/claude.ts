@@ -1,6 +1,10 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { basename } from 'node:path';
-import * as claudeTranscript from '../agent/claude/transcript.ts';
+import {
+  claudeLastModel,
+  claudeUsedTokens,
+  parseClaudeTranscript,
+} from '../agent/claude/transcript.ts';
 import {
   classifyWriters,
   externalResumingUuids,
@@ -26,7 +30,9 @@ const cache = new MtimeCache<Pick<
 
 function processData(): { targets: Set<string>; output: string } | null {
   try {
-    const result = Bun.spawnSync(['ps', '-ax', '-o', 'pid=,ppid=,command='], { stderr: 'ignore' });
+    const result = Bun.spawnSync(['ps', '-ax', '-o', 'pid=,ppid=,command='], {
+      stderr: 'ignore',
+    });
     if (!result.success) return null;
     const output = result.stdout.toString();
     return { targets: externalResumingUuids(parsePs(output)), output };
@@ -62,7 +68,11 @@ function writerRuntime(writers: Writer[]): WriterRuntime | null {
   const writer = writers[0];
   if (!writer) return null;
   const kind: WriterRuntime['kind'] =
-    writer.kind === 'desktop' ? 'desktop' : writer.kind === 'self' ? 'self' : 'dedicated-cli';
+    writer.kind === 'desktop'
+      ? 'desktop'
+      : writer.kind === 'self'
+        ? 'self'
+        : 'dedicated-cli';
   return {
     kind,
     pid: writer.pid,
@@ -84,10 +94,17 @@ function readSession(
   'dir' | 'lastActivityMs' | 'lastModel' | 'usedTokens' | 'lastMessage'
 > | null {
   return cache.get(path, () => {
-    const read = readExternalTail(path, TAIL_LINES, claudeTranscript);
+    const read = readExternalTail(path, TAIL_LINES, {
+      parse: parseClaudeTranscript,
+      lastModel: claudeLastModel,
+      usedTokens: claudeUsedTokens,
+    });
     if (read.tail.length === 0) return null;
     const { tail, ...summary } = read;
-    return { dir: firstCwd(readHeadLines(path, HEAD_BYTES)) ?? firstCwd(tail), ...summary };
+    return {
+      dir: firstCwd(readHeadLines(path, HEAD_BYTES)) ?? firstCwd(tail),
+      ...summary,
+    };
   });
 }
 

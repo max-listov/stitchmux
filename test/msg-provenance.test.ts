@@ -56,7 +56,9 @@ async function runMsg(
     const m = MachineConfigSchema.parse(JSON.parse(await Bun.file(cfgPath).text()));
     const managed = loadSessions(m).find((item) => item.name === session);
     if (managed !== undefined)
-      env[CHAT_CREDENTIAL_ENV] = (await Bun.file(chatAuthPath(m, managed.name)).text()).trim();
+      env[CHAT_CREDENTIAL_ENV] = (
+        await Bun.file(chatAuthPath(m, managed.name)).text()
+      ).trim();
   } else {
     delete env.STITCHMUX_SESSION;
     delete env.CODEX_THREAD_ID;
@@ -65,7 +67,14 @@ async function runMsg(
     delete env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE;
   }
   const proc = Bun.spawn(
-    ['bun', CLI, 'msg', '--communication-authorization', communicationAuthorizationFile, ...args],
+    [
+      'bun',
+      CLI,
+      'msg',
+      '--communication-authorization',
+      communicationAuthorizationFile,
+      ...args,
+    ],
     { env, stdout: 'pipe', stderr: 'pipe' },
   );
   await new Response(proc.stdout).text();
@@ -74,7 +83,12 @@ async function runMsg(
 
 test('a router session MAY relay --on-behalf-of owner', async () => {
   const { cfgPath, m } = setup();
-  const code = await runMsg(cfgPath, 'router', ['worker', '--on-behalf-of', 'owner', 'do X']);
+  const code = await runMsg(cfgPath, 'router', [
+    'worker',
+    '--on-behalf-of',
+    'owner',
+    'do X',
+  ]);
   expect(code).toBe(0);
   const led = loadLedger(m);
   expect(led.at(-1)).toMatchObject({
@@ -99,7 +113,12 @@ test('a router session MAY relay --on-behalf-of owner', async () => {
 
 test('a plain peer session may NOT forge --on-behalf-of owner', async () => {
   const { cfgPath, m } = setup();
-  const code = await runMsg(cfgPath, 'peer', ['worker', '--on-behalf-of', 'owner', 'sneaky']);
+  const code = await runMsg(cfgPath, 'peer', [
+    'worker',
+    '--on-behalf-of',
+    'owner',
+    'sneaky',
+  ]);
   expect(code).toBe(1); // rejected — not a router
   expect(loadLedger(m).length).toBe(0); // nothing written
 });
@@ -107,7 +126,8 @@ test('a plain peer session may NOT forge --on-behalf-of owner', async () => {
 test('self-setting STITCHMUX_SESSION without its capability cannot promote cli to managed', async () => {
   const { cfgPath, m } = setup();
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.STITCHMUX_CONFIG = cfgPath;
   env.STITCHMUX_SESSION = 'router';
   delete env[CHAT_CREDENTIAL_ENV];

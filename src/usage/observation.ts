@@ -37,7 +37,9 @@ export function createUsageObservation(
           return;
         }
         const managed = loadSessions(m);
-        const ids = new Set(managed.filter((s) => s.agent === 'codex').map((s) => s.uuid));
+        const ids = new Set(
+          managed.filter((s) => s.agent === 'codex').map((s) => s.uuid),
+        );
         const addresses = [
           ...new Set([
             ...managed.map((s) => selfAddress(m, s.name)),
@@ -73,7 +75,8 @@ export function createUsageObservation(
           BACKGROUND_USAGE_SLICE_BYTES,
         );
         work?.complete(result);
-        if (result.state === 'failed') throw new Error(result.reason ?? 'Usage observation failed');
+        if (result.state === 'failed')
+          throw new Error(result.reason ?? 'Usage observation failed');
       }),
     onError: (error) => log.warn({ msg: 'usage observation failed', err: String(error) }),
   });

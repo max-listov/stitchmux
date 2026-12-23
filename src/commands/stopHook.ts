@@ -1,12 +1,13 @@
 import { appendAck, loadAckedIds } from '../chat/ackLog.ts';
 import { coalesce } from '../chat/coalesce.ts';
 import { formatChatInjection } from '../chat/format.ts';
+import { loadLetters } from '../chat/hurry.ts';
 import { managedPeer, managedPeerKey } from '../chat/identity.ts';
-import { loadLedger } from '../chat/ledger.ts';
 import { allowsRawHumanPrompt } from '../chat/origin.ts';
 import { replyRouteToSender } from '../chat/replyRoute.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { loadMachineConfig } from '../config/machine.ts';
+import { processEnv } from '../env.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import { promptInvocation } from '../util/env.ts';
 import { writeOut } from '../util/stdout.ts';
@@ -42,7 +43,7 @@ export async function cmdStopHook(): Promise<number> {
     // fields: identity is STITCHMUX_SESSION, and there is no `stop_reason` in the payload to gate on.
     await Bun.stdin.text().catch(() => '');
 
-    const self = process.env.STITCHMUX_SESSION;
+    const self = processEnv.STITCHMUX_SESSION;
     if (self === undefined || self === '') return 0; // not a managed session → nothing to do
 
     const m = loadMachineConfig();
@@ -60,7 +61,7 @@ export async function cmdStopHook(): Promise<number> {
     // bound: the daemon has always capped a batch, this one took everything pending and joined it.
     // A dozen letters make a reason larger than a hook payload can carry, which is not a delivery —
     // it is a hook whose output the agent cannot parse.
-    const pending = coalesce(loadLedger(m), recipientKey, loadAckedIds(m), Date.now());
+    const pending = coalesce(loadLetters(m), recipientKey, loadAckedIds(m), Date.now());
     if (pending.length === 0) return 0; // nothing waiting → let the turn end cleanly
 
     // Record acks FIRST (durable, fail-closed) so neither this hook nor the daemon re-delivers.

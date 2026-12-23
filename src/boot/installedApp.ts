@@ -31,7 +31,10 @@ export function shimContents(): string {
   return `#!/bin/sh\n${routes}exec "${exec}" "${entry}" "$@"\n`;
 }
 
-export async function ensureShim(path = SHIM_PATH, want = shimContents()): Promise<boolean> {
+export async function ensureShim(
+  path = SHIM_PATH,
+  want = shimContents(),
+): Promise<boolean> {
   const file = Bun.file(path);
   if ((await file.exists()) && (await file.text()) === want) return false;
   mkdirSync(dirname(path), { recursive: true });
@@ -42,7 +45,8 @@ export async function ensureShim(path = SHIM_PATH, want = shimContents()): Promi
 
 async function installNativeBackend(): Promise<PackagedInstall | 'not-needed'> {
   const result = await ensureNativeBackend();
-  if (result === 'written') log.info({ msg: 'native backend written', dir: NATIVE_BACKEND_DIR });
+  if (result === 'written')
+    log.info({ msg: 'native backend written', dir: NATIVE_BACKEND_DIR });
   return result;
 }
 

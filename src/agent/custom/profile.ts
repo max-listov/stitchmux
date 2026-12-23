@@ -11,7 +11,11 @@ import type { PreparedCustomHost } from './host.ts';
 import { customProviderLabel } from './host.ts';
 
 const StoredProfileSchema = z
-  .object({ registration: z.uuid(), nativeId: z.string(), profile: RuntimeAppliedProfileSchema })
+  .object({
+    registration: z.uuid(),
+    nativeId: z.string(),
+    profile: RuntimeAppliedProfileSchema,
+  })
   .strict();
 export class CustomProfile {
   constructor(
@@ -28,7 +32,8 @@ export class CustomProfile {
       event.conversationId !== this.session.nativeSession?.id ||
       !this.host.config.models.some(
         ({ selection }) =>
-          selection.provider === event.model.provider && selection.model === event.model.modelId,
+          selection.provider === event.model.provider &&
+          selection.model === event.model.modelId,
       ) ||
       event.toolNames.some((name) => !declared.some((tool) => tool === name)) ||
       event.diagnostics.length > 0
@@ -71,7 +76,11 @@ export class CustomProfile {
     // Sized for the largest profile this schema admits — every declared name at its full length,
     // plus the resources — rather than for the profiles seen so far. Oversize reads back as null
     // here, which is not a refusal but a silent «no retained profile».
-    const saved = readPrivateJson(join(this.root, 'profile.json'), StoredProfileSchema, 64 * 1024);
+    const saved = readPrivateJson(
+      join(this.root, 'profile.json'),
+      StoredProfileSchema,
+      64 * 1024,
+    );
     if (!saved) return null;
     if (
       saved.registration !== this.session.registrationGeneration ||

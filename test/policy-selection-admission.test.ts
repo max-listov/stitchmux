@@ -1,14 +1,27 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
-import { preparedOpenCodeChoices, prepareOpenCodeCatalog } from '../src/agent/opencode/catalog.ts';
+import {
+  preparedOpenCodeChoices,
+  prepareOpenCodeCatalog,
+} from '../src/agent/opencode/catalog.ts';
 import { OpenCodeProjection } from '../src/agent/opencode/projection.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { loadLedger } from '../src/chat/ledger.ts';
 import { acceptControlMessage } from '../src/control/message.ts';
-import { readControlSelection, updateControlSelection } from '../src/control/selection.ts';
+import {
+  readControlSelection,
+  updateControlSelection,
+} from '../src/control/selection.ts';
 import { resolveApplicationPolicy } from '../src/policy/resolve.ts';
 import { policySha256 } from '../src/policy/sources.ts';
 import { seedNativeSelection } from '../src/runtime/selection.ts';
@@ -29,7 +42,11 @@ async function fixture() {
   const workspace = join(root, 'workspace');
   mkdirSync(workspace, { mode: 0o700 });
   const body = 'Use the canonical application instructions.';
-  const source = { id: 'source-a', path: join(root, 'agent.md'), sha256: policySha256(body) };
+  const source = {
+    id: 'source-a',
+    path: join(root, 'agent.md'),
+    sha256: policySha256(body),
+  };
   writeFileSync(source.path, body, { mode: 0o600 });
   const m = makeMachine({
     rcPrefix: 'host-a',
@@ -46,7 +63,10 @@ async function fixture() {
       },
     },
   });
-  const policy = resolveApplicationPolicy(m, 'opencode', { id: 'policy-a', revision: 'r1' });
+  const policy = resolveApplicationPolicy(m, 'opencode', {
+    id: 'policy-a',
+    revision: 'r1',
+  });
   const model = { provider: 'provider-a', model: 'model-a' };
   const s = makeSession({
     name: 'worker-a',
@@ -133,7 +153,8 @@ test('message admission refuses another catalog agent before appending policy-in
     code: 'APPLICATION_POLICY_UNAVAILABLE',
     // The condition, not just the state: a caller cannot read this tree, and `unavailable` alone
     // stands for a dozen different repairs.
-    message: 'Application policy is unavailable: native-agent-selection-conflicts-with-policy',
+    message:
+      'Application policy is unavailable: native-agent-selection-conflicts-with-policy',
   });
   expect(loadLedger(f.m)).toEqual([]);
   expect(readFileSync(f.selectionPath, 'utf8')).toBe(before);
@@ -150,7 +171,8 @@ test('selection admission refuses a conflicting policy agent without journaling 
   };
   await expect(updateControlSelection(f.m, input, f.signal)).rejects.toMatchObject({
     code: 'APPLICATION_POLICY_UNAVAILABLE',
-    message: 'Application policy is unavailable: native-agent-selection-conflicts-with-policy',
+    message:
+      'Application policy is unavailable: native-agent-selection-conflicts-with-policy',
   });
   expect(readFileSync(f.selectionPath, 'utf8')).toBe(before);
   expect(loadLedger(f.m)).toEqual([]);
@@ -159,7 +181,10 @@ test('selection admission refuses a conflicting policy agent without journaling 
     { ...input, options: { ...f.options, agent: 'agent-a' } },
     f.signal,
   );
-  expect(accepted.current).toEqual({ revision: 1, options: { ...f.options, agent: 'agent-a' } });
+  expect(accepted.current).toEqual({
+    revision: 1,
+    options: { ...f.options, agent: 'agent-a' },
+  });
 });
 
 for (const agent of ['agent-a', undefined]) {
@@ -179,10 +204,16 @@ for (const agent of ['agent-a', undefined]) {
       body: 'hello',
       options,
     };
-    const receipt = await acceptControlMessage(f.m, makeCli(f.m.rcPrefix), message, f.signal);
+    const receipt = await acceptControlMessage(
+      f.m,
+      makeCli(f.m.rcPrefix),
+      message,
+      f.signal,
+    );
     expect(receipt.turnOptions).toEqual(selection.current);
     expect(
-      (await acceptControlMessage(f.m, makeCli(f.m.rcPrefix), message, f.signal)).duplicate,
+      (await acceptControlMessage(f.m, makeCli(f.m.rcPrefix), message, f.signal))
+        .duplicate,
     ).toBe(true);
     expect(loadLedger(f.m)).toHaveLength(1);
     expect(loadLedger(f.m)[0]?.turnOptions).toEqual(selection.current);
@@ -212,7 +243,12 @@ test('changed canonical policy refuses both admission paths without persisted wo
   await expect(
     updateControlSelection(
       f.m,
-      { ...f.identity, operationId: crypto.randomUUID(), expectedRevision: 0, options: f.options },
+      {
+        ...f.identity,
+        operationId: crypto.randomUUID(),
+        expectedRevision: 0,
+        options: f.options,
+      },
       f.signal,
     ),
   ).rejects.toMatchObject({ code: 'APPLICATION_POLICY_UNAVAILABLE' });

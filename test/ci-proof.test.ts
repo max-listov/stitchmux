@@ -62,8 +62,8 @@ function fullGreenJobs(overrides?: {
 function makeQuery(
   runs: readonly WorkflowRunRecord[],
   jobsByRun: Record<number, readonly WorkflowJobRecord[]>,
-): { query: CiProofQuery; calls: { listRuns: number; listJobs: number[] } } {
-  const calls = { listRuns: 0, listJobs: [] as number[] };
+) {
+  const calls: { listRuns: number; listJobs: number[] } = { listRuns: 0, listJobs: [] };
   return {
     calls,
     query: {
@@ -75,7 +75,7 @@ function makeQuery(
         calls.listJobs.push(runId);
         return jobsByRun[runId] ?? [];
       },
-    },
+    } satisfies CiProofQuery,
   };
 }
 
@@ -136,7 +136,13 @@ describe('ci-proof exact-SHA planner', () => {
     );
 
     const decision = await decideCiProof(
-      { event: 'push', sha: SHA_A, currentRunId: 103, repository: REPO, workflow: WORKFLOW },
+      {
+        event: 'push',
+        sha: SHA_A,
+        currentRunId: 103,
+        repository: REPO,
+        workflow: WORKFLOW,
+      },
       query,
       () => {},
     );
@@ -286,7 +292,13 @@ describe('ci-proof exact-SHA planner', () => {
     for (const item of cases) {
       const { query } = makeQuery(item.runs, item.jobsByRun);
       const decision = await decideCiProof(
-        { event: 'push', sha: SHA_A, currentRunId: 500, repository: REPO, workflow: WORKFLOW },
+        {
+          event: 'push',
+          sha: SHA_A,
+          currentRunId: 500,
+          repository: REPO,
+          workflow: WORKFLOW,
+        },
         query,
         () => {},
       );
@@ -305,7 +317,13 @@ describe('ci-proof exact-SHA planner', () => {
       },
     };
     const decision = await decideCiProof(
-      { event: 'push', sha: SHA_A, currentRunId: 500, repository: REPO, workflow: WORKFLOW },
+      {
+        event: 'push',
+        sha: SHA_A,
+        currentRunId: 500,
+        repository: REPO,
+        workflow: WORKFLOW,
+      },
       failingQuery,
       () => {},
     );
@@ -315,25 +333,45 @@ describe('ci-proof exact-SHA planner', () => {
     const { query } = makeQuery([], {});
     await expect(
       decideCiProof(
-        { event: 'push', sha: 'not-a-sha', currentRunId: 1, repository: REPO, workflow: WORKFLOW },
+        {
+          event: 'push',
+          sha: 'not-a-sha',
+          currentRunId: 1,
+          repository: REPO,
+          workflow: WORKFLOW,
+        },
         query,
       ),
     ).rejects.toThrow(/invalid commit SHA/);
     await expect(
       decideCiProof(
-        { event: 'push', sha: SHA_A, currentRunId: 0, repository: REPO, workflow: WORKFLOW },
+        {
+          event: 'push',
+          sha: SHA_A,
+          currentRunId: 0,
+          repository: REPO,
+          workflow: WORKFLOW,
+        },
         query,
       ),
     ).rejects.toThrow(/invalid current run id/);
     await expect(
       decideCiProof(
-        { event: 'push', sha: SHA_A, currentRunId: 1, repository: 'bad', workflow: WORKFLOW },
+        {
+          event: 'push',
+          sha: SHA_A,
+          currentRunId: 1,
+          repository: 'bad',
+          workflow: WORKFLOW,
+        },
         query,
       ),
     ).rejects.toThrow(/invalid repository/);
 
     expect(() => parseWorkflowRuns({ workflow_runs: [{ id: 'bad' }] })).toThrow();
-    expect(() => parseWorkflowJobs({ jobs: [{ name: 'ci', status: 'completed' }] })).toThrow();
+    expect(() =>
+      parseWorkflowJobs({ jobs: [{ name: 'ci', status: 'completed' }] }),
+    ).toThrow();
     expect(runProvesExactSha(fullGreenJobs()).ok).toBe(true);
   });
 
@@ -365,7 +403,13 @@ describe('ci-proof exact-SHA planner', () => {
       },
     };
     const decision = await decideCiProof(
-      { event: 'push', sha: SHA_A, currentRunId: 300, repository: REPO, workflow: WORKFLOW },
+      {
+        event: 'push',
+        sha: SHA_A,
+        currentRunId: 300,
+        repository: REPO,
+        workflow: WORKFLOW,
+      },
       fallthroughQuery,
       () => {},
     );
@@ -410,14 +454,18 @@ describe('ci-proof exact-SHA planner', () => {
     const validTimings = join(dir, 'valid.json');
     writeFileSync(validTimings, JSON.stringify({ 'test/a.test.ts': 100 }));
     const outValid = join(dir, 'valid.out');
-    const checkValid = runCli(['--validate-timings', validTimings], { GITHUB_OUTPUT: outValid });
+    const checkValid = runCli(['--validate-timings', validTimings], {
+      GITHUB_OUTPUT: outValid,
+    });
     expect(checkValid.exitCode).toBe(0);
     expect(readFileSync(outValid, 'utf8')).toBe('present=true\n');
 
     const emptyTimings = join(dir, 'empty.json');
     writeFileSync(emptyTimings, '{}');
     const outEmpty = join(dir, 'empty.out');
-    const checkEmpty = runCli(['--validate-timings', emptyTimings], { GITHUB_OUTPUT: outEmpty });
+    const checkEmpty = runCli(['--validate-timings', emptyTimings], {
+      GITHUB_OUTPUT: outEmpty,
+    });
     expect(checkEmpty.exitCode).toBe(0);
     expect(readFileSync(outEmpty, 'utf8')).toBe('present=false\n');
 

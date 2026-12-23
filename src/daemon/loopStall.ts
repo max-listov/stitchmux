@@ -26,9 +26,13 @@ export type LoopStall = {
   preemptions: number;
 };
 
-export type ProcessCounters = { cpuMicros: number; majorFaults: number; preemptions: number };
+export type ProcessCounters = {
+  cpuMicros: number;
+  majorFaults: number;
+  preemptions: number;
+};
 
-export function processCounters(): ProcessCounters {
+function processCounters(): ProcessCounters {
   const usage = process.resourceUsage();
   return {
     cpuMicros: usage.userCPUTime + usage.systemCPUTime,

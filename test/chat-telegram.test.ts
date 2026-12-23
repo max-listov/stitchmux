@@ -10,7 +10,12 @@ import { MachineConfigSchema } from '../src/config/machineSchema.ts';
 import type { ChatMessage } from '../src/types.ts';
 import { makeChatMessage, makeOwner, makePeer } from './helpers.ts';
 
-const msg = (from: string, to: string, body: string, task: string | null = null): ChatMessage =>
+const msg = (
+  from: string,
+  to: string,
+  body: string,
+  task: string | null = null,
+): ChatMessage =>
   makeChatMessage({
     id: '11111111-1111-4111-8111-111111111111',
     ts: '2026-07-19T10:00:00.000Z',

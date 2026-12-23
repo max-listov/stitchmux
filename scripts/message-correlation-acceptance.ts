@@ -2,11 +2,9 @@
 import { join, resolve } from 'node:path';
 import type { ControlCreateReceipt } from '../src/control/schema/session.ts';
 import { createInjectedControlClient } from '../src/control/transport/boundary.ts';
-import { killSession } from '../src/tmux/tmux.ts';
+import { killTmuxSession } from '../src/tmux/tmux.ts';
+import { loadOnDemand } from '../src/util/loadOnDemand.ts';
 import { readAcceptanceCommunicationAuthorization } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import {
   check,
   modelCatalog,
@@ -15,22 +13,30 @@ import {
   until,
 } from './native-image-steering-fixture.ts';
 
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
+
 const modulePath = process.argv[3];
+// load-on-demand: the module to qualify is named on the command line.
 const makeClient: typeof createInjectedControlClient =
   modulePath === undefined
     ? createInjectedControlClient
-    : (await import(resolve(modulePath))).createInjectedControlClient;
+    : (await loadOnDemand(() => import(resolve(modulePath)))).createInjectedControlClient;
 const cli = process.argv[2];
 const p = await nativeImageProbe({ ...(cli === undefined ? {} : { cli }), makeClient });
 type Client = ReturnType<typeof createInjectedControlClient>;
 type Selector = Parameters<Client['message.operation']>[0];
-const body = 'Reply CORRELATION_OK only. Do not use tools, send messages, or ask questions.';
+const body =
+  'Reply CORRELATION_OK only. Do not use tools, send messages, or ask questions.';
 
 async function terminal(client: Client, selector: Selector) {
   await until('exact message terminal', async () => {
     const result = await client['message.operation'](selector);
     const state = result.evidence?.state;
-    check(state !== 'failed' && state !== 'interrupted', 'Native correlation turn failed');
+    check(
+      state !== 'failed' && state !== 'interrupted',
+      'Native correlation turn failed',
+    );
     return state === 'completed';
   });
   const result = await client['message.operation'](selector);
@@ -57,7 +63,11 @@ async function prove(receipt: ControlCreateReceipt) {
       return false;
     }
   });
-  const selector = (messageId: string): Selector => ({ target, registrationGeneration, messageId });
+  const selector = (messageId: string): Selector => ({
+    target,
+    registrationGeneration,
+    messageId,
+  });
   const first = { target, messageId: crypto.randomUUID(), body };
   // Discard the first response to model a lost caller ACK, then retry the exact original request.
   await p.service['message.send']({
@@ -86,7 +96,8 @@ async function prove(receipt: ControlCreateReceipt) {
     communicationAuthorization: acceptanceCommunicationAuthorization,
   });
   check(
-    (await p.service['message.operation'](selector(second.messageId))).evidence?.state === 'queued',
+    (await p.service['message.operation'](selector(second.messageId))).evidence?.state ===
+      'queued',
     'Deferred message has premature native admission',
   );
   const external = p.client('other-client');
@@ -102,14 +113,20 @@ async function prove(receipt: ControlCreateReceipt) {
     'Other sender correlation leaked',
   );
   const queued = await p.service['message.operation'](selector(second.messageId));
-  check(queued.evidence?.state === 'queued', 'Intervening turn did not precede deferred dispatch');
+  check(
+    queued.evidence?.state === 'queued',
+    'Intervening turn did not precede deferred dispatch',
+  );
   // New client instance has no local ordering/text state.
   const reconnected = p.client('probe-client');
   const secondResult = await terminal(reconnected, selector(second.messageId));
   const firstResult = await reconnected['message.operation'](selector(first.messageId));
   check(
-    new Set([firstResult.evidence?.turnId, secondResult.evidence?.turnId, outside.evidence?.turnId])
-      .size === 3,
+    new Set([
+      firstResult.evidence?.turnId,
+      secondResult.evidence?.turnId,
+      outside.evidence?.turnId,
+    ]).size === 3,
     'Native turns were conflated',
   );
   check(
@@ -126,7 +143,11 @@ async function prove(receipt: ControlCreateReceipt) {
       JSON.stringify(secondResult),
     'Retry changed terminal binding',
   );
-  const history = await reconnected['history.read']({ target, registrationGeneration, limit: 64 });
+  const history = await reconnected['history.read']({
+    target,
+    registrationGeneration,
+    limit: 64,
+  });
   for (const result of [firstResult, secondResult, outside]) {
     check(
       history.entries.some((entry) => entry.turnId === result.evidence?.turnId),
@@ -155,7 +176,8 @@ try {
         ? (models.find((model) => model.model === 'gpt-5.6-luna') ??
           models.find((model) => model.isDefault))
         : models.find(
-            (model) => model.provider === 'openrouter' && model.id === 'z-ai/glm-5.3-flash',
+            (model) =>
+              model.provider === 'openrouter' && model.id === 'z-ai/glm-5.3-flash',
           );
     check(selected, 'Configured native test model unavailable');
     receipts.push(
@@ -179,14 +201,18 @@ try {
       const { target, registrationGeneration, messageId } = retained;
       check(
         JSON.stringify(
-          await p.service['message.operation']({ target, registrationGeneration, messageId }),
+          await p.service['message.operation']({
+            target,
+            registrationGeneration,
+            messageId,
+          }),
         ) === JSON.stringify(retained),
         'Daemon restart changed correlation',
       );
     }
     const { target, registrationGeneration } = proof.receipt;
     const before = await p.service['native.read']({ target });
-    await killSession(p.machine, target.session);
+    await killTmuxSession(p.machine, target.session);
     await p.service['session.start']({ target });
     await until(
       'provider restarted under same identity',

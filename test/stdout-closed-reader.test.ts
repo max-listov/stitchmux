@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { z } from 'zod';
 
 // A caller that stops reading leaves a pipe that fails the first write with EPIPE and never drains
 // again. A writer that waited for `drain` there waited forever while the runtime retried the queued
@@ -19,12 +20,17 @@ test('a writer whose reader has left finishes instead of waiting for a drain tha
     stdout: 'ignore',
     stderr: 'pipe',
   });
-  const exited = await Promise.race([child.exited, Bun.sleep(10_000).then(() => 'hung' as const)]);
+  const exited = await Promise.race([
+    child.exited,
+    Bun.sleep(10_000).then(() => 'hung' as const),
+  ]);
   if (exited === 'hung') child.kill('SIGKILL');
   expect(exited).toBe(0);
   expect(Date.now() - started).toBeLessThan(10_000);
   // The first write may still reach the pipe's buffer; after the reader is gone, every later one
   // reports it.
-  const answers = JSON.parse((await new Response(child.stderr).text()).trim()) as boolean[];
+  const answers = z
+    .array(z.boolean())
+    .parse(JSON.parse((await new Response(child.stderr).text()).trim()));
   expect(answers.at(-1)).toBe(false);
 });

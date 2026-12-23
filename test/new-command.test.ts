@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LOCAL_API_VERSION } from '@stitchwire/client';
+import { z } from 'zod';
 import {
   buildRemoteNewArgs,
   MAX_REMOTE_NEW_TIMEOUT_SEC,
@@ -71,7 +72,8 @@ async function run(
   opts: { binDir?: string; cwd?: string } = {},
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.STITCHMUX_CONFIG = config;
   if (opts.binDir !== undefined) env.PATH = `${opts.binDir}:${env.PATH ?? ''}`;
   const proc = Bun.spawn([process.execPath, CLI, ...args], {
@@ -93,7 +95,15 @@ test('new records an explicit provider on the real command path', async () => {
   // An interactive Claude session is returned when it is ready for messages; this machine's Claude
   // is a stand-in that never draws its interface, so the command registers the session and reports
   // that it was not ready (2) — the registration is what this test is about.
-  const res = await run(config, ['new', 'agent-a', project, '--agent', 'claude', '--timeout', '1']);
+  const res = await run(config, [
+    'new',
+    'agent-a',
+    project,
+    '--agent',
+    'claude',
+    '--timeout',
+    '1',
+  ]);
   expect(res.code).toBe(2);
   expect(loadSessions(machine)).toHaveLength(1);
   expect(loadSessions(machine)[0]?.agent).toBe('claude');
@@ -117,14 +127,18 @@ test('remoteNewTimeoutMs enforces floor, headroom, and wire ceiling', () => {
 
 test('buildRemoteNewArgs uses single-token --flag=value encoding and preserves passthrough flags', () => {
   expect(
-    buildRemoteNewArgs('/remote/work dir', ['--model', 'demo-model', '--help', '--', '--extra'], {
-      agent: 'codex',
-      runtime: 'app-server',
-      profile: '-h',
-      envFile: '--weird',
-      router: true,
-      timeoutSec: 15,
-    }),
+    buildRemoteNewArgs(
+      '/remote/work dir',
+      ['--model', 'demo-model', '--help', '--', '--extra'],
+      {
+        agent: 'codex',
+        runtime: 'app-server',
+        profile: '-h',
+        envFile: '--weird',
+        router: true,
+        timeoutSec: 15,
+      },
+    ),
   ).toEqual([
     '/remote/work dir',
     '--agent=codex',
@@ -222,7 +236,17 @@ test('new executes end-to-end across two machines via transport: creates remotel
   //    preserving passthrough `--help` after `--` and leaving host-a's registry empty.
   const created = await run(
     hostA.config,
-    ['new', 'host-b:worker', remoteProject, '--agent', 'claude', '--timeout', '1', '--', '--help'],
+    [
+      'new',
+      'host-b:worker',
+      remoteProject,
+      '--agent',
+      'claude',
+      '--timeout',
+      '1',
+      '--',
+      '--help',
+    ],
     { binDir },
   );
   expect(created.code, created.stderr).toBe(2);
@@ -244,7 +268,9 @@ test('new executes end-to-end across two machines via transport: creates remotel
   expect(loadSessions(hostB.machine)).toHaveLength(1);
 
   // 3. Negative control: regular file on host-b fails as not-a-directory with host-b's label AND path.
-  const notDir = await run(hostA.config, ['new', 'host-b:file-worker', remoteFile], { binDir });
+  const notDir = await run(hostA.config, ['new', 'host-b:file-worker', remoteFile], {
+    binDir,
+  });
   expect(notDir.code).toBe(1);
   expect(notDir.stderr).toContain(`not a directory on host-b: ${remoteFile}`);
 });
@@ -257,9 +283,13 @@ test('new resolves own machine prefix locally without invoking transport and sup
   const binDir = join(root, 'bin');
   mkdirSync(binDir);
   const marker = join(root, 'ssh-called');
-  writeFileSync(join(binDir, 'ssh'), `#!/bin/sh\ntouch ${shellQuote(marker)}\nexit 99\n`, {
-    mode: 0o700,
-  });
+  writeFileSync(
+    join(binDir, 'ssh'),
+    `#!/bin/sh\ntouch ${shellQuote(marker)}\nexit 99\n`,
+    {
+      mode: 0o700,
+    },
+  );
 
   const res = await run(
     config,
@@ -284,9 +314,13 @@ test('new refuses remote relative paths, excessive timeouts, invalid names, and 
   const binDir = join(root, 'bin');
   mkdirSync(binDir);
   const marker = join(root, 'ssh-called');
-  writeFileSync(join(binDir, 'ssh'), `#!/bin/sh\ntouch ${shellQuote(marker)}\nexit 99\n`, {
-    mode: 0o700,
-  });
+  writeFileSync(
+    join(binDir, 'ssh'),
+    `#!/bin/sh\ntouch ${shellQuote(marker)}\nexit 99\n`,
+    {
+      mode: 0o700,
+    },
+  );
 
   const cases: Array<{ args: string[]; expectStderr: string }> = [
     { args: ['new', 'host-b:worker', 'relative/dir'], expectStderr: 'host-b' },
@@ -302,12 +336,24 @@ test('new refuses remote relative paths, excessive timeouts, invalid names, and 
       expectStderr: `max ${MAX_REMOTE_NEW_TIMEOUT_SEC}s`,
     },
     { args: ['new', 'host-a:-bad', project], expectStderr: 'invalid session name' },
-    { args: ['new', 'host-b:bad|name', '/abs/dir'], expectStderr: 'invalid session name' },
-    { args: ['new', 'host-b:bad name', '/abs/dir'], expectStderr: 'invalid session name' },
-    { args: ['new', 'host-b:bad#name', '/abs/dir'], expectStderr: 'invalid session name' },
+    {
+      args: ['new', 'host-b:bad|name', '/abs/dir'],
+      expectStderr: 'invalid session name',
+    },
+    {
+      args: ['new', 'host-b:bad name', '/abs/dir'],
+      expectStderr: 'invalid session name',
+    },
+    {
+      args: ['new', 'host-b:bad#name', '/abs/dir'],
+      expectStderr: 'invalid session name',
+    },
     { args: ['new', 'host-b:--help', '/abs/dir'], expectStderr: 'invalid session name' },
     { args: ['new', 'host-b:-h', '/abs/dir'], expectStderr: 'invalid session name' },
-    { args: ['new', 'host-b:--router', '/abs/dir'], expectStderr: 'invalid session name' },
+    {
+      args: ['new', 'host-b:--router', '/abs/dir'],
+      expectStderr: 'invalid session name',
+    },
     { args: ['new', 'host-b:--', '/abs/dir'], expectStderr: 'invalid session name' },
     { args: ['new', 'nope:worker', '/abs/dir'], expectStderr: "unknown machine 'nope'" },
     { args: ['new', ':worker', '/abs/dir'], expectStderr: "bad address ':worker'" },
@@ -317,7 +363,10 @@ test('new refuses remote relative paths, excessive timeouts, invalid names, and 
 
   for (const c of cases) {
     const res = await run(config, c.args, { binDir });
-    expect(res.code, `${c.args.join(' ')} → stdout=${res.stdout} stderr=${res.stderr}`).toBe(1);
+    expect(
+      res.code,
+      `${c.args.join(' ')} → stdout=${res.stdout} stderr=${res.stderr}`,
+    ).toBe(1);
     expect(res.stderr, c.args.join(' ')).toContain(c.expectStderr);
     expect(existsSync(marker), `transport called for ${c.args.join(' ')}`).toBe(false);
   }
@@ -341,7 +390,9 @@ test('new over StitchWire remoteTransport wires computed timeoutMs through to /w
     unix: socket,
     async fetch(req) {
       expect(new URL(req.url).pathname).toBe('/wire/call');
-      const body = (await req.json()) as { to: string; argv: string[]; timeoutMs: number };
+      const body = z
+        .looseObject({ to: z.string(), argv: z.array(z.string()), timeoutMs: z.number() })
+        .parse(await req.json());
       received.push(body);
       return Response.json({
         v: LOCAL_API_VERSION,
@@ -365,35 +416,38 @@ test('new over StitchWire remoteTransport wires computed timeoutMs through to /w
       rcPrefix: 'host-a',
       remoteTransport: { kind: 'stitchwire', agentSocket: socket, peers: ['host-b'] },
     });
-    const cases: Array<{ extraArgs: string[]; expectedTimeoutMs: number; expectedArgv: string[] }> =
-      [
-        {
-          extraArgs: [],
-          expectedTimeoutMs: 90_000,
-          expectedArgv: ['stitchmux', 'new', 'worker', '/abs/dir'],
-        },
-        {
-          extraArgs: ['--timeout', '1'],
-          expectedTimeoutMs: 90_000,
-          expectedArgv: ['stitchmux', 'new', 'worker', '/abs/dir', '--timeout=1'],
-        },
-        {
-          extraArgs: ['--timeout', '120'],
-          expectedTimeoutMs: 150_000,
-          expectedArgv: ['stitchmux', 'new', 'worker', '/abs/dir', '--timeout=120'],
-        },
-        {
-          extraArgs: ['--timeout', String(MAX_REMOTE_NEW_TIMEOUT_SEC)],
-          expectedTimeoutMs: 3_600_000,
-          expectedArgv: [
-            'stitchmux',
-            'new',
-            'worker',
-            '/abs/dir',
-            `--timeout=${MAX_REMOTE_NEW_TIMEOUT_SEC}`,
-          ],
-        },
-      ];
+    const cases: Array<{
+      extraArgs: string[];
+      expectedTimeoutMs: number;
+      expectedArgv: string[];
+    }> = [
+      {
+        extraArgs: [],
+        expectedTimeoutMs: 90_000,
+        expectedArgv: ['stitchmux', 'new', 'worker', '/abs/dir'],
+      },
+      {
+        extraArgs: ['--timeout', '1'],
+        expectedTimeoutMs: 90_000,
+        expectedArgv: ['stitchmux', 'new', 'worker', '/abs/dir', '--timeout=1'],
+      },
+      {
+        extraArgs: ['--timeout', '120'],
+        expectedTimeoutMs: 150_000,
+        expectedArgv: ['stitchmux', 'new', 'worker', '/abs/dir', '--timeout=120'],
+      },
+      {
+        extraArgs: ['--timeout', String(MAX_REMOTE_NEW_TIMEOUT_SEC)],
+        expectedTimeoutMs: 3_600_000,
+        expectedArgv: [
+          'stitchmux',
+          'new',
+          'worker',
+          '/abs/dir',
+          `--timeout=${MAX_REMOTE_NEW_TIMEOUT_SEC}`,
+        ],
+      },
+    ];
     for (const c of cases) {
       const res = await run(config, ['new', 'host-b:worker', '/abs/dir', ...c.extraArgs]);
       expect(res.code, res.stderr).toBe(0);

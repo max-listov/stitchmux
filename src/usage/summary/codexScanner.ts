@@ -1,10 +1,13 @@
 import { createReadStream } from 'node:fs';
 import { basename } from 'node:path';
 import { createZstdDecompress } from 'node:zlib';
+import { z } from 'zod';
 import { parseRolloutName } from '../../agent/codex/rolloutFiles.ts';
-import { isRecord, str } from '../../agent/transcript/normalize.ts';
-import { iterateStreamLines } from '../../util/readLines.ts';
-import type { UsageSpeed } from '../summarySchema.ts';
+import { str } from '../../agent/transcript/normalize.ts';
+import { iterateStreamLines, type StreamLineItem } from '../../util/readLines.ts';
+import { isRecord } from '../../util/record.ts';
+import { type UsageSpeed, UsageSpeedSchema } from '../summarySchema.ts';
+import { readAppended } from './appended.ts';
 import {
   isNonZeroTotals,
   MAX_JSONL_LINE_BYTES,
@@ -21,38 +24,45 @@ export const CODEX_PARSER_VERSION = 3;
 /** Forks copy and restamp parent history in a tight burst (<1s); genuine child turns follow later. */
 const FORK_COPY_MAX_GAP_MS = 1_000;
 
-interface RawCodexUsage {
-  input: number;
-  cached: number;
-  cacheWrite: number;
-  output: number;
-  reasoning: number;
-  total: number;
-}
+const RawCodexUsageSchema = z.object({
+  input: z.number(),
+  cached: z.number(),
+  cacheWrite: z.number(),
+  output: z.number(),
+  reasoning: z.number(),
+  total: z.number(),
+});
+type RawCodexUsage = z.infer<typeof RawCodexUsageSchema>;
 
-interface CodexScanState {
-  sessionId: string;
-  model: string;
-  speed: UsageSpeed;
-  sawSessionMeta: boolean;
+const CodexScanStateSchema = z.object({
+  sessionId: z.string(),
+  model: z.string(),
+  speed: UsageSpeedSchema,
+  sawSessionMeta: z.boolean(),
   /** True once identified `token_usage_record` ledger entries appear; prevents 2x double-count with `token_count`. */
-  requestLedgerActive: boolean;
+  requestLedgerActive: z.boolean(),
   /** Pending unidentified `token_usage_record` usage awaiting reconciliation with `token_count`. */
-  pendingUnidentifiedSig: string | null;
-  lastCumulative: RawCodexUsage | null;
-  lastCumulativeSig: string | null;
-  lastFallbackOnlySig: string | null;
-  suppressingForkCopies: boolean;
-  forkCopyAnchorMs: number;
-  fallbackSeq: number;
-}
+  pendingUnidentifiedSig: z.string().nullable(),
+  lastCumulative: RawCodexUsageSchema.nullable(),
+  lastCumulativeSig: z.string().nullable(),
+  lastFallbackOnlySig: z.string().nullable(),
+  suppressingForkCopies: z.boolean(),
+  forkCopyAnchorMs: z.number(),
+  fallbackSeq: z.number(),
+});
+type CodexScanState = z.infer<typeof CodexScanStateSchema>;
 
 function readRawCodexUsage(value: unknown): RawCodexUsage | null {
   if (!isRecord(value)) return null;
   const rawInput = value.input_tokens;
   const rawOutput = value.output_tokens;
   if (typeof rawInput !== 'number' || typeof rawOutput !== 'number') return null;
-  if (!Number.isFinite(rawInput) || !Number.isFinite(rawOutput) || rawInput < 0 || rawOutput < 0) {
+  if (
+    !Number.isFinite(rawInput) ||
+    !Number.isFinite(rawOutput) ||
+    rawInput < 0 ||
+    rawOutput < 0
+  ) {
     return null;
   }
   const input = Math.trunc(rawInput);
@@ -76,10 +86,12 @@ function codexSpeed(serviceTier: unknown): UsageSpeed {
 }
 
 function isForkedSessionMeta(payload: Record<string, unknown>): boolean {
-  if (typeof payload.forked_from_id === 'string' && payload.forked_from_id.length > 0) return true;
+  if (typeof payload.forked_from_id === 'string' && payload.forked_from_id.length > 0)
+    return true;
   const source = isRecord(payload.source) ? payload.source : null;
   const subagent = source && isRecord(source.subagent) ? source.subagent : null;
-  const spawn = subagent && isRecord(subagent.thread_spawn) ? subagent.thread_spawn : null;
+  const spawn =
+    subagent && isRecord(subagent.thread_spawn) ? subagent.thread_spawn : null;
   return typeof spawn?.parent_thread_id === 'string' && spawn.parent_thread_id.length > 0;
 }
 
@@ -95,7 +107,10 @@ function isForkCopy(state: CodexScanState, timestampMs: number): boolean {
   return false;
 }
 
-function advanceCumulative(prev: RawCodexUsage | null, delta: RawCodexUsage): RawCodexUsage {
+function advanceCumulative(
+  prev: RawCodexUsage | null,
+  delta: RawCodexUsage,
+): RawCodexUsage {
   if (prev === null) return { ...delta };
   return {
     input: prev.input + delta.input,
@@ -107,14 +122,19 @@ function advanceCumulative(prev: RawCodexUsage | null, delta: RawCodexUsage): Ra
   };
 }
 
-function rebaseFromTokenCount(prev: RawCodexUsage | null, observed: RawCodexUsage): RawCodexUsage {
+function rebaseFromTokenCount(
+  prev: RawCodexUsage | null,
+  observed: RawCodexUsage,
+): RawCodexUsage {
   if (prev === null) return { ...observed };
   const cacheWrite =
     observed.cacheWrite > 0
       ? observed.cacheWrite
       : Math.min(Math.max(0, observed.input - observed.cached), prev.cacheWrite);
   const reasoning =
-    observed.reasoning > 0 ? observed.reasoning : Math.min(observed.output, prev.reasoning);
+    observed.reasoning > 0
+      ? observed.reasoning
+      : Math.min(observed.output, prev.reasoning);
   return {
     input: observed.input,
     cached: observed.cached,
@@ -125,7 +145,10 @@ function rebaseFromTokenCount(prev: RawCodexUsage | null, observed: RawCodexUsag
   };
 }
 
-function subtractCumulative(curr: RawCodexUsage, prev: RawCodexUsage): RawCodexUsage | null {
+function subtractCumulative(
+  curr: RawCodexUsage,
+  prev: RawCodexUsage,
+): RawCodexUsage | null {
   const input = curr.input - prev.input;
   const cached = curr.cached - prev.cached;
   const cacheWrite =
@@ -134,7 +157,14 @@ function subtractCumulative(curr: RawCodexUsage, prev: RawCodexUsage): RawCodexU
   const reasoning =
     curr.reasoning === 0 && prev.reasoning > 0 ? 0 : curr.reasoning - prev.reasoning;
   const total = curr.total - prev.total;
-  if (input < 0 || cached < 0 || cacheWrite < 0 || output < 0 || reasoning < 0 || total < 0) {
+  if (
+    input < 0 ||
+    cached < 0 ||
+    cacheWrite < 0 ||
+    output < 0 ||
+    reasoning < 0 ||
+    total < 0
+  ) {
     return null;
   }
   if (cached + cacheWrite > input) return null;
@@ -196,7 +226,7 @@ function isOversizedNonUsageCodexLine(line: string): boolean {
  * Parse one Codex rollout JSONL line while mutating per-file scan `state`.
  * Returns `null` on no record, `'malformed'` on broken JSON, or a normalized record.
  */
-export function parseCodexUsageLine(
+function parseCodexUsageLine(
   line: string,
   state: CodexScanState,
 ): ScannedUsageRecord | null | 'malformed' {
@@ -232,7 +262,8 @@ export function parseCodexUsageLine(
     state.pendingUnidentifiedSig = null;
     const model = str(payload.model)?.trim();
     if (model) state.model = model;
-    if (payload.service_tier !== undefined) state.speed = codexSpeed(payload.service_tier);
+    if (payload.service_tier !== undefined)
+      state.speed = codexSpeed(payload.service_tier);
     return null;
   }
 
@@ -337,80 +368,94 @@ export function parseCodexUsageLine(
   return toRecord(state, delta, timestampMs, key);
 }
 
+const freshState = (sessionId: string): CodexScanState => ({
+  sessionId,
+  model: '',
+  speed: 'standard',
+  sawSessionMeta: false,
+  requestLedgerActive: false,
+  pendingUnidentifiedSig: null,
+  lastCumulative: null,
+  lastCumulativeSig: null,
+  lastFallbackOnlySig: null,
+  suppressingForkCopies: false,
+  forkCopyAnchorMs: 0,
+  fallbackSeq: 0,
+});
+
 /**
- * Stream-scan one Codex `.jsonl` or `.jsonl.zst` rollout file with constant memory.
- * Compressed `.jsonl.zst` rollouts (which can expand to 700+ MiB) stream through `createZstdDecompress()`.
+ * Scan one Codex rollout with constant memory: a `.jsonl` only from where `cursorJson` stopped, a
+ * `.jsonl.zst` (which can expand to 700+ MiB, and is not added to any more) through
+ * `createZstdDecompress()`.
  */
 export async function scanCodexFile(
   filePath: string,
+  cursorJson: string | null = null,
   signal?: AbortSignal,
 ): Promise<ScannedFileOutcome> {
   const baseName = basename(filePath);
-  const parsedName = parseRolloutName(baseName);
-  const state: CodexScanState = {
-    sessionId: parsedName?.thread ?? baseName.replace(/\.jsonl(?:\.zst)?$/, ''),
-    model: '',
-    speed: 'standard',
-    sawSessionMeta: false,
-    requestLedgerActive: false,
-    pendingUnidentifiedSig: null,
-    lastCumulative: null,
-    lastCumulativeSig: null,
-    lastFallbackOnlySig: null,
-    suppressingForkCopies: false,
-    forkCopyAnchorMs: 0,
-    fallbackSeq: 0,
-  };
-
+  const session =
+    parseRolloutName(baseName)?.thread ?? baseName.replace(/\.jsonl(?:\.zst)?$/, '');
   const byKey = new Map<string, ScannedUsageRecord>();
-  let malformed = 0;
-  let lineNumber = 0;
-  const yielder = new YieldTimer();
+  const line = (
+    item: StreamLineItem,
+    _number: number,
+    state: CodexScanState,
+  ): boolean => {
+    if (item.oversized)
+      return !isOversizedNonUsageCodexLine(item.head) && item.matchedMarkers.size > 0;
+    const rec = parseCodexUsageLine(item.text, state);
+    if (rec === 'malformed') return true;
+    if (rec !== null) {
+      const existing = byKey.get(rec.dedupeKey);
+      byKey.set(rec.dedupeKey, existing ? mergeDuplicateRecords(existing, rec) : rec);
+    }
+    return false;
+  };
+  if (!filePath.endsWith('.zst')) {
+    const { malformed, appended, ...reading } = await readAppended(filePath, cursorJson, {
+      fresh: () => freshState(session),
+      state: CodexScanStateSchema,
+      markers: CODEX_MARKERS,
+      line,
+      signal,
+    });
+    return {
+      records: [...byKey.values()],
+      malformed,
+      cursorJson: reading.cursorJson,
+      appended,
+    };
+  }
 
+  const state = freshState(session);
+  let malformed = 0;
+  const yielder = new YieldTimer();
   signal?.throwIfAborted();
   const rawStream = createReadStream(filePath, { highWaterMark: 64 * 1024 });
-  const isCompressed = filePath.endsWith('.zst');
-  const inputStream = isCompressed ? rawStream.pipe(createZstdDecompress()) : rawStream;
+  const inputStream = rawStream.pipe(createZstdDecompress());
   const onRawError = (error: Error) => {
     inputStream.destroy(error);
   };
-  if (isCompressed) rawStream.on('error', onRawError);
-
+  rawStream.on('error', onRawError);
   try {
+    let number = 0;
     for await (const item of iterateStreamLines(inputStream, {
       signal,
       maxLineBytes: MAX_JSONL_LINE_BYTES,
       markers: CODEX_MARKERS,
     })) {
       signal?.throwIfAborted();
-      lineNumber++;
-      if (item.oversized) {
-        if (!isOversizedNonUsageCodexLine(item.head) && item.matchedMarkers.size > 0) {
-          malformed++;
-        }
+      number++;
+      if (line(item, number, state)) malformed++;
+      if (item.oversized || hasCodexMarker(item.text) || (number & 255) === 0)
         await yielder.maybeYield(signal);
-        continue;
-      }
-      const line = item.text;
-      if (!hasCodexMarker(line)) {
-        if ((lineNumber & 255) === 0) await yielder.maybeYield(signal);
-        continue;
-      }
-      const rec = parseCodexUsageLine(line, state);
-      if (rec === 'malformed') {
-        malformed++;
-      } else if (rec !== null) {
-        const existing = byKey.get(rec.dedupeKey);
-        byKey.set(rec.dedupeKey, existing ? mergeDuplicateRecords(existing, rec) : rec);
-      }
-      await yielder.maybeYield(signal);
     }
     signal?.throwIfAborted();
   } finally {
-    if (isCompressed) rawStream.off('error', onRawError);
+    rawStream.off('error', onRawError);
     rawStream.destroy();
-    if (inputStream !== rawStream) inputStream.destroy();
+    inputStream.destroy();
   }
-
   return { records: [...byKey.values()], malformed };
 }

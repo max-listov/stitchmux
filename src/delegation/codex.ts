@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Session } from '../types.ts';
-import { delegationRefused, verifyDelegatedSession } from './resolve.ts';
+import { delegationRefused } from './refusal.ts';
+import { verifyDelegatedSession } from './resolve.ts';
 
 export function delegatedCodexPolicy(session: Session) {
   if (session.delegation === undefined) return {};
@@ -23,7 +24,10 @@ export function delegatedCodexPolicy(session: Session) {
           },
   };
 }
-export function assertDelegatedCodexAcknowledgement(session: Session, response: unknown): void {
+export function assertDelegatedCodexAcknowledgement(
+  session: Session,
+  response: unknown,
+): void {
   if (session.delegation === undefined) return;
   const value = z
     .object({

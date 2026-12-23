@@ -1,5 +1,5 @@
-import { defineContract } from 'stitchkit/contract';
 import { z } from 'zod';
+import { defineContract } from '../control/schema/define.ts';
 
 /**
  * The daemon's answer to a fleet reader on another machine (`peerRead.ts`), on the local control
@@ -10,6 +10,15 @@ import { z } from 'zod';
  */
 const KnownSchema = z.array(z.string().regex(/^[0-9a-f]{16}$/)).max(4096);
 const AnswerSchema = z.record(z.string(), z.unknown());
+const RowsReadSchema = z.object({ known: KnownSchema }).strict();
+const ChatLogReadSchema = z
+  .object({
+    limit: z.number().int().min(1).max(1000),
+    known: KnownSchema,
+    until: z.iso.datetime().nullable().default(null),
+    between: z.array(z.string().min(1).max(256)).max(2).default([]),
+  })
+  .strict();
 
 export const peerReadContract = defineContract(
   { prefix: 'stitchmux-peer-read', scope: 'local' },
@@ -18,21 +27,21 @@ export const peerReadContract = defineContract(
       method: 'POST',
       path: '/list',
       desc: "This machine's session list, packed against the rows the reader holds",
-      input: z.object({ known: KnownSchema }).strict(),
+      input: RowsReadSchema,
       output: AnswerSchema,
     },
     identities: {
       method: 'POST',
       path: '/identities',
       desc: "Who this machine's sessions are, packed against the rows the reader holds",
-      input: z.object({ known: KnownSchema }).strict(),
+      input: RowsReadSchema,
       output: AnswerSchema,
     },
     'chat-log': {
       method: 'POST',
       path: '/chat-log',
       desc: "This machine's chat log, newest rows, packed against the rows the reader holds",
-      input: z.object({ limit: z.number().int().min(1).max(1000), known: KnownSchema }).strict(),
+      input: ChatLogReadSchema,
       output: AnswerSchema,
     },
   },

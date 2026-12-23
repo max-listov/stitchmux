@@ -1,11 +1,19 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { sep } from 'node:path';
+import { keptProfileName, STOCK_PROFILE } from '../../config/claudeProfileSchema.ts';
 import type { SessionEnvironment } from '../../runtime/envOverlaySchema.ts';
-import type { SandboxPolicy, SessionResourceLimits } from '../../runtime/sandboxSchema.ts';
+import type {
+  SandboxPolicy,
+  SessionResourceLimits,
+} from '../../runtime/sandboxSchema.ts';
 import { loadSessions } from '../../session/registry.ts';
 import type { ChatPrincipal, MachineConfig, Session } from '../../types.ts';
 import { controlContract } from '../schema/contract.ts';
-import { CONTROL_MAX_BYTES, type ControlSnapshot, ControlSnapshotSchema } from '../schema/core.ts';
+import {
+  CONTROL_MAX_BYTES,
+  type ControlSnapshot,
+  ControlSnapshotSchema,
+} from '../schema/core.ts';
 import { controlEventsContract } from '../schema/eventsContract.ts';
 import { refusals } from '../schema/refusals.ts';
 import { controlHostContract } from './hostContract.ts';
@@ -128,7 +136,10 @@ export function resolveDirectoryWorkspacesForGrant(
 }
 
 /** Enforce canonical `realpath`-resolved workspace confinement for an App Grant. */
-export function assertWorkspaceAllowedForGrant(grant: AppGrantRecord, workspacePath: string): void {
+export function assertWorkspaceAllowedForGrant(
+  grant: AppGrantRecord,
+  workspacePath: string,
+): void {
   if (grant.allowedWorkspaces === null) {
     if (grant.scope === 'all') return;
     throw refusals.errors.FORBIDDEN({
@@ -163,60 +174,54 @@ export function assertWorkspaceAllowedForGrant(grant: AppGrantRecord, workspaceP
 /**
  * Whether a provider profile falls inside an App Grant's `profiles` allowlist.
  *
- * Empty `profiles` allows only the implicit `'default'` profile (matching `session.create`),
- * while non-empty patterns (`*`, `<agent>:*`, `<agent>:<name>`) strictly gate visibility and
+ * Empty `profiles` allows only the login an agent uses by itself (matching `session.create`), which
+ * is `default` here even when the machine gave it another name, while non-empty patterns (`*`, `<agent>:*`, `<agent>:<name>`) strictly gate visibility and
  * diagnostics. An unregistered directory (`profileName === null`) matches only wildcards.
  */
 export function profileAllowedForGrant(
+  m: Pick<MachineConfig, 'claudeProfiles'>,
   grant: AppGrantRecord,
   runtime: string,
   profileName: string | null | undefined,
 ): boolean {
-  if (grant.profiles.length === 0) {
-    return profileName === undefined || profileName === 'default';
-  }
-  if (grant.profiles.includes('*') || grant.profiles.includes(`${runtime}:*`)) return true;
-  if (profileName === null) return false;
-  const effective = profileName ?? 'default';
-  return grant.profiles.includes(`${runtime}:${effective}`);
+  const effective =
+    profileName === null
+      ? null
+      : keptProfileName(m, runtime, profileName ?? STOCK_PROFILE);
+  if (grant.profiles.length === 0) return effective === STOCK_PROFILE;
+  if (grant.profiles.includes('*') || grant.profiles.includes(`${runtime}:*`))
+    return true;
+  if (effective === null) return false;
+  return grant.profiles.some((pattern) => {
+    const [agent, ...name] = pattern.split(':');
+    return agent === runtime && keptProfileName(m, runtime, name.join(':')) === effective;
+  });
 }
 
 /** Enforce profile allowlist (`<agent>:<profile>`, `<agent>:*`, `*`) for an App Grant. */
 export function assertProfileAllowedForGrant(
+  m: Pick<MachineConfig, 'claudeProfiles'>,
   grant: AppGrantRecord,
   runtime: string,
   profileName: string | undefined,
 ): void {
-  const effective = profileName ?? 'default';
-  if (grant.profiles.length === 0) {
-    if (profileName === undefined || profileName === 'default') return;
-    throw refusals.errors.FORBIDDEN({
-      message: `App grant does not allow named profile ${runtime}:${effective}`,
-    });
-  }
-  const exact = `${runtime}:${effective}`;
-  const wildcardAgent = `${runtime}:*`;
-  if (
-    grant.profiles.includes('*') ||
-    grant.profiles.includes(wildcardAgent) ||
-    grant.profiles.includes(exact)
-  )
-    return;
+  if (profileAllowedForGrant(m, grant, runtime, profileName)) return;
   throw refusals.errors.FORBIDDEN({
-    message: `App grant does not allow profile ${exact}`,
+    message: `App grant does not allow ${grant.profiles.length === 0 ? 'named ' : ''}profile ${runtime}:${profileName ?? STOCK_PROFILE}`,
   });
 }
 
 /** Resolve and pin `appNamespace` on `session.create` so an App Grant cannot spoof another namespace. */
 export function resolveAppNamespaceForCreate(
-  m: Pick<MachineConfig, 'stateDir'>,
+  m: Pick<MachineConfig, 'stateDir' | 'claudeProfiles'>,
   principal: ChatPrincipal | undefined,
   requestedNamespace: string | undefined,
   workspacePath: string,
   runtime: string,
   profileName: string | undefined,
 ): string | undefined {
-  if (principal === undefined || principal.kind !== 'app-grant') return requestedNamespace;
+  if (principal === undefined || principal.kind !== 'app-grant')
+    return requestedNamespace;
   const grant = requireActiveAppGrant(m, principal);
   if (grant === null) return requestedNamespace;
   if (requestedNamespace !== undefined && requestedNamespace !== grant.appNamespace) {
@@ -225,7 +230,7 @@ export function resolveAppNamespaceForCreate(
     });
   }
   assertWorkspaceAllowedForGrant(grant, workspacePath);
-  assertProfileAllowedForGrant(grant, runtime, profileName);
+  assertProfileAllowedForGrant(m, grant, runtime, profileName);
   return grant.appNamespace;
 }
 
@@ -235,7 +240,11 @@ export function assertSessionEnvironmentAllowedForGrant(
   principal: ChatPrincipal | undefined,
   environment: SessionEnvironment | undefined,
 ): void {
-  if (principal === undefined || principal.kind !== 'app-grant' || environment === undefined)
+  if (
+    principal === undefined ||
+    principal.kind !== 'app-grant' ||
+    environment === undefined
+  )
     return;
   const grant = requireActiveAppGrant(m, principal);
   if (grant === null) return;
@@ -258,7 +267,9 @@ export function resolveGrantExecutionPolicy(
   if (grant === null) return {};
   return {
     ...(grant.sandbox === undefined ? {} : { sandbox: grant.sandbox }),
-    ...(grant.resourceLimits === undefined ? {} : { resourceLimits: grant.resourceLimits }),
+    ...(grant.resourceLimits === undefined
+      ? {}
+      : { resourceLimits: grant.resourceLimits }),
   };
 }
 
@@ -280,7 +291,11 @@ export function filterControlSnapshotForGrant(
   let bytes = 4096;
   for (const row of snapshot.sessions) {
     const session = byName.get(row.identity.session);
-    if (!session || session.uuid !== row.identity.threadId || session.agent !== row.identity.agent)
+    if (
+      !session ||
+      session.uuid !== row.identity.threadId ||
+      session.agent !== row.identity.agent
+    )
       continue;
     if (!sessionVisibleToGrant(grant, session)) continue;
     const size = Buffer.byteLength(JSON.stringify(row)) + 1;

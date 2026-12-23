@@ -4,6 +4,7 @@ import type { ChatPrincipal } from '../chat/identitySchema.ts';
 import type { Route } from '../fleet/address.ts';
 import { type RemoteResult, runPeer } from '../fleet/transport.ts';
 import type { MachineConfig } from '../types.ts';
+import { isOneOf } from '../util/oneOf.ts';
 import type { RemainingBudget } from './operations/refusal.ts';
 import { controlContract } from './schema/contract.ts';
 import { refusals } from './schema/refusals.ts';
@@ -39,15 +40,52 @@ export const FORWARDED_OPERATIONS = [
   'session.rename',
   'session.keys',
   'message.read',
+  'project.picture',
+  'session.get',
+  'session.archive',
+  'session.fork',
+  'session.rewind',
+  'transcript.read',
+  'transcript.image',
+  'message.send',
+  'message.pending',
+  'message.now',
+  'message.cancel',
+  'turn.steer',
+  'turn.interrupt',
+  'native.read',
+  'native.respond',
+  'terminal.prompt',
+  'terminal.respond',
+  'terminal.model',
+  'selection.read',
+  'selection.update',
+  'permission.read',
+  'permission.update',
+  'model.list',
+  'command.list',
+  'command.run',
+  'context.compact',
+  'mcp.list',
+  'mcp.control',
+  'background.stop',
 ] as const satisfies readonly (keyof typeof controlContract.endpoints)[];
 export type ForwardedOperation = (typeof FORWARDED_OPERATIONS)[number];
 
 type Endpoints = typeof controlContract.endpoints;
-export type ForwardedInput<K extends ForwardedOperation> = z.output<Endpoints[K]['input']>;
-export type ForwardedOutput<K extends ForwardedOperation> = z.output<Endpoints[K]['output']>;
+export type ForwardedInput<K extends ForwardedOperation> = z.output<
+  Endpoints[K]['input']
+>;
+export type ForwardedOutput<K extends ForwardedOperation> = z.output<
+  Endpoints[K]['output']
+>;
 
-export const isForwardedOperation = (key: string): key is ForwardedOperation =>
-  (FORWARDED_OPERATIONS as readonly string[]).includes(key);
+const answersOf: {
+  [K in ForwardedOperation]: { output: z.ZodType<ForwardedOutput<K>> };
+} = controlContract.endpoints;
+
+const isForwardedOperation = (key: string): key is ForwardedOperation =>
+  isOneOf(FORWARDED_OPERATIONS, key);
 
 /** The one line `_peer-operation` prints: the operation's answer, or the refusal it met. */
 export const PeerOperationAnswerSchema = z.discriminatedUnion('ok', [
@@ -95,7 +133,10 @@ export function computePeerBudgets(remainingMs: number): {
   );
   const peerBudgetMs = total - returnReserveMs;
   if (peerBudgetMs < MIN_PEER_BUDGET_MS) return null;
-  const hopTimeoutMs = Math.max(peerBudgetMs + 1, total - Math.floor(returnReserveMs / 3));
+  const hopTimeoutMs = Math.max(
+    peerBudgetMs + 1,
+    total - Math.floor(returnReserveMs / 3),
+  );
   return { hopTimeoutMs, peerBudgetMs };
 }
 
@@ -144,11 +185,17 @@ export async function forwardOperation<K extends ForwardedOperation>(
     });
   }
   const envelope: PeerOperationEnvelope = { input, timeoutMs: budgets.peerBudgetMs };
-  const result = await run(m, route.machine, route.alias, ['stitchmux', '_peer-operation', key], {
-    stdin: JSON.stringify(envelope),
-    timeoutMs: budgets.hopTimeoutMs,
-    signal,
-  });
+  const result = await run(
+    m,
+    route.machine,
+    route.alias,
+    ['stitchmux', '_peer-operation', key],
+    {
+      stdin: JSON.stringify(envelope),
+      timeoutMs: budgets.hopTimeoutMs,
+      signal,
+    },
+  );
   const answer = readAnswer(result);
   if (answer === null) throw unanswered(route.machine, key, result);
   if (!answer.ok) {
@@ -157,7 +204,7 @@ export async function forwardOperation<K extends ForwardedOperation>(
     }
     throw refusal(answer.code, answer.status, answer.message);
   }
-  return controlContract.endpoints[key].output.parse(answer.result) as ForwardedOutput<K>;
+  return answersOf[key].output.parse(answer.result);
 }
 
 function readAnswer(result: RemoteResult): PeerOperationAnswer | null {
@@ -186,8 +233,16 @@ function unanswered(machine: string, key: string, result: RemoteResult): AppErro
           ? 'whether it ran there is unknown; read the session before repeating it'
           : 'the call reached it';
     if (result.permanent)
-      return refusal('FORBIDDEN', 403, `${machine} refuses ${key}: ${cause}; ${certainty}`);
-    return refusal('UNAVAILABLE', 503, `${machine} did not answer ${key}: ${cause}; ${certainty}`);
+      return refusal(
+        'FORBIDDEN',
+        403,
+        `${machine} refuses ${key}: ${cause}; ${certainty}`,
+      );
+    return refusal(
+      'UNAVAILABLE',
+      503,
+      `${machine} did not answer ${key}: ${cause}; ${certainty}`,
+    );
   }
   // A release older than forwarding answers an unknown verb with its help text and exit 1.
   return refusal(

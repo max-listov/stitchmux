@@ -20,16 +20,13 @@ export async function cmdPeerOperation(args: string[]): Promise<number> {
   try {
     const answer = await answerPeerOperation(key, raw, (operation, input, timeoutMs) => {
       // The operation's own input schema validated `input` above; the client checks it again.
-      const endpoint = client[operation] as {
-        (value: unknown): Promise<unknown>;
-        withOptions: (
-          value: unknown,
-          options: { timeout: number; propagateDeadline: boolean },
-        ) => Promise<unknown>;
-      };
+      const endpoint = client[operation];
       return timeoutMs === undefined
-        ? endpoint(input)
-        : endpoint.withOptions(input, { timeout: timeoutMs, propagateDeadline: true });
+        ? Reflect.apply(endpoint, client, [input])
+        : Reflect.apply(endpoint.withOptions, endpoint, [
+            input,
+            { timeout: timeoutMs, propagateDeadline: true },
+          ]);
     });
     await writeOut(`${JSON.stringify(answer)}\n`);
     return 0;

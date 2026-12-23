@@ -28,6 +28,9 @@ export const NativeHistoryEntrySchema = z.object({
   omittedImages: z.number().int().nonnegative(),
   status: z.enum(['inProgress', 'completed', 'failed', 'unknown']),
   tool: ToolObservationSchema.nullable().default(null),
+  /** The model that gave this answer, and whose it is, where the runtime keeps it. */
+  model: z.string().optional(),
+  provider: z.string().optional(),
 });
 export const NativeHistoryPageSchema = z.object({
   runtime: z.enum(['codex', 'opencode', 'custom', 'claude', 'antigravity']),
@@ -61,7 +64,14 @@ export const ContextOperationSchema = z
   .object({
     operationId: z.uuid(),
     generation: z.uuid(),
-    state: z.enum(['queued', 'dispatching', 'running', 'completed', 'uncertain', 'rejected']),
+    state: z.enum([
+      'queued',
+      'dispatching',
+      'running',
+      'completed',
+      'uncertain',
+      'rejected',
+    ]),
     revision: z.number().int().nonnegative(),
     markerBefore: Id.nullable(),
     createdAt: z.number(),

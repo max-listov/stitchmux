@@ -10,7 +10,10 @@ import type { MachineConfig } from '../../types.ts';
 import { withLock } from '../../util/lock.ts';
 
 const EntrySchema = z
-  .object({ sha256: z.string().regex(/^[a-f0-9]{64}$/), data: z.string().max(64 * 1024 * 1024) })
+  .object({
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    data: z.string().max(64 * 1024 * 1024),
+  })
   .strict();
 export const CustomPackageSchema = z
   .object({
@@ -21,7 +24,8 @@ export const CustomPackageSchema = z
   })
   .strict();
 export type CustomPackage = z.infer<typeof CustomPackageSchema>;
-const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
+const sha = (bytes: Uint8Array | string) =>
+  createHash('sha256').update(bytes).digest('hex');
 const entries = (artifact: CustomPackage) => [
   { path: 'dist/runtime.js', entry: artifact.module },
   { path: 'native/darwin-arm64.node', entry: artifact.darwinArm64 },
@@ -37,7 +41,10 @@ export async function materializeCustomPackage(
   raw: CustomPackage,
 ): Promise<string> {
   const artifact = CustomPackageSchema.parse(raw);
-  if (sha(JSON.stringify(entries(artifact).map(({ entry }) => entry.sha256))) !== artifact.digest)
+  if (
+    sha(JSON.stringify(entries(artifact).map(({ entry }) => entry.sha256))) !==
+    artifact.digest
+  )
     throw new Error('Custom packaged manifest digest differs');
   const packages = join(m.stateDir, 'runtime-packages');
   privateRuntimeDirectory(packages);
@@ -52,7 +59,8 @@ export async function materializeCustomPackage(
           throw new Error('Custom package root is unsafe');
         present = true;
       } catch (error) {
-        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
+          throw error;
       }
       if (!present) {
         const temp = join(packages, `${artifact.digest}.partial-${crypto.randomUUID()}`);

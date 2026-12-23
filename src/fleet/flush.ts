@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { outboxAckPath } from '../config/paths.ts';
 import type { MachineConfig } from '../types.ts';
-import { appendJsonl, readJsonl } from '../util/jsonl.ts';
+import { appendJsonl, jsonlReader } from '../util/jsonl.ts';
 import { log } from '../util/log.ts';
 import { run } from '../util/spawn.ts';
 import { routeFor } from './address.ts';
@@ -33,7 +33,7 @@ import { peersOf, runPeer } from './transport.ts';
  * written without `refused` says the far side has it.
  */
 function settlements(m: MachineConfig): { id: string; refused: boolean }[] {
-  return readJsonl(outboxAckPath(m), OUTBOX_ACKS);
+  return readOutboxAcks(outboxAckPath(m));
 }
 
 /** Letters a later retry delivered: the far side accepted them. */
@@ -45,7 +45,9 @@ export function loadOutboxAcked(m: MachineConfig): Set<string> {
 export function loadOutboxRefused(m: MachineConfig): Set<string> {
   const rows = settlements(m);
   const delivered = new Set(rows.flatMap((row) => (row.refused ? [] : [row.id])));
-  return new Set(rows.flatMap((row) => (row.refused && !delivered.has(row.id) ? [row.id] : [])));
+  return new Set(
+    rows.flatMap((row) => (row.refused && !delivered.has(row.id) ? [row.id] : [])),
+  );
 }
 
 /** Letters nothing more is to be tried for — delivered or refused for good. */
@@ -54,14 +56,14 @@ export function loadOutboxSettled(m: MachineConfig): Set<string> {
 }
 
 /** One bad line costs that line, never the file. */
-const OUTBOX_ACKS = {
+const readOutboxAcks = jsonlReader({
   label: 'outbox ack log',
   badLine: 'skip',
   decode: (raw: unknown): { id: string; refused: boolean } | undefined =>
     raw !== null && typeof raw === 'object' && 'id' in raw && typeof raw.id === 'string'
       ? { id: raw.id, refused: 'refused' in raw && raw.refused === true }
       : undefined,
-} as const;
+});
 
 export function appendOutboxAck(m: MachineConfig, id: string, how?: 'refused'): void {
   try {
@@ -84,7 +86,7 @@ export const RETRY_WINDOW_MS = 60 * 60 * 1000;
  *  instead of retrying it for the window above. */
 export const RECEIVE_REFUSED_EXIT = 3;
 /** Attempts per tick, so one blackholed host cannot eat the whole delivery loop. */
-export const MAX_PER_TICK = 3;
+const MAX_PER_TICK = 3;
 
 /**
  * Which outbox rows deserve another attempt. Pure — the whole retry policy in one testable place.
@@ -161,10 +163,16 @@ export async function flushOutbox(m: MachineConfig): Promise<void> {
       });
       continue;
     }
-    const r = await runPeer(m, route.machine, route.alias, ['stitchmux', '_chat-receive-v2'], {
-      stdin: JSON.stringify(rec.envelope),
-      timeoutMs: 20_000,
-    });
+    const r = await runPeer(
+      m,
+      route.machine,
+      route.alias,
+      ['stitchmux', '_chat-receive-v2'],
+      {
+        stdin: JSON.stringify(rec.envelope),
+        timeoutMs: 20_000,
+      },
+    );
     if (!r.transportFailed && r.code === 0) {
       appendOutboxAck(m, rec.envelope.id);
       log.info({

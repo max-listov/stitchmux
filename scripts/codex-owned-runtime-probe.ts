@@ -6,14 +6,16 @@ import { connectOwnedCodex } from '../src/agent/codex/owned/rpc.ts';
 import { readOwnedCodexStatus } from '../src/agent/codex/owned/status.ts';
 import { loadMachineConfig } from '../src/config/machine.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
+import { processEnv } from '../src/env.ts';
 import { loadSessions, writeSessionsUnlocked } from '../src/session/registry.ts';
 import { withSessionRegistryLock } from '../src/session/registryLock.ts';
-import { killSession, newSession } from '../src/tmux/tmux.ts';
+import { killTmuxSession, newTmuxSession } from '../src/tmux/tmux.ts';
 
 // Deliberately separate state and tmux socket; real provider authentication stays native.
 // No production conversation is adopted, resumed, stopped or messaged by this probe.
 const reuse = process.argv[2];
-const root = reuse === undefined ? mkdtempSync('/tmp/stitchmux-owned-probe-') : dirname(reuse);
+const root =
+  reuse === undefined ? mkdtempSync('/tmp/stitchmux-owned-probe-') : dirname(reuse);
 if (!basename(root).startsWith('stitchmux-owned-probe-'))
   throw new Error('Reuse requires an isolated owned-runtime probe directory');
 const config = reuse ?? join(root, 'machine.json');
@@ -42,7 +44,7 @@ const env: Record<string, string> = {
   STITCHMUX_CACHE_DIR: join(root, 'cache'),
   STITCHMUX_DATA_DIR: join(root, 'data'),
 };
-for (const [key, value] of Object.entries(process.env))
+for (const [key, value] of Object.entries(processEnv))
   if (value !== undefined && env[key] === undefined) env[key] = value;
 for (const key of [
   'STITCHMUX_SESSION',
@@ -68,13 +70,14 @@ async function command(args: string[], timeout = 60_000): Promise<string> {
     child.exited,
   ]);
   clearTimeout(timer);
-  if (exitCode !== 0) throw new Error(`${args[0]} exited ${exitCode}: ${stderr}\n${stdout}`);
+  if (exitCode !== 0)
+    throw new Error(`${args[0]} exited ${exitCode}: ${stderr}\n${stdout}`);
   return stdout;
 }
 
 console.log(JSON.stringify({ root, config, phase: 'launch' }));
 if (reuse !== undefined) {
-  await killSession(machine, 'probe-daemon');
+  await killTmuxSession(machine, 'probe-daemon');
   await withSessionRegistryLock(machine, () =>
     writeSessionsUnlocked(
       machine,
@@ -110,7 +113,8 @@ for (const name of ['agent-a', 'agent-b']) {
     ]);
   else await command(['restart', name]);
   const session = loadSessions(machine).find((row) => row.name === name);
-  if (session === undefined) throw new Error('Native create did not publish its ready identity');
+  if (session === undefined)
+    throw new Error('Native create did not publish its ready identity');
   const deadline = Date.now() + 45_000;
   while (readOwnedCodexStatus(machine, session).status !== 'live') {
     if (Date.now() >= deadline)
@@ -124,13 +128,19 @@ for (const name of ['agent-a', 'agent-b']) {
     if (resident.snapshot?.threadId !== thread.id)
       throw new Error('Native and resident identities disagree');
     console.log(
-      JSON.stringify({ phase: 'ready', name, uuid: session.uuid, native: thread.status, resident }),
+      JSON.stringify({
+        phase: 'ready',
+        name,
+        uuid: session.uuid,
+        native: thread.status,
+        resident,
+      }),
     );
   } finally {
     await rpc.close();
   }
 }
-await newSession(
+await newTmuxSession(
   machine,
   'probe-daemon',
   root,

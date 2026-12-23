@@ -15,7 +15,9 @@ import {
 
 function refuseOrigin(reason: string): never {
   log.warn({ msg: 'message origin admission refused', reason });
-  throw refusals.errors.ORIGIN_REFUSED({ message: 'Message origin or audience is not authorized' });
+  throw refusals.errors.ORIGIN_REFUSED({
+    message: 'Message origin or audience is not authorized',
+  });
 }
 
 export function principalOrigin(principal: ChatPrincipal): MessageOrigin {
@@ -92,7 +94,8 @@ export function admitMessageOrigin(
   }
   if (!binding) refuseOrigin('unknown-application');
   if (!binding.callers.includes(principal.machine)) refuseOrigin('caller-not-bound');
-  if (!binding.channels.includes(attribution.channelId)) refuseOrigin('channel-not-bound');
+  if (!binding.channels.includes(attribution.channelId))
+    refuseOrigin('channel-not-bound');
   if (!binding.actors.includes(attribution.actor)) refuseOrigin('actor-not-allowed');
   if (notification === 'owner' && !binding.ownerNotifications)
     refuseOrigin('owner-notifications-not-allowed');

@@ -18,7 +18,7 @@ import {
   retainedRemotePreview,
 } from './remote-image-operations.ts';
 
-export const RemoteImageOptionsSchema = z.strictObject({
+const RemoteImageOptionsSchema = z.strictObject({
   workspace: z.string().startsWith('/'),
   namePrefix: z.string().regex(/^image-accept-[a-z0-9]{8}$/),
   runtimes: z
@@ -27,7 +27,10 @@ export const RemoteImageOptionsSchema = z.strictObject({
     .max(2),
   /** A model id per runtime; without one, the first preferred image model the catalog lists. */
   models: z
-    .strictObject({ codex: z.string().min(1).optional(), opencode: z.string().min(1).optional() })
+    .strictObject({
+      codex: z.string().min(1).optional(),
+      opencode: z.string().min(1).optional(),
+    })
     .optional(),
   /**
    * Passed to every `session.create`. A sandboxed OpenCode session does not see the host's
@@ -70,7 +73,10 @@ export async function remoteImageAcceptance(service: ImageService, input: unknow
             : OPENCODE_IMAGE_MODELS.map((id) =>
                 eligible.find((row) => row.provider === 'openrouter' && row.id === id),
               ).find((row) => row !== undefined);
-      check(model, `No configured ${runtime} image model${named ? ` named ${named}` : ''}`);
+      check(
+        model,
+        `No configured ${runtime} image model${named ? ` named ${named}` : ''}`,
+      );
       const provider = runtime === 'codex' ? 'openai' : model.provider;
       check(provider, 'Native image model has no provider identity');
       const request = {
@@ -79,7 +85,9 @@ export async function remoteImageAcceptance(service: ImageService, input: unknow
         workspace: options.workspace,
         runtime,
         modelSelection: { provider, model: model.model ?? model.id },
-        ...(options.environment === undefined ? {} : { environment: options.environment }),
+        ...(options.environment === undefined
+          ? {}
+          : { environment: options.environment }),
       };
       const session = await service['session.create'](request);
       created.push(session);
@@ -93,7 +101,9 @@ export async function remoteImageAcceptance(service: ImageService, input: unknow
       );
       await until('remote image session ready', async () => {
         try {
-          return (await service['session.get']({ target: session.target })).state === 'idle';
+          return (
+            (await service['session.get']({ target: session.target })).state === 'idle'
+          );
         } catch (error) {
           if (error instanceof Error && 'code' in error && error.code === 'UNAVAILABLE')
             return false;
@@ -101,7 +111,9 @@ export async function remoteImageAcceptance(service: ImageService, input: unknow
         }
       });
       // A lossless desktop-sized fixture exceeds the complete service message envelope.
-      const png = PNG.sync.write(PNG.sync.read(geometryImage('png')), { deflateLevel: 0 });
+      const png = PNG.sync.write(PNG.sync.read(geometryImage('png')), {
+        deflateLevel: 0,
+      });
       check(png.length > 64 * 1024, 'Fixture fits inside the message envelope');
       const jpeg = geometryImage('jpeg');
       const first = await remoteUpload(service, session, png, 'image/png');
@@ -141,12 +153,17 @@ export async function remoteImageAcceptance(service: ImageService, input: unknow
         check(
           positions.every(
             (position, index) =>
-              position >= 0 && (index === 0 || position > (positions[index - 1] ?? Infinity)),
+              position >= 0 &&
+              (index === 0 || position > (positions[index - 1] ?? Infinity)),
           ),
           'Remote visual image order differs',
         );
         await refusal(
-          () => service['message.send']({ ...ordered.request, images: [...images].reverse() }),
+          () =>
+            service['message.send']({
+              ...ordered.request,
+              images: [...images].reverse(),
+            }),
           'IDEMPOTENCY_CONFLICT',
         );
       }

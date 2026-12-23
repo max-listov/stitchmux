@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { MessageOperationEvidenceSchema } from '../src/chat/messageOperationSchema.ts';
 
 const evidence = (over: Record<string, unknown> = {}) => ({
@@ -87,10 +88,12 @@ test('the kind survives the round trip to disk, and an older record defaults hon
   const out = await new Response(proc.stdout).text();
   const err = await new Response(proc.stderr).text();
   expect(await proc.exited, `child failed: ${err}`).toBe(0);
-  const { held, older } = JSON.parse(out.trim()) as {
-    held: { kind: string; reason: string } | null;
-    older: { kind: string; reason: string } | null;
-  };
+  const { held, older } = z
+    .looseObject({
+      held: z.looseObject({ kind: z.string(), reason: z.string() }).nullable(),
+      older: z.looseObject({ kind: z.string(), reason: z.string() }).nullable(),
+    })
+    .parse(JSON.parse(out.trim()));
 
   expect(held?.kind).toBe('menu');
   expect(held?.reason).toContain('selection menu');

@@ -61,7 +61,9 @@ const drivers: Partial<Record<Session['agent'], ManagedRuntimeDriver>> = {
   opencode: {
     preflight: (m, flags) => {
       if (flags.length)
-        throw new Error('OpenCode native launch accepts typed configuration, not caller flags');
+        throw new Error(
+          'OpenCode native launch accepts typed configuration, not caller flags',
+        );
       preflightOpenCode(m);
     },
     run: runOpenCodeProcess,

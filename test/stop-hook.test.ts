@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { loadAckedIds } from '../src/chat/ackLog.ts';
 import { appendMessage } from '../src/chat/ledger.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
@@ -104,11 +105,16 @@ test('a mailbox larger than one turn is delivered bounded, and only what is deli
   // the agent reported invalid hook output. Half a JSON object is not a smaller delivery — and the
   // letters were already acked, so nothing would ever deliver them again.
   const { cfgPath, m, uuid } = setup(true);
-  const bodies = Array.from({ length: 12 }, (_, i) => `letter ${i} ${'x'.repeat(20_000)}`);
+  const bodies = Array.from(
+    { length: 12 },
+    (_, i) => `letter ${i} ${'x'.repeat(20_000)}`,
+  );
   for (const body of bodies) appendMessage(m, deferMsg(uuid, body));
 
   const out = await runHook(cfgPath, 'worker');
-  const parsed = JSON.parse(out) as { decision: string; reason: string };
+  const parsed = z
+    .looseObject({ decision: z.string(), reason: z.string() })
+    .parse(JSON.parse(out));
   expect(parsed.decision).toBe('block');
 
   // Bounded like the daemon's batch, because it is the daemon's batch: one selection, one bound.

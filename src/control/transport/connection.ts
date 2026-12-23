@@ -40,7 +40,9 @@ export function createControlConnection(options: ControlClientOptions) {
   const socket =
     config.socket ??
     controlSocket(
-      resolveMonitoringLocation(existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}),
+      resolveMonitoringLocation(
+        existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {},
+      ),
     );
   const common = {
     socketPath: socket,

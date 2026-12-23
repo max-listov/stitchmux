@@ -47,7 +47,9 @@ export const V2ModelSchema = z.object({
   name: z.string(),
   status: z.string().optional(),
   enabled: z.boolean().optional(),
-  capabilities: z.object({ input: z.array(z.string().max(64)).max(32).optional() }).optional(),
+  capabilities: z
+    .object({ input: z.array(z.string().max(64)).max(32).optional() })
+    .optional(),
   variants: z
     .array(z.object({ id: z.string().min(1).max(128) }))
     .max(64)
@@ -135,7 +137,10 @@ const AssistantContentSchema = z.discriminatedUnion('type', [
 
 /** A user message's file. OpenCode 2.4 answers an inline image with its bytes in `data` and no
  * `uri`; only `name` identifies the attachment here, and the bytes are elided before parsing. */
-const FileAttachmentSchema = z.object({ uri: z.string().optional(), name: z.string().optional() });
+const FileAttachmentSchema = z.object({
+  uri: z.string().optional(),
+  name: z.string().optional(),
+});
 
 export const V2UserMessageSchema = z.object({
   type: z.literal('user'),
@@ -206,7 +211,10 @@ export function parseV2Message(raw: unknown): V2Message {
 export const V2MessagePageSchema = z.object({
   data: z.array(z.unknown()).max(256),
   cursor: z
-    .object({ next: z.string().max(4_096).nullish(), previous: z.string().max(4_096).nullish() })
+    .object({
+      next: z.string().max(4_096).nullish(),
+      previous: z.string().max(4_096).nullish(),
+    })
     .optional(),
 });
 

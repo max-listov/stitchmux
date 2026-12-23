@@ -3,13 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { LOG_FRAME_MAX_BYTES } from '../src/chat/feedSchema.ts';
+import {
+  LOG_FRAME_MAX_BYTES,
+  type LogFrame,
+  LogFrameSchema,
+} from '../src/chat/feedSchema.ts';
 import { rowFromLedgerRecord } from '../src/chat/fleetLog.ts';
 import {
   boundFrame,
   formatCursor,
-  type LogFrame,
-  LogFrameSchema,
   machineFrame,
   parseCursor,
   rowsAfter,
@@ -18,6 +20,7 @@ import {
 import { CHAT_GENERATION } from '../src/chat/messageSchema.ts';
 import { chatLedgerPath, outboxPath } from '../src/config/paths.ts';
 import { unreadableReason } from '../src/fleet/chatLog.ts';
+import { record } from './helpers/present.ts';
 import { makeMachine } from './helpers.ts';
 
 // A snapshot answers "what is there now"; a live surface needs "what changed". Polling the first
@@ -142,19 +145,25 @@ test('a cursor from another record generation is REFUSED, not reinterpreted', ()
   // failure — a consumer resuming into somebody else's log with no error to notice.
   const stale = parseCursor(`${CHAT_GENERATION - 1}.10.0`);
   expect('error' in stale).toBe(true);
-  expect((stale as { error: string }).error).toContain('generation');
+  expect(record(stale).error).toContain('generation');
 });
 
 test('a malformed cursor is refused with what was expected', () => {
   expect(parseCursor('nonsense')).toMatchObject({
     error: expect.stringContaining('<generation>.<ledger>.<outbox>'),
   });
-  expect(parseCursor('2.-1.0')).toMatchObject({ error: expect.stringContaining('non-negative') });
-  expect(parseCursor('2.x.0')).toMatchObject({ error: expect.stringContaining('non-negative') });
+  expect(parseCursor('2.-1.0')).toMatchObject({
+    error: expect.stringContaining('non-negative'),
+  });
+  expect(parseCursor('2.x.0')).toMatchObject({
+    error: expect.stringContaining('non-negative'),
+  });
 });
 
 test('a cursor survives the round trip it is meant for', () => {
-  const round = parseCursor(formatCursor({ gen: CHAT_GENERATION, ledger: 145, outbox: 154 }));
+  const round = parseCursor(
+    formatCursor({ gen: CHAT_GENERATION, ledger: 145, outbox: 154 }),
+  );
   expect(round).toEqual({ cursor: { gen: CHAT_GENERATION, ledger: 145, outbox: 154 } });
 });
 
@@ -175,7 +184,9 @@ test('an oversized record is REPLACED with a named refusal, never cut', () => {
     note: '',
   };
   const bounded = boundFrame({ kind: 'row', cursor: '2.1.0', row });
-  expect(Buffer.byteLength(JSON.stringify(bounded))).toBeLessThanOrEqual(LOG_FRAME_MAX_BYTES);
+  expect(Buffer.byteLength(JSON.stringify(bounded))).toBeLessThanOrEqual(
+    LOG_FRAME_MAX_BYTES,
+  );
   expect(bounded.kind).toBe('row');
   if (bounded.kind !== 'row') throw new Error('unreachable');
   expect(bounded.row.body).toContain('body omitted');
@@ -204,7 +215,9 @@ test('the cap counts BYTES, so a long Unicode body is bounded by what the transp
     note: '',
   };
   const bounded = boundFrame({ kind: 'row', cursor: '2.1.0', row });
-  expect(Buffer.byteLength(JSON.stringify(bounded))).toBeLessThanOrEqual(LOG_FRAME_MAX_BYTES);
+  expect(Buffer.byteLength(JSON.stringify(bounded))).toBeLessThanOrEqual(
+    LOG_FRAME_MAX_BYTES,
+  );
   if (bounded.kind !== 'row') throw new Error('unreachable');
   expect(bounded.row.body).toContain('body omitted');
 });
@@ -212,7 +225,7 @@ test('the cap counts BYTES, so a long Unicode body is bounded by what the transp
 test('a long Unicode body that FITS is passed through untouched', () => {
   // The cap must not become a paraphraser. Bodies below it arrive exactly as written, accents and
   // all — this feed is the record of what was said.
-  const body = 'ответ владельцу: релиз выпущен, всё раскатано 🚀';
+  const body = 'réponse à l’propriétaire: la version est publiée, tout est déployé 🚀';
   const row = {
     ...rowFromLedgerRecord('host-a', null),
     machine: 'host-a',
@@ -242,7 +255,9 @@ test('an oversized record still advances the stream — it keeps its position', 
 // ── the frame contract ───────────────────────────────────────────────────────────────────────────
 
 test('one schema covers both frame kinds, strips additive unknown keys, and rejects unknown kinds', () => {
-  expect(LogFrameSchema.safeParse(machineFrame('host-a', ZERO_CURSOR)).success).toBe(true);
+  expect(LogFrameSchema.safeParse(machineFrame('host-a', ZERO_CURSOR)).success).toBe(
+    true,
+  );
   const parsed = LogFrameSchema.safeParse({
     kind: 'machine',
     cursor: '2.0.0',
@@ -259,8 +274,16 @@ test('one schema covers both frame kinds, strips additive unknown keys, and reje
 test('a machine frame says whether we could look, not only what we found', () => {
   // "Nothing happened there" and "we could not look" are different answers, and silence is the same
   // shape as both. A reader must be able to tell them apart without inferring it.
-  const lost = machineFrame('host-b', ZERO_CURSOR, false, 'unreachable (no transit right now)');
-  expect(lost).toMatchObject({ kind: 'machine', machine: { machine: 'host-b', ok: false } });
+  const lost = machineFrame(
+    'host-b',
+    ZERO_CURSOR,
+    false,
+    'unreachable (no transit right now)',
+  );
+  expect(lost).toMatchObject({
+    kind: 'machine',
+    machine: { machine: 'host-b', ok: false },
+  });
   if (lost.kind !== 'machine') throw new Error('unreachable');
   expect(lost.machine.error).toContain('unreachable');
   expect(LogFrameSchema.safeParse(lost).success).toBe(true);

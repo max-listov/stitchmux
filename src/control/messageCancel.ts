@@ -1,7 +1,12 @@
 import type { z } from 'zod';
 import { appendAck, loadAcks } from '../chat/ackLog.ts';
 import { loadCursors, saveRecipientCursor } from '../chat/cursors.ts';
-import { chatTargetKey, samePrincipal } from '../chat/identity.ts';
+import {
+  chatTargetKey,
+  isLocalOwner,
+  sameTarget,
+  wroteLetter,
+} from '../chat/identity.ts';
 import { loadLedger } from '../chat/ledger.ts';
 import { removeUnadmittedMessageOperationBestEffort } from '../chat/messageOperationStore.ts';
 import { letterState } from '../chat/settlement.ts';
@@ -15,7 +20,8 @@ import { log } from '../util/log.ts';
 import { requireActiveAppGrant, sessionVisibleToGrant } from './grants/policy.ts';
 import type { ControlMessageCancelSchema } from './schema/message.ts';
 
-type CancelOutcome = 'cancelled' | 'delivered' | 'undeliverable' | 'unknown' | 'not-yours';
+type CancelOutcome =
+  'cancelled' | 'delivered' | 'undeliverable' | 'unknown' | 'not-yours';
 
 function resolveExactTargetSession(
   m: MachineConfig,
@@ -54,16 +60,37 @@ export function canCancelControlMessage(
   principal: ChatPrincipal,
   matchedSession?: Session | null,
 ): boolean {
-  if (!samePrincipal(message.from, principal)) return false;
+  if (!wroteLetter(message.from, principal)) return false;
   if (principal.kind === 'app-grant') {
     const grant = requireActiveAppGrant(m, principal);
     const session =
-      matchedSession !== undefined ? matchedSession : resolveExactTargetSession(m, message, true);
+      matchedSession !== undefined
+        ? matchedSession
+        : resolveExactTargetSession(m, message, true);
     if (grant !== null && session !== null && !sessionVisibleToGrant(grant, session)) {
       return false;
     }
   }
   return true;
+}
+
+/**
+ * Whether a call names a letter that came here from another machine, as that machine forwards it.
+ * It arrives under this machine's own command line, and whose the letter is was checked against the
+ * outbox where it was sent (`messageNow.ts`, `sentAbroadBy`).
+ */
+function cameFromAbroad(
+  m: MachineConfig,
+  message: ChatMessage,
+  input: z.output<typeof ControlMessageCancelSchema>,
+  principal: ChatPrincipal,
+): boolean {
+  return (
+    input.target !== undefined &&
+    sameTarget(input.target, message.to) &&
+    isLocalOwner(principal) &&
+    message.from.machine !== m.rcPrefix
+  );
 }
 
 /**
@@ -98,19 +125,24 @@ export async function cancelControlMessage(
   const index = ledger.findIndex((slot) => slot !== null && slot.id === input.messageId);
   const message = index >= 0 ? ledger[index] : null;
   if (!message) return { messageId: input.messageId, outcome: 'unknown' };
-  if (!canCancelControlMessage(m, message, principal)) {
+  if (
+    !canCancelControlMessage(m, message, principal) &&
+    !cameFromAbroad(m, message, input, principal)
+  ) {
     return { messageId: input.messageId, outcome: 'not-yours' };
   }
   const targetSession = resolveExactTargetSession(m, message);
 
   const initialAcks = loadAcks(m);
   const initialResolved = initialAcks.get(message.id);
-  if (initialResolved === 'cancelled') return { messageId: input.messageId, outcome: 'cancelled' };
+  if (initialResolved === 'cancelled')
+    return { messageId: input.messageId, outcome: 'cancelled' };
   // Neither withdrawn nor read: the recipient session was removed while the letter waited, and
   // saying `delivered` here would report a lost letter as one somebody answered.
   if (initialResolved === 'undeliverable')
     return { messageId: input.messageId, outcome: 'undeliverable' };
-  if (initialResolved === 'delivered') return { messageId: input.messageId, outcome: 'delivered' };
+  if (initialResolved === 'delivered')
+    return { messageId: input.messageId, outcome: 'delivered' };
 
   const targetKey = chatTargetKey(message.to);
 
@@ -133,7 +165,8 @@ export async function cancelControlMessage(
         // Check an active native `intent` pickup BEFORE `letterState`: `armPickup` already moved
         // `cursors.delivered` past an immediate (`defer: false`) letter before any turn started.
         if (pickup?.messageId === message.id) {
-          if (pickup.native?.phase !== 'intent' || freshSession === null) return 'delivered';
+          if (pickup.native?.phase !== 'intent' || freshSession === null)
+            return 'delivered';
           let mailbox: ReturnType<typeof readRuntimeInput>;
           try {
             mailbox = readRuntimeInput(m, freshSession);
@@ -146,7 +179,11 @@ export async function cancelControlMessage(
             });
             return 'delivered';
           }
-          if (mailbox !== null && mailbox.messageId === message.id && mailbox.phase !== 'queued') {
+          if (
+            mailbox !== null &&
+            mailbox.messageId === message.id &&
+            mailbox.phase !== 'queued'
+          ) {
             return 'delivered';
           }
           // Crash-safe withdrawal order:
@@ -155,7 +192,11 @@ export async function cancelControlMessage(
           // 3. Clear active hold + unadmitted operation receipt.
           // 4. Delete `cursors.pickups[targetKey]` LAST so a crash after (2) leaves the pickup
           //    as a durable WAL marker for `deliverNativeRuntimePending` to finish cleaning up.
-          if (mailbox !== null && mailbox.messageId === message.id && mailbox.phase === 'queued') {
+          if (
+            mailbox !== null &&
+            mailbox.messageId === message.id &&
+            mailbox.phase === 'queued'
+          ) {
             clearRuntimeInput(m, freshSession, message.id);
           }
           appendAck(m, message.id, 'cancel', message.to);
@@ -165,7 +206,8 @@ export async function cancelControlMessage(
           return 'cancelled';
         }
 
-        if (letterState(message, index, acks, cursors) === 'delivered') return 'delivered';
+        if (letterState(message, index, acks, cursors) === 'delivered')
+          return 'delivered';
         appendAck(m, message.id, 'cancel', message.to);
         if (freshSession !== null) {
           clearHoldForMessage(freshSession.name, message.id);

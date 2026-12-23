@@ -4,8 +4,8 @@ import { join } from 'node:path';
 /** Linux comm can contain spaces and parentheses; fields start after its last closing bracket.
  * Select only PPID, thread count and birth time instead of allocating all 50+ numeric fields. */
 export function parseProcessStat(raw: string) {
-  const open = raw.indexOf('('),
-    close = raw.lastIndexOf(')');
+  const open = raw.indexOf('(');
+  const close = raw.lastIndexOf(')');
   if (open === -1 || close < open) return null;
   const suffix = raw.slice(close + 1);
   const full = /^\s*\S+\s+(\d+)(?:\s+\S+){15}\s+(\d+)\s+\S+\s+(\d+)(?:\s|$)/.exec(suffix);
@@ -23,7 +23,8 @@ export function parseProcessStat(raw: string) {
 export function readProcessStart(pid: number, procRoot = '/proc'): string | null {
   try {
     return (
-      parseProcessStat(readFileSync(join(procRoot, String(pid), 'stat'), 'utf8'))?.startTime ?? null
+      parseProcessStat(readFileSync(join(procRoot, String(pid), 'stat'), 'utf8'))
+        ?.startTime ?? null
     );
   } catch {
     return null;
@@ -35,5 +36,7 @@ export function matchingProcessRoots(
   roots: ReadonlyMap<number, string>,
   readStart: (pid: number) => string | null,
 ): number[] {
-  return [...roots].flatMap(([pid, expected]) => (readStart(pid) === expected ? [pid] : []));
+  return [...roots].flatMap(([pid, expected]) =>
+    readStart(pid) === expected ? [pid] : [],
+  );
 }

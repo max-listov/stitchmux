@@ -2,10 +2,12 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { registerBundle, unregisterBundle } from '../src/boot/macos/bundle.ts';
+import { isHostLaunchServicesDisabled } from 'stitchkit/service-host/macos';
 import { machineConfigPath } from '../src/config/location.ts';
 import { CACHE_DIR, DATA_DIR, STATE_DIR } from '../src/config/paths.ts';
 import { discoverUsageRoots } from '../src/usage/summary/roots.ts';
+import { HOME } from '../src/util/home.ts';
+import { present } from './helpers/present.ts';
 import { makeMachine } from './helpers.ts';
 
 /**
@@ -18,6 +20,7 @@ test('every stitchmux root resolves inside the private test home, none inside th
   expect(home).toBeDefined();
   const machine = makeMachine();
   for (const root of [
+    join(HOME, '.claude'),
     STATE_DIR,
     CACHE_DIR,
     DATA_DIR,
@@ -29,15 +32,14 @@ test('every stitchmux root resolves inside the private test home, none inside th
     process.env.XDG_DATA_HOME,
   ]) {
     expect(root).toBeDefined();
-    expect((root as string).startsWith(`${home}/`)).toBe(true);
-    expect((root as string).startsWith(`${homedir()}/`)).toBe(false);
+    expect(present(root, 'root').startsWith(`${home}/`)).toBe(true);
+    expect(present(root, 'root').startsWith(`${homedir()}/`)).toBe(false);
   }
   for (const root of discoverUsageRoots(machine)) {
     expect(root.rootPath.startsWith(`${homedir()}/`)).toBe(false);
   }
-  expect(process.env.STITCHMUX_DISABLE_LSREGISTER).toBe('1');
-  expect(registerBundle(join(home as string, 'Probe.app'))).toBe(false);
-  expect(unregisterBundle(join(home as string, 'Probe.app'))).toBe(false);
+  expect(process.env.STITCHKIT_DISABLE_HOST_LSREGISTER).toBe('1');
+  expect(isHostLaunchServicesDisabled()).toBe(true);
 });
 
 test('a child started without an explicit env lands in the same private home', async () => {
@@ -67,7 +69,11 @@ test('operator identity is absent in the test process and inherited child enviro
     `console.log(JSON.stringify(${JSON.stringify(keys)}.filter(key => process.env[key] !== undefined)))`,
   ];
   for (const env of [undefined, { ...process.env }]) {
-    const child = Bun.spawn(probe, { ...(env ? { env } : {}), stdout: 'pipe', stderr: 'pipe' });
+    const child = Bun.spawn(probe, {
+      ...(env ? { env } : {}),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
     expect((await new Response(child.stdout).text()).trim()).toBe('[]');
     expect(await child.exited).toBe(0);
     expect(

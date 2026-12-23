@@ -1,18 +1,27 @@
 import { existsSync, mkdirSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { dirname } from 'node:path';
 import { installBoot, uninstallBoot } from '../boot/install.ts';
+import { ensureEmbeddedArtifacts } from '../boot/installedApp.ts';
 import { RC_PREFIX_RE } from '../chat/identitySchema.ts';
+import { machineConfigPath } from '../config/location.ts';
 import { loadMachineConfig, scaffoldMachineConfig } from '../config/machine.ts';
+import { LATEST_RELEASE_URL } from '../release/releaseFiles.ts';
+import { ensureStitchwire } from '../release/stitchwire.ts';
 import { atomicWrite } from '../util/atomic.ts';
-import { HOME, PLATFORM } from '../util/home.ts';
+import { IS_DEV } from '../util/env.ts';
+import { PLATFORM } from '../util/home.ts';
 import { parseFlags } from './flags.ts';
 
-function configPath(): string {
-  return process.env.STITCHMUX_CONFIG ?? `${HOME}/.config/stitchmux/machine.json`;
-}
-
-function isRcPrefix(v: string | undefined): v is string {
-  return v !== undefined && RC_PREFIX_RE.test(v);
+/** The name a machine gets when nobody gives one: its own, as far as a session name allows. */
+export function machineName(host: string): string {
+  const name = (host.split('.')[0] ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 32)
+    .replace(/-+$/, '');
+  return RC_PREFIX_RE.test(name) ? name : 'local';
 }
 
 /**
@@ -36,38 +45,37 @@ export function renameRefusal(
 }
 
 export async function cmdInstall(args: string[]): Promise<number> {
-  // The prefix is a flag or, as it always was, the one bare word.
   const flags = parseFlags('install', args, [0, 1]);
   if (flags.bool('artifacts-only')) {
-    const { ensureEmbeddedArtifacts } = await import('../boot/installedApp.ts');
     console.log(await ensureEmbeddedArtifacts());
     return 0;
   }
-  const cfg = configPath();
-  const rc = flags.str('rc-prefix') ?? flags.positionals[0];
+  const cfg = machineConfigPath();
+  const rc = flags.positionals[0];
   const releaseUrl = flags.str('release-url');
+  if (rc !== undefined && !RC_PREFIX_RE.test(rc)) {
+    console.log(
+      `'${rc}' cannot name a machine: lowercase letters, digits and '-', e.g. laptop, dev`,
+    );
+    return 1;
+  }
   try {
     if (!existsSync(cfg)) {
-      if (!isRcPrefix(rc)) {
-        console.log(
-          'no machine.json yet — run: stitchmux install --rc-prefix <name> (lowercase slug, e.g. local, dev, prod)',
-        );
-        return 1;
-      }
-      const scaffolded = scaffoldMachineConfig(rc);
-      // --release-url wires self-update on first install: point at a release.json + turn
-      // autoUpdate on, so a client tracks the published fleet version from the start.
-      const withUpdate = releaseUrl ? { ...scaffolded, releaseUrl, autoUpdate: true } : scaffolded;
+      const name = rc ?? machineName(hostname());
+      // A machine installed from a release follows the releases; a checkout follows its own tree.
+      const follows = releaseUrl ?? (IS_DEV ? undefined : LATEST_RELEASE_URL);
+      const scaffolded = scaffoldMachineConfig(name);
       mkdirSync(dirname(cfg), { recursive: true });
-      await atomicWrite(cfg, `${JSON.stringify(withUpdate, null, 2)}\n`);
-      console.log(`wrote ${cfg} (rcPrefix=${rc}${releaseUrl ? `, autoUpdate→${releaseUrl}` : ''})`);
-    } else if (isRcPrefix(rc) || releaseUrl !== undefined) {
-      const current = loadMachineConfig();
-      const refusal = renameRefusal(
-        current.rcPrefix,
-        isRcPrefix(rc) ? rc : undefined,
-        flags.bool('force'),
+      await atomicWrite(
+        cfg,
+        `${JSON.stringify(follows === undefined ? scaffolded : { ...scaffolded, releaseUrl: follows, autoUpdate: true }, null, 2)}\n`,
       );
+      console.log(
+        `this machine is '${name}' to the others; ${cfg}${follows === undefined ? '' : ', updates itself'}`,
+      );
+    } else if (rc !== undefined || releaseUrl !== undefined) {
+      const current = loadMachineConfig();
+      const refusal = renameRefusal(current.rcPrefix, rc, flags.bool('force'));
       if (refusal !== null) {
         console.log(refusal);
         return 1;
@@ -76,12 +84,12 @@ export async function cmdInstall(args: string[]): Promise<number> {
       // `install --release-url …` actually rewires self-update instead of being silently ignored.
       const updated = {
         ...current,
-        ...(isRcPrefix(rc) ? { rcPrefix: rc } : {}),
+        ...(rc === undefined ? {} : { rcPrefix: rc }),
         ...(releaseUrl !== undefined ? { releaseUrl, autoUpdate: true } : {}),
       };
       await atomicWrite(cfg, `${JSON.stringify(updated, null, 2)}\n`);
       console.log(
-        `updated ${cfg}${isRcPrefix(rc) ? ` (rcPrefix=${rc})` : ''}${releaseUrl !== undefined ? `, autoUpdate→${releaseUrl}` : ''}`,
+        `updated ${cfg}${rc === undefined ? '' : ` (rcPrefix=${rc})`}${releaseUrl !== undefined ? `, autoUpdate→${releaseUrl}` : ''}`,
       );
     }
   } catch (e) {
@@ -96,6 +104,10 @@ export async function cmdInstall(args: string[]): Promise<number> {
     force: flags.bool('force'),
     restartTmux: flags.bool('restart-tmux'),
   });
+  // A checkout's machine is set up by its developer, StitchWire included.
+  if (!IS_DEV) {
+    console.log(await ensureStitchwire());
+  }
   console.log(
     `install complete (${PLATFORM === 'darwin' ? 'launchd' : 'systemd'}). daemon running.`,
   );

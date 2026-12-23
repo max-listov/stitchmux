@@ -42,7 +42,9 @@ export function readPaneActivity(m: MachineConfig): Record<string, number> {
   try {
     const path = paneActivityPath(m);
     if (!existsSync(path)) return {};
-    return PaneActivitySchema.safeParse(JSON.parse(readFileSync(path, 'utf8'))).data ?? {};
+    return (
+      PaneActivitySchema.safeParse(JSON.parse(readFileSync(path, 'utf8'))).data ?? {}
+    );
   } catch {
     return {};
   }

@@ -20,6 +20,7 @@ import {
 } from '../chat/planStanding.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { loadMachineConfig } from '../config/machine.ts';
+import { processEnv } from '../env.ts';
 import { RECEIVE_REFUSED_EXIT } from '../fleet/flush.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import type { ChatMessage } from '../types.ts';
@@ -30,7 +31,7 @@ export async function cmdReceiveChat(
   rawInput?: string,
 ): Promise<number> {
   const machine = loadMachineConfig();
-  if (process.env.STITCHMUX_SESSION !== undefined) {
+  if (processEnv.STITCHMUX_SESSION !== undefined) {
     console.error('chat receive is transport-only');
     return 1;
   }
@@ -80,7 +81,9 @@ export async function cmdReceiveChat(
     const sessions = loadSessions(machine);
     const session = findSession(sessions, message.to.session);
     if (!session) {
-      console.error(`chat receive: target session '${message.to.session}' no longer exists`);
+      console.error(
+        `chat receive: target session '${message.to.session}' no longer exists`,
+      );
       return 1;
     }
     const current = managedPeer(machine.rcPrefix, session);
@@ -111,9 +114,16 @@ export async function cmdReceiveChat(
       refusesAtPlanLimit(machine, message.despitePlanLimit === true)
     ) {
       // `--after` is local-only, so a timed resend is not offered to a sender on another machine.
-      const refusal = await exhaustedRefusal(machine, sessions, session, standing, plans, {
-        timedHint: false,
-      });
+      const refusal = await exhaustedRefusal(
+        machine,
+        sessions,
+        session,
+        standing,
+        plans,
+        {
+          timedHint: false,
+        },
+      );
       console.error(`chat receive: ${refusal}`);
       return RECEIVE_REFUSED_EXIT;
     }

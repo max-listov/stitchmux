@@ -3,7 +3,10 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from '
 import { dirname, join } from 'node:path';
 import { SERVICE_MAX_TIMEOUT_MS } from '@stitchwire/client/contracts';
 import { buildAntigravityDriverConfig } from '../src/agent/antigravity/acpMeta.ts';
-import { claudeSdkDriverConfig } from '../src/agent/claude/native/driver.ts';
+import {
+  type AgentSdk,
+  claudeSdkDriverConfig,
+} from '../src/agent/claude/native/driver.ts';
 import {
   codexImageDir,
   ensureCodexImageDir,
@@ -32,35 +35,44 @@ import {
 } from '../src/session/registrationState.ts';
 import { updateSessionUuid, writeSessionsUnlocked } from '../src/session/registry.ts';
 import { attachmentFixture, digest, pin, upload } from './attachments-fixture.test.ts';
-import { makeSession } from './helpers.ts';
+import { instance, standIn } from './helpers/present.ts';
+import { makePeer, makeSession } from './helpers.ts';
 
 const SIX_MIB = 6 * 1024 * 1024;
 
 test('finalize is given the whole decoder deadline, not a shorter call bound', async () => {
   let timeoutMs: number | undefined;
   const capture = {
-    run: async (_key: unknown, _work: unknown, options: { timeoutMs?: number }) => {
-      timeoutMs = options.timeoutMs;
+    run: async (_key: unknown, _work: unknown, options?: { timeoutMs?: number }) => {
+      timeoutMs = options?.timeoutMs;
       return undefined;
     },
   };
-  const operations = attachmentOperations({
-    m: {},
-    mutations: capture,
-    reads: capture,
-  } as unknown as OperationContext);
+  const operations = attachmentOperations(
+    standIn<OperationContext>({
+      m: {},
+      mutations: capture,
+      reads: capture,
+    }),
+  );
   await operations.attachmentFinalize(
-    { target: {} as never, uploadId: crypto.randomUUID() },
-    {} as never,
+    { target: makePeer(), uploadId: crypto.randomUUID() },
+    standIn({}),
   );
   expect(timeoutMs).toBe(ATTACHMENT_FINALIZE_TIMEOUT_MS);
-  expect(ATTACHMENT_FINALIZE_TIMEOUT_MS).toBeGreaterThan(ATTACHMENT_LIMITS.decodeDeadlineMs);
+  expect(ATTACHMENT_FINALIZE_TIMEOUT_MS).toBeGreaterThan(
+    ATTACHMENT_LIMITS.decodeDeadlineMs,
+  );
 });
 
 test('every client of the contract waits for finalize longer than the daemon may take', async () => {
-  expect(ATTACHMENT_FINALIZE_CLIENT_TIMEOUT_MS).toBeGreaterThan(ATTACHMENT_FINALIZE_TIMEOUT_MS);
+  expect(ATTACHMENT_FINALIZE_CLIENT_TIMEOUT_MS).toBeGreaterThan(
+    ATTACHMENT_FINALIZE_TIMEOUT_MS,
+  );
   // And no longer than the service transport lets any call take.
-  expect(ATTACHMENT_FINALIZE_CLIENT_TIMEOUT_MS).toBeLessThanOrEqual(SERVICE_MAX_TIMEOUT_MS);
+  expect(ATTACHMENT_FINALIZE_CLIENT_TIMEOUT_MS).toBeLessThanOrEqual(
+    SERVICE_MAX_TIMEOUT_MS,
+  );
   // A client whose own default is far shorter than a decode still waits for this endpoint: the
   // answer comes after 200 ms against a 50 ms default.
   const reference = {
@@ -114,12 +126,16 @@ test('the Claude and Antigravity drivers are handed the bound admission enforces
     runtime: 'native',
     name: 'claude-agent',
     dir: f.root,
-    nativeSession: { runtime: 'claude', id: crypto.randomUUID(), version: 'claude-agent-sdk' },
+    nativeSession: {
+      runtime: 'claude',
+      id: crypto.randomUUID(),
+      version: 'claude-agent-sdk',
+    },
   });
-  const sdk = { query: (() => undefined) as never };
-  expect(claudeSdkDriverConfig({ m: f.machine, session: claude, sdk }).maxImageBytes).toBe(
-    runtimeCapabilities(claude).imageMaxBytes,
-  );
+  const sdk: AgentSdk = { query: () => standIn({}) };
+  expect(
+    claudeSdkDriverConfig({ m: f.machine, session: claude, sdk }).maxImageBytes,
+  ).toBe(runtimeCapabilities(claude).imageMaxBytes);
   const antigravity = makeSession({
     agent: 'antigravity',
     runtime: 'native',
@@ -148,7 +164,11 @@ test('attachment.begin refuses an image the target runtime cannot take, and only
     name: 'claude-agent',
     dir: f.root,
     registrationGeneration: crypto.randomUUID(),
-    nativeSession: { runtime: 'claude', id: crypto.randomUUID(), version: 'claude-agent-sdk' },
+    nativeSession: {
+      runtime: 'claude',
+      id: crypto.randomUUID(),
+      version: 'claude-agent-sdk',
+    },
   });
   await writeSessionsUnlocked(f.machine, [f.session, claude]);
   const begin = (target: typeof f.target, totalBytes: number) =>
@@ -181,20 +201,25 @@ test('attachment.begin refuses an image the target runtime cannot take, and only
     totalBytes: nine,
     digest: 'a'.repeat(64),
   });
-  const refusal = await beginAttachmentUpload(f.machine, f.principal, wire, f.signal).catch(
-    (error: unknown) => error,
-  );
+  const refusal = await beginAttachmentUpload(
+    f.machine,
+    f.principal,
+    wire,
+    f.signal,
+  ).catch((error: unknown) => error);
   expect(refusal).toMatchObject({ code: 'TOO_LARGE', status: 413 });
-  expect((refusal as Error).message).toContain(`${nine} bytes`);
-  expect((refusal as Error).message).toContain(`${RUNTIME_IMAGE_BYTES.codex} bytes`);
+  expect(instance(refusal, Error).message).toContain(`${nine} bytes`);
+  expect(instance(refusal, Error).message).toContain(
+    `${RUNTIME_IMAGE_BYTES.codex} bytes`,
+  );
 });
 
 test('Codex is handed a staged copy outside the state directory that its sandbox mounts', async () => {
   const f = await attachmentFixture();
   const sandboxed = { ...f.session, sandbox: 'workspace-strict' as const };
   await writeSessionsUnlocked(f.machine, [sandboxed]);
-  const reference = await upload(f),
-    messageId = crypto.randomUUID();
+  const reference = await upload(f);
+  const messageId = crypto.randomUUID();
   await pin(f, messageId, [reference], async () => true);
   const resolved = await resolveMessageAttachments(
     f.machine,
@@ -225,19 +250,25 @@ test('Codex is handed a staged copy outside the state directory that its sandbox
   // A history entry naming the staged file maps back to the reference, also from another
   // session's directory (a fork), but only for references this session's pins reach.
   expect(stagedCodexImagePointer(path)).toBe(`${reference.id}.png`);
-  const forkPath = join(codexImageDir({ uuid: crypto.randomUUID() }), `${reference.id}.png`);
+  const forkPath = join(
+    codexImageDir({ uuid: crypto.randomUUID() }),
+    `${reference.id}.png`,
+  );
   expect(
     (await historyImageReferences(f.machine, sandboxed, [path, forkPath], f.signal)).map(
       (row) => row.id,
     ),
   ).toEqual([reference.id, reference.id]);
-  expect(stagedCodexImagePointer(join(f.machine.stateDir, `${reference.id}.png`))).toBeNull();
+  expect(
+    stagedCodexImagePointer(join(f.machine.stateDir, `${reference.id}.png`)),
+  ).toBeNull();
 });
 
 test('a promoted Codex session stages where its sandbox mounted before promotion, and leaves no directory', async () => {
   const f = await attachmentFixture();
   const generation = f.session.registrationGeneration;
-  if (generation === undefined) throw new Error('The fixture session has no registration');
+  if (generation === undefined)
+    throw new Error('The fixture session has no registration');
   // Bootstrap starts the App Server under a provisional uuid equal to the generation, and the row
   // is promoted to the thread id Codex assigned once admitted.
   const sandboxed = { ...f.session, sandbox: 'workspace-strict' as const };
@@ -249,8 +280,8 @@ test('a promoted Codex session stages where its sandbox mounted before promotion
     socket: join(f.root, 'codex.sock'),
     envKeys: [],
   }).readOnlyPaths;
-  const reference = await upload(f),
-    messageId = crypto.randomUUID();
+  const reference = await upload(f);
+  const messageId = crypto.randomUUID();
   await pin(f, messageId, [reference], async () => true);
   const resolved = await resolveMessageAttachments(
     f.machine,

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { histFile } from '../src/agent/claude/resume.ts';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
+import { processEnv } from '../src/env.ts';
 import { SessionSchema } from '../src/session/schema.ts';
 import { createDaemonBenchProvider } from './daemonBenchProvider.ts';
 
@@ -103,7 +104,7 @@ for (const id of externalIds) {
 }
 const provider = createDaemonBenchProvider(machine.codexHome ?? '', externalIds);
 const env = {
-  ...process.env,
+  ...processEnv,
   STITCHMUX_CONFIG: config,
   STITCHMUX_STATE_DIR: root,
   STITCHMUX_CACHE_DIR: join(root, 'cache'),
@@ -197,7 +198,10 @@ try {
       clearTimeout(force);
     }
   }
-  Bun.spawnSync([tmux, '-L', socket, 'kill-server'], { stdout: 'ignore', stderr: 'ignore' });
+  Bun.spawnSync([tmux, '-L', socket, 'kill-server'], {
+    stdout: 'ignore',
+    stderr: 'ignore',
+  });
   provider.stop(true);
   rmSync(root, { recursive: true, force: true });
 }

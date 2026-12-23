@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
-import type { ControlModel, ControlModelCatalog, ControlModelsRead } from './schema/model.ts';
+import type {
+  ControlModel,
+  ControlModelCatalog,
+  ControlModelsRead,
+} from './schema/model.ts';
 import { refusals } from './schema/refusals.ts';
 
 /**
@@ -18,11 +22,19 @@ export function pageModelCatalog(
 ): ControlModelCatalog {
   const visible = input.includeHidden ? models : models.filter((model) => !model.hidden);
   const content = source.profile === undefined ? visible : [source.profile, visible];
-  const digest = createHash('sha256').update(JSON.stringify(content)).digest('hex').slice(0, 16);
+  const digest = createHash('sha256')
+    .update(JSON.stringify(content))
+    .digest('hex')
+    .slice(0, 16);
   let offset = 0;
   if (input.cursor) {
     const [revision, start] = input.cursor.split(':');
-    if (revision !== digest || !start || !/^\d+$/.test(start) || Number(start) > visible.length)
+    if (
+      revision !== digest ||
+      !start ||
+      !/^\d+$/.test(start) ||
+      Number(start) > visible.length
+    )
       throw refusals.errors.STALE_CURSOR({
         message: 'Native catalog cursor requires a fresh baseline',
       });

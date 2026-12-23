@@ -76,6 +76,8 @@ export function describeTurnDefaultsChange(
   after: AcceptedTurnOptions,
 ): string {
   const effortOf = (options: NativeTurnOptions) =>
-    'effort' in options && options.effort !== undefined ? options.effort : 'model default';
+    'effort' in options && options.effort !== undefined
+      ? options.effort
+      : 'model default';
   return `model ${modelSelectionLabel(before.options.model)} → ${modelSelectionLabel(after.options.model)}, effort ${effortOf(before.options)} → ${effortOf(after.options)}`;
 }

@@ -1,4 +1,7 @@
-import { type NativeAccount, normalizeAccountProvider } from '../../../runtime/projectionSchema.ts';
+import {
+  type NativeAccount,
+  normalizeAccountProvider,
+} from '../../../runtime/projectionSchema.ts';
 
 /**
  * What the runtime reports about the account a session runs on.

@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { z } from 'zod';
 import { AntigravityBackgroundWaitTracker } from '../src/agent/antigravity/backgroundWait.ts';
 import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
 import { AntigravityProjection } from '../src/agent/antigravity/projection.ts';
@@ -478,7 +479,11 @@ describe('Antigravity dropped ACP tool-result reconciliation and projection clea
       db.close();
 
       const target = managedPeer(f.m.rcPrefix, admitted);
-      const sender = { kind: 'cli' as const, source: 'stitchmux' as const, machine: f.m.rcPrefix };
+      const sender = {
+        kind: 'cli' as const,
+        source: 'stitchmux' as const,
+        machine: f.m.rcPrefix,
+      };
       const deliverOnce = () =>
         deliverNativeRuntimePending(
           f.m,
@@ -489,7 +494,9 @@ describe('Antigravity dropped ACP tool-result reconciliation and projection clea
           false,
         );
 
-      const m1 = buildEnvelope(sender, target, 'DROPPED_TOOL_RESULT_BG_WAIT', { defer: true });
+      const m1 = buildEnvelope(sender, target, 'DROPPED_TOOL_RESULT_BG_WAIT', {
+        defer: true,
+      });
       await appendMessageOnce(f.m, m1);
       expect(await deliverOnce()).toBe(1);
       await owner.tick();
@@ -541,7 +548,9 @@ describe('Antigravity dropped ACP tool-result reconciliation and projection clea
       expect(readToolLatest?.tool?.lifecycle).toBe('completed');
 
       // Deferred follow-up message delivers immediately via steerTurn without cancelling subagents.
-      const m2 = buildEnvelope(sender, target, 'STEER_AFTER_DROPPED_TOOL', { defer: true });
+      const m2 = buildEnvelope(sender, target, 'STEER_AFTER_DROPPED_TOOL', {
+        defer: true,
+      });
       await appendMessageOnce(f.m, m2);
       expect(await deliverOnce()).toBe(1);
       await owner.tick();
@@ -553,10 +562,16 @@ describe('Antigravity dropped ACP tool-result reconciliation and projection clea
         const events = readFileSync(stateFile, 'utf8')
           .trim()
           .split('\n')
-          .map((line) => JSON.parse(line) as { event: string; text?: string });
+          .map((line) =>
+            z
+              .looseObject({ event: z.string(), text: z.string().optional() })
+              .parse(JSON.parse(line)),
+          );
         if (
           finalSnap?.state === 'idle' &&
-          events.some((e) => e.event === 'prompt' && e.text?.includes('STEER_AFTER_DROPPED_TOOL'))
+          events.some(
+            (e) => e.event === 'prompt' && e.text?.includes('STEER_AFTER_DROPPED_TOOL'),
+          )
         ) {
           break;
         }
@@ -565,9 +580,15 @@ describe('Antigravity dropped ACP tool-result reconciliation and projection clea
       const events = readFileSync(stateFile, 'utf8')
         .trim()
         .split('\n')
-        .map((line) => JSON.parse(line) as { event: string; text?: string });
+        .map((line) =>
+          z
+            .looseObject({ event: z.string(), text: z.string().optional() })
+            .parse(JSON.parse(line)),
+        );
       expect(
-        events.some((e) => e.event === 'prompt' && e.text?.includes('STEER_AFTER_DROPPED_TOOL')),
+        events.some(
+          (e) => e.event === 'prompt' && e.text?.includes('STEER_AFTER_DROPPED_TOOL'),
+        ),
       ).toBe(true);
       expect(errors).toHaveLength(0);
     } finally {

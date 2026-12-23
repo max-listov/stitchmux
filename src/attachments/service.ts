@@ -25,8 +25,6 @@ import {
 import { withAttachmentStore } from './store.ts';
 import { appendUpload, beginUpload } from './upload.ts';
 
-export { finalizeAttachmentUpload } from './finalize.ts';
-
 export async function beginAttachmentUpload(
   m: MachineConfig,
   principal: ChatPrincipal,
@@ -97,7 +95,13 @@ export async function cancelAttachmentUpload(
             cancelled: true;
           };
         }
-        const row = ownedAttachment(tx, session, parsed.target, principal, parsed.uploadId);
+        const row = ownedAttachment(
+          tx,
+          session,
+          parsed.target,
+          principal,
+          parsed.uploadId,
+        );
         assertAttachment(
           row.phase !== 'retained' &&
             !tx.store.pins.some((pin) => pin.references.some((ref) => ref.id === row.id)),
@@ -141,10 +145,20 @@ export async function readAttachmentChunk(
       'read',
       async (tx) => {
         const session = attachmentSession(m, parsed.target, false);
-        const row = readableAttachment(tx, session, parsed.target, principal, parsed.reference);
+        const row = readableAttachment(
+          tx,
+          session,
+          parsed.target,
+          principal,
+          parsed.reference,
+        );
         const reference = verifiedReference(row, parsed.reference);
         assertAttachment(parsed.offset <= reference.bytes, 'attachment-read-offset');
-        const bytes = previewBytes(attachmentPath(tx.root, row), reference, parsed.offset);
+        const bytes = previewBytes(
+          attachmentPath(tx.root, row),
+          reference,
+          parsed.offset,
+        );
         const nextOffset = parsed.offset + bytes.length;
         return {
           reference,

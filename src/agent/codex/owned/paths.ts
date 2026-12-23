@@ -17,10 +17,21 @@ const key = (m: Pick<MachineConfig, 'stateDir'>, name: string): string =>
  * Per-session short Unix socket directory under `/tmp` (keeps paths < 100 bytes on macOS while
  * isolating each sandboxed Codex App Server so sibling sessions cannot access each other's socket).
  */
-export function ownedCodexSocket(m: Pick<MachineConfig, 'stateDir'>, name: string): string {
-  return join('/tmp', `stitchmux-codex-${process.getuid?.() ?? 0}`, key(m, name), 'app.sock');
+export function ownedCodexSocket(
+  m: Pick<MachineConfig, 'stateDir'>,
+  name: string,
+): string {
+  return join(
+    '/tmp',
+    `stitchmux-codex-${process.getuid?.() ?? 0}`,
+    key(m, name),
+    'app.sock',
+  );
 }
 
-export function ownedCodexStatusPath(m: Pick<MachineConfig, 'stateDir'>, name: string): string {
+export function ownedCodexStatusPath(
+  m: Pick<MachineConfig, 'stateDir'>,
+  name: string,
+): string {
   return join(m.stateDir, 'codex-runtime', `${key(m, name)}.json`);
 }

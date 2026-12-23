@@ -16,7 +16,9 @@ const estimates = new Map<string, number>();
 
 function readProcess(procRoot: string, pid: number): Process | null {
   try {
-    const entry = parseProcessStat(readFileSync(join(procRoot, String(pid), 'stat'), 'utf8'));
+    const entry = parseProcessStat(
+      readFileSync(join(procRoot, String(pid), 'stat'), 'utf8'),
+    );
     if (!entry) return null;
     return {
       pid,
@@ -50,9 +52,9 @@ function readTable(roots: number[], procRoot = '/proc') {
       children.set(entry.parent, siblings);
     }
   }
-  const rows: ProcRow[] = [],
-    runners: number[] = [],
-    seen = new Set<number>();
+  const rows: ProcRow[] = [];
+  const runners: number[] = [];
+  const seen = new Set<number>();
   const queue = [...roots];
   let scopedCost = 0;
   while (queue.length) {
@@ -63,7 +65,8 @@ function readTable(roots: number[], procRoot = '/proc') {
     if (!entry) continue;
     const { command, threads, ...row } = entry;
     rows.push(row);
-    if (RUNNER_COMMANDS.has(command) && isRunner(readArgv(procRoot, pid))) runners.push(pid);
+    if (RUNNER_COMMANDS.has(command) && isRunner(readArgv(procRoot, pid)))
+      runners.push(pid);
     scopedCost += 1 + Math.max(1, threads || 1) + (threads === 1 ? 0 : 1);
     if (indexed) {
       queue.push(...(children.get(pid) ?? []));
@@ -71,7 +74,8 @@ function readTable(roots: number[], procRoot = '/proc') {
     }
     let tasks: string[];
     try {
-      tasks = threads === 1 ? [String(pid)] : readdirSync(join(procRoot, String(pid), 'task'));
+      tasks =
+        threads === 1 ? [String(pid)] : readdirSync(join(procRoot, String(pid), 'task'));
     } catch {
       continue;
     }
@@ -90,7 +94,11 @@ function readTable(roots: number[], procRoot = '/proc') {
   }
   if (estimates.size >= 32 && !estimates.has(key)) estimates.clear();
   estimates.set(key, scopedCost);
-  return { rows, runners, mode: indexed ? ('ppid' as const) : ('task-children' as const) };
+  return {
+    rows,
+    runners,
+    mode: indexed ? ('ppid' as const) : ('task-children' as const),
+  };
 }
 
 function readArgv(procRoot: string, pid: number): string[] {
@@ -107,5 +115,7 @@ function readArgv(procRoot: string, pid: number): string[] {
 export function isRunner(argv: readonly string[]): boolean {
   if (isTuiSupervisorArgv(argv)) return true;
   const run = argv.indexOf('_run');
-  return run > 0 && argv.slice(0, run).some((arg) => /(?:stitchmux\.js|cli\.ts)$/.test(arg));
+  return (
+    run > 0 && argv.slice(0, run).some((arg) => /(?:stitchmux\.js|cli\.ts)$/.test(arg))
+  );
 }

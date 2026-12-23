@@ -4,9 +4,6 @@ import { join } from 'node:path';
 import type { ControlCreateReceipt } from '../src/control/schema/session.ts';
 import { atomicWrite } from '../src/util/atomic.ts';
 import { readAcceptanceCommunicationAuthorization } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import {
   check,
   type NativeImageProbe,
@@ -16,16 +13,20 @@ import {
 } from './native-image-steering-fixture.ts';
 import { hasExited } from './process-state.ts';
 
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
+
 export async function customCoding(p: NativeImageProbe, receipt: ControlCreateReceipt) {
   const { target, registrationGeneration } = receipt;
   const pending = async () =>
     p.service['native.read']({ target }).catch((error) => {
-      if (error instanceof Error && 'code' in error && error.code === 'UNAVAILABLE') return null;
+      if (error instanceof Error && 'code' in error && error.code === 'UNAVAILABLE')
+        return null;
       throw error;
     });
   const answer = async (decision: 'accept' | 'decline') => {
-    const frame = await pending(),
-      request = frame?.pending[0];
+    const frame = await pending();
+    const request = frame?.pending[0];
     if (!frame || !request) return;
     await p.service['native.respond']({
       target,
@@ -36,7 +37,10 @@ export async function customCoding(p: NativeImageProbe, receipt: ControlCreateRe
       decision,
     });
   };
-  const complete = async (messageId: string, decision: 'accept' | 'decline' = 'accept') => {
+  const complete = async (
+    messageId: string,
+    decision: 'accept' | 'decline' = 'accept',
+  ) => {
     await until(
       'real Custom coding completion',
       async () => {
@@ -89,7 +93,10 @@ export async function customCoding(p: NativeImageProbe, receipt: ControlCreateRe
   const denied = await send(
     'Call write_file once to create denied.txt with content forbidden, overwrite false. If permission is denied do not retry and do not use a different tool; finish DENIED.',
   );
-  await until('signed denial request', async () => (await pending())?.pending.length === 1);
+  await until(
+    'signed denial request',
+    async () => (await pending())?.pending.length === 1,
+  );
   // session.get is the prepared monitoring projection, not the native event stream.
   // Qualify its next observation of this exact request instead of assuming atomic publication.
   const requestFrame = await p.service['native.read']({ target });
@@ -106,9 +113,12 @@ export async function customCoding(p: NativeImageProbe, receipt: ControlCreateRe
     const state = await p.service['session.get']({ target });
     return state.state === 'waiting-approval' && state.turn?.id === requestTurnId;
   });
-  const suspended = await p.service['session.get']({ target }),
-    frame = await p.service['native.read']({ target });
-  check(suspended.state === 'waiting-approval' && suspended.turn, 'Pending approval state missing');
+  const suspended = await p.service['session.get']({ target });
+  const frame = await p.service['native.read']({ target });
+  check(
+    suspended.state === 'waiting-approval' && suspended.turn,
+    'Pending approval state missing',
+  );
   await refusal(
     () =>
       p.service['turn.interrupt']({
@@ -167,11 +177,13 @@ export async function customCoding(p: NativeImageProbe, receipt: ControlCreateRe
     });
     const runId = op.evidence?.continuations.at(-1)?.turnId ?? op.evidence?.turnId;
     return (
-      state.state === 'working' && state.turn?.status === 'inProgress' && state.turn.id === runId
+      state.state === 'working' &&
+      state.turn?.status === 'inProgress' &&
+      state.turn.id === runId
     );
   });
-  const active = await p.service['session.get']({ target }),
-    activeFrame = await p.service['native.read']({ target });
+  const active = await p.service['session.get']({ target });
+  const activeFrame = await p.service['native.read']({ target });
   check(
     active.state === 'working' && active.turn?.status === 'inProgress',
     'Active turn not observable',

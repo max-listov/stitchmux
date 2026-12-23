@@ -23,7 +23,11 @@ function fixture() {
   roots.push(root);
   return {
     root,
-    m: makeMachine({ stateDir: root, rcPrefix: 'host-a', projectsDir: join(root, 'projects') }),
+    m: makeMachine({
+      stateDir: root,
+      rcPrefix: 'host-a',
+      projectsDir: join(root, 'projects'),
+    }),
   };
 }
 
@@ -156,7 +160,12 @@ test('Claude self, child and SDK query pipeline are separate accounting scopes',
   };
   recordClaudeSdkUsage(m, s.uuid, 'query-one', result);
   recordClaudeSdkUsage(m, s.uuid, 'query-one', result);
-  const read = await readSessionUsage(m, 'host-a:agent-a', UsageQuerySchema.parse({}), true);
+  const read = await readSessionUsage(
+    m,
+    'host-a:agent-a',
+    UsageQuerySchema.parse({}),
+    true,
+  );
   const child = await readSessionUsage(
     m,
     'host-a:agent-a#abc123',

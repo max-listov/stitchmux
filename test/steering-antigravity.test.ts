@@ -17,6 +17,7 @@ import {
 } from '../src/steering/service.ts';
 import { readSteeringJournal, writeSteeringJournal } from '../src/steering/store.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
+import { standIn } from './helpers/present.ts';
 
 const rawDelta = { source: 'acp', type: 'session/update' };
 
@@ -37,15 +38,7 @@ function createFakeAcpDriverFactory() {
   }
 
   const factory = (): AcpDriver =>
-    ({
-      id: 'acp',
-      capabilities: {
-        structured: true,
-        approvals: true,
-        input: false,
-        interrupt: true,
-        steer: true,
-      },
+    standIn<AcpDriver>({
       async open() {
         const nativeThreadId = '11111111-1111-4111-8111-111111111111';
         let activeTurnId = '';
@@ -123,13 +116,15 @@ function createFakeAcpDriverFactory() {
         };
         return session;
       },
-    }) as unknown as AcpDriver;
+    });
 
   return { factory, steeredInputs, pushDelta, endStream };
 }
 
 test('non-delegated native Antigravity advertises turnSteering while delegated keeps it disabled', () => {
-  expect(runtimeCapabilities({ agent: 'antigravity', runtime: 'native' }).turnSteering).toBe(true);
+  expect(
+    runtimeCapabilities({ agent: 'antigravity', runtime: 'native' }).turnSteering,
+  ).toBe(true);
   expect(
     runtimeCapabilities({
       agent: 'antigravity',
@@ -232,7 +227,12 @@ test('Antigravity mid-turn steer delivers via ACP steerTurn, reconciles recorded
     expect(fake.steeredInputs[0]).toEqual([{ type: 'text', text: 'pivot to step two' }]);
 
     // Idempotent retry before recording does not re-dispatch steerTurn.
-    const retry = await steerNativeTurn(f.m, principal, input, AbortSignal.timeout(5_000));
+    const retry = await steerNativeTurn(
+      f.m,
+      principal,
+      input,
+      AbortSignal.timeout(5_000),
+    );
     expect(retry.state).toBe('submitted');
     expect(retry.recorded).toBe(false);
     expect(fake.steeredInputs).toHaveLength(1);
@@ -451,7 +451,10 @@ test('Antigravity uncertain steer ack promotes phase to submitted immediately wh
       AbortSignal.timeout(5_000),
       {
         ...steeringDependencies,
-        requestSteer: async () => ({ phase: 'uncertain', reason: 'native-acceptance-unresolved' }),
+        requestSteer: async () => ({
+          phase: 'uncertain',
+          reason: 'native-acceptance-unresolved',
+        }),
       },
     );
     expect(unrecordedReceipt).toMatchObject({
@@ -478,7 +481,9 @@ test('Antigravity uncertain steer ack promotes phase to submitted immediately wh
     // 3. Self-heal control: a persisted inconsistent receipt `{ state: 'uncertain', recorded: true }`
     //    written before this fix heals to `submitted` on `readNativeSteering` even when runtime is offline.
     const journal = readSteeringJournal(f.m, session);
-    const healedOp = journal.operations.find((entry) => entry.receipt.operationId === recordedOpId);
+    const healedOp = journal.operations.find(
+      (entry) => entry.receipt.operationId === recordedOpId,
+    );
     if (!healedOp) throw new Error('expected persisted operation');
     healedOp.phase = 'uncertain';
     healedOp.reason = 'native-acceptance-unresolved';

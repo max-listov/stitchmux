@@ -8,22 +8,22 @@ import {
   CommunicationAuthorizationSchema,
 } from './communicationAuthorizationSchema.ts';
 import {
+  type CorrespondenceRegistrations,
   type LocalMessageLookup,
   resolveCommunicationBasis,
-  type SenderRegistration,
 } from './communicationBasis.ts';
 import type { ChatPrincipal, ChatTarget } from './identitySchema.ts';
 import type { MessageOrigin } from './originSchema.ts';
 
 /** The refusal names what would be accepted. A gate that says only "denied" tells the reader to
  *  guess, and guessing at an authorization is the failure this whole object exists to prevent. */
-export const COMMUNICATION_BASES = [
+const COMMUNICATION_BASES = [
   'user-instruction    — the user said it in YOUR conversation; quote it and say where',
-  'peer-letter         — a peer letter carried the permission; reference it as <peer thread uuid>#<message uuid>, and stitchmux resolves it against this machine’s own records',
-  'thread-continuation — this correspondence is already authorized; reference the earlier message and repeat nothing',
+  'peer-letter         — a peer letter carried the user’s words; quote them and reference it as <peer thread uuid>#<message uuid>; good for its author and for anyone the work it hands on needs',
+  'thread-continuation — the two of you have already written about this --task; stitchmux finds that letter itself, so nothing is supplied',
 ];
 
-export const COMMUNICATION_AUTHORIZATION_HELP = `--communication-authorization <JSON file> is required before contacting a session. Legal bases:
+export const COMMUNICATION_AUTHORIZATION_HELP = `--communication-authorization <JSON file> is required for the FIRST letter to a session about a --task. A reply to its letter, and every further letter with the same --task, needs no file. Legal bases:
   ${COMMUNICATION_BASES.join('\n  ')}
 Opening file:
 ${JSON.stringify(
@@ -38,8 +38,9 @@ ${JSON.stringify(
   2,
 )}
 For user-instruction the reference is prose for the reader and is not checked: it says where and when the person said it, e.g. "host-a:agent-a · user message 2026-09-15 13:31 +07:00". Do not search a transcript for a message id.
+One user-instruction file serves every recipient the user's words cover.
 For peer-letter use the same rationale, a verbatim quote from that letter and sourceMessageRef "<peer thread uuid>#<message uuid>".
-Continuation file (reuse for the same pair and --task):
+A program that sends through the control service names the continuation itself:
 ${JSON.stringify({ basis: 'thread-continuation', sourceMessageRef: '<peer thread uuid>#<your accepted message uuid>' }, null, 2)}
 That reference is printed by the send that created the letter ("letter <peer thread uuid>#<message uuid>") and listed again by 'stitchmux msg sent [task] [--json]'; copy it whole rather than composing it.
 These are unverified consent claims, not credentials or permission to transfer files.`;
@@ -79,7 +80,7 @@ export function requireOriginatingBasis(
   evidence: CommunicationAuthorization | null | undefined,
   lookup: LocalMessageLookup | null,
   task: string | null = null,
-  senderRegistration?: SenderRegistration | null | undefined,
+  known: CorrespondenceRegistrations = {},
 ) {
   if (evidence == null) return undefined;
   if (evidence.basis === undefined)
@@ -94,7 +95,7 @@ export function requireOriginatingBasis(
       });
     return { authorization: evidence, sourceLetter: null };
   }
-  return resolveCommunicationBasis(from, to, task, evidence, lookup, senderRegistration);
+  return resolveCommunicationBasis(from, to, task, evidence, lookup, known);
 }
 
 /** File input keeps private quotes out of process arguments; reads have a fixed byte budget. */
@@ -112,7 +113,8 @@ export async function readCommunicationAuthorization(
       if (read.bytesRead === 0) break;
       length += read.bytesRead;
     }
-    if (length > limit) throw new Error('Communication authorization file exceeds 64 KiB');
+    if (length > limit)
+      throw new Error('Communication authorization file exceeds 64 KiB');
     return CommunicationAuthorizationInputSchema.parse(
       JSON.parse(bytes.subarray(0, length).toString('utf8')),
     );

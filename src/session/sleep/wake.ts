@@ -6,7 +6,7 @@ import { managedPeer } from '../../chat/identity.ts';
 import { parseAndAuthorizeSessionOverlays } from '../../control/overlayAdmission.ts';
 import { type RefusalCode, refusals } from '../../control/schema/refusals.ts';
 import { controlTarget } from '../../control/target.ts';
-import { delegationStopped } from '../../delegation/cancel.ts';
+import { delegationStopped } from '../../delegation/stopRecord.ts';
 import { withNativeAdmission } from '../../runtime/admission.ts';
 import { envOverlayFingerprint, writeEnvOverlay } from '../../runtime/envOverlay.ts';
 import type { SessionEnvironment } from '../../runtime/envOverlaySchema.ts';
@@ -16,27 +16,32 @@ import { hasNativeRuntime } from '../../runtime/modes.ts';
 import { capturePaneStyled } from '../../tmux/tmux.ts';
 import type { ChatPrincipal, MachineConfig, Session } from '../../types.ts';
 import { stripAnsi } from '../../util/ansi.ts';
-import { directSupervisorPath, isDirectSessionRunning } from '../host.ts';
+import { directSupervisorPath, isDirectSessionRunning } from '../directHost.ts';
 import { usesDirectSessionHost } from '../hostKind.ts';
 import { readLifecycleBlockForSession } from '../lifecycleBlocks.ts';
-import { ensureRegistrationGeneration } from '../registry.ts';
+import { ensureRegistrationGeneration, findSession, loadSessions } from '../registry.ts';
 import { startSession } from '../start.ts';
 import { listSessionPanes } from './proof.ts';
 import { clearStaleSleepStateIfActive, reconcileSleepRecord } from './reconcile.ts';
 import { awaitRelease, sessionHasFreshLiveProcess, tmuxSessionAlive } from './release.ts';
-import { SleepReceiptSchema, type SleepRecord, type WakeRequestSchema } from './schema.ts';
+import {
+  SleepReceiptSchema,
+  type SleepRecord,
+  type WakeRequestSchema,
+} from './schema.ts';
 import { inspectSleepRecord, readSleep, sleepUnsettled, writeSleep } from './store.ts';
 import {
-  WAKE_COMMAND_TIMEOUT_MS,
   WAKE_READY_BUDGET_MS,
   type WakeBudgetOptions,
   type WakeProgress,
   wakeOuterSignal,
   withinWakeBudget,
 } from './wakeBudget.ts';
-import { appendWakeOperation, readWakeOperations, writeWakeOperations } from './wakeStore.ts';
-
-export { WAKE_COMMAND_TIMEOUT_MS, WAKE_READY_BUDGET_MS, type WakeBudgetOptions, wakeOuterSignal };
+import {
+  appendWakeOperation,
+  readWakeOperations,
+  writeWakeOperations,
+} from './wakeStore.ts';
 
 function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.reject(signal.reason);
@@ -68,7 +73,12 @@ function assertWakeTarget(
   return s;
 }
 
-function receipt(s: Session, row: SleepRecord, state: 'sleeping' | 'awake', duplicate: boolean) {
+function receipt(
+  s: Session,
+  row: SleepRecord,
+  state: 'sleeping' | 'awake',
+  duplicate: boolean,
+) {
   return SleepReceiptSchema.parse({
     target: row.target,
     registrationGeneration: row.registrationGeneration,
@@ -107,6 +117,23 @@ async function rollbackWakingToSleeping(
   }
 }
 
+/**
+ * Whether the registration being woken now stands under another conversation.
+ *
+ * A record of sleep lives under the conversation it was made with. Once the session is up its owner
+ * may follow it into the conversation it continues in, and the settled record goes with the old one.
+ * The same registration under another uuid is therefore this wake finished, not another sleep.
+ */
+function conversationMoved(m: MachineConfig, s: Session): boolean {
+  const now = findSession(loadSessions(m), s.name);
+  return (
+    now !== undefined &&
+    now.uuid !== s.uuid &&
+    now.registrationGeneration !== undefined &&
+    now.registrationGeneration === s.registrationGeneration
+  );
+}
+
 async function acknowledgeAwake(
   m: MachineConfig,
   s: Session,
@@ -118,6 +145,7 @@ async function acknowledgeAwake(
     s,
     async () => {
       const current = readSleep(m, s);
+      if (current === null && conversationMoved(m, s)) return;
       if (current?.operationId !== sleepOperationId) {
         refuse('SLEEP_SUPERSEDED', 'Sleep changed before wake acknowledgement');
       }
@@ -152,14 +180,20 @@ async function wakeSleepingSessionWithinBudget(
 ): Promise<boolean> {
   if (delegationStopped(m, s)) refuse('DELEGATION_REFUSED', 'Delegated work has ended');
   const row = readSleep(m, s);
-  if (expectedSleepOperationId !== undefined && row?.operationId !== expectedSleepOperationId) {
+  if (
+    expectedSleepOperationId !== undefined &&
+    row?.operationId !== expectedSleepOperationId
+  ) {
     refuse('SLEEP_SUPERSEDED', 'The sleep addressed by this wake has been superseded');
   }
   if (row === null || row.phase === 'awake') return false;
   progress.stage = 'waiting for the previous process to exit';
   const released = await awaitRelease(row, signal, 10_000);
   if (!released) {
-    refuse('SLEEP_PENDING', 'Owned executor has not confirmed release; retry the same operation');
+    refuse(
+      'SLEEP_PENDING',
+      'Owned executor has not confirmed release; retry the same operation',
+    );
   }
   progress.stage = 'waiting for the session lock';
   const alreadyAwake = await withNativeAdmission(
@@ -167,7 +201,8 @@ async function wakeSleepingSessionWithinBudget(
     s,
     async () => {
       signal.throwIfAborted();
-      if (delegationStopped(m, s)) refuse('DELEGATION_REFUSED', 'Delegated work has ended');
+      if (delegationStopped(m, s))
+        refuse('DELEGATION_REFUSED', 'Delegated work has ended');
       const current = readSleep(m, s);
       if (current?.operationId !== row.operationId) {
         refuse('SLEEP_SUPERSEDED', 'Sleep changed before executor start');
@@ -179,7 +214,11 @@ async function wakeSleepingSessionWithinBudget(
       if (environment !== undefined) {
         await writeEnvOverlay(m, s, environment);
       }
-      await writeSleep(m, s, { ...current, phase: 'waking', updatedAt: new Date().toISOString() });
+      await writeSleep(m, s, {
+        ...current,
+        phase: 'waking',
+        updatedAt: new Date().toISOString(),
+      });
       progress.stage = 'starting the session';
       await startSession(m, s.name, s.dir, signal);
       return false;
@@ -187,7 +226,8 @@ async function wakeSleepingSessionWithinBudget(
     signal,
   );
   if (alreadyAwake) return false;
-  const directTracked = usesDirectSessionHost(m, s) && existsSync(directSupervisorPath(m, s.name));
+  const directTracked =
+    usesDirectSessionHost(m, s) && existsSync(directSupervisorPath(m, s.name));
   let sawHost = directTracked;
   progress.stage = hasNativeRuntime(s)
     ? 'waiting for the native runtime to report ready'
@@ -200,10 +240,15 @@ async function wakeSleepingSessionWithinBudget(
       refuse('SESSION_BLOCKED', block.error);
     }
     const liveSleep = readSleep(m, s);
-    if (liveSleep?.operationId !== row.operationId) {
+    const moved = liveSleep === null && conversationMoved(m, s);
+    if (!moved && liveSleep?.operationId !== row.operationId) {
       refuse('SLEEP_SUPERSEDED', 'Sleep changed before wake acknowledgement');
     }
-    if (liveSleep.phase !== 'waking' && liveSleep.phase !== 'awake') {
+    if (
+      liveSleep !== null &&
+      liveSleep.phase !== 'waking' &&
+      liveSleep.phase !== 'awake'
+    ) {
       refuse(
         'WAKE_FAILED',
         `Wake of '${s.name}' was rolled back to '${liveSleep.phase}' before becoming ready`,
@@ -221,7 +266,8 @@ async function wakeSleepingSessionWithinBudget(
         : await tmuxSessionAlive(m, s.name, signal);
       if (hostAlive === true) {
         sawHost = true;
-        progress.stage = 'session host is running, waiting for the native runtime to report ready';
+        progress.stage =
+          'session host is running, waiting for the native runtime to report ready';
       } else if (hostAlive === false && sawHost) {
         await rollbackWakingToSleeping(m, s, row.operationId, signal);
         refuse('WAKE_FAILED', `Session '${s.name}' exited before becoming ready`);
@@ -237,11 +283,16 @@ async function wakeSleepingSessionWithinBudget(
       sawHost = true;
       const freshLive = await sessionHasFreshLiveProcess(m, s, row, signal);
       if (freshLive) {
-        progress.stage = 'agent process is running, waiting for its interactive UI to render';
+        progress.stage =
+          'agent process is running, waiting for its interactive UI to render';
         const provider = providerFor(s);
         const styled = await capturePaneStyled(m, s.name, 40);
         const scan = provider.scanPane(stripAnsi(styled));
-        if (scan.ready || scan.atPrompt !== null || (s.agent !== 'claude' && s.agent !== 'codex')) {
+        if (
+          scan.ready ||
+          scan.atPrompt !== null ||
+          (s.agent !== 'claude' && s.agent !== 'codex')
+        ) {
           progress.stage = 'recording wake acknowledgement';
           await acknowledgeAwake(m, s, row.operationId, signal);
           return true;
@@ -271,8 +322,10 @@ async function wakeSessionWithinBudget(
     mcpServers: input.mcpServers,
     environment: input.environment,
   });
-  const mcpOverlayDigest = mcpServers === undefined ? null : mcpOverlayFingerprint(mcpServers);
-  const envOverlayDigest = environment === undefined ? null : envOverlayFingerprint(environment);
+  const mcpOverlayDigest =
+    mcpServers === undefined ? null : mcpOverlayFingerprint(mcpServers);
+  const envOverlayDigest =
+    environment === undefined ? null : envOverlayFingerprint(environment);
   const admitted = await withNativeAdmission(
     m,
     s,
@@ -297,7 +350,10 @@ async function wakeSessionWithinBudget(
         }
         if (prior.result !== null) return { row, result: prior.result };
         if (prior.sleepOperationId !== row.operationId) {
-          refuse('SLEEP_SUPERSEDED', 'The sleep addressed by this wake has been superseded');
+          refuse(
+            'SLEEP_SUPERSEDED',
+            'The sleep addressed by this wake has been superseded',
+          );
         }
       } else {
         if (mcpServers !== undefined && row.phase === 'awake') {
@@ -323,7 +379,8 @@ async function wakeSessionWithinBudget(
           },
           row.operationId,
         );
-        if (nextJournal === null) refuse('WAKE_CAPACITY', 'Wake receipt capacity reached');
+        if (nextJournal === null)
+          refuse('WAKE_CAPACITY', 'Wake receipt capacity reached');
         writeWakeOperations(m, s, nextJournal);
       }
       return { row, result: null };
@@ -346,13 +403,15 @@ async function wakeSessionWithinBudget(
     s,
     async () => {
       const current = readSleep(m, s);
-      if (current?.operationId !== admitted.row.operationId) {
-        refuse('SLEEP_SUPERSEDED', 'Wake sleep identity changed');
-      }
       const result = {
         ...receipt(s, admitted.row, 'awake', false),
         operationId: input.operationId,
       };
+      // The journal of the conversation it slept with went with that conversation.
+      if (current === null && conversationMoved(m, s)) return result;
+      if (current?.operationId !== admitted.row.operationId) {
+        refuse('SLEEP_SUPERSEDED', 'Wake sleep identity changed');
+      }
       const journal = readWakeOperations(m, s);
       writeWakeOperations(
         m,
@@ -378,7 +437,13 @@ export function wakeSleepingSession(
   options: WakeSleepingOptions = {},
 ) {
   return withinWakeBudget(m, s.name, signal, options, (bounded, progress) =>
-    wakeSleepingSessionWithinBudget(m, s, bounded, progress, options.expectedSleepOperationId),
+    wakeSleepingSessionWithinBudget(
+      m,
+      s,
+      bounded,
+      progress,
+      options.expectedSleepOperationId,
+    ),
   );
 }
 

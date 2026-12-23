@@ -8,7 +8,12 @@ import { clearLifecycleBlock } from '../src/session/lifecycleBlocks.ts';
 import { makeMachine, makeSession, UUID } from './helpers.ts';
 
 test('renewing refuses while the conversation is still there, and says what it would drop', () => {
-  const refusal = renewRefusal('agent-a', '/root/.claude/projects/p/x.jsonl', true, false);
+  const refusal = renewRefusal(
+    'agent-a',
+    '/root/.claude/projects/p/x.jsonl',
+    true,
+    false,
+  );
   expect(refusal).not.toBeNull();
   expect(refusal).toContain('/root/.claude/projects/p/x.jsonl');
   // It must offer the non-destructive alternative, not just say no.
@@ -27,22 +32,25 @@ test('abandoning a live conversation is possible, but only when asked for explic
 test('the summary names what survived, because keeping it is the whole point', () => {
   const s = makeSession({
     name: 'agent-a',
-    dir: '/home/u/proj',
+    dir: '/home/user/proj',
     permissionMode: 'bypassPermissions',
     chatEnabled: true,
     promptModules: ['fleet'],
   });
   const text = renewSummary(s, 'new-uuid');
   expect(text).toContain('new-uuid');
-  expect(text).toContain('/home/u/proj');
+  expect(text).toContain('/home/user/proj');
   expect(text).toContain('bypassPermissions');
   expect(text).toContain('chat override on');
   expect(text).toContain('fleet');
 });
 
 test('a settings-free session reports only what it actually has', () => {
-  const text = renewSummary(makeSession({ name: 'agent-b', dir: '/home/u/plain' }), 'u2');
-  expect(text).toContain('/home/u/plain');
+  const text = renewSummary(
+    makeSession({ name: 'agent-b', dir: '/home/user/plain' }),
+    'u2',
+  );
+  expect(text).toContain('/home/user/plain');
   expect(text).not.toMatch(/mode |chat |modules /);
 });
 
@@ -73,6 +81,8 @@ test('unregistering a session takes its block with it', async () => {
   // A verdict describes a session. Once the session is gone it describes nobody, so leaving the
   // file behind hands a later session of the same name a judgement passed on someone else — safe
   // today only because neither generation nor uuid could match, which is luck, not design.
-  const src = await Bun.file(new URL('../src/session/lifecycle.ts', import.meta.url)).text();
+  const src = await Bun.file(
+    new URL('../src/session/lifecycle.ts', import.meta.url),
+  ).text();
   expect(src).toMatch(/clearLifecycleBlock\(m, name\)/);
 });

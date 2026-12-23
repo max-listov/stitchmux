@@ -14,9 +14,18 @@ export const AppNamespaceSchema = z
   .string()
   .min(1)
   .max(64)
-  .regex(/^[a-z0-9][a-z0-9._-]*$/, 'App namespace must be lowercase alphanumeric with . _ -');
+  .regex(
+    /^[a-z0-9][a-z0-9._-]*$/,
+    'App namespace must be lowercase alphanumeric with . _ -',
+  );
 /** Execution runtime is independent of the selected model provider. */
-export const AgentKindSchema = z.enum(['claude', 'codex', 'opencode', 'custom', 'antigravity']);
+export const AgentKindSchema = z.enum([
+  'claude',
+  'codex',
+  'opencode',
+  'custom',
+  'antigravity',
+]);
 
 const managedPeerFields = {
   kind: z.literal('managed'),
@@ -62,7 +71,7 @@ const externalTargetFields = {
 
 export const ManagedPeerSchema = z.object(managedPeerFields).strict();
 export const CliPrincipalSchema = z.object(cliPrincipalFields).strict();
-export const ServicePrincipalSchema = z.object(servicePrincipalFields).strict();
+const ServicePrincipalSchema = z.object(servicePrincipalFields).strict();
 export const AppGrantPrincipalSchema = z.object(appGrantPrincipalFields).strict();
 export const CodexAppPeerSchema = z.object(codexAppPeerFields).strict();
 /** Sender identifies ingress; it does not authenticate an attributed human. */
@@ -85,10 +94,10 @@ export const ChatTargetSchema = z.union([
 
 /** Forward-tolerant wire-output identity schemas (strip unknown additive daemon keys). */
 export const ManagedPeerOutputSchema = z.object(managedPeerFields);
-export const CliPrincipalOutputSchema = z.object(cliPrincipalFields);
-export const ServicePrincipalOutputSchema = z.object(servicePrincipalFields);
-export const AppGrantPrincipalOutputSchema = z.object(appGrantPrincipalFields);
-export const CodexAppPeerOutputSchema = z.object(codexAppPeerFields);
+const CliPrincipalOutputSchema = z.object(cliPrincipalFields);
+const ServicePrincipalOutputSchema = z.object(servicePrincipalFields);
+const AppGrantPrincipalOutputSchema = z.object(appGrantPrincipalFields);
+const CodexAppPeerOutputSchema = z.object(codexAppPeerFields);
 export const ChatPrincipalOutputSchema = z.union([
   ManagedPeerOutputSchema,
   CodexAppPeerOutputSchema,
@@ -96,8 +105,8 @@ export const ChatPrincipalOutputSchema = z.union([
   ServicePrincipalOutputSchema,
   AppGrantPrincipalOutputSchema,
 ]);
-export const OwnerTargetOutputSchema = z.object(ownerTargetFields);
-export const ExternalTargetOutputSchema = z.object(externalTargetFields);
+const OwnerTargetOutputSchema = z.object(ownerTargetFields);
+const ExternalTargetOutputSchema = z.object(externalTargetFields);
 export const ChatTargetOutputSchema = z.union([
   ManagedPeerOutputSchema,
   CodexAppPeerOutputSchema,

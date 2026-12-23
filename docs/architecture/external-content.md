@@ -35,12 +35,12 @@ per-record identity must match. Same-user regular files are required; group/worl
 symlinks, ambiguous lookup and changed paths refuse without returning content.
 
 Lookup visits at most 8,192 directory entries / eight levels; native identity metadata is bounded
-to 256 KiB. История читает только последние 8 MiB текущего файла в chunks по 256 KiB независимо
-от полного размера файла. `sourceWindow: { startByte, endByte }` сообщает точный закреплённый
-диапазон; `null` означает, что диапазон не получен. Байты перед `startByte` не читались и не входят
-в `omittedRecords`. Если `startByte > 0`, `truncated` всегда true, даже на последней странице;
-этот cursor не открывает историю до окна. Первый неполный record и незавершённый последний
-record не проецируются. Record больше 256 KiB пропускается без полного буфера.
+to 256 KiB. History reads only the last 8 MiB of the current file, in 256 KiB chunks, regardless
+of the full file size. `sourceWindow: { startByte, endByte }` reports the exact pinned range;
+`null` means the range was not obtained. Bytes before `startByte` were not read and are not part
+of `omittedRecords`. If `startByte > 0`, `truncated` is always true, even on the last page;
+this cursor does not open history before the window. The first incomplete record and the unfinished last
+record are not projected. A record larger than 256 KiB is skipped without being fully buffered.
 
 Retained projection limited to 16 MiB (UTF-16 text plus object allowance). The process retains at
 most 16 snapshots / 64 MiB, with absolute ten-minute expiry. Eviction, process restart and expiry

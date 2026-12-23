@@ -31,7 +31,11 @@ function fixture() {
   return root;
 }
 const query = () => UsageQuerySchema.parse({});
-function fact(id: string, input: number | null, extra: Partial<UsageFact> = {}): UsageFact {
+function fact(
+  id: string,
+  input: number | null,
+  extra: Partial<UsageFact> = {},
+): UsageFact {
   return {
     id,
     runtime: 'claude',
@@ -83,7 +87,9 @@ test('Claude display blocks and replay charge one native message; corrections re
   expect(first.self.values.inputTokens).toBe(10);
   expect(first.self.values.outputTokens).toBe(5);
   appendFileSync(path, `${claude('m1', 12, 6)}\n`);
-  expect(readUsageFile('host-a:agent-a', path, 'claude', query(), true).self.values).toMatchObject({
+  expect(
+    readUsageFile('host-a:agent-a', path, 'claude', query(), true).self.values,
+  ).toMatchObject({
     inputTokens: 12,
     outputTokens: 6,
   });
@@ -97,7 +103,9 @@ test('Codex usage events are accounted independently of display response items',
       timestamp: at,
       payload: {
         type: 'token_count',
-        info: { total_token_usage: { input_tokens: n, output_tokens: 5, total_tokens: n + 5 } },
+        info: {
+          total_token_usage: { input_tokens: n, output_tokens: 5, total_tokens: n + 5 },
+        },
       },
     });
   writeFileSync(
@@ -167,7 +175,9 @@ test('revision replaces a previous day and model; stale query cursor resets', ()
     );
     expect(result.reset).toBe(true);
     expect(result.self.values.inputTokens).toBe(35);
-    expect(aggregateUsage(store, query()).buckets.some((b) => b.day === '2026-01-02')).toBe(false);
+    expect(
+      aggregateUsage(store, query()).buckets.some((b) => b.day === '2026-01-02'),
+    ).toBe(false);
   });
 });
 
@@ -210,7 +220,10 @@ test('cumulative decrease is explicit partial evidence; native epoch change is a
 
 test('checkpoint persists on append and facts/checkpoint roll back together', () => {
   const path = join(fixture(), 'history.jsonl');
-  writeFileSync(path, `${Array.from({ length: 600 }, (_, i) => claude(`m${i}`, 1)).join('\n')}\n`);
+  writeFileSync(
+    path,
+    `${Array.from({ length: 600 }, (_, i) => claude(`m${i}`, 1)).join('\n')}\n`,
+  );
   const counts: number[] = [];
   const scan = () => {
     let n = 0;
@@ -239,12 +252,16 @@ test('checkpoint persists on append and facts/checkpoint roll back together', ()
 });
 
 test('same-size rewrite, malformed input, missing source and symlink keep distinct states', () => {
-  const root = fixture(),
-    path = join(root, 'history.jsonl');
+  const root = fixture();
+  const path = join(root, 'history.jsonl');
   writeFileSync(path, `${claude('one', 10)}\n`);
-  expect(readUsageFile('agent', path, 'claude', query(), true).self.values.inputTokens).toBe(10);
+  expect(
+    readUsageFile('agent', path, 'claude', query(), true).self.values.inputTokens,
+  ).toBe(10);
   writeFileSync(path, `${claude('two', 20)}\n`);
-  expect(readUsageFile('agent', path, 'claude', query(), true).self.values.inputTokens).toBe(20);
+  expect(
+    readUsageFile('agent', path, 'claude', query(), true).self.values.inputTokens,
+  ).toBe(20);
   appendFileSync(path, 'not-json\n');
   expect(readUsageFile('agent', path, 'claude', query(), true).malformedRecords).toBe(1);
   chmodSync(path, 0o666);

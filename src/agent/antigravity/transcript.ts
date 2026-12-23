@@ -5,28 +5,31 @@ import {
   toolInputMaxBytes,
 } from '../../content/toolPayload.ts';
 import type { MachineConfig, Session, TranscriptMessage } from '../../types.ts';
+import { isRecord } from '../../util/record.ts';
 import type { TranscriptAgent } from '../transcript/messageSchema.ts';
-import { clip, DEFAULT_TEXT_LIMIT, isRecord, str } from '../transcript/normalize.ts';
+import { clip, DEFAULT_TEXT_LIMIT, str } from '../transcript/normalize.ts';
 import { resultSummary } from '../transcript/toolSummary.ts';
+import { NO_TURN, type ParseSource } from '../transcript/turns.ts';
 import { AntigravityCompactionTracker, optionalNumber } from './compactionMetrics.ts';
 import { antigravityManagedPath } from './managedPath.ts';
 import { decodeAntigravityArgs } from './plan.ts';
 import {
   ANTIGRAVITY_UUID_RE,
+  querySubagentStatesById,
+  type SubagentDbRow,
+} from './subagentDb.ts';
+import {
   antigravityChildTranscriptPath,
   antigravitySessionDataDir,
   extractSubagentConversationId,
-  querySubagentStatesById,
-  type SubagentDbRow,
 } from './subagents.ts';
+import { antigravityTurnMark } from './turns.ts';
 import {
   createFullTranscriptLookup,
   isAntigravityContentTruncated,
   isAntigravityToolCallsTruncated,
   unwrapAntigravityUserInput,
 } from './userInput.ts';
-
-export { unwrapAntigravityUserInput };
 
 const SYSTEM_SENDER_RE =
   /\bsender=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i;
@@ -149,8 +152,9 @@ export function parseAntigravityTranscript(
   textLimit = DEFAULT_TEXT_LIMIT,
   endLine?: number,
   baseLine = 1,
-  source?: { path: string },
+  source?: ParseSource,
 ): TranscriptMessage[] {
+  let { turnId } = source?.turn ?? NO_TURN;
   const messages: TranscriptMessage[] = [];
   const pendingTools: PendingToolEntry[] = [];
   const spawnedById = new Map<string, TranscriptAgent>();
@@ -158,7 +162,11 @@ export function parseAntigravityTranscript(
   const lastLine = endLine ?? baseLine + lines.length - 1;
   const dataDir = dataDirFromTranscriptPath(source?.path);
   const fullLookup = createFullTranscriptLookup(source?.path);
-  const compactionTracker = new AntigravityCompactionTracker(startLine, baseLine, source?.path);
+  const compactionTracker = new AntigravityCompactionTracker(
+    startLine,
+    baseLine,
+    source?.path,
+  );
 
   const buildAgentRecord = (
     id: string,
@@ -192,6 +200,11 @@ export function parseAntigravityTranscript(
     };
   };
 
+  const push = (message: TranscriptMessage): void => {
+    message.turnId = turnId;
+    messages.push(message);
+  };
+
   for (let i = 0; i < lines.length; i++) {
     const lineNo = baseLine + i;
     if (lineNo < startLine || lineNo > lastLine) continue;
@@ -210,6 +223,8 @@ export function parseAntigravityTranscript(
     const stepIndex = rawStepIndex ?? lineNo;
     const baseId = `agy-${stepIndex}`;
     const status = str(entry.status) === 'ERROR' ? 'error' : null;
+    const model = str(entry.model)?.trim() || null;
+    const answer = model === null ? {} : { model, provider: 'antigravity' };
 
     if (type === 'USER_INPUT') {
       pendingTools.length = 0;
@@ -220,8 +235,10 @@ export function parseAntigravityTranscript(
         : compactContent;
       if (rawContent === null || rawContent === '') continue;
       const content = unwrapAntigravityUserInput(rawContent);
-      if (content === '') continue;
-      messages.push(
+      const mark = antigravityTurnMark(rawContent, stepIndex, source?.steers);
+      if (mark === null) continue;
+      turnId = mark.kind === 'steer' ? (turnId ?? mark.turnId) : mark.turnId;
+      push(
         baseRecord(baseId, lineNo, createdAt, type, {
           role: 'user',
           kind: 'message',
@@ -239,8 +256,13 @@ export function parseAntigravityTranscript(
         ? (fullLookup.content(lineNo, stepIndex, 'CHECKPOINT') ?? compactContent)
         : compactContent;
       const done = str(entry.status) !== 'RUNNING';
-      const compaction = compactionTracker.onCheckpoint(entry, rawStepIndex, createdAt, done);
-      messages.push(
+      const compaction = compactionTracker.onCheckpoint(
+        entry,
+        rawStepIndex,
+        createdAt,
+        done,
+      );
+      push(
         baseRecord(baseId, lineNo, createdAt, type, {
           text: content === null || content === '' ? null : clip(content, textLimit),
           title: 'compaction-checkpoint',
@@ -279,7 +301,7 @@ export function parseAntigravityTranscript(
           });
         }
       }
-      messages.push(
+      push(
         baseRecord(baseId, lineNo, createdAt, type, {
           text: clip(content, textLimit),
           title: 'system-message',
@@ -312,9 +334,10 @@ export function parseAntigravityTranscript(
         thinkingMsg = baseRecord(`${baseId}:thinking`, lineNo, createdAt, type, {
           role: 'assistant',
           kind: 'thinking',
+          ...answer,
           text: clip(thinking, textLimit),
         });
-        messages.push(thinkingMsg);
+        push(thinkingMsg);
       }
       for (let t = 0; t < toolCalls.length; t++) {
         const call = toolCalls[t];
@@ -322,7 +345,8 @@ export function parseAntigravityTranscript(
         const name = toolCallName(call);
         const callId = toolCallId(call, `${baseId}:tool:${t}`);
         const rawArgs = call.arguments ?? call.args ?? call.input;
-        const decodedArgs = rawArgs === undefined ? undefined : decodeAntigravityArgs(rawArgs);
+        const decodedArgs =
+          rawArgs === undefined ? undefined : decodeAntigravityArgs(rawArgs);
         const argsRec = isRecord(decodedArgs) ? decodedArgs : null;
         const summary = extractToolSummary(name, decodedArgs);
         const boundedInput =
@@ -337,6 +361,7 @@ export function parseAntigravityTranscript(
         const msg = baseRecord(callId, lineNo, createdAt, type, {
           role: 'tool',
           kind: 'tool_call',
+          ...answer,
           text: summary === null ? null : clip(summary, textLimit),
           title: name,
           toolName: name,
@@ -346,17 +371,18 @@ export function parseAntigravityTranscript(
           input: boundedInput,
           usage: toolUsage,
         });
-        messages.push(msg);
+        push(msg);
         pendingTools.push({ msg, name, callId, decodedArgs: argsRec });
       }
       if (hasTextContent) {
-        messages.push(
+        push(
           baseRecord(`${baseId}:text`, lineNo, createdAt, type, {
             role: 'assistant',
             kind: 'message',
             text: clip(content, textLimit),
             status,
             usage: stepUsage,
+            ...answer,
           }),
         );
       } else if (!usageAttached && thinkingMsg !== null && stepUsage !== null) {
@@ -384,14 +410,21 @@ export function parseAntigravityTranscript(
         pending.msg.done = true;
         pending.msg.doneAt = createdAt;
         pending.msg.status = isError ? 'error' : null;
-        pending.msg.result = resultSummary(pending.name, pending.decodedArgs, cleaned, isError);
+        pending.msg.result = resultSummary(
+          pending.name,
+          pending.decodedArgs,
+          cleaned,
+          isError,
+        );
         pending.msg.resultText = rawOutput === '' ? null : clip(rawOutput, textLimit);
         if (pending.name === 'invoke_subagent') {
           const childId = extractSubagentConversationId(rawOutput);
           if (childId !== null) {
             const agent = buildAgentRecord(childId, {
-              type: str(pending.decodedArgs?.TypeName) ?? str(pending.decodedArgs?.typeName),
-              description: str(pending.decodedArgs?.Role) ?? str(pending.decodedArgs?.role),
+              type:
+                str(pending.decodedArgs?.TypeName) ?? str(pending.decodedArgs?.typeName),
+              description:
+                str(pending.decodedArgs?.Role) ?? str(pending.decodedArgs?.role),
               model: str(pending.decodedArgs?.Model) ?? str(pending.decodedArgs?.model),
               startedAt: pending.msg.createdAt,
               finishedAt: null,
@@ -402,7 +435,7 @@ export function parseAntigravityTranscript(
         }
       } else if (rawOutput !== '') {
         // Standalone GENERIC at the start of a sliced window whose PLANNER_RESPONSE lies earlier.
-        messages.push({
+        push({
           id: baseId,
           seq: lineNo,
           createdAt,
@@ -431,7 +464,7 @@ export function parseAntigravityTranscript(
       compactionTracker.onInterveningStep();
       const content = extractErrorText(entry);
       if (!content) continue;
-      messages.push({
+      push({
         id: baseId,
         seq: lineNo,
         createdAt,
@@ -466,7 +499,8 @@ export function parseAntigravityTranscript(
       if (row === undefined) continue;
       const finishedInDb =
         row.state === 'killed' ||
-        (row.state === 'idle' && ((row.stepCount ?? 0) > 0 || msg.agent.finishedAt !== null));
+        (row.state === 'idle' &&
+          ((row.stepCount ?? 0) > 0 || msg.agent.finishedAt !== null));
       msg.agent = {
         ...msg.agent,
         state: finishedInDb ? 'finished' : 'running',

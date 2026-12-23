@@ -10,7 +10,7 @@ export type FlagSpec = {
   max?: number;
 };
 
-type HelpEntry = {
+export type HelpEntry = {
   verb: string;
   args: string;
   desc: string;
@@ -100,7 +100,11 @@ export const COMMANDS: HelpEntry[] = [
     desc: 'manage a local external thread; Codex and Antigravity adopt atomically, takeover is dedicated-CLI-only, fork is Codex/Claude-only',
     example: 'stitchmux adopt antigravity 4e117aea-… --profile work',
   },
-  { verb: 'start', args: '<name>', desc: 'start a registered session (wakes if sleeping)' },
+  {
+    verb: 'start',
+    args: '<name>',
+    desc: 'start a registered session (wakes if sleeping)',
+  },
   {
     verb: 'stop',
     flags: [{ name: 'force', short: 'f', kind: 'boolean' }],
@@ -173,7 +177,7 @@ export const COMMANDS: HelpEntry[] = [
     verb: 'dir',
     args: '<name|machine:name> <path> | <name> (read) | (no args to list)',
     desc: "move a session's registered directory without losing its conversation — the checkout moved, the session should not be recreated to follow it. Applies on the next start, because a running agent's cwd belongs to its process; `list` marks it 'dir' until then",
-    example: 'stitchmux dir cc-api /Users/u/work/api/src',
+    example: 'stitchmux dir cc-api /Users/user/work/api/src',
   },
   {
     verb: 'rename',
@@ -239,9 +243,9 @@ export const COMMANDS: HelpEntry[] = [
       { name: 'despite-plan-limit', kind: 'boolean' },
       { name: 'schema', kind: 'boolean' },
     ],
-    args: '<to|machine:to|app/UUID|machine:app/UUID|owner> <text...> [--communication-authorization <JSON file>] [--to-agent claude|codex|opencode] [--to-thread UUID] [--task X] [--interrupt] [--after <sec>] [--despite-plan-limit] [--on-behalf-of <who>] [--json]  |  cancel <task>  |  pending [task]  |  sent [task] [--json]  |  --schema',
-    desc: "chat a managed session, an exact Codex App thread, or 'owner'; 'pending' shows what is still undelivered and how long it has waited, 'sent' shows what this session sent and the reference each letter can be continued by, 'cancel' withdraws your own conditional mail — by SESSION, so a restart does not orphan it; --json answers a send with ONE line, the letter's receipt — state (accepted: in the recipient's ledger; held: its machine was not reached, retried; refused: its side said no; recorded: stitchmux does not deliver there), id, to, from, task, the ref a continuation cites, and a note — in the shape `sent --json` lists letters in, and --schema prints the JSON Schema of both; --to-agent/--to-thread pin replies; mail ARRIVES AT THE RECIPIENT'S TURN BOUNDARY by default (an idle session gets it at once) — --interrupt breaks into a running turn instead, --after N is a timer; a recipient whose account has a plan window at 100% is refused until the reset (a letter timed past it is accepted), with the same project's sessions that have plan left — --despite-plan-limit accepts it anyway, and machine.json refuseLettersAtPlanLimit: false turns the refusal off for the machine",
-    note: 'sender is automatic and verified: managed session, exact App thread, or cli. Every session target requires --communication-authorization: JSON naming a basis — user-instruction (whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope 40–4000 chars, verbatim userAuthorizationQuote, sourceMessageRef), peer-letter (the same, with sourceMessageRef as <peer thread uuid>#<message uuid> resolved against this machine\u2019s records), or thread-continuation (that reference alone, repeating nothing) — a successful send prints the reference of the letter it just created, and `sent` lists them again. A prose reference stays an unverified caller claim, not a grant. Owner messages and cancellation do not require it. See docs/communication-authorization.md.',
+    args: '<to|machine:to|app/UUID|machine:app/UUID|owner> <text...> [--communication-authorization <JSON file>] [--to-agent claude|codex|opencode] [--to-thread UUID] [--task X] [--interrupt] [--after <sec>] [--despite-plan-limit] [--on-behalf-of <who>] [--json]  |  now <task|letter id>  |  cancel <task>  |  pending [task]  |  sent [task] [--json]  |  --schema',
+    desc: "chat a managed session, an exact Codex App thread, or 'owner'; 'pending' shows what is still undelivered and how long it has waited, 'sent' shows what this session sent and the reference each letter can be continued by, 'now' has a letter that is already waiting read at once (the same letter, on any machine), 'cancel' withdraws your own letters of a task that nobody has read yet, on any machine — by SESSION, so a restart does not orphan it; --json answers a send with ONE line, the letter's receipt — state (accepted: in the recipient's ledger; held: its machine was not reached, retried; refused: its side said no; recorded: stitchmux does not deliver there), id, to, from, task, its ref, and a note — in the shape `sent --json` lists letters in, and --schema prints the JSON Schema of both; --to-agent/--to-thread pin replies; mail ARRIVES AT THE RECIPIENT'S TURN BOUNDARY by default (an idle session gets it at once) — --interrupt breaks into a running turn instead: use it when the letter changes what the recipient is doing NOW (stop, a correction, a replaced file), when the user is waiting for the answer or calls it urgent, or when you stand still until they act. --after N is a timer; a recipient whose account has a plan window at 100% is refused until the reset (a letter timed past it is accepted), with the same project's sessions that have plan left — --despite-plan-limit accepts it anyway, and machine.json refuseLettersAtPlanLimit: false turns the refusal off for the machine",
+    note: 'sender is automatic and verified: managed session, exact App thread, or cli. A reply to a session\u2019s letter and every further letter to it with the same --task need nothing more. The FIRST letter to a session about a --task takes --communication-authorization: JSON naming a basis — user-instruction (whyThisCommunicationIsNecessaryAndWithinTheUserAuthorizedScope 40–4000 chars, verbatim userAuthorizationQuote, sourceMessageRef), which serves every recipient those words cover, or peer-letter (the same, quoting the user\u2019s words from a letter you received, with sourceMessageRef as <peer thread uuid>#<message uuid>). A prose reference stays an unverified caller claim, not a grant. Owner messages and cancellation do not require it. See docs/communication-authorization.md.',
     example:
       "stitchmux msg host-b:app/4e117aea-… 'build is green' --communication-authorization /absolute/authorization.json --to-agent codex --to-thread 4e117aea-…",
   },
@@ -329,7 +333,7 @@ export const COMMANDS: HelpEntry[] = [
     ],
     args: '[PATTERN] [--map | --receipts] [-F|--fixed-strings] [-i|--ignore-case] [-s|--case-sensitive] [--role R,..] [--kind K,..] [--project TEXT] [--since WHEN] [--until WHEN] [--provider claude,codex] [--machine M,.. | --local [--asked-by MACHINE]] [--limit N] [--json [--full]]  |  --report [--since WHEN] [--until WHEN] [--machine M,.. | --local] [--limit N] [--json]  |  --schema',
     desc: "search EVERY stored conversation on every fleet machine — finished, removed and never-managed ones included, Claude and Codex — when you do not know which session said it. Three questions: PATTERN finds lines, grouped under the address `stitchmux transcript` opens, with SEQ, age, role and excerpt; PATTERN --map shows WHERE a subject lived — one row per conversation with its counts (all, the user's, the agent's), first day, last match and newest line; no PATTERN with --project or --since is an OUTLINE of what was discussed — each thing the user wrote and the agent's final answer to it, in order. Every answer ends with what each machine searched and any machine that was NOT searched. By default only what the user and the agent said counts (harness-injected text is `system`) — name --kind (message, thinking, tool_call — a call WITH its output; tool_result is only an output whose call is elsewhere) or --role (user, assistant, system, tool) to choose otherwise; --project is part of the working directory, of the session name or of the project the directory's repository declares; WHEN is today, yesterday, 7d, 12h, 2w, YYYY-MM-DD or a timestamp; the newest --limit (50) are shown; --json names for every line its machine, address, directory, the repository of that directory, the project that repository declares and the session the conversation belongs or belonged to, and with --full carries each message's whole text instead of an excerpt — `--role user --since 1d --json --full --limit 100000` is everything the user wrote in a day, across the fleet; PATTERN --receipts answers WHERE EACH MARKED MESSAGE ARRIVED: one entry per distinct thing the pattern matched (its first capture group, or the whole match) with every conversation that holds it — machine, session it belongs to, directory, repository, project, when the first message carrying it was written there and who sent that message (person, session-letter, harness, stitchmux-keys — as `transcript --json` says it); --limit does not apply, a continued conversation's copies count once, and ^ and $ are the edges of a line; --schema prints the JSON Schema of that answer and of --report; exit 0 found, 1 not, 2 not found with a machine unreachable. Every search is written to the JOURNAL of the machine where it was asked — when, who (the managed session, the Claude or Codex conversation, or the control principal), the question, how each machine answered, how many were found and how long it took; a machine asked by another one for its fleet search gets --asked-by and writes nothing, because the asking machine records it. --report reads the journals of every machine for a period (--since, default 7d; --until): the searches by mode, the share that found nothing, the time they took, who searches, and the newest --limit (20) of them; --json gives the journal lines; a machine that did not answer is named",
-    example: "stitchmux search 'rollback|откат' --project api --since 30d --role user",
+    example: "stitchmux search 'rollback|revert' --project api --since 30d --role user",
   },
   {
     verb: 'whois',
@@ -350,9 +354,11 @@ export const COMMANDS: HelpEntry[] = [
       { name: 'json', kind: 'boolean' },
       { name: 'fleet', kind: 'boolean' },
       { name: 'summary', kind: 'boolean' },
+      { name: 'pace', kind: 'boolean' },
       { name: 'resolution', kind: 'string' },
       { name: 'provider', kind: 'list' },
       { name: 'model', kind: 'list' },
+      { name: 'machine', kind: 'string' },
       { name: 'await-refresh', kind: 'boolean' },
       { name: 'include-unattributed', kind: 'boolean' },
       { name: 'since', kind: 'string' },
@@ -362,8 +368,8 @@ export const COMMANDS: HelpEntry[] = [
       { name: 'pipeline-cursor', kind: 'string' },
       { name: 'limit', kind: 'int', min: 1 },
     ],
-    args: '[address|--fleet|--summary [--resolution day|hour] [--provider P,..] [--model M,..] [--await-refresh] [--include-unattributed]] [--json] [--since ISO] [--until ISO] [--timezone IANA] [--cursor TOKEN] [--pipeline-cursor TOKEN] [--limit N]',
-    desc: 'measured token usage, cache and daily/hourly model breakdown without conversation content; --summary rolls up every configured provider on this machine; exit 2 means provisional, partial or truncated coverage',
+    args: '[address|--fleet|--summary [--resolution day|hour] [--provider P,..] [--model M,..] [--machine M] [--await-refresh] [--include-unattributed]|--pace [--machine M]] [--json] [--since ISO] [--until ISO] [--timezone IANA] [--cursor TOKEN] [--pipeline-cursor TOKEN] [--limit N]',
+    desc: 'measured token usage, cache and daily/hourly model breakdown without conversation content; --summary rolls up every configured provider on this machine (or on the fleet machine --machine names) and prices it at published API prices; --pace says what the last hour cost, by the minute and by session; exit 2 means provisional, partial or truncated coverage',
   },
   {
     verb: 'state',
@@ -400,6 +406,16 @@ export const COMMANDS: HelpEntry[] = [
     example: 'stitchmux models <launch-recipe-id>',
   },
   {
+    verb: 'app',
+    flags: [
+      { name: 'json', kind: 'boolean' },
+      { name: 'no-open', kind: 'boolean' },
+    ],
+    args: '<install|status|uninstall> [--no-open] [--json]',
+    desc: 'the optional macOS app, StitchMux Desktop: compile it on this Mac and put it in ~/Applications, say what is installed, or remove it; sessions never depend on it',
+    example: 'stitchmux app install',
+  },
+  {
     verb: 'doctor',
     flags: [{ name: 'json', kind: 'boolean' }],
     args: '[--json]',
@@ -421,10 +437,14 @@ export const COMMANDS: HelpEntry[] = [
     flags: [
       { name: 'agent', kind: 'string' },
       { name: 'profile', kind: 'string' },
+      { name: 'directory', kind: 'string' },
+      { name: 'name', kind: 'string' },
+      { name: 'label', kind: 'string' },
+      { name: 'no-label', kind: 'boolean' },
       { name: 'json', kind: 'boolean' },
     ],
-    args: 'list|doctor|login [--agent claude|antigravity] [--profile NAME] [--json]',
-    desc: "list local Claude Code or Antigravity profiles, check a profile with doctor (signed in, and when the login ends), or sign in to one with login — for Claude that runs the vendor's own `claude auth login` in that profile's directory; once the login is back the daemon restarts the profile's sessions that were running on the ended one",
+    args: 'list|add|update|doctor|login [--agent claude|antigravity] [--profile NAME] [--directory PATH] [--name NAME] [--label TEXT|--no-label] [--json]',
+    desc: "list local Claude Code or Antigravity profiles, add one (in a directory of its own unless --directory names it), change what a Claude profile is called with update (--name for commands, --label for how it is shown, its account by default; `default` is the login Claude uses by itself, and can be named too), check a profile with doctor (signed in, and when the login ends), or sign in to one with login — for Claude that runs the vendor's own `claude auth login` in that profile's directory; once the login is back the daemon restarts the profile's sessions that were running on the ended one",
     example: 'stitchmux profiles login --profile 2',
   },
   {
@@ -433,9 +453,10 @@ export const COMMANDS: HelpEntry[] = [
       { name: 'json', kind: 'boolean' },
       { name: 'refresh', kind: 'boolean' },
       { name: 'local', kind: 'boolean' },
+      { name: 'price', kind: 'string' },
     ],
-    args: '[--json] [--refresh] [--local]',
-    desc: 'every signed-in Claude, Codex and Antigravity account — across all fleet machines, including profiles that nobody runs a session under — with plan windows, where each number came from (native, statusline, probe) and how old it is; a "login ends" line gives when the login of each profile runs out (⚠ within three days), a sign-in that fails on a machine where no session uses it is shown as "not in use" instead of as a failure of the account; --refresh asks the vendors now on every machine instead of trusting the last measurement; --local skips the peers',
+    args: '[--json] [--refresh] [--local] | --price ACCOUNT=USD|list',
+    desc: 'every signed-in Claude, Codex and Antigravity account — across all fleet machines, including profiles that nobody runs a session under — with plan windows, where each number came from (native, statusline, probe) and how old it is; a "login ends" line gives when the login of each profile runs out (⚠ within three days), a sign-in that fails on a machine where no session uses it is shown as "not in use" instead of as a failure of the account; --refresh asks the vendors now on every machine instead of trusting the last measurement; --local skips the peers; --price says what a subscription costs a month where its plan is sold at several prices (claude:person@example.com=200, =list forgets it), which the usage page compares with the work done',
     example: 'stitchmux accounts --json',
   },
   {
@@ -449,7 +470,6 @@ export const COMMANDS: HelpEntry[] = [
     verb: 'completions',
     args: '<bash|zsh|fish>',
     desc: 'print a shell completion script (generated from the command list)',
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: The help example shows shell interpolation, not JavaScript.
     example: 'stitchmux completions zsh > "${fpath[1]}/_stitchmux"',
   },
   {
@@ -465,21 +485,20 @@ export const COMMANDS: HelpEntry[] = [
   {
     verb: 'install',
     flags: [
-      { name: 'rc-prefix', kind: 'string' },
       { name: 'release-url', kind: 'string' },
       { name: 'artifacts-only', kind: 'boolean' },
       { name: 'force', kind: 'boolean' },
       { name: 'restart-tmux', kind: 'boolean' },
     ],
-    args: '[--rc-prefix <name>] [--release-url URL] [--force] [--restart-tmux] | --artifacts-only',
-    desc: "write config + boot unit; start daemon (--rc-prefix = this machine's label, e.g. local/dev/prod; --release-url wires autoUpdate; --restart-tmux restarts the macOS tmux agent so it runs the installed stitchmux.app — every session restarts)",
+    args: '[<name>] [--release-url URL] [--force] [--restart-tmux] | --artifacts-only',
+    desc: "set this machine up: its name to the others (default: the host's own name), the boot unit and the daemon, updates, and StitchWire when it is missing (--release-url follows another feed; --restart-tmux restarts the macOS tmux agent so it runs the installed stitchmux.app — every session restarts)",
   },
   { verb: 'uninstall', args: '', desc: 'remove boot unit (sessions + history kept)' },
   { verb: 'ensure', args: '', desc: 'run one heal pass now' },
   {
     verb: 'tui',
-    args: '[-f|--fullscreen]',
-    desc: 'interactive fleet TUI (bare `stitchmux` does this too); it opens on the managed fleet and `x` adds the local inventory of sessions outside stitchmux (`externalInventory` governs external CONTENT access, not this view)',
+    args: '',
+    desc: 'the dashboard (bare `stitchmux` opens it too): every session in one table, grouped by project, profile, harness or state, with search and the selected conversation beside it; enter opens a session and wakes a sleeping one, `?` lists the keys. It starts with the managed sessions and `x` adds those running outside stitchmux (`externalInventory` governs external CONTENT access, not this view)',
   },
   { verb: 'version', args: '', desc: 'print version' },
   { verb: 'help', args: '[command]', desc: 'this help, or help for one command' },
@@ -491,9 +510,10 @@ function sig(e: HelpEntry): string {
 
 /** The ONE usage line for a verb — the single source `<cmd> --help` and a command's own arg-error
  *  both render, so they can never drift (the exact divergence that shipped in 0.1.16). */
-export function usageLine(verb: string): string {
-  const e = COMMANDS.find((c) => c.verb === verb);
-  if (e === undefined) return `usage: stitchmux ${verb}`;
+export function usageLine(command: string | HelpEntry): string {
+  const e =
+    typeof command === 'string' ? COMMANDS.find((c) => c.verb === command) : command;
+  if (e === undefined) return `usage: stitchmux ${command}`;
   const note = e.note !== undefined ? `   (${e.note})` : '';
   return `usage: stitchmux ${sig(e)}${note}`;
 }

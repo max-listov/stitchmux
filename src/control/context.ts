@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import { antigravityTranscriptPath } from '../agent/antigravity/transcript.ts';
 import { antigravityHasCompactionHistory } from '../context/antigravity.ts';
 import { buildControlHandoff } from '../context/handoff.ts';
+import type { ControlHandoffReadSchema } from '../context/handoffSchema.ts';
 import {
   compactNativeContext,
   readContextOperation,
@@ -13,7 +14,6 @@ import type { MachineConfig } from '../types.ts';
 import {
   type ControlCompactSchema,
   type ControlContextOperationReadSchema,
-  type ControlHandoffReadSchema,
   type ControlHistoryReadSchema,
   PublicContextOperationSchema,
 } from './schema/context.ts';
@@ -33,9 +33,12 @@ function exactTarget(
     throw refusals.errors.IDENTITY_MISMATCH({
       message: 'The exact managed registration is unavailable',
     });
-  if (session.archived) throw refusals.errors.ARCHIVED({ message: 'The session is archived' });
+  if (session.archived)
+    throw refusals.errors.ARCHIVED({ message: 'The session is archived' });
   if (!hasNativeRuntime(session))
-    throw refusals.errors.UNSUPPORTED({ message: 'Native context controls are unavailable' });
+    throw refusals.errors.UNSUPPORTED({
+      message: 'Native context controls are unavailable',
+    });
   return session;
 }
 export async function readControlHistory(
@@ -53,7 +56,11 @@ export async function readControlHistory(
     signal,
   );
   exactTarget(m, input);
-  return { ...page, target: input.target, registrationGeneration: input.registrationGeneration };
+  return {
+    ...page,
+    target: input.target,
+    registrationGeneration: input.registrationGeneration,
+  };
 }
 export async function readControlHandoff(
   m: MachineConfig,

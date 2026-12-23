@@ -56,7 +56,9 @@ async function setup() {
   const address = 'host-a:agent-a';
   const inspect = () => gate.inspect(machine, session, address);
   const read = () =>
-    readSessionUsage(machine, address, UsageQuerySchema.parse({}), true, undefined, [session]);
+    readSessionUsage(machine, address, UsageQuerySchema.parse({}), true, undefined, [
+      session,
+    ]);
   const prepare = async () => {
     const work = inspect();
     const result = await read();
@@ -126,10 +128,15 @@ test('source changing during preparation, failed work, config changes and restar
     expect(f.inspect().needed).toBe(true);
     await f.prepare();
     expect(f.inspect().needed).toBe(false);
-    expect(new UsagePreparation().inspect(f.machine, f.session, f.address).needed).toBe(true);
+    expect(new UsagePreparation().inspect(f.machine, f.session, f.address).needed).toBe(
+      true,
+    );
     expect(
-      f.gate.inspect({ ...f.machine, projectsDir: join(f.root, 'other') }, f.session, f.address)
-        .needed,
+      f.gate.inspect(
+        { ...f.machine, projectsDir: join(f.root, 'other') },
+        f.session,
+        f.address,
+      ).needed,
     ).toBe(true);
     f.gate.retain([]);
     expect(f.inspect().needed).toBe(true);
@@ -202,7 +209,9 @@ test('a failed UsageStore constructor closes its SQLite connection', () => {
   const path = join(root, 'locked.sqlite');
   const writer = new Database(path, { create: true });
   try {
-    writer.exec('CREATE TABLE held (id INTEGER); BEGIN EXCLUSIVE; INSERT INTO held VALUES (1)');
+    writer.exec(
+      'CREATE TABLE held (id INTEGER); BEGIN EXCLUSIVE; INSERT INTO held VALUES (1)',
+    );
     const before = producerMetric('usageStore').active;
     expect(() => new UsageStore(path)).toThrow();
     expect(producerMetric('usageStore').active).toBe(before);

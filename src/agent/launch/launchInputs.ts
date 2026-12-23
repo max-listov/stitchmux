@@ -3,6 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { settled, statStamp } from '../../util/fileStamp.ts';
 import { HOME } from '../../util/home.ts';
+import { isRecord } from '../../util/record.ts';
 
 /**
  * What shapes a session at startup but is NOT in argv.
@@ -100,10 +101,7 @@ export function jsonFieldDigest(path: string, field: string): string | null {
   return cachedDigest(`${path}#${field}`, path, (text) => {
     try {
       const parsed: unknown = JSON.parse(text);
-      const value =
-        typeof parsed === 'object' && parsed !== null && field in parsed
-          ? (parsed as Record<string, unknown>)[field]
-          : undefined;
+      const value = isRecord(parsed) ? parsed[field] : undefined;
       return value === undefined ? digestOf('<absent>') : digestOf(stableJson(value));
     } catch {
       return null;
@@ -116,10 +114,7 @@ export function tomlTableDigest(path: string, table: string): string | null {
   return cachedDigest(`${path}#${table}`, path, (text) => {
     try {
       const parsed: unknown = Bun.TOML.parse(text);
-      const value =
-        typeof parsed === 'object' && parsed !== null && table in parsed
-          ? (parsed as Record<string, unknown>)[table]
-          : undefined;
+      const value = isRecord(parsed) ? parsed[table] : undefined;
       return value === undefined ? digestOf('<absent>') : digestOf(stableJson(value));
     } catch {
       return null;
@@ -132,11 +127,11 @@ export function tomlTableDigest(path: string, table: string): string | null {
 export function stableJson(value: unknown): string {
   const walk = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(walk);
-    if (typeof v === 'object' && v !== null) {
+    if (isRecord(v)) {
       return Object.fromEntries(
-        Object.keys(v as Record<string, unknown>)
+        Object.keys(v)
           .sort()
-          .map((k) => [k, walk((v as Record<string, unknown>)[k])]),
+          .map((k) => [k, walk(v[k])]),
       );
     }
     return v;
@@ -164,6 +159,16 @@ export function expandHome(path: string): string {
 const IMPORT_RE = /(?:^|\s)@([^\s`'")\]]+)/g;
 const MAX_IMPORT_DEPTH = 5;
 
+/** Only things that LOOK like a path are followed. A rule file legitimately writes `@anthropic-ai/sdk`
+ *  or an email address, and chasing those would add noise to the digest and stat calls to the tick. */
+const PATH_LIKE = /^(?:~|\/|\.\.?\/)/;
+
+const importedPaths = (text: string, from: string): string[] =>
+  [...text.matchAll(IMPORT_RE)]
+    .map((match) => match[1] ?? '')
+    .filter((raw) => PATH_LIKE.test(raw))
+    .map((raw) => resolve(from, expandHome(raw)));
+
 export function ruleSetFiles(
   entry: string,
   depth = MAX_IMPORT_DEPTH,
@@ -172,24 +177,14 @@ export function ruleSetFiles(
   const path = resolve(expandHome(entry));
   if (seen.has(path) || depth < 0) return [];
   seen.add(path);
-  let text: string;
-  try {
-    text = readFileSync(path, 'utf8');
-  } catch {
-    return [path]; // absent, but still part of the set: "the import is missing here" is a difference
-  }
+  const imports = cachedDigest(`${path}#imports`, path, (text) =>
+    importedPaths(text, dirname(path)).join('\n'),
+  );
   const out = [path];
-  for (const match of text.matchAll(IMPORT_RE)) {
-    const raw = match[1];
-    if (raw === undefined) continue;
-    // Only things that LOOK like a path are followed. A rule file legitimately writes `@anthropic-ai/sdk`
-    // or an email address, and chasing those would add noise to the digest and stat calls to the tick.
-    const looksLikePath =
-      raw.startsWith('~') || raw.startsWith('/') || raw.startsWith('./') || raw.startsWith('../');
-    if (!looksLikePath) continue;
-    const resolved = isAbsolute(expandHome(raw)) ? expandHome(raw) : resolve(dirname(path), raw);
-    out.push(...ruleSetFiles(resolved, depth - 1, seen));
-  }
+  // Absent, but still part of the set: "the import is missing here" is a difference.
+  if (imports === null || imports === '') return out;
+  for (const imported of imports.split('\n'))
+    out.push(...ruleSetFiles(imported, depth - 1, seen));
   return out;
 }
 
@@ -246,9 +241,14 @@ export function envFileKeys(path: string): string[] {
 /** Where a session's DECLARED env file lives. Relative resolves against `dir` (the form people
  *  write), absolute passes through. Pure — kept here, beside the other path helpers, so the recipe
  *  builder and the stamp cannot disagree about which file a session means. */
-export function envFilePath(s: { dir: string; envFile?: string | undefined }): string | null {
+export function envFilePath(s: {
+  dir: string;
+  envFile?: string | undefined;
+}): string | null {
   if (s.envFile === undefined) return null;
-  return isAbsolute(expandHome(s.envFile)) ? expandHome(s.envFile) : resolve(s.dir, s.envFile);
+  return isAbsolute(expandHome(s.envFile))
+    ? expandHome(s.envFile)
+    : resolve(s.dir, s.envFile);
 }
 
 /**
@@ -267,7 +267,13 @@ export function envFilePath(s: { dir: string; envFile?: string | undefined }): s
 export function envInput(s: { dir: string; envFile?: string | undefined }): LaunchInput {
   const path = envFilePath(s);
   if (path === null)
-    return { reason: 'env', label: 'no env file declared', digest: null, paths: [], keys: [] };
+    return {
+      reason: 'env',
+      label: 'no env file declared',
+      digest: null,
+      paths: [],
+      keys: [],
+    };
   return {
     reason: 'env',
     label: `declared env file: ${path}`,

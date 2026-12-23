@@ -15,7 +15,6 @@ const accountDigest = z
 export const AntigravityProfileConfigSchema = z.strictObject({
   dataDir: ProfileDirectorySchema,
 });
-export type AntigravityProfileConfig = z.infer<typeof AntigravityProfileConfigSchema>;
 
 /** Pinned Antigravity account context stored on a session registration. */
 export const AntigravityProfileBindingSchema = z.discriminatedUnion('source', [
@@ -39,14 +38,18 @@ export const AntigravityProfileBindingSchema = z.discriminatedUnion('source', [
 export type AntigravityProfileBinding = z.infer<typeof AntigravityProfileBindingSchema>;
 
 /**
- * Backward-compatible union of Claude and Antigravity session profile bindings.
- * Existing `sessions.jsonl` rows carry Claude bindings without an `agent` discriminator and
- * continue to parse identically.
+ * The profile of a session, Claude's without an `agent`. A row kept from when a profile could come
+ * from the registry of `claude-multiprofile` is read as the same directory in the machine's own list.
  */
-export const SessionProfileBindingSchema = z.union([
-  ClaudeProfileBindingSchema,
-  AntigravityProfileBindingSchema,
-]);
+export const SessionProfileBindingSchema = z.preprocess(
+  (value) => {
+    if (typeof value !== 'object' || value === null || !('registryPath' in value))
+      return value;
+    const { registryPath: _, ...binding } = value;
+    return { ...binding, source: 'machine' };
+  },
+  z.union([ClaudeProfileBindingSchema, AntigravityProfileBindingSchema]),
+);
 export type SessionProfileBinding = z.infer<typeof SessionProfileBindingSchema>;
 
 export function isAntigravityProfileBinding(

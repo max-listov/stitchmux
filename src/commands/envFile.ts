@@ -1,11 +1,14 @@
 import { existsSync } from 'node:fs';
-import { claudeProfile } from '../agent/claude/profileRoot.ts';
-import { historyFile } from '../agent/claude/resume.ts';
-import { envFileKeys, envFilePath, envFiles, fileDigest } from '../agent/launch/launchInputs.ts';
+import {
+  envFileKeys,
+  envFilePath,
+  envFiles,
+  fileDigest,
+} from '../agent/launch/launchInputs.ts';
 import { inheritsUndeclaredEnv } from '../agent/launch/sessionEnv.ts';
 import { loadMachineConfig } from '../config/machine.ts';
+import { processEnv } from '../env.ts';
 import { forwardIfRemote } from '../fleet/forward.ts';
-import { markConversationSeen } from '../session/conversationSeen.ts';
 import { loadSessions, setSessionEnvFile } from '../session/registry.ts';
 import { readLaunchStamp } from '../session/status.ts';
 import type { MachineConfig, Session } from '../types.ts';
@@ -38,13 +41,17 @@ export interface InheritingSession {
 
 export function inheritingSessions(
   m: MachineConfig,
-  nodeEnv: string | undefined = process.env.NODE_ENV,
+  nodeEnv: string | undefined = processEnv.NODE_ENV,
 ): InheritingSession[] {
   const out: InheritingSession[] = [];
   for (const session of loadSessions(m)) {
     if (!inheritsUndeclaredEnv(session, readLaunchStamp(session.name), nodeEnv)) continue;
     const paths = envFiles(session.dir, nodeEnv).filter((p) => fileDigest(p) !== null);
-    out.push({ session, paths, keys: [...new Set(paths.flatMap((p) => envFileKeys(p)))].sort() });
+    out.push({
+      session,
+      paths,
+      keys: [...new Set(paths.flatMap((p) => envFileKeys(p)))].sort(),
+    });
   }
   return out;
 }
@@ -59,8 +66,11 @@ async function adopt(m: MachineConfig, dryRun: boolean): Promise<number> {
     // The FIRST path is the one to declare: `envFiles` returns them in the runtime's own precedence
     // order, and `.env` is the file people mean. Declaring a list would need a precedence puzzle the
     // schema deliberately does not have.
-    const path = paths[0] as string;
-    console.log(`${session.name}: declare ${path} (${keys.length} name(s))${dryRun ? '' : ' …'}`);
+    const [path] = paths;
+    if (path === undefined) continue;
+    console.log(
+      `${session.name}: declare ${path} (${keys.length} name(s))${dryRun ? '' : ' …'}`,
+    );
     if (dryRun) continue;
     if (!(await setSessionEnvFile(m, session.name, path))) {
       console.log(`  skipped — '${session.name}' disappeared while adopting`);
@@ -74,7 +84,7 @@ async function adopt(m: MachineConfig, dryRun: boolean): Promise<number> {
     );
     return 0;
   }
-  console.log(`\napply: stitchmux restart --all   (the env recipe is read at launch)`);
+  console.log('\napply: stitchmux restart --all   (the env recipe is read at launch)');
   console.log('Until then those sessions keep the variables they were started with.');
   return 0;
 }
@@ -85,11 +95,11 @@ export async function cmdEnvFile(args: string[]): Promise<number> {
   const [name, path] = flags.positionals;
   const clear = flags.bool('none');
   // Exactly one of a path and --none: both, or neither, is not a declaration.
-  if (name === undefined || (path === undefined) === !clear) {
+  const value = clear ? '--none' : path;
+  if (name === undefined || value === undefined || (clear && path !== undefined)) {
     console.log(USAGE);
     return 1;
   }
-  const value = clear ? '--none' : (path as string);
   const fwd = await forwardIfRemote(name, 'env-file', [value]);
   if (fwd.done) return fwd.code;
   const { session: local, m } = fwd;
@@ -106,23 +116,6 @@ export async function cmdEnvFile(args: string[]): Promise<number> {
     if (resolved !== null && !existsSync(resolved)) {
       console.log(
         `warning: ${resolved} does not exist yet — the session will still start, and stitchmux will keep saying so.`,
-      );
-    }
-  }
-  // A profile change moves where the conversation is looked for. Said before it is applied, because
-  // the old profile keeps the history and the restart will refuse to start a new one on top of it.
-  const current = loadSessions(m).find((s) => s.name === local);
-  if (current !== undefined) {
-    const next = { ...current, envFile: clear ? undefined : value };
-    const before = claudeProfile(current, m).projectsDir;
-    const after = claudeProfile(next, m).projectsDir;
-    if (current.agent === 'claude' && before !== after && existsSync(historyFile(current, m))) {
-      // The old profile may no longer be declared by any session once this one moves, so the
-      // restart could not find the conversation there. Having seen it now is what keeps the guard.
-      markConversationSeen(local, current.uuid);
-      console.log(
-        `warning: ${local} keeps its conversation under ${before}; the new profile looks under ${after}, ` +
-          'so a restart will be blocked rather than start a new conversation. Move the conversation, or `stitchmux renew` to begin a fresh one.',
       );
     }
   }

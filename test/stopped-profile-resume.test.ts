@@ -19,7 +19,7 @@ import { lifecycleBlockPath } from '../src/config/paths.ts';
 import { startHealed } from '../src/session/heal.ts';
 import { readLifecycleBlock } from '../src/session/lifecycleBlocks.ts';
 import { appendSession, loadSessions } from '../src/session/registry.ts';
-import { makeMachine, makeSession, UUID } from './helpers.ts';
+import { inProfile, makeMachine, makeSession, UUID } from './helpers.ts';
 
 // The shipped supervisor and its real registry, filesystem guard and launch recipe. The executable
 // records argv/env instead of calling a model; this tests resume admission without provider traffic.
@@ -44,8 +44,6 @@ async function world(directory: 'valid' | 'missing' | 'file' = 'valid') {
   const profile = join(dir, 'profile');
   const projectsDir = join(dir, 'default-projects');
   for (const path of [stateDir, profile, projectsDir]) mkdirSync(path);
-  const envFile = join(dir, 'profile.env');
-  writeFileSync(envFile, `CLAUDE_CONFIG_DIR=${profile}\n`);
   const probe = join(dir, 'launch.json');
   const claudeBin = join(dir, 'claude');
   writeFileSync(
@@ -63,8 +61,20 @@ await Bun.sleep(15_000);
   const tmuxBin = join(dir, 'tmux');
   writeFileSync(tmuxBin, '#!/bin/sh\nexit 0\n');
   chmodSync(tmuxBin, 0o755);
-  const m = makeMachine({ claudeBin, tmuxBin, projectsDir, stateDir, rcPrefix: 'host-a' });
-  const s = makeSession({ name: 'agent-a', dir: sessionDir, uuid: UUID, envFile });
+  const m = makeMachine({
+    claudeBin,
+    tmuxBin,
+    projectsDir,
+    stateDir,
+    rcPrefix: 'host-a',
+    claudeProfiles: { team: profile },
+  });
+  const s = makeSession({
+    name: 'agent-a',
+    dir: sessionDir,
+    uuid: UUID,
+    profile: inProfile(profile),
+  });
   await appendSession(m, s);
   const config = join(dir, 'machine.json');
   writeFileSync(config, JSON.stringify(m));
@@ -72,7 +82,10 @@ await Bun.sleep(15_000);
     const folder = join(projects, encodeDir(sessionDir));
     mkdirSync(folder, { recursive: true });
     const path = join(folder, `${UUID}.jsonl`);
-    writeFileSync(path, '{"type":"user","message":{"role":"user","content":"history"}}\n');
+    writeFileSync(
+      path,
+      '{"type":"user","message":{"role":"user","content":"history"}}\n',
+    );
     return path;
   };
   const seen = () => {
@@ -80,16 +93,26 @@ await Bun.sleep(15_000);
     writeFileSync(join(stateDir, 'seen', s.name), UUID);
   };
   const start = () => {
-    const supervisor = Bun.spawn([process.execPath, '--no-env-file', bundle, '_run', s.name], {
-      cwd: dir,
-      env: { ...process.env, HOME: dir, STITCHMUX_CONFIG: config, STITCHMUX_STATE_DIR: stateDir },
-      stdout: 'ignore',
-      stderr: 'pipe',
-    });
+    const supervisor = Bun.spawn(
+      [process.execPath, '--no-env-file', bundle, '_run', s.name],
+      {
+        cwd: dir,
+        env: {
+          ...process.env,
+          HOME: dir,
+          STITCHMUX_CONFIG: config,
+          STITCHMUX_STATE_DIR: stateDir,
+        },
+        stdout: 'ignore',
+        stderr: 'pipe',
+      },
+    );
     return supervisor;
   };
   const launched = () =>
-    existsSync(probe) ? LaunchSchema.parse(JSON.parse(readFileSync(probe, 'utf8'))) : null;
+    existsSync(probe)
+      ? LaunchSchema.parse(JSON.parse(readFileSync(probe, 'utf8')))
+      : null;
   return { m, s, dir, profile, probe, transcript, seen, start, launched };
 }
 
@@ -110,7 +133,8 @@ async function stop(w: World, supervisor: ReturnType<World['start']>): Promise<v
     try {
       process.kill(launch.pid, 'SIGTERM');
     } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
+      if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH'))
+        throw error;
     }
   }
 }
@@ -132,7 +156,9 @@ test('a stopped session resumes history found only in its declared profile, with
     expect(argv).not.toContain('--session-id');
     expect(readFileSync(history, 'utf8')).toBe(original);
     expect(existsSync(lifecycleBlockPath(w.m, w.s.name))).toBe(false);
-    expect(existsSync(join(w.m.projectsDir, encodeDir(w.dir), `${UUID}.jsonl`))).toBe(false);
+    expect(existsSync(join(w.m.projectsDir, encodeDir(w.dir), `${UUID}.jsonl`))).toBe(
+      false,
+    );
   } finally {
     await stop(w, supervisor);
   }
@@ -144,10 +170,9 @@ test('a new session with no history starts at its pinned UUID', async () => {
   try {
     await until(() => w.launched() !== null || supervisor.exitCode !== null);
     const argv = w.launched()?.argv ?? [];
-    expect(argv.slice(argv.indexOf('--session-id'), argv.indexOf('--session-id') + 2)).toEqual([
-      '--session-id',
-      UUID,
-    ]);
+    expect(
+      argv.slice(argv.indexOf('--session-id'), argv.indexOf('--session-id') + 2),
+    ).toEqual(['--session-id', UUID]);
     expect(argv).not.toContain('--resume');
     expect(w.launched()?.configDir).toBe(w.profile);
     expect(existsSync(lifecycleBlockPath(w.m, w.s.name))).toBe(false);
@@ -207,15 +232,13 @@ for (const directory of invalidDirectories) {
 test('a conversation in another profile blocks the launch and names every searched root', async () => {
   const w = await world();
   const other = join(w.dir, 'other-profile');
-  const otherEnv = join(w.dir, 'other.env');
-  writeFileSync(otherEnv, `CLAUDE_CONFIG_DIR=${other}\n`);
   await appendSession(
     w.m,
     makeSession({
       name: 'agent-b',
       dir: w.dir,
       uuid: '22222222-2222-4222-8222-222222222222',
-      envFile: otherEnv,
+      profile: inProfile(other, 'other'),
     }),
   );
   const history = w.transcript(join(other, 'projects'));

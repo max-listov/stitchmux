@@ -24,9 +24,17 @@ export class CustomChronology {
     });
   }
   event(event: AgentRuntimeEvent): void {
-    if (event.type === 'admission' || event.type === 'terminal' || event.type === 'run-state')
+    if (
+      event.type === 'admission' ||
+      event.type === 'terminal' ||
+      event.type === 'run-state'
+    )
       this.record(
-        event.type === 'admission' ? 'admitted' : event.type === 'terminal' ? 'terminal' : 'bound',
+        event.type === 'admission'
+          ? 'admitted'
+          : event.type === 'terminal'
+            ? 'terminal'
+            : 'bound',
         event.runId,
       );
   }
@@ -35,7 +43,8 @@ export class CustomChronology {
     if (gap && !this.gap) this.record('observer-gap');
     this.gap = gap;
     for (const request of value.pendingRequests)
-      if (!this.pending.has(request.requestId)) this.record('request-pending', request.requestId);
+      if (!this.pending.has(request.requestId))
+        this.record('request-pending', request.requestId);
     this.pending = new Set(value.pendingRequests.map((request) => request.requestId));
   }
 }

@@ -27,7 +27,10 @@ function parseReadyRows(m: MachineConfig): Session[] {
     const session = SessionSchema.parse(value);
     // Both halves from one table: a mode this agent does not have, and an agent that has no mode
     // but the native one being stored without it.
-    if (session.runtime !== undefined && !runtimeModeIsValid(session.agent, session.runtime))
+    if (
+      session.runtime !== undefined &&
+      !runtimeModeIsValid(session.agent, session.runtime)
+    )
       throw new Error(`${session.agent} has no ${session.runtime} runtime`);
     if (session.runtime === undefined && runtimeModes[session.agent].interactive === null)
       throw new Error('This provider requires a native runtime');
@@ -41,7 +44,10 @@ function parseReadyRows(m: MachineConfig): Session[] {
   return out;
 }
 
-export async function writeReadyRows(m: MachineConfig, sessions: Session[]): Promise<void> {
+export async function writeReadyRows(
+  m: MachineConfig,
+  sessions: Session[],
+): Promise<void> {
   const body = sessions.map((session) => JSON.stringify(session)).join('\n');
   await atomicWrite(sessionsPath(m), `${HEADER}\n${body}${body ? '\n' : ''}`);
 }

@@ -48,7 +48,7 @@ export function codexImageDir(session: CodexImageOwner): string {
  * The name an image is staged under: its attachment id, which is also how a history entry naming
  * the file is mapped back to the reference. Two uploads of the same bytes stay two references.
  */
-export function stagedCodexImageName(
+function stagedCodexImageName(
   reference: Pick<AttachmentReference, 'id' | 'mediaType'>,
 ): string {
   return `${reference.id}.${reference.mediaType === 'image/png' ? 'png' : 'jpg'}`;
@@ -72,7 +72,10 @@ export function stagedCodexImagePointer(path: string): string | null {
  * `kept` is a registration that goes on under a new conversation id: its directory stays, since its
  * running process has that directory mounted.
  */
-export function removeCodexImageDir(session: CodexImageOwner, kept?: CodexImageOwner): void {
+export function removeCodexImageDir(
+  session: CodexImageOwner,
+  kept?: CodexImageOwner,
+): void {
   const keep = kept === undefined ? null : codexImageDir(kept);
   for (const key of new Set([session.registrationGeneration, session.uuid])) {
     // Never a path built from something that is not an id: `..` would be the root.

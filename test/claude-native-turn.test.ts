@@ -1,7 +1,11 @@
 import { expect, test } from 'bun:test';
 import type { ExecutorDelta } from 'stitchkit/agent-executor';
-import { NativeProjection } from '../src/agent/claude/native/projection.ts';
-import { advanceTurn, initialTurn, type TurnEvent } from '../src/agent/claude/native/turn.ts';
+import { ClaudeNativeProjection } from '../src/agent/claude/native/projection.ts';
+import {
+  advanceTurn,
+  initialTurn,
+  type TurnEvent,
+} from '../src/agent/claude/native/turn.ts';
 import {
   makeNativeTurnError,
   NATIVE_TURN_ERROR_MAX_BYTES,
@@ -14,7 +18,13 @@ const run = (events: readonly TurnEvent[]) => events.reduce(advanceTurn, initial
 
 const textDelta = (): TurnEvent => ({
   step: 'delta',
-  delta: { type: 'text', turnId: 't1', itemId: 'i1', text: 'hi', raw: raw('stream_event') },
+  delta: {
+    type: 'text',
+    turnId: 't1',
+    itemId: 'i1',
+    text: 'hi',
+    raw: raw('stream_event'),
+  },
 });
 const requestDelta = (kind: 'approval' | 'input' = 'approval'): TurnEvent => ({
   step: 'delta',
@@ -28,7 +38,9 @@ const requestDelta = (kind: 'approval' | 'input' = 'approval'): TurnEvent => ({
     raw: raw('can_use_tool'),
   },
 });
-const endDelta = (outcome: 'completed' | 'failed' | 'interrupted' = 'completed'): TurnEvent => ({
+const endDelta = (
+  outcome: 'completed' | 'failed' | 'interrupted' = 'completed',
+): TurnEvent => ({
   step: 'delta',
   delta: { type: 'turn-end', turnId: 't1', itemId: 'end', outcome, raw: raw('result') },
 });
@@ -54,7 +66,11 @@ test('output makes the session working, and turn-end makes it idle', () => {
 
 test('a finished turn with an unanswered request is NOT idle', () => {
   const state = run([textDelta(), requestDelta('approval'), endDelta('completed')]);
-  expect(state).toMatchObject({ status: 'completed', state: 'waiting-approval', outstanding: 1 });
+  expect(state).toMatchObject({
+    status: 'completed',
+    state: 'waiting-approval',
+    outstanding: 1,
+  });
   expect(state.state).not.toBe('idle');
 });
 
@@ -90,7 +106,9 @@ test('an interrupt clears outstanding requests, because nobody will answer them 
 });
 
 test('a failure is not a completion', () => {
-  expect(advanceTurn(run([textDelta()]), { step: 'failed', error: 'transport' })).toMatchObject({
+  expect(
+    advanceTurn(run([textDelta()]), { step: 'failed', error: 'transport' }),
+  ).toMatchObject({
     status: 'failed',
     state: 'idle',
   });
@@ -176,11 +194,15 @@ test('error deltas record structured turn errors and clear on next turn or non-f
   ).toEqual({ code: 'auth_required', message: 'HTTP 401' });
 
   // Runtime step failure falls back to runtime_error, but preserves a typed rate_limit error.
-  expect(advanceTurn(initialTurn, { step: 'failed', error: 'stream ended' }).error).toEqual({
+  expect(
+    advanceTurn(initialTurn, { step: 'failed', error: 'stream ended' }).error,
+  ).toEqual({
     code: 'runtime_error',
     message: 'stream ended',
   });
-  expect(advanceTurn(run([rateLimited]), { step: 'failed', error: 'exit 1' }).error).toEqual({
+  expect(
+    advanceTurn(run([rateLimited]), { step: 'failed', error: 'exit 1' }).error,
+  ).toEqual({
     code: 'rate_limit',
     message: "You've hit your weekly limit · resets Dec 14 at 2pm",
   });
@@ -195,7 +217,7 @@ test('error deltas record structured turn errors and clear on next turn or non-f
   expect(afterLateEnd.error).toBeNull();
 
   // Projection mirrors interrupted status on terminal item instead of raw delta.outcome.
-  const proj = new NativeProjection();
+  const proj = new ClaudeNativeProjection();
   proj.beginTurn('t-race', new Date().toISOString());
   proj.applyDelta({
     type: 'text',
@@ -223,7 +245,9 @@ test('error deltas record structured turn errors and clear on next turn or non-f
   const term = proj.items.find((it) => it.kind === 'terminal' && it.turnId === 't-race');
   expect(term).toMatchObject({ status: 'interrupted', text: null });
   expect(term?.error).toBeUndefined();
-  const textItem = proj.items.find((it) => it.kind === 'assistant' && it.turnId === 't-race');
+  const textItem = proj.items.find(
+    (it) => it.kind === 'assistant' && it.turnId === 't-race',
+  );
   // Partial assistant output on an interrupted turn stays `updated` (not finalized as complete).
   expect(textItem?.stage).toBe('updated');
 });
@@ -238,17 +262,19 @@ test('makeNativeTurnError and sanitizeRuntimeErrorMessage redact secrets, strip 
   expect(redacted.message).toContain('[REDACTED]');
 
   const multiByte = makeNativeTurnError('rate_limit', '🚀'.repeat(400));
-  expect(utf8ByteLength(multiByte.message)).toBeLessThanOrEqual(NATIVE_TURN_ERROR_MAX_BYTES);
+  expect(utf8ByteLength(multiByte.message)).toBeLessThanOrEqual(
+    NATIVE_TURN_ERROR_MAX_BYTES,
+  );
   expect(NativeTurnErrorSchema.safeParse(multiByte).success).toBe(true);
   // Ensure no unpaired surrogate code units were left at the truncation boundary.
   expect(multiByte.message.isWellFormed()).toBe(true);
 
   const sanitized = sanitizeRuntimeErrorMessage(
     new Error(
-      'ENOENT: open /Users/u/private/token.json failed with Bearer secret_token_12345678\n    at internal (/Users/u/app.ts:42:5)',
+      'ENOENT: open /Users/user/private/token.json failed with Bearer secret_token_12345678\n    at internal (/Users/user/app.ts:42:5)',
     ),
   );
-  expect(sanitized).not.toContain('/Users/u');
+  expect(sanitized).not.toContain('/Users/user');
   expect(sanitized).not.toContain('secret_token_12345678');
   expect(sanitized).not.toContain('\n');
   expect(sanitized).toContain('[path]');
@@ -261,9 +287,14 @@ test('makeNativeTurnError and sanitizeRuntimeErrorMessage redact secrets, strip 
   expect(urlErr).toBe('Upstream 503 from https://api.example.com/tmp/v1/messages');
 
   // Negative controls on NativeTurnErrorSchema.
-  expect(NativeTurnErrorSchema.safeParse({ code: 'rate_limit', message: '' }).success).toBe(false);
-  expect(NativeTurnErrorSchema.safeParse({ code: 'bogus', message: 'fail' }).success).toBe(false);
   expect(
-    NativeTurnErrorSchema.safeParse({ code: 'rate_limit', message: 'я'.repeat(600) }).success,
+    NativeTurnErrorSchema.safeParse({ code: 'rate_limit', message: '' }).success,
+  ).toBe(false);
+  expect(
+    NativeTurnErrorSchema.safeParse({ code: 'bogus', message: 'fail' }).success,
+  ).toBe(false);
+  expect(
+    NativeTurnErrorSchema.safeParse({ code: 'rate_limit', message: 'é'.repeat(600) })
+      .success,
   ).toBe(false);
 });

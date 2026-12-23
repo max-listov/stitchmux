@@ -1,4 +1,5 @@
 import type { NativeAccount } from '../../../runtime/projectionSchema.ts';
+import { isRecord } from '../../../util/record.ts';
 
 /**
  * Which account a Codex session spends on, read from what the runtime says about itself.
@@ -9,9 +10,8 @@ import type { NativeAccount } from '../../../runtime/projectionSchema.ts';
  * what a fleet is grouped on when one plan window is shared by many sessions.
  */
 export function codexAccount(reported: unknown): NativeAccount | null {
-  const account = (reported as { account?: unknown } | null)?.account ?? reported;
-  if (account === null || typeof account !== 'object') return null;
-  const source = account as Record<string, unknown>;
+  const source = (isRecord(reported) ? reported.account : null) ?? reported;
+  if (!isRecord(source)) return null;
   const clip = (value: unknown, max: number): string | null => {
     const text = typeof value === 'string' ? value.trim() : '';
     return text.length === 0 ? null : text.slice(0, max);

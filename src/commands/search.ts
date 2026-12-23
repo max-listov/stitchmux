@@ -1,4 +1,7 @@
-import { TranscriptKindSchema, TranscriptRoleSchema } from '../agent/transcript/messageSchema.ts';
+import {
+  TranscriptKindSchema,
+  TranscriptRoleSchema,
+} from '../agent/transcript/messageSchema.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { matchTime } from '../context/corpusSearch.ts';
 import type { CorpusSearchJson } from '../context/corpusSearchSchema.ts';
@@ -33,7 +36,8 @@ export interface SearchOpts extends SearchPlan {
   askedBy: string | null;
 }
 
-const some = <T>(set: Set<T> | undefined): T[] | null => (set === undefined ? null : [...set]);
+const some = <T>(set: Set<T> | undefined): T[] | null =>
+  set === undefined ? null : [...set];
 
 export function parseSearch(args: string[], now = Date.now()): SearchOpts {
   const flags = parseFlags('search', args, [0, 1]);
@@ -43,14 +47,18 @@ export function parseSearch(args: string[], now = Date.now()): SearchOpts {
   if (flags.bool('full') && !flags.bool('json'))
     throw usage("--full is each message's whole text, in --json");
   if (flags.bool('receipts') && flags.bool('map'))
-    throw usage('--receipts is where each thing a PATTERN matched arrived; it has no --map');
+    throw usage(
+      '--receipts is where each thing a PATTERN matched arrived; it has no --map',
+    );
   if (flags.bool('local') && flags.list('machine').length > 0)
     throw usage('choose --local or --machine');
   if (flags.bool('report'))
     throw usage('--report reads the journal of searches; it is not a search');
   const askedBy = flags.str('asked-by') ?? null;
   if (askedBy !== null && !flags.bool('local'))
-    throw usage('--asked-by is how a fleet search asks one machine: it goes with --local');
+    throw usage(
+      '--asked-by is how a fleet search asks one machine: it goes with --local',
+    );
   const limit = flags.int('limit');
   const request = SearchRequestSchema.safeParse({
     pattern: flags.positionals[0] ?? null,
@@ -107,13 +115,18 @@ const homeRelative = (dir: string): string =>
   dir === HOME ? '~' : dir.startsWith(`${HOME}/`) ? `~${dir.slice(HOME.length)}` : dir;
 
 /** The matches grouped by conversation, each under the address that opens it. */
-export function searchLines(result: CorpusSearchJson, now: number, color: boolean): string[] {
+export function searchLines(
+  result: CorpusSearchJson,
+  now: number,
+  color: boolean,
+): string[] {
   const lines: string[] = [];
   const groups = new Map<string, CorpusSearchJson['matches']>();
   for (const match of result.matches)
     groups.set(match.address, [...(groups.get(match.address) ?? []), match]);
   for (const [address, matches] of groups) {
-    const first = matches[0] as CorpusSearchJson['matches'][number];
+    const [first] = matches;
+    if (first === undefined) continue;
     lines.push(
       [address, first.provider, first.dir === null ? null : homeRelative(first.dir)]
         .filter((part) => part !== null)
@@ -165,12 +178,18 @@ export function mapLines(result: CorpusSearchJson, now: number, limit: number): 
     String(row.user),
     String(row.assistant),
     day(row.firstAt),
-    row.lastAt === null ? '-' : humanizeDuration(Math.max(0, now - Date.parse(row.lastAt)) / 1000),
+    row.lastAt === null
+      ? '-'
+      : humanizeDuration(Math.max(0, now - Date.parse(row.lastAt)) / 1000),
   ]);
-  const table = tableLines(['ADDRESS', 'DIR', 'ALL', 'USER', 'AGENT', 'FIRST', 'LAST'], rows);
-  if (shown.length > 0) lines.push(table[0] as string);
+  const table = tableLines(
+    ['ADDRESS', 'DIR', 'ALL', 'USER', 'AGENT', 'FIRST', 'LAST'],
+    rows,
+  );
+  const [head = '', ...body] = table;
+  if (shown.length > 0) lines.push(head);
   shown.forEach((row, index) => {
-    lines.push(table[index + 1] as string);
+    lines.push(body[index] ?? '');
     const { before, match, after } = row.sample.excerpt;
     lines.push(`    ${row.sample.role}: ${before}${match}${after}`);
   });
@@ -204,7 +223,9 @@ export function receiptLines(result: CorpusSearchJson, now: number): string[] {
     ]),
   );
   const lines =
-    rows.length === 0 ? [] : tableLines(['MARK', 'AGO', 'IN', 'BY', 'REPOSITORY', 'PROJECT'], rows);
+    rows.length === 0
+      ? []
+      : tableLines(['MARK', 'AGO', 'IN', 'BY', 'REPOSITORY', 'PROJECT'], rows);
   if (receipts.truncated)
     lines.push(
       `more than ${receipts.marks.length} distinct marks matched; narrow the pattern, --since or --until`,

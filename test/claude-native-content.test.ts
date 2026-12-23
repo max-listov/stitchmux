@@ -1,17 +1,18 @@
 import { expect, test } from 'bun:test';
 import type { ExecutorDelta } from 'stitchkit/agent-executor';
-import { NativeProjection } from '../src/agent/claude/native/projection.ts';
+import { ClaudeNativeProjection } from '../src/agent/claude/native/projection.ts';
+import { standIn } from './helpers/present.ts';
 
 const raw = (type: string) => ({ source: 'claude', type });
 
 test('assistant text deltas coalesce into one item per turn in both snapshot and content', () => {
   const calls: unknown[][] = [];
-  const projection = new NativeProjection();
+  const projection = new ClaudeNativeProjection();
   projection.turnId = 'turn-1';
-  projection.content = {
+  projection.content = standIn({
     buffer: { text: (...args: unknown[]) => calls.push(args) },
     publish: () => undefined,
-  } as never;
+  });
   projection.applyDelta({
     type: 'text',
     turnId: 'turn-1',
@@ -33,12 +34,12 @@ test('assistant text deltas coalesce into one item per turn in both snapshot and
 
 test('tool calls and tool results project start and completion with accurate outcomes', () => {
   const tools: unknown[][] = [];
-  const projection = new NativeProjection();
+  const projection = new ClaudeNativeProjection();
   projection.turnId = 'turn-1';
-  projection.content = {
+  projection.content = standIn({
     buffer: { tool: (...args: unknown[]) => tools.push(args) },
     publish: () => undefined,
-  } as never;
+  });
   projection.applyDelta({
     type: 'tool-call',
     turnId: 'turn-1',
@@ -73,7 +74,7 @@ test('tool calls and tool results project start and completion with accurate out
 });
 
 test('unhandled executor errors are collected without silently dropping them', () => {
-  const projection = new NativeProjection();
+  const projection = new ClaudeNativeProjection();
   const unhandled: ExecutorDelta = {
     type: 'error',
     turnId: 'turn-1',
@@ -88,15 +89,15 @@ test('unhandled executor errors are collected without silently dropping them', (
 
 test('context window reset delta forwards resetContext to the content buffer', () => {
   let resets = 0;
-  const projection = new NativeProjection();
-  projection.content = {
+  const projection = new ClaudeNativeProjection();
+  projection.content = standIn({
     buffer: {
       resetContext: () => {
         resets += 1;
       },
     },
     publish: () => undefined,
-  } as never;
+  });
   projection.applyDelta({
     type: 'window',
     turnId: 'turn-1',

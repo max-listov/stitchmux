@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import type { NativeItem, NativePendingRequest } from '../../../runtime/projectionSchema.ts';
+import type {
+  NativeItem,
+  NativePendingRequest,
+} from '../../../runtime/projectionSchema.ts';
 import { CodexTurnErrorSchema, failedCodexTurnError } from '../turnError.ts';
 import type { CodexRpcEvent, CodexRpcRequest } from './rpc.ts';
 
@@ -12,7 +15,9 @@ const ItemEvent = z.object({
     status: z.string().optional(),
     text: z.string().optional(),
     summary: z.array(z.string()).optional(),
-    content: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),
+    content: z
+      .array(z.object({ type: z.string(), text: z.string().optional() }))
+      .optional(),
   }),
 });
 const UsageEvent = z.object({
@@ -30,7 +35,11 @@ const UsageEvent = z.object({
 });
 const TurnEvent = z.object({
   threadId: z.string(),
-  turn: z.object({ id: z.string(), status: z.string(), error: CodexTurnErrorSchema.nullish() }),
+  turn: z.object({
+    id: z.string(),
+    status: z.string(),
+    error: CodexTurnErrorSchema.nullish(),
+  }),
 });
 const ApprovalRequest = z.object({
   threadId: z.string(),
@@ -52,7 +61,9 @@ const InputRequest = z.object({
         question: z.string(),
         isOther: z.boolean(),
         isSecret: z.boolean(),
-        options: z.array(z.object({ label: z.string(), description: z.string() })).nullable(),
+        options: z
+          .array(z.object({ label: z.string(), description: z.string() }))
+          .nullable(),
       }),
     )
     .max(3),
@@ -73,12 +84,18 @@ export function projectNativeEvent(
   sequence: number,
   now = Date.now(),
 ): NativeItem | null {
-  const base = { sequence, at: new Date(now).toISOString(), requestId: null, usage: null };
+  const base = {
+    sequence,
+    at: new Date(now).toISOString(),
+    requestId: null,
+    usage: null,
+  };
   if (event.method === 'item/started' || event.method === 'item/completed') {
     const parsed = ItemEvent.safeParse(event.params);
     if (!parsed.success || parsed.data.threadId !== threadId) return null;
     const { item, turnId } = parsed.data;
-    const stage = event.method === 'item/started' ? ('started' as const) : ('completed' as const);
+    const stage =
+      event.method === 'item/started' ? ('started' as const) : ('completed' as const);
     if (item.type === 'userMessage')
       return {
         ...base,
@@ -186,9 +203,9 @@ export function projectNativeRequest(
         (value): value is string => typeof value === 'string',
       ) ?? [],
     );
-    const decisions = (['accept', 'acceptForSession', 'decline', 'cancel'] as const).filter(
-      (value) => advertised.size === 0 || advertised.has(value),
-    );
+    const decisions = (
+      ['accept', 'acceptForSession', 'decline', 'cancel'] as const
+    ).filter((value) => advertised.size === 0 || advertised.has(value));
     return {
       requestId: publicRequestId(request.id),
       rpcId: request.id,

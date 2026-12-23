@@ -82,7 +82,8 @@ export class UsagePreparation {
     const next = read();
     const prior = this.prepared.get(address);
     return {
-      needed: !next || !prior || next.source !== prior.source || next.index !== prior.index,
+      needed:
+        !next || !prior || next.source !== prior.source || next.index !== prior.index,
       complete: (result: UsageSummary) => {
         // Index writes are expected. Source changes during preparation require a new pass.
         const after = read();

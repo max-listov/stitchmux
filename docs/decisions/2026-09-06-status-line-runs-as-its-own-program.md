@@ -64,6 +64,5 @@ implementation and a build cannot ship two that disagree. The digest of the embe
 checked before they are written, and the file on disk is compared against it, so a half-written or
 stale copy is replaced rather than executed thousands of times.
 
-Two writers produce the shim — `scripts/install.sh`, before any of this code can run, and the daemon
-on every start. They are compared byte for byte in the test suite: writers that disagree rewrite
-each other forever, and the installer would report a change it does not keep.
+The shim has one writer, `ensureShim`: an installation calls it from the bundle it installs, and the
+daemon on every start.

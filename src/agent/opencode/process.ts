@@ -13,7 +13,11 @@ import { withLock } from '../../util/lock.ts';
 import { log } from '../../util/log.ts';
 import { computeStamp } from '../launch/launchStamp.ts';
 import { admitOpenCode } from './admission.ts';
-import { OpenCodeConnection, OpenCodeObserverError, openCodeObserverReason } from './connection.ts';
+import {
+  OpenCodeConnection,
+  OpenCodeObserverError,
+  openCodeObserverReason,
+} from './connection.ts';
 import { startOpenCodeServer } from './server.ts';
 
 /**
@@ -25,7 +29,8 @@ import { startOpenCodeServer } from './server.ts';
  * the logs, because everything else can carry a native error or a path.
  */
 export function nativeRuntimeFailure(error: unknown, name: string): Error {
-  if (error instanceof Error && policyUnavailableReason(error.message) !== undefined) return error;
+  if (error instanceof Error && policyUnavailableReason(error.message) !== undefined)
+    return error;
   return new Error(`Native runtime failed; run \`stitchmux logs ${name}\` for the cause`);
 }
 
@@ -64,7 +69,8 @@ export async function runOpenCodeProcess(
           AbortSignal.any([abort.signal, AbortSignal.timeout(10_000)]),
         );
         if (stopping) return;
-        if (abort.signal.aborted) throw new Error('OpenCode provider exited during admission');
+        if (abort.signal.aborted)
+          throw new Error('OpenCode provider exited during admission');
         if (promote) session = await promote(session);
         admitted = true;
         writeLaunchStamp(session.name, computeStamp(session, m, promptInvocation()));
@@ -89,7 +95,13 @@ export async function runOpenCodeProcess(
             if (abort.signal.aborted) break;
             const step = error instanceof OpenCodeObserverError ? error.step : 'observer';
             const reason = openCodeObserverReason(error);
-            await recordRuntimeDiagnostic(m, session.name, 'observer', error, child.stderr());
+            await recordRuntimeDiagnostic(
+              m,
+              session.name,
+              'observer',
+              error,
+              child.stderr(),
+            );
             log.warn({
               msg: 'native observer unavailable',
               name: session.name,
@@ -104,10 +116,17 @@ export async function runOpenCodeProcess(
           }
           await Bun.sleep(250);
         }
-        if (!stopping) throw new ManagedRuntimeExit('OpenCode provider exited after admission');
+        if (!stopping)
+          throw new ManagedRuntimeExit('OpenCode provider exited after admission');
       } catch (error) {
         if (stopping) return;
-        await recordRuntimeDiagnostic(m, initial.name, 'runtime', error, server?.stderr());
+        await recordRuntimeDiagnostic(
+          m,
+          initial.name,
+          'runtime',
+          error,
+          server?.stderr(),
+        );
         log.error({
           msg: 'managed native runtime failed',
           name: initial.name,

@@ -1,13 +1,23 @@
 import { afterEach, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { forkRolloutIdsForMarker, rolloutIdsForMarker } from '../src/agent/codex/correlation.ts';
+import {
+  forkRolloutIdsForMarker,
+  rolloutIdsForMarker,
+} from '../src/agent/codex/correlation.ts';
 import {
   buildAdoptArgv,
-  buildArgv,
+  buildCodexArgv,
   buildForkArgv,
-  launchEnv,
+  codexLaunchEnv,
   launchInputs,
 } from '../src/agent/codex/launch.ts';
 import { ownedCodexArgv } from '../src/agent/codex/owned/launch.ts';
@@ -29,7 +39,7 @@ const codexMachine = (over: Record<string, unknown> = {}) =>
   makeMachine({ codexBin: '/opt/codex/codex', ...over });
 
 test('first launch injects the management prompt as the positional PROMPT (no --session-id exists)', () => {
-  const argv = buildArgv(
+  const argv = buildCodexArgv(
     makeSession({ agent: 'codex', name: 'cc-api' }),
     codexMachine(),
     'stitchmux',
@@ -45,7 +55,7 @@ test('first launch injects the management prompt as the positional PROMPT (no --
 
 test('resume launches `codex resume <uuid>` and NEVER re-injects the prompt', () => {
   const s = makeSession({ agent: 'codex', uuid: 'abcdef01-1111-4111-8111-111111111111' });
-  const argv = buildArgv(s, codexMachine(), 'stitchmux', true);
+  const argv = buildCodexArgv(s, codexMachine(), 'stitchmux', true);
   expect(argv.slice(0, 3)).toEqual(['/opt/codex/codex', 'resume', s.uuid]);
   expect(argv.some((a) => a.includes('managed by stitchmux'))).toBe(false);
 });
@@ -71,14 +81,25 @@ test('fork bootstrap uses provider-native fork and prompts only the new identity
 
 test('flags survive verbatim, extraFlags come after session flags', () => {
   const s = makeSession({ agent: 'codex', flags: ['-m', 'gpt-5.6-sol'] });
-  const argv = buildArgv(s, codexMachine({ extraFlags: ['--search'] }), 'stitchmux', true);
+  const argv = buildCodexArgv(
+    s,
+    codexMachine({ extraFlags: ['--search'] }),
+    'stitchmux',
+    true,
+  );
   expect(argv).toContain('gpt-5.6-sol');
   expect(argv.indexOf('-m')).toBeLessThan(argv.indexOf('--search'));
 });
 
 // ── exact launch correlation ───────────────────────────────────────────────────────────
 
-function rollout(root: string, ymd: string, id: string, cwd: string, originator: string): void {
+function rollout(
+  root: string,
+  ymd: string,
+  id: string,
+  cwd: string,
+  originator: string,
+): void {
   const dir = join(root, ymd);
   mkdirSync(dir, { recursive: true });
   const path = join(dir, `rollout-2026-07-30T00-00-00-${id}.jsonl`);
@@ -88,20 +109,32 @@ function rollout(root: string, ymd: string, id: string, cwd: string, originator:
   );
 }
 
-function forkRollout(root: string, id: string, originator: string, sourceThreadId: string): void {
+function forkRollout(
+  root: string,
+  id: string,
+  originator: string,
+  sourceThreadId: string,
+): void {
   const dir = join(root, '2026/08/10');
   mkdirSync(dir, { recursive: true });
   const path = join(dir, `rollout-2026-08-10T00-00-00-${id}.jsonl`);
   const meta = JSON.stringify({
     type: 'session_meta',
-    payload: { id, cwd: '/home/user', originator: 'Codex Desktop', forked_from_id: sourceThreadId },
+    payload: {
+      id,
+      cwd: '/home/user',
+      originator: 'Codex Desktop',
+      forked_from_id: sourceThreadId,
+    },
   });
   const prompt = JSON.stringify({
     type: 'response_item',
     payload: {
       type: 'message',
       role: 'user',
-      content: [{ type: 'input_text', text: `stitchmux launch correlation: ${originator}` }],
+      content: [
+        { type: 'input_text', text: `stitchmux launch correlation: ${originator}` },
+      ],
     },
   });
   const largePrelude = JSON.stringify({
@@ -122,7 +155,10 @@ function forkRollout(root: string, id: string, originator: string, sourceThreadI
       },
     }),
   );
-  writeFileSync(path, `${meta}\n${largePrelude}\n${inheritedRecords.join('\n')}\n${prompt}\n`);
+  writeFileSync(
+    path,
+    `${meta}\n${largePrelude}\n${inheritedRecords.join('\n')}\n${prompt}\n`,
+  );
 }
 
 const CODEX_ID = '019f7a53-8aa1-7e63-bc1d-5d2c9fdbb236';
@@ -136,18 +172,30 @@ test('correlation selects only the exact persisted launch marker', () => {
     '/home/user',
     'stitchmux_11111111-1111-4111-8111-111111111111',
   );
-  rollout(root, '2026/07/30', 'aaaaaaaa-1111-4111-8111-111111111111', '/home/user', 'codex_cli_rs');
+  rollout(
+    root,
+    '2026/07/30',
+    'aaaaaaaa-1111-4111-8111-111111111111',
+    '/home/user',
+    'codex_cli_rs',
+  );
   const m = codexMachine({ codexSessionsDir: root });
-  expect(rolloutIdsForMarker(m, 'stitchmux_11111111-1111-4111-8111-111111111111')).toEqual([
-    CODEX_ID,
-  ]);
+  expect(
+    rolloutIdsForMarker(m, 'stitchmux_11111111-1111-4111-8111-111111111111'),
+  ).toEqual([CODEX_ID]);
 });
 
 test('correlation never uses cwd and exposes ambiguity instead of choosing newest', () => {
   const root = mkdtempSync(join(tmpdir(), 'stitchmux-codex-'));
   const marker = 'stitchmux_11111111-1111-4111-8111-111111111111';
   rollout(root, '2026/07/30', CODEX_ID, '/somewhere/else', marker);
-  rollout(root, '2026/07/31', 'aaaaaaaa-1111-4111-8111-111111111111', '/home/user', marker);
+  rollout(
+    root,
+    '2026/07/31',
+    'aaaaaaaa-1111-4111-8111-111111111111',
+    '/home/user',
+    marker,
+  );
   const m = codexMachine({ codexSessionsDir: root });
   expect(rolloutIdsForMarker(m, marker)).toEqual(
     expect.arrayContaining([CODEX_ID, 'aaaaaaaa-1111-4111-8111-111111111111']),
@@ -209,13 +257,13 @@ test('session CODEX_HOME overrides machine codexHome; machine codexHome remains 
       envFile: declareCodexProfile(secondHome),
     });
 
-    expect(launchEnv(m, plain).CODEX_HOME).toBe(machineHome);
-    expect(launchEnv(m, second).CODEX_HOME).toBe(secondHome);
+    expect(codexLaunchEnv(m, plain).CODEX_HOME).toBe(machineHome);
+    expect(codexLaunchEnv(m, second).CODEX_HOME).toBe(secondHome);
 
     // Without a machine default, an inherited CODEX_HOME must not leak into undeclared sessions.
     const noDefault = codexMachine({ codexHome: undefined, codexSessionsDir: undefined });
-    expect(launchEnv(noDefault, plain).CODEX_HOME).toBeUndefined();
-    expect(launchEnv(noDefault, second).CODEX_HOME).toBe(secondHome);
+    expect(codexLaunchEnv(noDefault, plain).CODEX_HOME).toBeUndefined();
+    expect(codexLaunchEnv(noDefault, second).CODEX_HOME).toBe(secondHome);
   } finally {
     if (previous === undefined) delete process.env.CODEX_HOME;
     else process.env.CODEX_HOME = previous;
@@ -313,7 +361,7 @@ printf '{"type":"session_meta","payload":{"id":"%s","originator":"app-server"}}\
   const runServer = async (session: typeof sessionA) => {
     const proc = Bun.spawn(ownedCodexArgv(session, m, 'stitchmux'), {
       cwd: session.dir,
-      env: { ...launchEnv(m, session), TEST_THREAD_ID: session.uuid },
+      env: { ...codexLaunchEnv(m, session), TEST_THREAD_ID: session.uuid },
       stdout: 'pipe',
       stderr: 'pipe',
     });

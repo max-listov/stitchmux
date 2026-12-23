@@ -1,9 +1,16 @@
 import { expect, test } from 'bun:test';
 import { AppError } from 'stitchkit';
-import { HOST_CATALOG_WAIT_MS, HostCatalogCache } from '../src/control/modelCatalogCache.ts';
+import {
+  HOST_CATALOG_WAIT_MS,
+  HostCatalogCache,
+} from '../src/control/modelCatalogCache.ts';
 import { CONTROL_MODELS_CALL_BUDGET_MS } from '../src/control/operations/session.ts';
 import { controlContract } from '../src/control/schema/contract.ts';
-import { type ControlModelCatalog, ControlModelsReadSchema } from '../src/control/schema/model.ts';
+import {
+  type ControlModelCatalog,
+  ControlModelsReadSchema,
+} from '../src/control/schema/model.ts';
+import { instance } from './helpers/present.ts';
 
 const input = ControlModelsReadSchema.parse({});
 
@@ -41,7 +48,9 @@ function controlledRead() {
     reject: (e: unknown) => void;
   }> = [];
   const read = (_input: unknown, signal: AbortSignal) =>
-    new Promise<ControlModelCatalog>((resolve, reject) => calls.push({ signal, resolve, reject }));
+    new Promise<ControlModelCatalog>((resolve, reject) =>
+      calls.push({ signal, resolve, reject }),
+    );
   return { read, calls };
 }
 
@@ -63,7 +72,7 @@ test('a caller with no copy is told the read is still running, and the read carr
   const hosts = cache(read, clock);
   const refusal = await hosts.get(input).catch((error: unknown) => error);
   expect(refusal).toBeInstanceOf(AppError);
-  expect((refusal as AppError).code).toBe('UNAVAILABLE');
+  expect(instance(refusal, AppError).code).toBe('UNAVAILABLE');
   expect(calls.length).toBe(1);
   calls[0]?.resolve(catalog('model-a'));
   await Bun.sleep(0);
@@ -118,10 +127,13 @@ test('a failed read keeps the last good copy and the next caller retries', async
 test('a read that fails before any copy exists fails the caller waiting on it', async () => {
   const clock = { now: 0 };
   const hosts = cache(async () => {
-    throw new AppError('UNAVAILABLE', { message: 'Model catalog is unavailable', status: 503 });
+    throw new AppError('UNAVAILABLE', {
+      message: 'Model catalog is unavailable',
+      status: 503,
+    });
   }, clock);
   const error = await hosts.get(input).catch((e: unknown) => e);
-  expect((error as AppError).message).toBe('Model catalog is unavailable');
+  expect(instance(error, AppError).message).toBe('Model catalog is unavailable');
 });
 
 test('closing the cache cancels a read in flight', async () => {
@@ -133,7 +145,9 @@ test('closing the cache cancels a read in flight', async () => {
     },
     { liveMs: 1_000, readMs: 60_000, waitMs: 5, now: () => 0 },
   );
-  await hosts.get(input).catch(() => {});
+  await hosts.get(input).catch(() => {
+    // the wait ends before the read does, which is the case under test
+  });
   expect(seen?.aborted).toBe(false);
   hosts.close();
   expect(seen?.aborted).toBe(true);
@@ -232,12 +246,14 @@ test('caller abort on expired or cold read rejects without cancelling background
 
   // Mid-wait abort on a cold read rejects the caller while keeping the single background read alive.
   const coldCaller = new AbortController();
-  const coldWaiting = hosts.get(input, coldCaller.signal).catch((error: unknown) => error);
+  const coldWaiting = hosts
+    .get(input, coldCaller.signal)
+    .catch((error: unknown) => error);
   expect(calls.length).toBe(1);
   coldCaller.abort(new Error('cold-caller-gone'));
   const coldError = await coldWaiting;
   expect(coldError).toBeInstanceOf(Error);
-  expect((coldError as Error).message).toBe('cold-caller-gone');
+  expect(instance(coldError, Error).message).toBe('cold-caller-gone');
   expect(calls[0]?.signal.aborted).toBe(false);
   calls[0]?.resolve(catalog('old'));
   await Bun.sleep(0);
@@ -253,7 +269,7 @@ test('caller abort on expired or cold read rejects without cancelling background
   caller.abort(new Error('caller-gone'));
   const abortedError = await waiting;
   expect(abortedError).toBeInstanceOf(Error);
-  expect((abortedError as Error).message).toBe('caller-gone');
+  expect(instance(abortedError, Error).message).toBe('caller-gone');
   expect(calls[1]?.signal.aborted).toBe(false);
 
   clock.now = 5_200;
@@ -280,7 +296,7 @@ test('closing the cache immediately rejects cold and expired waiters with UNAVAI
     const closedError = await coldWaiter;
     expect(Date.now() - startedAt).toBeLessThan(1_000);
     expect(closedError).toBeInstanceOf(AppError);
-    expect((closedError as AppError).code).toBe('UNAVAILABLE');
+    expect(instance(closedError, AppError).code).toBe('UNAVAILABLE');
     expect(calls[0]?.signal.aborted).toBe(true);
   }
 
@@ -304,14 +320,14 @@ test('closing the cache immediately rejects cold and expired waiters with UNAVAI
   const closedError = await waiter;
   expect(Date.now() - startedAt).toBeLessThan(1_000);
   expect(closedError).toBeInstanceOf(AppError);
-  expect((closedError as AppError).code).toBe('UNAVAILABLE');
+  expect(instance(closedError, AppError).code).toBe('UNAVAILABLE');
   expect(calls[1]?.signal.aborted).toBe(true);
 
   calls[1]?.resolve(catalog('late'));
   await Bun.sleep(0);
   const afterClose = await hosts.get(input).catch((error: unknown) => error);
   expect(afterClose).toBeInstanceOf(AppError);
-  expect((afterClose as AppError).code).toBe('UNAVAILABLE');
+  expect(instance(afterClose, AppError).code).toBe('UNAVAILABLE');
 });
 
 test('synchronous throw from read cleans up inflight on cold and expired paths and allows retry', async () => {

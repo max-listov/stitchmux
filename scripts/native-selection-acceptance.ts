@@ -6,13 +6,20 @@ import { ApiError } from 'stitchkit';
 import { loadMachineConfig } from '../src/config/machine.ts';
 import type { ControlModel } from '../src/control/schema/model.ts';
 import type { ControlNativeSnapshot } from '../src/control/schema/native.ts';
-import type { ControlCreate, ControlCreateReceipt } from '../src/control/schema/session.ts';
+import type {
+  ControlCreate,
+  ControlCreateReceipt,
+} from '../src/control/schema/session.ts';
 import { createControlClient } from '../src/control/transport/client.ts';
 import { controlSocket } from '../src/control/transport/socketPath.ts';
-import { type NativeTurnOptions, NativeTurnOptionsSchema } from '../src/runtime/selectionSchema.ts';
+import { processEnv } from '../src/env.ts';
+import {
+  type NativeTurnOptions,
+  NativeTurnOptionsSchema,
+} from '../src/runtime/selectionSchema.ts';
 import { readManagedRuntimeStatus } from '../src/runtime/status.ts';
 import { loadSessions } from '../src/session/registry.ts';
-import { killSession, listSessionNames } from '../src/tmux/tmux.ts';
+import { killTmuxSession, listSessionNames } from '../src/tmux/tmux.ts';
 import type { ManagedPeer } from '../src/types.ts';
 import { atomicWrite } from '../src/util/atomic.ts';
 import {
@@ -20,20 +27,20 @@ import {
   acceptancePositionals,
   readAcceptanceCommunicationAuthorization,
 } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import {
   check,
   hash,
-  policyService as nativeService,
+  policyService,
   report,
   retainReports,
   until,
 } from './native-policy-fixture.ts';
 
-const [requestedRoot] = acceptancePositionals();
-if (requestedRoot === undefined) {
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
+
+const [requested] = acceptancePositionals();
+if (requested === undefined) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'stitchmux-selection-e2e-')));
   chmodSync(root, 0o700);
   const {
@@ -43,8 +50,12 @@ if (requestedRoot === undefined) {
     agentPolicies: _policies,
     ...machine
   } = loadMachineConfig();
-  check(machine.codexBin && machine.opencodeBin, 'Both existing native runtimes are required');
-  for (const runtime of ['codex', 'opencode']) mkdirSync(join(root, runtime), { mode: 0o700 });
+  check(
+    machine.codexBin && machine.opencodeBin,
+    'Both existing native runtimes are required',
+  );
+  for (const runtime of ['codex', 'opencode'])
+    mkdirSync(join(root, runtime), { mode: 0o700 });
   await atomicWrite(
     join(root, 'opencode', 'opencode.json'),
     JSON.stringify({ permission: { bash: 'ask' } }),
@@ -72,7 +83,7 @@ if (requestedRoot === undefined) {
     0o600,
   );
   const env: Record<string, string | undefined> = {
-    ...process.env,
+    ...processEnv,
     STITCHMUX_CONFIG: config,
     STITCHMUX_STATE_DIR: join(root, 'state'),
     STITCHMUX_CACHE_DIR: join(root, 'cache'),
@@ -80,7 +91,10 @@ if (requestedRoot === undefined) {
   };
   delete env.STITCHMUX_SESSION;
   delete env.STITCHMUX_CHAT_CREDENTIAL;
-  report('isolated-probe', { directoryHash: hash(root), retainedDirectoryName: basename(root) });
+  report('isolated-probe', {
+    directoryHash: hash(root),
+    retainedDirectoryName: basename(root),
+  });
   const child = Bun.spawn(
     [
       process.execPath,
@@ -98,8 +112,11 @@ if (requestedRoot === undefined) {
   );
   process.exit(await child.exited);
 }
-const root = requestedRoot;
-check(basename(root).startsWith('stitchmux-selection-e2e-'), 'Not an isolated selection probe');
+const root = realpathSync(requested);
+check(
+  basename(root).startsWith('stitchmux-selection-e2e-'),
+  'Not an isolated selection probe',
+);
 retainReports(root);
 const m = loadMachineConfig();
 check(
@@ -109,12 +126,12 @@ check(
     Object.keys(m.fleet ?? {}).length === 0,
   'Isolation guard failed',
 );
-const service = nativeService(m, () => {});
+const service = policyService(m, () => {});
 let local = createControlClient({ socket: controlSocket(m) });
 const cli = join(process.cwd(), 'src/cli.ts');
 const spawnDaemon = () =>
   Bun.spawn([process.execPath, '--no-env-file', cli, 'daemon'], {
-    env: process.env,
+    env: processEnv,
     stdin: 'ignore',
     stdout: Bun.file(join(root, 'daemon.log')),
     stderr: Bun.file(join(root, 'daemon-error.log')),
@@ -127,7 +144,10 @@ const accepted: Array<{
 }> = [];
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 function selectionTarget(receipt: ControlCreateReceipt) {
-  return { target: receipt.target, registrationGeneration: receipt.registrationGeneration };
+  return {
+    target: receipt.target,
+    registrationGeneration: receipt.registrationGeneration,
+  };
 }
 async function refused(code: string, operation: () => Promise<unknown>) {
   try {
@@ -155,7 +175,9 @@ async function catalog(runtime: 'codex' | 'opencode') {
   const rows: ControlModel[] = [];
   let cursor: string | null = null;
   do {
-    const page: { data: ControlModel[]; nextCursor: string | null } = await service['model.list']({
+    const page: { data: ControlModel[]; nextCursor: string | null } = await service[
+      'model.list'
+    ]({
       runtime,
       cursor,
     });
@@ -183,7 +205,9 @@ function options(
           runtime,
           model,
           mode: plan ? 'plan' : 'default',
-          ...(row.supportedReasoningEfforts?.some((item) => item.reasoningEffort === 'low')
+          ...(row.supportedReasoningEfforts?.some(
+            (item) => item.reasoningEffort === 'low',
+          )
             ? { effort: 'low' }
             : {}),
         }
@@ -201,7 +225,8 @@ async function change(receipt: ControlCreateReceipt, next: NativeTurnOptions) {
   };
   const result = await service['selection.update'](input);
   check(
-    result.current.revision === current.revision + 1 && same(result.current.options, next),
+    result.current.revision === current.revision + 1 &&
+      same(result.current.options, next),
     'Default selection was not accepted exactly',
   );
   check(
@@ -238,7 +263,8 @@ async function expectEvidence(
       .filter((item) => item.kind === 'assistant')
       .map((item) => item.text ?? '')
       .join('');
-    if (!fresh || row.turn?.status !== 'completed' || !content.includes(marker)) return false;
+    if (!fresh || row.turn?.status !== 'completed' || !content.includes(marker))
+      return false;
     const native = frame.nativeSelection;
     check(
       native && same(native.model, expected.model),
@@ -266,7 +292,10 @@ async function expectEvidence(
   });
   check(proof, 'No native selection proof');
   await until('completed native turn settles after delivery receipt', async () => {
-    const settled = await service['session.wait']({ target: receipt.target, timeoutMs: 1000 });
+    const settled = await service['session.wait']({
+      target: receipt.target,
+      timeoutMs: 1000,
+    });
     check(
       settled.outcome !== 'failed' && settled.outcome !== 'interrupted',
       'Completed native turn failed while settling',
@@ -281,8 +310,8 @@ async function expectEvidence(
 }
 function beforeTurn(frame: ControlNativeSnapshot) {
   return (
-    [...frame.baseline, ...frame.records].findLast((item) => item.kind === 'terminal')?.turnId ??
-    null
+    [...frame.baseline, ...frame.records].findLast((item) => item.kind === 'terminal')
+      ?.turnId ?? null
   );
 }
 async function turn(
@@ -321,7 +350,8 @@ async function turn(
   if (busy) {
     await until(
       'positive native busy turn',
-      async () => (await service['session.get']({ target: receipt.target })).state === 'working',
+      async () =>
+        (await service['session.get']({ target: receipt.target })).state === 'working',
     );
     await refused('BUSY', () =>
       service['selection.update']({
@@ -364,7 +394,8 @@ async function pending(
       return true;
     }
     check(
-      (await service['session.get']({ target: receipt.target })).turn?.status !== 'failed',
+      (await service['session.get']({ target: receipt.target })).turn?.status !==
+        'failed',
       'Pending probe turn failed',
     );
     return false;
@@ -401,7 +432,8 @@ async function pending(
   if (kind === 'approval') {
     await until(
       'positive native approved tool busy turn',
-      async () => (await service['session.get']({ target: receipt.target })).state === 'working',
+      async () =>
+        (await service['session.get']({ target: receipt.target })).state === 'working',
     );
     await refused('BUSY', () =>
       service['selection.update']({
@@ -509,7 +541,10 @@ try {
     );
     await expectEvidence(receipt, b, delayedBefore, delayedMarker);
     check(
-      same((await service['selection.read'](selectionTarget(receipt))).current.options, a),
+      same(
+        (await service['selection.read'](selectionTarget(receipt))).current.options,
+        a,
+      ),
       'Delayed dispatch rolled back current defaults',
     );
     report('delayed-options', {
@@ -524,7 +559,11 @@ try {
       await pending(receipt, plan, 'input');
       await change(receipt, a);
       await turn(receipt, a);
-      report('mode-switch', { runtime, preservedModelAndEffort: true, planToDefault: true });
+      report('mode-switch', {
+        runtime,
+        preservedModelAndEffort: true,
+        planToDefault: true,
+      });
     } else {
       await pending(receipt, a, 'input');
       await pending(receipt, a, 'approval');
@@ -535,7 +574,10 @@ try {
         ...selectionTarget(receipt),
         operationId: crypto.randomUUID(),
         expectedRevision: current.revision,
-        options: { ...a, model: { ...a.model, model: 'missing-model-selection-fixture' } },
+        options: {
+          ...a,
+          model: { ...a.model, model: 'missing-model-selection-fixture' },
+        },
       }),
     );
     await refused('UNSUPPORTED', () =>
@@ -582,17 +624,18 @@ try {
         prior.snapshot.providerPid,
       'Daemon restart replaced a provider writer',
     );
-    const defaults = (await service['selection.read'](selectionTarget(entry.receipt))).current;
+    const defaults = (await service['selection.read'](selectionTarget(entry.receipt)))
+      .current;
     check(same(defaults.options, entry.latest), 'Daemon restart lost latest defaults');
-    await killSession(m, prior.session.name);
+    await killTmuxSession(m, prior.session.name);
     await service['session.start']({ target: entry.receipt.target });
     await until(
       'provider epoch replacement',
       async () => {
         try {
           return (
-            (await service['native.read']({ target: entry.receipt.target })).generation !==
-            prior.snapshot.generation
+            (await service['native.read']({ target: entry.receipt.target }))
+              .generation !== prior.snapshot.generation
           );
         } catch {
           return false;
@@ -615,7 +658,10 @@ try {
       'Late create receipt lost immutable selection',
     );
     check(
-      same((await service['selection.read'](selectionTarget(entry.receipt))).current, defaults),
+      same(
+        (await service['selection.read'](selectionTarget(entry.receipt))).current,
+        defaults,
+      ),
       'Late create retry rolled back latest defaults',
     );
     await turn(entry.receipt, entry.latest);
@@ -649,8 +695,13 @@ try {
   process.exitCode = 1;
 } finally {
   for (const entry of accepted)
-    await service['session.archive']({ target: entry.receipt.target }).catch(() => {});
-  for (const name of await listSessionNames(m)) await killSession(m, name).catch(() => {});
+    await service['session.archive']({ target: entry.receipt.target }).catch(() => {
+      // the probe may have archived it already
+    });
+  for (const name of await listSessionNames(m))
+    await killTmuxSession(m, name).catch(() => {
+      // the session may already be gone
+    });
   daemon.kill('SIGTERM');
   await daemon.exited;
   await local.close();

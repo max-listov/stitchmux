@@ -66,6 +66,26 @@ describe('detectFork', () => {
     expect(detectFork(s, m, RC, new Set())).toBe(FORK2);
   });
 
+  test('a conversation cleared and not written to yet keeps the session', () => {
+    const { m, dir, projDir } = setup();
+    // `/clear`: a new file with the command in it and no message; the one left behind is older.
+    writeJsonl(projDir, PINNED, [
+      title(RC),
+      JSON.stringify({
+        type: 'user',
+        timestamp: '2026-07-14T06:02:13.753Z',
+        message: { role: 'user', content: '<command-name>/clear</command-name>' },
+      }),
+      JSON.stringify({ type: 'cost-state' }),
+    ]);
+    writeJsonl(projDir, FORK, [title(RC), msg('2026-07-14T06:01:00.000Z')]);
+    const cleared = makeSession({ name: 'cc-alpha', dir, uuid: PINNED });
+    expect(detectFork(cleared, m, RC, new Set())).toBeNull();
+    // Seen from the conversation it was cleared out of, it is where the session went.
+    const left = makeSession({ name: 'cc-alpha', dir, uuid: FORK });
+    expect(detectFork(left, m, RC, new Set())).toBe(PINNED);
+  });
+
   test('ignores files titled for ANOTHER session sharing the same project dir', () => {
     const { m, dir, projDir } = setup();
     writeJsonl(projDir, PINNED, [msg('2026-07-11T00:00:00.000Z')]);
@@ -116,7 +136,10 @@ describe('forkedUuid (provider wiring)', () => {
   test("claude sessions detect via rc title; other sessions' pins are excluded automatically", () => {
     const { m, dir, projDir } = setup();
     writeJsonl(projDir, PINNED, [msg('2026-07-11T00:00:00.000Z')]);
-    writeJsonl(projDir, FORK, [title(`${m.rcPrefix}-alpha`), msg('2026-07-14T00:00:00.000Z')]);
+    writeJsonl(projDir, FORK, [
+      title(`${m.rcPrefix}-alpha`),
+      msg('2026-07-14T00:00:00.000Z'),
+    ]);
     const s = makeSession({ name: 'cc-alpha', dir, uuid: PINNED });
     const other = makeSession({ name: 'cc-other', dir, uuid: OTHER });
     expect(forkedUuid(s, m, [s, other])).toBe(FORK);
@@ -171,7 +194,9 @@ describe('lastMessageMs', () => {
         },
       }),
       JSON.stringify({ type: 'queue-operation', timestamp: '2026-07-06T00:00:00.000Z' }),
-      ...Array.from({ length: 160 }, (_, i) => JSON.stringify({ type: 'bridge-session', seq: i })),
+      ...Array.from({ length: 160 }, (_, i) =>
+        JSON.stringify({ type: 'bridge-session', seq: i }),
+      ),
     ]);
     expect(lastMessageMs(join(projDir, `${PINNED}.jsonl`))).toBe(
       Date.parse('2026-07-02T00:00:00.000Z'),

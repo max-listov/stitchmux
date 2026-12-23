@@ -7,8 +7,16 @@ import { managedPeer } from '../src/chat/identity.ts';
 import { ContentProducer } from '../src/content/producer.ts';
 import { readContent } from '../src/content/read.ts';
 import { codexContextApi, isCodexContextCompletion } from '../src/context/codex.ts';
-import { admitNativeFork, prepareNativeFork, readNativeForkIntent } from '../src/context/fork.ts';
-import { boundedHistoryPage, encodeHistoryCursor, historyCursor } from '../src/context/history.ts';
+import {
+  admitNativeFork,
+  prepareNativeFork,
+  readNativeForkIntent,
+} from '../src/context/fork.ts';
+import {
+  boundedHistoryPage,
+  encodeHistoryCursor,
+  historyCursor,
+} from '../src/context/history.ts';
 import { openCodeContextApi } from '../src/context/opencode.ts';
 import {
   applyContextCommands,
@@ -72,13 +80,26 @@ test('compact ACK is not completion; same-ID retry, stale events and cursor rese
     const cursor = encodeHistoryCursor(f.m, f.s, 'native-page-1');
     expect(cursor).not.toBeNull();
     expect(
-      (await compactNativeContext(f.m, f.s, request, AbortSignal.timeout(HANG_GUARD_MS))).state,
+      (await compactNativeContext(f.m, f.s, request, AbortSignal.timeout(HANG_GUARD_MS)))
+        .state,
     ).toBe('queued');
-    await applyContextCommands(f.m, f.s, f.generation, api, AbortSignal.timeout(HANG_GUARD_MS));
+    await applyContextCommands(
+      f.m,
+      f.s,
+      f.generation,
+      api,
+      AbortSignal.timeout(HANG_GUARD_MS),
+    );
     expect(readContextOperation(f.m, f.s, request.operationId)?.state).toBe('running');
     expect(() => assertNoContextMutation(f.m, f.s)).toThrow();
     await compactNativeContext(f.m, f.s, request, AbortSignal.timeout(HANG_GUARD_MS));
-    await applyContextCommands(f.m, f.s, f.generation, api, AbortSignal.timeout(HANG_GUARD_MS));
+    await applyContextCommands(
+      f.m,
+      f.s,
+      f.generation,
+      api,
+      AbortSignal.timeout(HANG_GUARD_MS),
+    );
     expect(calls).toBe(1);
     await observeContextCompletion(f.m, f.s, crypto.randomUUID());
     expect(readContextOperation(f.m, f.s, request.operationId)?.state).toBe('running');
@@ -103,8 +124,8 @@ test('compact ACK is not completion; same-ID retry, stale events and cursor rese
 
 test('lost compact ACK survives restart without retry and reconciles only a new native marker', async () => {
   const f = await fixture();
-  let calls = 0,
-    marker: string | null = 'old-marker';
+  let calls = 0;
+  let marker: string | null = 'old-marker';
   const api: NativeContextApi = {
     history: async () => boundedHistoryPage(f.m, f.s, [], null, 'complete'),
     compactionMarker: async () => marker,
@@ -116,15 +137,33 @@ test('lost compact ACK survives restart without retry and reconciles only a new 
   const request = { operationId: crypto.randomUUID(), generation: f.generation };
   try {
     await compactNativeContext(f.m, f.s, request, AbortSignal.timeout(HANG_GUARD_MS));
-    await applyContextCommands(f.m, f.s, f.generation, api, AbortSignal.timeout(HANG_GUARD_MS));
+    await applyContextCommands(
+      f.m,
+      f.s,
+      f.generation,
+      api,
+      AbortSignal.timeout(HANG_GUARD_MS),
+    );
     expect(readContextOperation(f.m, f.s, request.operationId)?.state).toBe('uncertain');
     await observeContextCompletion(f.m, f.s, f.generation, 'old-marker');
     expect(readContextOperation(f.m, f.s, request.operationId)?.state).toBe('uncertain');
     const nextGeneration = crypto.randomUUID();
-    await applyContextCommands(f.m, f.s, nextGeneration, api, AbortSignal.timeout(HANG_GUARD_MS));
+    await applyContextCommands(
+      f.m,
+      f.s,
+      nextGeneration,
+      api,
+      AbortSignal.timeout(HANG_GUARD_MS),
+    );
     expect(readContextOperation(f.m, f.s, request.operationId)?.state).toBe('uncertain');
     marker = 'new-marker';
-    await applyContextCommands(f.m, f.s, nextGeneration, api, AbortSignal.timeout(HANG_GUARD_MS));
+    await applyContextCommands(
+      f.m,
+      f.s,
+      nextGeneration,
+      api,
+      AbortSignal.timeout(HANG_GUARD_MS),
+    );
     expect(readContextOperation(f.m, f.s, request.operationId)?.state).toBe('completed');
     expect(calls).toBe(1);
   } finally {
@@ -135,8 +174,8 @@ test('lost compact ACK survives restart without retry and reconciles only a new 
 test('completed compact receipt waits for durable replay boundary and duplicates do not republish', async () => {
   const f = await fixture();
   let publications = 0;
-  const ready = Promise.withResolvers<void>(),
-    published = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<void>();
+  const published = Promise.withResolvers<void>();
   const request = { operationId: crypto.randomUUID(), generation: f.generation };
   const api: NativeContextApi = {
     history: async () => boundedHistoryPage(f.m, f.s, [], null, 'complete'),
@@ -145,7 +184,13 @@ test('completed compact receipt waits for durable replay boundary and duplicates
   };
   try {
     await compactNativeContext(f.m, f.s, request, AbortSignal.timeout(HANG_GUARD_MS));
-    await applyContextCommands(f.m, f.s, f.generation, api, AbortSignal.timeout(HANG_GUARD_MS));
+    await applyContextCommands(
+      f.m,
+      f.s,
+      f.generation,
+      api,
+      AbortSignal.timeout(HANG_GUARD_MS),
+    );
     const publish = async () => {
       publications++;
       ready.resolve();
@@ -179,12 +224,22 @@ test('completed compact receipt waits for durable replay boundary and duplicates
 });
 
 test('context boundary flush drains the offered reset behind an in-flight content write', async () => {
-  const f = await fixture(),
-    producer = new ContentProducer(f.m, f.s, f.generation);
+  const f = await fixture();
+  const producer = new ContentProducer(f.m, f.s, f.generation);
   try {
-    producer.buffer.text('assistant', 'turn-a', 'item-a', 'before compact', 'replace', true);
+    producer.buffer.text(
+      'assistant',
+      'turn-a',
+      'item-a',
+      'before compact',
+      'replace',
+      true,
+    );
     producer.publish();
-    const cursor = { generation: f.generation, sequence: producer.buffer.snapshot().sequence };
+    const cursor = {
+      generation: f.generation,
+      sequence: producer.buffer.snapshot().sequence,
+    };
     const prior = producer.writer.flush();
     producer.buffer.resetContext();
     producer.publish();
@@ -250,14 +305,25 @@ test('history projects native IDs, reasoning summaries and bounded redacted tool
       /HIDDEN_REASONING|NON_TERMINAL_OUTPUT|SECRET_VALUE_1234567890/,
     );
     expect(calls).toEqual(['thread/items/list']);
-    const pending = readNativeHistory(f.m, f.s, { limit: 8 }, AbortSignal.timeout(HANG_GUARD_MS));
+    const pending = readNativeHistory(
+      f.m,
+      f.s,
+      { limit: 8 },
+      AbortSignal.timeout(HANG_GUARD_MS),
+    );
     // The owner answers what is in the mailbox, so the read's request must be there first — waited
     // for, not slept for. Thirty milliseconds were not enough at load average 58: the pass found an
     // empty mailbox and the read waited out its whole deadline.
     const queued = Date.now() + HANG_GUARD_MS;
     while (readHistoryMailbox(f.m, f.s)?.state !== 'queued' && Date.now() < queued)
       await Bun.sleep(5);
-    await applyContextCommands(f.m, f.s, f.generation, api, AbortSignal.timeout(HANG_GUARD_MS));
+    await applyContextCommands(
+      f.m,
+      f.s,
+      f.generation,
+      api,
+      AbortSignal.timeout(HANG_GUARD_MS),
+    );
     expect((await pending).entries).toEqual(page.entries);
   } finally {
     f.cleanup();
@@ -266,8 +332,8 @@ test('history projects native IDs, reasoning summaries and bounded redacted tool
 
 test('fork ACK preserves destination identity; lost ACK never dispatches another fork', async () => {
   const f = await fixture();
-  let calls = 0,
-    resumes = 0;
+  let calls = 0;
+  let resumes = 0;
   const source = {
     target: managedPeer(f.m.rcPrefix, f.s),
     registration: f.s.registrationGeneration ?? f.s.uuid,
@@ -282,7 +348,11 @@ test('fork ACK preserves destination identity; lost ACK never dispatches another
     name: 'fork-target',
   });
   try {
-    await prepareNativeFork(f.m, destination.registrationGeneration ?? destination.uuid, source);
+    await prepareNativeFork(
+      f.m,
+      destination.registrationGeneration ?? destination.uuid,
+      source,
+    );
     const adapter = {
       fork: async () => {
         calls++;
@@ -295,12 +365,22 @@ test('fork ACK preserves destination identity; lost ACK never dispatches another
       },
     };
     expect(
-      await admitNativeFork(f.m, destination, adapter, AbortSignal.timeout(HANG_GUARD_MS)),
+      await admitNativeFork(
+        f.m,
+        destination,
+        adapter,
+        AbortSignal.timeout(HANG_GUARD_MS),
+      ),
     ).toEqual({
       id: 'destination-native',
     });
     expect(
-      await admitNativeFork(f.m, destination, adapter, AbortSignal.timeout(HANG_GUARD_MS)),
+      await admitNativeFork(
+        f.m,
+        destination,
+        adapter,
+        AbortSignal.timeout(HANG_GUARD_MS),
+      ),
     ).toEqual({
       id: 'destination-native',
     });
@@ -357,12 +437,18 @@ test('current Codex completion is the completed item, not start or retired threa
     turnId: 'turn-a',
     item: { id: 'compact-a', type: 'contextCompaction' },
   };
-  expect(isCodexContextCompletion({ method: 'item/started', params }, 'thread-a')).toBe(false);
-  expect(isCodexContextCompletion({ method: 'thread/compacted', params }, 'thread-a')).toBe(false);
-  expect(isCodexContextCompletion({ method: 'item/completed', params }, 'another-thread')).toBe(
+  expect(isCodexContextCompletion({ method: 'item/started', params }, 'thread-a')).toBe(
     false,
   );
-  expect(isCodexContextCompletion({ method: 'item/completed', params }, 'thread-a')).toBe(true);
+  expect(
+    isCodexContextCompletion({ method: 'thread/compacted', params }, 'thread-a'),
+  ).toBe(false);
+  expect(
+    isCodexContextCompletion({ method: 'item/completed', params }, 'another-thread'),
+  ).toBe(false);
+  expect(isCodexContextCompletion({ method: 'item/completed', params }, 'thread-a')).toBe(
+    true,
+  );
 });
 
 test('automatic compact invalidates history once and duplicate or retired completion cannot advance it', async () => {
@@ -436,7 +522,10 @@ test('OpenCode history forwards opaque native header cursor and omits unresolved
     expect(page.entries[0]?.omittedImages).toBe(1);
     expect(JSON.stringify(page)).not.toContain('PRIVATE_IMAGE');
     if (page.nextCursor === null) throw new Error('Expected native cursor');
-    await api.history({ limit: 1, cursor: page.nextCursor }, AbortSignal.timeout(HANG_GUARD_MS));
+    await api.history(
+      { limit: 1, cursor: page.nextCursor },
+      AbortSignal.timeout(HANG_GUARD_MS),
+    );
     expect(new URL(urls[1] ?? 'http://invalid').searchParams.get('before')).toBe(
       'opaque-native-cursor',
     );
@@ -447,8 +536,10 @@ test('OpenCode history forwards opaque native header cursor and omits unresolved
 
 test('Codex history cancellation rejects before a delayed native reply without closing the shared writer', async () => {
   const f = await fixture();
-  let closed = 0,
-    calls = 0;
+  let closed = 0;
+  let calls = 0;
+  // The reply comes only when released, after the rejection: waiting for it would never end.
+  const released = Promise.withResolvers<void>();
   const response = { data: [], nextCursor: null };
   const rpc = {
     close() {
@@ -456,31 +547,38 @@ test('Codex history cancellation rejects before a delayed native reply without c
     },
     async listItems() {
       calls++;
-      await Bun.sleep(150);
+      await released.promise;
       return response;
     },
     async compactThread() {
       calls++;
-      await Bun.sleep(150);
+      await released.promise;
     },
   };
   try {
-    const api = codexContextApi(f.m, f.s, rpc),
-      started = performance.now();
-    await expect(api.history({ limit: 1 }, AbortSignal.timeout(20))).rejects.toThrow();
-    expect(performance.now() - started).toBeLessThan(120);
+    const api = codexContextApi(f.m, f.s, rpc);
+    // `expect().rejects` would wait for a lost cancellation without end, past the test's own bound.
+    const outcome = await Promise.race([
+      api.history({ limit: 1 }, AbortSignal.timeout(20)).then(
+        () => 'answered',
+        () => 'rejected',
+      ),
+      Bun.sleep(10_000).then(() => 'still waiting'),
+    ]);
+    expect(outcome).toBe('rejected');
     expect(calls).toBe(1);
     expect(closed).toBe(0);
   } finally {
+    released.resolve();
     f.cleanup();
   }
 });
 
 test('cancelled Codex context RPC retains one slot until its late ACK and never accumulates native reads', async () => {
-  const f = await fixture(),
-    released = Promise.withResolvers<void>();
-  let calls = 0,
-    closed = 0;
+  const f = await fixture();
+  const released = Promise.withResolvers<void>();
+  let calls = 0;
+  let closed = 0;
   const rpc = {
     close() {
       closed++;
@@ -519,8 +617,12 @@ test('cancelled Codex context RPC retains one slot until its late ACK and never 
     released.resolve();
     await Bun.sleep(0);
     expect(
-      (await codexContextApi(f.m, f.s, rpc).history({ limit: 1 }, AbortSignal.timeout(100)))
-        .entries,
+      (
+        await codexContextApi(f.m, f.s, rpc).history(
+          { limit: 1 },
+          AbortSignal.timeout(100),
+        )
+      ).entries,
     ).toEqual([]);
     expect(calls).toBe(2);
     expect(closed).toBe(0);
@@ -543,12 +645,12 @@ const closedBeforeTheRead = (pump: NativeContextPump) =>
   ]);
 
 test('single background context pump leaves heartbeat and approval usable during a stalled history read', async () => {
-  const f = await fixture(),
-    released = Promise.withResolvers<void>();
-  let historyCalls = 0,
-    heartbeats = 0,
-    approvals = 0,
-    closed = 0;
+  const f = await fixture();
+  const released = Promise.withResolvers<void>();
+  let historyCalls = 0;
+  let heartbeats = 0;
+  let approvals = 0;
+  let closed = 0;
   const errors: unknown[] = [];
   const rpc = {
     close() {
@@ -580,7 +682,13 @@ test('single background context pump leaves heartbeat and approval usable during
       error: null,
     });
     const run = (signal: AbortSignal) =>
-      applyContextCommands(f.m, f.s, f.generation, codexContextApi(f.m, f.s, rpc), signal);
+      applyContextCommands(
+        f.m,
+        f.s,
+        f.generation,
+        codexContextApi(f.m, f.s, rpc),
+        signal,
+      );
     expect(pump.start(AbortSignal.timeout(5_000), run)).toBeUndefined();
     expect(historyCalls).toBe(1);
     const status = new OwnedCodexStatusWriter(f.m, f.s.name);
@@ -609,27 +717,27 @@ test('single background context pump leaves heartbeat and approval usable during
 });
 
 test('OpenCode owner pump keeps native status and permission RPC usable while history fetch is pending', async () => {
-  const f = await fixture(),
-    ready = Promise.withResolvers<void>(),
-    released = Promise.withResolvers<void>();
+  const f = await fixture();
+  const ready = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
   const session = makeSession({
     ...f.s,
     agent: 'opencode',
     runtime: 'native',
     nativeSession: { runtime: 'opencode', id: 'ses_context', version: '1.18.20' },
   });
-  let histories = 0,
-    statuses = 0,
-    approvals = 0;
-  const errors: unknown[] = [],
-    pump = new NativeContextPump((error) => errors.push(error));
+  let histories = 0;
+  let statuses = 0;
+  let approvals = 0;
+  const errors: unknown[] = [];
+  const pump = new NativeContextPump((error) => errors.push(error));
   const client = createOpencodeClient({
     baseUrl: 'http://native.invalid',
     throwOnError: true,
     fetch: Object.assign(
       async (input: string | Request | URL) => {
-        const request = input instanceof Request ? input : new Request(String(input)),
-          path = new URL(request.url).pathname;
+        const request = input instanceof Request ? input : new Request(String(input));
+        const path = new URL(request.url).pathname;
         if (path.endsWith('/message')) {
           histories++;
           ready.resolve();

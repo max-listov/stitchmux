@@ -31,5 +31,14 @@ test('tmuxArgv without a socket → default socket (no -L), i.e. current prod be
 test('tmuxArgv with tmuxSocket → every call scoped to that socket via -L', () => {
   expect(
     tmuxArgv(cfg({ tmuxSocket: 'stitchmux-dev' }), 'new-session', '-d', '-s', 'dev-a'),
-  ).toEqual(['/bin/tmux', '-u', '-L', 'stitchmux-dev', 'new-session', '-d', '-s', 'dev-a']);
+  ).toEqual([
+    '/bin/tmux',
+    '-u',
+    '-L',
+    'stitchmux-dev',
+    'new-session',
+    '-d',
+    '-s',
+    'dev-a',
+  ]);
 });

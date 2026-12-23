@@ -38,8 +38,16 @@ describe('Antigravity CHECKPOINT compaction metrics and PLANNER_RESPONSE usage',
         output_tokens: 312,
         thinking: 'Checking state after compaction',
         tool_calls: [
-          { id: 'call-1', name: 'read_file', args: JSON.stringify({ Path: '/repo/a.ts' }) },
-          { id: 'call-2', name: 'read_file', args: JSON.stringify({ Path: '/repo/b.ts' }) },
+          {
+            id: 'call-1',
+            name: 'read_file',
+            args: JSON.stringify({ Path: '/repo/a.ts' }),
+          },
+          {
+            id: 'call-2',
+            name: 'read_file',
+            args: JSON.stringify({ Path: '/repo/b.ts' }),
+          },
         ],
       }),
     ];
@@ -58,7 +66,9 @@ describe('Antigravity CHECKPOINT compaction metrics and PLANNER_RESPONSE usage',
       durationMs: 45000,
     };
     expect(checkpoint?.compaction).toEqual(expectedCompaction);
-    expect(TranscriptCompactionSchema.parse(checkpoint?.compaction)).toEqual(expectedCompaction);
+    expect(TranscriptCompactionSchema.parse(checkpoint?.compaction)).toEqual(
+      expectedCompaction,
+    );
 
     const thinking = parsed.find((m) => m.kind === 'thinking');
     const calls = parsed.filter((m) => m.kind === 'tool_call');
@@ -251,7 +261,13 @@ describe('Antigravity CHECKPOINT compaction metrics and PLANNER_RESPONSE usage',
       });
 
       // Negative control 1: sliced window WITHOUT source.path never fabricates stepsSummarized = 2888.
-      const withoutPath = parseAntigravityTranscript(tailSlice, 2, undefined, undefined, 2);
+      const withoutPath = parseAntigravityTranscript(
+        tailSlice,
+        2,
+        undefined,
+        undefined,
+        2,
+      );
       expect(withoutPath.find((m) => m.id === 'agy-2888')?.compaction).toEqual({
         stepsSummarized: null,
         beforeTokens: 513884,
@@ -263,10 +279,19 @@ describe('Antigravity CHECKPOINT compaction metrics and PLANNER_RESPONSE usage',
       // Negative control 2: symlinked transcript path is rejected fail-closed (stepsSummarized: null).
       const symlinkPath = join(root, 'linked-transcript.jsonl');
       symlinkSync(transcriptPath, symlinkPath);
-      const withSymlink = parseAntigravityTranscript(tailSlice, 2, undefined, undefined, 2, {
-        path: symlinkPath,
-      });
-      expect(withSymlink.find((m) => m.id === 'agy-2888')?.compaction?.stepsSummarized).toBeNull();
+      const withSymlink = parseAntigravityTranscript(
+        tailSlice,
+        2,
+        undefined,
+        undefined,
+        2,
+        {
+          path: symlinkPath,
+        },
+      );
+      expect(
+        withSymlink.find((m) => m.id === 'agy-2888')?.compaction?.stepsSummarized,
+      ).toBeNull();
 
       // Negative control 3: trailing completed CHECKPOINT without next turn and RUNNING CHECKPOINT
       // leave unobserved fields null (never zero).

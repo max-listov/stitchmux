@@ -2,12 +2,17 @@ import { expect, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createOpencodeClient } from '@opencode-ai/sdk/v2/client';
-import { admitOpenCode, parseOpenCodeConfigModel } from '../src/agent/opencode/admission.ts';
+import { z } from 'zod';
+import {
+  admitOpenCode,
+  parseOpenCodeConfigModel,
+} from '../src/agent/opencode/admission.ts';
 import { applyOpenCodeInput } from '../src/agent/opencode/input.ts';
 import { OpenCodeProjection } from '../src/agent/opencode/projection.ts';
 import { readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
 import { readSelection } from '../src/runtime/selection.ts';
 import { ManagedRuntimeStatusWriter, managedRuntimeRoot } from '../src/runtime/status.ts';
+import { record } from './helpers/present.ts';
 import { makeMachine, makeSession, shortTempDir } from './helpers.ts';
 
 function fixture() {
@@ -44,13 +49,21 @@ test('lost native create response reconciles the reservation without a second PO
         posts++;
         return new Response('lost after commit', { status: 502 });
       }
-      return Response.json(new URL(request.url).pathname === '/session' ? [native] : native);
+      return Response.json(
+        new URL(request.url).pathname === '/session' ? [native] : native,
+      );
     },
   });
   const client = createOpencodeClient({ baseUrl: server.url.href, throwOnError: true });
   try {
     await expect(
-      admitOpenCode(m, initial, { client, version: '1.18.20' }, true, new AbortController().signal),
+      admitOpenCode(
+        m,
+        initial,
+        { client, version: '1.18.20' },
+        true,
+        new AbortController().signal,
+      ),
     ).rejects.toBeDefined();
     const resumed = await admitOpenCode(
       m,
@@ -82,15 +95,31 @@ test('missing or corrupt admission evidence refuses instead of spawning a replac
   const client = createOpencodeClient({ baseUrl: server.url.href, throwOnError: true });
   const path = join(managedRuntimeRoot(m, s), 'admission.json');
   try {
-    writeFileSync(path, JSON.stringify({ generation: s.registrationGeneration, nativeId: null }), {
-      mode: 0o600,
-    });
+    writeFileSync(
+      path,
+      JSON.stringify({ generation: s.registrationGeneration, nativeId: null }),
+      {
+        mode: 0o600,
+      },
+    );
     await expect(
-      admitOpenCode(m, initial, { client, version: '1.18.20' }, true, new AbortController().signal),
+      admitOpenCode(
+        m,
+        initial,
+        { client, version: '1.18.20' },
+        true,
+        new AbortController().signal,
+      ),
     ).rejects.toThrow('unambiguously');
     writeFileSync(path, '{invalid', { mode: 0o600 });
     await expect(
-      admitOpenCode(m, initial, { client, version: '1.18.20' }, true, new AbortController().signal),
+      admitOpenCode(
+        m,
+        initial,
+        { client, version: '1.18.20' },
+        true,
+        new AbortController().signal,
+      ),
     ).rejects.toThrow('invalid');
     expect(posts).toBe(0);
   } finally {
@@ -107,7 +136,10 @@ test('lost prompt ACK is proven by the exact native user record and never repost
     phase: 'queued',
     turnOptions: {
       revision: 0,
-      options: { runtime: 'opencode', model: { provider: 'provider-a', model: 'model-a' } },
+      options: {
+        runtime: 'opencode',
+        model: { provider: 'provider-a', model: 'model-a' },
+      },
     },
   } satisfies Parameters<typeof writeRuntimeInput>[2];
   await writeRuntimeInput(m, s, input);
@@ -160,7 +192,15 @@ test('parseOpenCodeConfigModel splits provider from multi-slash model IDs and re
     providerID: 'anthropic',
     id: 'claude-sonnet-4-20250514',
   });
-  for (const invalid of [undefined, '', '  ', 'no-slash', '/only-model', 'only-provider/', ' / ']) {
+  for (const invalid of [
+    undefined,
+    '',
+    '  ',
+    'no-slash',
+    '/only-model',
+    'only-provider/',
+    ' / ',
+  ]) {
     expect(parseOpenCodeConfigModel(invalid)).toBeNull();
   }
 });
@@ -179,8 +219,11 @@ test('admitOpenCode without modelSelection resolves OpenCode config default mode
         return Response.json({ model: 'openrouter/google/gemini-3-flash-preview' });
       }
       if (request.method === 'POST' && path === '/session') {
-        createBody = (await request.json()) as Record<string, unknown>;
-        storedModel = createBody.model as { id: string; providerID: string } | undefined;
+        createBody = record(await request.json());
+        storedModel = z
+          .looseObject({ id: z.string(), providerID: z.string() })
+          .optional()
+          .parse(createBody.model);
         return Response.json({
           id: 'ses_configured',
           directory: initial.dir,
@@ -263,7 +306,10 @@ test('admitOpenCode without modelSelection supports default_agent model and refu
     },
   });
   try {
-    const client = createOpencodeClient({ baseUrl: agentServer.url.href, throwOnError: true });
+    const client = createOpencodeClient({
+      baseUrl: agentServer.url.href,
+      throwOnError: true,
+    });
     const admitted = await admitOpenCode(
       first.m,
       initialAgent,
@@ -308,7 +354,10 @@ test('admitOpenCode without modelSelection supports default_agent model and refu
     },
   });
   try {
-    const client = createOpencodeClient({ baseUrl: emptyServer.url.href, throwOnError: true });
+    const client = createOpencodeClient({
+      baseUrl: emptyServer.url.href,
+      throwOnError: true,
+    });
     await expect(
       admitOpenCode(
         second.m,

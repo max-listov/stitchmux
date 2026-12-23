@@ -25,9 +25,9 @@ test('pane input cannot interleave with the classified chat paste+Enter queue', 
     // Models a client keystroke arriving after the final classifier sample. tmux accepts the
     // send-keys command, but the pane's input gate discards it before the atomic submission queue.
     expect(await sendKeysLiteral(m, name, 'human-marker')).toBe(true);
-    expect(await submitPasteBuffer(m, name, buffer, '11111111-1111-4111-8111-111111111111')).toBe(
-      true,
-    );
+    expect(
+      await submitPasteBuffer(m, name, buffer, '11111111-1111-4111-8111-111111111111'),
+    ).toBe(true);
     await Bun.sleep(100);
 
     const pane = await capturePane(m, name, 20);

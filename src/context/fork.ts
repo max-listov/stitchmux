@@ -32,7 +32,10 @@ export type NativeForkSource = z.infer<typeof NativeForkSourceSchema>;
 export type NativeForkIntent = z.infer<typeof IntentSchema>;
 const path = (m: MachineConfig, generation: string) =>
   join(m.stateDir, 'native-forks', `${z.uuid().parse(generation)}.json`);
-export function readNativeForkIntent(m: MachineConfig, s: Session): NativeForkIntent | null {
+export function readNativeForkIntent(
+  m: MachineConfig,
+  s: Session,
+): NativeForkIntent | null {
   if (!s.registrationGeneration) return null;
   const file = path(m, s.registrationGeneration);
   const row = readPrivateJson(file, IntentSchema);
@@ -49,7 +52,10 @@ export async function prepareNativeFork(
   const file = path(m, generation);
   const prior = readPrivateJson(file, IntentSchema);
   if (prior) {
-    if (JSON.stringify(prior.source) !== JSON.stringify(NativeForkSourceSchema.parse(source)))
+    if (
+      JSON.stringify(prior.source) !==
+      JSON.stringify(NativeForkSourceSchema.parse(source))
+    )
       throw new Error('Native fork source changed');
     return;
   }
@@ -57,7 +63,12 @@ export async function prepareNativeFork(
   await atomicWrite(
     file,
     JSON.stringify(
-      IntentSchema.parse({ destination: generation, source, state: 'reserved', nativeId: null }),
+      IntentSchema.parse({
+        destination: generation,
+        source,
+        state: 'reserved',
+        nativeId: null,
+      }),
     ),
     0o600,
   );

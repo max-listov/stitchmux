@@ -51,28 +51,28 @@ carries the information with one that carries none. Late events from retired con
 effect. A successful empty inventory removes rows; a failed observation retains last-known metadata
 but clears positive execution claims. Root changes invalidate the old source before reconnecting.
 
-## Native начало хода
+## Native turn start
 
-`turnState.turnId: string | null` — идентичность активного native turn;
-`turnState.startedAt: string | null` — его native Unix timestamp, преобразованный в ISO UTC.
-Оба поля обязательны. Начало может быть неизвестно при известном turnId; без turnId
-startedAt всегда null. `idle`, `unknown`, stale или unavailable очищают оба поля.
-Отсутствие начала не превращается в observedAt, updatedAt, время подключения или обнаружения.
+`turnState.turnId: string | null` — the identity of the active native turn;
+`turnState.startedAt: string | null` — its native Unix timestamp, converted to ISO UTC.
+Both fields are required. The start may be unknown while the turnId is known; without a turnId,
+startedAt is always null. `idle`, `unknown`, stale or unavailable clear both fields.
+A missing start is never turned into observedAt, updatedAt, the connection time or the discovery time.
 
-Для Codex 0.151.0 и новее reconciliation читает `thread/turns/list`: одна страница,
-`limit: 1`, `sortDirection: desc`, `itemsView: notLoaded`, без перехода по cursor.
-Только active внешние identities, не managed: максимум 64 metadata-запроса за проход,
-не более четырёх одновременно, внутри общего двухсекундного deadline и лимита 2 MiB.
-Ответ обязан подтвердить `itemsView: notLoaded` и пустые items. Неизвестный/старый runtime,
-непрочитанный turn или identity за пределом бюджета оставляют metadata null, не запрещая
-отдельно наблюдать native status. Чтение всей истории и thread/resume не используются.
+For Codex 0.151.0 and newer, reconciliation reads `thread/turns/list`: one page,
+`limit: 1`, `sortDirection: desc`, `itemsView: notLoaded`, with no cursor traversal.
+Only active external identities, not managed ones: at most 64 metadata requests per pass,
+no more than four at a time, within the shared two-second deadline and the 2 MiB limit.
+The response must confirm `itemsView: notLoaded` and empty items. An unknown/old runtime,
+an unread turn or an identity beyond the budget leave the metadata null, without preventing
+native status from being observed separately. Reading the whole history and thread/resume are not used.
 
-`turn/started` и `turn/completed` обновляют тот же snapshot; timestamp берётся только из
-native payload, никогда из времени получения события. Событие новее начала reconciliation
-приоритетнее ответа того прохода. При reconnect метаданные читаются заново: тот же native
-turn сохраняет свой настоящий старт, новый имеет другую identity и собственное начало.
-Обновление observedAt не начинает новый таймер. Fleet consumers получают эти поля внутри
-той же строки external snapshot и соединяют её по provider/machine/threadId.
+`turn/started` and `turn/completed` update the same snapshot; the timestamp is taken only from the
+native payload, never from the time the event was received. An event newer than the start of
+reconciliation takes priority over that pass's response. On reconnect the metadata is read again: the same native
+turn keeps its real start, a new one has a different identity and its own start.
+Updating observedAt does not start a new timer. Fleet consumers receive these fields inside
+the same external snapshot row and join it by provider/machine/threadId.
 
 No consumer read, subscription or reconnect causes a provider request, CLI spawn, pane capture or
 transcript scan. Daemon shutdown closes observer connections, not external provider processes.

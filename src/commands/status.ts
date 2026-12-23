@@ -1,40 +1,70 @@
 import { existsSync } from 'node:fs';
+import type { ProductBriefStatus } from 'stitchkit/products';
+import { machineConfigPath } from '../config/location.ts';
 import { loadMachineConfig } from '../config/machine.ts';
-import { DEFAULT_CONFIG_PATH } from '../config/paths.ts';
 import { readMonitoringStatus } from '../monitoring/read.ts';
 import type { MonitoringRowRead } from '../monitoring/schema.ts';
+import { runningDaemon } from '../release/restartDaemon.ts';
 import { PLATFORM } from '../util/home.ts';
 import { printLine } from '../util/stdout.ts';
 import { VERSION } from '../util/version.ts';
 import { daemonState } from './doctorChecks.ts';
 import { parseFlags } from './flags.ts';
 
-/** Lightweight local host probe without session enumeration, fleet hops, or daemon startup. */
-export interface BriefStatusReport {
-  version: string;
-  configured: boolean;
+/**
+ * What this installation says about itself, in the fields every product of the family answers with
+ * and a few of its own. It lists no session, reaches no other machine and starts no daemon.
+ */
+export interface BriefStatusReport extends ProductBriefStatus {
+  tool: 'stitchmux';
+  daemonVersion: string | null;
   rcPrefix: string | null;
-  daemonState: string;
   tmuxFound: boolean;
   claudeFound: boolean;
+  /** Why the state is not the whole truth: a configuration that does not load. */
+  problem: string | null;
 }
 
 export async function buildBriefStatus(): Promise<BriefStatusReport> {
-  const configPath = process.env.STITCHMUX_CONFIG ?? DEFAULT_CONFIG_PATH;
-  const configured = existsSync(configPath);
-  const m = loadMachineConfig();
-  const daemon = await daemonState(PLATFORM, m.bootLabel).catch(() => ({
-    manager: null,
-    state: 'unknown',
-  }));
-  return {
+  const status = {
+    tool: 'stitchmux',
     version: VERSION,
-    configured,
-    rcPrefix: configured ? m.rcPrefix : null,
-    daemonState: daemon.state,
-    tmuxFound: Boolean(m.tmuxBin && existsSync(m.tmuxBin)),
-    claudeFound: Boolean(m.claudeBin && existsSync(m.claudeBin)),
-  };
+    daemonVersion: null,
+    configured: existsSync(machineConfigPath()),
+    daemonState: 'unconfigured',
+    update: null,
+    rcPrefix: null,
+    tmuxFound: false,
+    claudeFound: false,
+    problem: null,
+  } satisfies BriefStatusReport;
+  try {
+    const m = loadMachineConfig();
+    const found = {
+      ...status,
+      tmuxFound: Boolean(m.tmuxBin && existsSync(m.tmuxBin)),
+      claudeFound: Boolean(m.claudeBin && existsSync(m.claudeBin)),
+    };
+    if (!status.configured) return found;
+    // The daemon's own snapshot says which version runs; without one, its manager says whether.
+    const daemonVersion = runningDaemon(m);
+    const isRunning =
+      daemonVersion !== null ||
+      (await daemonState(PLATFORM, m.bootLabel)).state === 'active';
+    return {
+      ...found,
+      daemonVersion,
+      daemonState: isRunning ? 'running' : 'stopped',
+      rcPrefix: m.rcPrefix,
+    };
+  } catch (error) {
+    // The exit code is 0 in every state: the line is how an application learns what is wrong.
+    return {
+      ...status,
+      daemonState: status.configured ? 'stopped' : 'unconfigured',
+      problem: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 /** The statusLine's own cost, as a number rather than an impression: it runs per session on every
@@ -43,7 +73,10 @@ export async function buildBriefStatus(): Promise<BriefStatusReport> {
 function renderLine(rows: readonly MonitoringRowRead[]): string {
   const measured = rows.filter((row) => row.statusLineRendersPerMinute !== null);
   if (measured.length === 0) return 'status-line: not measured yet';
-  const total = measured.reduce((sum, row) => sum + (row.statusLineRendersPerMinute ?? 0), 0);
+  const total = measured.reduce(
+    (sum, row) => sum + (row.statusLineRendersPerMinute ?? 0),
+    0,
+  );
   return `status-line ${total.toFixed(1)} renders/min across ${measured.length} session${measured.length === 1 ? '' : 's'}`;
 }
 
@@ -53,7 +86,7 @@ export async function cmdStatus(args: string[]): Promise<number> {
     const brief = await buildBriefStatus();
     const out = flags.bool('json')
       ? JSON.stringify(brief)
-      : `stitchmux ${brief.version} · ${brief.configured ? `rcPrefix=${brief.rcPrefix}` : 'unconfigured'} · daemon=${brief.daemonState} · tmux=${brief.tmuxFound ? 'ok' : 'missing'} · claude=${brief.claudeFound ? 'ok' : 'missing'}`;
+      : `stitchmux ${brief.version} · ${brief.configured ? `rcPrefix=${brief.rcPrefix}` : 'unconfigured'} · daemon=${brief.daemonState}${brief.daemonVersion === null || brief.daemonVersion === brief.version ? '' : ` (${brief.daemonVersion})`} · tmux=${brief.tmuxFound ? 'ok' : 'missing'} · claude=${brief.claudeFound ? 'ok' : 'missing'}${brief.problem === null ? '' : ` · ${brief.problem}`}`;
     await printLine(out);
     return 0;
   }

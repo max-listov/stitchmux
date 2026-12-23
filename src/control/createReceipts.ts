@@ -1,24 +1,27 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type { ProcessSandboxProbeResult } from 'stitchkit/agent-runtime/sandbox';
 import { z } from 'zod';
 import { stableJson } from '../agent/launch/launchInputs.ts';
 import { AgentKindSchema, AppNamespaceSchema } from '../chat/identitySchema.ts';
 import { SessionProfileBindingSchema } from '../config/antigravityProfileSchema.ts';
 import type { ResolvedControlLaunch } from '../config/launchRecipes.ts';
-import { LaunchRecipeMetadataRecordSchema, ModelSelectionSchema } from '../config/launchSchema.ts';
+import {
+  LaunchRecipeMetadataRecordSchema,
+  ModelSelectionSchema,
+} from '../config/launchSchema.ts';
 import { type NativeForkSource, NativeForkSourceSchema } from '../context/fork.ts';
 import { DelegationRecordSchema, DelegationRequestSchema } from '../delegation/schema.ts';
 import {
   type ApplicationPolicyMetadata,
   ApplicationPolicyMetadataRecordSchema,
-} from '../policy/schema.ts';
+} from '../policy/reference.ts';
 import { assertInferenceFreeCreate } from '../runtime/creation.ts';
 import { hasNativeRuntime, type RuntimeMode } from '../runtime/modes.ts';
 import {
   assertHostProcessSandboxAvailable,
   assertSandboxProbeAvailable,
-  type ProcessSandboxProbeResult,
   probeHostProcessSandbox,
 } from '../runtime/processSandbox.ts';
 import {
@@ -88,9 +91,9 @@ export const MAX_CREATE_RECEIPTS = 256;
 /** Idempotency retention window for settled create receipts (and orphaned pending rows). */
 export const CREATE_RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
 
-export const StoreSchema = z.array(CreateRowSchema).max(MAX_CREATE_RECEIPTS);
+const StoreSchema = z.array(CreateRowSchema).max(MAX_CREATE_RECEIPTS);
 
-export const storePath = (m: Pick<MachineConfig, 'stateDir'>) =>
+export const createReceiptsPath = (m: Pick<MachineConfig, 'stateDir'>) =>
   join(m.stateDir, 'control', 'create-requests.json');
 
 export const storeLockPath = (m: Pick<MachineConfig, 'stateDir'>) =>
@@ -106,7 +109,7 @@ export const requestLockPath = (m: Pick<MachineConfig, 'stateDir'>, requestId: s
 const createSessionKey = (name: string, generation: string) => `${name}\0${generation}`;
 
 function loadRawCreateReceipts(m: MachineConfig): CreateRow[] {
-  const path = storePath(m);
+  const path = createReceiptsPath(m);
   if (!existsSync(path)) return [];
   try {
     const stat = lstatSync(path);
@@ -121,7 +124,9 @@ function loadRawCreateReceipts(m: MachineConfig): CreateRow[] {
     }
     return StoreSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
   } catch {
-    throw refusals.errors.CORRUPT_STATE({ message: 'Create receipt store is unavailable' });
+    throw refusals.errors.CORRUPT_STATE({
+      message: 'Create receipt store is unavailable',
+    });
   }
 }
 
@@ -131,7 +136,7 @@ function loadRawCreateReceipts(m: MachineConfig): CreateRow[] {
  * - `failed`: only while `updatedAt` is within TTL;
  * - `pending`: while within TTL, or while its generation still has a pending/registered session.
  */
-export function pruneCreateReceipts(
+function pruneCreateReceipts(
   m: MachineConfig,
   rows: readonly CreateRow[],
   now = Date.now(),
@@ -143,7 +148,9 @@ export function pruneCreateReceipts(
       liveSessionKeys = new Set<string>();
       for (const session of loadSessions(m)) {
         if (session.registrationGeneration !== undefined) {
-          liveSessionKeys.add(createSessionKey(session.name, session.registrationGeneration));
+          liveSessionKeys.add(
+            createSessionKey(session.name, session.registrationGeneration),
+          );
         }
       }
     }
@@ -158,7 +165,8 @@ export function pruneCreateReceipts(
   };
   return rows.filter((row) => {
     const updatedAtMs = Date.parse(row.updatedAt);
-    const withinTtl = Number.isFinite(updatedAtMs) && now - updatedAtMs < CREATE_RECEIPT_TTL_MS;
+    const withinTtl =
+      Number.isFinite(updatedAtMs) && now - updatedAtMs < CREATE_RECEIPT_TTL_MS;
     if (row.status === 'complete') {
       return withinTtl && hasLiveSession(row);
     }
@@ -196,9 +204,16 @@ export function loadCreateReceipts(m: MachineConfig, now = Date.now()): CreateRo
   return pruneCreateReceipts(m, loadRawCreateReceipts(m), now);
 }
 
-export async function saveCreateReceipts(m: MachineConfig, rows: CreateRow[]): Promise<void> {
-  privateRuntimeDirectory(dirname(storePath(m)));
-  await atomicWrite(storePath(m), JSON.stringify(StoreSchema.parse(rows)), 0o600);
+export async function saveCreateReceipts(
+  m: MachineConfig,
+  rows: CreateRow[],
+): Promise<void> {
+  privateRuntimeDirectory(dirname(createReceiptsPath(m)));
+  await atomicWrite(
+    createReceiptsPath(m),
+    JSON.stringify(StoreSchema.parse(rows)),
+    0o600,
+  );
 }
 
 /** Prune expired and orphaned receipts on disk; returns the number of removed rows. */
@@ -207,7 +222,7 @@ export async function pruneStoredCreateReceipts(
   now = Date.now(),
   signal?: AbortSignal,
 ): Promise<number> {
-  if (!existsSync(storePath(m))) return 0;
+  if (!existsSync(createReceiptsPath(m))) return 0;
   return withLock(
     storeLockPath(m),
     async () => {
@@ -229,7 +244,7 @@ export async function clearCreateReceiptsForSession(
   session: Pick<Session, 'name' | 'registrationGeneration'>,
   signal?: AbortSignal,
 ): Promise<number> {
-  if (!existsSync(storePath(m))) return 0;
+  if (!existsSync(createReceiptsPath(m))) return 0;
   return withLock(
     storeLockPath(m),
     async () => {
@@ -295,7 +310,8 @@ export function normalizeWorkspace(path: string): string {
 export function matchingSession(m: MachineConfig, row: CreateRow): Session | null {
   return (
     loadSessions(m).find(
-      (session) => session.name === row.name && session.registrationGeneration === row.generation,
+      (session) =>
+        session.name === row.name && session.registrationGeneration === row.generation,
     ) ?? null
   );
 }
@@ -352,7 +368,9 @@ export async function preflightCreateInference(input: {
       delegation: input.delegation,
       modelSelection: input.modelSelection,
     },
-    sandboxVerdict === undefined ? {} : { processSandboxAvailable: sandboxVerdict.available },
+    sandboxVerdict === undefined
+      ? {}
+      : { processSandboxAvailable: sandboxVerdict.available },
   );
   return sandboxVerdict;
 }
@@ -395,7 +413,8 @@ export async function resolveCreateExecutionPolicy(input: {
   const requiresSandbox = sandbox !== undefined;
   if (
     sandbox !== undefined &&
-    (!hasNativeRuntime({ agent: input.agent, runtime: input.mode }) || input.agent === 'custom')
+    (!hasNativeRuntime({ agent: input.agent, runtime: input.mode }) ||
+      input.agent === 'custom')
   ) {
     throw refusals.errors.PRECONDITION_FAILED({
       message:
@@ -418,7 +437,10 @@ export async function resolveCreateExecutionPolicy(input: {
 }
 
 /** Verify the promoted session matches every durable identity/policy field recorded in its receipt. */
-export function assertCreateSessionMatchesReceipt(session: Session, row: CreateRow): void {
+export function assertCreateSessionMatchesReceipt(
+  session: Session,
+  row: CreateRow,
+): void {
   if (
     session.initialization !== row.initialization ||
     session.agent !== (row.runtime ?? 'codex') ||
@@ -429,12 +451,16 @@ export function assertCreateSessionMatchesReceipt(session: Session, row: CreateR
     session.envFile !== row.envFile ||
     stableJson(session.profile ?? null) !== stableJson(row.profile ?? null) ||
     stableJson(session.launchRecipe ?? null) !== stableJson(row.launchRecipe ?? null) ||
-    stableJson(session.modelSelection ?? null) !== stableJson(row.modelSelection ?? null) ||
+    stableJson(session.modelSelection ?? null) !==
+      stableJson(row.modelSelection ?? null) ||
     session.appNamespace !== row.appNamespace ||
     session.sandbox !== row.sandbox ||
-    stableJson(session.sandboxUnixSockets ?? null) !== stableJson(row.sandboxUnixSockets ?? null) ||
-    stableJson(session.resourceLimits ?? null) !== stableJson(row.resourceLimits ?? null) ||
-    stableJson(session.applicationPolicy ?? null) !== stableJson(row.applicationPolicy ?? null)
+    stableJson(session.sandboxUnixSockets ?? null) !==
+      stableJson(row.sandboxUnixSockets ?? null) ||
+    stableJson(session.resourceLimits ?? null) !==
+      stableJson(row.resourceLimits ?? null) ||
+    stableJson(session.applicationPolicy ?? null) !==
+      stableJson(row.applicationPolicy ?? null)
   ) {
     throw refusals.errors.CORRUPT_STATE({
       message: 'Managed create identity does not match its receipt',

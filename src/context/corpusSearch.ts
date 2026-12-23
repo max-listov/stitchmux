@@ -1,8 +1,9 @@
 import { createReadStream, statSync } from 'node:fs';
 import { createZstdDecompress } from 'node:zlib';
 import { getProvider } from '../agent/index.ts';
+import { isHarnessText } from '../agent/transcript/messageParts.ts';
 import { rec, str } from '../agent/transcript/normalize.ts';
-import { declaredProjectOnly, repositoryOf } from '../session/repository.ts';
+import { projectNames } from '../session/project.ts';
 import type { TranscriptKind, TranscriptMessage, TranscriptRole } from '../types.ts';
 import {
   type ConversationHits,
@@ -88,7 +89,8 @@ export async function* fileLines(
   let base = 1;
   let chars = 0;
   try {
-    for await (const chunk of stream as AsyncIterable<Buffer>) {
+    const chunks: AsyncIterable<Buffer> = stream;
+    for await (const chunk of chunks) {
       let from = 0;
       for (let at = chunk.indexOf(10); at !== -1; at = chunk.indexOf(10, from)) {
         const piece = chunk.subarray(from, at);
@@ -181,7 +183,10 @@ const arrived = (delivery: Pick<Delivery, 'receivedAt'>): number => {
 const earlier = (a: Delivery, b: Delivery): number =>
   arrived(a) - arrived(b) || a.seq - b.seq || a.address.localeCompare(b.address);
 
-type Marks<D extends Delivery> = { truncated: boolean; marks: { mark: string; deliveries: D[] }[] };
+type Marks<D extends Delivery> = {
+  truncated: boolean;
+  marks: { mark: string; deliveries: D[] }[];
+};
 
 /**
  * One list of receipts from several — the shares of one machine, or the machines of a fleet.
@@ -221,28 +226,16 @@ export function mergeReceipts<D extends Delivery & { machine?: string }>(
     }
     return { mark, deliveries: [...copies.values()].sort(earlier) };
   });
-  marks.sort(
-    (a, b) => earlier(a.deliveries[0] as D, b.deliveries[0] as D) || a.mark.localeCompare(b.mark),
+  marks.sort(({ mark: a, deliveries: [first] }, { mark: b, deliveries: [other] }) =>
+    first === undefined || other === undefined
+      ? 0
+      : earlier(first, other) || a.localeCompare(b),
   );
   return {
-    truncated: parts.some((part) => part?.truncated === true) || marks.length > RECEIPT_MARKS_MAX,
+    truncated:
+      parts.some((part) => part?.truncated === true) || marks.length > RECEIPT_MARKS_MAX,
     marks: marks.slice(0, RECEIPT_MARKS_MAX),
   };
-}
-
-/**
- * Text the harness put into the user's side of a conversation.
- *
- * A reminder, a hook's output, the notice that a background task ended and the summary a compacted
- * conversation restarts from all arrive as user messages, and none of them is the user. Counted as
- * the user they bury the few lines a person actually wrote — on this corpus most "user" records are
- * these. They are the harness speaking, so a search treats them as `system`.
- */
-const HARNESS_TEXT =
-  /^\s*(?:<\/?(?:system-reminder|local-command-|command-(?:name|message|args)|task-notification|bash-(?:input|stdout|stderr)|user-prompt-submit-hook|pasted_content|environment_context|user_instructions|turn_aborted|external_codex_apps_|image[ >])|# AGENTS\.md instructions|Caveat: The messages below|This session is being continued from a previous conversation|\[Request interrupted by user|Your response above was stopped by)/;
-
-export function isHarnessText(text: string | null): boolean {
-  return text !== null && HARNESS_TEXT.test(text);
 }
 
 /** Characters of a message an outline shows: enough to tell what was asked or answered. */
@@ -304,7 +297,8 @@ export async function searchStored(
     const candidates: { file: StoredFile; size: number }[] = [];
     for (const file of conversation.files) {
       const stat = fileSize(file.path);
-      const tooOld = query.since !== undefined && stat !== null && stat.mtimeMs < query.since;
+      const tooOld =
+        query.since !== undefined && stat !== null && stat.mtimeMs < query.since;
       // A Codex file's name carries when it was started, and nothing in it is older than that.
       const tooNew =
         query.until !== undefined && file.startMs !== null && file.startMs > query.until;
@@ -314,7 +308,7 @@ export async function searchStored(
     const newest = candidates.at(-1);
     if (newest === undefined) continue;
     const dir = conversation.dir ?? (await storedDir(newest.file));
-    const declared = await declaredProjectOnly(dir);
+    const declared = await projectNames(dir);
     const named =
       `${dir ?? ''} ${conversation.session ?? ''} ${declared.project ?? ''}`.toLowerCase();
     if (project !== undefined && !named.includes(project)) {
@@ -329,7 +323,6 @@ export async function searchStored(
       session: conversation.session,
       ofSession: conversation.ofSession,
       dir,
-      repository: await repositoryOf(dir),
       ...declared,
     };
     const parser = getProvider(conversation.provider);
@@ -377,7 +370,8 @@ export async function searchStored(
                 : { sender: senders(conversation.ofSession)(recorded) }),
             };
             const held = seen.get(ref.address);
-            if (held === undefined || earlier(delivery, held) < 0) seen.set(ref.address, delivery);
+            if (held === undefined || earlier(delivery, held) < 0)
+              seen.set(ref.address, delivery);
           }
           const hit: CorpusMatch = {
             ...ref,
@@ -411,7 +405,13 @@ export async function searchStored(
           }
         };
         for await (const { lines, base } of fileLines(file)) {
-          for (const parsed of parser.parse(lines, base, SEARCH_TEXT_LIMIT, undefined, base)) {
+          for (const parsed of parser.parse(
+            lines,
+            base,
+            SEARCH_TEXT_LIMIT,
+            undefined,
+            base,
+          )) {
             const message: TranscriptMessage =
               parsed.role === 'user' && isHarnessText(parsed.text)
                 ? { ...parsed, role: 'system' }
@@ -432,7 +432,8 @@ export async function searchStored(
             answer = null;
             keep(outlineOf(message), message);
           }
-          if (kept.length > query.limit * 4) kept = kept.sort(olderMatch).slice(-query.limit);
+          if (kept.length > query.limit * 4)
+            kept = kept.sort(olderMatch).slice(-query.limit);
         }
         if (answer !== null) keep(outlineOf(answer), answer);
       } catch {
@@ -450,7 +451,10 @@ export async function searchStored(
           receipts: mergeReceipts([
             {
               truncated: marksTruncated,
-              marks: [...marks].map(([mark, seen]) => ({ mark, deliveries: [...seen.values()] })),
+              marks: [...marks].map(([mark, seen]) => ({
+                mark,
+                deliveries: [...seen.values()],
+              })),
             },
           ]),
         }

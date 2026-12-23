@@ -15,10 +15,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { AntigravityOwner } from '../src/agent/antigravity/owner.ts';
+import { antigravitySummariesDbPath } from '../src/agent/antigravity/subagentDb.ts';
 import {
   antigravityChildTranscriptPath,
-  antigravitySummariesDbPath,
   checkAntigravitySleepChildren,
 } from '../src/agent/antigravity/subagents.ts';
 import { antigravityTranscriptPath } from '../src/agent/antigravity/transcript.ts';
@@ -27,11 +28,14 @@ import { encodeDir } from '../src/agent/claude/resume.ts';
 import { computeStamp } from '../src/agent/launch/launchStamp.ts';
 import { managedPeer } from '../src/chat/identity.ts';
 import { sessionsPath } from '../src/config/paths.ts';
-import { storePath as createReceiptsPath } from '../src/control/createReceipts.ts';
+import { createReceiptsPath } from '../src/control/createReceipts.ts';
 import { createControlSession } from '../src/control/lifecycle.ts';
 import { DelegationSchema } from '../src/delegation/schema.ts';
 import { discoverAntigravity } from '../src/external/antigravity.ts';
-import { readExternalContent, readExternalContentCapabilities } from '../src/external/content.ts';
+import {
+  readExternalContent,
+  readExternalContentCapabilities,
+} from '../src/external/content.ts';
 import { discoverExternal, discoverOne } from '../src/external/discover.ts';
 import { ExternalSessionSchema } from '../src/external/sessionSchema.ts';
 import { runtimeCapabilities } from '../src/runtime/capabilities.ts';
@@ -47,14 +51,21 @@ import {
 } from '../src/runtime/mcpOverlay.ts';
 import { SessionMcpServersSchema } from '../src/runtime/mcpOverlaySchema.ts';
 import { readRuntimeOwnership } from '../src/runtime/ownership.ts';
-import { ManagedRuntimeStatusWriter, readManagedRuntimeStatus } from '../src/runtime/status.ts';
+import {
+  ManagedRuntimeStatusWriter,
+  readManagedRuntimeStatus,
+} from '../src/runtime/status.ts';
 import { stopSessionHost } from '../src/session/host.ts';
 import { appendSession, writeSessionsUnlocked } from '../src/session/registry.ts';
-import { computeIdleAnchorMs, sleepIdleSessions } from '../src/session/sleep/autoSleep.ts';
+import {
+  computeIdleAnchorMs,
+  sleepIdleSessions,
+} from '../src/session/sleep/autoSleep.ts';
 import { loadDeclaredMcpSpecs } from '../src/session/sleep/mcpSpecs.ts';
-import { sleepSession, wakeSession } from '../src/session/sleep/operations.ts';
+import { sleepSession } from '../src/session/sleep/operations.ts';
 import { idleProof } from '../src/session/sleep/proof.ts';
 import { readSleep, sleepBlocksStart, writeSleep } from '../src/session/sleep/store.ts';
+import { wakeSession } from '../src/session/sleep/wake.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
 import { makeMachine, makeSession } from './helpers.ts';
@@ -179,7 +190,11 @@ describe('Part 1: per-session MCP overlay (0o600, isolation, zero leakage, deleg
       ],
       written,
     );
-    expect(merged.map((entry) => entry.name)).toEqual(['shared', 'host-only', 'local-stdio']);
+    expect(merged.map((entry) => entry.name)).toEqual([
+      'shared',
+      'host-only',
+      'local-stdio',
+    ]);
     expect(merged[0]).toMatchObject({
       type: 'http',
       name: 'shared',
@@ -188,9 +203,9 @@ describe('Part 1: per-session MCP overlay (0o600, isolation, zero leakage, deleg
     });
 
     // Wrong registrationGeneration is refused with IDENTITY_MISMATCH.
-    expect(() => readMcpOverlay(m, { ...s, registrationGeneration: crypto.randomUUID() })).toThrow(
-      /another registration/i,
-    );
+    expect(() =>
+      readMcpOverlay(m, { ...s, registrationGeneration: crypto.randomUUID() }),
+    ).toThrow(/another registration/i);
 
     // Permissive mode (0o644) is refused fail-closed.
     chmodSync(file, 0o644);
@@ -388,24 +403,35 @@ describe('Part 1: per-session MCP overlay (0o600, isolation, zero leakage, deleg
     const received = readFileSync(mcpLog, 'utf8')
       .trim()
       .split('\n')
-      .map(
-        (line) =>
-          JSON.parse(line) as {
-            mcpServers: Array<{
-              name: string;
-              url?: string;
-              headers?: Array<{ name: string; value: string }>;
-            }>;
-          },
+      .map((line) =>
+        z
+          .looseObject({
+            mcpServers: z.array(
+              z.looseObject({
+                name: z.string(),
+                url: z.string().optional(),
+                headers: z
+                  .array(z.looseObject({ name: z.string(), value: z.string() }))
+                  .optional(),
+              }),
+            ),
+          })
+          .parse(JSON.parse(line)),
       );
     expect(received).toHaveLength(2);
-    expect(received[0]?.mcpServers.map((s) => s.name)).toEqual(['host-base', 'space-mcp']);
+    expect(received[0]?.mcpServers.map((s) => s.name)).toEqual([
+      'host-base',
+      'space-mcp',
+    ]);
     expect(received[0]?.mcpServers[1]).toMatchObject({
       name: 'space-mcp',
       url: urlA,
       headers: [{ name: 'Authorization', value: `Bearer ${tokenA}` }],
     });
-    expect(received[1]?.mcpServers.map((s) => s.name)).toEqual(['host-base', 'space-mcp']);
+    expect(received[1]?.mcpServers.map((s) => s.name)).toEqual([
+      'host-base',
+      'space-mcp',
+    ]);
     expect(received[1]?.mcpServers[1]).toMatchObject({
       name: 'space-mcp',
       url: urlB,
@@ -460,9 +486,16 @@ describe('Part 1: per-session MCP overlay (0o600, isolation, zero leakage, deleg
               target: managedPeer(m.rcPrefix, parent),
               registrationGeneration: parent.registrationGeneration ?? '',
             },
-            policy: { access: 'read-only', readScope: 'host', workspace: root, network: false },
+            policy: {
+              access: 'read-only',
+              readScope: 'host',
+              workspace: root,
+              network: false,
+            },
           },
-          mcpServers: [{ type: 'http', name: 'forbidden', url: 'https://example.invalid/mcp' }],
+          mcpServers: [
+            { type: 'http', name: 'forbidden', url: 'https://example.invalid/mcp' },
+          ],
         },
         new AbortController().signal,
       ),
@@ -512,7 +545,9 @@ describe('Part 1: per-session MCP overlay (0o600, isolation, zero leakage, deleg
           target: managedPeer(m.rcPrefix, delegatedChild),
           registrationGeneration: delegatedChild.registrationGeneration ?? '',
           operationId: crypto.randomUUID(),
-          mcpServers: [{ type: 'http', name: 'forbidden', url: 'https://example.invalid/mcp' }],
+          mcpServers: [
+            { type: 'http', name: 'forbidden', url: 'https://example.invalid/mcp' },
+          ],
         },
         new AbortController().signal,
       ),
@@ -554,9 +589,9 @@ describe('Part 1: per-session MCP overlay (0o600, isolation, zero leakage, deleg
       m,
       session: claudeSession,
       sdk: {
-        query: (() => {
+        query: () => {
           throw new Error('unused');
-        }) as never,
+        },
       },
     });
     expect(cfg.mcpServers).toEqual({
@@ -624,16 +659,21 @@ describe('Part 1: per-session MCP overlay (0o600, isolation, zero leakage, deleg
       }),
     };
     applyOpenCodeMcpOverlayEnv(ocEnv, overlayServers);
-    const parsedOc = JSON.parse(ocEnv.OPENCODE_CONFIG_CONTENT ?? '{}') as {
-      theme: string;
-      mcp: Record<string, unknown>;
-    };
+    const parsedOc = z
+      .looseObject({ theme: z.string(), mcp: z.record(z.string(), z.unknown()) })
+      .parse(JSON.parse(ocEnv.OPENCODE_CONFIG_CONTENT ?? '{}'));
     expect(parsedOc.theme).toBe('dark');
-    expect(parsedOc.mcp.existing).toEqual({ type: 'remote', url: 'https://old.example.invalid' });
+    expect(parsedOc.mcp.existing).toEqual({
+      type: 'remote',
+      url: 'https://old.example.invalid',
+    });
     expect(parsedOc.mcp['space-http']).toEqual({
       type: 'remote',
       url: 'https://mcp.example.invalid/rpc',
-      headers: { Authorization: 'Bearer bearer-tok-secret', 'X-Space-Id': 'space-42-secret' },
+      headers: {
+        Authorization: 'Bearer bearer-tok-secret',
+        'X-Space-Id': 'space-42-secret',
+      },
       oauth: false,
       enabled: true,
     });
@@ -648,7 +688,9 @@ describe('Part 1: per-session MCP overlay (0o600, isolation, zero leakage, deleg
 
 describe('Part 2: Antigravity sleep/wake without tmux, owned-children fail-closed guard, and idle anchor', () => {
   test('Antigravity advertises sleep, records real providerPid + ownership, enforces WAL not_fully_idle/running/corrupt guards, sleeps cleanly, and rotates MCP on wake', async () => {
-    expect(runtimeCapabilities({ agent: 'antigravity', runtime: 'native' }).sleep).toBe(true);
+    expect(runtimeCapabilities({ agent: 'antigravity', runtime: 'native' }).sleep).toBe(
+      true,
+    );
 
     const f = antigravityFixture();
     dirs.push(f.dir);
@@ -664,7 +706,12 @@ describe('Part 2: Antigravity sleep/wake without tmux, owned-children fail-close
     const m: MachineConfig = {
       ...f.m,
       antigravityMcpServers: [
-        { name: 'host-stdio', command: '/usr/local/bin/host-mcp', args: ['--host'], env: [] },
+        {
+          name: 'host-stdio',
+          command: '/usr/local/bin/host-mcp',
+          args: ['--host'],
+          env: [],
+        },
       ],
     };
     await writeSessionsUnlocked(m, [session]);
@@ -675,7 +722,11 @@ describe('Part 2: Antigravity sleep/wake without tmux, owned-children fail-close
         url: 'https://v1.example.invalid/mcp',
         headers: [{ name: 'Authorization', value: 'Bearer v1-token' }],
       },
-      { name: 'overlay-stdio', command: '/usr/local/bin/overlay-mcp', args: ['--overlay'] },
+      {
+        name: 'overlay-stdio',
+        command: '/usr/local/bin/overlay-mcp',
+        args: ['--overlay'],
+      },
     ]);
 
     // loadDeclaredMcpSpecs includes BOTH antigravityMcpServers AND mcp-overlay.json stdio specs!
@@ -705,11 +756,15 @@ await runAntigravityProcess(m, session);
     writeFileSync(inputJson, JSON.stringify({ m, session }), { mode: 0o600 });
     // Spawn in its own process group (`detached: true`, matching DirectSessionHost) so
     // `idleProof`'s pgid scan never sweeps unrelated test-runner / `ps` children in this shard.
-    const rawOwner: ChildProcess = nodeSpawn(process.execPath, [runnerScript, inputJson], {
-      cwd: f.workspace,
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const rawOwner: ChildProcess = nodeSpawn(
+      process.execPath,
+      [runnerScript, inputJson],
+      {
+        cwd: f.workspace,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
     const ownerExited = new Promise<number | null>((resolve) => {
       rawOwner.once('exit', (code) => resolve(code));
     });
@@ -762,13 +817,29 @@ await runAntigravityProcess(m, session);
     `);
 
     // 1. Negative control: parent `not_fully_idle = 1` in active WAL -> refuses with `owned-children`!
-    upsertRow.run(nativeId, '', 0, 'CASCADE_RUN_STATUS_IDLE', 1, 0, '2026-11-28T04:00:00Z');
+    upsertRow.run(
+      nativeId,
+      '',
+      0,
+      'CASCADE_RUN_STATUS_IDLE',
+      1,
+      0,
+      '2026-11-28T04:00:00Z',
+    );
     const proofNotIdle = await idleProof(m, session);
     expect(proofNotIdle.eligible).toBe(false);
     expect(proofNotIdle.reason).toBe('owned-children');
 
     // 2. Negative control: parent idle (`not_fully_idle = 0`) but child subagent RUNNING -> refuses with `owned-children`!
-    upsertRow.run(nativeId, '', 0, 'CASCADE_RUN_STATUS_IDLE', 0, 0, '2026-11-28T04:00:01Z');
+    upsertRow.run(
+      nativeId,
+      '',
+      0,
+      'CASCADE_RUN_STATUS_IDLE',
+      0,
+      0,
+      '2026-11-28T04:00:01Z',
+    );
     upsertRow.run(
       childSubagentId,
       nativeId,
@@ -973,22 +1044,29 @@ await runAntigravityProcess(m, session);
     const mcpEvents = readFileSync(mcpLog, 'utf8')
       .trim()
       .split('\n')
-      .map(
-        (line) =>
-          JSON.parse(line) as {
-            method: string;
-            sessionId: string;
-            mcpServers: Array<{
-              name: string;
-              url?: string;
-              headers?: Array<{ name: string; value: string }>;
-            }>;
-          },
+      .map((line) =>
+        z
+          .looseObject({
+            method: z.string(),
+            sessionId: z.string(),
+            mcpServers: z.array(
+              z.looseObject({
+                name: z.string(),
+                url: z.string().optional(),
+                headers: z
+                  .array(z.looseObject({ name: z.string(), value: z.string() }))
+                  .optional(),
+              }),
+            ),
+          })
+          .parse(JSON.parse(line)),
       );
     const resumeEvent = mcpEvents.at(-1);
     expect(resumeEvent?.method).toMatch(/^session\/(?:resume|load)$/);
     expect(resumeEvent?.sessionId).toBe(nativeId);
-    expect(resumeEvent?.mcpServers.find((entry) => entry.name === 'space-mcp')).toMatchObject({
+    expect(
+      resumeEvent?.mcpServers.find((entry) => entry.name === 'space-mcp'),
+    ).toMatchObject({
       url: 'https://v2-rotated.example.invalid/mcp',
       headers: [{ name: 'Authorization', value: 'Bearer v2-rotated-token' }],
     });
@@ -1100,10 +1178,16 @@ await runAntigravityProcess(m, session);
     await writeStatus(null);
     const transcriptFile = antigravityTranscriptPath(s, m);
     if (transcriptFile === null) throw new Error('expected transcript path');
-    mkdirSync(join(dataDir, 'brain', nativeId, '.system_generated', 'logs'), { recursive: true });
-    writeFileSync(transcriptFile, `${JSON.stringify({ type: 'USER_INPUT', content: 'hi' })}\n`, {
-      mode: 0o600,
+    mkdirSync(join(dataDir, 'brain', nativeId, '.system_generated', 'logs'), {
+      recursive: true,
     });
+    writeFileSync(
+      transcriptFile,
+      `${JSON.stringify({ type: 'USER_INPUT', content: 'hi' })}\n`,
+      {
+        mode: 0o600,
+      },
+    );
     utimesSync(transcriptFile, new Date(twoMinutesAgo), new Date(twoMinutesAgo));
     const freshTranscriptReceipts = await sleepIdleSessions(m, {
       idleAfterMs: 30 * 60_000,
@@ -1217,8 +1301,12 @@ describe('Part 3: Antigravity read-only external discovery, external.history, an
 
     const writeAgyTranscript = (dataDir: string, id: string, records: unknown[]) => {
       const file = antigravityChildTranscriptPath(dataDir, id);
-      mkdirSync(join(dataDir, 'brain', id, '.system_generated', 'logs'), { recursive: true });
-      writeFileSync(file, `${records.map((r) => JSON.stringify(r)).join('\n')}\n`, { mode: 0o600 });
+      mkdirSync(join(dataDir, 'brain', id, '.system_generated', 'logs'), {
+        recursive: true,
+      });
+      writeFileSync(file, `${records.map((r) => JSON.stringify(r)).join('\n')}\n`, {
+        mode: 0o600,
+      });
       return file;
     };
 
@@ -1322,7 +1410,11 @@ describe('Part 3: Antigravity read-only external discovery, external.history, an
         agent: 'antigravity',
         runtime: 'native',
         registrationGeneration: MANAGED_UUID,
-        nativeSession: { runtime: 'antigravity', id: MANAGED_NATIVE_ID, version: '1.5.18' },
+        nativeSession: {
+          runtime: 'antigravity',
+          id: MANAGED_NATIVE_ID,
+          version: '1.5.18',
+        },
       }),
       makeSession({
         name: 'managed-claude-native',
@@ -1338,8 +1430,14 @@ describe('Part 3: Antigravity read-only external discovery, external.history, an
     try {
       // 1. Discovery spans default + named profiles and excludes managed nativeSession.id + its child.
       const discovered = discoverAntigravity(m);
-      expect(discovered.map((row) => row.threadId)).toEqual([EXT_DEFAULT, EXT_MISSING, EXT_WORK]);
-      expect(discoverExternal(m).filter((r) => r.provider === 'antigravity')).toEqual(discovered);
+      expect(discovered.map((row) => row.threadId)).toEqual([
+        EXT_DEFAULT,
+        EXT_MISSING,
+        EXT_WORK,
+      ]);
+      expect(discoverExternal(m).filter((r) => r.provider === 'antigravity')).toEqual(
+        discovered,
+      );
       expect(discoverOne(m, 'antigravity', EXT_WORK)?.dir).toBe(workspaceB);
       expect(discoverOne(m, 'antigravity', MANAGED_NATIVE_ID)).toBeNull();
       expect(discoverOne(m, 'antigravity', MANAGED_SUBAGENT_ID)).toBeNull();
@@ -1363,7 +1461,9 @@ describe('Part 3: Antigravity read-only external discovery, external.history, an
         usedTokens: 165,
         capabilities: { inspect: true, attemptAdopt: true, fork: false },
       });
-      expect(defaultRow?.lastMessage?.text).toBe('Each domain owns its schema and persistence.');
+      expect(defaultRow?.lastMessage?.text).toBe(
+        'Each domain owns its schema and persistence.',
+      );
 
       const workRow = discovered.find((r) => r.threadId === EXT_WORK);
       expect(workRow).toMatchObject({
@@ -1395,10 +1495,12 @@ describe('Part 3: Antigravity read-only external discovery, external.history, an
         new AbortController().signal,
       );
       expect(historyDefault.outcome).toBe('available');
-      expect(historyDefault.entries.map((e) => ({ role: e.role, text: e.text }))).toEqual([
-        { role: 'user', text: 'Explain the module boundary' },
-        { role: 'assistant', text: 'Each domain owns its schema and persistence.' },
-      ]);
+      expect(historyDefault.entries.map((e) => ({ role: e.role, text: e.text }))).toEqual(
+        [
+          { role: 'user', text: 'Explain the module boundary' },
+          { role: 'assistant', text: 'Each domain owns its schema and persistence.' },
+        ],
+      );
       const serialized = JSON.stringify(historyDefault);
       expect(serialized).not.toContain('SECRET_INTERNAL_THINKING');
       expect(serialized).not.toContain('SECRET_TOOL_OUTPUT');
@@ -1450,7 +1552,11 @@ describe('Part 3: Antigravity read-only external discovery, external.history, an
           readExternalContent(
             m,
             {
-              target: { provider: 'antigravity', machine: 'host-a', threadId: forbiddenAgyId },
+              target: {
+                provider: 'antigravity',
+                machine: 'host-a',
+                threadId: forbiddenAgyId,
+              },
               cursor: null,
               limit: 32,
             },

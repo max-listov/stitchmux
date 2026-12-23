@@ -5,7 +5,10 @@ import { lstatExists, readPrivate, writePrivateJson } from '../attachments/files
 import { chatPrincipalKey } from '../chat/identity.ts';
 import { type RefusalCode, refusals } from '../control/schema/refusals.ts';
 import { managedRuntimeRoot } from '../runtime/status.ts';
-import { clearRuntimeSteerState, clearStaleRuntimeSteerState } from '../runtime/steer.ts';
+import {
+  clearRuntimeSteerState,
+  clearStaleRuntimeSteerState,
+} from '../runtime/steerState.ts';
 import {
   privateRuntimeDirectory,
   readPrivateJsonGeneration,
@@ -47,7 +50,26 @@ export function readSteeringJournal(m: MachineConfig, s: Session): SteeringJourn
   }
 }
 
-export function writeSteeringJournal(m: MachineConfig, s: Session, journal: SteeringJournal): void {
+/** Which turn every operation that joined a running one joined. Empty when that is not on record:
+ *  the journal only tells the two apart, and a conversation is read without it too. */
+export function steeredTurns(m: MachineConfig, s: Session): ReadonlyMap<string, string> {
+  try {
+    return new Map(
+      readSteeringJournal(m, s).operations.map(({ receipt }) => [
+        receipt.operationId,
+        receipt.turnId,
+      ]),
+    );
+  } catch {
+    return new Map();
+  }
+}
+
+export function writeSteeringJournal(
+  m: MachineConfig,
+  s: Session,
+  journal: SteeringJournal,
+): void {
   try {
     const value = SteeringJournalSchema.parse(journal);
     if (Buffer.byteLength(JSON.stringify(value)) > STEERING_LIMITS.journalBytes)
@@ -58,7 +80,10 @@ export function writeSteeringJournal(m: MachineConfig, s: Session, journal: Stee
   }
 }
 
-export function steeringFingerprint(principal: ChatPrincipal, input: SteeringInput): string {
+export function steeringFingerprint(
+  principal: ChatPrincipal,
+  input: SteeringInput,
+): string {
   return createHash('sha256')
     .update(JSON.stringify([chatPrincipalKey(principal), input]))
     .digest('hex');
@@ -93,7 +118,8 @@ export function clearSteeringState(m: MachineConfig, s: Session): void {
 export function clearStaleSteeringState(m: MachineConfig, s: Session): boolean {
   const clearedRequest = clearStaleRuntimeSteerState(m, s);
   const currentGeneration = s.registrationGeneration;
-  if (currentGeneration === undefined || !hasStaleSteeringState(m, s)) return clearedRequest;
+  if (currentGeneration === undefined || !hasStaleSteeringState(m, s))
+    return clearedRequest;
   return (
     removePrivateJsonIf(
       join(managedRuntimeRoot(m, s), 'steering.json'),

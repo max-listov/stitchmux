@@ -1,5 +1,5 @@
 import type { ContentRecord } from '../../content/schema.ts';
-import { utf8ByteLength } from './nativeStreamWire.ts';
+import { utf8ByteLength } from '../../util/redactText.ts';
 
 export interface CompactedRecord {
   record: ContentRecord;
@@ -10,14 +10,18 @@ export interface CompactedRecord {
 export const keepNewest = <T>(items: readonly T[], count: number): T[] =>
   items.slice(items.length - count);
 
-export const keepOldest = <T>(items: readonly T[], count: number): T[] => items.slice(0, count);
+export const keepOldest = <T>(items: readonly T[], count: number): T[] =>
+  items.slice(0, count);
 
 // How many entries fit, found by halving rather than by dropping one at a time. The frame only
 // shrinks as entries are removed, so the answer is monotonic and a binary search is exact — and
 // the difference is not academic: shedding singly cost 4.5 SECONDS on a two-megabyte snapshot,
 // because each step re-serializes the whole thing. Nine measurements instead of four hundred and
 // twenty-four. Zero is returned without being probed; the caller checks the result.
-export function largestFitting(length: number, probe: (count: number) => boolean): number {
+export function largestFitting(
+  length: number,
+  probe: (count: number) => boolean,
+): number {
   let low = 0;
   let high = length;
   while (low < high) {
@@ -28,7 +32,10 @@ export function largestFitting(length: number, probe: (count: number) => boolean
   return low;
 }
 
-export function droppedSources(entries: readonly CompactedRecord[], keptCount: number): number {
+export function droppedSources(
+  entries: readonly CompactedRecord[],
+  keptCount: number,
+): number {
   let dropped = 0;
   for (let i = 0; i < entries.length - keptCount; i++) {
     dropped += entries[i]?.sourceCount ?? 0;
@@ -58,7 +65,9 @@ function recordBytes(text: string | null): number {
  * Entries are returned in ascending `sequence` order so newest-first shedding never drops a newer
  * item ahead of an older one.
  */
-export function compactContentRecords(records: readonly ContentRecord[]): CompactedRecord[] {
+export function compactContentRecords(
+  records: readonly ContentRecord[],
+): CompactedRecord[] {
   const compacted: CompactedRecord[] = [];
   const lastByKey = new Map<string, number>();
   for (const record of records) {

@@ -18,7 +18,9 @@ export function alignedLines(rows: string[][]): string[] {
   );
   return rows.map((row) =>
     row
-      .map((cell, column) => (column === row.length - 1 ? cell : cell.padEnd(width[column] ?? 0)))
+      .map((cell, column) =>
+        column === row.length - 1 ? cell : cell.padEnd(width[column] ?? 0),
+      )
       .join('  ')
       .trimEnd(),
   );

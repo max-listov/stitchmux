@@ -3,14 +3,16 @@ import { ApiError, StreamLineLimitError, StreamTruncatedLineError } from 'stitch
 import { classifyControlFailure } from '../control/client/errors.ts';
 import type { ControlNativeSnapshot } from '../control/schema/native.ts';
 import {
-  ControlNativeStreamRequestSchema,
   controlNativeStreamFrame,
   controlNativeStreamFrames,
+} from '../control/schema/nativeStreamContract.ts';
+import {
+  ControlNativeStreamRequestSchema,
   NativeStreamFrameUnrepresentable,
   readControlNativeStreamCursor,
   STITCHMUX_NATIVE_STREAM_HEARTBEAT_MS,
   STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES,
-} from '../control/schema/nativeStreamContract.ts';
+} from '../control/schema/nativeStreamWire.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import { createControlClient } from '../control/transport/client.ts';
 import { writeOut } from '../util/stdout.ts';
@@ -69,7 +71,9 @@ function parseStreamRequest(raw: string) {
   try {
     decoded = JSON.parse(raw);
   } catch {
-    throw refusals.errors.INVALID_INPUT({ message: 'Native stream input must be valid JSON' });
+    throw refusals.errors.INVALID_INPUT({
+      message: 'Native stream input must be valid JSON',
+    });
   }
   const parsed = ControlNativeStreamRequestSchema.safeParse(decoded);
   if (!parsed.success)
@@ -131,7 +135,9 @@ export async function cmdControlNativeStream(): Promise<number> {
   const client = createControlClient();
   let pending: Promise<IteratorResult<ControlNativeSnapshot>> | undefined;
   try {
-    const input = parseStreamRequest(await boundedStdin(STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES));
+    const input = parseStreamRequest(
+      await boundedStdin(STITCHMUX_NATIVE_STREAM_MAX_INPUT_BYTES),
+    );
     const resume = readControlNativeStreamCursor(input.cursor, input.target);
     const stream = await client.watchNative.withOptions(
       { target: input.target, cursor: resume },

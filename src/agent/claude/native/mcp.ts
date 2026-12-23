@@ -18,7 +18,9 @@ export interface ReportedMcpServer {
 
 const KNOWN = ['connected', 'failed', 'needs-auth', 'pending', 'disabled'] as const;
 
-export function nativeMcpServers(reported: readonly ReportedMcpServer[]): NativeMcpServer[] {
+export function nativeMcpServers(
+  reported: readonly ReportedMcpServer[],
+): NativeMcpServer[] {
   return reported.slice(0, 64).map((server) => {
     const status = KNOWN.find((value) => value === server.status) ?? 'unknown';
     return {

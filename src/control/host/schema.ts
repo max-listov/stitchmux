@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { ProfileDirectorySchema, ProfileNameSchema } from '../../config/claudeProfileSchema.ts';
+import {
+  ProfileDirectorySchema,
+  ProfileLabelSchema,
+  ProfileNameSchema,
+} from '../../config/claudeProfileSchema.ts';
 import { FleetAccountSchema } from '../../fleet/fleetSchema.ts';
 
 /** Bounded payload and reader limits for `watchAccounts` NDJSON snapshots. */
@@ -197,6 +201,8 @@ export type HostDoctorResult = z.infer<typeof HostDoctorResultSchema>;
 export const ProfileAgentSchema = z.enum(['claude', 'codex', 'antigravity']);
 export type ProfileAgent = z.infer<typeof ProfileAgentSchema>;
 
+/** `default` is the login the agent uses by itself, `machine` a directory the machine lists. A daemon of
+ *  0.110.0 or older may still answer with the last value. */
 export const ProfileSourceSchema = z.enum(['default', 'machine', 'claude-multiprofile']);
 export type ProfileSource = z.infer<typeof ProfileSourceSchema>;
 
@@ -211,6 +217,10 @@ export const ProfileEntrySchema = z.object({
   directory: z.string().nullable(),
   directoryExists: z.boolean(),
   email: z.string().nullable(),
+  /** How the profile is shown: a label given to it, else its account without the mail server. */
+  label: z.string().nullable().optional(),
+  /** The label was given by a person, and is not the account. */
+  ownLabel: z.boolean().optional(),
 });
 export type ProfileEntry = z.infer<typeof ProfileEntrySchema>;
 
@@ -267,6 +277,41 @@ export const ProfileCreateResultSchema = z.object({
   configFile: z.string(),
 });
 export type ProfileCreateResult = z.infer<typeof ProfileCreateResultSchema>;
+
+/** What a Claude profile is called. `label: null` shows its account again. */
+export const ProfileUpdateInputSchema = z
+  .object({
+    profile: ProfileNameSchema,
+    name: ProfileNameSchema.optional(),
+    label: ProfileLabelSchema.nullable().optional(),
+  })
+  .strict()
+  .refine((input) => input.name !== undefined || input.label !== undefined, {
+    message: 'Give a name, a label or both',
+  });
+export type ProfileUpdateInput = z.input<typeof ProfileUpdateInputSchema>;
+
+export const AccountPriceInputSchema = z
+  .object({
+    /** The account's id, `<provider>:<label>`, as `account.list` and `fleet.list` give it. */
+    account: z.string().min(1).max(320),
+    /** US dollars a month; null forgets what was said, and the plan's own price counts again. */
+    monthlyUsd: z.number().nonnegative().max(100_000).nullable(),
+  })
+  .strict();
+export type AccountPriceInput = z.input<typeof AccountPriceInputSchema>;
+
+export const AccountPriceResultSchema = z.object({
+  account: z.string(),
+  monthlyUsd: z.number().nonnegative().nullable(),
+});
+export type AccountPriceResult = z.infer<typeof AccountPriceResultSchema>;
+
+export const ProfileUpdateResultSchema = z.object({
+  profile: ProfileEntrySchema,
+  configFile: z.string(),
+});
+export type ProfileUpdateResult = z.infer<typeof ProfileUpdateResultSchema>;
 
 export const ProfileAuthStatusResultSchema = z.object({
   agent: ProfileAgentSchema,
@@ -408,9 +453,17 @@ export type ProfileSetProviderBinInput = z.input<typeof ProfileSetProviderBinInp
 
 export const ProfileSetProviderBinResultSchema = z.object({
   provider: HostProviderBinaryNameSchema,
-  configKey: z.enum(['claudeBin', 'codexBin', 'antigravityBin', 'opencodeBin', 'tmuxBin']),
+  configKey: z.enum([
+    'claudeBin',
+    'codexBin',
+    'antigravityBin',
+    'opencodeBin',
+    'tmuxBin',
+  ]),
   path: z.string().nullable(),
   version: z.string().nullable(),
   configFile: z.string(),
 });
-export type ProfileSetProviderBinResult = z.infer<typeof ProfileSetProviderBinResultSchema>;
+export type ProfileSetProviderBinResult = z.infer<
+  typeof ProfileSetProviderBinResultSchema
+>;

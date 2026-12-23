@@ -1,5 +1,8 @@
 import { dirname, join } from 'node:path';
-import { type DiagnosticJournal, DiagnosticJournalStatusSchema } from 'stitchkit/application';
+import {
+  type DiagnosticJournal,
+  DiagnosticJournalStatusSchema,
+} from 'stitchkit/application';
 import type { MachineConfig } from '../types.ts';
 import { atomicWrite } from '../util/atomic.ts';
 import { withLock } from '../util/lock.ts';
@@ -18,7 +21,10 @@ import { privateRuntimeDirectory } from './store.ts';
  * reused after a crash reboot is therefore not mistaken for the writer. A live owner, an owner
  * whose identity cannot be read and a lock from before identities were recorded all refuse;
  * journal data is never removed for recovery. */
-export async function openOwnedRuntimeJournal(m: MachineConfig, writer: RuntimeJournalWriter) {
+export async function openOwnedRuntimeJournal(
+  m: MachineConfig,
+  writer: RuntimeJournalWriter,
+) {
   const path = runtimeJournalPath(m, writer);
   privateRuntimeDirectory(join(m.stateDir, 'native-diagnostics'));
   privateRuntimeDirectory(dirname(path));
@@ -91,7 +97,11 @@ export async function openOwnedRuntimeJournal(m: MachineConfig, writer: RuntimeJ
       if (diagnosticFailure !== null) throw diagnosticFailure;
       if (Date.now() - lastStatus < 1000 || publishing) return;
       lastStatus = Date.now();
-      publishing = atomicWrite(`${path}.status.json`, JSON.stringify(journal.getStatus()), 0o600);
+      publishing = atomicWrite(
+        `${path}.status.json`,
+        JSON.stringify(journal.getStatus()),
+        0o600,
+      );
       try {
         await publishing;
       } finally {

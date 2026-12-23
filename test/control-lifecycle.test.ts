@@ -1,11 +1,13 @@
 import { expect, test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { managedPeer } from '../src/chat/identity.ts';
+import { archiveControlSession } from '../src/control/archive.ts';
 import {
   CREATE_RECEIPT_TTL_MS,
-  storePath as createReceiptsStorePath,
+  createReceiptsPath,
   fingerprint,
   loadCreateReceipts,
   MAX_CREATE_RECEIPTS,
@@ -13,7 +15,7 @@ import {
   pruneStoredCreateReceipts,
   settledCreateRequest,
 } from '../src/control/createReceipts.ts';
-import { archiveControlSession, createControlSession } from '../src/control/lifecycle.ts';
+import { createControlSession } from '../src/control/lifecycle.ts';
 import type { CreateManagedInput } from '../src/session/create.ts';
 import { removeRegisteredSession } from '../src/session/lifecycle.ts';
 import { loadSessions, writeSessionsUnlocked } from '../src/session/registry.ts';
@@ -110,12 +112,21 @@ test('control create request is durable and idempotent across a lost reply', asy
   );
   const replayed = await createControlSession(
     preExistingState,
-    { requestId: preExistingId, runtime: 'codex', name: 'preexisting', workspace, flags: [] },
+    {
+      requestId: preExistingId,
+      runtime: 'codex',
+      name: 'preexisting',
+      workspace,
+      flags: [],
+    },
     new AbortController().signal,
     create,
   );
   expect(replayed.duplicate).toBe(true);
-  expect(replayed.driverCapabilities).toMatchObject({ runtime: 'codex', delegation: true });
+  expect(replayed.driverCapabilities).toMatchObject({
+    runtime: 'codex',
+    delegation: true,
+  });
   expect(loadSessions(m)).toHaveLength(1);
   await expect(
     createControlSession(
@@ -126,7 +137,10 @@ test('control create request is durable and idempotent across a lost reply', asy
     ),
   ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
 
-  const secondState = makeMachine({ ...m, stateDir: shortTempDir('stitchmux-control-lost-') });
+  const secondState = makeMachine({
+    ...m,
+    stateDir: shortTempDir('stitchmux-control-lost-'),
+  });
   const lostId = crypto.randomUUID();
   const lost = async (_machine: typeof m, input: CreateManagedInput) => {
     const session = makeSession({
@@ -183,8 +197,6 @@ test('archive is exact, idempotent and keeps the canonical registry identity', a
 });
 
 test('a retry of a create that already finished is answered, not refused as busy', async () => {
-  const { mkdtempSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
   const root = mkdtempSync(join(tmpdir(), 'stitchmux-create-receipt-'));
   try {
     const m = makeMachine({ stateDir: root });
@@ -220,19 +232,25 @@ test('a retry of a create that already finished is answered, not refused as busy
     // Finished for an existing session within TTL: the receipt is durable evidence, and answering
     // from it does no work — which is what lets the retry skip an admission slot instead of being
     // told BUSY about a session that exists.
-    writeFileSync(path, JSON.stringify([{ ...row, status: 'complete' }]), { mode: 0o600 });
+    writeFileSync(path, JSON.stringify([{ ...row, status: 'complete' }]), {
+      mode: 0o600,
+    });
     expect(settledCreateRequest(m, requestId)).toBe(true);
     expect(settledCreateRequest(m, '66666666-6666-4666-8666-666666666666')).toBe(false);
     // Expired receipt is no longer settled (a retry will re-enter normal admission).
     const expiredAt = new Date(Date.now() - CREATE_RECEIPT_TTL_MS - 1_000).toISOString();
     writeFileSync(
       path,
-      JSON.stringify([{ ...row, status: 'complete', createdAt: expiredAt, updatedAt: expiredAt }]),
+      JSON.stringify([
+        { ...row, status: 'complete', createdAt: expiredAt, updatedAt: expiredAt },
+      ]),
       { mode: 0o600 },
     );
     expect(settledCreateRequest(m, requestId)).toBe(false);
     // Receipt whose session was removed is no longer settled either.
-    writeFileSync(path, JSON.stringify([{ ...row, status: 'complete' }]), { mode: 0o600 });
+    writeFileSync(path, JSON.stringify([{ ...row, status: 'complete' }]), {
+      mode: 0o600,
+    });
     await writeSessionsUnlocked(m, []);
     expect(settledCreateRequest(m, requestId)).toBe(false);
   } finally {
@@ -303,7 +321,7 @@ test('257th create succeeds after older sessions are removed or receipts expire 
   const orphanedRows = Array.from({ length: MAX_CREATE_RECEIPTS }, (_, i) =>
     makeStoredReceipt({ name: `gone-${i}`, workspace: normalizedWorkspace }),
   );
-  writeFileSync(createReceiptsStorePath(removedState), JSON.stringify(orphanedRows), {
+  writeFileSync(createReceiptsPath(removedState), JSON.stringify(orphanedRows), {
     mode: 0o600,
   });
   const stub1 = makeStubCreate(removedState);
@@ -318,7 +336,7 @@ test('257th create succeeds after older sessions are removed or receipts expire 
   expect(stub1.getCalls()).toBe(1);
   // Persisted file was compacted to just the new live receipt.
   const onDiskAfterRemoved = JSON.parse(
-    readFileSync(createReceiptsStorePath(removedState), 'utf8'),
+    readFileSync(createReceiptsPath(removedState), 'utf8'),
   );
   expect(onDiskAfterRemoved).toHaveLength(1);
   expect(onDiskAfterRemoved[0].requestId).toBe(freshRequestId);
@@ -361,7 +379,7 @@ test('257th create succeeds after older sessions are removed or receipts expire 
       updatedAt: expiredAt,
     }),
   );
-  writeFileSync(createReceiptsStorePath(expiredState), JSON.stringify(expiredRows), {
+  writeFileSync(createReceiptsPath(expiredState), JSON.stringify(expiredRows), {
     mode: 0o600,
   });
   const stub2 = makeStubCreate(expiredState);
@@ -373,7 +391,9 @@ test('257th create succeeds after older sessions are removed or receipts expire 
   );
   expect(afterExpiry.duplicate).toBe(false);
   expect(stub2.getCalls()).toBe(1);
-  expect(JSON.parse(readFileSync(createReceiptsStorePath(expiredState), 'utf8'))).toHaveLength(1);
+  expect(JSON.parse(readFileSync(createReceiptsPath(expiredState), 'utf8'))).toHaveLength(
+    1,
+  );
 });
 
 test('removing a registered session prunes its create receipt and capacity still guards 256 live receipts', async () => {
@@ -415,7 +435,7 @@ test('removing a registered session prunes its create receipt and capacity still
   );
   expect(loadCreateReceipts(rmState).map((r) => r.name)).toEqual(['keep-me', 'drop-me']);
   expect(await removeRegisteredSession(rmState, 'drop-me')).not.toBeNull();
-  const afterRmOnDisk = JSON.parse(readFileSync(createReceiptsStorePath(rmState), 'utf8'));
+  const afterRmOnDisk = JSON.parse(readFileSync(createReceiptsPath(rmState), 'utf8'));
   expect(afterRmOnDisk.map((r: { name: string }) => r.name)).toEqual(['keep-me']);
 
   // 2. pruneStoredCreateReceipts compacts a full 256-row store on startup without waiting for a create.
@@ -467,9 +487,11 @@ test('removing a registered session prunes its create receipt and capacity still
     }),
   ];
   expect(mixed).toHaveLength(MAX_CREATE_RECEIPTS);
-  writeFileSync(createReceiptsStorePath(startupState), JSON.stringify(mixed), { mode: 0o600 });
+  writeFileSync(createReceiptsPath(startupState), JSON.stringify(mixed), {
+    mode: 0o600,
+  });
   expect(await pruneStoredCreateReceipts(startupState)).toBe(254);
-  const keptOnDisk = JSON.parse(readFileSync(createReceiptsStorePath(startupState), 'utf8'));
+  const keptOnDisk = JSON.parse(readFileSync(createReceiptsPath(startupState), 'utf8'));
   expect(keptOnDisk.map((r: { name: string }) => r.name)).toEqual([
     'still-here',
     'in-flight-pending',
@@ -500,7 +522,9 @@ test('removing a registered session prunes its create receipt and capacity still
       threadId: s.uuid,
     }),
   );
-  writeFileSync(createReceiptsStorePath(fullLiveState), JSON.stringify(liveRows), { mode: 0o600 });
+  writeFileSync(createReceiptsPath(fullLiveState), JSON.stringify(liveRows), {
+    mode: 0o600,
+  });
   await expect(
     createControlSession(
       fullLiveState,
@@ -524,7 +548,7 @@ test('removing a registered session prunes its create receipt and capacity still
       updatedAt: failedAt,
     }),
   ];
-  writeFileSync(createReceiptsStorePath(fullLiveState), JSON.stringify(withOneFailed), {
+  writeFileSync(createReceiptsPath(fullLiveState), JSON.stringify(withOneFailed), {
     mode: 0o600,
   });
   const evictedCreated = await createControlSession(
@@ -541,11 +565,16 @@ test('removing a registered session prunes its create receipt and capacity still
         registrationGeneration: input.registrationGeneration,
         chatEnabled: true,
       });
-      await writeSessionsUnlocked(fullLiveState, [...loadSessions(fullLiveState), session]);
+      await writeSessionsUnlocked(fullLiveState, [
+        ...loadSessions(fullLiveState),
+        session,
+      ]);
       return session;
     },
   );
   expect(evictedCreated.duplicate).toBe(false);
   expect(loadCreateReceipts(fullLiveState)).toHaveLength(MAX_CREATE_RECEIPTS);
-  expect(loadCreateReceipts(fullLiveState).some((r) => r.name === 'failed-recent')).toBe(false);
+  expect(loadCreateReceipts(fullLiveState).some((r) => r.name === 'failed-recent')).toBe(
+    false,
+  );
 });

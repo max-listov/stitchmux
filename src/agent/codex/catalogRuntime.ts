@@ -7,6 +7,7 @@ import {
 } from 'stitchkit/agent-executor/codex';
 import { z } from 'zod';
 import type { ResolvedControlLaunch } from '../../config/launchRecipes.ts';
+import { processEnv } from '../../env.ts';
 import { privateRuntimeDirectory } from '../../runtime/store.ts';
 import type { MachineConfig } from '../../types.ts';
 import { atomicWrite } from '../../util/atomic.ts';
@@ -79,16 +80,20 @@ export async function withCodexCatalogRuntime<T>(
   read: (controls: CodexControlConnection) => Promise<T>,
 ): Promise<T> {
   signal.throwIfAborted();
-  if (!m.codexBin || !m.codexHome) throw new Error('Codex catalog runtime is not configured');
+  if (!m.codexBin || !m.codexHome)
+    throw new Error('Codex catalog runtime is not configured');
   const flags = ownedCodexFlags([...launch.flags, ...m.extraFlags]).server;
   const recipe = sessionEnvRecipe(
     { dir: cwd, ...(launch.envFile === undefined ? {} : { envFile: launch.envFile }) },
-    process.env,
-    process.env.NODE_ENV,
+    processEnv,
+    processEnv.NODE_ENV,
   );
-  if (recipe.refused.length) throw new Error('Catalog environment contains reserved names');
+  if (recipe.refused.length)
+    throw new Error('Catalog environment contains reserved names');
   sweepAbandonedCatalogRoots();
-  const root = mkdtempSync(join(CATALOG_ROOT_PARENT, `stitchmux-catalog-${process.pid}-`));
+  const root = mkdtempSync(
+    join(CATALOG_ROOT_PARENT, `stitchmux-catalog-${process.pid}-`),
+  );
   privateRuntimeDirectory(root);
   const socket = join(root, 'rpc.sock');
   let connection: CodexControlConnection | undefined;

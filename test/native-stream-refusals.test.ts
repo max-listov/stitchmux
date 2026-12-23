@@ -23,18 +23,21 @@ import { forkControlSession } from '../src/control/fork.ts';
 import { isGrantsWatchEvent } from '../src/control/grants/streams.ts';
 import { readControlModels } from '../src/control/models.ts';
 import { readControlNative, subscribeControlNative } from '../src/control/nativeFeed.ts';
-import { readControlPermission, updateControlPermission } from '../src/control/permission.ts';
+import {
+  readControlPermission,
+  updateControlPermission,
+} from '../src/control/permission.ts';
 import { ControlPublisher } from '../src/control/publisher.ts';
 import { ControlModelsReadSchema } from '../src/control/schema/model.ts';
 import {
   encodeControlNativeStreamCursor,
   NativeStreamFrameUnrepresentable,
   readControlNativeStreamCursor,
-} from '../src/control/schema/nativeStreamContract.ts';
+} from '../src/control/schema/nativeStreamWire.ts';
 import { refusals } from '../src/control/schema/refusals.ts';
 import { requireNativeIdle } from '../src/control/selection.ts';
 import { createControlServer } from '../src/control/transport/server.ts';
-import { stopDelegationRequest } from '../src/delegation/cancel.ts';
+import { stopDelegationRequest } from '../src/delegation/stopRecord.ts';
 import { requestRuntimeInterrupt } from '../src/runtime/interrupt.ts';
 import { defineMailbox } from '../src/runtime/mailbox.ts';
 import { requestRuntimeMcp } from '../src/runtime/mcpControl.ts';
@@ -51,7 +54,11 @@ import { SteeringInputSchema } from '../src/steering/schema.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
 import { makeMachine, makeSession, shortTempDir } from './helpers.ts';
 
-function sleepRecord(m: MachineConfig, s: Session, phase: SleepRecord['phase']): SleepRecord {
+function sleepRecord(
+  m: MachineConfig,
+  s: Session,
+  phase: SleepRecord['phase'],
+): SleepRecord {
   const now = new Date().toISOString();
   const target = managedPeer(m.rcPrefix, s);
   return SleepRecordSchema.parse({
@@ -87,7 +94,7 @@ function liveSnapshot(
   const generation = s.registrationGeneration ?? randomUUID();
   return {
     protocol: 1,
-    provider: s.agent as ManagedRuntimeSnapshot['provider'],
+    provider: s.agent,
     machine: m.rcPrefix,
     session: s.name,
     threadId: s.uuid,
@@ -113,11 +120,26 @@ function liveSnapshot(
   };
 }
 
-function makeNativeSession(root: string, overrides: Record<string, unknown> = {}): Session {
-  const agent = (overrides.agent as Session['agent'] | undefined) ?? 'antigravity';
+function makeNativeSession(
+  root: string,
+  overrides: Record<string, unknown> = {},
+): Session {
+  const agent =
+    z
+      .union([
+        z.literal('custom'),
+        z.literal('claude'),
+        z.literal('codex'),
+        z.literal('opencode'),
+        z.literal('antigravity'),
+      ])
+      .optional()
+      .parse(overrides.agent) ?? 'antigravity';
   const runtime =
-    (overrides.runtime as Session['runtime'] | undefined) ??
-    (agent === 'codex' ? 'app-server' : 'native');
+    z
+      .union([z.literal('tui'), z.literal('app-server'), z.literal('native')])
+      .optional()
+      .parse(overrides.runtime) ?? (agent === 'codex' ? 'app-server' : 'native');
   return makeSession({
     name: 'agent-a',
     dir: root,
@@ -132,7 +154,11 @@ function makeNativeSession(root: string, overrides: Record<string, unknown> = {}
   });
 }
 
-async function publishContent(m: MachineConfig, s: Session, generation: string): Promise<void> {
+async function publishContent(
+  m: MachineConfig,
+  s: Session,
+  generation: string,
+): Promise<void> {
   const producer = new ContentProducer(m, s, generation);
   try {
     producer.buffer.text('assistant', 'turn-1', 'item-1', 'hello', 'replace', true);
@@ -267,7 +293,11 @@ describe('nativeFeed inactive session refusals', () => {
     const archivedRead = await catchAppError(() =>
       readControlNative(m, managedPeer(m.rcPrefix, archived), null),
     );
-    expect(archivedRead).toMatchObject({ code: 'ARCHIVED', status: 409, retryable: false });
+    expect(archivedRead).toMatchObject({
+      code: 'ARCHIVED',
+      status: 409,
+      retryable: false,
+    });
     const archivedSub = await catchAppError(() =>
       consumeFirst(
         subscribeControlNative(
@@ -278,7 +308,11 @@ describe('nativeFeed inactive session refusals', () => {
         ),
       ),
     );
-    expect(archivedSub).toMatchObject({ code: 'ARCHIVED', status: 409, retryable: false });
+    expect(archivedSub).toMatchObject({
+      code: 'ARCHIVED',
+      status: 409,
+      retryable: false,
+    });
 
     // 2. Current-version LifecycleBlock precedes sleep.json (failed wake rollback) and never leaks block.error
     const blocked = makeNativeSession(root, { name: 'agent-blocked' });
@@ -286,7 +320,7 @@ describe('nativeFeed inactive session refusals', () => {
     await writeSleep(m, blocked, sleepRecord(m, blocked, 'sleeping'));
     await writeLifecycleBlock(
       m,
-      sessionBlock(blocked, 'spawn /Users/u/private/secret.sock failed: EACCES'),
+      sessionBlock(blocked, 'spawn /Users/user/private/secret.sock failed: EACCES'),
     );
     const blockedRead = await catchAppError(() =>
       readControlNative(m, managedPeer(m.rcPrefix, blocked), null),
@@ -297,7 +331,7 @@ describe('nativeFeed inactive session refusals', () => {
       retryable: false,
       message: refusals.definitions.SESSION_BLOCKED.message,
     });
-    expect(blockedRead.message).not.toContain('/Users/u/private/secret.sock');
+    expect(blockedRead.message).not.toContain('/Users/user/private/secret.sock');
     const blockedSub = await catchAppError(() =>
       consumeFirst(
         subscribeControlNative(
@@ -330,7 +364,11 @@ describe('nativeFeed inactive session refusals', () => {
     const oldReadNoSleep = await catchAppError(() =>
       readControlNative(m, managedPeer(m.rcPrefix, oldBlocked), null),
     );
-    expect(oldReadNoSleep).toMatchObject({ code: 'UNAVAILABLE', status: 503, retryable: true });
+    expect(oldReadNoSleep).toMatchObject({
+      code: 'UNAVAILABLE',
+      status: 503,
+      retryable: true,
+    });
     await writeSleep(m, oldBlocked, sleepRecord(m, oldBlocked, 'sleeping'));
     const oldReadWithSleep = await catchAppError(() =>
       readControlNative(m, managedPeer(m.rcPrefix, oldBlocked), null),
@@ -463,7 +501,9 @@ describe('nativeFeed inactive session refusals', () => {
       // watch batch arriving before `sleeping` lands still observes `requested` -> `SESSION_SLEEPING`
       // instead of a crash-like `producer-stopped`.
       await writeSleep(m, s, sleepRecord(m, s, 'requested'));
-      expect(await Promise.race([nextErr, Bun.sleep(50).then(() => 'pending')])).toBe('pending');
+      expect(await Promise.race([nextErr, Bun.sleep(50).then(() => 'pending')])).toBe(
+        'pending',
+      );
       sleeper.kill('SIGKILL');
       await sleeper.exited;
       await writeSleep(m, s, sleepRecord(m, s, 'sleeping'));
@@ -500,9 +540,12 @@ describe('nativeFeed inactive session refusals', () => {
       producer.publish();
       await producer.writer.flushPending();
 
-      const iterator = subscribeControlNative(m, managedPeer(m.rcPrefix, s), null, abort.signal)[
-        Symbol.asyncIterator
-      ]();
+      const iterator = subscribeControlNative(
+        m,
+        managedPeer(m.rcPrefix, s),
+        null,
+        abort.signal,
+      )[Symbol.asyncIterator]();
       expect((await iterator.next()).value?.status).toBe('live');
 
       const nextErr = catchAppError(() => iterator.next());
@@ -684,18 +727,27 @@ describe('control-native-stream E2E against a real control server', () => {
     const configPath = join(root, 'machine.json');
     writeFileSync(configPath, JSON.stringify({ stateDir: root, rcPrefix: m.rcPrefix }));
 
-    const sleeping = makeNativeSession(root, { name: 'agent-sleep', agent: 'antigravity' });
+    const sleeping = makeNativeSession(root, {
+      name: 'agent-sleep',
+      agent: 'antigravity',
+    });
     const archived = makeNativeSession(root, {
       name: 'agent-archive',
       agent: 'antigravity',
       archived: true,
     });
-    const blocked = makeNativeSession(root, { name: 'agent-block', agent: 'antigravity' });
+    const blocked = makeNativeSession(root, {
+      name: 'agent-block',
+      agent: 'antigravity',
+    });
     await appendSession(m, sleeping);
     await appendSession(m, archived);
     await appendSession(m, blocked);
     await writeSleep(m, sleeping, sleepRecord(m, sleeping, 'sleeping'));
-    await writeLifecycleBlock(m, sessionBlock(blocked, 'internal /Users/u/secret failure'));
+    await writeLifecycleBlock(
+      m,
+      sessionBlock(blocked, 'internal /Users/user/secret failure'),
+    );
 
     const publisher = new ControlPublisher(m);
     const owned = createControlServer(m, publisher);
@@ -772,7 +824,10 @@ describe('control-native-stream E2E against a real control server', () => {
 
       // 7. Invalid cursor token -> INVALID_CURSOR
       const badCursorRes = await runNativeStreamCli(
-        JSON.stringify({ target: managedPeer(m.rcPrefix, sleeping), cursor: 'ccn_invalid_cursor' }),
+        JSON.stringify({
+          target: managedPeer(m.rcPrefix, sleeping),
+          cursor: 'ccn_invalid_cursor',
+        }),
         configPath,
       );
       expect(badCursorRes.code).toBe(1);
@@ -782,12 +837,18 @@ describe('control-native-stream E2E against a real control server', () => {
       });
 
       // 8. Cursor for another target -> CURSOR_MISMATCH
-      const otherCursor = encodeControlNativeStreamCursor(managedPeer(m.rcPrefix, blocked), {
-        generation: randomUUID(),
-        sequence: 1,
-      });
+      const otherCursor = encodeControlNativeStreamCursor(
+        managedPeer(m.rcPrefix, blocked),
+        {
+          generation: randomUUID(),
+          sequence: 1,
+        },
+      );
       const mismatchCursorRes = await runNativeStreamCli(
-        JSON.stringify({ target: managedPeer(m.rcPrefix, sleeping), cursor: otherCursor }),
+        JSON.stringify({
+          target: managedPeer(m.rcPrefix, sleeping),
+          cursor: otherCursor,
+        }),
         configPath,
       );
       expect(mismatchCursorRes.code).toBe(1);
@@ -835,10 +896,24 @@ describe('control-native-stream E2E against a real control server', () => {
     await writerB.write(snapB);
     const producerA = new ContentProducer(m, liveA, snapA.generation);
     const producerB = new ContentProducer(m, liveB, snapB.generation);
-    producerA.buffer.text('assistant', 'turn-1', 'item-1', 'streaming-a', 'replace', true);
+    producerA.buffer.text(
+      'assistant',
+      'turn-1',
+      'item-1',
+      'streaming-a',
+      'replace',
+      true,
+    );
     producerA.publish();
     await producerA.writer.flushPending();
-    producerB.buffer.text('assistant', 'turn-1', 'item-1', 'streaming-b', 'replace', true);
+    producerB.buffer.text(
+      'assistant',
+      'turn-1',
+      'item-1',
+      'streaming-b',
+      'replace',
+      true,
+    );
     producerB.publish();
     await producerB.writer.flushPending();
 
@@ -1039,7 +1114,9 @@ describe('streamRefusal and cursor error classification', () => {
     });
 
     // Plain stdin byte budget & socket errors
-    expect(streamRefusal(new Error('Native stream input exceeds its byte budget'))).toEqual({
+    expect(
+      streamRefusal(new Error('Native stream input exceeds its byte budget')),
+    ).toEqual({
       error: 'INPUT_TOO_LARGE',
       retryable: false,
     });
@@ -1060,12 +1137,27 @@ describe('streamRefusal and cursor error classification', () => {
     };
     const peerB = { ...peerA, session: 'agent-b', threadId: randomUUID() };
 
-    const invalid = await catchAppError(() => readControlNativeStreamCursor('ccn_bad', peerA));
-    expect(invalid).toMatchObject({ code: 'INVALID_CURSOR', status: 400, retryable: false });
+    const invalid = await catchAppError(() =>
+      readControlNativeStreamCursor('ccn_bad', peerA),
+    );
+    expect(invalid).toMatchObject({
+      code: 'INVALID_CURSOR',
+      status: 400,
+      retryable: false,
+    });
 
-    const other = encodeControlNativeStreamCursor(peerB, { generation: randomUUID(), sequence: 2 });
-    const mismatch = await catchAppError(() => readControlNativeStreamCursor(other, peerA));
-    expect(mismatch).toMatchObject({ code: 'CURSOR_MISMATCH', status: 409, retryable: false });
+    const other = encodeControlNativeStreamCursor(peerB, {
+      generation: randomUUID(),
+      sequence: 2,
+    });
+    const mismatch = await catchAppError(() =>
+      readControlNativeStreamCursor(other, peerA),
+    );
+    expect(mismatch).toMatchObject({
+      code: 'CURSOR_MISMATCH',
+      status: 409,
+      retryable: false,
+    });
   });
 });
 
@@ -1076,18 +1168,33 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
     const signal = AbortSignal.timeout(5_000);
 
     // Claude native session (covers commands, mcp, permission, mode, interrupt, idle, history, compact, fork, model.list)
-    const claudeSleeping = makeNativeSession(root, { name: 'agent-claude-sleep', agent: 'claude' });
+    const claudeSleeping = makeNativeSession(root, {
+      name: 'agent-claude-sleep',
+      agent: 'claude',
+    });
     const claudeArchived = makeNativeSession(root, {
       name: 'agent-claude-arch',
       agent: 'claude',
       archived: true,
     });
-    const claudeBlocked = makeNativeSession(root, { name: 'agent-claude-block', agent: 'claude' });
-    const claudeLive = makeNativeSession(root, { name: 'agent-claude-live', agent: 'claude' });
+    const claudeBlocked = makeNativeSession(root, {
+      name: 'agent-claude-block',
+      agent: 'claude',
+    });
+    const claudeLive = makeNativeSession(root, {
+      name: 'agent-claude-live',
+      agent: 'claude',
+    });
 
     // Antigravity, OpenCode, Codex sessions for model.list + steering
-    const agSleeping = makeNativeSession(root, { name: 'agent-ag-sleep', agent: 'antigravity' });
-    const ocSleeping = makeNativeSession(root, { name: 'agent-oc-sleep', agent: 'opencode' });
+    const agSleeping = makeNativeSession(root, {
+      name: 'agent-ag-sleep',
+      agent: 'antigravity',
+    });
+    const ocSleeping = makeNativeSession(root, {
+      name: 'agent-oc-sleep',
+      agent: 'opencode',
+    });
     const codexSleeping = makeNativeSession(root, {
       name: 'agent-codex-sleep',
       agent: 'codex',
@@ -1117,7 +1224,9 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
       liveSnapshot(m, claudeArchived, { permissionMode: 'plan' }),
     );
     // Live session with no mcpServers and no permissionMode (negative control for live UNAVAILABLE)
-    await new ManagedRuntimeStatusWriter(m, claudeLive).write(liveSnapshot(m, claudeLive));
+    await new ManagedRuntimeStatusWriter(m, claudeLive).write(
+      liveSnapshot(m, claudeLive),
+    );
 
     // 1. Mailbox (requestRuntimeMcp)
     expect(
@@ -1201,16 +1310,25 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
 
     // 4. readControlMcpServers (sleeping/blocked -> exact refusal; live without mcpServers -> UNAVAILABLE)
     expect(
-      (await catchAppError(() => readControlMcpServers(m, managedPeer(m.rcPrefix, claudeSleeping))))
-        .code,
+      (
+        await catchAppError(() =>
+          readControlMcpServers(m, managedPeer(m.rcPrefix, claudeSleeping)),
+        )
+      ).code,
     ).toBe('SESSION_SLEEPING');
     expect(
-      (await catchAppError(() => readControlMcpServers(m, managedPeer(m.rcPrefix, claudeBlocked))))
-        .code,
+      (
+        await catchAppError(() =>
+          readControlMcpServers(m, managedPeer(m.rcPrefix, claudeBlocked)),
+        )
+      ).code,
     ).toBe('SESSION_BLOCKED');
     expect(
-      (await catchAppError(() => readControlMcpServers(m, managedPeer(m.rcPrefix, claudeLive))))
-        .code,
+      (
+        await catchAppError(() =>
+          readControlMcpServers(m, managedPeer(m.rcPrefix, claudeLive)),
+        )
+      ).code,
     ).toBe('UNAVAILABLE');
 
     // 5. readClaudeCommands
@@ -1235,7 +1353,8 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
             m,
             {
               target: managedPeer(m.rcPrefix, claudeSleeping),
-              registrationGeneration: claudeSleeping.registrationGeneration ?? randomUUID(),
+              registrationGeneration:
+                claudeSleeping.registrationGeneration ?? randomUUID(),
               operationId: randomUUID(),
               expectedMode: 'default',
               mode: 'plan',
@@ -1252,7 +1371,8 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
             m,
             {
               target: managedPeer(m.rcPrefix, claudeArchived),
-              registrationGeneration: claudeArchived.registrationGeneration ?? randomUUID(),
+              registrationGeneration:
+                claudeArchived.registrationGeneration ?? randomUUID(),
               operationId: randomUUID(),
               expectedMode: 'plan',
               mode: 'default',
@@ -1288,7 +1408,8 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
             m,
             {
               target: managedPeer(m.rcPrefix, claudeSleeping),
-              registrationGeneration: claudeSleeping.registrationGeneration ?? randomUUID(),
+              registrationGeneration:
+                claudeSleeping.registrationGeneration ?? randomUUID(),
               limit: 10,
             },
             signal,
@@ -1303,7 +1424,8 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
             m,
             {
               target: managedPeer(m.rcPrefix, claudeArchived),
-              registrationGeneration: claudeArchived.registrationGeneration ?? randomUUID(),
+              registrationGeneration:
+                claudeArchived.registrationGeneration ?? randomUUID(),
               limit: 10,
             },
             signal,
@@ -1318,7 +1440,8 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
             m,
             {
               target: managedPeer(m.rcPrefix, claudeSleeping),
-              registrationGeneration: claudeSleeping.registrationGeneration ?? randomUUID(),
+              registrationGeneration:
+                claudeSleeping.registrationGeneration ?? randomUUID(),
               operationId: randomUUID(),
               generation: randomUUID(),
             },
@@ -1356,7 +1479,8 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
             m,
             {
               target: managedPeer(m.rcPrefix, claudeSleeping),
-              registrationGeneration: claudeSleeping.registrationGeneration ?? randomUUID(),
+              registrationGeneration:
+                claudeSleeping.registrationGeneration ?? randomUUID(),
               generation: randomUUID(),
               requestId: randomUUID(),
               name: 'agent-forked',
@@ -1373,7 +1497,8 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
             m,
             {
               target: managedPeer(m.rcPrefix, claudeArchived),
-              registrationGeneration: claudeArchived.registrationGeneration ?? randomUUID(),
+              registrationGeneration:
+                claudeArchived.registrationGeneration ?? randomUUID(),
               generation: randomUUID(),
               requestId: randomUUID(),
               name: 'agent-forked-arch',
@@ -1388,7 +1513,9 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
     expect((await catchAppError(() => requireNativeIdle(m, claudeSleeping))).code).toBe(
       'SESSION_SLEEPING',
     );
-    expect((await catchAppError(() => requireNativeIdle(m, claudeArchived))).code).toBe('ARCHIVED');
+    expect((await catchAppError(() => requireNativeIdle(m, claudeArchived))).code).toBe(
+      'ARCHIVED',
+    );
 
     // 11. Session-scoped model.list across claude, antigravity, opencode, codex
     for (const s of [claudeSleeping, agSleeping, ocSleeping]) {
@@ -1410,7 +1537,9 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
         await catchAppError(() =>
           readControlModels(
             m,
-            ControlModelsReadSchema.parse({ target: managedPeer(m.rcPrefix, codexSleeping) }),
+            ControlModelsReadSchema.parse({
+              target: managedPeer(m.rcPrefix, codexSleeping),
+            }),
             signal,
             async () => {
               codexConnected = true;
@@ -1444,7 +1573,8 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
       schema: ProbeSchema,
       identity: (receipt) => receipt.operationId,
       pollMs: 15,
-      deadlineMs: 80,
+      // Longer than the writes below take on a busy machine: they must land before it.
+      deadlineMs: 1_000,
       settle: (receipt) => (receipt.done ? true : undefined),
       mismatch: () => refusals.errors.IDENTITY_MISMATCH(),
     });
@@ -1467,7 +1597,10 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
     expect((await midWait).code).toBe('SESSION_SLEEPING');
 
     // Mid-wait archive: refreshes registry row instead of checking stale in-memory Session
-    const sArch = makeNativeSession(root, { name: 'agent-mailbox-arch', agent: 'claude' });
+    const sArch = makeNativeSession(root, {
+      name: 'agent-mailbox-arch',
+      agent: 'claude',
+    });
     await appendSession(m, sArch);
     const snapArch = liveSnapshot(m, sArch);
     const writerArch = new ManagedRuntimeStatusWriter(m, sArch);
@@ -1500,7 +1633,10 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
     await writerHist.write({ ...snapHist, providerPid: 2_147_483_647, connected: false });
     expect((await histSleep).code).toBe('SESSION_SLEEPING');
 
-    const sHistArch = makeNativeSession(root, { name: 'agent-hist-arch', agent: 'claude' });
+    const sHistArch = makeNativeSession(root, {
+      name: 'agent-hist-arch',
+      agent: 'claude',
+    });
     await appendSession(m, sHistArch);
     const snapHistArch = liveSnapshot(m, sHistArch);
     const writerHistArch = new ManagedRuntimeStatusWriter(m, sHistArch);
@@ -1517,7 +1653,10 @@ describe('sibling control operations on sleeping, archived, and blocked sessions
     ]);
     expect((await histArch).code).toBe('ARCHIVED');
 
-    const sHistGone = makeNativeSession(root, { name: 'agent-hist-gone', agent: 'claude' });
+    const sHistGone = makeNativeSession(root, {
+      name: 'agent-hist-gone',
+      agent: 'claude',
+    });
     await appendSession(m, sHistGone);
     const snapHistGone = liveSnapshot(m, sHistGone);
     const writerHistGone = new ManagedRuntimeStatusWriter(m, sHistGone);

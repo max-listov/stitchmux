@@ -12,7 +12,10 @@ export async function buildMonitoringReader(directory: string): Promise<void> {
   const bytes = await artifact.arrayBuffer();
   const hash = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
   await Bun.write(join(directory, 'monitoring-reader.js'), bytes);
-  await Bun.write(join(directory, 'monitoring-reader.sha256'), `${hash}  monitoring-reader.js\n`);
+  await Bun.write(
+    join(directory, 'monitoring-reader.sha256'),
+    `${hash}  monitoring-reader.js\n`,
+  );
 }
 
 if (import.meta.main) {

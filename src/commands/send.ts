@@ -1,5 +1,6 @@
 import { ADDRESS_ENV, SESSION_ENV } from '../agent/launch/identityEnv.ts';
 import { chatEnabledFor } from '../config/chat.ts';
+import { processEnv } from '../env.ts';
 import { selfAddress } from '../fleet/address.ts';
 import { forwardIfRemote } from '../fleet/forward.ts';
 import { typeKeys } from '../session/keys.ts';
@@ -16,20 +17,19 @@ export function looksLikeMessage(text: string, recipientChatEnabled: boolean): b
 }
 
 export async function cmdSend(
-  name: string | undefined,
+  address: string | undefined,
   keys: string[],
   opts: { internal?: boolean } = {},
 ): Promise<number> {
-  if (!name || keys.length === 0) {
+  if (!address || keys.length === 0) {
     console.log(
       'usage: stitchmux send <name> <keys...>   ·   <machine>:<name> for another fleet machine',
     );
     return 1;
   }
-  const fwd = await forwardIfRemote(name, 'send', keys);
+  const fwd = await forwardIfRemote(address, 'send', keys);
   if (fwd.done) return fwd.code;
-  const { session, m } = fwd;
-  name = session;
+  const { session: name, m } = fwd;
   const target = findSession(loadSessions(m), name);
   // The address first, and from the registry rather than from tmux. Without this the verdict was
   // right by accident: an unknown name fell through to typing into a pane that does not exist, and
@@ -44,8 +44,10 @@ export async function cmdSend(
     m,
     target,
     text,
-    process.env[ADDRESS_ENV] ??
-      (process.env[SESSION_ENV] === undefined ? 'cli' : selfAddress(m, process.env[SESSION_ENV])),
+    processEnv[ADDRESS_ENV] ??
+      (processEnv[SESSION_ENV] === undefined
+        ? 'cli'
+        : selfAddress(m, processEnv[SESSION_ENV])),
   );
   if (refused !== null) {
     // A session that is down is a state, said on stdout; a refusal is a mistake, said on stderr.

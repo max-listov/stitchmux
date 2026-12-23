@@ -8,5 +8,11 @@ export async function withSessionRegistryLock<T>(
   run: () => Promise<T>,
   signal?: AbortSignal,
 ): Promise<T> {
-  return withLock(sessionRegistryLockPath(m), run, 'session registry', LOCK_TIMEOUT_MS, signal);
+  return withLock(
+    sessionRegistryLockPath(m),
+    run,
+    'session registry',
+    LOCK_TIMEOUT_MS,
+    signal,
+  );
 }

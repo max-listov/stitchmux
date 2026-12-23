@@ -6,12 +6,12 @@ import { refusals } from '../control/schema/refusals.ts';
 import type { MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
 import {
+  EXTERNAL_CONTENT_LIMITS,
   ExternalContentCapabilitiesSchema,
   type ExternalContentReadSchema,
   type ExternalContentResult,
   ExternalContentResultSchema,
   type ExternalContentTarget,
-  EXTERNAL_CONTENT_LIMITS as limits,
 } from './contentSchema.ts';
 import {
   buildContentSnapshot,
@@ -26,7 +26,11 @@ import { ExternalStorageCompressedError, validateExternalPath } from './storage.
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const CursorSchema = z
-  .object({ identity: z.string(), snapshot: z.uuid(), end: z.number().int().nonnegative() })
+  .object({
+    identity: z.string(),
+    snapshot: z.uuid(),
+    end: z.number().int().nonnegative(),
+  })
   .strict();
 
 /** Read an immutable authored-text snapshot; never contact or start a provider writer. */
@@ -57,14 +61,19 @@ export async function readExternalContent(
         JSON.parse(Buffer.from(input.cursor, 'base64url').toString('utf8')),
       );
     } catch {
-      throw refusals.errors.INVALID_CURSOR({ message: 'External history cursor is invalid' });
+      throw refusals.errors.INVALID_CURSOR({
+        message: 'External history cursor is invalid',
+      });
     }
     if (cursor.identity !== identity)
-      throw refusals.errors.IDENTITY_MISMATCH({ message: 'External cursor identity differs' });
+      throw refusals.errors.IDENTITY_MISMATCH({
+        message: 'External cursor identity differs',
+      });
   }
   try {
     const source = await openExternalSource(m, input.target, signal);
-    if (source === 'absent') return { ...result, outcome: cursor ? 'stale' : 'history-absent' };
+    if (source === 'absent')
+      return { ...result, outcome: cursor ? 'stale' : 'history-absent' };
     if (source === 'changed') return { ...result, outcome: 'stale' };
     const { file, stat, path, root, earlierFiles } = source;
     try {
@@ -91,7 +100,7 @@ export async function readExternalContent(
         const entry = snapshot.entries[start - 1];
         if (!entry) break;
         const bytes = Buffer.byteLength(JSON.stringify(entry)) + 1;
-        if (entryBytes + bytes > limits.responseBytes - 8192) break;
+        if (entryBytes + bytes > EXTERNAL_CONTENT_LIMITS.responseBytes - 8192) break;
         entryBytes += bytes;
         start--;
       }
@@ -104,9 +113,9 @@ export async function readExternalContent(
         entries,
         nextCursor:
           start > 0
-            ? Buffer.from(JSON.stringify({ identity, snapshot: snapshot.id, end: start })).toString(
-                'base64url',
-              )
+            ? Buffer.from(
+                JSON.stringify({ identity, snapshot: snapshot.id, end: start }),
+              ).toString('base64url')
             : null,
         truncated:
           start > 0 ||
@@ -117,7 +126,7 @@ export async function readExternalContent(
         omittedRecords: snapshot.omitted,
         earlierFiles,
       });
-      if (Buffer.byteLength(JSON.stringify(page)) > limits.responseBytes)
+      if (Buffer.byteLength(JSON.stringify(page)) > EXTERNAL_CONTENT_LIMITS.responseBytes)
         throw refusals.errors.TOO_LARGE({
           message: 'External history response exceeds its byte budget',
         });
@@ -161,8 +170,8 @@ export async function readExternalContentCapabilities(
       outcome: page.outcome,
       source: 'provider-storage',
       projection: 'authored-text',
-      pageEntries: limits.entries,
-      sourceBytes: limits.sourceBytes,
+      pageEntries: EXTERNAL_CONTENT_LIMITS.entries,
+      sourceBytes: EXTERNAL_CONTENT_LIMITS.sourceBytes,
     },
     control: {
       message: unsupported,

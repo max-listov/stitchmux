@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { COMMANDS } from '../src/commands/help.ts';
+import { present } from './helpers/present.ts';
 
 /**
  * The dispatch loads the command it is about to run, and nothing else.
@@ -27,24 +29,30 @@ const EAGER_BY_DESIGN = new Set([
   'stitchkit/process/bootstrap',
   './commands/help.ts',
   './commands/retired.ts',
+  './util/loadOnDemand.ts',
   './util/version.ts',
 ]);
 
 test('the CLI entry imports no command module eagerly', () => {
   const eager = [...ENTRY.matchAll(/^import .* from '([^']+)';$/gm)]
-    .map((match) => match[1] as string)
+    .map((match) => present(match[1], 'match[1]'))
     .filter((specifier) => !EAGER_BY_DESIGN.has(specifier));
   expect(eager).toEqual([]);
 });
 
 test('every dispatched command is reached through a dynamic import', () => {
   // The negative half: a case that calls a bare `cmdX(` is one that got its module eagerly. Any
-  // name matching `cmd*` must be reached through `(await import(...)).cmdX(`.
-  const calls = [...ENTRY.matchAll(/(\(await import\('[^']+'\)\)\.)?\b(cmd[A-Z]\w*)\(/g)];
+  // name matching `cmd*` must be reached through `(await loadOnDemand(() => import(...))).cmdX(`.
+  const written = ENTRY.replace(/\s+/g, '').replaceAll(',)', ')');
+  const calls = [
+    ...written.matchAll(
+      /(\(awaitloadOnDemand\(\(\)=>import\('[^']+'\)\)\)\.)?\b(cmd[A-Z]\w*)\(/g,
+    ),
+  ];
   expect(calls.length).toBeGreaterThan(30);
   const eagerCalls = calls
     .filter((match) => match[1] === undefined && match[2] !== 'cmdHelp')
-    .map((match) => match[2] as string);
+    .map((match) => present(match[2], 'match[2]'));
   expect(eagerCalls).toEqual([]);
 });
 
@@ -63,7 +71,6 @@ test('every dispatched command is reached through a dynamic import', () => {
  * noticed later.
  */
 test('every verb a person can type is in the help list', async () => {
-  const { COMMANDS } = await import('../src/commands/help.ts');
   const documented = new Set(COMMANDS.map((entry) => entry.verb));
   const ALIASES = new Map([
     ['ls', 'list'],
@@ -71,15 +78,22 @@ test('every verb a person can type is in the help list', async () => {
     ['remove', 'rm'],
   ]);
   const INTERNAL = new Set(['daemon', 'stop-hook', 'hook-status', 'status-line']);
-  const cases = [...ENTRY.matchAll(/case '([a-z0-9:-]+)':/g)].map((match) => match[1] as string);
+  const cases = [...ENTRY.matchAll(/case '([a-z0-9:-]+)':/g)].map((match) =>
+    present(match[1], 'match[1]'),
+  );
   expect(cases.length).toBeGreaterThan(30);
   const missing = cases.filter(
     (verb) =>
-      !documented.has(verb) && !INTERNAL.has(verb) && !ALIASES.has(verb) && !verb.startsWith('-'),
+      !documented.has(verb) &&
+      !INTERNAL.has(verb) &&
+      !ALIASES.has(verb) &&
+      !verb.startsWith('-'),
   );
   expect(missing).toEqual([]);
   // An alias is only exempt while the verb it stands for is documented.
   expect([...ALIASES.values()].filter((verb) => !documented.has(verb))).toEqual([]);
   // And the list does not name commands that do not exist: `stitchmux help` is read as an inventory.
-  expect(COMMANDS.map((entry) => entry.verb).filter((verb) => !cases.includes(verb))).toEqual([]);
+  expect(
+    COMMANDS.map((entry) => entry.verb).filter((verb) => !cases.includes(verb)),
+  ).toEqual([]);
 });

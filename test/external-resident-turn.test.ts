@@ -16,7 +16,9 @@ test('native turn start survives reconciliation and reconnect, independent of ob
   expect(first.sessions[0]?.turnState).toMatchObject(expected);
   expect(first.sessions[0]?.turnState.observedAt).not.toBe(expected.startedAt);
   await f.observer.refresh();
-  expect((await f.client['external.list']()).sessions[0]?.turnState).toMatchObject(expected);
+  expect((await f.client['external.list']()).sessions[0]?.turnState).toMatchObject(
+    expected,
+  );
   expect(f.state.turnRequests).toBe(2);
   f.state.broken = true;
   await f.observer.refresh();
@@ -30,7 +32,10 @@ test('native turn start survives reconciliation and reconnect, independent of ob
   const reconnected = await f.client['external.list']();
   expect(reconnected.generation).not.toBe(first.generation);
   expect(reconnected.sessions[0]?.turnState).toMatchObject(expected);
-  const expired = currentExternalStatus(reconnected, Date.parse(reconnected.expiresAt ?? '') + 1);
+  const expired = currentExternalStatus(
+    reconnected,
+    Date.parse(reconnected.expiresAt ?? '') + 1,
+  );
   expect(expired.sessions[0]?.turnState).toMatchObject({
     state: 'unknown',
     turnId: null,
@@ -65,18 +70,30 @@ test('native turn notifications beat an older read and never use event receipt t
     );
     return ExternalStatusSnapshotSchema.parse((await next).value).sessions[0]?.turnState;
   };
-  expect(await send('turn/started', { id: 'no-time', status: 'inProgress' })).toMatchObject({
+  expect(
+    await send('turn/started', { id: 'no-time', status: 'inProgress' }),
+  ).toMatchObject({
     turnId: 'no-time',
     startedAt: null,
   });
-  expect(await send('turn/completed', { id: 'no-time', status: 'completed' })).toMatchObject({
+  expect(
+    await send('turn/completed', { id: 'no-time', status: 'completed' }),
+  ).toMatchObject({
     state: 'idle',
     turnId: null,
     startedAt: null,
   });
   expect(
-    await send('turn/started', { id: 'new-turn', status: 'inProgress', startedAt: 1_787_900_100 }),
-  ).toMatchObject({ state: 'working', turnId: 'new-turn', startedAt: '2026-08-28T06:55:00.000Z' });
+    await send('turn/started', {
+      id: 'new-turn',
+      status: 'inProgress',
+      startedAt: 1_787_900_100,
+    }),
+  ).toMatchObject({
+    state: 'working',
+    turnId: 'new-turn',
+    startedAt: '2026-08-28T06:55:00.000Z',
+  });
   const next = stream.next();
   f.provider.publish(
     'native-status',

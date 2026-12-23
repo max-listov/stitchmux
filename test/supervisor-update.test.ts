@@ -45,7 +45,10 @@ async function world() {
   const launches = join(root, 'launches');
   // The stand-in agent: records that it was started, lives a moment, exits.
   const claude = join(root, 'claude');
-  writeFileSync(claude, `#!/bin/sh\necho started >> ${JSON.stringify(launches)}\nsleep 1\n`);
+  writeFileSync(
+    claude,
+    `#!/bin/sh\necho started >> ${JSON.stringify(launches)}\nsleep 1\n`,
+  );
   chmodSync(claude, 0o755);
   const tmux = join(root, 'tmux');
   writeFileSync(tmux, '#!/bin/sh\nexit 0\n');
@@ -67,19 +70,25 @@ async function world() {
   const bundle = join(root, 'stitchmux.js');
   await buildBundle(bundle);
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  for (const [key, value] of Object.entries(process.env))
+    if (value !== undefined) env[key] = value;
   env.STITCHMUX_CONFIG = config;
   env.STITCHMUX_STATE_DIR = stateDir;
   env.HOME = root;
   delete env.CLAUDE_CONFIG_DIR;
-  const supervisor = Bun.spawn([process.execPath, '--no-env-file', bundle, '_run', 'agent-a'], {
-    env,
-    cwd: dir,
-    stdout: 'ignore',
-    stderr: 'ignore',
-  });
+  const supervisor = Bun.spawn(
+    [process.execPath, '--no-env-file', bundle, '_run', 'agent-a'],
+    {
+      env,
+      cwd: dir,
+      stdout: 'ignore',
+      stderr: 'ignore',
+    },
+  );
   const count = () =>
-    existsSync(launches) ? readFileSync(launches, 'utf8').split('\n').filter(Boolean).length : 0;
+    existsSync(launches)
+      ? readFileSync(launches, 'utf8').split('\n').filter(Boolean).length
+      : 0;
   return { machine, bundle, supervisor, count };
 }
 
@@ -96,7 +105,10 @@ test('a supervisor whose bundle was replaced leaves after the agent exits, witho
   expect(await until(() => w.count() === 1, 15_000)).toBe(true);
   // An update: the file at the same path is replaced by a different one.
   appendFileSync(w.bundle, '\n// updated\n');
-  const code = await Promise.race([w.supervisor.exited, Bun.sleep(20_000).then(() => 'alive')]);
+  const code = await Promise.race([
+    w.supervisor.exited,
+    Bun.sleep(20_000).then(() => 'alive'),
+  ]);
   if (code === 'alive') w.supervisor.kill('SIGKILL');
   expect(code).toBe(0);
   expect(w.count()).toBe(1);
@@ -117,7 +129,10 @@ test('a bundle replaced while the supervisor waits out its back-off is noticed b
   // The agent lives 1 s and exits fast, so a back-off of seconds follows; replace the bundle inside it.
   await Bun.sleep(1_800);
   appendFileSync(w.bundle, '\n// updated during back-off\n');
-  const code = await Promise.race([w.supervisor.exited, Bun.sleep(20_000).then(() => 'alive')]);
+  const code = await Promise.race([
+    w.supervisor.exited,
+    Bun.sleep(20_000).then(() => 'alive'),
+  ]);
   if (code === 'alive') w.supervisor.kill('SIGKILL');
   expect(code).toBe(0);
   expect(w.count()).toBe(1);

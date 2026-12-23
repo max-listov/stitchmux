@@ -12,16 +12,21 @@ import { createAgentCodingTools } from 'stitchkit/agent-runtime/coding-tools';
 import { createHeadlessAgentHarness } from 'stitchkit/agent-runtime/harness';
 import { createBunSqliteAgentRuntimeStore } from 'stitchkit/agent-runtime/sqlite/bun';
 import { z } from 'zod';
+import { loadOnDemand } from '../src/util/loadOnDemand.ts';
 
 // A deterministic provider is deliberate: this qualifies the actual published engine/store and
 // real filesystem effects under lost acknowledgements and restart, not model availability.
 const toolsPath = process.argv[2];
-if (!toolsPath) throw new Error('Pass the peer-complete published StitchKit tools entrypoint');
-const loadedTools: Partial<typeof import('stitchkit/tools')> = await import(
-  pathToFileURL(toolsPath).href
+if (!toolsPath)
+  throw new Error('Pass the peer-complete published StitchKit tools entrypoint');
+// load-on-demand: the module to qualify is named on the command line.
+const loadedTools: Partial<typeof import('stitchkit/tools')> = await loadOnDemand(
+  () => import(pathToFileURL(toolsPath).href),
 );
 if (typeof loadedTools.mountAgentTools !== 'function') {
-  throw new Error(`Published tools entrypoint ${toolsPath} does not export mountAgentTools`);
+  throw new Error(
+    `Published tools entrypoint ${toolsPath} does not export mountAgentTools`,
+  );
 }
 const mountTools = loadedTools.mountAgentTools;
 const root = await mkdtemp(join(tmpdir(), 'stitchmux-harness-qualification-'));
@@ -35,7 +40,9 @@ const usage = {
   inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: 1, text: 1, reasoning: undefined },
 };
-const textStream = (text: string): Awaited<ReturnType<MockLanguageModelV4['doStream']>> => ({
+const textStream = (
+  text: string,
+): Awaited<ReturnType<MockLanguageModelV4['doStream']>> => ({
   stream: simulateReadableStream({
     chunks: [
       { type: 'text-start', id: 'answer' },
@@ -45,7 +52,9 @@ const textStream = (text: string): Awaited<ReturnType<MockLanguageModelV4['doStr
     ],
   }),
 });
-const writeStream = (path: string): Awaited<ReturnType<MockLanguageModelV4['doStream']>> => ({
+const writeStream = (
+  path: string,
+): Awaited<ReturnType<MockLanguageModelV4['doStream']>> => ({
   stream: simulateReadableStream({
     chunks: [
       {
@@ -198,7 +207,8 @@ try {
   const deniedResult = await deny.result;
   record(
     'denial-has-no-effect',
-    deniedResult.reason === 'success' && !(await Bun.file(join(root, 'denied.txt')).exists()),
+    deniedResult.reason === 'success' &&
+      !(await Bun.file(join(root, 'denied.txt')).exists()),
     { reason: deniedResult.reason },
   );
   const page = await owner.sqlite.conversations.messages({
@@ -206,10 +216,14 @@ try {
     limit: 2,
     direction: 'before',
   });
-  record('bounded-history-page', page.items.length === 2 && page.nextCursor !== undefined, {
-    messages: page.items.length,
-    hasMore: page.nextCursor !== undefined,
-  });
+  record(
+    'bounded-history-page',
+    page.items.length === 2 && page.nextCursor !== undefined,
+    {
+      messages: page.items.length,
+      hasMore: page.nextCursor !== undefined,
+    },
+  );
   await owner.close();
   owner = undefined;
   const lastModel = new MockLanguageModelV4({ doStream: [textStream('unexpected')] });

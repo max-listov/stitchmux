@@ -6,7 +6,7 @@ import {
   listAntigravityDescendantIds,
   resolveAntigravityRootIds,
 } from '../src/agent/antigravity/conversationLookup.ts';
-import { antigravitySummariesDbPath } from '../src/agent/antigravity/subagents.ts';
+import { antigravitySummariesDbPath } from '../src/agent/antigravity/subagentDb.ts';
 import {
   discoverAntigravityOne,
   resolveAntigravityProfileContexts,
@@ -20,7 +20,10 @@ import {
   profileThreadKey,
 } from '../src/external/antigravityWriters.ts';
 import type { ProcessSnapshot } from '../src/external/processes.ts';
-import { probeWritableFdsAsync, probeWritableFdsSync } from '../src/external/writableFds.ts';
+import {
+  probeWritableFdsAsync,
+  probeWritableFdsSync,
+} from '../src/external/writableFds.ts';
 import {
   createAdoptHarness,
   createFakeAgyBinary,
@@ -49,12 +52,23 @@ describe('Antigravity fail-closed edge cases and path canonicalization', () => {
     const ROOT_ID = 'cccc1111-1111-4111-8111-111111111111';
     const SUB_ID = 'cccc2222-2222-4222-8222-222222222222';
     insertConversation(db, { id: ROOT_ID, workspaceDir: root });
-    insertConversation(db, { id: SUB_ID, parentId: ROOT_ID, depth: 1, workspaceDir: root });
+    insertConversation(db, {
+      id: SUB_ID,
+      parentId: ROOT_ID,
+      depth: 1,
+      workspaceDir: root,
+    });
     db.close();
 
     // Absent DB distinguishes `absent` from `unreadable`.
-    expect(listAntigravityAncestorIds(absentDir, SUB_ID)).toEqual({ status: 'absent', ids: [] });
-    expect(listAntigravityDescendantIds(absentDir, ROOT_ID)).toEqual({ status: 'absent', ids: [] });
+    expect(listAntigravityAncestorIds(absentDir, SUB_ID)).toEqual({
+      status: 'absent',
+      ids: [],
+    });
+    expect(listAntigravityDescendantIds(absentDir, ROOT_ID)).toEqual({
+      status: 'absent',
+      ids: [],
+    });
     const absentRoots = resolveAntigravityRootIds(absentDir, [SUB_ID]);
     expect(absentRoots.status).toBe('absent');
     expect(absentRoots.roots.get(SUB_ID)).toBe(SUB_ID);
@@ -77,8 +91,12 @@ describe('Antigravity fail-closed edge cases and path canonicalization', () => {
     chmodSync(unreadableDbPath, 0o000);
     try {
       expect(listAntigravityAncestorIds(unreadableDir, SUB_ID).status).toBe('unreadable');
-      expect(listAntigravityDescendantIds(unreadableDir, ROOT_ID).status).toBe('unreadable');
-      expect(resolveAntigravityRootIds(unreadableDir, [SUB_ID]).status).toBe('unreadable');
+      expect(listAntigravityDescendantIds(unreadableDir, ROOT_ID).status).toBe(
+        'unreadable',
+      );
+      expect(resolveAntigravityRootIds(unreadableDir, [SUB_ID]).status).toBe(
+        'unreadable',
+      );
     } finally {
       chmodSync(unreadableDbPath, 0o600);
     }
@@ -132,7 +150,9 @@ describe('Antigravity fail-closed edge cases and path canonicalization', () => {
       [{ profile: 'default', threadId: ROOT_ID }],
       { rows: [], selfPid: 9999, env: { ANTIGRAVITY_CONVERSATION_ID: SUB_ID } },
     );
-    expect(bulkSelfCorrupt.get(profileThreadKey('default', ROOT_ID))?.evidence).toBe('unknown');
+    expect(bulkSelfCorrupt.get(profileThreadKey('default', ROOT_ID))?.evidence).toBe(
+      'unknown',
+    );
 
     // Single-thread discovery fails closed on corrupt DB.
     const m = makeMachine({
@@ -294,7 +314,9 @@ describe('Antigravity fail-closed edge cases and path canonicalization', () => {
     // Live OS FD holder detected through uncanonicalized symlinked dataDir + symlinked subdirs!
     const agyBin = createFakeAgyBinary(root, { logPath: join(root, 'canon.log') });
     const readyFile = join(root, 'canon-ready');
-    const holder = await spawnDetachedExternalHolder(harness, agyBin, readyFile, [lockFile]);
+    const holder = await spawnDetachedExternalHolder(harness, agyBin, readyFile, [
+      lockFile,
+    ]);
 
     const bulkSync = inspectAntigravityWriters(
       { antigravityBin: agyBin },
@@ -333,7 +355,9 @@ describe('Antigravity fail-closed edge cases and path canonicalization', () => {
       antigravityProfiles: { work: { dataDir: linkedData } },
     });
     const resolvedWork = resolveAntigravityProfileContexts(mDup, 'work');
-    expect(resolvedWork.target).toEqual([{ profile: 'work', dataDir: realpathSync(physicalData) }]);
+    expect(resolvedWork.target).toEqual([
+      { profile: 'work', dataDir: realpathSync(physicalData) },
+    ]);
 
     // Non-existent target.dataDir omitted from `all` still matches argv claim for target.profile!
     const missingDir = join(root, 'not-yet-created');

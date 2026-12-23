@@ -20,7 +20,9 @@ export function policySha256(value: string | Uint8Array): string {
 
 function contains(root: string, path: string): boolean {
   const child = relative(root, path);
-  return child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child);
+  return (
+    child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child)
+  );
 }
 
 function validatePath(policyId: string, roots: readonly string[], path: string): void {
@@ -52,9 +54,13 @@ export function readPolicySource(
 ): string {
   let fd: number | undefined;
   try {
-    if (resolve(source.path) !== source.path) policyUnavailable(policyId, 'non-canonical-source');
+    if (resolve(source.path) !== source.path)
+      policyUnavailable(policyId, 'non-canonical-source');
     validatePath(policyId, roots, source.path);
-    fd = openSync(source.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    fd = openSync(
+      source.path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
     const before = fstatSync(fd);
     if (!before.isFile() || before.size < 1 || before.size > MAX_POLICY_SOURCE_BYTES)
       policyUnavailable(policyId, 'invalid-source-type-or-size');
@@ -87,7 +93,10 @@ export function readPolicySource(
   } catch (error) {
     // Matched by prefix, because the message now carries the code that named the condition: an
     // equality check here would re-wrap an already precise refusal as `source-unavailable`.
-    if (error instanceof Error && error.message.startsWith('Application policy is unavailable'))
+    if (
+      error instanceof Error &&
+      error.message.startsWith('Application policy is unavailable')
+    )
       throw error;
     return policyUnavailable(policyId, 'source-unavailable');
   } finally {

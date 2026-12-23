@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { ChangedFileSchema } from '../agent/transcript/changedFiles.ts';
+import { StepSchema } from '../agent/transcript/step.ts';
+import { TranscriptLetterSchema } from '../chat/transcriptLetterSchema.ts';
 import { utf8ByteLength } from '../util/redactText.ts';
 
 export const TOOL_PAYLOAD_LIMITS = {
@@ -38,7 +41,10 @@ export const ToolObservationSchema = z
     title: z.string().max(TOOL_PAYLOAD_LIMITS.titleMaxChars).nullable().optional(),
     summary: z.string().max(TOOL_PAYLOAD_LIMITS.summaryMaxChars).nullable().optional(),
     kind: z.string().min(1).max(TOOL_PAYLOAD_LIMITS.kindMaxChars).nullable().optional(),
-    locations: z.array(ToolLocationSchema).max(TOOL_PAYLOAD_LIMITS.maxLocations).optional(),
+    locations: z
+      .array(ToolLocationSchema)
+      .max(TOOL_PAYLOAD_LIMITS.maxLocations)
+      .optional(),
     input: z
       .string()
       .max(TOOL_PAYLOAD_LIMITS.promptInputMaxBytes)
@@ -59,10 +65,17 @@ export const ToolObservationSchema = z
       .nullable()
       .optional(),
     outputTruncated: z.boolean().optional(),
+    /** What the call does, as `step` of a stored message says it. */
+    step: StepSchema.optional(),
+    /** The file an edit that ended well was asked for; the stored message has the diff. */
+    changes: z.array(ChangedFileSchema).optional(),
+    /** The letters this call sends, as `letters` of a stored message says them. */
+    letters: z.array(TranscriptLetterSchema).optional(),
   })
   .refine(
     (tool) =>
-      tool.lifecycle === 'completed' || (tool.outcome === 'unknown' && tool.exitCode === null),
+      tool.lifecycle === 'completed' ||
+      (tool.outcome === 'unknown' && tool.exitCode === null),
     'Nonterminal tool observation cannot claim an outcome',
   );
 export type ToolObservation = z.infer<typeof ToolObservationSchema>;
@@ -72,7 +85,9 @@ export function observedToolName(name: string | undefined): string | null {
   return parsed.success ? parsed.data : null;
 }
 
-export function toolHistoryStatus(tool: ToolObservation): 'inProgress' | 'completed' | 'unknown' {
+export function toolHistoryStatus(
+  tool: ToolObservation,
+): 'inProgress' | 'completed' | 'unknown' {
   return tool.lifecycle === 'pending' || tool.lifecycle === 'running'
     ? 'inProgress'
     : tool.lifecycle;

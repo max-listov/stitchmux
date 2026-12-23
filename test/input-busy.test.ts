@@ -25,7 +25,7 @@ test('empty composer → not busy (watching a pane must never block delivery)', 
 });
 
 test('typed-but-unsent text → busy (our Enter would send THEIR line)', () => {
-  expect(inputBusy(pane('❯ почини таймаут в toolkit tg_file'))).toBe(true);
+  expect(inputBusy(pane('❯ fix the timeout in toolkit tg_file'))).toBe(true);
   expect(inputBusy(pane('❯ {"ts":"2026-08-03T10:12:46.114Z","level":"info"'))).toBe(true);
 });
 
@@ -52,14 +52,14 @@ const DIM = (s: string) => `\u001b[2m${s}\u001b[0m`;
 const RESET = '\u001b[39m';
 
 test('a dim autosuggestion is NOT input — nobody typed it', () => {
-  expect(inputBusy(`${RESET}❯ ${DIM('доделай sp-blocks')}`)).toBe(false);
+  expect(inputBusy(`${RESET}❯ ${DIM('finish sp-blocks')}`)).toBe(false);
 });
 
 test('really typed text counts, and so does a half-typed line Claude is completing', () => {
-  expect(inputBusy(`${RESET}❯ настоящий ввод`)).toBe(true);
+  expect(inputBusy(`${RESET}❯ real input`)).toBe(true);
   // Shell-style: what you typed is plain, what Claude proposes is dim. Dropping dim RUNS rather than
   // asking "is the whole line dim" is what keeps this case right.
-  expect(inputBusy(`${RESET}❯ доде${DIM('лай sp-blocks')}`)).toBe(true);
+  expect(inputBusy(`${RESET}❯ fini${DIM('sh sp-blocks')}`)).toBe(true);
 });
 
 test('an empty composer is still empty however it is styled', () => {

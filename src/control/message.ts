@@ -8,7 +8,7 @@ import {
   requireCommunicationAuthorization,
   requireOriginatingBasis,
 } from '../chat/communicationAuthorization.ts';
-import { managedSenderRegistration } from '../chat/communicationBasis.ts';
+import { managedRegistration } from '../chat/communicationBasis.ts';
 import { buildEnvelope } from '../chat/compose.ts';
 import { isHeadlessHumanMessage } from '../chat/headlessHuman.ts';
 import { samePrincipal, sameTarget } from '../chat/identity.ts';
@@ -24,16 +24,16 @@ import { unknownMessageOrigin } from '../chat/originSchema.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { assertNoContextMutation } from '../context/store.ts';
 import { requireApplicationInput } from '../delegation/application.ts';
-import { delegationStopped } from '../delegation/cancel.ts';
-import { delegationRefused } from '../delegation/resolve.ts';
+import { delegationRefused } from '../delegation/refusal.ts';
+import { delegationStopped } from '../delegation/stopRecord.ts';
 import { withNativeAdmission } from '../runtime/admission.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import { loadSessions } from '../session/registry.ts';
 import { withSessionRegistryLock } from '../session/registryLock.ts';
-import { wakeSleepingSession } from '../session/sleep/operations.ts';
 import { clearStaleRegistrationStateIfActive } from '../session/sleep/reconcile.ts';
 import { readSleep } from '../session/sleep/store.ts';
+import { wakeSleepingSession } from '../session/sleep/wake.ts';
 import { readDeliveryHold } from '../session/status.ts';
 import type { ChatPrincipal, MachineConfig } from '../types.ts';
 import type { RemainingBudget } from './operations/refusal.ts';
@@ -56,14 +56,16 @@ export async function acceptControlMessage(
     input.origin,
     input.notification ?? 'conversation',
   );
-  requireCommunicationAuthorization(from, admittedOrigin, input.communicationAuthorization);
+  requireCommunicationAuthorization(
+    from,
+    admittedOrigin,
+    input.communicationAuthorization,
+  );
   const localSender = from.machine === m.rcPrefix;
-  const senderRegistration =
-    localSender &&
-    from.kind === 'managed' &&
-    input.communicationAuthorization?.basis === 'peer-letter'
-      ? managedSenderRegistration(m.rcPrefix, from, loadSessions(m))
-      : undefined;
+  const basis = input.communicationAuthorization?.basis;
+  const referenced =
+    localSender && (basis === 'peer-letter' || basis === 'thread-continuation');
+  const sessions = referenced ? loadSessions(m) : [];
   const communicationReceipt = requireOriginatingBasis(
     from,
     input.target,
@@ -71,7 +73,10 @@ export async function acceptControlMessage(
     // Only a caller whose records live here can have a reference resolved against them.
     localSender ? localMessageLookup(m) : null,
     input.task,
-    senderRegistration,
+    {
+      sender: managedRegistration(m.rcPrefix, from, sessions),
+      recipient: managedRegistration(m.rcPrefix, input.target, sessions),
+    },
   );
   const target = controlTarget(m, input.target);
   const accept = () =>
@@ -127,7 +132,8 @@ export async function acceptControlMessage(
             stableJson(prior.communicationAuthorization ?? null) !==
               stableJson(input.communicationAuthorization) ||
             prior.onBehalfOf !== null ||
-            (prior.origin !== undefined && stableJson(prior.origin) !== stableJson(origin)) ||
+            (prior.origin !== undefined &&
+              stableJson(prior.origin) !== stableJson(origin)) ||
             (prior.notification !== undefined && prior.notification !== notification) ||
             (prior.controlFingerprint !== undefined
               ? prior.controlFingerprint !== fingerprint
@@ -137,7 +143,8 @@ export async function acceptControlMessage(
               message: 'Message ID already belongs to a different request',
             });
           }
-          if (hasNativeRuntime(session)) advanceMessageOperation(m, session, prior.id, 'queued');
+          if (hasNativeRuntime(session))
+            advanceMessageOperation(m, session, prior.id, 'queued');
           const priorHold = readDeliveryHold(session.name);
           return {
             messageId: prior.id,
@@ -158,7 +165,8 @@ export async function acceptControlMessage(
             if (
               session.delegation.parent.target.kind !== 'managed' ||
               !sameTarget(from, session.delegation.parent.target) ||
-              parent.registrationGeneration !== session.delegation.parent.registrationGeneration ||
+              parent.registrationGeneration !==
+                session.delegation.parent.registrationGeneration ||
               stableJson(parent.delegation?.applicationAuthority) !==
                 stableJson(session.delegation.applicationAuthority) ||
               delegationStopped(m, parent)
@@ -183,7 +191,10 @@ export async function acceptControlMessage(
               message: 'Session must wake before input admission',
             });
         }
-        if (!hasNativeRuntime(session) && (input.images.length > 0 || input.options !== undefined))
+        if (
+          !hasNativeRuntime(session) &&
+          (input.images.length > 0 || input.options !== undefined)
+        )
           throw refusals.errors.UNSUPPORTED({
             message: 'This runtime cannot accept structured turn input',
           });
@@ -191,20 +202,26 @@ export async function acceptControlMessage(
         // every native runtime, pinned, receipted as accepted, and then dropped by a runtime that
         // never reads them. The caller saw success and the model never saw the image.
         if (input.images.length > 0 && !runtimeCapabilities(session).imageInput)
-          throw refusals.errors.UNSUPPORTED({ message: 'This runtime cannot accept image input' });
+          throw refusals.errors.UNSUPPORTED({
+            message: 'This runtime cannot accept image input',
+          });
         for (const image of input.images) {
           const tooLarge = runtimeImageRefusal(session, image.bytes);
           if (tooLarge !== null) throw tooLarge;
         }
         if (delegationStopped(m, session)) delegationRefused('Delegated work has ended');
-        if (hasNativeRuntime(session) && !input.defer) assertNoContextMutation(m, session);
+        if (hasNativeRuntime(session) && !input.defer)
+          assertNoContextMutation(m, session);
         const selection = hasNativeRuntime(session)
           ? await currentSelection(m, session, signal)
           : undefined;
         const turnOptions =
           selection === undefined
             ? undefined
-            : { revision: selection.revision, options: input.options ?? selection.options };
+            : {
+                revision: selection.revision,
+                options: input.options ?? selection.options,
+              };
         if (turnOptions !== undefined)
           await validateTurnOptions(
             m,

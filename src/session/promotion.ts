@@ -28,12 +28,16 @@ export function loadRegistrySessions(m: MachineConfig): Session[] {
         byName.uuid !== promoted.uuid ||
         byName.registrationGeneration !== promoted.registrationGeneration
       ) {
-        throw new Error(`promoted session '${promoted.name}' conflicts with the ready registry`);
+        throw new Error(
+          `promoted session '${promoted.name}' conflicts with the ready registry`,
+        );
       }
       continue;
     }
     if (ready.some((session) => session.uuid === promoted.uuid)) {
-      throw new Error(`promoted uuid '${promoted.uuid}' conflicts with the ready registry`);
+      throw new Error(
+        `promoted uuid '${promoted.uuid}' conflicts with the ready registry`,
+      );
     }
     ready.push(promoted);
   }
@@ -56,12 +60,16 @@ export async function recoverPromotionsUnlocked(m: MachineConfig): Promise<void>
         byName.uuid !== session.uuid ||
         byName.registrationGeneration !== session.registrationGeneration
       ) {
-        throw new Error(`promoted session '${session.name}' conflicts with the ready registry`);
+        throw new Error(
+          `promoted session '${session.name}' conflicts with the ready registry`,
+        );
       }
       continue;
     }
     if (ready.some((item) => item.uuid === session.uuid)) {
-      throw new Error(`promoted uuid '${session.uuid}' conflicts with the ready registry`);
+      throw new Error(
+        `promoted uuid '${session.uuid}' conflicts with the ready registry`,
+      );
     }
     ready.push(session);
     changed = true;

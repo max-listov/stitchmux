@@ -8,11 +8,16 @@ export const USAGE_SUMMARY_MAX_DAY_WINDOW_MS = 366 * 24 * 60 * 60 * 1000;
 export const USAGE_SUMMARY_MAX_HOUR_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 const NonNegativeInt = z.int().nonnegative();
-const Sha256HexSchema = z.string().regex(/^[0-9a-f]{64}$/, 'Expected 64-char hex SHA-256');
+const Sha256HexSchema = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/, 'Expected 64-char hex SHA-256');
 const IsoDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD');
 const UtcHourStartSchema = z.iso
   .datetime()
-  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z$/, 'hourStart must be an exact UTC hour start');
+  .regex(
+    /^\d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z$/,
+    'hourStart must be an exact UTC hour start',
+  );
 
 /** Validated `Intl.DateTimeFormat` timezone identifier (IANA names, e.g. `UTC`, `Europe/Berlin`). */
 export const IanaTimezoneSchema = z
@@ -27,7 +32,13 @@ export const IanaTimezoneSchema = z
     }
   }, 'Invalid IANA timezone');
 
-export const UsageProviderSchema = z.enum(['claude', 'codex', 'antigravity', 'opencode', 'custom']);
+export const UsageProviderSchema = z.enum([
+  'claude',
+  'codex',
+  'antigravity',
+  'opencode',
+  'custom',
+]);
 export type UsageProvider = z.infer<typeof UsageProviderSchema>;
 
 export const UsageResolutionSchema = z.enum(['day', 'hour']);
@@ -111,7 +122,9 @@ export function classifyPromptTier(promptTokens: number): UsagePromptTier {
 
 /** Total prompt tokens entering one request (`uncached + cached + cacheCreation`). */
 export function promptTokensOf(totals: MachineUsageTokenTotals): number {
-  return totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens;
+  return (
+    totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheCreationTokens
+  );
 }
 
 /** Additive total tokens without double-counting `cacheCreation1hTokens` or `reasoningTokens`. */
@@ -132,6 +145,24 @@ const BaseUsageSliceSchema = z.object({
   totals: MachineUsageTokenTotalsSchema,
   /** Exact sum of provider-reported USD when `costBasis === 'provider-reported'`; `null` otherwise. */
   reportedCostUsd: z.number().nonnegative().nullable(),
+  /**
+   * What these requests cost at the provider's published API prices: the runtime's own report where
+   * it made one, otherwise each request priced on its own. It is not a bill: work under a
+   * subscription costs what the subscription costs. Null: nobody publishes a price for this model.
+   */
+  costUsd: z.number().nonnegative().nullable().optional(),
+  /** `costUsd` by kind of token, where it was priced here; null where it was reported or unknown. */
+  cost: z
+    .object({
+      inputUsd: z.number().nonnegative(),
+      cacheReadUsd: z.number().nonnegative(),
+      cacheWriteUsd: z.number().nonnegative(),
+      outputUsd: z.number().nonnegative(),
+    })
+    .nullable()
+    .optional(),
+  /** How much more the same tokens would have cost without a cache, where priced here. */
+  cacheSavedUsd: z.number().nullable().optional(),
   records: NonNegativeInt,
   sessions: NonNegativeInt,
 });
@@ -146,7 +177,8 @@ function hasConsistentCostBasis(slice: {
   );
 }
 
-const COST_BASIS_MESSAGE = 'reportedCostUsd must be non-null iff costBasis is provider-reported';
+const COST_BASIS_MESSAGE =
+  'reportedCostUsd must be non-null iff costBasis is provider-reported';
 
 /** One aggregated usage bucket keyed by source, time slot, provider, model, speed, tier & costBasis. */
 export const MachineUsageBucketSchema = BaseUsageSliceSchema.extend({
@@ -192,7 +224,9 @@ export const MachineUsageProviderSummarySchema = z.object({
   records: NonNegativeInt,
   malformedRecords: NonNegativeInt,
 });
-export type MachineUsageProviderSummary = z.infer<typeof MachineUsageProviderSummarySchema>;
+export type MachineUsageProviderSummary = z.infer<
+  typeof MachineUsageProviderSummarySchema
+>;
 
 export const MachineUsageSummaryInputSchema = z
   .strictObject({
@@ -208,6 +242,8 @@ export const MachineUsageSummaryInputSchema = z
     resolution: UsageResolutionSchema.default('day'),
     providers: z.array(UsageProviderSchema).min(1).max(5).optional(),
     models: z.array(z.string().min(1).max(256)).min(1).max(64).optional(),
+    /** Another machine of the fleet, by its name there; this one when absent. */
+    machine: z.string().min(1).max(128).optional(),
     awaitRefresh: z.boolean().default(false),
     includeUnattributed: z.boolean().default(false),
   })
@@ -216,7 +252,9 @@ export const MachineUsageSummaryInputSchema = z
     if (!q.since || !q.until) return true;
     const spanMs = Date.parse(q.until) - Date.parse(q.since);
     const maxMs =
-      q.resolution === 'hour' ? USAGE_SUMMARY_MAX_HOUR_WINDOW_MS : USAGE_SUMMARY_MAX_DAY_WINDOW_MS;
+      q.resolution === 'hour'
+        ? USAGE_SUMMARY_MAX_HOUR_WINDOW_MS
+        : USAGE_SUMMARY_MAX_DAY_WINDOW_MS;
     return spanMs <= maxMs;
   }, 'Requested window exceeds resolution limit (7 days for hour, 366 days for day)');
 export type MachineUsageSummaryInput = z.input<typeof MachineUsageSummaryInputSchema>;
@@ -241,6 +279,11 @@ export const MachineUsageSummarySchema = z
     omittedBuckets: NonNegativeInt,
     /** Distinct sessions across all providers and roots on this machine for the window. */
     distinctSessions: NonNegativeInt,
+    /** The price table `costUsd` was reckoned with; `bundled` came with the build. Absent from a
+     *  machine whose build does not price. */
+    prices: z
+      .object({ source: z.enum(['live', 'bundled']), asOf: z.iso.datetime() })
+      .optional(),
     buckets: z.array(MachineUsageBucketSchema),
     unattributed: z.array(MachineUsageUnattributedSchema),
     providers: z.array(MachineUsageProviderSummarySchema),

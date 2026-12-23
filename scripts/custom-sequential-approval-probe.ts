@@ -65,7 +65,9 @@ const registry = defineModelRegistry({
   },
   providers: { fixture: { create: () => fromAiSdkModel(model) } },
 });
-const sqlite = createBunSqliteAgentRuntimeStore({ filename: join(root, 'conversation.sqlite') });
+const sqlite = createBunSqliteAgentRuntimeStore({
+  filename: join(root, 'conversation.sqlite'),
+});
 const diagnostics: string[] = [];
 const observe = createAgentObservability({
   includeInternalCause: true,
@@ -120,7 +122,12 @@ try {
     const requests = await harness.pendingApprovals(conversationId);
     await observe.flush();
     console.log(
-      JSON.stringify({ phase: n, terminal: result.reason, requests: requests.length, diagnostics }),
+      JSON.stringify({
+        phase: n,
+        terminal: result.reason,
+        requests: requests.length,
+        diagnostics,
+      }),
     );
     if (requests.length !== 1 || !requests[0])
       throw new Error('Expected one exact signed approval');
@@ -134,7 +141,8 @@ try {
   }
   const result = await ticket.result;
   await observe.flush();
-  passed = result.reason === 'success' && (await Bun.file(join(root, 'second.txt')).exists());
+  passed =
+    result.reason === 'success' && (await Bun.file(join(root, 'second.txt')).exists());
   console.log(
     JSON.stringify({
       terminal: result.reason,

@@ -1,5 +1,5 @@
-import { defineContract } from 'stitchkit/contract';
 import { ExternalStatusSnapshotSchema } from '../../external/residentSchema.ts';
+import { defineContract } from './define.ts';
 
 /** One definition serves the public control API and its small CLI relay. */
 export const externalListContract = defineContract(

@@ -9,7 +9,10 @@ import { assertAttachment } from './errors.ts';
 import { attachmentPath, checkPrivateLock, readPrivate } from './files.ts';
 import { attachmentSession, ownedAttachment, verifiedReference } from './identity.ts';
 import { ATTACHMENT_LIMITS, AttachmentReferenceSchema } from './reference.ts';
-import { type AttachmentUploadSelector, AttachmentUploadSelectorSchema } from './schema.ts';
+import {
+  type AttachmentUploadSelector,
+  AttachmentUploadSelectorSchema,
+} from './schema.ts';
 import { withAttachmentStore } from './store.ts';
 
 export async function finalizeAttachmentUpload(
@@ -20,7 +23,12 @@ export async function finalizeAttachmentUpload(
 ) {
   const parsed = AttachmentUploadSelectorSchema.parse(input);
   try {
-    const root = await withAttachmentStore(m, 'finalize-admit', async (tx) => tx.root, signal);
+    const root = await withAttachmentStore(
+      m,
+      'finalize-admit',
+      async (tx) => tx.root,
+      signal,
+    );
     checkPrivateLock(join(root, '.decoder-lock'));
     return await withLock(
       join(root, '.decoder-lock'),
@@ -31,11 +39,20 @@ export async function finalizeAttachmentUpload(
             'finalize-read',
             async (tx) => {
               const session = attachmentSession(m, parsed.target, true);
-              const row = ownedAttachment(tx, session, parsed.target, principal, parsed.uploadId);
+              const row = ownedAttachment(
+                tx,
+                session,
+                parsed.target,
+                principal,
+                parsed.uploadId,
+              );
               if (row.phase !== 'uploading')
                 return { reference: verifiedReference(row), bytes: null };
               assertAttachment(row.received === row.bytes, 'attachment-incomplete');
-              const bytes = readPrivate(attachmentPath(tx.root, row), ATTACHMENT_LIMITS.imageBytes);
+              const bytes = readPrivate(
+                attachmentPath(tx.root, row),
+                ATTACHMENT_LIMITS.imageBytes,
+              );
               assertAttachment(
                 bytes.length === row.bytes &&
                   createHash('sha256').update(bytes).digest('hex') === row.digest,
@@ -55,7 +72,13 @@ export async function finalizeAttachmentUpload(
             'finalize-commit',
             async (tx) => {
               const session = attachmentSession(m, parsed.target, true);
-              const row = ownedAttachment(tx, session, parsed.target, principal, parsed.uploadId);
+              const row = ownedAttachment(
+                tx,
+                session,
+                parsed.target,
+                principal,
+                parsed.uploadId,
+              );
               assertAttachment(
                 row.phase === 'uploading' && row.received === row.bytes,
                 'attachment-finalize-state',

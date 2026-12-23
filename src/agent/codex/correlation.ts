@@ -36,7 +36,9 @@ function hasExactForkMarker(path: string, marker: string): boolean {
         parsed.data.payload.content.some((item) => item.text.includes(expected))
       )
         return true;
-    } catch {}
+    } catch {
+      // a line that is not a record of this shape is not the one looked for
+    }
   }
   return false;
 }
@@ -51,7 +53,10 @@ export function rolloutIdsForMarker(
   if (!root || !existsSync(root)) return [];
   const ids: string[] = [];
   const markerField = `"originator":${JSON.stringify(marker)}`;
-  for (const path of new Glob('**/rollout-*.jsonl').scanSync({ cwd: root, absolute: true })) {
+  for (const path of new Glob('**/rollout-*.jsonl').scanSync({
+    cwd: root,
+    absolute: true,
+  })) {
     // Codex 0.147 session_meta may carry a large base_instructions value on the same first line.
     // originator is serialized before that payload: reject non-matches from a cheap head slice,
     // then parse the one complete matching JSON record through Zod.
@@ -68,7 +73,9 @@ export function rolloutIdsForMarker(
       // Every file of a split thread carries the same session_meta: one thread, one id.
       if (parsed.payload.originator === marker && !ids.includes(parsed.payload.id))
         ids.push(parsed.payload.id);
-    } catch {}
+    } catch {
+      // a line that is not a record of this shape is not the one looked for
+    }
   }
   return ids;
 }
@@ -85,7 +92,10 @@ export function forkRolloutIdsForMarker(
   const root = sessionsDir;
   if (!root || !existsSync(root)) return [];
   const ids: string[] = [];
-  for (const path of new Glob('**/rollout-*.jsonl').scanSync({ cwd: root, absolute: true })) {
+  for (const path of new Glob('**/rollout-*.jsonl').scanSync({
+    cwd: root,
+    absolute: true,
+  })) {
     const first = readFirstLine(path);
     if (!first) continue;
     try {
@@ -94,7 +104,9 @@ export function forkRolloutIdsForMarker(
       if (hasExactForkMarker(path, marker)) {
         ids.push(parsed.payload.id);
       }
-    } catch {}
+    } catch {
+      // a line that is not a record of this shape is not the one looked for
+    }
   }
   return ids;
 }

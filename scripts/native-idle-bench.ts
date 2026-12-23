@@ -1,12 +1,13 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { MachineConfigSchema } from '../src/config/machineSchema.ts';
+import { processEnv } from '../src/env.ts';
 import { SessionSchema } from '../src/session/schema.ts';
 import { nativeIdleFixture } from './nativeIdleFixture.ts';
 
-const duration = Number(Bun.argv[2] ?? 600),
-  output = Bun.argv[3],
-  worker = Bun.argv[4];
+const duration = Number(Bun.argv[2] ?? 600);
+const output = Bun.argv[3];
+const worker = Bun.argv[4];
 if (!output || !worker || !Number.isFinite(duration) || duration < 1)
   throw new Error('usage: native-idle-bench seconds output.json worker.js');
 const root = mkdtempSync('/tmp/stitchmux-native-idle-');
@@ -44,9 +45,16 @@ const claude = SessionSchema.parse({
   uuid: base.registrationGeneration,
   agent: 'claude',
   runtime: 'native',
-  nativeSession: { runtime: 'claude', id: base.registrationGeneration, version: 'fixture' },
+  nativeSession: {
+    runtime: 'claude',
+    id: base.registrationGeneration,
+    version: 'fixture',
+  },
 });
-writeFileSync(join(root, 'sessions.jsonl'), `${JSON.stringify(base)}\n${JSON.stringify(claude)}\n`);
+writeFileSync(
+  join(root, 'sessions.jsonl'),
+  `${JSON.stringify(base)}\n${JSON.stringify(claude)}\n`,
+);
 const children = new Set<ReturnType<typeof Bun.spawn>>();
 async function stopChildren() {
   const running = [...children].filter((child) => child.exitCode === null);
@@ -86,7 +94,7 @@ try {
         ],
         {
           env: {
-            ...process.env,
+            ...processEnv,
             STITCHMUX_CONFIG: config,
             STITCHMUX_STATE_DIR: root,
             STITCHMUX_CACHE_DIR: join(root, 'cache'),

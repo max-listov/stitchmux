@@ -2,7 +2,10 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { prepareManagedCodexTurn } from '../src/agent/codex/appServer.ts';
-import { ownedCodexArgv, ownedCodexThreadParams } from '../src/agent/codex/owned/launch.ts';
+import {
+  ownedCodexArgv,
+  ownedCodexThreadParams,
+} from '../src/agent/codex/owned/launch.ts';
 import { verifyManagedLaunchRecipe } from '../src/config/launchRecipes.ts';
 import { validateModelSelection } from '../src/config/modelSelection.ts';
 import { requestLockPath, storeLockPath } from '../src/control/createReceipts.ts';
@@ -160,7 +163,9 @@ test('model validation cannot create a provider or infer an unsupported selectio
 });
 
 test('a loaded provider mismatch is refused before collaboration discovery or turn submission', async () => {
-  const session = makeSession({ modelSelection: { provider: 'openai', model: 'model-a' } });
+  const session = makeSession({
+    modelSelection: { provider: 'openai', model: 'model-a' },
+  });
   let reads = 0;
   const rpc = {
     async listSkills() {

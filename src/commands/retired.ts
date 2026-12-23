@@ -15,8 +15,9 @@
  * the dispatcher so a new command cannot forget it.
  */
 export type RetiredSyntax = {
-  /** The verb it belonged to — scoping keeps free text (a `msg` body) from ever matching. */
-  verb: string;
+  /** The verb it belonged to — scoping keeps free text (a `msg` body) from ever matching. Null is
+   *  the bare command, where the token stood in the verb's own place. */
+  verb: string | null;
   /** The exact argument token, matched whole; a substring inside prose is not a use of the flag. */
   token: string;
   /** Version that removed it, so "is my build old?" is answered before it is asked. */
@@ -37,6 +38,17 @@ export const RETIRED: readonly RetiredSyntax[] = [
       'a hand-off has to be recorded. A note carried by a restart flag has no sender, no reply ' +
       'address and no entry in the chat ledger, so nobody could see it was sent or answer it',
   },
+  ...[null, 'tui'].flatMap((verb) =>
+    ['-f', '--fullscreen'].map((token) => ({
+      verb,
+      token,
+      removedIn: '0.111.0',
+      replacement: 'stitchmux',
+      why:
+        'there is one screen now and it always takes the whole terminal: the sessions in a table, ' +
+        'the selected conversation beside it',
+    })),
+  ),
 ];
 
 /**
@@ -44,12 +56,19 @@ export const RETIRED: readonly RetiredSyntax[] = [
  * argv in, text out. Matching is whole-token and verb-scoped — `stitchmux msg x "mentions --then"` is
  * ordinary text and must pass straight through.
  */
-export function retiredNotice(verb: string | undefined, args: readonly string[]): string | null {
+export function retiredNotice(
+  verb: string | undefined,
+  args: readonly string[],
+): string | null {
   if (verb === undefined) return null;
-  const hit = RETIRED.find((r) => r.verb === verb && args.includes(r.token));
+  const hit = RETIRED.find((r) =>
+    r.verb === null ? r.token === verb : r.verb === verb && args.includes(r.token),
+  );
   if (hit === undefined) return null;
+  const syntax =
+    hit.verb === null ? `stitchmux ${hit.token}` : `${hit.verb} ${hit.token}`;
   return [
-    `'${hit.verb} ${hit.token}' was removed in stitchmux ${hit.removedIn} — this is not an old build.`,
+    `'${syntax}' was removed in stitchmux ${hit.removedIn} — this is not an old build.`,
     `  use instead:  ${hit.replacement}`,
     `  why:          ${hit.why}.`,
     '  If a rule or prompt still tells you to use it, that rule is out of date — the tool is the current answer.',

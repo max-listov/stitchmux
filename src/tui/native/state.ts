@@ -1,24 +1,31 @@
 import type { LogRow } from '../../chat/feedSchema.ts';
 import type { ControlRow } from '../../control/schema/core.ts';
 import type { ControlNativeSnapshot } from '../../control/schema/native.ts';
+import type { History } from '../../conversation/history.ts';
+import {
+  type LiveContent,
+  NO_LIVE_CONTENT,
+  withFrame,
+} from '../../conversation/liveContent.ts';
+import { besideStored, type TurnNow } from '../../conversation/liveStored.ts';
+import {
+  badgeFromLogRow,
+  extractMessageId,
+  type MessageBadge,
+} from '../../conversation/sender.ts';
 import type { PermissionMode } from '../../runtime/projectionSchema.ts';
 import type { AcceptedTurnOptions } from '../../runtime/selectionSchema.ts';
-import { badgeFromLogRow, extractMessageId } from './framing.ts';
-import { applyContentRecord, contentItemKey, reconcileItemsWithTranscript } from './reconcile.ts';
+import { isOneOf } from '../../util/oneOf.ts';
 import type {
   ControlTranscriptResult,
   DetailMode,
-  LiveContentItem,
   ManagedPeerTarget,
-  MessageBadge,
   NativeClientState,
   NativeFailureInfo,
   NativePendingItem,
   NativeSessionState,
   SystemNotice,
 } from './types.ts';
-
-export { contentItemKey, sliceUtf8FromByteOffset } from './reconcile.ts';
 
 const MAX_NOTICES = 40;
 
@@ -52,10 +59,9 @@ export function createInitialNativeClientState(o: {
     pending: [],
     omittedPending: 0,
     pendingRefreshNonce: 0,
-    liveItems: new Map(),
-    liveItemOrder: [],
-    terminalTurns: new Map(),
+    live: NO_LIVE_CONTENT,
     transcriptMessages: [],
+    history: null,
     transcriptLoaded: false,
     transcriptCursorLine: null,
     transcriptSupported: true,
@@ -71,7 +77,7 @@ export function createInitialNativeClientState(o: {
 function deriveState(
   snap: ControlNativeSnapshot,
   pending: readonly NativePendingItem[],
-  items: ReadonlyMap<string, LiveContentItem>,
+  { items }: LiveContent,
 ): NativeSessionState {
   if (snap.state !== undefined) return snap.state;
   if (snap.status === 'unavailable') return 'unknown';
@@ -89,65 +95,44 @@ function deriveState(
   return 'idle';
 }
 
+const turnNow = (
+  turn: NativeClientState['turn'],
+  state: NativeSessionState,
+): TurnNow => ({
+  activeTurnId: turn?.status === 'inProgress' ? turn.id : null,
+  isIdle: state === 'idle',
+});
+
 /** Pure reducer applying one `ControlNativeSnapshot` frame (`null | initial | gap | generation | context`). */
 export function applyNativeSnapshot(
   state: NativeClientState,
   snap: ControlNativeSnapshot,
 ): NativeClientState {
-  const fullReset =
-    snap.reset === 'initial' || snap.reset === 'generation' || snap.reset === 'context';
-  const nextItems = fullReset ? new Map<string, LiveContentItem>() : new Map(state.liveItems);
-  let nextOrder = fullReset ? [] : [...state.liveItemOrder];
-  const nextTerm = fullReset ? new Map<string, number | null>() : new Map(state.terminalTurns);
-
-  const baselineKeys = new Set<string>();
-  const touchedTerminalTurns = new Set<string>();
-  const processRecord = (r: ControlNativeSnapshot['records'][number], fromBaseline: boolean) => {
-    const key = contentItemKey(r.turnId, r.itemId);
-    if (fromBaseline) baselineKeys.add(key);
-    else baselineKeys.delete(key);
-    applyContentRecord(nextItems, nextOrder, r);
-    if (r.kind === 'terminal' && r.turnId !== null) {
-      touchedTerminalTurns.add(r.turnId);
-      if (!nextTerm.has(r.turnId)) nextTerm.set(r.turnId, state.transcriptCursorLine);
-      for (const [k, it] of nextItems) {
-        if (it.turnId === r.turnId && !it.complete) nextItems.set(k, { ...it, complete: true });
-      }
-    }
-  };
-  for (const r of snap.baseline) processRecord(r, true);
-  for (const r of snap.records) processRecord(r, false);
+  const frame = withFrame(state.live, snap, state.transcriptCursorLine);
 
   const nextPending =
     snap.omittedPending > 0
-      ? [...new Map([...state.pending, ...snap.pending].map((p) => [p.requestId, p])).values()]
+      ? [
+          ...new Map(
+            [...state.pending, ...snap.pending].map((p) => [p.requestId, p]),
+          ).values(),
+        ]
       : snap.pending;
   const nextTurn = snap.turn !== undefined ? snap.turn : state.turn;
-  const nextSessionState = deriveState(snap, nextPending, nextItems);
-  const activeTurnId = nextTurn?.status === 'inProgress' ? nextTurn.id : null;
-
-  if (baselineKeys.size > 0 && state.transcriptSupported && state.transcriptLoaded) {
-    nextOrder = reconcileItemsWithTranscript(
-      nextItems,
-      nextOrder,
-      nextTerm,
-      state.transcriptMessages,
-      {
-        activeTurnId,
-        baselineKeys,
-        isIdle: nextSessionState === 'idle',
-        transcriptLoaded: state.transcriptLoaded,
-      },
-    );
-  }
-
-  let sawUnreconciledTerminal = false;
-  for (const turnId of touchedTerminalTurns) {
-    if (nextTerm.has(turnId)) {
-      sawUnreconciledTerminal = true;
-      break;
-    }
-  }
+  const nextSessionState = deriveState(snap, nextPending, frame.live);
+  const live =
+    state.transcriptSupported && state.transcriptLoaded
+      ? besideStored(
+          frame.live,
+          state.transcriptMessages,
+          state.transcriptCursorLine,
+          turnNow(nextTurn, nextSessionState),
+          frame.baseline,
+        )
+      : frame.live;
+  const sawUnreconciledTerminal = [...frame.endedTurns].some((id) =>
+    live.endedTurns.has(id),
+  );
   const turnChanged = nextTurn !== null && nextTurn.id !== state.turn?.id;
 
   return {
@@ -160,8 +145,10 @@ export function applyNativeSnapshot(
     sessionState: nextSessionState,
     turn: nextTurn,
     chatEnabled: snap.chatEnabled ?? state.chatEnabled,
-    contextUsage: snap.contextUsage !== undefined ? snap.contextUsage : state.contextUsage,
-    permissionMode: snap.permissionMode !== undefined ? snap.permissionMode : state.permissionMode,
+    contextUsage:
+      snap.contextUsage !== undefined ? snap.contextUsage : state.contextUsage,
+    permissionMode:
+      snap.permissionMode !== undefined ? snap.permissionMode : state.permissionMode,
     selection: snap.selection ?? state.selection,
     nativeSelection: snap.nativeSelection ?? state.nativeSelection,
     driverCapabilities: snap.driverCapabilities ?? state.driverCapabilities,
@@ -173,9 +160,7 @@ export function applyNativeSnapshot(
     omittedPending: snap.omittedPending,
     pendingRefreshNonce:
       snap.omittedPending > 0 ? state.pendingRefreshNonce + 1 : state.pendingRefreshNonce,
-    liveItems: nextItems,
-    liveItemOrder: nextOrder,
-    terminalTurns: nextTerm,
+    live,
     needsTranscriptRefresh:
       state.needsTranscriptRefresh ||
       sawUnreconciledTerminal ||
@@ -187,81 +172,47 @@ export function applyNativeSnapshot(
 /** Reconcile canonical `transcript.read` history with live overlay items and optimistic sends. */
 export function applyTranscriptResult(
   state: NativeClientState,
-  result: ControlTranscriptResult,
+  result: Pick<ControlTranscriptResult, 'messages'> & { cursor: { line: number | null } },
+  history: History | null = null,
 ): NativeClientState {
   const nextCursor = result.cursor.line;
-  const seenIds = new Set<string>();
-  const seenTools = new Set<string>();
-  for (const m of result.messages) {
-    const id = extractMessageId(m.text, m.envelope);
-    if (id) seenIds.add(id);
-    if (m.toolCallId) seenTools.add(m.toolCallId);
-  }
-  const nextItems = new Map(state.liveItems);
-  const nextTerm = new Map(state.terminalTurns);
-  const dropped = new Set<string>();
-  const drop = (k: string) => {
-    nextItems.delete(k);
-    dropped.add(k);
-  };
-  for (const [turnId, cursorAt] of state.terminalTurns) {
-    const adv = nextCursor !== null && cursorAt !== null && nextCursor > cursorAt;
-    if (!adv) continue;
-    for (const [k, it] of nextItems) {
-      if (
-        it.turnId === turnId &&
-        (it.kind !== 'tool' || (it.tool?.callId != null && seenTools.has(it.tool.callId)))
-      ) {
-        if (
-          it.kind === 'assistant' ||
-          it.kind === 'reasoning-summary' ||
-          it.kind === 'tool' ||
-          (it.kind === 'terminal' && it.status !== 'failed')
-        )
-          drop(k);
-      }
-    }
-    nextTerm.delete(turnId);
-  }
-  for (const [k, it] of nextItems) {
-    if (
-      it.kind === 'tool' &&
-      it.complete &&
-      it.tool?.callId != null &&
-      seenTools.has(it.tool.callId)
-    )
-      drop(k);
-  }
-
-  let nextOrder =
-    dropped.size > 0
-      ? state.liveItemOrder.filter((k) => !dropped.has(k))
-      : [...state.liveItemOrder];
-  const activeTurnId = state.turn?.status === 'inProgress' ? state.turn.id : null;
-  nextOrder = reconcileItemsWithTranscript(nextItems, nextOrder, nextTerm, result.messages, {
-    activeTurnId,
-    isIdle: state.sessionState === 'idle',
-    transcriptLoaded: true,
-  });
-  if (nextCursor !== null) {
-    for (const [turnId, cursorAt] of nextTerm) {
-      if (cursorAt === null) nextTerm.set(turnId, nextCursor);
-    }
-  }
+  const seenIds = new Set(
+    result.messages.flatMap(
+      (message) => extractMessageId(message.text, message.envelope) ?? [],
+    ),
+  );
 
   return {
     ...state,
     transcriptMessages: result.messages,
+    history,
     transcriptLoaded: true,
     transcriptCursorLine: nextCursor,
     transcriptSupported: true,
     needsTranscriptRefresh: false,
     optimisticMessages: state.optimisticMessages.filter((m) => !seenIds.has(m.messageId)),
-    liveItems: nextItems,
-    liveItemOrder: nextOrder,
-    terminalTurns: nextTerm,
+    live: besideStored(
+      state.live,
+      result.messages,
+      nextCursor,
+      turnNow(state.turn, state.sessionState),
+    ),
   };
 }
+
+/** The stored conversation read again at its end, through the reader that keeps its older pages. */
+export const applyHistoryRefresh = (state: NativeClientState, history: History) =>
+  applyTranscriptResult(
+    state,
+    { messages: [...history.recent], cursor: { line: history.lastLine } },
+    history,
+  );
+
+/** Older pages read in above what is shown; nothing at the live end changes. */
+export const applyOlderHistory = (state: NativeClientState, history: History) => ({
+  ...state,
+  history,
+});
 
 export const applyTranscriptUnsupported = (s: NativeClientState): NativeClientState => ({
   ...s,
@@ -280,7 +231,9 @@ export function applyOptimisticSend(
 ): NativeClientState {
   if (state.optimisticMessages.some((m) => m.messageId === input.messageId)) return state;
   if (
-    state.transcriptMessages.some((m) => extractMessageId(m.text, m.envelope) === input.messageId)
+    state.transcriptMessages.some(
+      (m) => extractMessageId(m.text, m.envelope) === input.messageId,
+    )
   )
     return state;
   return {
@@ -310,11 +263,16 @@ export function removeOptimisticSend(
   };
 }
 
-export function applyChatLogRow(state: NativeClientState, row: LogRow): NativeClientState {
+export function applyChatLogRow(
+  state: NativeClientState,
+  row: LogRow,
+): NativeClientState {
   const messageId = row.messageId ?? `${row.ts}:${row.from}:${row.body.slice(0, 32)}`;
   if (
     row.messageId &&
-    state.transcriptMessages.some((m) => extractMessageId(m.text, m.envelope) === row.messageId)
+    state.transcriptMessages.some(
+      (m) => extractMessageId(m.text, m.envelope) === row.messageId,
+    )
   )
     return state;
   const entry = {
@@ -325,13 +283,25 @@ export function applyChatLogRow(state: NativeClientState, row: LogRow): NativeCl
     badge: badgeFromLogRow(row),
   };
   const idx = state.optimisticMessages.findIndex((m) => m.messageId === messageId);
-  if (idx === -1) return { ...state, optimisticMessages: [...state.optimisticMessages, entry] };
+  if (idx === -1)
+    return { ...state, optimisticMessages: [...state.optimisticMessages, entry] };
   const updated = [...state.optimisticMessages];
   updated[idx] = entry;
   return { ...state, optimisticMessages: updated };
 }
 
-export function applySessionRow(state: NativeClientState, row: ControlRow): NativeClientState {
+const LIVE_STATES: readonly NativeSessionState[] = [
+  'working',
+  'compacting',
+  'idle',
+  'waiting-approval',
+  'waiting-input',
+];
+
+export function applySessionRow(
+  state: NativeClientState,
+  row: ControlRow,
+): NativeClientState {
   const phase = row.sleep?.phase;
   const conn =
     phase === 'sleeping' || phase === 'requested'
@@ -341,20 +311,11 @@ export function applySessionRow(state: NativeClientState, row: ControlRow): Nati
         : row.state === 'blocked'
           ? 'blocked'
           : state.connectionStatus;
-  const liveStates = new Set<string>([
-    'working',
-    'compacting',
-    'idle',
-    'waiting-approval',
-    'waiting-input',
-  ]);
   return {
     ...state,
     registrationGeneration: row.registrationGeneration ?? state.registrationGeneration,
     connectionStatus: conn,
-    sessionState: liveStates.has(row.state)
-      ? (row.state as NativeSessionState)
-      : state.sessionState,
+    sessionState: isOneOf(LIVE_STATES, row.state) ? row.state : state.sessionState,
     turn: row.turn ?? state.turn,
     chatEnabled: state.chatEnabled ?? row.capabilities.message,
     selection: row.selection ?? state.selection,
@@ -373,8 +334,13 @@ export function applyConnectionFailure(
     SESSION_BLOCKED: 'blocked',
   };
   const mapped = failure.code ? byCode[failure.code] : undefined;
-  if (mapped) return { ...state, connectionStatus: mapped, sessionState: 'unknown', failure };
-  return { ...state, connectionStatus: failure.retryable ? 'reconnecting' : 'error', failure };
+  if (mapped)
+    return { ...state, connectionStatus: mapped, sessionState: 'unknown', failure };
+  return {
+    ...state,
+    connectionStatus: failure.retryable ? 'reconnecting' : 'error',
+    failure,
+  };
 }
 
 export const applyWakingState = (s: NativeClientState): NativeClientState => ({
@@ -397,14 +363,23 @@ export function applyNotice(
     level: n.level,
   };
   const next = [...state.notices, item];
-  return { ...state, notices: next.length > MAX_NOTICES ? next.slice(-MAX_NOTICES) : next };
+  return {
+    ...state,
+    notices: next.length > MAX_NOTICES ? next.slice(-MAX_NOTICES) : next,
+  };
 }
 
-export const applySelectionUpdate = (s: NativeClientState, selection: AcceptedTurnOptions) => ({
+export const applySelectionUpdate = (
+  s: NativeClientState,
+  selection: AcceptedTurnOptions,
+) => ({
   ...s,
   selection,
 });
-export const applyPermissionUpdate = (s: NativeClientState, permissionMode: PermissionMode) => ({
+export const applyPermissionUpdate = (
+  s: NativeClientState,
+  permissionMode: PermissionMode,
+) => ({
   ...s,
   permissionMode,
 });

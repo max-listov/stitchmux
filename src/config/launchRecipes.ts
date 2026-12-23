@@ -5,6 +5,7 @@ import { ownedCodexFlags } from '../agent/codex/owned/launch.ts';
 import { envFilePath, stableJson } from '../agent/launch/launchInputs.ts';
 import { isReservedEnvKey, sessionEnvRecipe } from '../agent/launch/sessionEnv.ts';
 import { refusals } from '../control/schema/refusals.ts';
+import { processEnv } from '../env.ts';
 import type {
   SandboxPolicy,
   SandboxUnixSocket,
@@ -37,7 +38,8 @@ function recipeDigest(recipe: MachineLaunchRecipe, beforeServices = false): stri
   const custom = recipe.custom === undefined ? undefined : { ...recipe.custom };
   // Before service composition existed, an unchanged recipe had no empty services field.
   // Only that exact historical representation is eligible; nonempty services stay pinned.
-  if (beforeServices && custom?.services.length === 0) Reflect.deleteProperty(custom, 'services');
+  if (beforeServices && custom?.services.length === 0)
+    Reflect.deleteProperty(custom, 'services');
   const canonical = {
     revision: recipe.revision,
     ...(recipe.envFile === undefined ? {} : { envFile: recipe.envFile }),
@@ -51,7 +53,9 @@ function recipeDigest(recipe: MachineLaunchRecipe, beforeServices = false): stri
     ...(recipe.sandboxUnixSockets === undefined
       ? {}
       : { sandboxUnixSockets: recipe.sandboxUnixSockets }),
-    ...(recipe.resourceLimits === undefined ? {} : { resourceLimits: recipe.resourceLimits }),
+    ...(recipe.resourceLimits === undefined
+      ? {}
+      : { resourceLimits: recipe.resourceLimits }),
     ...(custom === undefined ? {} : { custom }),
   };
   return createHash('sha256').update(stableJson(canonical)).digest('hex');
@@ -59,7 +63,9 @@ function recipeDigest(recipe: MachineLaunchRecipe, beforeServices = false): stri
 
 function unavailable(id: string, reason: string): never {
   log.error({ msg: 'configured launch recipe is unavailable', recipeId: id, reason });
-  throw refusals.errors.LAUNCH_RECIPE_UNAVAILABLE({ message: 'Launch recipe is unavailable' });
+  throw refusals.errors.LAUNCH_RECIPE_UNAVAILABLE({
+    message: 'Launch recipe is unavailable',
+  });
 }
 
 function verifyAvailability(
@@ -98,7 +104,8 @@ function verifyAvailability(
     if (path === null) unavailable(id, 'declared environment file did not resolve');
     try {
       const stat = statSync(path);
-      if (!stat.isFile()) unavailable(id, 'declared environment source is not a regular file');
+      if (!stat.isFile())
+        unavailable(id, 'declared environment source is not a regular file');
       if (stat.size > MAX_RECIPE_ENV_FILE_BYTES)
         unavailable(id, 'declared environment source exceeds its size limit');
       accessSync(path, constants.R_OK);
@@ -108,9 +115,12 @@ function verifyAvailability(
     }
   }
   const environment = sessionEnvRecipe(
-    { dir: workspace, ...(recipe.envFile === undefined ? {} : { envFile: recipe.envFile }) },
-    process.env,
-    process.env.NODE_ENV,
+    {
+      dir: workspace,
+      ...(recipe.envFile === undefined ? {} : { envFile: recipe.envFile }),
+    },
+    processEnv,
+    processEnv.NODE_ENV,
   );
   if (environment.refused.length > 0)
     unavailable(
@@ -157,7 +167,10 @@ export function resolveControlLaunchRecipe(
     runtime !== 'codex' &&
     (recipe.flags.length > 0 || recipe.collaborationMode !== undefined)
   )
-    unavailable(reference.id, 'Codex recipe flags or collaborationMode require runtime codex');
+    unavailable(
+      reference.id,
+      'Codex recipe flags or collaborationMode require runtime codex',
+    );
   if (recipe.revision !== reference.revision)
     unavailable(reference.id, `requested revision ${reference.revision} is not active`);
   verifyAvailability(m, workspace, reference.id, recipe);
@@ -175,7 +188,9 @@ export function resolveControlLaunchRecipe(
       ? {}
       : { collaborationMode: recipe.collaborationMode }),
     ...(recipe.sandbox === undefined ? {} : { sandbox: recipe.sandbox }),
-    ...(recipe.resourceLimits === undefined ? {} : { resourceLimits: recipe.resourceLimits }),
+    ...(recipe.resourceLimits === undefined
+      ? {}
+      : { resourceLimits: recipe.resourceLimits }),
   };
   return {
     flags: [...recipe.flags],
@@ -184,7 +199,9 @@ export function resolveControlLaunchRecipe(
     ...(recipe.sandboxUnixSockets === undefined
       ? {}
       : { sandboxUnixSockets: [...recipe.sandboxUnixSockets] }),
-    ...(recipe.resourceLimits === undefined ? {} : { resourceLimits: recipe.resourceLimits }),
+    ...(recipe.resourceLimits === undefined
+      ? {}
+      : { resourceLimits: recipe.resourceLimits }),
     launchRecipe,
   };
 }
@@ -193,7 +210,10 @@ export function resolveControlLaunchRecipe(
  * recipe blocks before Bun.spawn, while an unchanged recipe keeps the persisted UUID/generation. */
 export function verifyManagedLaunchRecipe(
   m: MachineConfig,
-  session: Pick<Session, 'dir' | 'envFile' | 'flags' | 'launchRecipe' | 'modelSelection'> & {
+  session: Pick<
+    Session,
+    'dir' | 'envFile' | 'flags' | 'launchRecipe' | 'modelSelection'
+  > & {
     agent?: Session['agent'];
   },
 ): void {

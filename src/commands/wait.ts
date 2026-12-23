@@ -4,6 +4,7 @@ import { managedPeer, managedPeerKey } from '../chat/identity.ts';
 import { blockingInbound, mailHold } from '../chat/inboundHold.ts';
 import { chatTurnProgress, readTurnState } from '../chat/turnProgress.ts';
 import { type TurnWhy, WHY_TEXT } from '../chat/turnState.ts';
+import { processEnv } from '../env.ts';
 import { forwardIfRemote } from '../fleet/forward.ts';
 import { hasNativeRuntime } from '../runtime/modes.ts';
 import { readManagedRuntimeStatus } from '../runtime/status.ts';
@@ -55,10 +56,12 @@ export interface WaitOpts {
 /** `--timeout N` (whole seconds from 1) and `--quiet`. A timeout that is not one is refused, not
  *  replaced by the default: a caller who asked for a bound and silently got five minutes waits on a
  *  number it never chose. */
-export function parseWaitOpts(args: string[]): WaitOpts & { name: string; flagArgs: string[] } {
+export function parseWaitOpts(
+  args: string[],
+): WaitOpts & { name: string; flagArgs: string[] } {
   const flags = parseFlags('wait', args, [1, 1]);
   return {
-    name: flags.positionals[0] as string,
+    name: flags.required(0),
     timeoutSec: flags.int('timeout') ?? DEFAULT_TIMEOUT_SEC,
     quiet: flags.bool('quiet'),
     flagArgs: flags.flagArgs,
@@ -73,13 +76,16 @@ export async function cmdWait(args: string[] = []): Promise<number> {
   // known only here, from the environment of the session that invoked the command — the same
   // identity the stop hook, the status line and the inbox read. A `wait` typed by a person outside
   // a managed pane declares nothing rather than guessing whose wait it is.
-  const waiter = process.env.STITCHMUX_SESSION;
-  const waiting = waiter === undefined ? null : { name: waiter, target: name, since: Date.now() };
+  const waiter = processEnv.STITCHMUX_SESSION;
+  const waiting =
+    waiter === undefined ? null : { name: waiter, target: name, since: Date.now() };
   if (waiting) await refreshWaiting(waiting);
   // Refreshed on a timer rather than inside the poll loop, because a cross-machine wait forwards
   // and its loop runs on the other machine: the record lives here, so what keeps it alive must
   // live here too. `unref` so the process still exits the moment the wait is over.
-  const keepalive = waiting ? setInterval(() => void refreshWaiting(waiting), POLL_MS) : null;
+  const keepalive = waiting
+    ? setInterval(() => void refreshWaiting(waiting), POLL_MS)
+    : null;
   keepalive?.unref?.();
   // The fast path off a polite signal. Not the mechanism — a `wait` is routinely killed outright by
   // a fleet restart sweep, and nothing runs then, which is what the record's own expiry is for —
@@ -122,17 +128,19 @@ async function refreshWaiting(w: WaitingDeclaration): Promise<void> {
   });
 }
 
-async function runWait(name: string, opts: WaitOpts & { flagArgs: string[] }): Promise<number> {
+async function runWait(
+  address: string,
+  opts: WaitOpts & { flagArgs: string[] },
+): Promise<number> {
   // The remote `wait` blocks for ITS OWN timeout, so the ssh deadline has to sit above it. With the
   // transport default (30s) a perfectly healthy link was killed mid-wait and reported as
   // "transport failed" for any worker that took longer — turning the primary cross-machine use case
   // into a false alarm. +30s covers connection setup and the remote's own exit.
-  const fwd = await forwardIfRemote(name, 'wait', opts.flagArgs, {
+  const fwd = await forwardIfRemote(address, 'wait', opts.flagArgs, {
     timeoutMs: (opts.timeoutSec + 30) * 1000,
   });
   if (fwd.done) return fwd.code;
-  const { session, m } = fwd;
-  name = session;
+  const { session: name, m } = fwd;
   const s = findSession(loadSessions(m), name);
   if (!s) {
     console.error(`unknown session: ${name}`);

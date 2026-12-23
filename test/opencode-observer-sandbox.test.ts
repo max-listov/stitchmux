@@ -25,6 +25,7 @@ import {
 } from '../src/runtime/status.ts';
 import { privateRuntimeDirectory } from '../src/runtime/store.ts';
 import { writeSessionsUnlocked } from '../src/session/registry.ts';
+import { instance } from './helpers/present.ts';
 import { makeMachine, makeSession, shortTempDir } from './helpers.ts';
 
 const FAKE_OPENCODE_SERVER = `
@@ -307,8 +308,8 @@ test('OpenCodeConnection attributes slow open-catalog, tick-status and SSE failu
       catalogErr = error;
     }
     expect(catalogErr).toBeInstanceOf(OpenCodeObserverError);
-    expect((catalogErr as OpenCodeObserverError).step).toBe('open-catalog');
-    expect((catalogErr as OpenCodeObserverError).timedOut).toBe(true);
+    expect(instance(catalogErr, OpenCodeObserverError).step).toBe('open-catalog');
+    expect(instance(catalogErr, OpenCodeObserverError).timedOut).toBe(true);
     const catalogReason = openCodeObserverReason(catalogErr);
     expect(catalogReason).toBe('observer-timeout:open-catalog');
     await connCatalog.close(catalogReason);
@@ -338,8 +339,10 @@ test('OpenCodeConnection attributes slow open-catalog, tick-status and SSE failu
         sseErr = error;
       }
       expect(sseErr).toBeInstanceOf(OpenCodeObserverError);
-      expect((sseErr as OpenCodeObserverError).step).toBe('event-stream');
-      expect((sseErr as OpenCodeObserverError).message).toContain('SSE failed: 503');
+      expect(instance(sseErr, OpenCodeObserverError).step).toBe('event-stream');
+      expect(instance(sseErr, OpenCodeObserverError).message).toContain(
+        'SSE failed: 503',
+      );
       expect(openCodeObserverReason(sseErr)).toBe('observer-failed:event-stream');
       await connSse.close(openCodeObserverReason(sseErr));
 
@@ -362,7 +365,8 @@ test('OpenCodeConnection attributes slow open-catalog, tick-status and SSE failu
               { headers: { 'content-type': 'text/event-stream' } },
             );
           }
-          if (path === '/config/providers') return Response.json({ providers: [], default: {} });
+          if (path === '/config/providers')
+            return Response.json({ providers: [], default: {} });
           if (path === '/agent') return Response.json([]);
           if (path === '/session/ses_timeout/message') return Response.json([]);
           if (path === '/permission' || path === '/question') return Response.json([]);
@@ -392,8 +396,8 @@ test('OpenCodeConnection attributes slow open-catalog, tick-status and SSE failu
           tickErr = error;
         }
         expect(tickErr).toBeInstanceOf(OpenCodeObserverError);
-        expect((tickErr as OpenCodeObserverError).step).toBe('tick-status');
-        expect((tickErr as OpenCodeObserverError).timedOut).toBe(true);
+        expect(instance(tickErr, OpenCodeObserverError).step).toBe('tick-status');
+        expect(instance(tickErr, OpenCodeObserverError).timedOut).toBe(true);
         expect(openCodeObserverReason(tickErr)).toBe('observer-timeout:tick-status');
       } finally {
         await connTickLive.close('stopped');
@@ -422,7 +426,9 @@ test('boundedOpenCodeFetch disables implicit timeout while honoring explicit Abo
   try {
     const started = performance.now();
     await expect(
-      boundedOpenCodeFetch(new Request(slow.url.href, { signal: AbortSignal.timeout(80) })),
+      boundedOpenCodeFetch(
+        new Request(slow.url.href, { signal: AbortSignal.timeout(80) }),
+      ),
     ).rejects.toMatchObject({ name: 'TimeoutError' });
     expect(performance.now() - started).toBeLessThan(1_000);
   } finally {

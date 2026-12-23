@@ -32,7 +32,7 @@ export function Scrollbar({
     );
   }
   return (
-    <Box flexDirection="column" flexShrink={0} marginLeft={1}>
+    <Box flexDirection='column' flexShrink={0} marginLeft={1}>
       {rows}
     </Box>
   );

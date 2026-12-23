@@ -1,6 +1,7 @@
 import type { SandboxPolicy } from '../runtime/sandboxSchema.ts';
 import type { Session } from '../types.ts';
-import { delegationRefused, verifyDelegatedSession } from './resolve.ts';
+import { delegationRefused } from './refusal.ts';
+import { verifyDelegatedSession } from './resolve.ts';
 
 export interface DelegatedAntigravityOptions {
   readonly sandboxProfile: Extract<SandboxPolicy, 'workspace-readonly'>;
@@ -15,7 +16,9 @@ export interface DelegatedAntigravityOptions {
  * combined with `--include-default-customizations=false`, zero MCP servers, and auto-denial of
  * any permission escalation request.
  */
-export function delegatedAntigravityOptions(session: Session): DelegatedAntigravityOptions | null {
+export function delegatedAntigravityOptions(
+  session: Session,
+): DelegatedAntigravityOptions | null {
   if (session.delegation === undefined) return null;
   verifyDelegatedSession(session);
   if (session.delegation.policy.access !== 'read-only') {

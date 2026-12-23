@@ -1,5 +1,8 @@
 import { join } from 'node:path';
-import { createProcessLifecycleLedger, LifecycleStateSchema } from 'stitchkit/application';
+import {
+  createProcessLifecycleLedger,
+  LifecycleStateSchema,
+} from 'stitchkit/application';
 import { createFileStateStore } from 'stitchkit/server';
 import type { MachineConfig } from '../types.ts';
 import { log } from '../util/log.ts';
@@ -10,10 +13,13 @@ export type DaemonLifecycle = ReturnType<typeof createDaemonLifecycle>;
 
 export function createDaemonLifecycle(m: Pick<MachineConfig, 'stateDir'>) {
   return createProcessLifecycleLedger({
-    store: createFileStateStore(join(m.stateDir, 'native-diagnostics', 'daemon-lifecycle.json'), {
-      schema: LifecycleStateSchema,
-      corrupt: 'throw',
-    }),
+    store: createFileStateStore(
+      join(m.stateDir, 'native-diagnostics', 'daemon-lifecycle.json'),
+      {
+        schema: LifecycleStateSchema,
+        corrupt: 'throw',
+      },
+    ),
     retain: 20,
     sameVersionOverlap: 'abnormal',
     onSubscriberError: (error) =>

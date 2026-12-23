@@ -23,7 +23,10 @@ export async function applyOpenCodeResponse(
             : command.decision === 'acceptForSession'
               ? 'always'
               : 'reject';
-        await client.permission.reply({ requestID: command.requestId, reply }, { signal });
+        await client.permission.reply(
+          { requestID: command.requestId, reply },
+          { signal },
+        );
       } else {
         const answers = command.answers ?? {};
         await client.question.reply(

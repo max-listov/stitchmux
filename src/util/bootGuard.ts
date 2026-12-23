@@ -81,7 +81,10 @@ export function bootGuardStart(counterFile: string, appBundle: string): 'ok' | '
   try {
     copyFileAtomic(bak, appBundle);
     clearBootGuard(counterFile);
-    log.error({ msg: 'boot-guard: daemon crash-looped — reverted bundle from .bak', attempts });
+    log.error({
+      msg: 'boot-guard: daemon crash-looped — reverted bundle from .bak',
+      attempts,
+    });
     return 'revert';
   } catch (e) {
     log.error({ msg: 'boot-guard revert failed', err: String(e) });
@@ -102,6 +105,9 @@ export function proveBootBundle(counterFile: string): void {
   try {
     writeFileAtomicSync(provenPath(counterFile), `${startedDigest}\n`);
   } catch (error) {
-    log.error({ msg: 'boot-guard: could not record the proven bundle', err: String(error) });
+    log.error({
+      msg: 'boot-guard: could not record the proven bundle',
+      err: String(error),
+    });
   }
 }

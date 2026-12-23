@@ -9,7 +9,7 @@ import { log } from '../util/log.ts';
  * state and not one of the dozen conditions behind it, and the consumer — who cannot read this
  * tree — goes looking for the difference between `agents/` and `agent/` by hand.
  */
-export const POLICY_UNAVAILABLE_MESSAGE = 'Application policy is unavailable';
+const POLICY_UNAVAILABLE_MESSAGE = 'Application policy is unavailable';
 
 export function policyUnavailable(id: string, reason: string): never {
   log.error({ msg: 'application policy unavailable', policyId: id, reason });
@@ -25,7 +25,9 @@ export function policyUnavailable(id: string, reason: string): never {
  * the lifecycle block's message — so the sentence is the channel, and this is its other end. Both
  * ends spell it once, here.
  */
-export function policyUnavailableReason(message: string | null | undefined): string | undefined {
+export function policyUnavailableReason(
+  message: string | null | undefined,
+): string | undefined {
   if (!message?.startsWith(`${POLICY_UNAVAILABLE_MESSAGE}: `)) return undefined;
   const reason = message.slice(POLICY_UNAVAILABLE_MESSAGE.length + 2).trim();
   return /^[a-z][a-z0-9-]{0,63}$/.test(reason) ? reason : undefined;

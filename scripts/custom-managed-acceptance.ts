@@ -2,12 +2,9 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { MachineLaunchRecipeSchema } from '../src/config/launchSchema.ts';
-import { killSession } from '../src/tmux/tmux.ts';
+import { killTmuxSession } from '../src/tmux/tmux.ts';
 import { atomicWrite } from '../src/util/atomic.ts';
 import { readAcceptanceCommunicationAuthorization } from './acceptance-communication.ts';
-
-const acceptanceCommunicationAuthorization = await readAcceptanceCommunicationAuthorization();
-
 import { customCoding } from './custom-coding-acceptance.ts';
 import { customCoexistence } from './custom-coexistence-acceptance.ts';
 import { customResident } from './custom-resident-acceptance.ts';
@@ -21,12 +18,17 @@ import {
   uploadImage,
 } from './native-image-steering-fixture.ts';
 
-const cli = process.argv[2],
-  authPath = process.argv[3],
-  model = process.argv[4];
+const acceptanceCommunicationAuthorization =
+  await readAcceptanceCommunicationAuthorization();
+
+const cli = process.argv[2];
+const authPath = process.argv[3];
+const model = process.argv[4];
 const visionModel = process.argv[5]?.startsWith('--') ? undefined : process.argv[5];
 if (!cli || !authPath || !model)
-  throw new Error('Pass the actual built CLI, existing host auth file and exact model ID');
+  throw new Error(
+    'Pass the actual built CLI, existing host auth file and exact model ID',
+  );
 const auth = z
   .object({ openrouter: z.object({ type: z.literal('api'), key: z.string().min(1) }) })
   .parse(JSON.parse(await readFile(authPath, 'utf8')));
@@ -105,7 +107,10 @@ try {
     flags: [],
   } satisfies Parameters<(typeof p.service)['session.create']>[0];
   const receipt = await p.service['session.create'](create);
-  check((await p.service['session.create'](create)).duplicate, 'Create retry did not reconcile');
+  check(
+    (await p.service['session.create'](create)).duplicate,
+    'Create retry did not reconcile',
+  );
   const target = receipt.target;
   await until('Custom ready', async () => {
     try {
@@ -135,7 +140,8 @@ try {
   );
   await until('Custom real signed approval', async () => {
     const frame = await p.service['native.read']({ target }).catch((error) => {
-      if (error instanceof Error && 'code' in error && error.code === 'UNAVAILABLE') return null;
+      if (error instanceof Error && 'code' in error && error.code === 'UNAVAILABLE')
+        return null;
       throw error;
     });
     const status = await p.service['message.operation']({
@@ -146,9 +152,12 @@ try {
     check(status.evidence?.state !== 'failed', 'Real provider turn failed');
     return (frame?.pending.length ?? 0) > 0;
   });
-  check(!(await Bun.file(join(p.root, 'custom/proof.txt')).exists()), 'Tool ran before approval');
+  check(
+    !(await Bun.file(join(p.root, 'custom/proof.txt')).exists()),
+    'Tool ran before approval',
+  );
   const before = await p.service['native.read']({ target });
-  await killSession(p.machine, target.session);
+  await killTmuxSession(p.machine, target.session);
   await p.service['session.start']({ target });
   await until('Custom approval after restart', async () => {
     try {
@@ -204,7 +213,10 @@ try {
     registrationGeneration: receipt.registrationGeneration,
     messageId: message.messageId,
   });
-  check(correlated.evidence?.turnId === message.messageId, 'Original run binding changed');
+  check(
+    correlated.evidence?.turnId === message.messageId,
+    'Original run binding changed',
+  );
   check(correlated.evidence.continuations.length === 1, 'Exact successor not recorded');
   check(
     (await readFile(join(p.root, 'custom/proof.txt'), 'utf8')) === 'PROOF_ONCE',
@@ -223,7 +235,9 @@ try {
     limit: 32,
   });
   check(
-    history.entries.some((entry) => entry.kind === 'user' && entry.turnId === message.messageId),
+    history.entries.some(
+      (entry) => entry.kind === 'user' && entry.turnId === message.messageId,
+    ),
     'Canonical history lost user admission',
   );
   if (visionModel) {
@@ -234,7 +248,10 @@ try {
       messageId: crypto.randomUUID(),
       images: [reference],
       body: 'Inspect the attached image. State the color and shape of the left object and then of the right object, in English. No tools.',
-      options: { runtime: 'custom', model: { provider: 'openrouter', model: visionModel } },
+      options: {
+        runtime: 'custom',
+        model: { provider: 'openrouter', model: visionModel },
+      },
     } satisfies Parameters<(typeof p.service)['message.send']>[0];
     await p.service['message.send']({
       ...imageMessage,
@@ -264,10 +281,15 @@ try {
       limit: 32,
     });
     const text = after.entries
-      .filter((entry) => entry.turnId === imageMessage.messageId && entry.kind === 'assistant')
+      .filter(
+        (entry) => entry.turnId === imageMessage.messageId && entry.kind === 'assistant',
+      )
       .map((entry) => entry.text)
       .join('');
-    check(/red\s+circle/i.test(text) && /blue\s+square/i.test(text), 'Real image semantics differ');
+    check(
+      /red\s+circle/i.test(text) && /blue\s+square/i.test(text),
+      'Real image semantics differ',
+    );
     check(
       after.entries.some((entry) =>
         entry.images.some((image) => image.digest === reference.digest),
@@ -275,7 +297,10 @@ try {
       'Canonical history lost image',
     );
     const observed = await p.service['native.read']({ target });
-    check(observed.nativeProfile?.model.model === visionModel, 'Actual vision model proof differs');
+    check(
+      observed.nativeProfile?.model.model === visionModel,
+      'Actual vision model proof differs',
+    );
     report('custom-vision-pass', { model: visionModel, image: reference.digest, text });
   }
   const outward = JSON.stringify([receipt, correlated, native, catalog]);

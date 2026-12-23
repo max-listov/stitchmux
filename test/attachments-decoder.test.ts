@@ -22,8 +22,8 @@ test('actual decoding rejects header-only, truncated entropy, MIME mismatch and 
 });
 
 test('PNG inflate is bounded by exact declared scanlines, not compressed size', () => {
-  const original = imageBytes(),
-    compressed = deflateSync(Buffer.alloc(1024 * 1024));
+  const original = imageBytes();
+  const compressed = deflateSync(Buffer.alloc(1024 * 1024));
   const idat = Buffer.alloc(12 + compressed.length);
   idat.writeUInt32BE(compressed.length, 0);
   idat.write('IDAT', 4, 'ascii');
@@ -46,13 +46,14 @@ test('PNG inflate is bounded by exact declared scanlines, not compressed size', 
  * the writes; a hang still fails it.
  */
 const CHUNK_WRITES_BUDGET_MS = 30_000;
-const DECODE_TEST_TIMEOUT_MS = ATTACHMENT_LIMITS.decodeDeadlineMs + CHUNK_WRITES_BUDGET_MS;
+const DECODE_TEST_TIMEOUT_MS =
+  ATTACHMENT_LIMITS.decodeDeadlineMs + CHUNK_WRITES_BUDGET_MS;
 
 test(
   'near-limit image decodes out of process while the resident event loop remains responsive',
   async () => {
-    const f = await attachmentFixture(),
-      bytes = imageBytes('png', 1550, 1550, true);
+    const f = await attachmentFixture();
+    const bytes = imageBytes('png', 1550, 1550, true);
     expect(bytes.length).toBeGreaterThan(ATTACHMENT_LIMITS.imageBytes * 0.9);
     expect(bytes.length).toBeLessThanOrEqual(ATTACHMENT_LIMITS.imageBytes);
     let ticks = 0;

@@ -16,6 +16,7 @@ import { compilePattern, searchTranscript } from '../src/context/transcriptSearc
 import { readTranscriptWindow } from '../src/context/transcriptWindow.ts';
 import { recordSentKeys } from '../src/session/sentKeys.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
+import { present } from './helpers/present.ts';
 import { makeChatMessage, makeMachine, makeSession } from './helpers.ts';
 
 /**
@@ -38,12 +39,20 @@ const user = (uuid: string, text: string, at = AT): string =>
   });
 
 async function conversation(
-  run: (f: { m: MachineConfig; session: Session; write(lines: string[]): void }) => Promise<void>,
+  run: (f: {
+    m: MachineConfig;
+    session: Session;
+    write(lines: string[]): void;
+  }) => Promise<void>,
 ): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'stitchmux-sender-')));
   try {
     const projectsDir = join(root, 'projects');
-    const m = makeMachine({ projectsDir, rcPrefix: 'host-a', stateDir: join(root, 'state') });
+    const m = makeMachine({
+      projectsDir,
+      rcPrefix: 'host-a',
+      stateDir: join(root, 'state'),
+    });
     mkdirSync(m.stateDir, { recursive: true });
     const session = makeSession({ name: 'agent-a', uuid: ID, dir: '/work' });
     const write = (lines: string[]): void => {
@@ -87,6 +96,12 @@ test('a person, a letter, the harness and keys typed by stitchmux are told apart
     expect(verdict('<task-notification>\n<task-id>b1</task-id>')).toBe('harness');
     expect(verdict('<system-reminder>be brief</system-reminder>')).toBe('harness');
     expect(verdict('Stop hook feedback:\nlint failed')).toBe('harness');
+    expect(verdict('[Image: original 2560x1600, displayed at 2000x1250.]')).toBe(
+      'harness',
+    );
+    expect(verdict('[Image: source: /tmp/a.png]')).toBe('harness');
+    expect(verdict('Base directory for this skill: /tmp/skills/a')).toBe('harness');
+    expect(verdict('[Image: is it original?]')).toBe('person');
     // What an agent typed into the pane through stitchmux reads exactly like a person's message.
     expect(verdict('approve the plan')).toBe('stitchmux-keys');
     expect(verdict('  approve the plan\n')).toBe('stitchmux-keys');
@@ -96,14 +111,19 @@ test('a person, a letter, the harness and keys typed by stitchmux are told apart
       senderJudge(
         m,
         'agent-z',
-      )({ role: 'user', kind: 'message', text: 'approve the plan', createdAt: now })?.verdict,
+      )({ role: 'user', kind: 'message', text: 'approve the plan', createdAt: now })
+        ?.verdict,
     ).toBe('person');
-    expect(verdict('approve the plan', new Date(Date.now() + 3_600_000).toISOString())).toBe(
-      'person',
-    );
+    expect(
+      verdict('approve the plan', new Date(Date.now() + 3_600_000).toISOString()),
+    ).toBe('person');
     // Only a user message has a sender.
-    expect(judge({ role: 'assistant', kind: 'message', text: 'done', createdAt: now })).toBeNull();
-    expect(judge({ role: 'user', kind: 'tool_result', text: 'ok', createdAt: now })).toBeNull();
+    expect(
+      judge({ role: 'assistant', kind: 'message', text: 'done', createdAt: now }),
+    ).toBeNull();
+    expect(
+      judge({ role: 'user', kind: 'tool_result', text: 'ok', createdAt: now }),
+    ).toBeNull();
 
     // Read cut, a text has lost what tells senders apart, and is never called a person's.
     const cutAt = senderJudge(m, 'agent-a', 20);
@@ -119,7 +139,10 @@ test('one message is read whole by the id it is quoted by, with who sent it', as
   await conversation(async ({ m, session, write }) => {
     const big = 'x'.repeat(EXACT_MESSAGE_LIMITS.textBytes + 10);
     write([
-      user('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', `decide: ship it\n${'detail '.repeat(2000)}`),
+      user(
+        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        `decide: ship it\n${'detail '.repeat(2000)}`,
+      ),
       L({
         type: 'assistant',
         uuid: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
@@ -127,7 +150,10 @@ test('one message is read whole by the id it is quoted by, with who sent it', as
         timestamp: AT,
         message: { role: 'assistant', content: [{ type: 'text', text: 'shipping' }] },
       }),
-      user('cccccccc-cccc-4ccc-8ccc-cccccccccccc', '<task-notification>\n<task-id>b1</task-id>'),
+      user(
+        'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        '<task-notification>\n<task-id>b1</task-id>',
+      ),
       L({
         type: 'user',
         uuid: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
@@ -156,21 +182,29 @@ test('one message is read whole by the id it is quoted by, with who sent it', as
       'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:0',
       1,
     ]);
-    expect(said.message?.text.length).toBe('decide: ship it\n'.length + 'detail '.length * 2000);
+    expect(said.message?.text.length).toBe(
+      'decide: ship it\n'.length + 'detail '.length * 2000,
+    );
     expect(said.message?.sender.verdict).toBe('person');
     expect(said.message?.recordedAt).toBe(AT);
     // By the id a window read gives the same message.
     expect((await read('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:0')).message?.text).toBe(
-      said.message?.text as string,
+      present(said.message?.text, 'said.message?.text'),
     );
     // The harness's record is resolved, and is the harness's.
-    expect((await read('cccccccc-cccc-4ccc-8ccc-cccccccccccc')).message?.sender.verdict).toBe(
-      'harness',
+    expect(
+      (await read('cccccccc-cccc-4ccc-8ccc-cccccccccccc')).message?.sender.verdict,
+    ).toBe('harness');
+    expect((await read('99999999-9999-4999-8999-999999999999')).outcome).toBe(
+      'not-found',
     );
-    expect((await read('99999999-9999-4999-8999-999999999999')).outcome).toBe('not-found');
-    expect((await read('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')).outcome).toBe('not-user-input');
+    expect((await read('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')).outcome).toBe(
+      'not-user-input',
+    );
     // A record that holds two messages names neither; each has its own id.
-    expect((await read('dddddddd-dddd-4ddd-8ddd-dddddddddddd')).outcome).toBe('ambiguous');
+    expect((await read('dddddddd-dddd-4ddd-8ddd-dddddddddddd')).outcome).toBe(
+      'ambiguous',
+    );
     expect((await read('dddddddd-dddd-4ddd-8ddd-dddddddddddd:1')).message?.text).toBe(
       'second part',
     );
@@ -184,7 +218,10 @@ test('a search of one conversation says who sent each user message it found', as
   await conversation(async ({ m, session, write }) => {
     write([
       user('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'ship the heron'),
-      user('cccccccc-cccc-4ccc-8ccc-cccccccccccc', '<task-notification>\nthe heron task ended'),
+      user(
+        'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        '<task-notification>\nthe heron task ended',
+      ),
     ]);
     const found = await searchTranscript(
       (window) => readTranscriptWindow(m, session, window),
@@ -196,10 +233,44 @@ test('a search of one conversation says who sent each user message it found', as
       ['cccccccc-cccc-4ccc-8ccc-cccccccccccc:0', 'harness'],
     ]);
     // Not asked for, it is not there.
-    const plain = await searchTranscript((window) => readTranscriptWindow(m, session, window), {
-      pattern: compilePattern('heron'),
-      limit: 10,
-    });
+    const plain = await searchTranscript(
+      (window) => readTranscriptWindow(m, session, window),
+      {
+        pattern: compilePattern('heron'),
+        limit: 10,
+      },
+    );
     expect(plain.matches.some((match) => 'sender' in match)).toBe(false);
+  });
+});
+
+test('a message that was pasted whole is read as what was pasted', async () => {
+  await conversation(async ({ m, session, write }) => {
+    const letter = makeChatMessage({ body: 'build is green\n\nand so are the tests' });
+    appendMessage(m, letter);
+    const paste = (text: string): string =>
+      `\n\n<pasted_content id="4f1a">\n${text}\n</pasted_content id="4f1a">\n`;
+    write([
+      user('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', paste(formatChatInjection(letter))),
+      user('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', paste('a long dictated request')),
+      user('cccccccc-cccc-4ccc-8ccc-cccccccccccc', `look at this:${paste('a log')}`),
+      user('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', `${paste('a log')}what is this?`),
+      user(
+        'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        '<system-reminder>be brief</system-reminder>',
+      ),
+    ]);
+    const { messages } = await readTranscriptWindow(m, session, { tail: 10 });
+    const judge = senderJudge(m, 'agent-a');
+    expect(messages.map((message) => judge(message)?.verdict)).toEqual([
+      'session-letter',
+      'person',
+      'person',
+      'person',
+      'harness',
+    ]);
+    expect(messages[1]?.text).toBe('a long dictated request');
+    // Words around a paste are the message, and the frame still says which part was pasted.
+    expect(messages[2]?.text).toContain('<pasted_content');
   });
 });

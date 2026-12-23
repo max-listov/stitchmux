@@ -2,7 +2,10 @@ import { lstat, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { type ProcessSnapshot, processSnapshotAsync } from '../../external/processes.ts';
-import { observedSessionInventory, observedSessionPanePids } from '../../monitoring/tmux.ts';
+import {
+  observedSessionInventory,
+  observedSessionPanePids,
+} from '../../monitoring/tmux.ts';
 import { descendantRows } from '../../session/descendants.ts';
 import type { MachineConfig, Session } from '../../types.ts';
 import { UID } from '../../util/home.ts';
@@ -19,7 +22,9 @@ interface TempFolder {
 
 export interface ClaudeTemporaryReport {
   folders: TempFolder[] | null;
-  conversations: { name: string; registeredId: string; conversationId: string | null }[] | null;
+  conversations:
+    | { name: string; registeredId: string; conversationId: string | null }[]
+    | null;
   problems: string[];
 }
 
@@ -38,7 +43,11 @@ export function activeConversationId(
   name: string,
 ): string | null {
   const record = SessionFile.safeParse(value).data;
-  if (!record || record.pid !== row.pid || (record.tmux && !record.tmux.startsWith(`${name}:`)))
+  if (
+    !record ||
+    record.pid !== row.pid ||
+    (record.tmux && !record.tmux.startsWith(`${name}:`))
+  )
     return null;
   if (Date.parse(`${record.procStart} UTC`) !== Date.parse(row.startTime)) return null;
   return record.sessionId;
@@ -49,7 +58,9 @@ function missing(error: unknown): boolean {
 }
 
 async function foldersAt(path: string) {
-  return (await readdir(path, { withFileTypes: true })).filter((entry) => entry.isDirectory());
+  return (await readdir(path, { withFileTypes: true })).filter((entry) =>
+    entry.isDirectory(),
+  );
 }
 
 /** Only visit the two known layouts, without traversing links or opening task contents. */
@@ -69,7 +80,8 @@ export async function temporaryFolders(base: string): Promise<TempFolder[]> {
     const kind = name === 's' ? 'scratchpad' : 'tasks';
     const parent = join(root, name);
     for (const { name: id } of await foldersAt(parent)) {
-      if (kind === 'scratchpad' ? !/^\d+$/.test(id) : !z.uuid().safeParse(id).success) continue;
+      if (kind === 'scratchpad' ? !/^\d+$/.test(id) : !z.uuid().safeParse(id).success)
+        continue;
       const path = join(parent, id, kind);
       try {
         if (!(await lstat(path)).isDirectory()) continue;
@@ -86,7 +98,9 @@ export async function temporaryFolders(base: string): Promise<TempFolder[]> {
       timeoutMs: 5000,
     });
     if (result.code !== 0)
-      throw new Error(result.timedOut ? 'du timed out' : 'du could not measure Claude folders');
+      throw new Error(
+        result.timedOut ? 'du timed out' : 'du could not measure Claude folders',
+      );
     const sizes = new Map<string, number>();
     for (const line of result.stdout.split('\n')) {
       const match = /^(\d+)\s+(\/.*)$/.exec(line);
@@ -121,7 +135,8 @@ export function attributeOpenFiles(
   }
   for (const folder of folders) {
     const owners = readers.get(folder.path);
-    folder.openBySessions = owners && (complete || owners.size > 0) ? [...owners].sort() : null;
+    folder.openBySessions =
+      owners && (complete || owners.size > 0) ? [...owners].sort() : null;
   }
 }
 
@@ -174,9 +189,12 @@ async function observeOpenFiles(
 ) {
   if (!report.folders?.length) return;
   if (!processes.size) return attributeOpenFiles(report.folders, new Map(), '', true);
-  const result = await run(['lsof', '-nP', '-F0pn', '-p', [...processes.keys()].join(',')], {
-    timeoutMs: 5000,
-  });
+  const result = await run(
+    ['lsof', '-nP', '-F0pn', '-p', [...processes.keys()].join(',')],
+    {
+      timeoutMs: 5000,
+    },
+  );
   if (result.timedOut) throw new Error('lsof timed out');
   const rows = await processSnapshotAsync();
   if (!rows) throw new Error('cannot confirm process identities');
@@ -187,11 +205,15 @@ async function observeOpenFiles(
   }
   // A short-lived child may disappear between ps and lsof. Keep positive evidence from the
   // surviving processes, but never turn an unexplained partial read into "no open files".
-  const seen = new Set([...result.stdout.matchAll(/(?:^|\n)p(\d+)\0/g)].map((m) => Number(m[1])));
+  const seen = new Set(
+    [...result.stdout.matchAll(/(?:^|\n)p(\d+)\0/g)].map((m) => Number(m[1])),
+  );
   const complete =
-    (result.code === 0 || (result.code === 1 && !result.stderr && names.size < processes.size)) &&
+    (result.code === 0 ||
+      (result.code === 1 && !result.stderr && names.size < processes.size)) &&
     [...names.keys()].every((pid) => seen.has(pid));
-  if (!complete) report.problems.push(`incomplete open-file inventory (lsof exit ${result.code})`);
+  if (!complete)
+    report.problems.push(`incomplete open-file inventory (lsof exit ${result.code})`);
   attributeOpenFiles(report.folders, names, result.stdout, complete);
 }
 
@@ -199,7 +221,11 @@ export async function claudeTemporaryReport(
   m: MachineConfig,
   sessions: Session[],
 ): Promise<ClaudeTemporaryReport> {
-  const report: ClaudeTemporaryReport = { folders: null, conversations: null, problems: [] };
+  const report: ClaudeTemporaryReport = {
+    folders: null,
+    conversations: null,
+    problems: [],
+  };
   try {
     report.folders = await temporaryFolders(`/tmp/claude-${UID}`);
     if (report.folders.some((folder) => folder.sizeKiB === null))

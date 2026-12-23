@@ -8,7 +8,9 @@ class ProducerMetrics {
   }
 
   snapshot(): Record<string, Record<string, number>> {
-    return Object.fromEntries([...this.readers].map(([name, read]) => [name, { ...read() }]));
+    return Object.fromEntries(
+      [...this.readers].map(([name, read]) => [name, { ...read() }]),
+    );
   }
 }
 

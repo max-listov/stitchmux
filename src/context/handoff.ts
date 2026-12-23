@@ -3,7 +3,7 @@ import {
   antigravityTranscriptPath,
   parseAntigravityTranscript,
 } from '../agent/antigravity/transcript.ts';
-import { parse as parseClaudeTranscript } from '../agent/claude/transcript.ts';
+import { parseClaudeTranscript } from '../agent/claude/transcript.ts';
 import { parseTranscriptMessageEnvelope } from '../chat/envelope.ts';
 import { refusals } from '../control/schema/refusals.ts';
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
@@ -66,7 +66,9 @@ function proseFromTranscriptMessage(message: TranscriptMessage): CollectedProse 
 function collectClaudeTail(m: MachineConfig, session: Session): CollectedProse[] {
   const path = nativeTranscriptPath(session, m);
   if (!existsSync(path)) {
-    throw refusals.errors.HISTORY_UNAVAILABLE({ message: 'Native transcript is unavailable' });
+    throw refusals.errors.HISTORY_UNAVAILABLE({
+      message: 'Native transcript is unavailable',
+    });
   }
   const allLines = readFileSync(path, 'utf8').split('\n');
   const parsed = parseClaudeTranscript(allLines, 1);
@@ -82,7 +84,9 @@ function collectAntigravityTail(m: MachineConfig, session: Session): CollectedPr
   const path = antigravityTranscriptPath(session, m);
   if (path === null || !existsSync(path)) return [];
   const allLines = readFileSync(path, 'utf8').split('\n');
-  const parsed = parseAntigravityTranscript(allLines, 1, undefined, undefined, 1, { path });
+  const parsed = parseAntigravityTranscript(allLines, 1, undefined, undefined, 1, {
+    path,
+  });
   const prose: CollectedProse[] = [];
   for (const message of parsed) {
     const entry = proseFromTranscriptMessage(message);
@@ -145,7 +149,8 @@ async function collectPagedTail(
 
   // Codex `listItems` returns descending newest-first items within and across pages;
   // OpenCode and Custom return chronological items within each page while paging backwards.
-  const chronological = session.agent === 'codex' ? pages.flat().reverse() : pages.reverse().flat();
+  const chronological =
+    session.agent === 'codex' ? pages.flat().reverse() : pages.reverse().flat();
 
   return {
     items: chronological,

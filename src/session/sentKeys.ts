@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { MachineConfig } from '../types.ts';
-import { appendJsonl, readJsonl } from '../util/jsonl.ts';
+import { appendJsonl, jsonlReader } from '../util/jsonl.ts';
+import { isRecord } from '../util/record.ts';
 
 /**
  * What `stitchmux send` typed into a session's pane, kept so it can be told apart afterwards.
@@ -30,7 +31,12 @@ const sentKeysPath = (m: MachineConfig): string => join(m.stateDir, 'sent-keys.j
 export const keysDigest = (text: string): string =>
   createHash('sha256').update(text.trim()).digest('hex');
 
-export function recordSentKeys(m: MachineConfig, session: string, text: string, by: string): void {
+export function recordSentKeys(
+  m: MachineConfig,
+  session: string,
+  text: string,
+  by: string,
+): void {
   try {
     appendJsonl(sentKeysPath(m), {
       session,
@@ -44,12 +50,11 @@ export function recordSentKeys(m: MachineConfig, session: string, text: string, 
   }
 }
 
-const SENT_KEYS = {
+const readSentKeys = jsonlReader({
   label: 'sent keys log',
   badLine: 'skip',
-  decode: (raw: unknown): SentKeys | undefined => {
-    if (raw === null || typeof raw !== 'object') return undefined;
-    const row = raw as Record<string, unknown>;
+  decode: (row: unknown): SentKeys | undefined => {
+    if (!isRecord(row)) return undefined;
     const at = typeof row.ts === 'string' ? Date.parse(row.ts) : Number.NaN;
     return typeof row.session === 'string' &&
       typeof row.digest === 'string' &&
@@ -58,8 +63,8 @@ const SENT_KEYS = {
       ? { session: row.session, digest: row.digest, at, by: row.by }
       : undefined;
   },
-} as const;
+});
 
 export function sentKeysOf(m: MachineConfig, session: string): SentKeys[] {
-  return readJsonl(sentKeysPath(m), SENT_KEYS).filter((row) => row.session === session);
+  return readSentKeys(sentKeysPath(m)).filter((row) => row.session === session);
 }

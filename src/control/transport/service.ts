@@ -1,6 +1,6 @@
 import type { ApplicationAdmission } from 'stitchkit/application';
 import { implement } from 'stitchkit/server';
-import { sameTarget } from '../../chat/identity.ts';
+import { isLocalOwner, sameTarget } from '../../chat/identity.ts';
 import type { ChatPrincipal } from '../../chat/identitySchema.ts';
 import { ChatPrincipalSchema } from '../../chat/identitySchema.ts';
 import {
@@ -10,14 +10,22 @@ import {
   requireApplicationAuthority,
   updateApplicationAuthority,
 } from '../../delegation/application.ts';
-import { delegationRefused } from '../../delegation/resolve.ts';
+import { delegationRefused } from '../../delegation/refusal.ts';
 import type { ExternalStatusPublisher } from '../../external/residentPublisher.ts';
 import { routeFor } from '../../fleet/address.ts';
-import { peerChatLogAnswer, peerIdentitiesAnswer, peerListAnswer } from '../../fleet/peerRead.ts';
+import {
+  peerChatLogAnswer,
+  peerIdentitiesAnswer,
+  peerListAnswer,
+} from '../../fleet/peerRead.ts';
 import { peerReadContract } from '../../fleet/peerReadContract.ts';
 import { findSession, loadSessions } from '../../session/registry.ts';
 import type { MachineConfig, ManagedPeer } from '../../types.ts';
-import { type ControlHostServiceOptions, createControlHostService } from '../grants/hostService.ts';
+import type { DiscoverRootsOptions } from '../../usage/summary/roots.ts';
+import {
+  type ControlHostServiceOptions,
+  createControlHostService,
+} from '../grants/hostService.ts';
 import {
   assertProfileAllowedForGrant,
   assertSessionInPrincipalScope,
@@ -27,7 +35,8 @@ import {
 } from '../grants/policy.ts';
 import { GrantStreamRegistry } from '../grants/streams.ts';
 import { AccountPublisher } from '../host/accountPublisher.ts';
-import { effectiveMachineConfig } from '../host/profiles.ts';
+import { effectiveMachineConfig } from '../host/profileConfig.ts';
+import { sentAbroadBy } from '../messageNow.ts';
 import type { ControlOperationDependencies } from '../operations/context.ts';
 import type { RemainingBudget } from '../operations/refusal.ts';
 import { createControlOperations } from '../operations.ts';
@@ -56,18 +65,13 @@ export function controlServices(
   const accounts =
     hostOptions.accounts ??
     new AccountPublisher(m, () => effectiveMachineConfig(m, hostOptions.currentMachine));
-  const { operations, mutations, waits, reads, catalog, machineUsage } = createControlOperations(
-    m,
-    publisher,
-    external,
-    upstream,
-    {
+  const { operations, mutations, waits, reads, catalog, machineUsage } =
+    createControlOperations(m, publisher, external, upstream, {
       ...dependencies,
       ...(hostOptions.currentMachine === undefined
         ? {}
         : { currentMachine: hostOptions.currentMachine }),
-    },
-  );
+    });
   const parsePrincipal = (principal: unknown): ChatPrincipal =>
     ChatPrincipalSchema.parse(principal);
   /** Centralized resource-scope check for any managed target; zero existence oracle. */
@@ -95,6 +99,32 @@ export function controlServices(
     assertSessionInPrincipalScope(m, caller, session);
     return caller;
   };
+  /** Whose history a caller may count: a person's all of it, an application's what its grant allows. */
+  const ownUsage = (
+    principal: unknown,
+    asked?: string,
+  ): DiscoverRootsOptions | undefined => {
+    const caller = parsePrincipal(principal);
+    if (caller.kind !== 'app-grant') return undefined;
+    const grant = requireActiveAppGrant(m, caller);
+    if (grant === null) {
+      throw refusals.errors.UNAUTHORIZED({ message: 'App grant is revoked or expired' });
+    }
+    if (grant.scope !== 'all') {
+      throw refusals.errors.FORBIDDEN({
+        message: 'Machine usage summary requires an App Grant with scope "all"',
+      });
+    }
+    if (asked !== undefined && asked !== m.rcPrefix) {
+      throw refusals.errors.FORBIDDEN({
+        message: 'An App Grant reads the usage of its own machine',
+      });
+    }
+    return {
+      allowProfile: (provider, profileLabel) =>
+        profileAllowedForGrant(machine(), grant, provider, profileLabel),
+    };
+  };
   const mutate = <T>(
     principal: unknown,
     target: Parameters<typeof authorizeApplicationMutation>[2],
@@ -109,7 +139,7 @@ export function controlServices(
    * An operation on a session of another machine is that machine's daemon's to answer
    * (`peerOperation.ts`); one of this machine's runs here. `address` is the session's fleet address.
    */
-  const atTarget = <K extends ForwardedOperation>(
+  const atTarget = async <K extends ForwardedOperation>(
     key: K,
     address: string,
     call: {
@@ -118,7 +148,7 @@ export function controlServices(
       signal?: AbortSignal;
       remainingTimeoutMs?: RemainingBudget;
     },
-    here: () => Promise<ForwardedOutput<K>>,
+    here: () => ForwardedOutput<K> | Promise<ForwardedOutput<K>>,
   ): Promise<ForwardedOutput<K>> => {
     const caller = parsePrincipal(call.principal);
     if (!forwardable(caller)) {
@@ -143,44 +173,37 @@ export function controlServices(
       call.remainingTimeoutMs,
     );
   };
+  const machine = () => effectiveMachineConfig(m, hostOptions.currentMachine);
   const addressOf = (target: { machine: string; session: string }) =>
     `${target.machine}:${target.session}`;
   const service = implement(controlContract, {
     'daemon.performance': operations.performance,
     'daemon.performance.configure': ({ input, signal }) =>
       operations.performanceConfigure(input, signal),
-    'terminal.prompt': ({ input, principal }) => {
-      scopeTarget(principal, input.target);
-      return operations.terminalPrompt(input.target);
-    },
-    'terminal.respond': ({ input, signal, principal }) => {
-      scopeTarget(principal, input.target);
-      return operations.terminalRespond(input, signal);
-    },
+    'terminal.prompt': (call) =>
+      atTarget('terminal.prompt', addressOf(call.input.target), call, () => {
+        scopeTarget(call.principal, call.input.target);
+        return operations.terminalPrompt(call.input.target);
+      }),
+    'terminal.respond': (call) =>
+      atTarget('terminal.respond', addressOf(call.input.target), call, () => {
+        scopeTarget(call.principal, call.input.target);
+        return operations.terminalRespond(call.input, call.signal);
+      }),
+    'terminal.model': (call) =>
+      atTarget('terminal.model', addressOf(call.input.target), call, () => {
+        scopeTarget(call.principal, call.input.target);
+        return operations.terminalModel(call.input, call.signal);
+      }),
     'usage.read': ({ input, signal, principal }) => {
       scopeAddress(principal, input.address);
       return operations.usage(input, signal);
     },
     'usage.list': ({ input, signal }) => operations.usageList(input, signal),
-    'usage.summary': ({ input, signal, principal }) => {
-      const caller = parsePrincipal(principal);
-      if (caller.kind === 'app-grant') {
-        const grant = requireActiveAppGrant(m, caller);
-        if (grant === null) {
-          throw refusals.errors.UNAUTHORIZED({ message: 'App grant is revoked or expired' });
-        }
-        if (grant.scope !== 'all') {
-          throw refusals.errors.FORBIDDEN({
-            message: 'Machine usage summary requires an App Grant with scope "all"',
-          });
-        }
-        return operations.usageSummary(input, signal, {
-          allowProfile: (provider, profileLabel) =>
-            profileAllowedForGrant(grant, provider, profileLabel),
-        });
-      }
-      return operations.usageSummary(input, signal);
-    },
+    'usage.summary': ({ input, signal, principal }) =>
+      operations.usageSummary(input, signal, ownUsage(principal, input.machine)),
+    'usage.pace': ({ input, signal, principal }) =>
+      operations.usagePace(input, signal, ownUsage(principal, input.machine)),
     'identity.whois': ({ input, signal }) => operations.whois(input, signal),
     'identity.list': ({ input, signal }) => operations.identities(input, signal),
     'chat.log': ({ input, signal }) => operations.chatLog(input, signal),
@@ -190,31 +213,83 @@ export function controlServices(
         scopeAddress(call.principal, call.input.address);
         return operations.exactMessage(call.input, call.signal, call.remainingTimeoutMs);
       }),
+    'project.picture': (call) =>
+      atTarget('project.picture', call.input.address, call, () => {
+        scopeAddress(call.principal, call.input.address);
+        return operations.projectPicture(
+          call.input,
+          call.signal,
+          call.remainingTimeoutMs,
+        );
+      }),
     'letter.list': ({ input, principal }) =>
       operations.sentLetters(input, parsePrincipal(principal)),
     'letter.send': ({ input, principal }) =>
       operations.sendLetter(input, parsePrincipal(principal)),
     'external.history': ({ input, signal }) => operations.externalHistory(input, signal),
     'external.message': ({ input, signal }) => operations.externalMessage(input, signal),
-    'external.capabilities': ({ input, signal }) => operations.externalCapabilities(input, signal),
+    'external.capabilities': ({ input, signal }) =>
+      operations.externalCapabilities(input, signal),
     'external.discover': ({ input, principal, signal, remainingTimeoutMs }) =>
-      operations.externalDiscover(input, parsePrincipal(principal), signal, remainingTimeoutMs),
+      operations.externalDiscover(
+        input,
+        parsePrincipal(principal),
+        signal,
+        remainingTimeoutMs,
+      ),
     'external.adopt': ({ input, principal, signal, remainingTimeoutMs }) =>
-      operations.externalAdopt(input, parsePrincipal(principal), signal, remainingTimeoutMs),
-    'message.cancel': ({ input, principal, signal }) =>
-      operations.messageCancel(input, parsePrincipal(principal), signal),
+      operations.externalAdopt(
+        input,
+        parsePrincipal(principal),
+        signal,
+        remainingTimeoutMs,
+      ),
+    'message.cancel': (call) => {
+      const { target, messageId } = call.input;
+      const caller = parsePrincipal(call.principal);
+      const here = () => operations.messageCancel(call.input, caller, call.signal);
+      if (target === undefined || target.machine === m.rcPrefix) return here();
+      // As with `message.now`, but a withdrawal is only the sender's, whoever sits at the machine.
+      if (!sentAbroadBy(m, messageId, caller))
+        return { messageId, outcome: 'not-yours' as const };
+      return atTarget('message.cancel', addressOf(target), call, here);
+    },
+    'message.now': (call) => {
+      const { target, messageId } = call.input;
+      // The far machine takes this machine's word for who asks, so it is checked here.
+      if (target.machine !== m.rcPrefix) {
+        const caller = parsePrincipal(call.principal);
+        if (!isLocalOwner(caller) && !sentAbroadBy(m, messageId, caller))
+          return { messageId, outcome: 'not-yours' as const };
+      }
+      return atTarget('message.now', addressOf(target), call, () => {
+        const caller = scopeTarget(call.principal, target);
+        return operations.messageNow(call.input, caller, call.signal);
+      });
+    },
     'message.operation': ({ input, principal }) => {
       const caller = scopeTarget(principal, input.target);
       return operations.messageOperation(input, caller);
     },
-    'message.pending': ({ input, principal, signal }) => {
-      const caller = scopeTarget(principal, input.target);
-      return operations.messagePending(input, caller, signal);
-    },
-    'transcript.read': ({ input, signal, principal }) => {
-      scopeTarget(principal, input.target);
-      return operations.transcript(input, signal);
-    },
+    'message.pending': (call) =>
+      atTarget('message.pending', addressOf(call.input.target), call, () => {
+        const caller = scopeTarget(call.principal, call.input.target);
+        return operations.messagePending(call.input, caller, call.signal);
+      }),
+    'transcript.read': (call) =>
+      atTarget('transcript.read', addressOf(call.input.target), call, () => {
+        scopeTarget(call.principal, call.input.target);
+        return operations.transcript(call.input, call.signal);
+      }),
+    'transcript.image': (call) =>
+      atTarget('transcript.image', addressOf(call.input.target), call, () => {
+        scopeTarget(call.principal, call.input.target);
+        return operations.transcriptImage(
+          call.input,
+          call.signal,
+          call.remainingTimeoutMs,
+        );
+      }),
     'history.read': ({ input, signal, principal }) => {
       scopeTarget(principal, input.target);
       return operations.history(input, signal);
@@ -223,30 +298,42 @@ export function controlServices(
       scopeTarget(principal, input.target);
       return operations.handoff(input, signal);
     },
-    'context.compact': ({ input, signal, principal }) =>
-      mutate(principal, input.target, () => operations.compact(input, signal)),
+    'context.compact': (call) =>
+      atTarget('context.compact', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.compact(call.input, call.signal),
+        ),
+      ),
     'context.operation': ({ input, principal }) => {
       scopeTarget(principal, input.target);
       return operations.contextOperation(input);
     },
-    'session.fork': ({ input, signal, principal }) =>
-      mutate(principal, input.target, () =>
-        operations.fork(input, signal, parsePrincipal(principal)),
+    'session.fork': (call) =>
+      atTarget('session.fork', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.fork(call.input, call.signal, parsePrincipal(call.principal)),
+        ),
       ),
-    'turn.steer': ({ input, signal, principal }) => {
-      const caller = scopeTarget(principal, input.target);
-      return operations.steer(input, caller, signal);
-    },
+    'turn.steer': (call) =>
+      atTarget('turn.steer', addressOf(call.input.target), call, () => {
+        const caller = scopeTarget(call.principal, call.input.target);
+        return operations.steer(call.input, caller, call.signal);
+      }),
     'turn.steering-operation': ({ input, signal, principal }) => {
       const caller = scopeTarget(principal, input.target);
       return operations.steeringOperation(input, caller, signal);
     },
-    'selection.read': ({ input, signal, principal }) => {
-      scopeTarget(principal, input.target);
-      return operations.selection(input, signal);
-    },
-    'selection.update': ({ input, signal, principal }) =>
-      mutate(principal, input.target, () => operations.select(input, signal)),
+    'selection.read': (call) =>
+      atTarget('selection.read', addressOf(call.input.target), call, () => {
+        scopeTarget(call.principal, call.input.target);
+        return operations.selection(call.input, call.signal);
+      }),
+    'selection.update': (call) =>
+      atTarget('selection.update', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.select(call.input, call.signal),
+        ),
+      ),
     'attachment.begin': ({ input, signal, principal }) => {
       const caller = scopeTarget(principal, input.target);
       return operations.attachmentBegin(input, caller, signal);
@@ -275,13 +362,16 @@ export function controlServices(
       const snapshot = operations.list();
       if (caller.kind !== 'app-grant') return snapshot;
       const grant = requireActiveAppGrant(m, caller);
-      return grant === null ? snapshot : filterControlSnapshotForGrant(m, grant, snapshot);
+      return grant === null
+        ? snapshot
+        : filterControlSnapshotForGrant(m, grant, snapshot);
     },
     'external.list': operations.external,
-    'session.get': ({ input, principal }) => {
-      scopeTarget(principal, input.target);
-      return operations.get(input);
-    },
+    'session.get': (call) =>
+      atTarget('session.get', addressOf(call.input.target), call, () => {
+        scopeTarget(call.principal, call.input.target);
+        return operations.get(call.input);
+      }),
     'session.create': ({ input, signal, principal }) => {
       const caller = parsePrincipal(principal);
       if (
@@ -293,12 +383,25 @@ export function controlServices(
         delegationRefused('Managed caller must delegate its own authority');
       return operations.create(input, signal, caller);
     },
-    'session.archive': ({ input, signal, principal }) =>
-      mutate(principal, input.target, () => operations.archive(input, signal), true),
-    'message.send': ({ input, signal, principal, remainingTimeoutMs }) => {
-      const caller = scopeTarget(principal, input.target);
-      return operations.message(input, caller, signal, remainingTimeoutMs);
-    },
+    'session.archive': (call) =>
+      atTarget('session.archive', addressOf(call.input.target), call, () =>
+        mutate(
+          call.principal,
+          call.input.target,
+          () => operations.archive(call.input, call.signal),
+          true,
+        ),
+      ),
+    'message.send': (call) =>
+      atTarget('message.send', addressOf(call.input.target), call, () => {
+        const caller = scopeTarget(call.principal, call.input.target);
+        return operations.message(
+          call.input,
+          caller,
+          call.signal,
+          call.remainingTimeoutMs,
+        );
+      }),
     'delegation.application.capabilities': ({ principal }) =>
       applicationAuthorityCapabilities(m, parsePrincipal(principal)),
     'delegation.application.open': ({ input, principal }) =>
@@ -313,11 +416,13 @@ export function controlServices(
         caller.kind === 'managed' &&
         (input.parent.target.kind !== 'managed' ||
           !sameTarget(caller, input.parent.target) ||
-          controlTarget(m, caller).registrationGeneration !== input.parent.registrationGeneration)
+          controlTarget(m, caller).registrationGeneration !==
+            input.parent.registrationGeneration)
       )
         delegationRefused('Caller is not the delegated parent');
       authorizeApplicationMutation(m, caller, input.target, true);
-      const rootAuthority = controlTarget(m, input.target, caller).delegation?.applicationAuthority;
+      const rootAuthority = controlTarget(m, input.target, caller).delegation
+        ?.applicationAuthority;
       if (rootAuthority !== undefined && caller.kind !== 'managed')
         requireApplicationAuthority(m, caller, rootAuthority, true);
       if (input.parent.target.kind === 'application')
@@ -415,53 +520,96 @@ export function controlServices(
           ),
         ),
       ),
-    'turn.interrupt': ({ input, signal, principal }) =>
-      mutate(principal, input.target, () => operations.interrupt(input, signal)),
-    'native.read': ({ input, principal }) => {
-      scopeTarget(principal, input.target);
-      return operations.native(input);
-    },
-    'command.list': ({ input, principal }) => {
-      scopeTarget(principal, input.target);
-      return operations.commands(input);
-    },
-    'mcp.list': ({ input, principal }) => {
-      scopeTarget(principal, input.target);
-      return operations.mcpServers(input);
-    },
-    'mcp.control': ({ input, signal, principal }) =>
-      mutate(principal, input.target, () => operations.mcpControl(input, signal)),
-    'background.stop': ({ input, signal, principal }) =>
-      mutate(principal, input.target, () => operations.backgroundStop(input, signal)),
-    'session.rewind': ({ input, signal, principal }) =>
-      mutate(principal, input.target, () => operations.rewind(input, signal)),
-    'command.run': ({ input, signal, principal }) =>
-      mutate(principal, input.target, () => operations.command(input, signal)),
-    'permission.read': ({ input, principal }) => {
-      scopeTarget(principal, input.target);
-      return operations.permissionRead(input);
-    },
-    'permission.update': ({ input, signal, principal }) =>
-      mutate(principal, input.target, () => operations.permissionUpdate(input, signal)),
+    'turn.interrupt': (call) =>
+      atTarget('turn.interrupt', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.interrupt(call.input, call.signal),
+        ),
+      ),
+    'native.read': (call) =>
+      atTarget('native.read', addressOf(call.input.target), call, () => {
+        scopeTarget(call.principal, call.input.target);
+        return operations.native(call.input);
+      }),
+    'command.list': (call) =>
+      atTarget('command.list', addressOf(call.input.target), call, () => {
+        scopeTarget(call.principal, call.input.target);
+        return operations.commands(call.input);
+      }),
+    'mcp.list': (call) =>
+      atTarget('mcp.list', addressOf(call.input.target), call, () => {
+        scopeTarget(call.principal, call.input.target);
+        return operations.mcpServers(call.input);
+      }),
+    'mcp.control': (call) =>
+      atTarget('mcp.control', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.mcpControl(call.input, call.signal),
+        ),
+      ),
+    'background.stop': (call) =>
+      atTarget('background.stop', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.backgroundStop(call.input, call.signal),
+        ),
+      ),
+    'session.rewind': (call) =>
+      atTarget('session.rewind', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.rewind(call.input, call.signal),
+        ),
+      ),
+    'command.run': (call) =>
+      atTarget('command.run', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.command(call.input, call.signal),
+        ),
+      ),
+    'permission.read': (call) =>
+      atTarget('permission.read', addressOf(call.input.target), call, () => {
+        scopeTarget(call.principal, call.input.target);
+        return operations.permissionRead(call.input);
+      }),
+    'permission.update': (call) =>
+      atTarget('permission.update', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.permissionUpdate(call.input, call.signal),
+        ),
+      ),
     'permission.mode': ({ input, signal, principal }) =>
       mutate(principal, input.target, () => operations.permissionMode(input, signal)),
-    'model.list': ({ input, signal, principal }) => {
-      if (input.target !== undefined) {
-        scopeTarget(principal, input.target);
-      } else {
-        const caller = parsePrincipal(principal);
-        if (caller.kind === 'app-grant') {
-          const grant = requireActiveAppGrant(m, caller);
-          if (grant === null) {
-            throw refusals.errors.UNAUTHORIZED({ message: 'App grant is revoked or expired' });
-          }
-          assertProfileAllowedForGrant(grant, input.runtime ?? 'codex', input.profile);
+    'model.list': (call) => {
+      const { input, signal, principal } = call;
+      const { target } = input;
+      if (target !== undefined) {
+        return atTarget('model.list', addressOf(target), call, () => {
+          scopeTarget(principal, target);
+          return operations.models(input, signal);
+        });
+      }
+      const caller = parsePrincipal(principal);
+      if (caller.kind === 'app-grant') {
+        const grant = requireActiveAppGrant(m, caller);
+        if (grant === null) {
+          throw refusals.errors.UNAUTHORIZED({
+            message: 'App grant is revoked or expired',
+          });
         }
+        assertProfileAllowedForGrant(
+          machine(),
+          grant,
+          input.runtime ?? 'codex',
+          input.profile,
+        );
       }
       return operations.models(input, signal);
     },
-    'native.respond': ({ input, signal, principal }) =>
-      mutate(principal, input.target, () => operations.respond(input, signal)),
+    'native.respond': (call) =>
+      atTarget('native.respond', addressOf(call.input.target), call, () =>
+        mutate(call.principal, call.input.target, () =>
+          operations.respond(call.input, call.signal),
+        ),
+      ),
     'session.wait': ({ input, signal, principal }) => {
       scopeTarget(principal, input.target);
       return operations.wait(input, signal);
@@ -491,12 +639,16 @@ export function controlServices(
   const peerRead = implement(peerReadContract, {
     list: ({ input }) =>
       measure('control/peer-list', async () =>
-        peerListAnswer(m, input.known, await dependencies.peerRows?.()),
+        peerListAnswer(machine(), input.known, await dependencies.peerRows?.()),
       ),
     identities: ({ input }) =>
-      measure('control/peer-identities', () => peerIdentitiesAnswer(m, input.known)),
+      measure('control/peer-identities', () =>
+        peerIdentitiesAnswer(machine(), input.known),
+      ),
     'chat-log': ({ input }) =>
-      measure('control/peer-chat-log', () => peerChatLogAnswer(m, input.limit, input.known)),
+      measure('control/peer-chat-log', () =>
+        peerChatLogAnswer(machine(), input, input.known),
+      ),
   });
   return {
     services: [service, events, host, peerRead],

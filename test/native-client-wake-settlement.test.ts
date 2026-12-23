@@ -18,7 +18,10 @@ import { STATUS_DIR } from '../src/config/paths.ts';
 import { readRuntimeInput } from '../src/runtime/input.ts';
 import { readRuntimeOwnership } from '../src/runtime/ownership.ts';
 import { seedNativeSelection } from '../src/runtime/selection.ts';
-import { startDirectSupervisor, stopDirectSupervisor } from '../src/session/directHost.ts';
+import {
+  startDirectSupervisor,
+  stopDirectSupervisor,
+} from '../src/session/directHost.ts';
 import { appendSession, writeSessionsUnlocked } from '../src/session/registry.ts';
 import { idleProof } from '../src/session/sleep/proof.ts';
 import { writeSleep } from '../src/session/sleep/store.ts';
@@ -161,7 +164,9 @@ describe('2b. Sleeping wake and inbound hold when chatEnabled is false', () => {
     appendMessage(m, peerMsg);
     expect(blockingInbound(m, headless, Date.now())).toEqual([]);
     appendMessage(m, humanMsg);
-    expect(blockingInbound(m, headless, Date.now()).map((row) => row.id)).toEqual([humanMsg.id]);
+    expect(blockingInbound(m, headless, Date.now()).map((row) => row.id)).toEqual([
+      humanMsg.id,
+    ]);
     const codexHuman = makeHeadlessHumanMsg(m, codex, 'human codex');
     appendMessage(m, codexHuman);
     expect(blockingInbound(m, codex, Date.now())).toEqual([]);
@@ -169,12 +174,20 @@ describe('2b. Sleeping wake and inbound hold when chatEnabled is false', () => {
     // holdReason: peer gets chat-off; headless human gets true reason (pending / sleeping / live)
     const now = Date.now();
     expect(
-      holdReason(peerMsg, { recipient: headless, chatEnabled: false, running: true, nowMs: now })
-        .kind,
+      holdReason(peerMsg, {
+        recipient: headless,
+        chatEnabled: false,
+        running: true,
+        nowMs: now,
+      }).kind,
     ).toBe('chat-off');
     expect(
-      holdReason(humanMsg, { recipient: headless, chatEnabled: false, running: true, nowMs: now })
-        .kind,
+      holdReason(humanMsg, {
+        recipient: headless,
+        chatEnabled: false,
+        running: true,
+        nowMs: now,
+      }).kind,
     ).toBe('pending');
     expect(
       holdReason(humanMsg, {
@@ -186,8 +199,12 @@ describe('2b. Sleeping wake and inbound hold when chatEnabled is false', () => {
       }).kind,
     ).toBe('recipient-sleeping');
     expect(
-      holdReason(codexHuman, { recipient: codex, chatEnabled: false, running: true, nowMs: now })
-        .kind,
+      holdReason(codexHuman, {
+        recipient: codex,
+        chatEnabled: false,
+        running: true,
+        nowMs: now,
+      }).kind,
     ).toBe('chat-off');
 
     // mailHold: reports live native hold instead of chat-off or agent-unsupported
@@ -254,9 +271,9 @@ describe('6. Off-cursor settlement (letterState/idleProof/pendingImmediate/stall
       expect(letterState(h1, 1, acks, cursors)).toBe('delivered');
       expect(letterState(p0, 0, acks, cursors)).toBe('pending');
       expect(pendingImmediate(ledger, cursors, { from: h1.from }, acks)).toEqual([]);
-      expect(pendingImmediate(ledger, cursors, { from: p0.from }, acks).map((r) => r.id)).toEqual([
-        p0.id,
-      ]);
+      expect(
+        pendingImmediate(ledger, cursors, { from: p0.from }, acks).map((r) => r.id),
+      ).toEqual([p0.id]);
 
       // Construct exact process snapshot matching ownership so idleProof checks queue only
       const ownership = readRuntimeOwnership(m, session);
@@ -302,7 +319,10 @@ describe('6. Off-cursor settlement (letterState/idleProof/pendingImmediate/stall
       });
       const h2 = makeHeadlessHumanMsg(m, session, 'HUMAN_HELD', { defer: true });
       appendMessage(m, p2);
-      const holdFile = join(STATUS_DIR, `${session.name.replace(/[^\w.-]/g, '_')}.chathold.json`);
+      const holdFile = join(
+        STATUS_DIR,
+        `${session.name.replace(/[^\w.-]/g, '_')}.chathold.json`,
+      );
       await writeChatHold(session.name, p2.id, 'native runtime is working', 'other');
       writeFileSync(
         holdFile,

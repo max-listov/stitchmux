@@ -33,8 +33,9 @@ function menuTitle(plain: string): string | null {
   if (newerChromeAt > confirmAt) return null;
   const lines = rawLines.map((line) => line.trim()).filter((line) => line !== '');
   return (
-    lines.find((line) => /^(?:Do you |Hooks need review|Would you |Allow |Approve )/i.test(line)) ??
-    'Codex selection prompt'
+    lines.find((line) =>
+      /^(?:Do you |Hooks need review|Would you |Allow |Approve )/i.test(line),
+    ) ?? 'Codex selection prompt'
   );
 }
 
@@ -56,14 +57,21 @@ function composerLine(styled: string): string | null {
     const line = lines[i];
     if (line !== undefined && COMPOSER_PROMPT_RE.test(line)) {
       const tail = lines.slice(i);
-      const footer = tail.findIndex((text, index) => index > 0 && isComposerFooterLine(text));
+      const footer = tail.findIndex(
+        (text, index) => index > 0 && isComposerFooterLine(text),
+      );
       const body = tail.slice(0, footer < 0 ? undefined : footer);
       // Trim trailing blank lines and at most ONE bottom composer border rule (`────...`) drawn by
       // Codex 0.174.0+ between the composer and the footer, keeping index 0 (the marker line) intact.
-      while (body.length > 1 && stripAnsi(body[body.length - 1] ?? '').trim() === '') body.pop();
-      if (body.length > 1 && COMPOSER_RULE_RE.test(stripAnsi(body[body.length - 1] ?? ''))) {
+      while (body.length > 1 && stripAnsi(body[body.length - 1] ?? '').trim() === '')
         body.pop();
-        while (body.length > 1 && stripAnsi(body[body.length - 1] ?? '').trim() === '') body.pop();
+      if (
+        body.length > 1 &&
+        COMPOSER_RULE_RE.test(stripAnsi(body[body.length - 1] ?? ''))
+      ) {
+        body.pop();
+        while (body.length > 1 && stripAnsi(body[body.length - 1] ?? '').trim() === '')
+          body.pop();
       }
       return body.join('\n');
     }
@@ -113,7 +121,10 @@ export function inspectNativeCodexInput(styledPaneText: string): ChatPaneInspect
   return inspectInput(styledPaneText, false);
 }
 
-function inspectInput(styledPaneText: string, inspectActivity: boolean): ChatPaneInspection {
+function inspectInput(
+  styledPaneText: string,
+  inspectActivity: boolean,
+): ChatPaneInspection {
   const plain = stripAnsi(styledPaneText);
   const prompt = menuTitle(plain);
   if (prompt !== null)
@@ -131,7 +142,8 @@ function inspectInput(styledPaneText: string, inspectActivity: boolean): ChatPan
         }
       : {
           state: 'working',
-          reason: 'the recipient is working right now — Codex delivery waits for its idle composer',
+          reason:
+            'the recipient is working right now — Codex delivery waits for its idle composer',
         };
   }
   if (plain.trim() === '')
@@ -140,7 +152,10 @@ function inspectInput(styledPaneText: string, inspectActivity: boolean): ChatPan
       reason: "the recipient's UI has not painted yet (starting or resuming)",
     };
 
-  if (composerOccupied(composer) && (FOOTER_RE.test(plain) || DRAFT_FOOTER_RE.test(plain))) {
+  if (
+    composerOccupied(composer) &&
+    (FOOTER_RE.test(plain) || DRAFT_FOOTER_RE.test(plain))
+  ) {
     return {
       state: 'input-busy',
       reason:

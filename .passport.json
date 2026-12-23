@@ -6,6 +6,10 @@
     "productName": "StitchMux",
     "policy": "public-source"
   },
+  "presentation": {
+    "version": 1,
+    "asset": "docs/assets/stitchmux-face.png"
+  },
   "layout": {
     "backlogRoots": [],
     "surfaces": [
@@ -58,8 +62,12 @@
   "rules": {
     "boundaries": {
       "uiPrimitives": [],
-      "mcpAdapter": [],
+      "mcpAdapter": ["src/agent/custom/services.ts"],
       "apiPathPrefix": null
+    },
+    "biomeProfile": "strict",
+    "scan": {
+      "roots": ["src", "test", "scripts", "examples"]
     }
   }
 }

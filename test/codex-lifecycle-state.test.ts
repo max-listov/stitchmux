@@ -96,7 +96,9 @@ test('promotion rejects a claimed UUID and preserves unrelated registry rows', a
   });
   await appendSession(m, existing);
   await reservePendingSession(m, pending());
-  await expect(promotePendingSession(m, GENERATION, READY)).rejects.toThrow('already claimed');
+  await expect(promotePendingSession(m, GENERATION, READY)).rejects.toThrow(
+    'already claimed',
+  );
   expect(loadSessions(m)).toEqual([existing]);
   expect(loadPendingSessions(m)).toHaveLength(1);
 });
@@ -182,5 +184,7 @@ test('a stale lifecycle block cannot poison a same-name replacement', async () =
     error: 'current transaction failed',
     at: '2026-08-10T00:00:00.000Z',
   });
-  expect(readLifecycleBlockForSession(m, replacement)?.error).toBe('current transaction failed');
+  expect(readLifecycleBlockForSession(m, replacement)?.error).toBe(
+    'current transaction failed',
+  );
 });

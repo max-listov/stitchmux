@@ -1,23 +1,18 @@
 import type { AppError } from 'stitchkit/contract';
 import { refusals } from '../control/schema/refusals.ts';
-import { delegationStopped } from '../delegation/cancel.ts';
-import { blockFromOlderVersion, readLifecycleBlockForSession } from '../session/lifecycleBlocks.ts';
+import { delegationStopped } from '../delegation/stopRecord.ts';
+import {
+  blockFromOlderVersion,
+  readLifecycleBlockForSession,
+} from '../session/lifecycleBlocks.ts';
 import { loadSessions } from '../session/registry.ts';
 import { sleepBlocksStart } from '../session/sleep/store.ts';
 import type { LifecycleBlock, MachineConfig, Session } from '../types.ts';
+import { errnoCode } from '../util/errno.ts';
 import { log } from '../util/log.ts';
 import { VERSION } from '../util/version.ts';
 import type { ManagedRuntimeRead, ManagedRuntimeSnapshot } from './schema.ts';
 import { readManagedRuntimeStatus } from './status.ts';
-
-function isEnoent(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === 'ENOENT'
-  );
-}
 
 /**
  * Fault-isolated lifecycle block read for refusal classification. A concurrent unlink between
@@ -31,7 +26,7 @@ function readLifecycleBlockForSessionSafe(
   try {
     return readLifecycleBlockForSession(m, session);
   } catch (error) {
-    if (isEnoent(error)) return null;
+    if (errnoCode(error) === 'ENOENT') return null;
     log.warn({
       msg: 'ignoring unreadable lifecycle block',
       name: session.name,
@@ -47,8 +42,12 @@ function readLifecycleBlockForSessionSafe(
  * transient states such as starting, waking, or a brief heartbeat miss so the caller emits its
  * own retryable fallback.
  */
-export function inactiveNativeRefusal(m: MachineConfig, session: Session): AppError | null {
-  if (session.archived) return refusals.errors.ARCHIVED({ message: 'The session is archived' });
+export function inactiveNativeRefusal(
+  m: MachineConfig,
+  session: Session,
+): AppError | null {
+  if (session.archived)
+    return refusals.errors.ARCHIVED({ message: 'The session is archived' });
   if (delegationStopped(m, session))
     return refusals.errors.DELEGATION_REFUSED({ message: 'Delegated work has ended' });
   // Checked before sleep: a failed wake rolls `sleep.json` back to `sleeping` while keeping the
@@ -70,7 +69,8 @@ export function throwIfInactiveNativeSession(
   session: Session,
   read: ManagedRuntimeRead = readManagedRuntimeStatus(m, session),
 ): ManagedRuntimeRead {
-  if (session.archived) throw refusals.errors.ARCHIVED({ message: 'The session is archived' });
+  if (session.archived)
+    throw refusals.errors.ARCHIVED({ message: 'The session is archived' });
   if (read.status !== 'live' || read.snapshot === null) {
     const inactive = inactiveNativeRefusal(m, session);
     if (inactive !== null) throw inactive;
@@ -80,7 +80,10 @@ export function throwIfInactiveNativeSession(
 
 function findRegisteredSession(m: MachineConfig, session: Session): Session | undefined {
   return loadSessions(m).find(
-    (row) => row.name === session.name && row.uuid === session.uuid && row.agent === session.agent,
+    (row) =>
+      row.name === session.name &&
+      row.uuid === session.uuid &&
+      row.agent === session.agent,
   );
 }
 
@@ -124,6 +127,7 @@ export function requireLiveNativeRuntime(
   fallback: (read: ManagedRuntimeRead) => AppError,
 ): { read: ManagedRuntimeRead; snapshot: ManagedRuntimeSnapshot } {
   const read = throwIfInactiveNativeSession(m, session);
-  if (read.status === 'live' && read.snapshot !== null) return { read, snapshot: read.snapshot };
+  if (read.status === 'live' && read.snapshot !== null)
+    return { read, snapshot: read.snapshot };
   throw fallback(read);
 }

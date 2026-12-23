@@ -1,5 +1,12 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -20,10 +27,16 @@ test('a Claude PID record identifies the current conversation only in the right 
   expect(activeConversationId(record, row, 'agent-a')).toBe(sessionId);
   expect(activeConversationId(record, { ...row, pid: 23002 }, 'agent-a')).toBeNull();
   expect(
-    activeConversationId(record, { ...row, startTime: 'Thu Dec  3 06:35:12 2026 UTC' }, 'agent-a'),
+    activeConversationId(
+      record,
+      { ...row, startTime: 'Thu Dec  3 06:35:12 2026 UTC' },
+      'agent-a',
+    ),
   ).toBeNull();
   expect(activeConversationId(record, row, 'agent')).toBeNull();
-  expect(activeConversationId({ ...record, sessionId: 'unknown' }, row, 'agent-a')).toBeNull();
+  expect(
+    activeConversationId({ ...record, sessionId: 'unknown' }, row, 'agent-a'),
+  ).toBeNull();
 });
 
 test('doctor sizes both layouts, ignores symlinks and preserves partial open-file evidence', async () => {

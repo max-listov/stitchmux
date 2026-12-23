@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
+import type { LogFrame } from '../chat/feedSchema.ts';
 import { fmtRow, machineColumnWidth } from '../chat/fleetLog.ts';
-import { followLog, type LogFrame, parseCursor, ZERO_CURSOR } from '../chat/logFeed.ts';
+import { followLog, parseCursor, ZERO_CURSOR } from '../chat/logFeed.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { archiveDir } from '../config/paths.ts';
 import { chatLogAnswer } from '../fleet/chatLog.ts';
@@ -98,12 +99,15 @@ function fmtFrame(frame: LogFrame): string {
 async function cmdChatLog(m: MachineConfig, flags: ParsedFlags): Promise<number> {
   if (flags.bool('follow')) return cmdChatFeed(m, flags);
   const limit = flags.int('n') ?? 30;
-  const { machines, rows } = await chatLogAnswer(m, { limit, fleet: flags.bool('fleet') });
+  const { machines, rows, more } = await chatLogAnswer(m, {
+    limit,
+    fleet: flags.bool('fleet'),
+  });
 
   if (flags.bool('json')) {
     // Emitted THROUGH the schema, so the shape a peer parses and the shape we print are one
     // definition rather than two that can drift.
-    await printLine(JSON.stringify({ machines, rows }));
+    await printLine(JSON.stringify({ machines, rows, more }));
     return 0;
   }
   // Unreachable notices go to stderr so the row stream stays pipeable on stdout.
@@ -153,12 +157,20 @@ export async function cmdChat(args: string[]): Promise<number> {
     const fwd = await forwardIfRemote(target, 'chat', [], { m, verbArgs: [sub] });
     if (fwd.done) return fwd.code;
     const name = fwd.session;
-    const ok = await setSessionChatEnabled(m, name, sub === 'default' ? undefined : sub === 'on');
+    const ok = await setSessionChatEnabled(
+      m,
+      name,
+      sub === 'default' ? undefined : sub === 'on',
+    );
     if (!ok) {
       console.log(`no such session: ${name}`);
       return 1;
     }
-    log.info({ msg: 'chat toggled', name, enabled: sub === 'default' ? null : sub === 'on' });
+    log.info({
+      msg: 'chat toggled',
+      name,
+      enabled: sub === 'default' ? null : sub === 'on',
+    });
     // Chat framing + the Stop hook are LAUNCH-time (see claude/launch.ts settingsArg) — so, like
     // `stitchmux mode` and `stitchmux router`, this only takes effect on the next restart. Saying so here is
     // the difference between "it works" and "I toggled it and nothing happened".
@@ -173,7 +185,7 @@ export async function cmdChat(args: string[]): Promise<number> {
       console.log(
         `  then: stitchmux msg ${name} "…" --task <name>   ·   mail waits for its turn to end`,
       );
-      console.log(`  restarting the whole fleet at once: stitchmux restart --all`);
+      console.log('  restarting the whole fleet at once: stitchmux restart --all');
     }
     return 0;
   }

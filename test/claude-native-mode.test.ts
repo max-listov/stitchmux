@@ -2,8 +2,8 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { claudeModels } from '../src/agent/claude/native/catalog.ts';
-import { effortAccepted } from '../src/control/selection.ts';
+import { claudeModels } from '../src/agent/claude/native/models.ts';
+import { effortAccepted } from '../src/control/effort.ts';
 import { ownedClaudeConversations } from '../src/external/claude.ts';
 import { readRuntimeCatalog } from '../src/runtime/catalog.ts';
 import { makeMachine, makeSession } from './helpers.ts';
@@ -24,10 +24,13 @@ writeFileSync(claudeBin, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
 writeFileSync(tmuxBin, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const host = (over: Record<string, unknown> = {}) => makeMachine({ claudeBin, tmuxBin, ...over });
+const host = (over: Record<string, unknown> = {}) =>
+  makeMachine({ claudeBin, tmuxBin, ...over });
 
 const row = async (m: ReturnType<typeof makeMachine>, mode: string) =>
-  (await readRuntimeCatalog(m)).runtimes.find((r) => r.runtime === 'claude' && r.mode === mode);
+  (await readRuntimeCatalog(m)).runtimes.find(
+    (r) => r.runtime === 'claude' && r.mode === mode,
+  );
 
 test('both Claude modes are reported, so a caller can tell them apart', async () => {
   // A mode that is absent from the catalog cannot be distinguished from a build that has no such
@@ -40,10 +43,19 @@ test('both Claude modes are reported, so a caller can tell them apart', async ()
 
 test('a host that has not enabled the mode says so, and says it differently from missing', async () => {
   const disabled = await row(host(), 'native');
-  expect(disabled).toMatchObject({ availability: 'unavailable', reason: 'runtime-not-enabled' });
+  expect(disabled).toMatchObject({
+    availability: 'unavailable',
+    reason: 'runtime-not-enabled',
+  });
   // Not the same answer as a host with no Claude binary at all.
-  const absent = await row(makeMachine({ claudeBin: join(root, 'absent-claude') }), 'native');
-  expect(absent).toMatchObject({ availability: 'unavailable', reason: 'runtime-not-configured' });
+  const absent = await row(
+    makeMachine({ claudeBin: join(root, 'absent-claude') }),
+    'native',
+  );
+  expect(absent).toMatchObject({
+    availability: 'unavailable',
+    reason: 'runtime-not-configured',
+  });
 });
 
 test('the native row always advertises the structured capabilities of the mode', async () => {
@@ -51,7 +63,11 @@ test('the native row always advertises the structured capabilities of the mode',
   // it — availability is the field that answers that, and conflating the two would make a reader
   // unable to learn what the mode offers before enabling it.
   const enabled = await row(host({ claudeNativeRuntime: true }), 'native');
-  expect(enabled?.capabilities).toMatchObject({ structured: true, approval: true, input: true });
+  expect(enabled?.capabilities).toMatchObject({
+    structured: true,
+    approval: true,
+    input: true,
+  });
 });
 
 test('the interactive row is untouched by the flag in either position', async () => {
@@ -98,7 +114,10 @@ test('the mode is available only when every part of it is', async () => {
   const sdkRoot = join(root, 'sdk');
   mkdirSync(sdkRoot, { recursive: true });
   writeFileSync(join(sdkRoot, 'sdk.mjs'), 'export const query = () => {};\n');
-  const ready = await row(host({ claudeNativeRuntime: true, claudeNativeSdk: sdkRoot }), 'native');
+  const ready = await row(
+    host({ claudeNativeRuntime: true, claudeNativeSdk: sdkRoot }),
+    'native',
+  );
   expect(ready).toMatchObject({ availability: 'configured', reason: null });
 });
 
@@ -117,9 +136,13 @@ test('a native conversation is owned by both its ids, so adoption cannot double-
   });
   expect([...ownedClaudeConversations([native])].sort()).toEqual([uuid, nativeId].sort());
   // A terminal session contributes only its pinned uuid, exactly as before.
-  expect([...ownedClaudeConversations([makeSession({ agent: 'claude', uuid })])]).toEqual([uuid]);
+  expect([...ownedClaudeConversations([makeSession({ agent: 'claude', uuid })])]).toEqual(
+    [uuid],
+  );
   // A non-Claude session contributes nothing to this set at all.
-  expect([...ownedClaudeConversations([makeSession({ agent: 'codex', uuid })])]).toEqual([]);
+  expect([...ownedClaudeConversations([makeSession({ agent: 'codex', uuid })])]).toEqual(
+    [],
+  );
 });
 
 test('effort levels are published per model, exactly as the runtime reported them', () => {

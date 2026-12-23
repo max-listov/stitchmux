@@ -51,7 +51,13 @@ test('a caller that cannot receive chat is a different sentence from one that is
 });
 
 test('a failed sweep says so, with how far it got', () => {
-  const r = sweepReport('host-a', 'agent-a', ['agent-b'], 'tmux: server not found', alive);
+  const r = sweepReport(
+    'host-a',
+    'agent-a',
+    ['agent-b'],
+    'tmux: server not found',
+    alive,
+  );
   expect(r.body).toContain('FAILED');
   expect(r.body).toContain('after 1 session(s)');
   expect(r.body).toContain('tmux: server not found');

@@ -48,7 +48,9 @@ function isSupervisorHelper(command: string): boolean {
   if (!argv0) return false;
   if (!tokens.some((tok) => SUPERVISOR_TUI_HELPERS.has(tok))) return false;
   const base = executableBase(argv0);
-  return base === 'stitchmux' || tokens.some((tok) => /(?:stitchmux\.js|cli\.ts)$/.test(tok));
+  return (
+    base === 'stitchmux' || tokens.some((tok) => /(?:stitchmux\.js|cli\.ts)$/.test(tok))
+  );
 }
 
 function isSupervisorTmuxProbe(command: string, tmuxBin?: string): boolean {
@@ -58,7 +60,10 @@ function isSupervisorTmuxProbe(command: string, tmuxBin?: string): boolean {
   if (trimmed === '(tmux)' || /^\[tmux\](?:\s+<defunct>)?$/.test(trimmed)) return true;
   const argv0 = commandArgv0(trimmed);
   const base = executableBase(argv0);
-  if (base !== 'tmux' && (tmuxBin === undefined || tryRealpath(argv0) !== tryRealpath(tmuxBin))) {
+  if (
+    base !== 'tmux' &&
+    (tmuxBin === undefined || tryRealpath(argv0) !== tryRealpath(tmuxBin))
+  ) {
     return false;
   }
   const tokens = trimmed.split(/\s+/).slice(1);
@@ -83,8 +88,10 @@ export function isProviderExecutable(
     const rest = row.command.slice(argv0.length);
     if (providerBin !== undefined && rest.includes(providerBin)) return true;
     if (resolvedBin !== null && rest.includes(resolvedBin)) return true;
-    if (providerId === 'claude' && rest.includes('@anthropic-ai/claude-code')) return true;
-    if (providerId === 'codex' && /(?:^|[\s/])codex(?:\.js)?(?:\s|$)/.test(rest)) return true;
+    if (providerId === 'claude' && rest.includes('@anthropic-ai/claude-code'))
+      return true;
+    if (providerId === 'codex' && /(?:^|[\s/])codex(?:\.js)?(?:\s|$)/.test(rest))
+      return true;
     if (new RegExp(`(?:^|[\\s/])${providerId}(?:\\s|$)`).test(rest)) return true;
   }
   return false;
@@ -155,14 +162,22 @@ export function classifyTuiProcessTree(input: {
     }
   }
   const effectiveTree = tree.filter((row) => !supervisorProbes.has(row.pid));
-  const processIdentities = effectiveTree.map(({ pid, startTime }) => ({ pid, startTime }));
+  const processIdentities = effectiveTree.map(({ pid, startTime }) => ({
+    pid,
+    startTime,
+  }));
   const directPaneChildren = effectiveTree.filter(
     (row) => row.ppid === panePid && row.pid !== panePid,
   );
   const matchingAgents = directPaneChildren.filter((row) =>
     isProviderExecutable(row, providerId, providerBin),
   );
-  if (matchingAgents.length !== 1 || directPaneChildren.length !== 1) {
+  const [agentRow] = matchingAgents;
+  if (
+    agentRow === undefined ||
+    matchingAgents.length !== 1 ||
+    directPaneChildren.length !== 1
+  ) {
     return {
       ok: false,
       reason: matchingAgents.length === 0 ? 'owner-unavailable' : 'background-processes',
@@ -171,7 +186,6 @@ export function classifyTuiProcessTree(input: {
       backgroundProcesses: directPaneChildren.filter((row) => row !== matchingAgents[0]),
     };
   }
-  const agentRow = matchingAgents[0] as ProcessSnapshot;
   const allowedPids = new Set<number>([paneRow.pid, agentRow.pid]);
   const mcpRootPids = new Set<number>();
 

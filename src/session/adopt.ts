@@ -171,7 +171,9 @@ export async function takeoverAdopt(
 function codexExternal(m: MachineConfig, threadId: string): ExternalSession {
   const item = discoverCodex(m).find((candidate) => candidate.threadId === threadId);
   if (!item)
-    throw new Error(`Codex thread ${threadId} is not present in the local external inventory`);
+    throw new Error(
+      `Codex thread ${threadId} is not present in the local external inventory`,
+    );
   if (item.storage !== 'stored')
     throw new Error('Codex thread has no persisted rollout and cannot be managed yet');
   return item;
@@ -184,7 +186,8 @@ export async function adoptCodexExternal(
 ): Promise<string> {
   const item = codexExternal(m, threadId);
   const dir = item.dir;
-  if (!dir) throw new Error('Codex thread has no persisted cwd and cannot be managed yet');
+  if (!dir)
+    throw new Error('Codex thread has no persisted cwd and cannot be managed yet');
   const ready = await adoptCodexThread(m, dir, threadId, wantName);
   return ready.name;
 }
@@ -196,7 +199,8 @@ export async function forkCodexExternal(
 ): Promise<string> {
   const item = codexExternal(m, threadId);
   const dir = item.dir;
-  if (!dir) throw new Error('Codex thread has no persisted cwd and cannot be managed yet');
+  if (!dir)
+    throw new Error('Codex thread has no persisted cwd and cannot be managed yet');
   const ready = await forkCodexThread(m, dir, threadId, wantName);
   return ready.name;
 }
@@ -220,7 +224,12 @@ export type CodexTakeoverDependencies = {
   snapshot: () => ProcessSnapshot[] | null;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
-  adopt: (m: MachineConfig, dir: string, threadId: string, wantName?: string) => Promise<Session>;
+  adopt: (
+    m: MachineConfig,
+    dir: string,
+    threadId: string,
+    wantName?: string,
+  ) => Promise<Session>;
 };
 
 const codexTakeoverDependencies: CodexTakeoverDependencies = {
@@ -258,13 +267,17 @@ export async function takeoverCodexExternalWithDependencies(
     throw new Error(`takeover confirmation must name current writer PID ${runtime.pid}`);
   const fresh = dependencies.resolve(m, threadId);
   if (!sameCodexWriter(observed, fresh))
-    throw new Error('Codex writer evidence changed before takeover; nothing was signaled');
+    throw new Error(
+      'Codex writer evidence changed before takeover; nothing was signaled',
+    );
   dependencies.signal(runtime.pid);
   const deadline = dependencies.now() + TAKEOVER_WAIT_MS;
   while (dependencies.now() < deadline) {
     const rows = dependencies.snapshot();
     const sameProcess =
-      rows?.some((row) => row.pid === runtime.pid && row.startTime === runtime.startTime) ?? true;
+      rows?.some(
+        (row) => row.pid === runtime.pid && row.startTime === runtime.startTime,
+      ) ?? true;
     if (!sameProcess) break;
     await dependencies.sleep(50);
   }
@@ -295,12 +308,3 @@ export async function takeoverCodexExternal(
     codexTakeoverDependencies,
   );
 }
-
-export {
-  type AdoptAntigravityErrorCode,
-  type AdoptAntigravityOptions,
-  type AdoptAntigravityResult,
-  adoptAntigravityExternal,
-  type TakeoverAntigravityOptions,
-  takeoverAntigravityExternal,
-} from './adoptAntigravity.ts';

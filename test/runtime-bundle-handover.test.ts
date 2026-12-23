@@ -9,11 +9,17 @@ import { managedPeer, managedPeerKey } from '../src/chat/identity.ts';
 import { appendMessage, loadLedger } from '../src/chat/ledger.ts';
 import { deliverNativeRuntimePending } from '../src/chat/nativeRuntime.ts';
 import { readRuntimeInput, writeRuntimeInput } from '../src/runtime/input.ts';
-import { NATIVE_RUNTIME_TTL_MS, type NativeSnapshot } from '../src/runtime/projectionSchema.ts';
+import {
+  NATIVE_RUNTIME_TTL_MS,
+  type NativeSnapshot,
+} from '../src/runtime/projectionSchema.ts';
 import { writeSelection } from '../src/runtime/selection.ts';
 import { ManagedRuntimeStatusWriter } from '../src/runtime/status.ts';
 import { RuntimeBundleHandoverCoordinator } from '../src/session/bundleHandover.ts';
-import { startDirectSupervisor, stopDirectSupervisor } from '../src/session/directHost.ts';
+import {
+  startDirectSupervisor,
+  stopDirectSupervisor,
+} from '../src/session/directHost.ts';
 import {
   isSafeForRuntimeBundleHandover,
   readHandoverAttempt,
@@ -37,9 +43,18 @@ const ALWAYS_READY = async () => true;
 const newReadyCoordinator = () =>
   new RuntimeBundleHandoverCoordinator({ probeProviderReady: ALWAYS_READY });
 
-const OLD_BUNDLE: RuntimeBundleInfo = { digest: '1111111111111111', mtimeMs: 1_700_000_000_000 };
-const NEW_BUNDLE: RuntimeBundleInfo = { digest: '2222222222222222', mtimeMs: 1_700_000_100_000 };
-const NEXT_BUNDLE: RuntimeBundleInfo = { digest: '3333333333333333', mtimeMs: 1_700_000_200_000 };
+const OLD_BUNDLE: RuntimeBundleInfo = {
+  digest: '1111111111111111',
+  mtimeMs: 1_700_000_000_000,
+};
+const NEW_BUNDLE: RuntimeBundleInfo = {
+  digest: '2222222222222222',
+  mtimeMs: 1_700_000_100_000,
+};
+const NEXT_BUNDLE: RuntimeBundleInfo = {
+  digest: '3333333333333333',
+  mtimeMs: 1_700_000_200_000,
+};
 const CLI = '/usr/local/bin/stitchmux';
 
 async function setupEnv(prefix: string) {
@@ -166,7 +181,10 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       restart,
     });
     expect(pass1.restarted).toEqual([]);
-    expect(pass1.skipped).toContainEqual({ name: 'agent-a', reason: 'waiting-quiet-window' });
+    expect(pass1.skipped).toContainEqual({
+      name: 'agent-a',
+      reason: 'waiting-quiet-window',
+    });
 
     // Still inside the quiet window at +2s.
     const pass2 = await coordinator.pass(m, {
@@ -228,7 +246,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
     // Active working state.
     await writeLiveSnapshot(m, session, now, { state: 'working' });
     expect(
-      isSafeForRuntimeBundleHandover(m, session, { now, cli: CLI, bundleInfo: NEW_BUNDLE }),
+      isSafeForRuntimeBundleHandover(m, session, {
+        now,
+        cli: CLI,
+        bundleInfo: NEW_BUNDLE,
+      }),
     ).toEqual({ eligible: false, reason: 'not-idle' });
 
     // Idle with inProgress turn.
@@ -241,7 +263,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       },
     });
     expect(
-      isSafeForRuntimeBundleHandover(m, session, { now, cli: CLI, bundleInfo: NEW_BUNDLE }),
+      isSafeForRuntimeBundleHandover(m, session, {
+        now,
+        cli: CLI,
+        bundleInfo: NEW_BUNDLE,
+      }),
     ).toEqual({ eligible: false, reason: 'active-turn' });
 
     // Idle with working subagent.
@@ -261,7 +287,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       ],
     });
     expect(
-      isSafeForRuntimeBundleHandover(m, session, { now, cli: CLI, bundleInfo: NEW_BUNDLE }),
+      isSafeForRuntimeBundleHandover(m, session, {
+        now,
+        cli: CLI,
+        bundleInfo: NEW_BUNDLE,
+      }),
     ).toEqual({ eligible: false, reason: 'working-subagents' });
 
     // Idle with running background task (blocked), then exited task (allowed).
@@ -284,7 +314,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       ],
     });
     expect(
-      isSafeForRuntimeBundleHandover(m, session, { now, cli: CLI, bundleInfo: NEW_BUNDLE }),
+      isSafeForRuntimeBundleHandover(m, session, {
+        now,
+        cli: CLI,
+        bundleInfo: NEW_BUNDLE,
+      }),
     ).toEqual({ eligible: false, reason: 'active-background-tasks' });
 
     await writeLiveSnapshot(m, session, now, {
@@ -306,8 +340,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       ],
     });
     expect(
-      isSafeForRuntimeBundleHandover(m, session, { now, cli: CLI, bundleInfo: NEW_BUNDLE })
-        .eligible,
+      isSafeForRuntimeBundleHandover(m, session, {
+        now,
+        cli: CLI,
+        bundleInfo: NEW_BUNDLE,
+      }).eligible,
     ).toBe(true);
 
     // Idle with waiting schedule (blocked), then fired schedule (allowed).
@@ -326,7 +363,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       ],
     });
     expect(
-      isSafeForRuntimeBundleHandover(m, session, { now, cli: CLI, bundleInfo: NEW_BUNDLE }),
+      isSafeForRuntimeBundleHandover(m, session, {
+        now,
+        cli: CLI,
+        bundleInfo: NEW_BUNDLE,
+      }),
     ).toEqual({ eligible: false, reason: 'active-scheduled-waits' });
 
     await writeLiveSnapshot(m, session, now, {
@@ -344,8 +385,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       ],
     });
     expect(
-      isSafeForRuntimeBundleHandover(m, session, { now, cli: CLI, bundleInfo: NEW_BUNDLE })
-        .eligible,
+      isSafeForRuntimeBundleHandover(m, session, {
+        now,
+        cli: CLI,
+        bundleInfo: NEW_BUNDLE,
+      }).eligible,
     ).toBe(true);
 
     // Idle with pending approval request.
@@ -367,7 +411,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       ],
     });
     expect(
-      isSafeForRuntimeBundleHandover(m, session, { now, cli: CLI, bundleInfo: NEW_BUNDLE }),
+      isSafeForRuntimeBundleHandover(m, session, {
+        now,
+        cli: CLI,
+        bundleInfo: NEW_BUNDLE,
+      }),
     ).toEqual({ eligible: false, reason: 'pending-requests' });
 
     // Idle with pending queued chat message (blocked), then delivered (allowed).
@@ -395,19 +443,30 @@ describe('runtime-bundle clean-idle automatic handover', () => {
     });
     await appendMessage(m, letter);
     expect(
-      isSafeForRuntimeBundleHandover(m, session, { now, cli: CLI, bundleInfo: NEW_BUNDLE }),
+      isSafeForRuntimeBundleHandover(m, session, {
+        now,
+        cli: CLI,
+        bundleInfo: NEW_BUNDLE,
+      }),
     ).toEqual({ eligible: false, reason: 'pending-messages' });
 
     appendAck(m, letter.id, 'daemon', letter.to);
     expect(
-      isSafeForRuntimeBundleHandover(m, session, { now, cli: CLI, bundleInfo: NEW_BUNDLE })
-        .eligible,
+      isSafeForRuntimeBundleHandover(m, session, {
+        now,
+        cli: CLI,
+        bundleInfo: NEW_BUNDLE,
+      }).eligible,
     ).toBe(true);
   });
 
   test('crash-loop guard: attempts at most once per targetBundleSha across failures and daemon restarts, then retries on a newer bundle', async () => {
     const { dir, m } = await setupEnv('stitchmux-handover-loop-');
-    const session = nativeSession(dir, 'agent-loop', '22222222-3333-4444-8555-666666666666');
+    const session = nativeSession(
+      dir,
+      'agent-loop',
+      '22222222-3333-4444-8555-666666666666',
+    );
     await appendSession(m, session);
     writeLaunchStamp(session.name, computeStamp(session, m, CLI, OLD_BUNDLE));
 
@@ -450,7 +509,10 @@ describe('runtime-bundle clean-idle automatic handover', () => {
     });
     expect(retrySame.restarted).toEqual([]);
     expect(retrySame.failed).toEqual([]);
-    expect(retrySame.skipped).toContainEqual({ name: 'agent-loop', reason: 'already-attempted' });
+    expect(retrySame.skipped).toContainEqual({
+      name: 'agent-loop',
+      reason: 'already-attempted',
+    });
     expect(attempts).toBe(1);
 
     // Even a fresh coordinator (daemon restart) honors the persisted bundle-handover.json guard.
@@ -495,7 +557,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
 
   test('quiet window resets when a session briefly leaves clean idle and defers until the next clean idle', async () => {
     const { dir, m } = await setupEnv('stitchmux-handover-quiet-');
-    const session = nativeSession(dir, 'agent-burst', '33333333-4444-4555-8666-777777777777');
+    const session = nativeSession(
+      dir,
+      'agent-burst',
+      '33333333-4444-4555-8666-777777777777',
+    );
     await appendSession(m, session);
     writeLaunchStamp(session.name, computeStamp(session, m, CLI, OLD_BUNDLE));
 
@@ -574,7 +640,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
     try {
       const letter = makeChatMessage({
         id: crypto.randomUUID(),
-        from: makePeer({ machine: 'host-a', agent: 'antigravity', session: 'agent-peer' }),
+        from: makePeer({
+          machine: 'host-a',
+          agent: 'antigravity',
+          session: 'agent-peer',
+        }),
         to: managedPeer(m.rcPrefix, session),
         body: 'Queued letter must land on updated bundle',
         defer: true,
@@ -584,7 +654,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       // Background pass still skips because of pending-messages, while allowPendingMessages permits
       // pre-delivery handover on clean idle.
       expect(
-        isSafeForRuntimeBundleHandover(m, session, { now, cli: CLI, bundleInfo: NEW_BUNDLE }),
+        isSafeForRuntimeBundleHandover(m, session, {
+          now,
+          cli: CLI,
+          bundleInfo: NEW_BUNDLE,
+        }),
       ).toEqual({ eligible: false, reason: 'pending-messages' });
       expect(
         isSafeForRuntimeBundleHandover(m, session, {
@@ -638,7 +712,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
     const now = Date.now();
     await writeLiveSnapshot(m, session, now, {
       state: 'idle',
-      turn: { id: 'turn-a', status: 'completed', startedAt: new Date(now - 5_000).toISOString() },
+      turn: {
+        id: 'turn-a',
+        status: 'completed',
+        startedAt: new Date(now - 5_000).toISOString(),
+      },
     });
     const target = managedPeer(m.rcPrefix, session);
     const key = managedPeerKey(target);
@@ -741,7 +819,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
     const now = Date.now();
 
     // 1. Working subagents (background-wait idle) -> no restart, delivery proceeds immediately.
-    const subSession = nativeSession(dir, 'agent-sub', '66666666-7777-4888-8999-aaaaaaaaaaaa');
+    const subSession = nativeSession(
+      dir,
+      'agent-sub',
+      '66666666-7777-4888-8999-aaaaaaaaaaaa',
+    );
     await appendSession(m, subSession);
     await seedNativeSelection(m, subSession);
     writeLaunchStamp(subSession.name, computeStamp(subSession, m, CLI, OLD_BUNDLE));
@@ -797,7 +879,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
     expect(readRuntimeInput(m, subSession)?.messageId).toBe(subLetter.id);
 
     // 2. Running backgroundTasks -> no restart, delivery proceeds immediately.
-    const bgSession = nativeSession(dir, 'agent-bg', '88888888-9999-4aaa-8bbb-cccccccccccc');
+    const bgSession = nativeSession(
+      dir,
+      'agent-bg',
+      '88888888-9999-4aaa-8bbb-cccccccccccc',
+    );
     await appendSession(m, bgSession);
     await seedNativeSelection(m, bgSession);
     writeLaunchStamp(bgSession.name, computeStamp(bgSession, m, CLI, OLD_BUNDLE));
@@ -917,7 +1003,11 @@ describe('runtime-bundle clean-idle automatic handover', () => {
 
     // 4. Restart throws on first attempt -> persists bundle-handover.json, falls through to deliver
     //    immediately without hanging, and a fresh coordinator (daemon restart) never retries.
-    const failSession = nativeSession(dir, 'agent-fail', 'aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff');
+    const failSession = nativeSession(
+      dir,
+      'agent-fail',
+      'aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff',
+    );
     await appendSession(m, failSession);
     await seedNativeSelection(m, failSession);
     writeLaunchStamp(failSession.name, computeStamp(failSession, m, CLI, OLD_BUNDLE));
@@ -1037,7 +1127,9 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       quietWindowMs: 4_000,
       restart,
     });
-    expect(pass1.skipped).toEqual([{ name: session.name, reason: 'waiting-quiet-window' }]);
+    expect(pass1.skipped).toEqual([
+      { name: session.name, reason: 'waiting-quiet-window' },
+    ]);
     expect(probeCalls).toBe(0);
 
     // Pass 2 after quiet window while offline: defers with provider-unreachable, no restart, no marker written.
@@ -1050,7 +1142,9 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       restart,
     });
     expect(pass2.restarted).toEqual([]);
-    expect(pass2.skipped).toEqual([{ name: session.name, reason: 'provider-unreachable' }]);
+    expect(pass2.skipped).toEqual([
+      { name: session.name, reason: 'provider-unreachable' },
+    ]);
     expect(probeCalls).toBe(1);
     expect(restarts).toBe(0);
     expect(readHandoverAttempt(m, session)).toBeNull();
@@ -1076,7 +1170,9 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       quietWindowMs: 4_000,
       restart,
     });
-    expect(pass3.skipped).toEqual([{ name: session.name, reason: 'waiting-quiet-window' }]);
+    expect(pass3.skipped).toEqual([
+      { name: session.name, reason: 'waiting-quiet-window' },
+    ]);
 
     await writeLiveSnapshot(m, session, t0 + 15_000);
     const pass4 = await coord.pass(m, {
@@ -1112,7 +1208,9 @@ describe('runtime-bundle clean-idle automatic handover', () => {
       host: ANTIGRAVITY_MODEL_CATALOG_HOST,
       port: ANTIGRAVITY_MODEL_CATALOG_PORT,
     });
-    expect(resolveAntigravityProbeEndpoint({ HTTPS_PROXY: 'http://127.0.0.1:8888' })).toEqual({
+    expect(
+      resolveAntigravityProbeEndpoint({ HTTPS_PROXY: 'http://127.0.0.1:8888' }),
+    ).toEqual({
       host: '127.0.0.1',
       port: 8888,
     });
@@ -1148,7 +1246,9 @@ describe('runtime-bundle clean-idle automatic handover', () => {
     });
     const livePort = server.port;
     try {
-      expect(await probeTcpEndpoint({ host: '127.0.0.1', port: livePort }, 1_000)).toBe(true);
+      expect(await probeTcpEndpoint({ host: '127.0.0.1', port: livePort }, 1_000)).toBe(
+        true,
+      );
       expect(
         await probeProviderHandoverReadiness(m, agySession, {
           env: { HTTPS_PROXY: `http://127.0.0.1:${livePort}` },
@@ -1158,7 +1258,9 @@ describe('runtime-bundle clean-idle automatic handover', () => {
     } finally {
       server.stop(true);
     }
-    expect(await probeTcpEndpoint({ host: '127.0.0.1', port: livePort }, 500)).toBe(false);
+    expect(await probeTcpEndpoint({ host: '127.0.0.1', port: livePort }, 500)).toBe(
+      false,
+    );
     expect(
       await probeProviderHandoverReadiness(m, agySession, {
         env: { HTTPS_PROXY: `http://127.0.0.1:${livePort}` },

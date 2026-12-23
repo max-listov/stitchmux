@@ -1,25 +1,36 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import { histFile } from '../src/agent/claude/resume.ts';
 import { getProvider } from '../src/agent/index.ts';
+import { isHarnessText } from '../src/agent/transcript/messageParts.ts';
 import { readTranscriptFile } from '../src/agent/transcript/transcriptRead.ts';
 import { mapLines, parseSearch, searchLines } from '../src/commands/search.ts';
 import {
   type CorpusQuery,
   fileLines,
-  isHarnessText,
   searchStored,
 } from '../src/context/corpusSearch.ts';
 import { dealOut, searchMachine, shardCount } from '../src/context/corpusShards.ts';
 import { parseWhen, searchFleet } from '../src/context/searchFleet.ts';
 import { storedConversations } from '../src/context/storedConversations.ts';
 import { compilePattern } from '../src/context/transcriptSearch.ts';
-import { readExternalTranscript, withExternalTranscript } from '../src/external/transcript.ts';
+import {
+  readExternalTranscript,
+  withExternalTranscript,
+} from '../src/external/transcript.ts';
 import type { MachineConfig, Session } from '../src/types.ts';
-import { makeMachine, makeSession } from './helpers.ts';
+import { present } from './helpers/present.ts';
+import { inProfile, makeMachine, makeSession } from './helpers.ts';
 
 /**
  * A search with no session in it owes what the single-conversation search owes, across a store: it
@@ -72,7 +83,12 @@ function store(): Store {
   const codexSessionsDir = join(root, 'codex', 'sessions');
   const projectDir = join(root, 'work', 'api');
   mkdirSync(projectDir, { recursive: true });
-  const m = makeMachine({ projectsDir, codexSessionsDir, rcPrefix: 'host-a', stateDir: root });
+  const m = makeMachine({
+    projectsDir,
+    codexSessionsDir,
+    rcPrefix: 'host-a',
+    stateDir: root,
+  });
   const managed = makeSession({ name: 'agent-a', uuid: MANAGED, dir: projectDir });
   const write = (path: string, lines: string[]) => {
     mkdirSync(join(path, '..'), { recursive: true });
@@ -150,9 +166,16 @@ function store(): Store {
       '/gone/project',
     ),
   ]);
-  const meta = (id: string) => L({ type: 'session_meta', payload: { id, cwd: '/srv/codex-work' } });
+  const meta = (id: string) =>
+    L({ type: 'session_meta', payload: { id, cwd: '/srv/codex-work' } });
   write(
-    join(codexSessionsDir, '2026', '08', '01', `rollout-2026-08-01T00-00-00-${CODEX_LIVE}.jsonl`),
+    join(
+      codexSessionsDir,
+      '2026',
+      '08',
+      '01',
+      `rollout-2026-08-01T00-00-00-${CODEX_LIVE}.jsonl`,
+    ),
     [
       meta(CODEX_LIVE),
       codexSay('user', 'where does the heron config live', '2026-08-01T00:00:01.000Z'),
@@ -218,14 +241,21 @@ test('a finished conversation is found without naming it, under an address that 
     expect(read.messages.map((message) => [message.seq, message.text])).toEqual([
       [6, 'Heron moves on Friday.'],
     ]);
-    expect(coverage).toMatchObject({ machine: 'host-a', conversations: 4, files: 4, total: 4 });
+    expect(coverage).toMatchObject({
+      machine: 'host-a',
+      conversations: 4,
+      files: 4,
+      total: 4,
+    });
   });
 });
 
 test('the conversation a session reads is addressed by that session', async () => {
   await withStore(async (s) => {
     const { matches } = await find(s, query('roll ?back'));
-    expect(matches.map((match) => [match.address, match.session, match.seq, match.role])).toEqual([
+    expect(
+      matches.map((match) => [match.address, match.session, match.seq, match.role]),
+    ).toEqual([
       ['host-a:agent-a', 'agent-a', 1, 'user'],
       ['host-a:agent-a', 'agent-a', 2, 'assistant'],
     ]);
@@ -235,7 +265,9 @@ test('the conversation a session reads is addressed by that session', async () =
 test('Codex is searched too, and a compressed file is read but not offered by line', async () => {
   await withStore(async (s) => {
     const { matches } = await find(s, query('heron', { providers: new Set(['codex']) }));
-    expect(matches.map((match) => [match.address, match.seq, match.lines, match.dir])).toEqual([
+    expect(
+      matches.map((match) => [match.address, match.seq, match.lines, match.dir]),
+    ).toEqual([
       [`external:codex:host-a#${CODEX_OLD}`, 2, false, '/srv/codex-work'],
       [`external:codex:host-a#${CODEX_LIVE}`, 2, true, '/srv/codex-work'],
     ]);
@@ -266,9 +298,15 @@ test('thinking, tool traffic, harness records and spawned agents are not matches
       pattern: compilePattern(pattern),
       kinds: all,
     });
-    expect((await find(s, widened('kestrel'))).matches.map((m) => m.kind)).toEqual(['thinking']);
-    expect((await find(s, widened('osprey'))).matches.map((m) => m.kind)).toEqual(['tool_call']);
-    expect((await find(s, widened('configured'))).matches.map((m) => m.role)).toEqual(['system']);
+    expect((await find(s, widened('kestrel'))).matches.map((m) => m.kind)).toEqual([
+      'thinking',
+    ]);
+    expect((await find(s, widened('osprey'))).matches.map((m) => m.kind)).toEqual([
+      'tool_call',
+    ]);
+    expect((await find(s, widened('configured'))).matches.map((m) => m.role)).toEqual([
+      'system',
+    ]);
   });
 });
 
@@ -298,7 +336,10 @@ test('role, date, directory and provider each narrow the answer', async () => {
       `${FINISHED}:1`,
       `${FINISHED}:6`,
     ]);
-    expect(await addresses({ project: 'GONE/proj' })).toEqual([`${FINISHED}:1`, `${FINISHED}:6`]);
+    expect(await addresses({ project: 'GONE/proj' })).toEqual([
+      `${FINISHED}:1`,
+      `${FINISHED}:6`,
+    ]);
     expect(await addresses({ providers: new Set(['claude']) })).toEqual([
       `${FINISHED}:1`,
       `${FINISHED}:6`,
@@ -316,9 +357,15 @@ test('a line number is the one the transcript index gives the same record', asyn
     const path = join(dir, `${FINISHED}.jsonl`);
     // A multi-byte character and a line that arrives in several reads: it has to be put back
     // together from every piece, with no character cut at a join.
-    const long = 'я'.repeat(5_000_000);
+    const long = 'é'.repeat(5_000_000);
     const lines = [
-      claudeLine('a', 'user', [{ type: 'text', text: long }], '2026-09-01T00:00:00.000Z', '/p'),
+      claudeLine(
+        'a',
+        'user',
+        [{ type: 'text', text: long }],
+        '2026-09-01T00:00:00.000Z',
+        '/p',
+      ),
       '',
       claudeLine(
         'b',
@@ -351,7 +398,9 @@ test('a line number is the one the transcript index gives the same record', asyn
         files: [{ path, compressed: false, lines: true, startMs: null }],
       },
     ]);
-    expect(found.matches.map((match) => match.seq)).toEqual([marker?.seq as number]);
+    expect(found.matches.map((match) => match.seq)).toEqual([
+      present(marker?.seq, 'marker?.seq'),
+    ]);
     expect(marker?.seq).toBe(3);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -439,7 +488,9 @@ test('a peer is asked for the same search on its own store, and an older peer is
     expect(asked[0]?.slice(0, 4)).toEqual(['stitchmux', 'search', '--local', '--json']);
     expect(asked[0]?.slice(-2)).toEqual(['--', 'Heron|kestrel']);
     expect(asked[0]).toContain('--case-sensitive');
-    expect(asked[0]?.[asked[0].indexOf('--since') + 1]).toBe(new Date(2026, 6, 1).toISOString());
+    expect(asked[0]?.[asked[0].indexOf('--since') + 1]).toBe(
+      new Date(2026, 6, 1).toISOString(),
+    );
     expect(older.machines[0]).toMatchObject({ machine: 'host-b', status: 'unavailable' });
     expect(older.machines[0]).toHaveProperty(
       'error',
@@ -513,17 +564,30 @@ test('a file no message in range can be in is not read, and one that can is', as
   await withStore(async (s) => {
     const finished = join(s.m.projectsDir, '-gone-project', `${FINISHED}.jsonl`);
     // Last written in July: nothing in it is from August.
-    utimesSync(finished, new Date('2026-07-11T00:00:00Z'), new Date('2026-07-11T00:00:00Z'));
-    const august = await find(s, query('heron', { since: Date.parse('2026-08-01T00:00:00Z') }));
+    utimesSync(
+      finished,
+      new Date('2026-07-11T00:00:00Z'),
+      new Date('2026-07-11T00:00:00Z'),
+    );
+    const august = await find(
+      s,
+      query('heron', { since: Date.parse('2026-08-01T00:00:00Z') }),
+    );
     expect(august.matches.map((match) => match.threadId)).toEqual([CODEX_LIVE]);
     expect(august.coverage).toMatchObject({ files: 3, skippedFiles: 1 });
     // The same file is read when the range reaches back to it.
-    const july = await find(s, query('heron', { since: Date.parse('2026-07-01T00:00:00Z') }));
+    const july = await find(
+      s,
+      query('heron', { since: Date.parse('2026-07-01T00:00:00Z') }),
+    );
     expect(july.matches.filter((match) => match.threadId === FINISHED)).toHaveLength(2);
     expect(july.coverage).toMatchObject({ files: 4, skippedFiles: 0 });
     // A Codex file started after the range ends holds nothing from inside it. These ids carry
     // their start time, late in 2025.
-    const early = await find(s, query('heron', { until: Date.parse('2025-01-01T00:00:00Z') }));
+    const early = await find(
+      s,
+      query('heron', { until: Date.parse('2025-01-01T00:00:00Z') }),
+    );
     expect(early.coverage).toMatchObject({ files: 2, skippedFiles: 2, total: 0 });
   });
 });
@@ -536,7 +600,9 @@ test('with nothing said about role or kind, a search is for what the two sides s
   const tools = parseSearch(['heron', '--kind', 'tool_result']).query;
   expect([...tools.kinds]).toEqual(['tool_result']);
   expect(tools.roles).toBeUndefined();
-  expect([...(parseSearch(['heron', '--role', 'system']).query.roles ?? [])]).toEqual(['system']);
+  expect([...(parseSearch(['heron', '--role', 'system']).query.roles ?? [])]).toEqual([
+    'system',
+  ]);
   expect(() => parseSearch(['heron', '--local', '--machine', 'host-b'])).toThrow(
     '--local or --machine',
   );
@@ -547,7 +613,8 @@ test('without a pattern the answer is an outline: each request and the last answ
   try {
     const path = join(dir, `${FINISHED}.jsonl`);
     const text = (value: string) => [{ type: 'text', text: value }];
-    const at = (second: number) => `2026-09-01T00:00:${String(second).padStart(2, '0')}.000Z`;
+    const at = (second: number) =>
+      `2026-09-01T00:00:${String(second).padStart(2, '0')}.000Z`;
     const lines = [
       claudeLine(
         '1',
@@ -589,7 +656,9 @@ test('without a pattern the answer is an outline: each request and the last answ
     const { pattern: _pattern, ...outline } = query('x');
     const found = await searchStored('host-a', outline, [conversation]);
     // The intermediate "working on it" is not an answer, and the harness's records are not the user.
-    expect(found.matches.map((match) => [match.seq, match.role, match.excerpt.match])).toEqual([
+    expect(
+      found.matches.map((match) => [match.seq, match.role, match.excerpt.match]),
+    ).toEqual([
       [2, 'user', 'first request'],
       [5, 'assistant', 'first answer'],
       [7, 'user', 'second request'],
@@ -612,16 +681,21 @@ test('without a pattern the answer is an outline: each request and the last answ
     ])
       expect(isHarnessText(injected)).toBe(true);
     // What a person wrote stays theirs, whatever it opens with.
-    for (const written of ['# Files mentioned by the user: ## a.ts', '<div> is broken', '/compact'])
+    for (const written of [
+      '# Files mentioned by the user: ## a.ts',
+      '<div> is broken',
+      '/compact',
+    ])
       expect(isHarnessText(written)).toBe(false);
     expect(
-      (await searchStored('host-a', query('harness|background'), [conversation])).coverage.total,
+      (await searchStored('host-a', query('harness|background'), [conversation])).coverage
+        .total,
     ).toBe(0);
     expect(() => parseSearch([])).toThrow('--project or --since');
     expect(parseSearch(['--project', 'api']).query.pattern).toBeUndefined();
-    expect(parseSearch(['--since', 'today'], Date.parse('2026-11-10T12:00:00')).query.since).toBe(
-      new Date(2026, 10, 10).getTime(),
-    );
+    expect(
+      parseSearch(['--since', 'today'], Date.parse('2026-11-10T12:00:00')).query.since,
+    ).toBe(new Date(2026, 10, 10).getTime());
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -652,10 +726,14 @@ test('the map counts every match of a conversation, not only the lines that fit 
     const lines = mapLines(result, Date.parse('2026-08-02T00:00:01Z'), 2);
     expect(lines[0]).toMatch(/^ADDRESS +DIR +ALL +USER +AGENT +FIRST +LAST$/);
     expect(lines[1]).toMatch(
-      new RegExp(`^external:claude:host-a#${FINISHED} +/gone/project +2 +1 +1 +2026-07-10 +22d`),
+      new RegExp(
+        `^external:claude:host-a#${FINISHED} +/gone/project +2 +1 +1 +2026-07-10 +22d`,
+      ),
     );
     expect(lines[2]).toBe('    assistant: Heron moves on Friday.');
-    expect(lines.join('\n')).toContain('showing the 2 conversations matched most recently of 3');
+    expect(lines.join('\n')).toContain(
+      'showing the 2 conversations matched most recently of 3',
+    );
     expect(lines.join('\n')).toContain('4 matches in 3 conversation(s)');
     // A session's name narrows like its directory does.
     const named = await searchFleet(
@@ -670,16 +748,14 @@ test('the map counts every match of a conversation, not only the lines that fit 
 
 test("a conversation in another profile's store is found and opened by the same address", async () => {
   await withStore(async (s) => {
-    // A session declares another Claude profile; an earlier conversation of that profile is on disk
+    // A session is of another Claude profile; an earlier conversation of that profile is on disk
     // under no session at all.
     const profile = join(s.m.stateDir, 'profile-b');
-    const envFile = join(s.m.stateDir, 'profile-b.env');
-    writeFileSync(envFile, `CLAUDE_CONFIG_DIR=${profile}\n`);
     const second = makeSession({
       name: 'agent-b',
       uuid: '33333333-3333-4333-8333-333333333333',
       dir: s.projectDir,
-      envFile,
+      profile: inProfile(profile),
     });
     const earlier = '44444444-4444-4444-8444-444444444444';
     const path = join(profile, 'projects', '-other-profile', `${earlier}.jsonl`);
@@ -692,7 +768,10 @@ test("a conversation in another profile's store is found and opened by the same 
         sessionId: earlier,
         timestamp: '2026-05-01T00:00:00.000Z',
         cwd: '/other/profile',
-        message: { role: 'user', content: [{ type: 'text', text: 'the plover question' }] },
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'the plover question' }],
+        },
       })}\n`,
     );
     const sessions = [...s.sessions, second];
@@ -751,7 +830,13 @@ test('a message sent while the agent was working is the user speaking, at the ti
         message: { role: 'user', content },
       });
     const lines = [
-      claudeLine('1', 'user', text('start the work'), '2026-09-01T00:00:01.000Z', '/gone/project'),
+      claudeLine(
+        '1',
+        'user',
+        text('start the work'),
+        '2026-09-01T00:00:01.000Z',
+        '/gone/project',
+      ),
       claudeLine(
         '2',
         'assistant',
@@ -783,7 +868,13 @@ test('a message sent while the agent was working is the user speaking, at the ti
         '2026-09-01T00:00:05.000Z',
         true,
       ),
-      claudeLine('7', 'assistant', text('done'), '2026-09-01T00:00:06.000Z', '/gone/project'),
+      claudeLine(
+        '7',
+        'assistant',
+        text('done'),
+        '2026-09-01T00:00:06.000Z',
+        '/gone/project',
+      ),
     ];
     writeFileSync(path, lines.map((line) => `${line}\n`).join(''));
     const conversation = {
@@ -801,7 +892,9 @@ test('a message sent while the agent was working is the user speaking, at the ti
       query('wagtail', { since: Date.parse('2026-09-01T00:00:00Z') }),
       [conversation],
     );
-    expect(found.matches.map((match) => [match.seq, match.role, match.createdAt])).toEqual([
+    expect(
+      found.matches.map((match) => [match.seq, match.role, match.createdAt]),
+    ).toEqual([
       [3, 'user', '2026-09-01T00:00:03.000Z'],
       [6, 'user', '2026-09-01T00:00:05.000Z'],
     ]);
@@ -809,7 +902,8 @@ test('a message sent while the agent was working is the user speaking, at the ti
     const all = new Set(['message', 'thinking', 'tool_call', 'tool_result'] as const);
     const { roles: _roles, ...anyRole } = query('dunlin');
     expect(
-      (await searchStored('host-a', { ...anyRole, kinds: all }, [conversation])).coverage.total,
+      (await searchStored('host-a', { ...anyRole, kinds: all }, [conversation])).coverage
+        .total,
     ).toBe(0);
     // The outline has both remarks, and the runtime's queued notice is not one of the user's.
     const { pattern: _pattern, ...outline } = query('x');

@@ -1,5 +1,8 @@
 import type { ExecutorDelta } from 'stitchkit/agent-executor';
-import type { ClaudeRuntimeEvent, ClaudeSdkTurnUsage } from 'stitchkit/agent-executor/claude-sdk';
+import type {
+  ClaudeRuntimeEvent,
+  ClaudeSdkTurnUsage,
+} from 'stitchkit/agent-executor/claude-sdk';
 import type { ContentProducer } from '../../../content/producer.ts';
 import { buildToolPayload } from '../../../content/toolPayload.ts';
 import { observedToolName } from '../../../content/toolSchema.ts';
@@ -26,7 +29,8 @@ export function nativeUsageFromTurn(usage: ClaudeSdkTurnUsage): NativeUsage | nu
   for (const model of entries) {
     inputTokens += model.inputTokens;
     outputTokens += model.outputTokens;
-    cachedInputTokens += (model.cacheReadInputTokens ?? 0) + (model.cacheCreationInputTokens ?? 0);
+    cachedInputTokens +=
+      (model.cacheReadInputTokens ?? 0) + (model.cacheCreationInputTokens ?? 0);
   }
   return {
     inputTokens,
@@ -42,7 +46,7 @@ export function nativeUsageFromTurn(usage: ClaudeSdkTurnUsage): NativeUsage | nu
  * Everything a native Claude session publishes about itself, projected from
  * `stitchkit/agent-executor/claude-sdk` deltas and callbacks.
  */
-export class NativeProjection {
+export class ClaudeNativeProjection {
   content: ContentProducer | null = null;
   items: NativeSnapshot['nativeItems'] = [];
   sequence = 0;
@@ -149,7 +153,10 @@ export class NativeProjection {
       }
       const existing = this.items[at];
       if (existing)
-        this.items[at] = { ...existing, text: `${existing.text ?? ''}${delta.text}`.slice(-8_192) };
+        this.items[at] = {
+          ...existing,
+          text: `${existing.text ?? ''}${delta.text}`.slice(-8_192),
+        };
       return;
     }
 
@@ -181,7 +188,10 @@ export class NativeProjection {
 
     if (delta.type === 'tool-result') {
       const name = observedToolName(delta.toolName.slice(0, 128));
-      const payload = buildToolPayload({ toolName: name ?? 'tool', output: delta.output });
+      const payload = buildToolPayload({
+        toolName: name ?? 'tool',
+        output: delta.output,
+      });
       this.content?.buffer.tool(turnId, delta.callId, {
         callId: delta.callId,
         name,
@@ -206,7 +216,11 @@ export class NativeProjection {
     }
 
     if (delta.type === 'usage') {
-      if (delta.costUsd !== undefined && Number.isFinite(delta.costUsd) && delta.costUsd >= 0) {
+      if (
+        delta.costUsd !== undefined &&
+        Number.isFinite(delta.costUsd) &&
+        delta.costUsd >= 0
+      ) {
         this.spend = {
           totalCostUsd: delta.costUsd,
           observedAt: new Date().toISOString(),
@@ -222,7 +236,8 @@ export class NativeProjection {
     }
 
     if (delta.type === 'turn-end') {
-      const terminalStatus = this.turn.status === 'interrupted' ? 'interrupted' : delta.outcome;
+      const terminalStatus =
+        this.turn.status === 'interrupted' ? 'interrupted' : delta.outcome;
       if (terminalStatus === 'completed') {
         this.completeOpenText(turnId);
       }
@@ -298,7 +313,9 @@ export class NativeProjection {
     }
   }
 
-  appendItem(item: Omit<NativeSnapshot['nativeItems'][number], 'sequence' | 'at'>): number {
+  appendItem(
+    item: Omit<NativeSnapshot['nativeItems'][number], 'sequence' | 'at'>,
+  ): number {
     this.sequence += 1;
     this.items.push({ ...item, sequence: this.sequence, at: new Date().toISOString() });
     if (this.items.length > MAX_ITEMS) {

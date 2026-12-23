@@ -2,6 +2,7 @@
 import { bootstrapPackageProcess } from 'stitchkit/process/bootstrap';
 import { COMMANDS, cmdHelp } from './commands/help.ts';
 import { retiredNotice } from './commands/retired.ts';
+import { loadOnDemand } from './util/loadOnDemand.ts';
 import { VERSION } from './util/version.ts';
 
 /**
@@ -18,9 +19,10 @@ import { VERSION } from './util/version.ts';
  * the registry, `msg` reaches the chat ledger, and either can grow a dependency next week without
  * anyone noticing it landed on the hook path. The TUI was already lazy for exactly this reason.
  */
-async function launchTui(fullscreen: boolean): Promise<number> {
-  const { runTui } = await import('./tui/run.tsx');
-  return runTui(fullscreen);
+// load-on-demand: every verb runs this file, and the screen costs the most of all to evaluate.
+async function launchTui(): Promise<number> {
+  const { runTui } = await loadOnDemand(() => import('./tui/run.tsx'));
+  return runTui();
 }
 
 /** positionals before a literal `--`, everything after it is passthrough flags. */
@@ -30,12 +32,11 @@ function splitDashDash(rest: string[]): { positionals: string[]; flags: string[]
   return { positionals: rest.slice(0, i), flags: rest.slice(i + 1) };
 }
 
-/** first non-flag positional + whether --force/-f is present (stop/rm self-guard). */
-
 /** Every public verb supports `<verb> --help` — derived from COMMANDS so the two
  *  lists can't drift (they did: transcript/doctor were help-routed but unlisted). */
 const HELP_VERBS = new Set(['remove', ...COMMANDS.map((c) => c.verb)]);
 
+// load-on-demand: a hook of Claude runs this file on every turn: 43 ms with its own command, 208 with all.
 async function dispatch(verb: string | undefined, rest: string[]): Promise<number> {
   // `stitchmux <cmd> --help` → help for that command (before the command parses args).
   // Only inspect arguments before a literal `--`, so passthrough flags (e.g. `new ... -- --help`)
@@ -58,27 +59,31 @@ async function dispatch(verb: string | undefined, rest: string[]): Promise<numbe
   }
   switch (verb) {
     case 'usage':
-      return (await import('./commands/usage.ts')).cmdUsage(rest);
+      return (await loadOnDemand(() => import('./commands/usage.ts'))).cmdUsage(rest);
     case 'control':
-      return (await import('./commands/control.ts')).cmdControl(rest);
+      return (await loadOnDemand(() => import('./commands/control.ts'))).cmdControl(rest);
     case 'runtime':
-      return (await import('./commands/runtime.ts')).cmdRuntime(rest);
+      return (await loadOnDemand(() => import('./commands/runtime.ts'))).cmdRuntime(rest);
     case 'status':
-      return (await import('./commands/status.ts')).cmdStatus(rest);
+      return (await loadOnDemand(() => import('./commands/status.ts'))).cmdStatus(rest);
     case 'list':
     case 'ls':
     case 'l':
-      return (await import('./commands/list.ts')).cmdList(rest);
+      return (await loadOnDemand(() => import('./commands/list.ts'))).cmdList(rest);
     case 'new': {
       // Everything after `--` is the agent's own command line, passed through untouched.
       const { positionals, flags } = splitDashDash(rest);
-      const own = (await import('./commands/flags.ts')).parseFlags('new', positionals, [2, 2]);
+      const own = (await loadOnDemand(() => import('./commands/flags.ts'))).parseFlags(
+        'new',
+        positionals,
+        [2, 2],
+      );
       const agent = own.str('agent');
       const envFile = own.str('env-file');
       const profile = own.str('profile');
       const runtime = own.str('runtime');
       const timeoutSec = own.int('timeout');
-      return (await import('./commands/new.ts')).cmdNew(
+      return (await loadOnDemand(() => import('./commands/new.ts'))).cmdNew(
         own.positionals[0],
         own.positionals[1],
         flags,
@@ -94,33 +99,53 @@ async function dispatch(verb: string | undefined, rest: string[]): Promise<numbe
     }
     case 'rm':
     case 'remove': {
-      const flags = (await import('./commands/flags.ts')).parseFlags('rm', rest, [1, 1]);
-      return (await import('./commands/rm.ts')).cmdRm(flags.positionals[0], flags.bool('force'));
+      const flags = (await loadOnDemand(() => import('./commands/flags.ts'))).parseFlags(
+        'rm',
+        rest,
+        [1, 1],
+      );
+      return (await loadOnDemand(() => import('./commands/rm.ts'))).cmdRm(
+        flags.positionals[0],
+        flags.bool('force'),
+      );
     }
     case 'start': {
-      const flags = (await import('./commands/flags.ts')).parseFlags('start', rest, [1, 1]);
-      return (await import('./commands/lifecycle.ts')).cmdStart(flags.positionals[0]);
+      const flags = (await loadOnDemand(() => import('./commands/flags.ts'))).parseFlags(
+        'start',
+        rest,
+        [1, 1],
+      );
+      return (await loadOnDemand(() => import('./commands/lifecycle.ts'))).cmdStart(
+        flags.positionals[0],
+      );
     }
     case 'stop': {
-      const flags = (await import('./commands/flags.ts')).parseFlags('stop', rest, [1, 1]);
-      return (await import('./commands/lifecycle.ts')).cmdStop(
+      const flags = (await loadOnDemand(() => import('./commands/flags.ts'))).parseFlags(
+        'stop',
+        rest,
+        [1, 1],
+      );
+      return (await loadOnDemand(() => import('./commands/lifecycle.ts'))).cmdStop(
         flags.positionals[0],
         flags.bool('force'),
       );
     }
     case 'sleep':
-      return (await import('./commands/sleep.ts')).cmdSleep(rest);
+      return (await loadOnDemand(() => import('./commands/sleep.ts'))).cmdSleep(rest);
     case 'wake':
-      return (await import('./commands/sleep.ts')).cmdWake(rest);
+      return (await loadOnDemand(() => import('./commands/sleep.ts'))).cmdWake(rest);
     case 'pin':
-      return (await import('./commands/sleep.ts')).cmdPin(rest, true);
+      return (await loadOnDemand(() => import('./commands/sleep.ts'))).cmdPin(rest, true);
     case 'unpin':
-      return (await import('./commands/sleep.ts')).cmdPin(rest, false);
+      return (await loadOnDemand(() => import('./commands/sleep.ts'))).cmdPin(
+        rest,
+        false,
+      );
     case 'attach':
-      return (await import('./commands/sleep.ts')).cmdAttach(rest);
+      return (await loadOnDemand(() => import('./commands/sleep.ts'))).cmdAttach(rest);
     case 'restart': {
       // One session, or every session on this machine — never both.
-      const flags = (await import('./commands/flags.ts')).parseFlags(
+      const flags = (await loadOnDemand(() => import('./commands/flags.ts'))).parseFlags(
         'restart',
         rest,
         rest.includes('--all') ? [0, 0] : [1, 1],
@@ -132,123 +157,183 @@ async function dispatch(verb: string | undefined, rest: string[]): Promise<numbe
         return 1;
       }
       return flags.bool('all')
-        ? (await import('./commands/restartAll.ts')).cmdRestartAll()
-        : (await import('./commands/lifecycle.ts')).cmdRestart(flags.positionals[0] as string, {
-            ...(model === undefined ? {} : { model }),
-            ...(effort === undefined ? {} : { effort }),
-          });
+        ? (await loadOnDemand(() => import('./commands/restartAll.ts'))).cmdRestartAll()
+        : (await loadOnDemand(() => import('./commands/lifecycle.ts'))).cmdRestart(
+            flags.required(0),
+            {
+              ...(model === undefined ? {} : { model }),
+              ...(effort === undefined ? {} : { effort }),
+            },
+          );
     }
     case 'renew':
-      return (await import('./commands/renew.ts')).cmdRenew(rest);
+      return (await loadOnDemand(() => import('./commands/renew.ts'))).cmdRenew(rest);
     case 'mode': {
-      const flags = (await import('./commands/flags.ts')).parseFlags('mode', rest, [2, 2]);
-      return (await import('./commands/mode.ts')).cmdMode(
+      const flags = (await loadOnDemand(() => import('./commands/flags.ts'))).parseFlags(
+        'mode',
+        rest,
+        [2, 2],
+      );
+      return (await loadOnDemand(() => import('./commands/mode.ts'))).cmdMode(
         flags.positionals[0],
         flags.positionals[1],
       );
     }
     case 'env-file':
-      return (await import('./commands/envFile.ts')).cmdEnvFile(rest);
+      return (await loadOnDemand(() => import('./commands/envFile.ts'))).cmdEnvFile(rest);
     case 'dir':
-      return (await import('./commands/dir.ts')).cmdDir(rest);
+      return (await loadOnDemand(() => import('./commands/dir.ts'))).cmdDir(rest);
     case 'rename':
-      return (await import('./commands/rename.ts')).cmdRename(rest);
+      return (await loadOnDemand(() => import('./commands/rename.ts'))).cmdRename(rest);
     case 'role':
-      return (await import('./commands/role.ts')).cmdRole(rest);
+      return (await loadOnDemand(() => import('./commands/role.ts'))).cmdRole(rest);
     case 'relay':
-      return (await import('./commands/relay.ts')).cmdRelay(rest);
+      return (await loadOnDemand(() => import('./commands/relay.ts'))).cmdRelay(rest);
     case 'events':
-      return (await import('./commands/events.ts')).cmdEvents(rest);
+      return (await loadOnDemand(() => import('./commands/events.ts'))).cmdEvents(rest);
     case 'send':
-      return (await import('./commands/send.ts')).cmdSend(rest[0], rest.slice(1));
+      return (await loadOnDemand(() => import('./commands/send.ts'))).cmdSend(
+        rest[0],
+        rest.slice(1),
+      );
     case 'msg':
-      return (await import('./commands/msg.ts')).cmdMsg(rest);
+      return (await loadOnDemand(() => import('./commands/msg.ts'))).cmdMsg(rest);
     case '_chat-receive-v2':
-      return (await import('./commands/receiveChat.ts')).cmdReceiveChat();
+      return (
+        await loadOnDemand(() => import('./commands/receiveChat.ts'))
+      ).cmdReceiveChat();
     case '_peer-read':
-      return (await import('./commands/peerRead.ts')).cmdPeerRead(rest);
+      return (await loadOnDemand(() => import('./commands/peerRead.ts'))).cmdPeerRead(
+        rest,
+      );
     case '_peer-operation':
-      return (await import('./commands/peerOperation.ts')).cmdPeerOperation(rest);
+      return (
+        await loadOnDemand(() => import('./commands/peerOperation.ts'))
+      ).cmdPeerOperation(rest);
     case '_codex-app-resolve':
-      return (await import('./commands/resolveCodexApp.ts')).cmdResolveCodexApp(rest);
+      return (
+        await loadOnDemand(() => import('./commands/resolveCodexApp.ts'))
+      ).cmdResolveCodexApp(rest);
     case 'inbox':
-      return (await import('./commands/inbox.ts')).cmdInbox(rest);
+      return (await loadOnDemand(() => import('./commands/inbox.ts'))).cmdInbox(rest);
     case 'chat':
-      return (await import('./commands/chat.ts')).cmdChat(rest);
+      return (await loadOnDemand(() => import('./commands/chat.ts'))).cmdChat(rest);
     case 'router':
-      return (await import('./commands/router.ts')).cmdRouter(rest);
+      return (await loadOnDemand(() => import('./commands/router.ts'))).cmdRouter(rest);
     case 'logs':
-      return (await import('./commands/logs.ts')).cmdLogs(rest);
+      return (await loadOnDemand(() => import('./commands/logs.ts'))).cmdLogs(rest);
     case 'transcript':
-      return (await import('./commands/transcript.ts')).cmdTranscript(rest);
+      return (await loadOnDemand(() => import('./commands/transcript.ts'))).cmdTranscript(
+        rest,
+      );
     case '_operation':
-      return (await import('./commands/operation.ts')).cmdOperation();
+      return (await loadOnDemand(() => import('./commands/operation.ts'))).cmdOperation();
     case '_search-shard':
-      return (await import('./commands/searchShard.ts')).cmdSearchShard();
+      return (
+        await loadOnDemand(() => import('./commands/searchShard.ts'))
+      ).cmdSearchShard();
     case 'search':
-      return (await import('./commands/search.ts')).cmdSearch(rest);
+      return (await loadOnDemand(() => import('./commands/search.ts'))).cmdSearch(rest);
     case 'whois':
-      return (await import('./commands/whois.ts')).cmdWhois(rest);
+      return (await loadOnDemand(() => import('./commands/whois.ts'))).cmdWhois(rest);
     case 'wait':
-      return (await import('./commands/wait.ts')).cmdWait(rest);
+      return (await loadOnDemand(() => import('./commands/wait.ts'))).cmdWait(rest);
     case 'state':
-      return (await import('./commands/state.ts')).cmdState(rest);
+      return (await loadOnDemand(() => import('./commands/state.ts'))).cmdState(rest);
     case 'window':
-      return (await import('./commands/window.ts')).cmdWindow(rest);
+      return (await loadOnDemand(() => import('./commands/window.ts'))).cmdWindow(rest);
     case 'models':
-      return (await import('./commands/models.ts')).cmdModels(rest);
+      return (await loadOnDemand(() => import('./commands/models.ts'))).cmdModels(rest);
+    case 'app':
+      return (await loadOnDemand(() => import('./commands/app.ts'))).cmdApp(rest);
     case 'doctor':
-      return (await import('./commands/doctor.ts')).cmdDoctor(rest);
+      return (await loadOnDemand(() => import('./commands/doctor.ts'))).cmdDoctor(rest);
     case 'fleet':
-      return (await import('./commands/fleetList.ts')).cmdFleet(rest);
+      return (await loadOnDemand(() => import('./commands/fleetList.ts'))).cmdFleet(rest);
     case 'profiles':
-      return (await import('./commands/profiles.ts')).cmdProfiles(rest);
+      return (await loadOnDemand(() => import('./commands/profiles.ts'))).cmdProfiles(
+        rest,
+      );
     case 'accounts':
-      return (await import('./commands/accountsCommand.ts')).cmdAccounts(rest);
+      return (
+        await loadOnDemand(() => import('./commands/accountsCommand.ts'))
+      ).cmdAccounts(rest);
     case 'external':
-      return (await import('./commands/external.ts')).cmdExternal(rest);
+      return (await loadOnDemand(() => import('./commands/external.ts'))).cmdExternal(
+        rest,
+      );
     case 'completions':
-      return (await import('./commands/completions.ts')).cmdCompletions(rest);
+      return (
+        await loadOnDemand(() => import('./commands/completions.ts'))
+      ).cmdCompletions(rest);
     case 'ensure':
-      return (await import('./commands/ensure.ts')).cmdEnsure();
+      return (await loadOnDemand(() => import('./commands/ensure.ts'))).cmdEnsure();
     case 'update':
-      return (await import('./commands/update.ts')).cmdUpdate(rest);
+      return (await loadOnDemand(() => import('./commands/update.ts'))).cmdUpdate(rest);
     case 'adopt':
-      return (await import('./commands/adopt.ts')).cmdAdopt(rest);
+      return (await loadOnDemand(() => import('./commands/adopt.ts'))).cmdAdopt(rest);
     case 'install':
-      return (await import('./commands/install.ts')).cmdInstall(rest);
+      return (await loadOnDemand(() => import('./commands/install.ts'))).cmdInstall(rest);
     case 'uninstall':
-      return (await import('./commands/install.ts')).cmdUninstall();
+      return (await loadOnDemand(() => import('./commands/install.ts'))).cmdUninstall();
     case 'daemon':
-      return (await import('./commands/daemon.ts')).cmdDaemon(rest); // never returns
+      return (await loadOnDemand(() => import('./commands/daemon.ts'))).cmdDaemon(rest); // never returns
     case '_attachment-validate':
-      return (await import('./attachments/decoderCommand.ts')).cmdValidateAttachment();
+      return (
+        await loadOnDemand(() => import('./attachments/decoderCommand.ts'))
+      ).cmdValidateAttachment();
+    case '_install':
+      return (
+        await loadOnDemand(() => import('./commands/installRelease.ts'))
+      ).cmdInstallRelease(rest);
     case '_run':
-      return (await import('./commands/run.ts')).cmdRun(rest[0]); // hidden: in-session relaunch loop (direct/native host)
+      return (await loadOnDemand(() => import('./commands/run.ts'))).cmdRun(rest[0]); // hidden: in-session relaunch loop (direct/native host)
     case '_bootstrap':
-      return (await import('./commands/bootstrap.ts')).cmdBootstrap(rest[0]); // hidden: pending first-launch transaction
+      return (await loadOnDemand(() => import('./commands/bootstrap.ts'))).cmdBootstrap(
+        rest[0],
+      ); // hidden: pending first-launch transaction
     case '_tui-prepare':
-      return (await import('./commands/tuiSupervisor.ts')).cmdTuiPrepare(rest);
+      return (
+        await loadOnDemand(() => import('./commands/tuiSupervisor.ts'))
+      ).cmdTuiPrepare(rest);
     case '_tui-after-exit':
-      return (await import('./commands/tuiSupervisor.ts')).cmdTuiAfterExit(rest);
+      return (
+        await loadOnDemand(() => import('./commands/tuiSupervisor.ts'))
+      ).cmdTuiAfterExit(rest);
     case '_tui-settle':
-      return (await import('./commands/tuiSupervisor.ts')).cmdTuiSettle(rest);
+      return (
+        await loadOnDemand(() => import('./commands/tuiSupervisor.ts'))
+      ).cmdTuiSettle(rest);
     case '_tui-bootstrap-prepare':
-      return (await import('./commands/tuiBootstrap.ts')).cmdTuiBootstrapPrepare(rest);
+      return (
+        await loadOnDemand(() => import('./commands/tuiBootstrap.ts'))
+      ).cmdTuiBootstrapPrepare(rest);
     case '_tui-bootstrap-correlate':
-      return (await import('./commands/tuiBootstrap.ts')).cmdTuiBootstrapCorrelate(rest);
+      return (
+        await loadOnDemand(() => import('./commands/tuiBootstrap.ts'))
+      ).cmdTuiBootstrapCorrelate(rest);
     case '_restart-worker':
-      return (await import('./commands/lifecycle.ts')).cmdRestartWorker(rest[0]); // hidden: detached restart helper
+      return (
+        await loadOnDemand(() => import('./commands/lifecycle.ts'))
+      ).cmdRestartWorker(rest[0]); // hidden: detached restart helper
     case '_restart-all-worker':
-      return (await import('./commands/restartAll.ts')).cmdRestartAllWorker(); // hidden: detached fleet-sweep driver (restart --all)
+      return (
+        await loadOnDemand(() => import('./commands/restartAll.ts'))
+      ).cmdRestartAllWorker(); // hidden: detached fleet-sweep driver (restart --all)
     case 'stop-hook':
-      return (await import('./commands/stopHook.ts')).cmdStopHook(); // hidden: Claude Stop-hook — injects deferred chat mail at end-of-turn
+      return (await loadOnDemand(() => import('./commands/stopHook.ts'))).cmdStopHook(); // hidden: Claude Stop-hook — injects deferred chat mail at end-of-turn
     case 'hook-status':
-      return (await import('./commands/hookStatus.ts')).cmdHookStatus(); // hidden: Claude lifecycle hooks → working/idle status file
+      return (
+        await loadOnDemand(() => import('./commands/hookStatus.ts'))
+      ).cmdHookStatus(); // hidden: Claude lifecycle hooks → working/idle status file
     case 'status-line':
-      return (await import('./commands/statusLine.ts')).cmdStatusLine(); // hidden: Claude statusLine tee → context% metrics + render original
+      return (
+        await loadOnDemand(() => import('./commands/statusLine.ts'))
+      ).cmdStatusLine(); // hidden: Claude statusLine tee → context% metrics + render original
     case 'control-native-stream':
-      return (await import('./commands/controlNativeStream.ts')).cmdControlNativeStream();
+      return (
+        await loadOnDemand(() => import('./commands/controlNativeStream.ts'))
+      ).cmdControlNativeStream();
     case 'version':
     case '-v':
     case '--version':
@@ -259,13 +344,15 @@ async function dispatch(verb: string | undefined, rest: string[]): Promise<numbe
     case '--help':
       return cmdHelp(rest[0]);
     case 'tui':
-      return launchTui(rest.includes('-f') || rest.includes('--fullscreen'));
-    case '-f':
-    case '--fullscreen':
-      return launchTui(true);
+      (await loadOnDemand(() => import('./commands/flags.ts'))).parseFlags(
+        'tui',
+        rest,
+        [0, 0],
+      );
+      return launchTui();
     case undefined:
       // bare `stitchmux` → interactive TUI on a real terminal; piped/non-TTY → help.
-      return process.stdout.isTTY ? launchTui(false) : cmdHelp();
+      return process.stdout.isTTY ? launchTui() : cmdHelp();
     default:
       cmdHelp();
       return 1; // unknown verb → help, nonzero
@@ -285,16 +372,16 @@ try {
   // Let Bun drain stdout/stderr before exiting. `process.exit()` can discard a large JSON response
   // while a pipeline is still reading it; assigning the code preserves command failures without
   // terminating the event loop ahead of its pending writes.
-  if (!bootstrapPackageProcess()) process.exitCode = await dispatch(Bun.argv[2], Bun.argv.slice(3));
+  if (!bootstrapPackageProcess())
+    process.exitCode = await dispatch(Bun.argv[2], Bun.argv.slice(3));
 } catch (error) {
-  // Loaded here and not at the top: this file evaluates nothing eagerly, because the two Claude
-  // hooks and the status-line tee run it on every turn. A failure has already cost more than an
-  // import.
-  const { UsageError } = await import('./commands/flags.ts');
+  // load-on-demand: a command that succeeds, a hook on every turn among them, never pays for this.
+  const { UsageError } = await loadOnDemand(() => import('./commands/flags.ts'));
   // A command line the command cannot read is the caller's mistake, said with the usage line — not a
   // failure of the command, so it is not logged as one.
   if (!(error instanceof UsageError)) {
-    const { log } = await import('./util/log.ts');
+    // load-on-demand: the log costs 26 ms and only a failure writes to it here.
+    const { log } = await loadOnDemand(() => import('./util/log.ts'));
     log.error({
       msg: 'command failed',
       command: Bun.argv[2] ?? null,

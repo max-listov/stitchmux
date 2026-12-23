@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
 import type { NativePendingRequest } from '../src/runtime/projectionSchema.ts';
-import { type NativeResponseCommand, nativeResponseRefusal } from '../src/runtime/response.ts';
+import {
+  type NativeResponseCommand,
+  nativeResponseRefusal,
+} from '../src/runtime/response.ts';
 
 const generation = crypto.randomUUID();
 
@@ -47,9 +50,9 @@ function request(
 
 test('an answer is checked against what the request offers, not only against its shape', () => {
   expect(nativeResponseRefusal(command({}), request({}), generation)).toBeNull();
-  expect(nativeResponseRefusal(command({ answers: { q: ['B'] } }), request({}), generation)).toBe(
-    'answer-is-not-available',
-  );
+  expect(
+    nativeResponseRefusal(command({ answers: { q: ['B'] } }), request({}), generation),
+  ).toBe('answer-is-not-available');
   // A question that accepts its own answer, or offers no menu, takes any text.
   expect(
     nativeResponseRefusal(
@@ -76,22 +79,46 @@ test('only a request that declared one answer is held to one', () => {
 });
 
 test('each way a response misses its request is named', () => {
-  const approval = { ...request({}), kind: 'approval' as const, decisions: ['accept' as const] };
+  const approval = {
+    ...request({}),
+    kind: 'approval' as const,
+    decisions: ['accept' as const],
+  };
   expect(
-    nativeResponseRefusal(command({ generation: crypto.randomUUID() }), request({}), generation),
+    nativeResponseRefusal(
+      command({ generation: crypto.randomUUID() }),
+      request({}),
+      generation,
+    ),
   ).toBe('projection-generation-mismatch');
-  expect(nativeResponseRefusal(command({}), null, generation)).toBe('request-is-not-pending');
-  expect(nativeResponseRefusal(command({}), approval, generation)).toBe('request-kind-mismatch');
+  expect(nativeResponseRefusal(command({}), null, generation)).toBe(
+    'request-is-not-pending',
+  );
+  expect(nativeResponseRefusal(command({}), approval, generation)).toBe(
+    'request-kind-mismatch',
+  );
   expect(
-    nativeResponseRefusal(command({ kind: 'approval', decision: 'decline' }), approval, generation),
+    nativeResponseRefusal(
+      command({ kind: 'approval', decision: 'decline' }),
+      approval,
+      generation,
+    ),
   ).toBe('decision-is-not-available');
   expect(
-    nativeResponseRefusal(command({ kind: 'approval', decision: 'accept' }), approval, generation),
+    nativeResponseRefusal(
+      command({ kind: 'approval', decision: 'accept' }),
+      approval,
+      generation,
+    ),
   ).toBeNull();
   expect(nativeResponseRefusal(command({ answers: null }), request({}), generation)).toBe(
     'answers-are-required',
   );
   expect(
-    nativeResponseRefusal(command({ answers: { other: ['A'] } }), request({}), generation),
+    nativeResponseRefusal(
+      command({ answers: { other: ['A'] } }),
+      request({}),
+      generation,
+    ),
   ).toBe('question-id-mismatch');
 });

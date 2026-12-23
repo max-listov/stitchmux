@@ -1,9 +1,6 @@
 import { runtimeCapabilities } from '../runtime/capabilities.ts';
-import {
-  WAKE_READY_BUDGET_MS,
-  wakeOuterSignal,
-  wakeSleepingSession,
-} from '../session/sleep/operations.ts';
+import { wakeSleepingSession } from '../session/sleep/wake.ts';
+import { WAKE_READY_BUDGET_MS, wakeOuterSignal } from '../session/sleep/wakeBudget.ts';
 import { writeChatHold } from '../session/status.ts';
 import type { ChatMessage, MachineConfig, Session } from '../types.ts';
 import { log } from '../util/log.ts';
@@ -13,13 +10,19 @@ const WAKE_BACKOFF_BASE_MS = 5_000;
 const WAKE_BACKOFF_MAX_MS = 60_000;
 
 const inFlightWakes = new Map<string, Promise<void>>();
-const wakeBackoff = new Map<string, { attempts: number; nextAt: number; lastError: string }>();
+const wakeBackoff = new Map<
+  string,
+  { attempts: number; nextAt: number; lastError: string }
+>();
 
-export const wakeKey = (m: MachineConfig, s: Pick<Session, 'name' | 'uuid'>) =>
+const wakeKey = (m: MachineConfig, s: Pick<Session, 'name' | 'uuid'>) =>
   `${m.stateDir}\u0000${s.name}:${s.uuid}`;
 
 /** Clear backoff state once a session is observed running again. */
-export function clearWakeBackoff(m: MachineConfig, s: Pick<Session, 'name' | 'uuid'>): void {
+export function clearWakeBackoff(
+  m: MachineConfig,
+  s: Pick<Session, 'name' | 'uuid'>,
+): void {
   wakeBackoff.delete(wakeKey(m, s));
 }
 
@@ -83,7 +86,9 @@ export async function triggerSleepingWake(
   await writeChatHold(s.name, msgId, 'waking sleeping session…', 'sleeping');
   if (signal?.aborted) return;
   const wakeSignal = signal ?? wakeOuterSignal(WAKE_READY_BUDGET_MS);
-  const task = wakeSleepingSession(m, s, wakeSignal, { readyBudgetMs: WAKE_READY_BUDGET_MS })
+  const task = wakeSleepingSession(m, s, wakeSignal, {
+    readyBudgetMs: WAKE_READY_BUDGET_MS,
+  })
     .then(() => {
       wakeBackoff.delete(key);
       log.info({ msg: 'wake-on-demand: session awake for pending chat', name: s.name });
@@ -92,7 +97,10 @@ export async function triggerSleepingWake(
       // Shutdown abort is not a wake failure: do not taint backoff or chatHold on disk.
       if (signal?.aborted) return;
       const attempts = (wakeBackoff.get(key)?.attempts ?? 0) + 1;
-      const delay = Math.min(WAKE_BACKOFF_BASE_MS * 2 ** (attempts - 1), WAKE_BACKOFF_MAX_MS);
+      const delay = Math.min(
+        WAKE_BACKOFF_BASE_MS * 2 ** (attempts - 1),
+        WAKE_BACKOFF_MAX_MS,
+      );
       const reason = error instanceof Error ? error.message : String(error);
       wakeBackoff.set(key, { attempts, nextAt: Date.now() + delay, lastError: reason });
       await writeChatHold(

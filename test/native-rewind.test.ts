@@ -12,13 +12,13 @@ test('a preview reports no refusal count, because only a real rewind can have on
   const preview = RewindResultSchema.parse({
     canRewind: true,
     error: null,
-    filesChanged: ['/Users/u/src/a.ts'],
+    filesChanged: ['/Users/user/src/a.ts'],
     insertions: 1,
     deletions: 1,
     skippedLinks: null,
   });
   expect(preview.skippedLinks).toBeNull();
-  expect(preview.filesChanged).toEqual(['/Users/u/src/a.ts']);
+  expect(preview.filesChanged).toEqual(['/Users/user/src/a.ts']);
 });
 
 test('a real rewind distinguishes no refusals from unmeasured', () => {
@@ -57,7 +57,11 @@ test('a refusal to rewind carries its reason rather than an empty success', () =
 });
 
 test('checkpoints are declared for the native mode alone', () => {
-  expect(runtimeCapabilities({ agent: 'claude', runtime: 'native' }).fileCheckpoints).toBe(true);
-  expect(runtimeCapabilities({ agent: 'claude', runtime: 'tui' }).fileCheckpoints).toBe(false);
+  expect(
+    runtimeCapabilities({ agent: 'claude', runtime: 'native' }).fileCheckpoints,
+  ).toBe(true);
+  expect(runtimeCapabilities({ agent: 'claude', runtime: 'tui' }).fileCheckpoints).toBe(
+    false,
+  );
   expect(runtimeCapabilities({ agent: 'codex' }).fileCheckpoints).toBe(false);
 });

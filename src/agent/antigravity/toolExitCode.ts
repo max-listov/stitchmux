@@ -1,4 +1,4 @@
-import { isRecord } from '../transcript/normalize.ts';
+import { isRecord } from '../../util/record.ts';
 import { stripTimestampHeaders } from './transcript.ts';
 
 export type AntigravityToolOutcome = 'succeeded' | 'interrupted' | 'failed';
@@ -18,7 +18,8 @@ const EXECUTE_TOOL_NAMES = new Set<string>([
 
 // Anchored strictly to the first line after Antigravity's timestamp headers so arbitrary command
 // stdout like `echo "Exit code: 1"` can never spoof a failure exit code.
-const COMMAND_EXITED_HEADER_RE = /^Command exited with code (-?\d+)\.?(?:[ \t]*(?:\r?\n|$))/;
+const COMMAND_EXITED_HEADER_RE =
+  /^Command exited with code (-?\d+)\.?(?:[ \t]*(?:\r?\n|$))/;
 
 function parseInteger(value: unknown): number | null {
   if (typeof value === 'number' && Number.isSafeInteger(value)) return value;

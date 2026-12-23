@@ -16,15 +16,23 @@ import type { FetchHandler } from 'stitchkit/server';
 import { atomicWrite } from '../../util/atomic.ts';
 import { log } from '../../util/log.ts';
 import { ControlTransportCallerSchema } from '../transport/boundary.ts';
-import { wireControlDescriptor as descriptor } from './descriptor.ts';
+import { wireControlDescriptor } from './descriptor.ts';
 
 const declarationFile = 'stitchmux.control.declaration.json';
 const endpointPath = '/invoke';
-const effects = new Map(descriptor.operations.map((operation) => [operation.id, operation.effect]));
+const effects = new Map(
+  wireControlDescriptor.operations.map((operation) => [operation.id, operation.effect]),
+);
 const limits = {
-  requestBytes: Math.max(...descriptor.operations.map((op) => op.limits.requestBytes)),
-  responseBytes: Math.max(...descriptor.operations.map((op) => op.limits.responseBytes)),
-  timeoutMs: Math.max(...descriptor.operations.map((op) => op.limits.timeoutMs)),
+  requestBytes: Math.max(
+    ...wireControlDescriptor.operations.map((op) => op.limits.requestBytes),
+  ),
+  responseBytes: Math.max(
+    ...wireControlDescriptor.operations.map((op) => op.limits.responseBytes),
+  ),
+  timeoutMs: Math.max(
+    ...wireControlDescriptor.operations.map((op) => op.limits.timeoutMs),
+  ),
 };
 type Callers = ServiceDeclaration['callers'];
 
@@ -65,7 +73,7 @@ export class WireControlService {
 
   wrap(dispatch: FetchHandler, isCurrent: () => boolean): FetchHandler {
     const invoke = createServiceIngress({
-      descriptor,
+      descriptor: wireControlDescriptor,
       handler: (request) => {
         const identity = serviceCaller({ req: request });
         if (
@@ -97,7 +105,7 @@ export class WireControlService {
     await mkdir(this.directory, { recursive: true, mode: 0o700 });
     await atomicWrite(
       join(this.directory, 'stitchmux.control.json'),
-      `${JSON.stringify(descriptor, null, 2)}\n`,
+      `${JSON.stringify(wireControlDescriptor, null, 2)}\n`,
       0o600,
     );
     await this.refresh();
@@ -124,11 +132,11 @@ export class WireControlService {
       problem = String(error);
     }
     const binding = {
-      service: descriptor.service,
+      service: wireControlDescriptor.service,
       descriptorPath: join(this.directory, 'stitchmux.control.json'),
       socketPath: this.socketPath,
       endpointPath,
-      maxInflight: descriptor.maxInflight,
+      maxInflight: wireControlDescriptor.maxInflight,
       limits,
     };
     try {
@@ -161,7 +169,9 @@ export class WireControlService {
       await this.pending;
     } finally {
       if (this.published)
-        await removeServiceDeclarationFile(declarationFile, { dropInDir: this.directory });
+        await removeServiceDeclarationFile(declarationFile, {
+          dropInDir: this.directory,
+        });
     }
   }
 }

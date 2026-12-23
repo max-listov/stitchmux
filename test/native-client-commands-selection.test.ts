@@ -150,7 +150,8 @@ describe('slash commands — /model & /effort selection (src/tui/native/commands
   });
 
   test('/model lists catalog and matches by provider/model, displayName, and substring, warning on unknown', async () => {
-    const modelUpdates: Array<Parameters<NativeClientTransport['updateSelection']>[0]> = [];
+    const modelUpdates: Array<Parameters<NativeClientTransport['updateSelection']>[0]> =
+      [];
     const catalog = {
       source: {
         kind: 'host' as const,
@@ -229,7 +230,10 @@ describe('slash commands — /model & /effort selection (src/tui/native/commands
     await executeSlashCommand({ name: 'model', args: '' }, mCtx.ctx);
     expect(mCtx.notices[0]?.text).toContain('anthropic/claude-opus-4');
 
-    await executeSlashCommand({ name: 'model', args: 'anthropic/claude-opus-4' }, mCtx.ctx);
+    await executeSlashCommand(
+      { name: 'model', args: 'anthropic/claude-opus-4' },
+      mCtx.ctx,
+    );
     expect(modelUpdates[0]?.expectedRevision).toBe(4);
     expect(modelUpdates[0]?.options).toEqual({
       runtime: 'claude',

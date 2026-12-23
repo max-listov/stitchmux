@@ -46,6 +46,14 @@ export interface SnapshotInput {
   now: number;
 }
 
+/** The runtime reports a question as a permission request too; what waits here says which it is. */
+const stateOf = ({ turn, pending }: SnapshotInput): TurnState['state'] =>
+  turn.state === 'waiting-approval' &&
+  pending.length > 0 &&
+  pending.every((request) => request.kind === 'input')
+    ? 'waiting-input'
+    : turn.state;
+
 /**
  * The reason a reader is given for the current state, or null when the state speaks for itself.
  *
@@ -80,7 +88,7 @@ export function composeSnapshot(input: SnapshotInput): NativeSnapshot {
     connected: input.connected,
     // A disconnected runtime knows nothing about what the session is doing. Publishing the last
     // state it saw would keep asserting a fact whose source has gone away.
-    state: input.connected ? input.turn.state : 'unknown',
+    state: input.connected ? stateOf(input) : 'unknown',
     reason: reasonFor(input),
     observedAt,
     // The lease is what stops a stale file being read as a live observation, so it is stamped from

@@ -32,7 +32,11 @@ export function readRuntimeLease(
     }
   }
   if (!snapshot.connected)
-    return { status: 'unavailable', reason: snapshot.reason ?? 'disconnected', transient: false };
+    return {
+      status: 'unavailable',
+      reason: snapshot.reason ?? 'disconnected',
+      transient: false,
+    };
   const observed = Date.parse(snapshot.observedAt);
   const expires = Date.parse(snapshot.expiresAt);
   if (

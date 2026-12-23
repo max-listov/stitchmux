@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFileSync, realpathSync } from 'node:fs';
+import { z } from 'zod';
 import { codexImageDir } from '../src/agent/codex/owned/images.ts';
 import {
   applyOwnedCodexInput,
@@ -16,8 +17,8 @@ import frames from './fixtures/codex-pane/v0.147.0.json';
 test('an owned Codex turn names a staged copy of each image, never the shared store', async () => {
   const f = await attachmentFixture();
   const s = f.session;
-  const first = await upload(f),
-    second = await upload(f);
+  const first = await upload(f);
+  const second = await upload(f);
   const messageId = crypto.randomUUID();
   await pin(f, messageId, [first, second], async () => true);
   privateRuntimeDirectory(managedRuntimeRoot(f.machine, s));
@@ -39,11 +40,11 @@ test('an owned Codex turn names a staged copy of each image, never the shared st
     canAcceptDirectInput: true,
   });
   const rpc: OwnedCodexInputClient = {
-    readThread: async () => ({ thread: thread() }) as never,
-    resumeThread: async () => ({ thread: thread() }) as never,
+    readThread: async () => ({ thread: thread() }),
+    resumeThread: async () => ({ thread: thread() }),
     listSkills: async () => ({ data: [] }),
-    listCollaborationModes: async () => ({ data: [] }) as never,
-    listTurns: async () => ({ data: [] }) as never,
+    listCollaborationModes: async () => ({ data: [] }),
+    listTurns: async () => ({ data: [] }),
     async startTurn(turnInput) {
       sent.push(turnInput.input);
       return {
@@ -64,13 +65,14 @@ test('an owned Codex turn names a staged copy of each image, never the shared st
     },
     clearHold: () => {},
   };
-  expect(await applyOwnedCodexInput(f.machine, s, rpc, () => projection.snapshot(), deps)).toBe(
-    true,
-  );
+  expect(
+    await applyOwnedCodexInput(f.machine, s, rpc, () => projection.snapshot(), deps),
+  ).toBe(true);
   expect(readRuntimeInput(f.machine, s)?.phase).toBe('accepted');
-  const images = (sent[0] as { type: string; path?: string }[]).filter(
-    (part) => part.type === 'localImage',
-  );
+  const images = z
+    .array(z.looseObject({ type: z.string(), path: z.string().optional() }))
+    .parse(sent[0])
+    .filter((part) => part.type === 'localImage');
   expect(images.map((part) => part.path)).toEqual([
     `${codexImageDir(s)}/${first.id}.png`,
     `${codexImageDir(s)}/${second.id}.png`,
@@ -78,6 +80,8 @@ test('an owned Codex turn names a staged copy of each image, never the shared st
   const state = realpathSync(f.machine.stateDir);
   for (const [index, part] of images.entries()) {
     expect(realpathSync(part.path ?? '').startsWith(`${state}/`)).toBe(false);
-    expect(digest(readFileSync(part.path ?? ''))).toBe([first, second][index]?.digest ?? '');
+    expect(digest(readFileSync(part.path ?? ''))).toBe(
+      [first, second][index]?.digest ?? '',
+    );
   }
 });

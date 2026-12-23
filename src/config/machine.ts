@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { readJsonFileSync } from 'stitchkit/files';
+import { processEnv } from '../env.ts';
 import type { MachineConfig } from '../types.ts';
 import { FileSnapshot } from '../util/fileSnapshot.ts';
 import { HOME, PLATFORM } from '../util/home.ts';
@@ -86,7 +87,7 @@ function detectOptionalTmuxBin(): string | undefined {
 }
 
 function envPluginMode(): boolean {
-  const raw = process.env.STITCHMUX_PLUGIN_MODE?.trim().toLowerCase();
+  const raw = processEnv.STITCHMUX_PLUGIN_MODE?.trim().toLowerCase();
   return raw === '1' || raw === 'true';
 }
 

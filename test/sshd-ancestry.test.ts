@@ -59,7 +59,9 @@ test('the configured remote receiver is recognised through its interpreter', () 
   // `comm` here is `bun`, a name shared with half the fleet — which is exactly why the match is on
   // the command line instead.
   const trusted = machine.remoteTransport?.trustedAncestor;
-  expect(isTrustedRemoteAncestor('/usr/bin/runtime /opt/relay/receiver serve', trusted)).toBe(true);
+  expect(
+    isTrustedRemoteAncestor('/usr/bin/runtime /opt/relay/receiver serve', trusted),
+  ).toBe(true);
   expect(isTrustedRemoteAncestor('/opt/relay/receiver serve', trusted)).toBe(true);
 });
 
@@ -71,10 +73,12 @@ test('a caller is not a receiver: only the agent confers admission', () => {
   expect(
     isTrustedRemoteAncestor('/opt/relay/receiver call host-C -- stitchmux list', trusted),
   ).toBe(false);
-  expect(isTrustedRemoteAncestor('/usr/bin/runtime /opt/relay/receiver nodes', trusted)).toBe(
+  expect(
+    isTrustedRemoteAncestor('/usr/bin/runtime /opt/relay/receiver nodes', trusted),
+  ).toBe(false);
+  expect(isTrustedRemoteAncestor('/usr/bin/runtime /opt/other serve', trusted)).toBe(
     false,
   );
-  expect(isTrustedRemoteAncestor('/usr/bin/runtime /opt/other serve', trusted)).toBe(false);
   expect(isTrustedRemoteAncestor('', trusted)).toBe(false);
 });
 

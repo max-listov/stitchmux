@@ -37,10 +37,11 @@ export class CursorsUnreadableError extends Error {
  * zero there is the same replay the unreadable case refuses. Starting at the present can leave a
  * letter queued at that moment undelivered; it stays readable in the ledger, and nothing is repeated.
  */
-export function armedCursors(ledger: readonly LedgerSlot[]): ChatCursors {
+function armedCursors(ledger: readonly LedgerSlot[]): ChatCursors {
   const at: Record<string, number> = {};
   for (const slot of ledger)
-    if (slot !== null && slot.to.kind === 'managed') at[managedPeerKey(slot.to)] = ledger.length;
+    if (slot !== null && slot.to.kind === 'managed')
+      at[managedPeerKey(slot.to)] = ledger.length;
   return ChatCursorsSchema.parse({ read: at, delivered: { ...at } });
 }
 
@@ -65,7 +66,10 @@ export function loadCursors(m: MachineConfig): ChatCursors {
   }
   const parsed = ChatCursorsSchema.safeParse(raw);
   if (!parsed.success)
-    throw new CursorsUnreadableError(cursors, parsed.error.issues[0]?.message ?? 'schema');
+    throw new CursorsUnreadableError(
+      cursors,
+      parsed.error.issues[0]?.message ?? 'schema',
+    );
   return parsed.data;
 }
 
@@ -106,7 +110,10 @@ function applyRecipientCursorUpdate(
   const read =
     update.read === undefined
       ? fresh.read
-      : { ...fresh.read, [recipientKey]: Math.max(fresh.read[recipientKey] ?? 0, update.read) };
+      : {
+          ...fresh.read,
+          [recipientKey]: Math.max(fresh.read[recipientKey] ?? 0, update.read),
+        };
   let pickups = fresh.pickups;
   if (update.clearPickupIfMessageId !== undefined) {
     if (fresh.pickups[recipientKey]?.messageId === update.clearPickupIfMessageId) {
@@ -133,7 +140,9 @@ export async function saveRecipientCursor(
   recipientKey: string,
   update: RecipientCursorUpdate,
 ): Promise<void> {
-  await commitCursors(m, (fresh) => applyRecipientCursorUpdate(fresh, recipientKey, update));
+  await commitCursors(m, (fresh) =>
+    applyRecipientCursorUpdate(fresh, recipientKey, update),
+  );
 }
 
 /** Persist per-recipient cursor updates atomically without clobbering untouched recipients. */
@@ -163,7 +172,7 @@ export async function markRead(
   }));
 }
 
-export function furthest(
+function furthest(
   a: Record<string, number>,
   b: Record<string, number>,
 ): Record<string, number> {

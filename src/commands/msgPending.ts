@@ -1,24 +1,39 @@
 import { loadAcks } from '../chat/ackLog.ts';
 import { loadCursors } from '../chat/cursors.ts';
-import { chatTargetKey, principalLabel, sameSender, targetLabel } from '../chat/identity.ts';
-import { loadLedger } from '../chat/ledger.ts';
-import { deliverableTargets, pendingConditional, pendingImmediate } from '../chat/store.ts';
+import { loadLetters } from '../chat/hurry.ts';
+import {
+  chatTargetKey,
+  principalLabel,
+  sameSender,
+  targetLabel,
+} from '../chat/identity.ts';
+import { sentRecords } from '../chat/sentLetters.ts';
+import {
+  deliverableTargets,
+  pendingConditional,
+  pendingImmediate,
+} from '../chat/store.ts';
+import { createControlClient } from '../control/transport/client.ts';
 import type { ChatPrincipal, MachineConfig } from '../types.ts';
 import { humanizeDuration } from '../util/duration.ts';
 import { preview } from '../util/preview.ts';
 import { tableLines } from '../util/table.ts';
+import { controlIdentity } from './controlExternal.ts';
+import { stillWaiting, toSession } from './lettersWaiting.ts';
 
 /**
  * What is waiting, before anyone asks what to withdraw. Without it the queue could only be acted
  * on blindly: `cancel` was the only way to learn anything about outstanding mail, and it answered
  * with a number that meant four different things.
  */
-export function msgPending(
+export async function msgPending(
   machine: MachineConfig,
   from: ChatPrincipal,
   wanted: string | undefined,
-): number {
-  const ledger = loadLedger(machine);
+): Promise<number> {
+  const isMine = (sender: ChatPrincipal) =>
+    from.kind === 'cli' || sameSender(sender, from);
+  const ledger = loadLetters(machine);
   const acks = loadAcks(machine);
   const cursors = loadCursors(machine);
   const live = deliverableTargets(machine);
@@ -40,20 +55,55 @@ export function msgPending(
       msg,
       kind: 'immediate',
     })),
-  ].sort((left, right) => left.msg.ts.localeCompare(right.msg.ts));
+  ];
+  const unknown: string[] = [];
+  // A letter to another machine waits in the ledger there. Asked for by its task, it is looked up;
+  // without one the answer is about this machine's ledger and says so.
+  if (wanted !== undefined) {
+    const abroad = sentRecords(machine)
+      .filter(({ message, state }) => state === 'accepted' && message.task === wanted)
+      .map(({ message }) => message)
+      .filter(toSession)
+      .filter(
+        ({ from: sender, to }) => to.machine !== machine.rcPrefix && isMine(sender),
+      );
+    if (abroad.length > 0) {
+      const client = createControlClient(controlIdentity());
+      try {
+        const found = await stillWaiting(client, abroad);
+        for (const msg of found.waiting)
+          waiting.push({
+            msg,
+            kind: msg.notBefore !== null ? 'timer' : msg.defer ? 'deferred' : 'immediate',
+          });
+        for (const { to, reason } of found.unknown)
+          unknown.push(`not known whether letters to ${to} still wait: ${reason}`);
+      } finally {
+        await client.close();
+      }
+    }
+  }
+  waiting.sort((left, right) => left.msg.ts.localeCompare(right.msg.ts));
   // Counted separately and never mixed into the queue: a letter whose recipient was removed is
   // not waiting, but it is not nothing either — somebody wrote it and nobody will ever read it.
   // Folding it into "waiting" said a colleague was owed an answer; dropping it silently would
   // hide that a letter was lost. It is history now, and history is what the ledger keeps.
   const stranded = [
     ...pendingConditional(ledger, acks, wanted === undefined ? {} : { task: wanted }),
-    ...pendingImmediate(ledger, cursors, wanted === undefined ? {} : { task: wanted }, acks),
+    ...pendingImmediate(
+      ledger,
+      cursors,
+      wanted === undefined ? {} : { task: wanted },
+      acks,
+    ),
   ].filter((msg) => msg.to.kind === 'managed' && !live.has(chatTargetKey(msg.to))).length;
   const strandedLine =
     stranded === 0
       ? null
       : `${stranded} letter(s) can never be delivered — the session they were addressed to no longer exists`;
+  for (const line of unknown) console.log(line);
   if (waiting.length === 0) {
+    if (unknown.length > 0) return 1;
     console.log(
       wanted === undefined
         ? 'nothing is waiting: every message in this machine’s ledger has been handed over'

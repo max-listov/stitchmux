@@ -16,7 +16,9 @@ function fileSha256Hex(filePath: string): string {
   return new Bun.CryptoHasher('sha256').update(readFileSync(filePath)).digest('hex');
 }
 
-export function formatChangelogFindings(findings: readonly PublicChangelogFinding[]): string {
+export function formatChangelogFindings(
+  findings: readonly PublicChangelogFinding[],
+): string {
   return findings
     .map((entry) =>
       entry.line === undefined
@@ -39,7 +41,7 @@ export async function validateStitchmuxChangelog(input: {
   });
 }
 
-export function collectSignedReleaseAssets(input: {
+function collectSignedReleaseAssets(input: {
   readonly root: string;
   readonly version: string;
   readonly assetsDirectory: string;
@@ -56,9 +58,7 @@ export function collectSignedReleaseAssets(input: {
     },
     {
       name: 'install.sh',
-      path: existsSync(join(input.assetsDirectory, 'install.sh'))
-        ? join(input.assetsDirectory, 'install.sh')
-        : join(input.root, 'scripts', 'install.sh'),
+      path: join(input.assetsDirectory, 'install.sh'),
       detail: 'verified installer script',
     },
     {
@@ -83,7 +83,7 @@ export function collectSignedReleaseAssets(input: {
     },
   ];
 
-  const manifestPath = join(input.assetsDirectory, 'release.json');
+  const manifestPath = join(input.assetsDirectory, 'SHA256SUMS.sig');
   if (!existsSync(manifestPath)) {
     throw new Error(`release-notes: missing required release asset ${manifestPath}`);
   }
@@ -100,8 +100,8 @@ export function collectSignedReleaseAssets(input: {
     });
   }
   assets.push({
-    name: 'release.json',
-    detail: 'Ed25519-signed release manifest (releasedAt stamped at activation)',
+    name: 'SHA256SUMS.sig',
+    detail: 'Ed25519 signature over SHA256SUMS, which lists every file and manifest.json',
   });
 
   return {
@@ -135,7 +135,9 @@ export async function buildStitchmuxReleaseNotes(input: {
     tag: input.tag,
     repository: input.repository,
     policy: { requireDate: true },
-    ...(input.previousVersion === undefined ? {} : { previousVersion: input.previousVersion }),
+    ...(input.previousVersion === undefined
+      ? {}
+      : { previousVersion: input.previousVersion }),
     ...(input.previousTag === undefined ? {} : { previousTag: input.previousTag }),
     ...(signedAssets === undefined ? {} : { signedAssets }),
     ...(input.onWarning === undefined ? {} : { onWarning: input.onWarning }),

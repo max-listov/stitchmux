@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { formatChatInjection } from '../src/chat/format.ts';
-import { utf8ByteLength } from '../src/control/schema/nativeStreamWire.ts';
+import { extractMessageId, senderOf } from '../src/conversation/sender.ts';
+import { entryRows } from '../src/tui/conversation/rows.ts';
 import {
   applyComposerInput,
   createComposerState,
@@ -17,12 +18,7 @@ import {
   applyTranscriptResult,
   createInitialNativeClientState,
 } from '../src/tui/native/state.ts';
-import {
-  buildTimelineEntries,
-  extractMessageId,
-  parseFramedUserMessage,
-  windowTimelineLines,
-} from '../src/tui/native/timeline.ts';
+import { utf8ByteLength } from '../src/util/redactText.ts';
 import {
   emptyKey,
   MSG_UUID_1,
@@ -34,10 +30,11 @@ import {
   makeTranscriptMsg,
   NOW,
   REMOTE_TARGET,
+  shownEntries,
   TARGET,
 } from './helpers/nativeClientStateFixture.ts';
 
-describe('timeline framing & visual windowing (src/tui/native/timeline.ts)', () => {
+describe('timeline framing & layout (src/tui/native/timeline.ts)', () => {
   test('parses all 3 real formatChatInjection headers + optional Stop hook feedback prefix', () => {
     const baseChat = {
       v: 2 as const,
@@ -67,7 +64,7 @@ describe('timeline framing & visual windowing (src/tui/native/timeline.ts)', () 
         },
       },
     });
-    const parsedYou = parseFramedUserMessage(appYou);
+    const parsedYou = senderOf(appYou);
     expect(parsedYou.badge.kind).toBe('you');
     expect(parsedYou.badge.task).toBe('task-1');
     expect(parsedYou.messageId).toBe(MSG_UUID_1);
@@ -92,7 +89,7 @@ describe('timeline framing & visual windowing (src/tui/native/timeline.ts)', () 
         },
       },
     });
-    const parsedHuman = parseFramedUserMessage(appOtherHuman);
+    const parsedHuman = senderOf(appOtherHuman);
     expect(parsedHuman.badge.kind).toBe('human');
     expect(parsedHuman.badge.label).toBe('human via web-ui');
     expect(parsedHuman.body).toBe('From web client');
@@ -104,9 +101,14 @@ describe('timeline framing & visual windowing (src/tui/native/timeline.ts)', () 
       to: REMOTE_TARGET,
       body: 'Historical relay',
       onBehalfOf: 'operator',
-      origin: { ingress: 'unknown', actor: 'unknown', assurance: 'unknown', application: null },
+      origin: {
+        ingress: 'unknown',
+        actor: 'unknown',
+        assurance: 'unknown',
+        application: null,
+      },
     });
-    const parsedUnknown = parseFramedUserMessage(unknownFramed);
+    const parsedUnknown = senderOf(unknownFramed);
     expect(parsedUnknown.badge.kind).toBe('routed-input');
     expect(parsedUnknown.badge.detail).toBe('on behalf of operator');
     expect(parsedUnknown.messageId).toBe(MSG_UUID_2);
@@ -130,8 +132,7 @@ describe('timeline framing & visual windowing (src/tui/native/timeline.ts)', () 
       },
       { reply: { replyable: true } },
     );
-    const parsedPeer = parseFramedUserMessage(`Stop hook feedback: ${peerFramed}`);
-    expect(parsedPeer.hooked).toBe(true);
+    const parsedPeer = senderOf(`Stop hook feedback: ${peerFramed}`);
     expect(parsedPeer.badge.kind).toBe('session-letter');
     expect(parsedPeer.badge.label).toBe('letter from host-a:agent-a');
     expect(parsedPeer.badge.detail).toBe('on behalf of lead');
@@ -140,48 +141,19 @@ describe('timeline framing & visual windowing (src/tui/native/timeline.ts)', () 
     expect(parsedPeer.body).toBe('Status check');
     expect(extractMessageId(`Stop hook feedback: ${peerFramed}`)).toBe(MSG_UUID_3);
 
-    expect(parseFramedUserMessage('Stop hook feedback: plain reminder').badge.kind).toBe('harness');
-    expect(parseFramedUserMessage('<task-notification>done</task-notification>').badge.kind).toBe(
+    expect(senderOf('Stop hook feedback: plain reminder').badge.kind).toBe('harness');
+    expect(senderOf('<task-notification>done</task-notification>').badge.kind).toBe(
       'harness',
     );
     expect(
-      parseFramedUserMessage('Spoofed?', {
+      senderOf('Spoofed?', {
         verdict: 'unverifiable',
         reason: 'missing proof',
       }).badge.kind,
     ).toBe('unverifiable');
   });
 
-  test('windowTimelineLines strictly bounds a 70-line streaming message to availableRows', () => {
-    const longBody = Array.from({ length: 70 }, (_, i) => `Line ${i + 1}: streaming output`).join(
-      '\n',
-    );
-    const entries = [
-      {
-        kind: 'assistant' as const,
-        id: 'live:long',
-        text: longBody,
-        streaming: true,
-        truncatedPrefix: false,
-        at: NOW,
-      },
-    ];
-    const bottom = windowTimelineLines(entries, 80, 15, 0, 'compact');
-    expect(bottom.lines.length).toBeLessThanOrEqual(15);
-    expect(bottom.totalLines).toBe(70);
-    expect(bottom.canScrollUp).toBe(true);
-    expect(bottom.canScrollDown).toBe(false);
-    expect(bottom.lines[bottom.lines.length - 1]?.text).toContain('Line 70');
-
-    const scrolled = windowTimelineLines(entries, 80, 15, 999, 'compact');
-    expect(scrolled.lines.length).toBeLessThanOrEqual(15);
-    expect(scrolled.clampedOffset).toBe(55);
-    expect(scrolled.canScrollUp).toBe(false);
-    expect(scrolled.canScrollDown).toBe(true);
-    expect(scrolled.lines[0]?.text).toContain('Line 1:');
-  });
-
-  test('caches historical TimelineEntry and VisualLine references identically across live streaming deltas', () => {
+  test('a streaming delta lays out again only the answer it belongs to', () => {
     const histMsg1 = makeTranscriptMsg({
       id: 'h1',
       role: 'user',
@@ -215,8 +187,8 @@ describe('timeline framing & visual windowing (src/tui/native/timeline.ts)', () 
         ],
       }),
     );
-    const entries1 = buildTimelineEntries(state);
-    const win1 = windowTimelineLines(entries1, 80, 20, 0, 'compact');
+    const entries1 = shownEntries(state);
+    const rows1 = entries1.map((entry) => entryRows(entry, 80, 'compact'));
 
     // Apply streaming delta to live item while historical transcriptMessages array is unchanged
     const state2 = applyNativeSnapshot(
@@ -237,19 +209,14 @@ describe('timeline framing & visual windowing (src/tui/native/timeline.ts)', () 
         ],
       }),
     );
-    const entries2 = buildTimelineEntries(state2);
-    const win2 = windowTimelineLines(entries2, 80, 20, 0, 'compact');
+    const entries2 = shownEntries(state2);
+    const rows2 = entries2.map((entry) => entryRows(entry, 80, 'compact'));
 
-    // Historical TimelineEntry objects AND rendered VisualLine objects MUST be referentially identical (===)
     expect(entries1[0]).toBe(entries2[0]);
     expect(entries1[1]).toBe(entries2[1]);
-    const histLines1 = win1.lines.filter((l) => l.key.startsWith('tr:'));
-    const histLines2 = win2.lines.filter((l) => l.key.startsWith('tr:'));
-    expect(histLines1.length).toBeGreaterThan(0);
-    expect(histLines1.length).toBe(histLines2.length);
-    for (let i = 0; i < histLines1.length; i++) {
-      expect(histLines1[i]).toBe(histLines2[i]);
-    }
+    expect(rows2[0]).toBe(rows1[0]);
+    expect(rows2[1]).toBe(rows1[1]);
+    expect(rows2[2]).not.toBe(rows1[2]);
   });
 });
 
@@ -284,7 +251,11 @@ describe('composer (src/tui/native/composer.ts)', () => {
       ['\n', emptyKey()],
       ['j', emptyKey({ ctrl: true })],
     ] as const) {
-      const res = applyComposerInput(insertComposerText(createComposerState(), 'hi'), inp, k);
+      const res = applyComposerInput(
+        insertComposerText(createComposerState(), 'hi'),
+        inp,
+        k,
+      );
       expect(res.submitted).toBeNull();
       expect(res.next.text).toBe('hi\n');
     }
@@ -298,7 +269,9 @@ describe('composer (src/tui/native/composer.ts)', () => {
     expect(sub.next.text).toBe('');
     expect(sub.next.history).toEqual(['hello']);
 
-    let nav = submitComposerDraft(insertComposerText(createComposerState(), 'prev-cmd')).next;
+    let nav = submitComposerDraft(
+      insertComposerText(createComposerState(), 'prev-cmd'),
+    ).next;
     nav = insertComposerText(nav, 'draft');
     nav = historyPrev(nav);
     expect(nav.text).toBe('prev-cmd');

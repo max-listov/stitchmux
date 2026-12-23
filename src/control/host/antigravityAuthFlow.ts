@@ -45,7 +45,8 @@ const inFlightProcs = new Set<PipedProc>();
 const inFlightMeta = new WeakMap<PipedProc, InFlightAntigravityProc>();
 let shutdownEpoch = 0;
 
-const slotKeyOf = (principalKey: string, profile: string) => `${principalKey}\0${profile}`;
+const slotKeyOf = (principalKey: string, profile: string) =>
+  `${principalKey}\0${profile}`;
 
 export function safeCloseStdin(proc: PipedProc): void {
   try {
@@ -181,9 +182,14 @@ async function pumpLoginStream(
       const lines = carry.split(/\r?\n/);
       carry = lines.pop() ?? '';
       if (lines.some(checkLine)) continue;
-      if (carry.length > MAX_CAPTURED_BYTES) carry = carry.slice(-MAX_AUTHORIZATION_URL_LENGTH);
+      if (carry.length > MAX_CAPTURED_BYTES)
+        carry = carry.slice(-MAX_AUTHORIZATION_URL_LENGTH);
     }
-    if (capture.valid === null && capture.invalidError === null && carry.trim().length > 0) {
+    if (
+      capture.valid === null &&
+      capture.invalidError === null &&
+      carry.trim().length > 0
+    ) {
       checkLine(carry);
     }
   } catch {
@@ -215,7 +221,9 @@ export async function startAntigravityCodeAuth(
 
   const cwd = await mkdtemp(join(tmpdir(), 'stitchmux-agy-login-'));
   if (epoch !== shutdownEpoch || opts.signal?.aborted) {
-    await rm(cwd, { recursive: true, force: true }).catch(() => {});
+    await rm(cwd, { recursive: true, force: true }).catch(() => {
+      // a leftover temporary folder must not hide the answer
+    });
     return {
       ok: false,
       reason: opts.signal?.aborted
@@ -237,10 +245,15 @@ export async function startAntigravityCodeAuth(
       stderr: 'pipe',
     });
   } catch (error) {
-    await rm(cwd, { recursive: true, force: true }).catch(() => {});
+    await rm(cwd, { recursive: true, force: true }).catch(() => {
+      // a leftover temporary folder must not hide the answer
+    });
     return {
       ok: false,
-      reason: error instanceof Error ? error.message : 'Failed to start Antigravity login process',
+      reason:
+        error instanceof Error
+          ? error.message
+          : 'Failed to start Antigravity login process',
     };
   }
 
@@ -302,7 +315,9 @@ export async function startAntigravityCodeAuth(
     })
     .finally(() => {
       inFlightProcs.delete(proc);
-      void rm(cwd, { recursive: true, force: true }).catch(() => {});
+      void rm(cwd, { recursive: true, force: true }).catch(() => {
+        // a leftover temporary folder must not hide the answer
+      });
     });
 
   if (opts.signal?.aborted) settle();
@@ -332,7 +347,9 @@ export async function startAntigravityCodeAuth(
   const displaced = activeSlotIndex.get(slotKey);
   if (displaced !== undefined) stopFlowProcess(displaced);
   if (activeFlows.size >= MAX_ACTIVE_FLOWS) {
-    return failStart('Too many active Antigravity sign-in flows; wait for one to finish or expire');
+    return failStart(
+      'Too many active Antigravity sign-in flows; wait for one to finish or expire',
+    );
   }
 
   const flowId = crypto.randomUUID();
@@ -357,7 +374,12 @@ export async function startAntigravityCodeAuth(
   trackedFlow = flow;
   activeFlows.set(flowId, flow);
   activeSlotIndex.set(slotKey, flow);
-  return { ok: true, flowId, authorizationUrl: capture.valid.authorizationUrl, expiresAt };
+  return {
+    ok: true,
+    flowId,
+    authorizationUrl: capture.valid.authorizationUrl,
+    expiresAt,
+  };
 }
 
 export interface RespondAntigravityCodeAuthOptions {
@@ -440,7 +462,8 @@ export async function respondAntigravityCodeAuth(
     stopFlowProcess(flow);
     return {
       kind: 'failed',
-      reason: 'Could not deliver the authorization response to Antigravity; start sign-in again',
+      reason:
+        'Could not deliver the authorization response to Antigravity; start sign-in again',
     };
   }
 

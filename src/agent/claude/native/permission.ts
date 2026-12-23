@@ -1,4 +1,5 @@
 import { type InteractionReply, JsonRpcRecordSchema } from 'stitchkit/agent-executor';
+import { z } from 'zod';
 import type { NativeSnapshot } from '../../../runtime/projectionSchema.ts';
 
 /**
@@ -13,7 +14,8 @@ export type Decision = 'accept' | 'acceptForSession' | 'decline' | 'cancel';
 export function approvalKind(toolName: string): ApprovalKind {
   if (toolName === 'Bash' || toolName === 'BashOutput' || toolName === 'KillShell')
     return 'command';
-  if (['Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep'].includes(toolName)) return 'file';
+  if (['Read', 'Write', 'Edit', 'NotebookEdit', 'Glob', 'Grep'].includes(toolName))
+    return 'file';
   return 'tool';
 }
 
@@ -37,7 +39,9 @@ export function toInteractionReply(
   input: { toolName: string; updatedInput?: Record<string, unknown> },
 ): InteractionReply['reply'] {
   const updatedInput =
-    input.updatedInput === undefined ? undefined : JsonRpcRecordSchema.parse(input.updatedInput);
+    input.updatedInput === undefined
+      ? undefined
+      : JsonRpcRecordSchema.parse(input.updatedInput);
   if (decision === 'accept') {
     return {
       kind: 'approve',
@@ -77,8 +81,10 @@ export function questionAnswers(
   const keyed: Record<string, string> = {};
   for (const [index, item] of questions.entries()) {
     const answer = answers[index];
-    if (answer === undefined) throw new Error('Every question must be answered exactly once');
-    if (item.question in keyed) throw new Error('Questions must be distinguishable by their text');
+    if (answer === undefined)
+      throw new Error('Every question must be answered exactly once');
+    if (item.question in keyed)
+      throw new Error('Questions must be distinguishable by their text');
     keyed[item.question] = answer;
   }
   return { questions, answers: keyed };
@@ -116,8 +122,99 @@ export function approvalRequest(
   };
 }
 
-/** A pending approval request held by `stitchkit/agent-executor/claude-sdk`. */
+/** What a wire field holds of a label; the runtime sets no bound of its own. */
+const LABEL_LIMIT = 256;
+const AskSchema = z.object({
+  questions: z
+    .array(
+      z.object({
+        question: z.string().min(1),
+        header: z.string().default(''),
+        multiSelect: z.boolean().default(false),
+        options: z
+          .array(
+            z.object({ label: z.string().min(1), description: z.string().default('') }),
+          )
+          .max(32),
+      }),
+    )
+    .min(1)
+    .max(4),
+});
+
+/**
+ * The questions of `AskUserQuestion`, which the runtime sends as a permission request like any
+ * other: allowed without answers, the tool tells the model that nobody chose anything. `null` when
+ * the call is not one this host can put to a person, and it stays an approval — also when two
+ * questions have the same text, because the runtime looks the answers up by it.
+ */
+export function askRequest(
+  requestId: string,
+  toolName: string,
+  input: unknown,
+  turnId: string,
+): NativeSnapshot['pendingRequests'][number] | null {
+  if (toolName !== 'AskUserQuestion') return null;
+  const ask = AskSchema.safeParse(input);
+  if (!ask.success) return null;
+  const { questions } = ask.data;
+  if (new Set(questions.map((item) => item.question)).size !== questions.length)
+    return null;
+  return {
+    requestId,
+    rpcId: requestId,
+    kind: 'input',
+    approvalKind: null,
+    turnId,
+    itemId: requestId,
+    reason: null,
+    scope: null,
+    decisions: [],
+    questions: questions.map((item, index) => ({
+      id: String(index),
+      header: item.header.slice(0, 256),
+      question: item.question.slice(0, 2_048),
+      // The runtime's own dialog always offers an answer in the person's words.
+      isOther: true,
+      isSecret: false,
+      multiple: item.multiSelect,
+      options: item.options.map((option) => ({
+        label: option.label.slice(0, LABEL_LIMIT),
+        description: option.description.slice(0, 1_024),
+      })),
+    })),
+    requestedAt: new Date().toISOString(),
+  };
+}
+
+/** The operator's answers as the runtime takes them: its own input back, with `answers` in it. */
+export function toQuestionReply(
+  input: unknown,
+  answers: Readonly<Record<string, readonly string[]>>,
+): InteractionReply['reply'] {
+  const { questions } = AskSchema.parse(input);
+  const chosen = questions.map((item, index) =>
+    (answers[String(index)] ?? [])
+      .map(
+        (answer) =>
+          item.options.find((option) => option.label.slice(0, LABEL_LIMIT) === answer)
+            ?.label ?? answer,
+      )
+      .join(', '),
+  );
+  return {
+    kind: 'approve',
+    scope: 'once',
+    updatedInput: JsonRpcRecordSchema.parse({
+      ...JsonRpcRecordSchema.parse(input),
+      answers: questionAnswers(questions, chosen).answers,
+    }),
+  };
+}
+
+/** A request held by `stitchkit/agent-executor/claude-sdk` until a person answers it. */
 export interface PendingApproval {
   request: NativeSnapshot['pendingRequests'][number];
   toolName: string;
+  input: unknown;
 }

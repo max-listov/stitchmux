@@ -13,7 +13,7 @@ import {
   PermissionModeSchema,
 } from '../config/launchSchema.ts';
 import { DelegationSchema } from '../delegation/schema.ts';
-import { ApplicationPolicyMetadataSchema } from '../policy/schema.ts';
+import { ApplicationPolicyMetadataSchema } from '../policy/reference.ts';
 import {
   SandboxPolicySchema,
   SandboxUnixSocketSchema,
@@ -148,7 +148,10 @@ export const SessionSchema = z.object({
   role: z
     .string()
     .min(1)
-    .regex(SESSION_NAME_RE, "role: no '|', whitespace, '#' or ':' — a role is an address token")
+    .regex(
+      SESSION_NAME_RE,
+      "role: no '|', whitespace, '#' or ':' — a role is an address token",
+    )
     .optional(),
   /** Immutable application ownership namespace pinned at creation when created by an App Grant. */
   appNamespace: AppNamespaceSchema.optional(),

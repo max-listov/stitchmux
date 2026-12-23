@@ -5,7 +5,12 @@ import {
   providerFor,
   transcriptTurnActivityMs,
 } from '../agent/index.ts';
-import { assistantEndedCurrentTurn, turnState } from '../chat/turnState.ts';
+import {
+  assistantEndedCurrentTurn,
+  type Report,
+  reportInForce,
+  turnState,
+} from '../chat/turnState.ts';
 import { eventsEnabledFor } from '../config/events.ts';
 import {
   observedAgentPanes,
@@ -32,6 +37,7 @@ import { readPaneActivity, writePaneActivity } from './paneActivity.ts';
 export interface ObservedSessionInputs {
   readonly scan: PaneScan | null;
   readonly lifecycle: LifecycleStatus | null;
+  readonly reported: Report | null;
   readonly blocked: boolean;
   readonly turnActivityMs: number | null;
   readonly lastMessage: TranscriptMessage | null;
@@ -206,7 +212,9 @@ export function lastSignOfLife(
   return Math.max(
     turnStartedMs,
     transcriptMs !== null && transcriptMs >= turnStartedMs ? transcriptMs : turnStartedMs,
-    paneWorkingMs !== null && paneWorkingMs >= turnStartedMs ? paneWorkingMs : turnStartedMs,
+    paneWorkingMs !== null && paneWorkingMs >= turnStartedMs
+      ? paneWorkingMs
+      : turnStartedMs,
   );
 }
 
@@ -219,7 +227,9 @@ export function lastSignOfLife(
  * on nothing; the second, two seconds later, is where an inherited orphan gets closed.
  */
 export function shouldCloseTurn(prev: Observed, next: Observed): boolean {
-  return prev.running && next.turnOverMs !== null && prev.turnClosedFor !== next.turnStartedMs;
+  return (
+    prev.running && next.turnOverMs !== null && prev.turnClosedFor !== next.turnStartedMs
+  );
 }
 
 /**
@@ -248,7 +258,8 @@ function observeWithInputs(
         running: true,
         waitingAt: native.atPrompt,
         blocked: native.lifecycleError,
-        turnStartedMs: native.turnStartedAt === null ? null : Date.parse(native.turnStartedAt),
+        turnStartedMs:
+          native.turnStartedAt === null ? null : Date.parse(native.turnStartedAt),
       },
     };
   }
@@ -256,13 +267,23 @@ function observeWithInputs(
   const block = readLifecycleBlockForSession(m, s);
   const lifecycle = readLifecycle(s.name);
   const scan = pane === null ? null : provider.scanPane(pane);
+  const reported = reportInForce(
+    provider.reportedTurn?.(s, m, nowMs) ?? null,
+    lifecycle,
+    nowMs,
+  );
   const lm = lastTranscriptMessage(s, m);
   const turnMessage = lastTurnMessage(s, m);
   const turnActivityMs = transcriptTurnActivityMs(s, m);
   const paneWorking = scan?.state === 'working';
   const paneWorkingMs = paneWorking ? nowMs : lastPaneWorkingMs;
   const claimed = lifecycle?.state === 'working' ? lifecycle.ts : null;
-  const aliveMs = lastSignOfLife(turnActivityMs, paneWorkingMs, claimed, idleBoundaryMs(lifecycle));
+  const aliveMs = lastSignOfLife(
+    turnActivityMs,
+    paneWorkingMs,
+    claimed,
+    idleBoundaryMs(lifecycle),
+  );
   const state =
     pane === null
       ? null
@@ -270,8 +291,13 @@ function observeWithInputs(
           paneWorking,
           paneReady: provider.inspectChatPane === undefined ? true : scan?.ready === true,
           atMenu: scan?.atPrompt !== null,
-          endedOnAssistantText: assistantEndedCurrentTurn(turnMessage, turnActivityMs, claimed),
+          endedOnAssistantText: assistantEndedCurrentTurn(
+            turnMessage,
+            turnActivityMs,
+            claimed,
+          ),
           msSinceActivity: aliveMs === null ? null : nowMs - aliveMs,
+          reported,
         });
   // The lifecycle file claims a turn is running, and the turn state proves it is not. Only a SETTLED
   // turn counts: `settling`/`quiet-unproven` are not yet proof, and acting on them would close a
@@ -284,7 +310,7 @@ function observeWithInputs(
       // Carried forward by the caller after each pass; an observation cannot know it on its own.
       turnClosedFor: null,
       paneWorkingMs,
-      waitingAt: scan?.atPrompt ?? null,
+      waitingAt: scan?.atPrompt ?? reported?.question ?? null,
       blocked: block?.error ?? null,
       turnStartedMs: claimed,
       // When the work actually stopped: the latest real conversation record's instant. Clamped into
@@ -299,6 +325,7 @@ function observeWithInputs(
     inputs: {
       scan,
       lifecycle,
+      reported,
       blocked: block !== null,
       turnActivityMs,
       lastMessage: lm,
@@ -316,7 +343,8 @@ export function observe(
   lastPaneWorkingMs: number | null = null,
   startedAtSec?: number,
 ): Observed {
-  return observeWithInputs(m, s, running, pane, nowMs, lastPaneWorkingMs, startedAtSec).observed;
+  return observeWithInputs(m, s, running, pane, nowMs, lastPaneWorkingMs, startedAtSec)
+    .observed;
 }
 
 /**
@@ -356,7 +384,9 @@ export async function observeOnce(
   const running = await observedSessionInventory(m);
   const panes = await observedPanes(
     m,
-    sessions.filter((s) => running.has(s.name) && !hasNativeRuntime(s)).map((s) => s.name),
+    sessions
+      .filter((s) => running.has(s.name) && !hasNativeRuntime(s))
+      .map((s) => s.name),
   );
   // Seeded from disk so a supervisor that just restarted is not blind about panes it watched a
   // moment ago — its own last write is the memory its predecessor kept.

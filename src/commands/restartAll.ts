@@ -6,6 +6,7 @@ import { appendMessage } from '../chat/ledger.ts';
 import { chatEnabledFor } from '../config/chat.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { STATE_DIR } from '../config/paths.ts';
+import { processEnv } from '../env.ts';
 import { sessionHostRunningNames, stopSessionHost } from '../session/host.ts';
 import { clearLifecycleBlock } from '../session/lifecycleBlocks.ts';
 import { findSession, loadSessions, updateSessionUuid } from '../session/registry.ts';
@@ -55,7 +56,9 @@ export interface RestartAllDeps {
  * killed and started before the next one is touched.
  */
 export async function restartAllOnce(deps: RestartAllDeps): Promise<string[]> {
-  const targets = deps.sessions().filter((s) => !s.archived && deps.isSleeping?.(s) !== true);
+  const targets = deps
+    .sessions()
+    .filter((s) => !s.archived && deps.isSleeping?.(s) !== true);
   // self last — everything else keeps registry order
   const ordered = [
     ...targets.filter((s) => s.name !== deps.self),
@@ -134,7 +137,8 @@ export function sweepReport(
   // No calling session at all — a shell, or a scheduler. There is nobody to wake, so the owner is
   // the honest recipient rather than a dropped report.
   if (self === undefined || caller === null) return { recipient: 'owner', body };
-  if (caller.known && caller.running && caller.canChat) return { recipient: 'caller', body };
+  if (caller.known && caller.running && caller.canChat)
+    return { recipient: 'caller', body };
   const why = !caller.known
     ? 'it is no longer in the registry'
     : !caller.running
@@ -163,7 +167,9 @@ export async function reportSweep(
           known: session !== undefined,
           running: session !== undefined && running.has(session.name),
           canChat:
-            session !== undefined && chatEnabledFor(session, m) && supportsManagedInput(session),
+            session !== undefined &&
+            chatEnabledFor(session, m) &&
+            supportsManagedInput(session),
         };
   const report = sweepReport(m.rcPrefix, self, done, failure, caller);
   const to =
@@ -213,7 +219,7 @@ export async function cmdRestartAllWorker(): Promise<number> {
   if (sweepRunning()) return 0;
   await atomicWrite(SWEEP_LOCK, `${process.pid}\n`);
   const m: MachineConfig = loadMachineConfig();
-  const self = process.env.STITCHMUX_SESSION;
+  const self = processEnv.STITCHMUX_SESSION;
   log.info({ msg: 'restart --all: sweep started', self: self ?? null });
   let done: string[] = [];
   let failure: string | null = null;

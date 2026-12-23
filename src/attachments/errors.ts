@@ -21,7 +21,9 @@ export class AttachmentFault extends Error {
 }
 
 export function attachmentRefusal(): AppError {
-  return refusals.errors.ATTACHMENT_UNAVAILABLE({ message: 'The image attachment is unavailable' });
+  return refusals.errors.ATTACHMENT_UNAVAILABLE({
+    message: 'The image attachment is unavailable',
+  });
 }
 
 export function assertAttachment(condition: unknown, reason: string): asserts condition {

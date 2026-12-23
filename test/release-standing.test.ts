@@ -8,6 +8,7 @@ import {
   releaseStanding,
   writeReleaseCheck,
 } from '../src/release/check.ts';
+import { standIn } from './helpers/present.ts';
 import { makeMachine, shortTempDir } from './helpers.ts';
 
 // A fleet view could show which version each machine RUNS and nothing about whether that is the
@@ -122,7 +123,10 @@ test('a machine nobody could reach makes no claim about its release', () => {
 
 test('when NO machine knows a release, nobody is drawn as behind', () => {
   // Not knowing is not a verdict. Every machine here is simply unmeasured.
-  const view = fleetView([machine('host-a', '0.35.0', null), machine('host-b', '0.30.0', null)]);
+  const view = fleetView([
+    machine('host-a', '0.35.0', null),
+    machine('host-b', '0.30.0', null),
+  ]);
   expect(view.latest).toBeNull();
   expect(view.machines.every((x) => x.behind === null)).toBe(true);
 });
@@ -139,9 +143,9 @@ test('the publication date rides along, so lag can be read in time rather than i
       checksOverdue: false,
     },
   };
-  expect(fleetView([withDate, machine('host-b', '0.30.0', '0.30.0', false)]).latestAt).toBe(
-    '2026-08-25T14:42:18Z',
-  );
+  expect(
+    fleetView([withDate, machine('host-b', '0.30.0', '0.30.0', false)]).latestAt,
+  ).toBe('2026-08-25T14:42:18Z');
 });
 
 test('a check that stopped happening is not the same as one that came back behind', async () => {
@@ -154,11 +158,18 @@ test('a check that stopped happening is not the same as one that came back behin
 
   // A check that happened a moment ago, and one that is merely late. Neither is news: a tick can
   // slip for reasons that fix themselves, and a marker firing on those trains people to ignore it.
-  await writeReleaseCheck(m, { version: '0.47.9', releasedAt: null, checkedAt: ago(30), ok: true });
+  await writeReleaseCheck(m, {
+    version: '0.47.9',
+    builtAt: null,
+    seenAt: null,
+    checkedAt: ago(30),
+    ok: true,
+  });
   expect(releaseStanding(m, '0.47.0').checksOverdue).toBe(false);
   await writeReleaseCheck(m, {
     version: '0.47.9',
-    releasedAt: null,
+    builtAt: null,
+    seenAt: null,
     checkedAt: ago(900),
     ok: true,
   });
@@ -168,7 +179,8 @@ test('a check that stopped happening is not the same as one that came back behin
   // read as healthy. `ok` and `latest` say the last look worked; nothing says the looking stopped.
   await writeReleaseCheck(m, {
     version: '0.47.9',
-    releasedAt: null,
+    builtAt: null,
+    seenAt: null,
     checkedAt: ago(7_200),
     ok: true,
   });
@@ -194,9 +206,10 @@ test('a machine that stopped checking says so instead of looking mildly behind',
   const stopped = fleetView([
     {
       ...behind,
-      release: { ...(behind.release ?? null), checksOverdue: true } as NonNullable<
-        FleetMachine['release']
-      >,
+      release: standIn<NonNullable<FleetMachine['release']>>({
+        ...(behind.release ?? null),
+        checksOverdue: true,
+      }),
     },
   ]).machines[0];
   if (stopped === undefined) throw new Error('fixture produced no machine');

@@ -23,7 +23,7 @@ export interface VendorMark {
   label: string;
 }
 
-const MARKS: Record<ModelVendor, VendorMark> = {
+export const VENDOR_MARKS: Record<ModelVendor, VendorMark> = {
   anthropic: { glyph: '✳', color: '#D97757', label: 'Anthropic' },
   // White, not the old green: on both terminal themes it reads as the mark of the model, and the
   // green sat too close to the status colours this row already uses.
@@ -71,7 +71,7 @@ export function modelVendor(id: string | null): ModelVendor | null {
 
 export function vendorMark(id: string | null): VendorMark | null {
   const vendor = modelVendor(id);
-  return vendor === null ? null : MARKS[vendor];
+  return vendor === null ? null : VENDOR_MARKS[vendor];
 }
 
 /** The mark as plain text for the colourless surfaces (`stitchmux list`, `stitchmux fleet`, statusline). */
