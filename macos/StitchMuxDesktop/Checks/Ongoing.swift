@@ -23,7 +23,8 @@ extension Checks {
     root.addSubview(host)
     NSLayoutConstraint.activate([host.leadingAnchor.constraint(equalTo: root.leadingAnchor), host.bottomAnchor.constraint(equalTo: root.bottomAnchor)])
     HiddenScreen.show(window)
-    await wait("the strip is laid out") { host.frame.height > 60 }
+    // On macOS 26 a press in the same moment the window is shown is lost. A person presses what is there.
+    await wait("the strip is on the screen") { host.frame.height > 60 && window.occlusionState.contains(.visible) }
     let closed = host.frame.height
     // The words of the first line, not the arrow at its end: the whole line is the button.
     func press() { click(NSPoint(x: 90, y: root.convert(host.bounds, from: host).maxY - 17), in: window) }
@@ -63,7 +64,7 @@ extension Checks {
     window.contentView = host
     HiddenScreen.show(window)
     let known = Set(NSApp.windows.map(ObjectIdentifier.init))
-    try? await Task.sleep(for: .milliseconds(200))
+    await wait("the name of the model is on the screen") { window.occlusionState.contains(.visible) }
     click(host, in: window)
     var list: NSWindow? { NSApp.windows.first { !known.contains(ObjectIdentifier($0)) && $0.isVisible } }
     await wait("the models are listed in full") { list?.frame.height ?? 0 > CGFloat(models.count) * 36 }
