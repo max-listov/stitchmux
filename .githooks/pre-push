@@ -1,0 +1,21 @@
+#!/bin/sh
+# Full local gate before code reaches the remote — the same suite CI runs
+# (DevKit quality + typecheck + tests + packed client checks).
+#
+# Wired via `core.hooksPath` (root `prepare` script). Bypass once with `git push --no-verify`.
+set -e
+# Git run from a GUI editor (Cursor, VS Code) starts the hook with a bare system PATH and no shell
+# profile: Bun is not visible there. The hook adds its directory itself.
+PATH="$HOME/.bun/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+# Every pushed commit whose tree already passed the gate on this clean checkout is not gated again:
+# a release pushes its commit and then its tag, the same tree. Ephemeral release-candidate branches
+# and ref deletions do not trigger the local gate.
+shas=""
+while read -r _local sha remote _remote_sha; do
+  case "$remote" in refs/heads/release-candidate/*) continue ;; esac
+  case "$sha" in 0000000000000000000000000000000000000000) ;; *) shas="$shas $sha" ;; esac
+done
+if [ -z "$shas" ]; then exit 0; fi
+# shellcheck disable=SC2086
+bun scripts/gate.ts --if-needed $shas

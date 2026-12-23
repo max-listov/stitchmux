@@ -1,0 +1,24 @@
+ │ p=pathlib.Path(sys.argv[1]); s=p.read_text()                                 
+ │ o="  Before: the version is raised to 0.1.2,"; assert s.count(o)==1     
+ │ s=s.replace(o,"  Before: `agent-B` gets the data through the lead 
+ │  `agent-A`: a direct letter was refused, the right was only     
+ │  to answer. The version is raised to 0.1.2,")                       
+ │ p.write_text(s)                                                              
+ │ EOF                                                                      
+ │ devkit quality stamp $f; bun run quality:backlog 2>&1 | sed -n 2p; rm -rf   
+ │  $S/*; tart list | awk '{print $1,$2,$NF}'; ls                               
+ │  /Users/user/code/player/.release/archive -a;          
+ │  stitchmux inbox | tail -3                                                   
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ Dangerous rm operation on possibly-empty variable path: $S/* in `rm -rf      
+ │ $S/*` (rewrite it as "${S:?}"/* or use a literal path)
+ ⚠ Claude Code will automatically block this request in 0:16, to avoid holding 
+ up an unattended session                                             
+
+                                                                              
+ Do you want to proceed?                                                        
+ ❯ 1. Yes                                                                       
+   2. No                                                                        
+ ↑ 19 more lines                                                                
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+──────────────────────────────────────────────────────────── host-a-agent ─

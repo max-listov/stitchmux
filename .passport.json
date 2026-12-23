@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "identity": {
+    "repositoryId": "max-listov/stitchmux",
+    "project": "stitchmux",
+    "productName": "StitchMux",
+    "policy": "public-source"
+  },
+  "presentation": {
+    "version": 1,
+    "asset": "docs/assets/stitchmux-face.png"
+  },
+  "layout": {
+    "backlogRoots": [],
+    "surfaces": [
+      {
+        "path": "src",
+        "classification": "deliverable"
+      },
+      {
+        "path": "test",
+        "classification": "deliverable"
+      },
+      {
+        "path": "scripts",
+        "classification": "deliverable"
+      },
+      {
+        "path": "docs",
+        "classification": "deliverable"
+      },
+      {
+        "path": "README.md",
+        "classification": "deliverable"
+      },
+      {
+        "path": "CHANGELOG.md",
+        "classification": "deliverable"
+      },
+      {
+        "path": "CLAUDE.md",
+        "classification": "deliverable"
+      },
+      {
+        "path": "package.json",
+        "classification": "deliverable"
+      },
+      {
+        "path": "biome.json",
+        "classification": "deliverable"
+      },
+      {
+        "path": "tsconfig.json",
+        "classification": "deliverable"
+      },
+      {
+        "path": ".passport.json",
+        "classification": "deliverable"
+      }
+    ]
+  },
+  "rules": {
+    "boundaries": {
+      "uiPrimitives": [],
+      "mcpAdapter": ["src/agent/custom/services.ts"],
+      "apiPathPrefix": null
+    },
+    "biomeProfile": "strict",
+    "scan": {
+      "roots": ["src", "test", "scripts", "examples"]
+    }
+  }
+}

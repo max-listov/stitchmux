@@ -1,0 +1,96 @@
+import { z } from 'zod';
+import { RC_PREFIX_RE } from '../chat/identitySchema.ts';
+
+export const EXTERNAL_CONTENT_LIMITS = {
+  sourceBytes: 8 * 1024 * 1024,
+  chunkBytes: 256 * 1024,
+  recordBytes: 256 * 1024,
+  snapshotBytes: 16 * 1024 * 1024,
+  cacheBytes: 64 * 1024 * 1024,
+  snapshots: 16,
+  concurrentBuilds: 2,
+  snapshotTtlMs: 10 * 60 * 1000,
+  metadataBytes: 256 * 1024,
+  textCharacters: 4096,
+  entries: 64,
+  lookupEntries: 8192,
+  lookupDepth: 8,
+  responseBytes: 384 * 1024,
+};
+const externalContentTargetFields = {
+  provider: z.enum(['codex', 'claude', 'antigravity']),
+  machine: z.string().regex(RC_PREFIX_RE).max(128),
+  threadId: z.uuid(),
+};
+export const ExternalContentTargetSchema = z.object(externalContentTargetFields).strict();
+export const ExternalContentTargetOutputSchema = z.object(externalContentTargetFields);
+export const ExternalContentReadSchema = z
+  .object({
+    target: ExternalContentTargetSchema,
+    cursor: z.string().max(2048).nullable().default(null),
+    limit: z.number().int().min(1).max(EXTERNAL_CONTENT_LIMITS.entries).default(32),
+  })
+  .strict();
+export const ExternalContentSelectorSchema = z
+  .object({ target: ExternalContentTargetSchema })
+  .strict();
+const ExternalContentStateSchema = z.enum([
+  'available',
+  'history-absent',
+  'unavailable',
+  'stale',
+]);
+export const ExternalContentEntrySchema = z.object({
+  id: z.string().max(128),
+  role: z.enum(['user', 'assistant']),
+  text: z.string().max(EXTERNAL_CONTENT_LIMITS.textCharacters),
+  truncated: z.boolean(),
+});
+export const ExternalContentResultSchema = z.object({
+  target: ExternalContentTargetOutputSchema,
+  outcome: ExternalContentStateSchema,
+  revision: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .nullable(),
+  observedAt: z.iso.datetime(),
+  entries: z.array(ExternalContentEntrySchema).max(EXTERNAL_CONTENT_LIMITS.entries),
+  nextCursor: z.string().max(2048).nullable(),
+  truncated: z.boolean(),
+  omittedRecords: z.number().int().nonnegative(),
+  /** Files of a split thread before the one read. They are not in this history, so `truncated`
+   *  is true whenever this is above zero. */
+  earlierFiles: z.number().int().nonnegative(),
+  /** Exact immutable byte window; bytes before startByte were not scanned or counted. */
+  sourceWindow: z
+    .object({
+      startByte: z.int().nonnegative(),
+      endByte: z.int().nonnegative(),
+    })
+    .nullable(),
+});
+const UnsupportedControlSchema = z.object({
+  supported: z.literal(false),
+  reason: z.literal('not-exposed'),
+});
+export const ExternalContentCapabilitiesSchema = z.object({
+  target: ExternalContentTargetOutputSchema,
+  history: z.object({
+    outcome: ExternalContentStateSchema,
+    source: z.literal('provider-storage'),
+    projection: z.literal('authored-text'),
+    pageEntries: z.literal(EXTERNAL_CONTENT_LIMITS.entries),
+    sourceBytes: z.literal(EXTERNAL_CONTENT_LIMITS.sourceBytes),
+  }),
+  control: z.object({
+    message: UnsupportedControlSchema,
+    interrupt: UnsupportedControlSchema,
+    respond: UnsupportedControlSchema,
+    fork: UnsupportedControlSchema,
+    compact: UnsupportedControlSchema,
+  }),
+});
+export type ExternalContentTarget = z.output<typeof ExternalContentTargetSchema>;
+export type ExternalContentRead = z.input<typeof ExternalContentReadSchema>;
+export type ExternalContentResult = z.output<typeof ExternalContentResultSchema>;
+export type ExternalContentEntry = z.output<typeof ExternalContentEntrySchema>;

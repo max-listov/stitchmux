@@ -1,0 +1,97 @@
+{
+  "name": "stitchmux",
+  "private": true,
+  "version": "0.111.0",
+  "description": "Persistent, self-healing Claude Code, Codex, Antigravity and OpenCode sessions across a fleet of machines — typed control, fleet messaging, sleep and wake, signed self-update.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "stitchmux": "./dist/stitchmux"
+  },
+  "exports": {
+    "./client": "./src/client.ts",
+    "./client-socket": "./src/client-socket.ts",
+    "./codex-runtime-reader": "./src/codex-runtime-reader.ts",
+    "./monitoring-reader": "./src/monitoring-reader.ts",
+    "./session-reader": "./src/session-reader.ts"
+  },
+  "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
+    "dev": "bun run src/cli.ts",
+    "tui": "bun run src/cli.ts",
+    "tui:hot": "bun --hot src/cli.ts",
+    "daemon:watch": "bun --watch src/cli.ts daemon",
+    "smoke": "bash scripts/tui-smoke.sh",
+    "check": "bun scripts/gate.ts",
+    "lint": "devkit quality check",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "stage": "bun scripts/release.ts --stage",
+    "release": "bun scripts/release.ts",
+    "test": "bun scripts/test-shards.ts",
+    "test:serial": "bun scripts/test-shards.ts --serial",
+    "typecheck": "tsc --noEmit",
+    "installer:prove": "bun scripts/installer/prove.ts",
+    "app:check": "bun scripts/desktop/app.ts check",
+    "app:snapshot": "bun scripts/desktop/app.ts snapshot",
+    "app:dev": "bun scripts/desktop/app.ts dev",
+    "app:install": "bun scripts/desktop/app.ts install"
+  },
+  "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.357",
+    "@biomejs/biome": "2.6.12",
+    "@lobehub/icons-static-svg": "1.107.0",
+    "@resvg/resvg-js": "2.6.2",
+    "@socket.io/bun-engine": "0.1.2",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
+    "@types/pngjs": "6.0.5",
+    "@types/react": "^19.3.4",
+    "ink-testing-library": "^4.0.0",
+    "socket.io": "4.8.4",
+    "stitchdevkit": "0.329.0",
+    "stitchkit": "0.150.0",
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "3.0.111",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@modelcontextprotocol/server": "2.6.0",
+    "@opencode-ai/sdk": "1.19.6",
+    "@openrouter/ai-sdk-provider": "3.1.0",
+    "@stitchwire/client": "0.38.0",
+    "ai": "7.1.18",
+    "ink": "^8.0.0",
+    "jpeg-js": "0.4.4",
+    "pngjs": "7.0.0",
+    "react": "^19.3.1",
+    "string-width": "^9.0.0",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "stitchkit": ">=0.136.0 <1"
+  },
+  "releaseUnits": [
+    {
+      "id": "stitchmux",
+      "kind": "package",
+      "manifest": "package.json",
+      "tagPrefix": "v",
+      "changelog": "CHANGELOG.md",
+      "shippingPaths": [
+        "src",
+        "scripts"
+      ],
+      "targets": [
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64",
+        "linux-arm64"
+      ],
+      "members": [],
+      "zeroMajorBreaking": "minor"
+    }
+  ],
+  "packageManager": "bun@1.4.5"
+}

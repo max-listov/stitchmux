@@ -1,0 +1,42 @@
+{
+  "compilerOptions": {
+    // Environment setup & latest features
+    "lib": ["ESNext"],
+    "target": "ESNext",
+    "module": "Preserve",
+    "moduleDetection": "force",
+    "jsx": "react-jsx",
+    "allowJs": true,
+
+    // Bundler mode
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+
+    // Editor resolution for the installed-package probe. StitchKit copies the probe to a clean consumer.
+    "paths": {
+      "@stitchmux/client": ["./src/client.ts"],
+      "@stitchmux/client/socket": ["./src/client-socket.ts"],
+      "@stitchmux/client/monitoring": ["./src/monitoring-reader.ts"],
+      "@stitchmux/client/native-stream.json": ["./scripts/client-native-stream.ts"],
+      "@stitchmux/client/package.json": ["./package.json"]
+    },
+
+    // Best practices
+    "strict": true,
+    "skipLibCheck": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "exactOptionalPropertyTypes": true,
+
+    // Clean-code: no dead code allowed in
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noPropertyAccessFromIndexSignature": false
+  },
+  // Written by a test at run time and removed after it; a run killed midway leaves one
+  // behind, and a leftover fixture must not be able to fail the typecheck for everyone.
+  "exclude": ["test/service-fixtures"]
+}

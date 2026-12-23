@@ -1,0 +1,270 @@
+import { join } from 'node:path';
+import {
+  antigravityAuthoritativeFileAccount,
+  antigravityFileAccount,
+} from '../agent/antigravity/account.ts';
+import { antigravityDataDir } from '../agent/antigravity/preflight.ts';
+import { claudeLogin, profileAccount } from '../agent/claude/account.ts';
+import { claudeProfile } from '../agent/claude/profileRoot.ts';
+import { codexPaidUntil } from '../agent/codex/subscription.ts';
+import { statusLinePlanLimits } from '../runtime/planLimits.ts';
+import type { PlanLimits } from '../runtime/planLimitsSchema.ts';
+import {
+  type NativeAccount,
+  normalizeNativeAccount,
+} from '../runtime/projectionSchema.ts';
+import type { ManagedRuntimeRead } from '../runtime/schema.ts';
+import { readMetricsFile } from '../session/metricsFile.ts';
+import {
+  type ProfileNames,
+  profileNames,
+  unlistedProfileName,
+} from '../session/profileName.ts';
+import type { MachineConfig, Session } from '../types.ts';
+import { HOME } from '../util/home.ts';
+import { discoverTargets, type QuotaTarget } from './discover.ts';
+import { freshestLimits } from './merge.ts';
+import { type QuotaProvider, type QuotaRecord, readQuotaRecord } from './store.ts';
+
+/**
+ * What this machine knows about each profile's account and quota, from every source at once.
+ *
+ * The same account is measured by up to three different things — a native session's own runtime,
+ * a probe of the vendor's program, and the status line of any terminal session — and they age
+ * differently, so none of them is "the" answer. Authoritative measurements (`native` and `probe`)
+ * anchor the profile view while `statusline` acts only as an upward/next-cycle live accelerator;
+ * an absence or failed attempt never hides an older real reading.
+ */
+
+export interface ProfileView {
+  key: string;
+  provider: QuotaProvider;
+  /** Who is signed in; null until something has said. */
+  account: NativeAccount | null;
+  limits: PlanLimits | null;
+  /** Why the newest probe attempt failed, if it did. */
+  error: string | null;
+  attemptedAt: string | null;
+  /** The profile's directory; null for the login the agent uses by itself. */
+  home: string | null;
+  /** What this machine calls the profile. */
+  name: string;
+  /** How the profile is shown: its label here, else the account it is signed in as. */
+  label: string | null;
+  /** When the subscription began and until when it is paid, as far as the vendor's files say. */
+  subscribedAt: string | null;
+  paidUntil: string | null;
+  /** This machine's registered sessions under the profile. */
+  sessions: string[];
+  /** The profile now holds a different login than its stored probe record was taken for. */
+  identityChanged: boolean;
+  /** When the vendor says the current login ends; null when it does not say. */
+  loginExpiresAt: string | null;
+  /** Since when the vendor has answered that nobody is signed in; null while signed in or unknown. */
+  signedOutAt: string | null;
+}
+
+/** All status-line measurements from sessions under this profile signed in on the profile's own
+ *  login — a session on an API key or a cloud provider says nothing about this account. */
+function statuslineLimits(
+  target: QuotaTarget,
+  byName: ReadonlyMap<string, Session>,
+  m: MachineConfig,
+): PlanLimits[] {
+  if (target.provider !== 'claude') return [];
+  const out: PlanLimits[] = [];
+  for (const name of target.sessions) {
+    const session = byName.get(name);
+    if (session === undefined || claudeProfile(session, m).ownCredentials) continue;
+    const limits = statusLinePlanLimits(readMetricsFile(name)?.rateLimits ?? null);
+    if (limits !== null) out.push(limits);
+  }
+  return out;
+}
+
+function viewOf(
+  target: QuotaTarget,
+  stored: QuotaRecord | null,
+  byName: ReadonlyMap<string, Session>,
+  m: MachineConfig,
+  names: ProfileNames,
+  platform?: NodeJS.Platform,
+): ProfileView {
+  // The login the profile holds NOW. A record belongs to the account that was signed in when it was
+  // taken: if the profile has been signed in as someone else since, the record describes another
+  // account and is not used — and the profile is due a fresh probe, whatever a status line says.
+  let current: NativeAccount | null = null;
+  let subscribedAt: string | null = null;
+  if (target.provider === 'claude') {
+    const file = join(target.home ?? HOME, '.claude.json');
+    current = profileAccount(file);
+    subscribedAt = claudeLogin(file)?.subscribedAt ?? null;
+  } else if (target.provider === 'antigravity') {
+    const dir = target.home ?? antigravityDataDir(m);
+    current = antigravityAuthoritativeFileAccount(dir, {
+      forceFileStorage: target.home !== null,
+      ...(platform === undefined ? {} : { platform }),
+    });
+  }
+  const identityChanged =
+    stored !== null &&
+    stored.label !== null &&
+    current?.label !== undefined &&
+    current.label !== null &&
+    current.label !== stored.label;
+  const record = identityChanged ? null : stored;
+  // When the latest probe recorded an error (for example, the profile is signed out), do not let a
+  // frozen session status line mask the failure or overwrite the last authoritative reading.
+  const live = record?.error ? [] : statuslineLimits(target, byName, m);
+  const measured = freshestLimits(record?.limits, ...live);
+  // A status line does not name the plan; the probe did, so carry its word onto the newer numbers.
+  const limits =
+    measured !== null && measured.plan === null && record?.plan
+      ? { ...measured, plan: record.plan }
+      : measured;
+  const account: NativeAccount | null =
+    record !== null && record.label !== null
+      ? {
+          label: record.label,
+          organization: null,
+          subscription: current?.subscription ?? null,
+          provider: record.accountProvider,
+        }
+      : current;
+  return {
+    key: target.key,
+    provider: target.provider,
+    account,
+    limits,
+    error: record?.error ?? null,
+    attemptedAt: record?.attemptedAt ?? null,
+    home: target.home,
+    name:
+      names.name(target.provider, target.home) ?? unlistedProfileName(target.home ?? ''),
+    label: names.label(target.provider, target.home, account?.label ?? null),
+    subscribedAt,
+    paidUntil:
+      target.provider === 'codex'
+        ? codexPaidUntil(target.home ?? m.codexHome ?? join(HOME, '.codex'))
+        : null,
+    sessions: target.sessions,
+    identityChanged,
+    loginExpiresAt: record?.loginExpiresAt ?? null,
+    signedOutAt: record?.signedOutAt ?? null,
+  };
+}
+
+/**
+ * Resolved display email for an Antigravity profile:
+ * - when `authSource === 'file'`, reads the token file directly (never returning a stale Keychain
+ *   quota email if Keychain itself is signed out);
+ * - otherwise uses authoritative file-backed metadata first, falling back to the last live default
+ *   Antigravity quota probe record for the `default` profile when `allowQuotaFallback` is true.
+ */
+export function antigravityProfileEmail(
+  dataDir: string,
+  opts: {
+    forceFileStorage: boolean;
+    allowQuotaFallback?: boolean;
+    authSource?: 'keychain' | 'file' | null;
+    platform?: NodeJS.Platform;
+  },
+): string | null {
+  if (opts.authSource === 'file') {
+    return antigravityFileAccount(dataDir)?.label ?? null;
+  }
+  const fileEmail = antigravityAuthoritativeFileAccount(dataDir, {
+    forceFileStorage: opts.forceFileStorage,
+    ...(opts.platform === undefined ? {} : { platform: opts.platform }),
+  })?.label;
+  if (fileEmail !== undefined) return fileEmail;
+  if (
+    !opts.forceFileStorage &&
+    opts.allowQuotaFallback !== false &&
+    opts.authSource !== null
+  ) {
+    return readQuotaRecord('antigravity:default')?.label ?? null;
+  }
+  return null;
+}
+
+/**
+ * Every profile with its merged answer. `scan` adds the profiles nobody has a session for (see
+ * `discoverTargets`); without it the answer is what the registered sessions already name, cheap
+ * enough to compute for every list or fleet read.
+ */
+export function profileViews(
+  m: MachineConfig,
+  sessions: readonly Session[],
+  opts: { scan?: boolean; platform?: NodeJS.Platform } = {},
+): ProfileView[] {
+  const targets = discoverTargets(m, sessions, { scan: opts.scan ?? false });
+  return targetViews(m, targets, sessions, opts.platform);
+}
+
+/** The merged answer of each of these profiles. */
+export function targetViews(
+  m: MachineConfig,
+  targets: readonly QuotaTarget[],
+  sessions: readonly Session[],
+  platform?: NodeJS.Platform,
+): ProfileView[] {
+  const byName = new Map(sessions.map((s) => [s.name, s]));
+  const names = profileNames(m);
+  return targets.map((target) =>
+    viewOf(target, readQuotaRecord(target.key), byName, m, names, platform),
+  );
+}
+
+/**
+ * Session name → the view of the profile it runs under. A session on its own credentials is left
+ * out: it is not signed in as the profile's account, so the profile's account and windows are not
+ * its own.
+ */
+export function viewsBySession(
+  views: readonly ProfileView[],
+  sessions: readonly Session[],
+  m: MachineConfig,
+): Map<string, ProfileView> {
+  const byName = new Map(sessions.map((s) => [s.name, s]));
+  const out = new Map<string, ProfileView>();
+  for (const view of views)
+    for (const name of view.sessions) {
+      const session = byName.get(name);
+      if (session === undefined) continue;
+      if (session.agent === 'claude' && claudeProfile(session, m).ownCredentials)
+        continue;
+      out.set(name, view);
+    }
+  return out;
+}
+
+/**
+ * The account a session runs on and that account's windows, as every reader of one session sees
+ * them: what the runtime says about itself first, then what the session's PROFILE says — the same
+ * account is signed in under every session of a profile, and its window is one window, so a session
+ * with nothing to report of its own shows the profile's newest measurement. A blocked session still
+ * ran on an account, so the answer kept from before it stopped counts too.
+ */
+export function sessionAccount(
+  read: Pick<ManagedRuntimeRead, 'snapshot' | 'retained'> | null,
+  profile: ProfileView | undefined,
+): { account: NativeAccount | null; limits: PlanLimits | null } {
+  return {
+    account: normalizeNativeAccount(
+      read?.snapshot?.account ?? read?.retained?.account ?? profile?.account ?? null,
+    ),
+    limits: freshestLimits(read?.snapshot?.planLimits, profile?.limits),
+  };
+}
+
+/** The profiles of this machine, in the shape the fleet grouping takes. */
+export function machineProfiles(
+  m: MachineConfig,
+  sessions: readonly Session[],
+): { machine: string; view: ProfileView }[] {
+  return profileViews(m, sessions, { scan: true }).map((view) => ({
+    machine: m.rcPrefix,
+    view,
+  }));
+}

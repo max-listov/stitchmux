@@ -1,0 +1,87 @@
+import { loadMachineConfig, rcName } from '../config/machine.ts';
+import { fleetAccounts } from '../fleet/accounts.ts';
+import { listAnswer } from '../fleet/peerRead.ts';
+import {
+  collectRows,
+  envFileEntry,
+  type ListRow,
+  rowStateLabel,
+  stateCell,
+} from '../inventory/rows.ts';
+import { vendorGlyph } from '../inventory/vendor.ts';
+import { machineProfiles } from '../quota/view.ts';
+import { loadSessions } from '../session/registry.ts';
+import type { MachineConfig } from '../types.ts';
+import { printLine } from '../util/stdout.ts';
+import { tableLines } from '../util/table.ts';
+import { accountLines } from './accounts.ts';
+import { parseFlags } from './flags.ts';
+
+function printTable(m: MachineConfig, rows: ListRow[]): void {
+  const lines = tableLines(
+    ['SESSION', 'AGENT', 'MODEL', 'CTX', 'STATE', 'UPTIME', 'RESTART', 'RC', 'DIR'],
+    rows.map((r) => [
+      r.session.name,
+      r.session.agent,
+      `${vendorGlyph(r.modelId ?? r.model)} ${r.model ?? '-'}`,
+      r.contextLabel,
+      `${stateCell(rowStateLabel(r.state, r.running, r.session.archived, r.sleeping), r.atPrompt)}${r.session.pinned === true ? ' [pinned]' : ''}`,
+      r.uptimeText,
+      r.stale.length > 0 ? r.stale.join(',') : r.staleUnknown !== null ? '?' : '-',
+      rcName(m, r.session.name),
+      r.session.dir,
+    ]),
+  );
+  console.log(lines[0]);
+  rows.forEach((r, index) => {
+    console.log(lines[index + 1]);
+    if (r.profileName !== null && r.profileName !== 'default') {
+      const label = r.profileView?.label ?? null;
+      console.log(`  profile: ${r.profileName}${label === null ? '' : ` (${label})`}`);
+    }
+    if (r.lifecycleError !== null) console.log(`  blocked: ${r.lifecycleError}`);
+    // A declared env file that is not on disk. The session still starts — that was the deliberate
+    // choice, since a supervisor whose sessions refuse to boot is worse than one variable short — so
+    // this line is the only place a person finds out before wondering why a variable is empty.
+    const env = envFileEntry(r.session);
+    if (env !== null && !env.present)
+      console.log(`  env file declared but missing: ${env.path}`);
+  });
+}
+
+/** The three fields the account grouping reads, so `list` and `fleet` answer from one implementation. */
+const fleetRowSlice = (r: ListRow) => ({
+  name: r.session.name,
+  account: r.account,
+  costUsd: r.costUsd,
+  planLimits: r.planLimits,
+});
+
+export async function cmdList(args: string[] = []): Promise<number> {
+  const m = loadMachineConfig();
+  const flags = parseFlags('list', args, [0, 0]);
+  const rows = await collectRows(m);
+  // `--json` is a machine's answer and stays complete: a consumer filters for itself, and a reader
+  // that asked for everything must not be given a view. Only the human table folds.
+  if (flags.bool('json')) {
+    await printLine(JSON.stringify(listAnswer(m, rows)));
+    return 0;
+  }
+  const all = flags.bool('all');
+  const shown = all ? rows : rows.filter((r) => !(r.session.archived && !r.running));
+  printTable(m, shown);
+  const parked = rows.length - shown.length;
+  if (parked > 0) console.log(`… ${parked} archived (stitchmux list --all)`);
+  // Printed after the table rather than as a column: the plan window belongs to the account, so it
+  // is one fact about several rows, and a per-row column would repeat one budget as many.
+  for (const line of accountLines(
+    fleetAccounts(
+      [{ machine: m.rcPrefix, sessions: shown.map(fleetRowSlice) }],
+      Date.now(),
+      machineProfiles(m, loadSessions(m)),
+      m.planPrices,
+    ),
+  ))
+    console.log(line);
+  return 0;
+}

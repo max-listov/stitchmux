@@ -1,0 +1,125 @@
+import { existsSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { refusals } from '../control/schema/refusals.ts';
+import { managedRuntimeRoot } from '../runtime/status.ts';
+import {
+  privateRuntimeDirectory,
+  readPrivateJson,
+  readPrivateJsonGeneration,
+  removePrivateJsonIf,
+} from '../runtime/store.ts';
+import type { MachineConfig, Session } from '../types.ts';
+import { atomicWrite } from '../util/atomic.ts';
+import { withLock } from '../util/lock.ts';
+import { ContextOperationSchema } from './schema.ts';
+
+const JournalSchema = z
+  .object({
+    registration: z.uuid(),
+    nativeId: z.string().min(1).max(256),
+    revision: z.number().int().nonnegative(),
+    lastCompletion: z
+      .object({ generation: z.uuid(), id: z.string().min(1).max(1_024) })
+      .strict()
+      .nullable()
+      .default(null),
+    operations: z.array(ContextOperationSchema).max(256),
+  })
+  .strict();
+export type ContextJournal = z.infer<typeof JournalSchema>;
+export const contextPath = (m: MachineConfig, s: Session, file: string) =>
+  join(managedRuntimeRoot(m, s), file);
+export const nativeId = (s: Session) =>
+  s.agent === 'codex' ? s.uuid : s.nativeSession?.id;
+export function readContextJournal(m: MachineConfig, s: Session): ContextJournal {
+  const path = contextPath(m, s, 'context.json');
+  const value = readPrivateJson(path, JournalSchema);
+  if (value === null && existsSync(path))
+    throw refusals.errors.CONTEXT_UNAVAILABLE({
+      message: 'Native context state is unavailable',
+    });
+  if (!s.registrationGeneration || !nativeId(s))
+    throw refusals.errors.CONTEXT_UNAVAILABLE({
+      message: 'Native context identity is unavailable',
+    });
+  if (value !== null) {
+    if (value.registration !== s.registrationGeneration || value.nativeId !== nativeId(s))
+      throw refusals.errors.IDENTITY_MISMATCH({
+        message: 'Native context identity changed',
+      });
+    return value;
+  }
+  return JournalSchema.parse({
+    registration: s.registrationGeneration,
+    nativeId: nativeId(s),
+    revision: 0,
+    lastCompletion: null,
+    operations: [],
+  });
+}
+export async function withContextJournal<T>(
+  m: MachineConfig,
+  s: Session,
+  run: (journal: ContextJournal, persist: () => Promise<void>) => Promise<T>,
+) {
+  privateRuntimeDirectory(managedRuntimeRoot(m, s));
+  return withLock(
+    contextPath(m, s, 'context.lock'),
+    async () => {
+      const journal = readContextJournal(m, s);
+      return run(journal, () =>
+        atomicWrite(
+          contextPath(m, s, 'context.json'),
+          JSON.stringify(JournalSchema.parse(journal)),
+          0o600,
+        ),
+      );
+    },
+    'native context',
+  );
+}
+export function assertNoContextMutation(m: MachineConfig, s: Session): void {
+  if (contextMutationPending(m, s))
+    throw refusals.errors.CONTEXT_BUSY({
+      message: 'A native context operation is unresolved',
+    });
+}
+export function contextMutationPending(m: MachineConfig, s: Session): boolean {
+  return readContextJournal(m, s).operations.some(
+    (row) => !['completed', 'rejected'].includes(row.state),
+  );
+}
+
+const CONTEXT_MAX_BYTES = 128 * 1024;
+
+export function hasStaleContextState(m: MachineConfig, s: Session): boolean {
+  if (s.registrationGeneration === undefined) return false;
+  const state = readPrivateJsonGeneration(
+    contextPath(m, s, 'context.json'),
+    JournalSchema,
+    CONTEXT_MAX_BYTES,
+    (row) => row.registration,
+  );
+  return (
+    state.status === 'value' &&
+    state.generation !== null &&
+    state.generation !== s.registrationGeneration
+  );
+}
+
+export function clearContextState(m: MachineConfig, s: Session): void {
+  rmSync(contextPath(m, s, 'context.json'), { force: true });
+}
+
+/** Remove `context.json` only when it parses as valid state belonging to another registration. */
+export function clearStaleContextState(m: MachineConfig, s: Session): boolean {
+  const currentGeneration = s.registrationGeneration;
+  if (currentGeneration === undefined || !hasStaleContextState(m, s)) return false;
+  return removePrivateJsonIf(
+    contextPath(m, s, 'context.json'),
+    JournalSchema,
+    CONTEXT_MAX_BYTES,
+    (row) => row.registration !== currentGeneration,
+  ).removed;
+}

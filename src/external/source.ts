@@ -1,0 +1,140 @@
+import { constants, existsSync, type Stats } from 'node:fs';
+import { type FileHandle, lstat, open, realpath } from 'node:fs/promises';
+import {
+  antigravityProfileDataDir,
+  namedAntigravityProfiles,
+} from '../agent/antigravity/namedProfiles.ts';
+import { antigravitySummariesDbPath } from '../agent/antigravity/subagentDb.ts';
+import { isManagedAntigravityDescendant } from '../agent/antigravity/subagents.ts';
+import { refusals } from '../control/schema/refusals.ts';
+import { loadSessions } from '../session/registry.ts';
+import type { MachineConfig } from '../types.ts';
+import type { ExternalContentTarget } from './contentSchema.ts';
+import { fileIdentity } from './contentSnapshot.ts';
+import {
+  locateAntigravityExternalStorage,
+  locateExternalStorage,
+  readExternalCodexMetadata,
+  validateExternalPath,
+} from './storage.ts';
+
+/** The external storage of one exact thread, opened read-only and checked to be the thread's own. */
+export type ExternalSource = {
+  file: FileHandle;
+  stat: Stats;
+  path: string;
+  root: string;
+  /** Files of a split thread before the one opened; they are not part of this read. */
+  earlierFiles: number;
+};
+
+/** Every external read refuses before it looks: another host, a disabled policy, a managed identity. */
+export function authorizeExternalRead(
+  m: MachineConfig,
+  target: ExternalContentTarget,
+): void {
+  if (target.machine !== m.rcPrefix)
+    throw refusals.errors.IDENTITY_MISMATCH({
+      message: 'External identity does not belong to this host',
+    });
+  if (!m.externalInventory)
+    throw refusals.errors.PERMISSION_DENIED({
+      message: 'External content access is disabled',
+    });
+  const needle = target.threadId.toLowerCase();
+  const sessions = loadSessions(m);
+  if (
+    sessions.some(
+      (s) =>
+        s.agent === target.provider &&
+        (s.uuid.toLowerCase() === needle || s.nativeSession?.id.toLowerCase() === needle),
+    )
+  )
+    throw refusals.errors.IDENTITY_MISMATCH({
+      message: 'Use the managed history contract for this identity',
+    });
+  // Managed Antigravity subagents belong to their managed parent session and must only be read
+  // through managed `transcript.read({ agent })` (never via unmanaged external history).
+  if (target.provider === 'antigravity') {
+    const managedAntigravity = sessions.filter((s) => s.agent === 'antigravity');
+    if (managedAntigravity.length > 0) {
+      const parentIds = new Set<string>();
+      for (const s of managedAntigravity) {
+        parentIds.add(s.uuid.toLowerCase());
+        if (s.nativeSession !== undefined)
+          parentIds.add(s.nativeSession.id.toLowerCase());
+      }
+      for (const binding of namedAntigravityProfiles(m)) {
+        const dataDir = antigravityProfileDataDir(m, binding);
+        if (!existsSync(dataDir)) continue;
+        const dbPath = antigravitySummariesDbPath(dataDir);
+        for (const parentId of parentIds) {
+          if (isManagedAntigravityDescendant(dataDir, parentId, needle, dbPath)) {
+            throw refusals.errors.IDENTITY_MISMATCH({
+              message: 'Use the managed history contract for this identity',
+            });
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Open the thread's native storage without following links or accepting another user's file.
+ * `absent`: no configured root or no file for this thread. `changed`: the path moved between lookup
+ * and open. The caller owns the returned handle and closes it.
+ */
+export async function openExternalSource(
+  m: MachineConfig,
+  target: ExternalContentTarget,
+  signal: AbortSignal,
+): Promise<ExternalSource | 'absent' | 'changed'> {
+  if (target.provider === 'antigravity') {
+    const located = await locateAntigravityExternalStorage(m, target.threadId, signal);
+    if (located === null) return 'absent';
+    return openExternalPath(located.root, located.path, target);
+  }
+  const configuredRoot = target.provider === 'codex' ? m.codexSessionsDir : m.projectsDir;
+  if (!configuredRoot) return 'absent';
+  const root = await realpath(configuredRoot);
+  const located = await locateExternalStorage(root, target, signal);
+  if (located === null) return 'absent';
+  const opened = await openExternalPath(root, located.path, target);
+  return opened === 'changed'
+    ? opened
+    : { ...opened, earlierFiles: located.earlierFiles };
+}
+
+/** Open one located file of the thread: contained in the root, no link, the same user's, and its
+ *  own metadata naming the thread (for a compressed file, checked by the caller after decoding). */
+export async function openExternalPath(
+  root: string,
+  path: string,
+  target: ExternalContentTarget,
+  compressed = false,
+): Promise<ExternalSource | 'changed'> {
+  await validateExternalPath(root, path);
+  const file = await open(
+    path,
+    constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+  );
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o022) !== 0)
+      throw refusals.errors.PERMISSION_DENIED({
+        message: 'External storage is not accessible',
+      });
+    if (fileIdentity(await lstat(path), path) !== fileIdentity(stat, path)) {
+      await file.close();
+      return 'changed';
+    }
+    // A compressed file's metadata is only readable decompressed; its reader checks it there.
+    if (target.provider === 'codex' && !compressed)
+      await readExternalCodexMetadata(file, target.threadId);
+    return { file, stat, path, root, earlierFiles: 0 };
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}

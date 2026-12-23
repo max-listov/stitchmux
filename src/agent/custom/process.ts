@@ -1,0 +1,87 @@
+import { devDependencies } from '../../../package.json';
+import { recordRuntimeDiagnostic } from '../../runtime/diagnostics.ts';
+import { registrationVerdict } from '../../runtime/registrationGuard.ts';
+import { seedNativeSelection } from '../../runtime/selection.ts';
+import { managedRuntimeRoot, nativeOwnerLockPath } from '../../runtime/status.ts';
+import { privateRuntimeDirectory } from '../../runtime/store.ts';
+import { nativeRuntimeWake } from '../../runtime/wake.ts';
+import { loadSessions } from '../../session/registry.ts';
+import { writeLaunchStamp } from '../../session/status.ts';
+import type { MachineConfig, Session } from '../../types.ts';
+import { promptInvocation } from '../../util/env.ts';
+import { withLock } from '../../util/lock.ts';
+import { log } from '../../util/log.ts';
+import { computeStamp } from '../launch/launchStamp.ts';
+import { customModel, prepareCustomHost } from './host.ts';
+import { CustomOwner } from './owner.ts';
+
+const CUSTOM_ENGINE_VERSION = `stitchkit-${devDependencies.stitchkit}`;
+
+export async function runCustomProcess(
+  m: MachineConfig,
+  initial: Session,
+  promote?: (session: Session) => Promise<Session>,
+): Promise<void> {
+  const root = managedRuntimeRoot(m, initial);
+  privateRuntimeDirectory(root);
+  await withLock(
+    nativeOwnerLockPath(m, initial),
+    async () => {
+      const host = prepareCustomHost(m, initial);
+      if (!initial.registrationGeneration || initial.applicationPolicy !== undefined)
+        throw new Error(
+          'Custom requires a managed registration and a host composition recipe',
+        );
+      const session: Session = {
+        ...initial,
+        nativeSession: initial.nativeSession ?? {
+          runtime: 'custom',
+          id: initial.registrationGeneration,
+          version: CUSTOM_ENGINE_VERSION,
+        },
+      };
+      if (session.nativeSession?.runtime !== 'custom')
+        throw new Error('Custom continuation identity differs');
+      const model = customModel(host.config, session.modelSelection).selection;
+      await seedNativeSelection(m, session, { runtime: 'custom', model });
+      const abort = new AbortController();
+      const wake = nativeRuntimeWake(m, session, abort.signal);
+      const stop = () => abort.abort();
+      const signals: NodeJS.Signals[] = ['SIGTERM', 'SIGINT', 'SIGHUP'];
+      for (const signal of signals) process.once(signal, stop);
+      const owner = new CustomOwner(m, session, (error) =>
+        recordRuntimeDiagnostic(m, session.name, 'custom-runtime', error),
+      );
+      try {
+        await owner.open();
+        if (abort.signal.aborted) return;
+        if (promote) await promote(session);
+        writeLaunchStamp(session.name, computeStamp(session, m, promptInvocation()));
+        while (!abort.signal.aborted) {
+          const current = loadSessions(m).find((row) => row.name === session.name);
+          const verdict = registrationVerdict(current, session);
+          if (verdict === 'ended') break;
+          if (verdict === 'changed')
+            throw new Error('Custom registration changed while its writer was alive');
+          await owner.tick();
+          await wake.wait();
+        }
+      } catch (error) {
+        if (abort.signal.aborted) return;
+        await recordRuntimeDiagnostic(m, session.name, 'custom-runtime', error);
+        log.error({ msg: 'managed Custom runtime failed', name: session.name });
+        throw new Error(
+          `Custom runtime failed; run \`stitchmux logs ${session.name}\` for the cause`,
+        );
+      } finally {
+        wake.close();
+        try {
+          await owner.close();
+        } finally {
+          for (const signal of signals) process.removeListener(signal, stop);
+        }
+      }
+    },
+    'native runtime owner',
+  );
+}

@@ -1,0 +1,88 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { createHttpClient } from 'stitchkit';
+import { createUnixClientTransport } from 'stitchkit/server';
+import { z } from 'zod';
+import { machineConfigPath, resolveMonitoringLocation } from '../../config/location.ts';
+import { APP_GRANT_HEADER } from '../grants/schema.ts';
+import { CONTROL_MAX_READERS, CONTROL_RESPONSE_MAX_BYTES } from '../schema/core.ts';
+import { CONTROL_MESSAGE_MAX_JSON_BODY_BYTES } from '../schema/message.ts';
+import { controlSocket } from './socketPath.ts';
+
+export const ControlClientOptionsSchema = z
+  .object({
+    socket: z.string().startsWith('/').optional(),
+    session: z.string().min(1).optional(),
+    credential: z.string().min(1).optional(),
+    grantToken: z.string().min(1).max(512).optional(),
+    timeoutMs: z.number().int().min(1).max(120_000).default(65_000),
+  })
+  .strict()
+  .refine(
+    (value) => (value.session === undefined) === (value.credential === undefined),
+    'Managed session and credential must be supplied together',
+  )
+  .refine(
+    (value) => value.grantToken === undefined || value.session === undefined,
+    'grantToken cannot be combined with managed session credentials',
+  );
+export type ControlClientOptions = z.input<typeof ControlClientOptionsSchema>;
+
+export function createControlConnection(options: ControlClientOptions) {
+  const config = ControlClientOptionsSchema.parse(options);
+  const headers: Record<string, string> = {};
+  if (config.grantToken) {
+    headers[APP_GRANT_HEADER] = config.grantToken;
+  } else if (config.session && config.credential) {
+    headers['x-stitchmux-session'] = config.session;
+    headers.authorization = `Bearer ${config.credential}`;
+  }
+  const path = machineConfigPath();
+  const socket =
+    config.socket ??
+    controlSocket(
+      resolveMonitoringLocation(
+        existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {},
+      ),
+    );
+  const common = {
+    socketPath: socket,
+    maxRequestBytes: CONTROL_MESSAGE_MAX_JSON_BODY_BYTES,
+    maxHeaderBytes: 16 * 1024,
+    headersTimeoutMs: config.timeoutMs,
+  };
+  const unary = createUnixClientTransport({
+    ...common,
+    maxConnections: 128,
+    maxResponseBytes: CONTROL_RESPONSE_MAX_BYTES + 1024,
+  });
+  let streaming: ReturnType<typeof createUnixClientTransport> | undefined;
+  let stream: ReturnType<typeof createHttpClient> | undefined;
+  return {
+    http: createHttpClient({
+      baseUrl: 'http://stitchmux.local',
+      fetch: unary.fetch,
+      timeout: config.timeoutMs,
+      ...(options.timeoutMs === undefined ? {} : { propagateDeadline: true }),
+      retry: { limit: 0 },
+      headers,
+    }),
+    get stream() {
+      streaming ??= createUnixClientTransport({
+        ...common,
+        maxConnections: CONTROL_MAX_READERS,
+        responseBodyMode: 'streaming',
+      });
+      stream ??= createHttpClient({
+        baseUrl: 'http://stitchmux.local',
+        fetch: streaming.fetch,
+        timeout: config.timeoutMs,
+        retry: { limit: 0 },
+        headers,
+      });
+      return stream;
+    },
+    close: async () => {
+      await Promise.all([unary.close(), streaming?.close()]);
+    },
+  };
+}
