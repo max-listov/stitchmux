@@ -5,9 +5,10 @@
 // It prints the number of the display once the display is in its place, and ends when its input
 // closes, so a killed run leaves nothing behind. There is one such display on a Mac at a time: macOS
 // lays all of them out anew for a second one, and the windows on the first go across the screens of
-// the person. While it has to wait it prints 0 and what for. The display touches the others with one corner:
-// neither the pointer nor a window dragged to an edge gets there. When a monitor is plugged in or
-// taken away macOS lays the displays out anew, side by side; this one then goes back to a corner.
+// the person. While it has to wait it prints 0 and what for. The display touches the others with one corner,
+// so a window dragged to an edge does not get there. The pointer does, pushed into that very corner, and is
+// put back at once. When a monitor is plugged in or taken away macOS lays the displays out anew, side by
+// side; this one then goes back to a corner.
 //
 // Each time a display comes or goes macOS also fetches the windows that stand beyond the edge of all of them to
 // the main one. A browser without a face keeps its window there. So this display comes and goes only
@@ -134,6 +135,29 @@ static bool stand(CGDirectDisplayID own, CGSize size) {
   if (CGCompleteDisplayConfiguration(change, kCGConfigureForAppOnly) != kCGErrorSuccess) return false;
   for (int tries = 0; tries < 25 && !CGRectEqualToRect(CGDisplayBounds(own), place); tries++) turn(0.02);
   return CGRectEqualToRect(CGDisplayBounds(own), place) && !CGDisplayMirrorsDisplay(own);
+}
+
+/// Puts the pointer of the person back to the nearest point of a screen they see, when it is on the hidden one.
+static void returnPointer(CGDirectDisplayID own) {
+  CGEventRef now = CGEventCreate(NULL);
+  CGPoint at = CGEventGetLocation(now), back = at;
+  CFRelease(now);
+  if (!CGRectContainsPoint(CGDisplayBounds(own), at)) return;
+  CGDirectDisplayID list[MOST];
+  int known = others(own, list);
+  CGFloat nearest = CGFLOAT_MAX;
+  for (int index = 0; index < known; index++) {
+    CGRect screen = CGDisplayBounds(list[index]);
+    CGPoint point = {MIN(MAX(at.x, CGRectGetMinX(screen)), CGRectGetMaxX(screen) - 1), MIN(MAX(at.y, CGRectGetMinY(screen)), CGRectGetMaxY(screen) - 1)};
+    CGFloat distance = hypot(point.x - at.x, point.y - at.y);
+    if (distance < nearest) {
+      nearest = distance;
+      back = point;
+    }
+  }
+  CGWarpMouseCursorPosition(back);
+  // Without this macOS holds the pointer still for a quarter of a second after it was put somewhere.
+  CGAssociateMouseAndMouseCursorPosition(true);
 }
 
 static void waiting(NSString *reason) {
@@ -265,13 +289,18 @@ int main(int count, char **arguments) {
     for (int index = 0; index < known; index++)
       if (!CGRectEqualToRect(CGDisplayBounds(list[index]), real[index])) fail(@"The hidden screen moved another one");
 
+    // Told of every move by the system. The loop below looks as well, ten times a second.
+    id moves = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged | NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged
+                                                      handler:^(NSEvent *event) { returnPointer(own); }];
     alarm(0);
     printf("%u\n", own);
     fflush(stdout);
     for (lost = 0; lost <= PATIENCE && !closed; turn(0.1)) {
+      returnPointer(own);
       stayAwake();
       lost = stand(own, size) ? 0 : lost + 1;
     }
+    [NSEvent removeMonitor:moves];
     if (closed) {
       nobodyHides();
       exit(0);
