@@ -1,0 +1,117 @@
+15.8.3
+== a clean Mac · 00:29:18
+the release of 0.111.0 is in /Users/runner/work/_temp/release
+total 22296
+drwxr-xr-x   7 runner  staff       224 Dec 24 00:29 .
+drwxr-xr-x  12 runner  staff       384 Dec 24 00:29 ..
+-rwxr-xr-x   1 runner  staff    109427 Dec 24 00:29 install.sh
+-rw-r--r--   1 runner  staff       728 Dec 24 00:29 manifest.json
+-rw-r--r--   1 runner  staff       236 Dec 24 00:29 SHA256SUMS
+-rw-r--r--   1 runner  staff        64 Dec 24 00:29 SHA256SUMS.sig
+-rw-r--r--   1 runner  staff  11290486 Dec 24 00:29 stitchmux.js
+== tmux and Claude Code · 00:29:23
+
+added 2 packages in 5s
+/opt/homebrew/bin/tmux
+/opt/homebrew/bin/claude
+2.1.357 (Claude Code)
+== install.sh · 00:29:30
+stitchmux-install: reading the release from /Users/runner/work/_temp/release
+{"path":"/Users/runner/.local/bin/stitchmux","ts":"2026-12-24T00:29:31.600Z","pid":49933,"src":"prod","level":"info","msg":"installed PATH shim written"}
+stitchmux-install: StitchMux 0.111.0 is installed: /Users/runner/.local/bin/stitchmux
+stitchmux-install: next: stitchmux install — names this machine and starts the daemon
+exit 0
+/Users/runner/.local/share/stitchmux:
+app
+native
+
+/Users/runner/.local/share/stitchmux/app:
+control-external.js
+peer-read.js
+status-line.js
+stitchmux.js
+
+/Users/runner/.local/share/stitchmux/native:
+darwin-arm64.node
+== stitchmux install · 00:29:31
+this machine is 'iad20-eo1209-89b9d3c4-5e47-4a10' to the others; /Users/runner/.config/stitchmux/machine.json, updates itself
+detected: claude=/opt/homebrew/bin/claude tmux=/opt/homebrew/bin/tmux projects=/Users/runner/.claude/projects
+macOS bundle installed: /Users/runner/Applications/stitchmux.app (com.stitchmux.app, signed for this Mac alone)
+wrote /Users/runner/Library/LaunchAgents/com.stitchmux.tmux.plist and bootstrapped launchd com.stitchmux.tmux (tmux pid 50044)
+wrote /Users/runner/Library/LaunchAgents/com.stitchmux.daemon.plist and bootstrapped launchd com.stitchmux.daemon
+StitchWire: installed; connect this machine to your others: stitchwire enroll
+install complete (launchd). daemon running.
+exit 0
+== doctor · 00:29:56
+stitchmux 0.111.0
+self:       /Users/runner/.bun/bin/bun /Users/runner/.local/share/stitchmux/app/stitchmux.js
+agent cli:  stitchmux
+config:     /Users/runner/.config/stitchmux/machine.json
+state:      /Users/runner/.local/state/stitchmux
+code:       /Users/runner/.local/share/stitchmux
+cache:      /Users/runner/.cache/stitchmux
+rc prefix:  iad20-eo1209-89b9d3c4-5e47-4a10
+boot label: com.stitchmux.daemon
+claude: /opt/homebrew/bin/claude (ok)
+codex:  — (not set)
+tmux:   /opt/homebrew/bin/tmux (ok)
+claude: unknown — Claude process evidence unavailable: Error: tmux observation unavailable
+macos app: /Users/runner/Applications/stitchmux.app (ok, com.stitchmux.app, signed for this Mac alone)
+daemon agent: com.stitchmux.daemon (ok, AssociatedBundleIdentifiers: com.stitchmux.app, ProcessType: Interactive)
+tmux agent: com.stitchmux.tmux (active, tmux pid 50044)
+daemon: active (launchd)
+exit 0
+Identifier=com.stitchmux.app
+Signature=adhoc
+TeamIdentifier=not set
+50042	0	com.stitchmux.tmux
+50254	0	com.stitchmux.daemon
+== stitchmux install once more · 00:29:57
+detected: claude=/opt/homebrew/bin/claude tmux=/opt/homebrew/bin/tmux projects=/Users/runner/.claude/projects
+macOS bundle current: /Users/runner/Applications/stitchmux.app (com.stitchmux.app, signed for this Mac alone)
+managed tmux LaunchAgent com.stitchmux.tmux already running (pid 50042)
+wrote /Users/runner/Library/LaunchAgents/com.stitchmux.daemon.plist and bootstrapped launchd com.stitchmux.daemon
+StitchWire 0.66.0: installed
+install complete (launchd). daemon running.
+exit 0
+== a session · 00:30:03
+{"name":"demo","rc":"iad20-eo1209-89b9d3c4-5e47-4a10-demo","dir":"/Users/runner/code/demo","ts":"2026-12-24T00:30:04.183Z","pid":50907,"src":"prod","level":"info","msg":"session started"}
+started demo (iad20-eo1209-89b9d3c4-5e47-4a10-demo)
+{"name":"demo","dir":"/Users/runner/code/demo","uuid":"6fdb83c8-0c4b-46cc-9730-d6d2ea19a016","ts":"2026-12-24T00:30:04.184Z","pid":50907,"src":"prod","level":"info","msg":"session registered"}
+added: {"name":"demo","dir":"/Users/runner/code/demo","uuid":"6fdb83c8-0c4b-46cc-9730-d6d2ea19a016","registrationGeneration":"00e6a997-d671-4337-927c-d4d8fc38d1e5","registeredAt":"2026-12-24T00:30:04.097Z","flags":[],"archived":false,"resumeText":"continue","agent":"claude","promptModules":[]}
+demo: timed out after 60s — the recipient's UI has not painted yet (starting or resuming)
+demo is registered but was not ready within 60s — see `stitchmux list` for what it is waiting on
+exit 2
+SESSION  AGENT   MODEL  CTX    STATE  UPTIME  RESTART  RC                                    DIR
+demo     claude    -    empty  idle   1m      mcp      iad20-eo1209-89b9d3c4-5e47-4a10-demo  /Users/runner/code/demo
+== stitchmux app install with /Applications/Xcode_26.0.app/Contents/Developer · 00:31:17
+Compiling the app on this Mac. It takes a minute or two, longer on a busy one…
+StitchMux Desktop 0.111.0, running: /Users/runner/Applications/StitchMux Desktop.app
+{"installed":true,"version":"0.111.0","running":true,"path":"/Users/runner/Applications/StitchMux Desktop.app"}
+== stitchmux app install while it is open · 00:34:13
+Compiling the app on this Mac. It takes a minute or two, longer on a busy one…
+StitchMux Desktop 0.111.0, running: /Users/runner/Applications/StitchMux Desktop.app
+{"installed":true,"version":"0.111.0","running":true,"path":"/Users/runner/Applications/StitchMux Desktop.app"}
+== an app install that cannot replace the app · 00:36:48
+{"command":"app","err":"MacosBundleInstallError: Failed to install staged bundle into /Users/runner/Applications/StitchMux Desktop.app: The packaged Darwin backend is missing\nMacosBundleInstallError: Failed to install staged bundle into /Users/runner/Applications/StitchMux Desktop.app: The packaged
+Failed to install staged bundle into /Users/runner/Applications/StitchMux Desktop.app: The packaged Darwin backend is missing
+{"installed":true,"version":"0.111.0","running":true,"path":"/Users/runner/Applications/StitchMux Desktop.app"}
+== doctor · 00:39:35
+claude: demo conversation unknown (registered 6fdb83c8-0c4b-46cc-9730-d6d2ea19a016)
+inputs: what shapes a session besides argv (hashed; a change here shows in RESTART)
+        mcp    1 session(s) — MCP servers: /Users/runner/.claude.json (mcpServers) + /Users/runner/code/demo/.mcp.json
+        rules  1 session(s) — global rule set: /Users/runner/.claude/CLAUDE.md
+macos app: /Users/runner/Applications/stitchmux.app (ok, com.stitchmux.app, signed for this Mac alone)
+daemon agent: com.stitchmux.daemon (ok, AssociatedBundleIdentifiers: com.stitchmux.app, ProcessType: Interactive)
+tmux agent: com.stitchmux.tmux (active, tmux pid 50044)
+daemon: active (launchd)
+Retired
+== stitchmux app uninstall · 00:39:36
+StitchMux Desktop is not installed. Install: stitchmux app install
+== stitchmux uninstall · 00:39:37
+uninstalled boot unit com.stitchmux.daemon
+uninstalled. sessions file + jsonl history kept on disk.
+50816	0	com.stitchmux.daemon
+no server running on /private/tmp/tmux-501/default
+== end · 00:39:38
+exit 0
