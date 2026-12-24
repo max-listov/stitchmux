@@ -1,10 +1,10 @@
 import { existsSync } from 'node:fs';
-import { delimiter, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PRODUCT_INSTALLER_EXIT, type ProductInstallReport } from 'stitchkit/products';
 import { ensureNativeBackend } from '../boot/nativeBackendInstall.ts';
+import { shimOnPath, shimPathCommand } from '../boot/shellPath.ts';
 import { machineConfigPath } from '../config/location.ts';
 import { loadMachineConfig } from '../config/machine.ts';
-import { processEnv } from '../env.ts';
 import { InstallRefusal, installBundle } from '../release/installBundle.ts';
 import { restartDaemon, runningDaemon } from '../release/restartDaemon.ts';
 import { SHIM_PATH } from '../util/env.ts';
@@ -66,10 +66,11 @@ export async function cmdInstallRelease(args: string[]): Promise<number> {
           ? `StitchMux ${version} is already installed; nothing changed`
           : `StitchMux ${version} is installed: ${SHIM_PATH}`,
       );
-      if (!(processEnv.PATH ?? '').split(delimiter).includes(dirname(SHIM_PATH)))
-        say(`add ${dirname(SHIM_PATH)} to PATH`);
+      const command = shimOnPath() ? 'stitchmux' : '~/.local/bin/stitchmux';
       if (!report.configured)
-        say('next: stitchmux install — names this machine and starts the daemon');
+        say(`next: ${command} install — names this machine and starts the daemon`);
+      else if (!shimOnPath())
+        say(`this terminal does not find stitchmux; to fix it: ${shimPathCommand()}`);
     }
     return PRODUCT_INSTALLER_EXIT.done;
   } catch (error) {

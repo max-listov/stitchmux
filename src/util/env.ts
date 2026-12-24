@@ -98,8 +98,7 @@ export const SELF_ARGV_NO_ENV_FILE: readonly string[] = withNoEnvFile(SELF_ARGV)
  *  which must not depend on any PATH. NOT what we teach an in-session agent (see below). */
 export const SELF_DISPLAY: string = SELF_ARGV.join(' ');
 
-/** Fixed install location of the `stitchmux` PATH shim (`scripts/install.sh` → `~/.local/bin/stitchmux`,
- *  a 2-line `exec bun <bundle>`). Kept in sync with that installer by convention. */
+/** Fixed install location of the `stitchmux` PATH shim, which `boot/installedApp.ts` writes. */
 export const SHIM_PATH = join(HOME, '.local', 'bin', 'stitchmux');
 
 /** The shim points at the DEFAULT cache's bundle, so an isolated instance — which has its own
