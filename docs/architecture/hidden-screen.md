@@ -105,7 +105,8 @@ screen its largest mode for as long as the program runs.
   a person is typing, and `guardWindows` refuses to start.
 - **An active look all the same.** `Stage` tells the program alone that it is the active one, so controls have the accent
   color.
-- **Their pointer.** The display touches the real ones at one corner. A pointer crosses at an edge, and there is none.
+- **Their pointer.** The display touches the real ones at one corner, and a pointer pushed into that very corner
+  crosses there. `host.m` is told of every move and puts it back to the nearest point of a real screen at once.
 - **Their displays.** The helper leaves with a reason if the main display changed or another one moved.
 - **The windows of others stay where they are.** Each time a display comes or goes macOS brings the windows that stand beyond
   the edge of all displays to the main one, and a browser started without a face (WebKit of Playwright) keeps its window
@@ -159,4 +160,4 @@ at the place they had on their own. The helper holds a lock on a file of the use
 ends, and the next one starts when the display of the last is gone.
 
 The one trace a person could notice: for up to half a second after the display appears or macOS has moved it, it lies along
-an edge, and a pointer pushed over that edge at that moment goes there.
+an edge, and a pointer pushed over that edge at that moment goes there until it is put back.
