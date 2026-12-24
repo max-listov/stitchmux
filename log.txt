@@ -1,0 +1,43 @@
+15.8.3
+/Applications/Xcode_26.0.app
+(pass) the shipped bundle reports the app and gets past its own sources to the install [4203.10ms]
+(pass) an installed bundle records its process identity in the locks it takes [4621.09ms]
+
+::endgroup::
+
+::group::test/log.test.ts:
+(pass) threshold drops below-level events, keeps at/above [381.19ms]
+(pass) debug level lets everything through [87.14ms]
+(pass) one JSON object per line with ts/pid/level/msg [106.83ms]
+(pass) rotation shifts LOG_FILE → .1 when it exceeds the size cap [128.52ms]
+(pass) rotation caps generations at .2 (no unbounded growth) [339.18ms]
+(pass) the real log sink redacts nested credentials and retains useful diagnostic fields [64.14ms]
+(pass) cycles, BigInt and Error values cannot throw from logging [69.76ms]
+(pass) one adversarial log entry stays within 16 KiB including its sink envelope [81.43ms]
+(pass) caller fields cannot forge the sink identity and stderr failure cannot escape [159.51ms]
+(pass) a person at a terminal is told what went wrong, a journal gets every record [273.82ms]
+(pass) a command that fails says one sentence, and its stack is in the file [110.12ms]
+
+::endgroup::
+
+::group::test/tmux-empty-server.test.ts:
+(pass) a tmux server that holds no session is a machine where nothing runs, not one that cannot be read [128.62ms]
+
+::endgroup::
+
+::group::test/macos-bundle-signature.test.ts:
+(pass) who signs stitchmux.app > findDeveloperId extracts Developer ID Application SHA-1 and ignores Apple Development [0.17ms]
+(pass) who signs stitchmux.app > a Mac without a certificate signs for itself, and never over the signature of a developer [0.29ms]
+(pass) stitchmux.app is installed without a certificate, stays as it is, and is repaired [3672.76ms]
+
+::endgroup::
+
+1 tests skipped:
+(skip) elsewhere the command says what it needs and that nothing else does
+
+ 30 pass
+ 1 skip
+ 0 fail
+ 198 expect() calls
+Ran 31 tests across 5 files. [38.79s]
+exit 0
