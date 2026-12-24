@@ -44,7 +44,9 @@ import { antigravityFixture } from './fixtures/antigravity.ts';
 const rawDelta = { source: 'acp', type: 'session/update' };
 
 /** What the stand-in agent does with every prompt: it notes it, and holds a step until the test lets it go on. */
-const agentPrelude = (stateFile: string) => `    appendFileSync(${JSON.stringify(stateFile)}, JSON.stringify({ event: 'prompt', text }) + '\\n');
+const agentPrelude = (
+  stateFile: string,
+) => `    appendFileSync(${JSON.stringify(stateFile)}, JSON.stringify({ event: 'prompt', text }) + '\\n');
     const whenReleased = (step, run) => {
       const wait = setInterval(() => {
         if (!existsSync(${JSON.stringify(stateFile)} + '.' + step)) return;
@@ -892,8 +894,7 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
     expect(duringSync?.state).toBe('working');
     expect(duringSync?.backgroundTasks ?? []).toEqual([]);
 
-    const idle = () =>
-      readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'idle';
+    const idle = () => readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'idle';
     release(stateFile, 'sync-command');
     await tickUntil(owner, idle);
     expect(idle()).toBe(true);
@@ -961,7 +962,8 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
     await tickUntil(owner, () => {
       const tasks = readManagedRuntimeStatus(f.m, admitted).snapshot?.backgroundTasks;
       return (
-        idle() && tasks?.some((t) => t.callId === 'bg-cmd-1' && t.state === 'exited') === true
+        idle() &&
+        tasks?.some((t) => t.callId === 'bg-cmd-1' && t.state === 'exited') === true
       );
     });
     const finalSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;

@@ -44,7 +44,7 @@ function fullGreenJobs(overrides?: {
       name: 'darwin-native',
       status: 'completed',
       conclusion: 'success',
-      labels: ['macos-latest'],
+      labels: ['xcode-27'],
       ...overrides?.darwin,
     });
   }

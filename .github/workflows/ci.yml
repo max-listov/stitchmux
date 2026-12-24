@@ -8,7 +8,7 @@
 #                   candidate test timings into `main`'s cache scope.
 #   ci            — DevKit quality + typecheck + full test suite (every push / PR / candidate dispatch)
 #   smoke         — build the prod bundle and RUN it (`version`, `list --json`) in parallel with `ci`
-#   darwin-native — the Darwin-only native companion test and the macOS app, on a macOS runner
+#   darwin-native — the Darwin-only native companion test and the macOS app, on the newest macOS
 #   darwin-oldest — the macOS app on the oldest macOS and with the oldest tools it supports
 #   release → publish-sdk → activate — verify the draft, publish the SDK to npm, then expose the fleet release
 #
@@ -167,10 +167,12 @@ jobs:
 
   # The native companion test only runs on Darwin; on the default Linux runner it is skipped, so
   # without this job a broken arm64 companion would ship with every check green.
+  # The newest macOS that GitHub has: the app is compiled on the Mac it runs on, and a new SDK is what
+  # breaks sources that were fine the day before. `macos-latest` is a release behind.
   darwin-native:
     needs: plan
     if: needs.plan.outputs.run_checks == 'true'
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

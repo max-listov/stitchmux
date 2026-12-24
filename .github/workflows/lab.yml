@@ -1,4 +1,4 @@
-# Only on the branch of the lab: the same tests several times, to see which of them depend on the machine.
+# Only on the branch of the lab: the checks of the app many times on one Mac.
 name: Lab
 on:
   push:
@@ -6,13 +6,13 @@ on:
 permissions:
   contents: read
 jobs:
-  again:
+  press:
     strategy:
       fail-fast: false
       matrix:
-        n: [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 ]
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+        image: [ xcode-27, macos-15, macos-26 ]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -20,8 +20,8 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: |
-          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q bubblewrap > /dev/null
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: bun run test
-      - if: always()
-        run: bun run test
+          if [ "${{ matrix.image }}" = macos-15 ]; then
+            oldest="$(ls -d /Applications/Xcode_26*.app | sort -V | head -1)"
+            export DEVELOPER_DIR="$oldest/Contents/Developer"
+          fi
+          bun lab/press.ts lab/overlay 14
