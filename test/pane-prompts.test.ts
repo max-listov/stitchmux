@@ -5,6 +5,7 @@ import {
   atInteractiveMenu,
   detectPrompt,
   policyAnswers,
+  terminalMenu,
 } from '../src/agent/claude/prompts.ts';
 import { initialMenuSettle } from '../src/agent/menuSettle.ts';
 import { deriveStatus } from '../src/tui/status.ts';
@@ -119,6 +120,31 @@ test('the menu without numbers is answered too — the form the current client d
   expect(settleMenu(initialMenuSettle, unnumbered(true), m).action).toEqual({
     act: 'press',
     key: 'Enter',
+  });
+});
+
+test('the first question of a Claude nobody has used yet is a question, not an idle session', () => {
+  // Measured on Claude Code 2.1.357, started in a home without `.claude.json`.
+  const first = `
+Welcome to Claude Code v2.1.357
+ Let's get started.
+ Choose the text style that looks best with your terminal
+ To change this later, run /theme
+ ❯ ✔ Auto (match terminal)
+     Dark mode
+     Light mode
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1  function greet() {
+  2 +  console.log("Hello, Claude!");
+  3  }
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ ↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting
+`;
+  expect(scanPane(first).atPrompt).toBe("a choice we don't recognise");
+  expect(terminalMenu(first)).toMatchObject({ kind: 'unrecognised', options: [] });
+  expect(terminalMenu(first)?.detail).toContain('Choose the text style');
+  expect(settleMenu(initialMenuSettle, first, makeMachine()).action).toEqual({
+    act: 'wait',
   });
 });
 
