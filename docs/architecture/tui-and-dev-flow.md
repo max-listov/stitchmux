@@ -78,7 +78,7 @@ list aggregation. It is produced by the existing daemon observation loop.
   checks. On `push` (`main` and `refs/tags/v*`) a repeat run is skipped only when there is a
   completed `success` run of `ci.yml` for the same 40-character SHA (from `workflow_dispatch` or
   `push`, never `pull_request` and not the run itself), in which all four jobs (`ci` on `ubuntu-*`,
-  `darwin-native` and `darwin-oldest` on `macos-*`, `smoke`) really finished `success` (not `skipped`). The privileged
+  `darwin-native` on the newest macOS and `darwin-oldest` on `macos-15`, `smoke`) really finished `success` (not `skipped`). The privileged
   jobs (`release`, `publish-sdk`, `activate`) do not restore mutable Actions caches. The tag version
   must match `package.json`; `--ci-assets` builds independent assets in parallel into one clean folder and
   seals it (`scripts/installer/releaseSet.ts`), the job `smoke` proves `install.sh` with `bun run installer:prove`, and `scripts/verify-client.ts` runs the `bun`, `node` and `browser-vm` checks

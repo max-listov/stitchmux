@@ -10,7 +10,7 @@ import { processEnv } from '../src/env.ts';
  * - `push` (to `main` or `refs/tags/v*`) reuses a prior completed `success` run of the same
  *   workflow for the exact 40-hex commit SHA ONLY when that run is a different run id, came from
  *   `workflow_dispatch` or `push` (never `pull_request`), and executed every required verification
- *   job (`ci` on `ubuntu-*`, `darwin-native` and `darwin-oldest` on `macos-*`, `smoke`) to
+ *   job (`ci` on `ubuntu-*`, `darwin-native` and `darwin-oldest` on a Mac, `smoke`) to
  *   `conclusion: "success"` (never `skipped`).
  * - Any GitHub API error on `push` falls back fail-safe to `runChecks: true`.
  */
@@ -24,6 +24,8 @@ const REQUIRED_VERIFICATION_JOBS = [
   'smoke',
 ] as const;
 const ALLOWED_PROOF_EVENTS = new Set(['workflow_dispatch', 'push']);
+/** GitHub names its Mac images after macOS, and the one with the newest macOS after its Xcode. */
+const MAC_LABEL = /^(macos|xcode)-/i;
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const WORKFLOW_PATTERN = /^[A-Za-z0-9_.-]+\.ya?ml$/;
@@ -149,7 +151,7 @@ export function runProvesExactSha(jobs: readonly WorkflowJobRecord[]): {
       }
       if (
         required.startsWith('darwin-') &&
-        !job.labels.some((label) => /^macos-/i.test(label))
+        !job.labels.some((label) => MAC_LABEL.test(label))
       ) {
         return {
           ok: false,
