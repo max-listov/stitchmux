@@ -49,17 +49,13 @@ function defaultPortForProtocol(protocol: string): number {
 }
 
 /**
- * Determine which host/port must be reachable before a cold Antigravity ACP restart can load its
- * model catalog: the configured HTTPS/ALL proxy (unless bypassed by `NO_PROXY`), or the direct
- * upstream endpoint otherwise.
+ * What must be reachable for a program to reach `direct`: the configured HTTPS/ALL proxy (unless
+ * bypassed by `NO_PROXY`), or the endpoint itself.
  */
-export function resolveAntigravityProbeEndpoint(
+export function resolveProbeEndpoint(
+  direct: ProbeEndpoint,
   env: Readonly<Record<string, string | undefined>> = processEnv,
 ): ProbeEndpoint {
-  const direct: ProbeEndpoint = {
-    host: ANTIGRAVITY_MODEL_CATALOG_HOST,
-    port: ANTIGRAVITY_MODEL_CATALOG_PORT,
-  };
   const noProxy = env.NO_PROXY ?? env.no_proxy;
   if (isBypassedByNoProxy(direct.host, noProxy)) return direct;
   const proxyRaw = env.HTTPS_PROXY ?? env.https_proxy ?? env.ALL_PROXY ?? env.all_proxy;
@@ -80,6 +76,15 @@ export function resolveAntigravityProbeEndpoint(
     return direct;
   }
 }
+
+/** What a cold Antigravity ACP restart must reach to load its model catalog. */
+export const resolveAntigravityProbeEndpoint = (
+  env: Readonly<Record<string, string | undefined>> = processEnv,
+): ProbeEndpoint =>
+  resolveProbeEndpoint(
+    { host: ANTIGRAVITY_MODEL_CATALOG_HOST, port: ANTIGRAVITY_MODEL_CATALOG_PORT },
+    env,
+  );
 
 /** Bounded TCP connectivity probe (DNS + connect, no TLS/HTTP payload) to verify upstream reachability. */
 export function probeTcpEndpoint(
