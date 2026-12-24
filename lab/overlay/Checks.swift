@@ -35,7 +35,6 @@ enum Checks {
     app.run()
   }
   @MainActor private static func run() async throws {
-    if let times = ProcessInfo.processInfo.environment["PRESSES"].flatMap(Int.init) { return try await part("presses") { try await presses(times) } }
     try await part("words") {
       text()
       looks()
@@ -60,6 +59,7 @@ enum Checks {
     try await part("motion") { motion() }
     try await part("panes") { await panes() }
     // A popover takes the first click outside of itself, so nothing is clicked after it.
+    if let times = ProcessInfo.processInfo.environment["PRESSES"].flatMap(Int.init) { return try await part("presses") { try await presses(times) } }
     try await part("model") { try await choosesModel() }
     try await part("contract") { try await Contract().run() }
   }

@@ -138,6 +138,7 @@ Meet the first StitchMux app for macOS: every agent session in the menu bar and 
 - Tell on Linux who writes an Antigravity conversation while a sandboxed program is starting: the answer was `unknown`, and the conversation could not be adopted at that moment.
 - Find `stitchmux` in the terminal it was just installed from: `stitchmux install` ends with the line that puts it on `PATH` in your shell, where only the name of a folder was given.
 - Follow the sessions of a Mac while none of them runs: the daemon and `stitchmux doctor` could not read a tmux without a session.
+- Bring an Antigravity session back after a restart of the machine: `agy` started before the network was there, answered "Authentication required", and the session stayed `blocked` until someone restarted it.
 - Say at once that a Claude nobody has used on the machine waits for its first setup or a sign-in: it was listed as `idle`, and `stitchmux new` waited a minute for it without naming the question.
 - Read one sentence in the terminal when a command fails; a line of JSON from the log stood before it.
 - Find a letter waiting on another machine with `stitchmux msg pending <task>`, which answered that nothing was waiting.

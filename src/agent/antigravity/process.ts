@@ -90,6 +90,34 @@ export function isTransientAntigravityOpenFailure(error: unknown): boolean {
   return ANTIGRAVITY_TRANSIENT_OPEN_RE.test(text);
 }
 
+const SIGN_IN_REFUSED_RE = /\bAuthentication required\b/i;
+/** How long a resumed session goes on asking before a missing sign-in is taken as final. */
+export const SIGN_IN_GRACE_MS = 180_000;
+const signInRefusedSince = new Map<string, number>();
+const signInKey = (session: Pick<Session, 'name' | 'registrationGeneration'>) =>
+  `${session.name}/${session.registrationGeneration ?? ''}`;
+
+/**
+ * Whether a resume that was refused for want of a sign-in is worth another try.
+ *
+ * After a restart of the machine `agy` starts before the network and the keychain are there, cannot
+ * renew the sign-in it has, and answers with the words of a person who never signed in. The two are
+ * told apart by time: a sign-in that is there works again within the grace.
+ */
+export function signInMayYetReturn(
+  session: Pick<Session, 'name' | 'registrationGeneration'>,
+  error: unknown,
+  now = Date.now(),
+): boolean {
+  if (!SIGN_IN_REFUSED_RE.test(collectErrorText(error))) return false;
+  const key = signInKey(session);
+  const since = signInRefusedSince.get(key) ?? now;
+  signInRefusedSince.set(key, since);
+  if (now - since < SIGN_IN_GRACE_MS) return true;
+  signInRefusedSince.delete(key);
+  return false;
+}
+
 /**
  * Build a concise, secret-scrubbed operator-facing lifecycle error message for an Antigravity
  * runtime crash while preserving the `stitchmux logs <name>` pointer for full diagnostics.
@@ -150,6 +178,7 @@ export async function runAntigravityProcess(
         if (abort.signal.aborted) return;
         const session = promote ? await promote(owner.identity) : owner.identity;
         admitted = true;
+        signInRefusedSince.delete(signInKey(initial));
         writeLaunchStamp(session.name, computeStamp(session, m, promptInvocation()));
         while (!abort.signal.aborted) {
           if (ownerShouldSleep(m, owner.identity) || delegationStopped(m, owner.identity))
@@ -176,7 +205,7 @@ export async function runAntigravityProcess(
           !admitted &&
           promote === undefined &&
           initial.nativeSession?.runtime === 'antigravity' &&
-          isTransientAntigravityOpenFailure(error)
+          (isTransientAntigravityOpenFailure(error) || signInMayYetReturn(initial, error))
         ) {
           log.warn({
             msg: 'managed Antigravity runtime temporarily unavailable on resume; retrying with backoff',

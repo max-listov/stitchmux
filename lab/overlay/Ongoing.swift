@@ -84,7 +84,7 @@ extension Checks {
     window.close()
   }
 
-  private enum Way: String, CaseIterable { case now, later, held, queued }
+  private enum Way: String, CaseIterable { case now, queued, held, person }
   @MainActor static func presses(_ times: Int) async throws {
     let fleet = FleetStore()
     fleet.start()
@@ -104,19 +104,22 @@ extension Checks {
         HiddenScreen.show(window)
         let known = Set(NSApp.windows.map(ObjectIdentifier.init))
         for _ in 0..<800 where !window.occlusionState.contains(.visible) { try? await Task.sleep(for: .milliseconds(5)) }
-        if way == .later { try? await Task.sleep(for: .milliseconds(300)) }
-        let place = host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.midY), to: nil)
+                let place = host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.midY), to: nil)
         func event(_ type: NSEvent.EventType) -> NSEvent {
           NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
         }
         switch way {
-        case .now, .later: click(host, in: window)
+        case .now: click(host, in: window)
         case .held:
           nonisolated(unsafe) let up = event(.leftMouseUp)
           nonisolated(unsafe) let app = NSApp!
           DispatchQueue.global().asyncAfter(deadline: .now() + 0.08) { app.postEvent(up, atStart: false) }
           window.sendEvent(event(.leftMouseDown))
+        case .person:
+          NSApp.postEvent(event(.leftMouseDown), atStart: false)
+          try? await Task.sleep(for: .milliseconds(80))
+          NSApp.postEvent(event(.leftMouseUp), atStart: false)
         case .queued:
           NSApp.postEvent(event(.leftMouseDown), atStart: false)
           NSApp.postEvent(event(.leftMouseUp), atStart: false)
@@ -127,11 +130,10 @@ extension Checks {
         while list == nil, start.duration(to: .now) < .milliseconds(1500) { try? await Task.sleep(for: .milliseconds(10)); rounds += 1 }
         if list == nil {
           lost += 1
-          if told < 2 {
+          if told < 6 {
             told += 1
             let waits = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: false) != nil
-            let stack = standing()
-            say("  \(way) \(n): lost, \(rounds) rounds in 1.5 s, an end of a press in the queue: \(waits), mode \(CFRunLoopCopyCurrentMode(CFRunLoopGetMain()).map { $0.rawValue as String } ?? "-")\n\(stack)")
+            say("  \(way) \(n): lost, \(rounds) rounds in 1.5 s, an end of a press in the queue: \(waits), mode \(CFRunLoopCopyCurrentMode(CFRunLoopGetMain()).map { $0.rawValue as String } ?? "-")")
             NSApp.postEvent(event(.leftMouseUp), atStart: false)
             try? await Task.sleep(for: .milliseconds(700))
             say("  after another end of it: \(list != nil)")
