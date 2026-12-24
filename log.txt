@@ -1,0 +1,53 @@
+26.7.3
+total 22056
+drwxr-xr-x  3 runner  staff        96 Dec 24 00:12 .
+drwxr-xr-x  3 runner  staff        96 Dec 24 00:12 ..
+-rw-r--r--  1 runner  staff  11289742 Dec 24 00:12 stitchmux.js
+stitchmux 0.111.0
+  /opt/homebrew/opt/tmux/share/tmux
+== install 00:12:19
+this machine is 'labmac' to the others; /Users/runner/.config/stitchmux/machine.json, updates itself
+detected: claude=none tmux=/opt/homebrew/bin/tmux projects=/Users/runner/.claude/projects
+{"command":"install","err":"MacosBundleInstallError: codesign refused (fail-closed): Developer ID Application identity not found in keychain\nMacosBundleInstallError: codesign refused (fail-closed): Developer ID Application identity not found in keychain\n    at replaceAppBundle (/Users/runner/.local/share/stitchmux/app/stitchmux.js:184893:40)\n    at async installMacosAppBundle (/Users/runner/.local/share/stitchmux/app/stitchmux.js:185371:25)","ts":"2026-12-24T00:12:19.743Z","pid":24665,"src":"prod","level":"error","msg":"command failed"}
+codesign refused (fail-closed): Developer ID Application identity not found in keychain
+== doctor
+config:     /Users/runner/.config/stitchmux/machine.json
+state:      /Users/runner/.local/state/stitchmux
+code:       /Users/runner/.local/share/stitchmux
+cache:      /Users/runner/.cache/stitchmux
+rc prefix:  labmac
+boot label: com.stitchmux.daemon
+claude: — (not set)
+codex:  — (not set)
+tmux:   /opt/homebrew/bin/tmux (ok)
+macos app: PROBLEM — /Users/runner/Applications/stitchmux.app (bundle missing)
+tmux agent: PROBLEM — com.stitchmux.tmux plist missing (/Users/runner/Library/LaunchAgents/com.stitchmux.tmux.plist); run 'stitchmux install'
+daemon: inactive (launchd)
+== app with the tools chosen on this Mac: /Applications/Xcode_26.6.app/Contents/Developer 00:12:20
+Compiling the app on this Mac. It takes a minute or two, longer on a busy one…
+StitchMux Desktop 0.111.0, running: /Users/runner/Applications/StitchMux Desktop.app
+{"installed":true,"version":"0.111.0","running":true,"path":"/Users/runner/Applications/StitchMux Desktop.app"}
+claude binary not configured — set claudeBin in machine.json
+SESSION  AGENT  MODEL  CTX  STATE  UPTIME  RESTART  RC  DIR
+29670     1   0.0 104192    00:22 /Users/runner/Applications/StitchMux Desktop.app/Contents/MacOS/StitchMuxDesktop
+2026-12-24 00:15:40.294 Df StitchMuxDesktop[29670:496a3] [com.apple.SkyLight:default] server port 0x00003613, session port 0x00003613
+2026-12-24 00:15:40.310 Df StitchMuxDesktop[29670:496a3] [com.apple.SkyLight:default] New connection 0x4fe57 main
+2026-12-24 00:15:40.342 Df StitchMuxDesktop[29670:496a3] (libMobileGestalt.dylib) Failed to copy APTicket properties. Falling back to default policy.
+2026-12-24 00:15:40.342 Df StitchMuxDesktop[29670:496a3] (libMobileGestalt.dylib) Creating default MGSysConfigPolicy
+2026-12-24 00:15:40.351 Df StitchMuxDesktop[29670:496a3] [com.apple.FrontBoard:Common] FBSWorkspace: default shell endpoint is disabled.
+2026-12-24 00:15:40.371 Df StitchMuxDesktop[29670:496a3] [com.apple.dt.xctest:Default] Registering for test daemon availability notify post.
+2026-12-24 00:15:40.371 Df StitchMuxDesktop[29670:496a3] [com.apple.dt.xctest:Default] notify_get_state check indicated test daemon not ready.
+2026-12-24 00:15:40.371 Df StitchMuxDesktop[29670:496a3] [com.apple.dt.xctest:Default] notify_get_state check indicated test daemon not ready.
+2026-12-24 00:15:40.371 Df StitchMuxDesktop[29670:496a3] [com.apple.dt.xctest:Default] notify_get_state check indicated test daemon not ready.
+2026-12-24 00:15:40.372 Df StitchMuxDesktop[29670:496af] [com.apple.xpc:connection] [0xa9ac6c8c0] Re-initialization successful; calling out to event handler with XPC_ERROR_CONNECTION_INTERRUPTED
+Retired
+== again 00:16:04
+Compiling the app on this Mac. It takes a minute or two, longer on a busy one…
+{"command":"app","err":"MacosBundleInstallError: Failed to install staged bundle into /Users/runner/Applications/StitchMux Desktop.app: The packaged Darwin backend is missing\nMacosBundleInstallError: Failed to install staged bundle into /Users/runner/Applications/StitchMux Desktop.app: The packaged Darwin backend is missing\n    at executeStandardReplace (/Users/runner/.local/share/stitchmux/app/stitchmux.js:184817:40)\n    at async replaceAppBundle (/Users/runner/.local/share/stitchmux/app/stitchmux.js:184910:177)\n    at async installMacosAppBundle (/Users/runner/.local/share/stitchmux/app/stitchmux.js:185371:25)\n    at async installDesktop (/Users/runner/.local/share/stitchmux/app/stitchmux.js:198898:32)\n    at async cmdApp (unknown)","ts":"2026-12-24T00:20:07.484Z","pid":30272,"src":"prod","level":"error","msg":"command failed"}
+Failed to install staged bundle into /Users/runner/Applications/StitchMux Desktop.app: The packaged Darwin backend is missing
+{"installed":true,"version":"0.111.0","running":false,"path":"/Users/runner/Applications/StitchMux Desktop.app"}
+== uninstall 00:20:13
+StitchMux Desktop is not installed. Install: stitchmux app install
+{"installed":false,"version":null,"running":false,"path":"/Users/runner/Applications/StitchMux Desktop.app"}
+== end 00:20:15
+exit 0
