@@ -7,9 +7,9 @@ struct Inspector: View {
   let conversation: Conversation?
   let actions: SessionActions
   let open: (API.MessageSubagent) -> Void
-  @State private var pending: [PendingMessage] = []
-  @State private var servers: [ToolServer]?
-  @State private var serversFailure: String?
+  @ViewState private var pending: [PendingMessage] = []
+  @ViewState private var servers: [ToolServer]?
+  @ViewState private var serversFailure: String?
 
   var body: some View {
     if let session = fleet.session(id) {

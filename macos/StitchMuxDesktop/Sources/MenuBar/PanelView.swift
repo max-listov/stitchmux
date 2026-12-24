@@ -147,7 +147,7 @@ private struct FooterButton: View {
   let title: String
   let symbol: String
   let action: () -> Void
-  @State private var hovering = false
+  @ViewState private var hovering = false
   @Environment(\.isEnabled) private var isEnabled
   var body: some View {
     Button(action: action) {

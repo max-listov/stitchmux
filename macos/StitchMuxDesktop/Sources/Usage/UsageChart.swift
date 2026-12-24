@@ -34,7 +34,7 @@ struct UsageChart: View {
   let lit: String?
   /// The day under the pointer, given only by a picture of the page.
   var pointed: Date?
-  @State private var hovered: Date?
+  @ViewState private var hovered: Date?
 
   var body: some View {
     let date = hovered ?? pointed

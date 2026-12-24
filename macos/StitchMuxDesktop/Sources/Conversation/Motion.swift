@@ -122,7 +122,7 @@ struct ConversationSkeleton: View {
   }
   private static let answers: [[CGFloat]] = [[0.92, 0.97, 0.58], [0.88, 0.95, 0.9, 0.36], [0.94, 0.71]]
   /// One that is read at once should not flash this first.
-  @State private var isLate = false
+  @ViewState private var isLate = false
 
   var body: some View {
     GeometryReader { place in

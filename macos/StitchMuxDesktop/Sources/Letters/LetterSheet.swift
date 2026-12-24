@@ -3,11 +3,11 @@ import SwiftUI
 struct LetterSheet: View {
   let fleet: FleetStore
   let close: () -> Void
-  @State private var address = ""
-  @State private var task = ""
-  @State private var text = ""
-  @State private var busy = false
-  @State private var failure: String?
+  @ViewState private var address = ""
+  @ViewState private var task = ""
+  @ViewState private var text = ""
+  @ViewState private var busy = false
+  @ViewState private var failure: String?
 
   var body: some View {
     SheetFrame(title: "Write a Letter", detail: "It arrives between turns. The session must accept letters.") {

@@ -66,13 +66,13 @@ struct ExternalSheet: View {
   let fleet: FleetStore
   let close: () -> Void
   let adopted: (String) -> Void
-  @State private var threads: [ExternalThread]?
-  @State private var omitted: Int64 = 0
-  @State private var filter = ""
-  @State private var selection: String?
-  @State private var history: API.ControlExternalHistoryOutput?
-  @State private var busy = false
-  @State private var failure: String?
+  @ViewState private var threads: [ExternalThread]?
+  @ViewState private var omitted: Int64 = 0
+  @ViewState private var filter = ""
+  @ViewState private var selection: String?
+  @ViewState private var history: API.ControlExternalHistoryOutput?
+  @ViewState private var busy = false
+  @ViewState private var failure: String?
 
   private var shown: [ExternalThread] {
     let words = filter.lowercased().split(separator: " ")

@@ -7,8 +7,8 @@ struct QuickLaunch: View {
   let start: (Launch) -> Void
   let back: () -> Void
   let more: () -> Void
-  @State private var query = ""
-  @State private var hovered: String?
+  @ViewState private var query = ""
+  @ViewState private var hovered: String?
   @FocusState private var typing: Bool
   @AppStorage("newSession.who") private var last = ""
 

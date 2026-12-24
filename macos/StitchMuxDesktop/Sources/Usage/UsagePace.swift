@@ -77,7 +77,7 @@ struct UsageHourCard: View {
   let measure: UsageLedger.Measure
   let fleet: FleetStore
   let open: (String) -> Void
-  @State private var showsAll = false
+  @ViewState private var showsAll = false
   private static let short = 5
 
   var body: some View {
@@ -132,7 +132,7 @@ private struct UsageSpenderRow: View {
   let whole: Double
   let measure: UsageLedger.Measure
   let open: (String) -> Void
-  @State private var isPointed = false
+  @ViewState private var isPointed = false
 
   var body: some View {
     // A long answer may take a few minutes and is counted when it is there.

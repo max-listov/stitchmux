@@ -4,8 +4,8 @@ import SwiftUI
 /// native runtime.
 struct PendingView: View {
   let conversation: Conversation
-  @State private var failure: String?
-  @State private var busy = false
+  @ViewState private var failure: String?
+  @ViewState private var busy = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -83,8 +83,8 @@ private struct RequestCard: View {
   let request: PendingRequest
   let busy: Bool
   let answer: (_ decision: API.Decision?, _ answers: [String: [String]]?) -> Void
-  @State private var chosen: [String: Set<String>] = [:]
-  @State private var typed: [String: String] = [:]
+  @ViewState private var chosen: [String: Set<String>] = [:]
+  @ViewState private var typed: [String: String] = [:]
 
   var body: some View {
     Card(title: title, symbol: request.kind == .approval ? "hand.raised.fill" : "questionmark.circle.fill") {

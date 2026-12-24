@@ -12,9 +12,9 @@ struct UsagePage: View {
   @AppStorage("usage.period") private var period = UsagePeriod.month
   @AppStorage("usage.measure") private var measure = UsageLedger.Measure.cost
   /// One machine, or nil for the whole fleet.
-  @State private var machine: String?
-  @State private var agent: String?
-  @State private var hovered: String?
+  @ViewState private var machine: String?
+  @ViewState private var agent: String?
+  @ViewState private var hovered: String?
 
   private struct Question: Equatable { let period: UsagePeriod; let machines: [String] }
   private var machines: [String] {

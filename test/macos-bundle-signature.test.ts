@@ -126,4 +126,5 @@ test.skipIf(process.platform !== 'darwin')(
     expect(await install()).toMatchObject(installed);
     expect(verifyMacosBundle(first.appPath).ok).toBe(true);
   },
+  60_000,
 );

@@ -36,7 +36,7 @@ struct GroupingMenu: View {
 struct PanelHeader: View {
   let group: SessionGroup
   let add: (() -> Void)?
-  @State private var hovering = false
+  @ViewState private var hovering = false
   var body: some View {
     HStack(spacing: 8) {
       if group.isPlace { ProjectIcon(project: group.project, face: group.face) } else if let agent = group.agent { AgentIcon(name: agent, size: 14) }
@@ -161,7 +161,7 @@ struct PanelQuestion: View {
 private struct PanelButton<Content: View>: View {
   let action: () -> Void
   @ViewBuilder let content: () -> Content
-  @State private var hovering = false
+  @ViewState private var hovering = false
   var body: some View {
     Button(action: action) { content().contentShape(.rect) }
       .buttonStyle(.plain)

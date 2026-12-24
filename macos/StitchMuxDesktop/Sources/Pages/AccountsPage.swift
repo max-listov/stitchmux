@@ -7,11 +7,11 @@ struct AccountsPage: View {
   let actions: SessionActions
   let navigation: Navigation
   let go: (Place) -> Void
-  @State private var profiles: [Profile] = []
-  @State private var probing = false
-  @State private var signingIn: Profile?
-  @State private var creating = false
-  @State private var naming: Profile?
+  @ViewState private var profiles: [Profile] = []
+  @ViewState private var probing = false
+  @ViewState private var signingIn: Profile?
+  @ViewState private var creating = false
+  @ViewState private var naming: Profile?
 
   var body: some View {
     Form {
@@ -160,9 +160,9 @@ struct RenameProfileSheet: View {
   let control: Control
   let profile: Profile
   let close: (_ changed: Bool) -> Void
-  @State private var name: String
-  @State private var label: String
-  @State private var failure: String?
+  @ViewState private var name: String
+  @ViewState private var label: String
+  @ViewState private var failure: String?
 
   init(control: Control, profile: Profile, close: @escaping (Bool) -> Void) {
     (self.control, self.profile, self.close) = (control, profile, close)
@@ -196,9 +196,9 @@ struct RenameProfileSheet: View {
 struct NewProfileSheet: View {
   let control: Control
   let close: (_ made: String?) -> Void
-  @State private var agent = API.HostProfileCreateInputAgent.claude
-  @State private var name = ""
-  @State private var failure: String?
+  @ViewState private var agent = API.HostProfileCreateInputAgent.claude
+  @ViewState private var name = ""
+  @ViewState private var failure: String?
   var body: some View {
     SheetFrame(title: "New Profile", detail: "A separate login with its own settings and limits.", width: 420) {
       Form {
@@ -227,10 +227,10 @@ struct SignInSheet: View {
   let control: Control
   let profile: Profile
   let close: () -> Void
-  @State private var state: SignIn?
-  @State private var code = ""
-  @State private var busy = false
-  @State private var failure: String?
+  @ViewState private var state: SignIn?
+  @ViewState private var code = ""
+  @ViewState private var busy = false
+  @ViewState private var failure: String?
 
   var body: some View {
     SheetFrame(title: "Sign In to \(AgentIcon.title(profile.agent.rawValue))", detail: "Profile “\(profile.name)”", width: 460) {

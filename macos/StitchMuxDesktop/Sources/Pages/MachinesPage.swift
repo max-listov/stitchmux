@@ -6,13 +6,13 @@ struct MachinesPage: View {
   let actions: SessionActions
   let notifier: Notifier
   let adopt: () -> Void
-  @State private var doctor: Doctor?
-  @State private var performance: API.ControlDaemonPerformanceOutput?
-  @State private var grants: [Grant] = []
-  @State private var requests: [GrantRequest] = []
-  @State private var opensAtLogin = LoginItem.isOn
-  @State private var showsVoice = VoiceStore.shared.isOn
-  @State private var updating = false
+  @ViewState private var doctor: Doctor?
+  @ViewState private var performance: API.ControlDaemonPerformanceOutput?
+  @ViewState private var grants: [Grant] = []
+  @ViewState private var requests: [GrantRequest] = []
+  @ViewState private var opensAtLogin = LoginItem.isOn
+  @ViewState private var showsVoice = VoiceStore.shared.isOn
+  @ViewState private var updating = false
 
   var body: some View {
     Form {

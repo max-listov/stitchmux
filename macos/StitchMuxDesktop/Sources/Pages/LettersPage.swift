@@ -4,9 +4,9 @@ import SwiftUI
 struct LettersPage: View {
   let fleet: FleetStore
   let open: (Place) -> Void
-  @State private var log: LetterLog
-  @State private var filter = ""
-  @State private var chosen: Pair?
+  @ViewState private var log: LetterLog
+  @ViewState private var filter = ""
+  @ViewState private var chosen: Pair?
 
   init(fleet: FleetStore, open: @escaping (Place) -> Void) {
     self.fleet = fleet
@@ -85,7 +85,7 @@ private struct CorrespondenceView: View {
   let log: LetterLog
   let fleet: FleetStore
   let open: (Place) -> Void
-  @State private var letters: Correspondence
+  @ViewState private var letters: Correspondence
 
   init(pair: Pair, log: LetterLog, fleet: FleetStore, open: @escaping (Place) -> Void) {
     (self.log, self.fleet, self.open) = (log, fleet, open)

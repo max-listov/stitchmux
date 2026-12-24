@@ -12,7 +12,7 @@
  *
  * The first two open their windows on a screen of their own that nobody sees (`../hidden-screen`).
  */
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import {
@@ -36,6 +36,14 @@ import { desktopSources, swiftFiles } from './sources.ts';
 const [command, value, option] = process.argv.slice(2);
 
 const CHECKOUT = join(import.meta.dir, '../..');
+
+/**
+ * Most people compile the app with the Command Line Tools, which leave out some of what Xcode brings. So
+ * it is compiled with them here too, unless the caller names other tools.
+ */
+const TOOLS = '/Library/Developer/CommandLineTools';
+if (processEnv.DEVELOPER_DIR === undefined && existsSync(join(TOOLS, 'usr/bin/swiftc')))
+  processEnv.DEVELOPER_DIR = TOOLS;
 
 /** Conversations with the rows they are shown as, one file for the app and the shared client. */
 const STEPS = join(import.meta.dir, '../../test/fixtures/conversation/steps.json');

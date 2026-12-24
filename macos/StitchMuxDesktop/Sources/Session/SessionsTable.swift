@@ -6,7 +6,7 @@ struct SessionsTable: View {
   @Bindable var navigation: Navigation
   let actions: SessionActions
   let go: (Place) -> Void
-  @State private var order = [KeyPathComparator(\Line.rank), KeyPathComparator(\Line.name)]
+  @ViewState private var order = [KeyPathComparator(\Line.rank), KeyPathComparator(\Line.name)]
 
   /// The columns as values that can be compared.
   struct Line: Identifiable {
