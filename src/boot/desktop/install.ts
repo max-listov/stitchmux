@@ -116,7 +116,8 @@ export async function desktopStatus(app = installedPath()): Promise<DesktopStatu
 
 /**
  * Compile the app and put it in place, replacing an older one. The running app quits only after the
- * new one is built and its signature checked, so a build that fails changes nothing.
+ * new one is built and its signature checked, so a build that fails changes nothing. When the new one
+ * does not get into place, the older one is back there, and it opens again if it was open.
  */
 export async function installDesktop(
   sources: DesktopSources,
@@ -134,19 +135,27 @@ export async function installDesktop(
     if (!check.ok) throw new Error(`The built app is not valid: ${check.error}`);
     const updated = (await appPids(app)).length > 0;
     await quit(app);
-    await installMacosAppBundle({
-      appPath: app,
-      bundleId: DESKTOP_APP.bundleId,
-      deps: {
-        build(staged) {
-          const copied = Bun.spawnSync(['/usr/bin/ditto', built, staged], {
-            stderr: 'pipe',
-          });
-          if (copied.exitCode !== 0) throw new Error(copied.stderr.toString().trim());
+    try {
+      await installMacosAppBundle({
+        appPath: app,
+        bundleId: DESKTOP_APP.bundleId,
+        deps: {
+          build(staged) {
+            const copied = Bun.spawnSync(['/usr/bin/ditto', built, staged], {
+              stderr: 'pipe',
+            });
+            if (copied.exitCode !== 0) throw new Error(copied.stderr.toString().trim());
+          },
+          verify: verifyDesktopApp,
         },
-        verify: verifyDesktopApp,
-      },
-    });
+      });
+    } catch (error) {
+      if (updated)
+        await runTool('/usr/bin/open', ['-g', app]).catch((failed: unknown) =>
+          log.warn({ msg: 'the older app did not open again', error: String(failed) }),
+        );
+      throw error;
+    }
     // An update does not come between a person and their work: the app starts behind it.
     if (options.open !== false)
       await runTool(

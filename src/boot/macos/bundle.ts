@@ -120,11 +120,18 @@ export function findDeveloperId(
   return match?.[1] ?? null;
 }
 
-/** Resolve signing identity: explicit option → STITCHMUX_SIGNING_IDENTITY env → Developer ID lookup. */
+/** What `codesign` calls a signature made without a certificate, which holds on this Mac alone. */
+const THIS_MAC = '-';
+
+/**
+ * The identity that signs `stitchmux.app`: an explicit one, the one of STITCHMUX_SIGNING_IDENTITY, the
+ * Developer ID of the keychain, or null for a signature of this Mac alone. A keychain that cannot be
+ * read throws: that is not a Mac without a certificate.
+ */
 function resolveSigningIdentity(explicit?: string | null): string | null {
   if (explicit !== undefined) return explicit;
   const fromEnv = processEnv.STITCHMUX_SIGNING_IDENTITY?.trim();
-  if (fromEnv) return fromEnv;
+  if (fromEnv) return fromEnv === THIS_MAC ? null : fromEnv;
   return findDeveloperId();
 }
 
@@ -135,7 +142,13 @@ export function resolveMacosBundleId(explicit?: string): string {
   return fromEnv || MACOS_DEFAULT_BUNDLE_ID;
 }
 
-/** Verify an installed `.app` bundle's code signature and extract its signing metadata. */
+const isDeveloperId = (authority: string | null): boolean =>
+  authority?.startsWith('Developer ID Application:') === true;
+
+/**
+ * Verify the signature of a bundle and say whose it is. It is a Developer ID's, or one made on this Mac,
+ * which has no authority. What the signature names is told of a broken one too.
+ */
 export function verifyMacosBundle(appPath: string): MacosBundleVerification {
   if (!existsSync(appPath)) {
     return {
@@ -147,43 +160,37 @@ export function verifyMacosBundle(appPath: string): MacosBundleVerification {
       error: 'bundle missing',
     };
   }
-  const verify = Bun.spawnSync(['codesign', '--verify', '--strict', appPath], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  if (verify.exitCode !== 0) {
-    const err =
-      verify.stderr.toString().trim() || `codesign --verify exit ${verify.exitCode}`;
-    return {
-      ok: false,
-      bundleId: null,
-      displayName: readBundleDisplayName(appPath),
-      authority: null,
-      teamId: null,
-      error: err,
-    };
-  }
   const detail = Bun.spawnSync(['codesign', '-dvv', appPath], {
     stdout: 'pipe',
     stderr: 'pipe',
   });
   const text = detail.stderr.toString();
-  const bundleId = /^Identifier=(.+)$/m.exec(text)?.[1]?.trim() ?? null;
-  const authority = /^Authority=(.+)$/m.exec(text)?.[1]?.trim() ?? null;
-  const teamId = /^TeamIdentifier=(.+)$/m.exec(text)?.[1]?.trim() ?? null;
-  const displayName = readBundleDisplayName(appPath);
-  const isDeveloperId = authority?.startsWith('Developer ID Application:') === true;
-  if (!isDeveloperId || !teamId || teamId === 'not set') {
+  const team = /^TeamIdentifier=(.+)$/m.exec(text)?.[1]?.trim();
+  const signed = {
+    bundleId: /^Identifier=(.+)$/m.exec(text)?.[1]?.trim() ?? null,
+    displayName: readBundleDisplayName(appPath),
+    authority: /^Authority=(.+)$/m.exec(text)?.[1]?.trim() ?? null,
+    teamId: team === undefined || team === 'not set' ? null : team,
+  };
+  const verify = Bun.spawnSync(['codesign', '--verify', '--strict', appPath], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  if (verify.exitCode !== 0) {
+    const error =
+      verify.stderr.toString().trim() || `codesign --verify exit ${verify.exitCode}`;
+    return { ok: false, ...signed, error };
+  }
+  const byDeveloper = isDeveloperId(signed.authority) && signed.teamId !== null;
+  const byThisMac = signed.authority === null && /^Signature=adhoc$/m.test(text);
+  if (!byDeveloper && !byThisMac) {
     return {
       ok: false,
-      bundleId,
-      displayName,
-      authority,
-      teamId,
-      error: `bundle is not signed with Developer ID Application (authority=${authority ?? 'none'}, team=${teamId ?? 'none'})`,
+      ...signed,
+      error: `bundle is signed neither with Developer ID Application nor for this Mac (authority=${signed.authority ?? 'none'}, team=${signed.teamId ?? 'none'})`,
     };
   }
-  return { ok: true, bundleId, displayName, authority, teamId, error: null };
+  return { ok: true, ...signed, error: null };
 }
 
 interface SignedBundleOptions {
@@ -193,22 +200,12 @@ interface SignedBundleOptions {
   extraCFlags?: string[];
 }
 
-/** Build and Developer-ID-sign a `stitchmux.app` candidate at `destinationApp` (fail-closed). */
+/** Build a `stitchmux.app` candidate at `destinationApp` and sign it, for this Mac alone without an identity. */
 export function buildSignedMacosBundle(
   destinationApp: string,
   options: SignedBundleOptions = {},
 ): void {
-  const identity = resolveSigningIdentity(options.identity);
-  if (!identity) {
-    throw new Error(
-      'codesign refused (fail-closed): Developer ID Application identity not found in keychain',
-    );
-  }
-  if (identity === '-') {
-    throw new Error(
-      'codesign refused (fail-closed): ad-hoc signing is not permitted for stitchmux.app',
-    );
-  }
+  const identity = resolveSigningIdentity(options.identity) ?? THIS_MAC;
   const contents = join(destinationApp, 'Contents');
   const macosDir = join(contents, 'MacOS');
   const resourcesDir = join(contents, 'Resources');
@@ -324,7 +321,33 @@ export async function installMacosAppBundle(
   };
 }
 
-/** Keep a valid installed `stitchmux.app` untouched unless missing, invalid, outdated display name, or `--force`. */
+/**
+ * What `stitchmux install` does with the bundle it finds: keep it, or sign a new one with `identity`.
+ *
+ * macOS remembers what a person allowed by the signature. So a valid bundle stays as it is, one signed
+ * for this Mac alone gives way to a Developer ID once there is one, and never the other way round.
+ */
+export function macosBundleStep(
+  found: MacosBundleVerification,
+  want: { bundleId: string; force: boolean },
+  signingIdentity: () => string | null,
+): 'keep' | { identity: string | null } {
+  const isWanted = found.ok && found.bundleId === want.bundleId && !want.force;
+  const byDeveloper = isDeveloperId(found.authority);
+  if (isWanted && byDeveloper && found.displayName === MACOS_APP_DISPLAY_NAME)
+    return 'keep';
+  const identity = signingIdentity();
+  if (identity !== null) return { identity };
+  if (isWanted) return 'keep';
+  if (byDeveloper) {
+    throw new Error(
+      `stitchmux.app is signed by '${found.authority}', and this Mac has no such certificate now. Signed again without it, the app would lose every permission macOS gave it. Bring the certificate back, or remove the app and run 'stitchmux install' again.`,
+    );
+  }
+  return { identity: null };
+}
+
+/** Bring `stitchmux.app` to what `macosBundleStep` decides. */
 export async function ensureMacosAppBundle(
   options: {
     home?: string;
@@ -338,26 +361,21 @@ export async function ensureMacosAppBundle(
   const home = options.home ?? HOME;
   const installed = options.appPath ?? macosAppPath(home);
   const launcher = join(installed, 'Contents', 'MacOS', MACOS_LAUNCHER_NAME);
-  const expectedBundleId = resolveMacosBundleId(options.bundleId);
-  if (options.force !== true && existsSync(launcher)) {
-    const verified = verifyMacosBundle(installed);
-    const displayCurrent = verified.displayName === MACOS_APP_DISPLAY_NAME;
-    if (
-      verified.ok &&
-      verified.bundleId === expectedBundleId &&
-      (displayCurrent || resolveSigningIdentity(options.identity) === null)
-    ) {
-      return {
-        state: 'current',
-        appPath: installed,
-        launcherPath: launcher,
-        bundleId: verified.bundleId,
-        authority: verified.authority,
-        teamId: verified.teamId,
-      };
-    }
-  }
-  return installMacosAppBundle(options);
+  const bundleId = resolveMacosBundleId(options.bundleId);
+  const found = verifyMacosBundle(installed);
+  const step = macosBundleStep(found, { bundleId, force: options.force === true }, () =>
+    resolveSigningIdentity(options.identity),
+  );
+  if (step !== 'keep')
+    return installMacosAppBundle({ ...options, identity: step.identity });
+  return {
+    state: 'current',
+    appPath: installed,
+    launcherPath: launcher,
+    bundleId,
+    authority: found.authority,
+    teamId: found.teamId,
+  };
 }
 
 /** Query Darwin's responsible PID for `pid` via `responsibility_get_pid_responsible_for_pid`. */

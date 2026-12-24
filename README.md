@@ -53,8 +53,8 @@ version working. For a machine without a network, download the files of a releas
 what it needs from `@stitchmux/client/product`
 ([installation.md](docs/architecture/installation.md)).
 
-Requires macOS (launchd) or Linux (systemd) and `tmux`. Single-machine installations work standalone
-and do not require SSH fleet config or StitchWire.
+Requires `tmux`, and macOS (launchd, with the Command Line Tools) or Linux (systemd). Single-machine
+installations work standalone and do not require SSH fleet config or StitchWire.
 
 ### The macOS app
 

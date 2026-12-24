@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,7 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compilerProblem, swiftProblem } from '../src/boot/desktop/build.ts';
+import * as build from '../src/boot/desktop/build.ts';
 import { DESKTOP_APP } from '../src/boot/desktop/identity.ts';
 import {
   desktopStatus,
@@ -25,7 +26,14 @@ const mac = process.platform === 'darwin';
 const program = {
   files: { 'Main.swift': '@main enum Main { static func main() {} }\n' },
 };
-const problem = await compilerProblem();
+/** One that stays, as an app that is open does, and shows nothing. */
+const open = {
+  files: {
+    'Main.swift':
+      'import Darwin\n@main enum Main { static func main() { sleep(120) } }\n',
+  },
+};
+const problem = await build.compilerProblem();
 if (problem !== null)
   console.warn(`desktop-app.test.ts does not build the app: ${problem}`);
 
@@ -93,31 +101,57 @@ describe.skipIf(!mac)('the optional app', () => {
     expect(existsSync(app)).toBe(false);
   });
 
-  test.skipIf(problem !== null)(
-    'an installed app replaces the older one and carries the version of this StitchMux',
-    async () => {
-      plant(plist(DESKTOP_APP.bundleId));
-      // A signature of this Mac's own: no keychain is asked.
-      const chosen = process.env.STITCHMUX_SIGNING_IDENTITY;
+  describe.skipIf(problem !== null)('compiled here', () => {
+    // A signature of this Mac's own: no keychain is asked.
+    const chosen = process.env.STITCHMUX_SIGNING_IDENTITY;
+    beforeEach(() => {
       process.env.STITCHMUX_SIGNING_IDENTITY = '-';
+    });
+    afterEach(() => {
+      if (chosen === undefined) delete process.env.STITCHMUX_SIGNING_IDENTITY;
+      else process.env.STITCHMUX_SIGNING_IDENTITY = chosen;
+    });
+
+    test('an installed app replaces the older one and carries the version of this StitchMux', async () => {
+      plant(plist(DESKTOP_APP.bundleId));
+      expect(await installDesktop(program, { app, open: false })).toEqual({
+        installed: true,
+        version: VERSION,
+        running: false,
+        path: app,
+      });
+    }, 120_000);
+
+    test('an open app is open again when the new one does not get into place', async () => {
+      await installDesktop(open, { app, open: false });
+      const executable = join(app, 'Contents', 'MacOS', DESKTOP_APP.executable);
+      const before = readFileSync(executable);
+      const running = Bun.spawn([executable]);
+      const opened: string[][] = [];
+      const { runTool } = build;
+      const tool = spyOn(build, 'runTool').mockImplementation(async (command, args) => {
+        if (command !== '/usr/bin/open') return runTool(command, args);
+        opened.push(args);
+        return '';
+      });
+      // Nothing can be put into this folder, and nothing taken out of it.
+      chmodSync(folder, 0o555);
       try {
-        expect(await installDesktop(program, { app, open: false })).toEqual({
-          installed: true,
-          version: VERSION,
-          running: false,
-          path: app,
-        });
+        await expect(installDesktop(program, { app })).rejects.toThrow(app);
+        expect(await running.exited).not.toBe(0);
+        expect(opened).toEqual([['-g', app]]);
+        expect(readFileSync(executable).equals(before)).toBe(true);
       } finally {
-        if (chosen === undefined) delete process.env.STITCHMUX_SIGNING_IDENTITY;
-        else process.env.STITCHMUX_SIGNING_IDENTITY = chosen;
+        chmodSync(folder, 0o755);
+        tool.mockRestore();
+        running.kill();
       }
-    },
-    120_000,
-  );
+    }, 240_000);
+  });
 
   test('Swift 6.2 is the oldest compiler that will do, and an older one is named', () => {
     const named = (version: string) =>
-      swiftProblem(
+      build.swiftProblem(
         `swift-driver version: 1.1 Apple Swift version ${version} (swiftlang)`,
       );
     expect(named('6.2')).toBeNull();
@@ -125,7 +159,7 @@ describe.skipIf(!mac)('the optional app', () => {
     expect(named('7.0')).toBeNull();
     expect(named('6.1.2')).toContain('this Mac has 6.1');
     expect(named('5.10')).toContain('this Mac has 5.10');
-    expect(swiftProblem('no such thing')).toContain('did not name its version');
+    expect(build.swiftProblem('no such thing')).toContain('did not name its version');
   });
 
   test('a checkout has no packaged sources and names the command that has them', async () => {

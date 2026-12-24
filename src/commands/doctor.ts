@@ -209,7 +209,9 @@ export function doctorText(r: DoctorReport): string[] {
           `macos app: PROBLEM — ${app.path} (display name '${app.displayName}', expected '${MACOS_APP_DISPLAY_NAME}'; run 'stitchmux install')`,
         );
       } else {
-        say(`macos app: ${app.path} (ok, ${app.bundleId ?? 'verified'})`);
+        say(
+          `macos app: ${app.path} (ok, ${app.bundleId ?? 'verified'}${app.authority === null ? ', signed for this Mac alone' : ''})`,
+        );
       }
     } else {
       say(`macos app: PROBLEM — ${app.path} (${app.error ?? 'unverified'})`);
