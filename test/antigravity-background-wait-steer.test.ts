@@ -2,6 +2,7 @@ import { expect, spyOn, test } from 'bun:test';
 import {
   appendFileSync,
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -41,6 +42,32 @@ import { writeLaunchStamp } from '../src/session/status.ts';
 import { antigravityFixture } from './fixtures/antigravity.ts';
 
 const rawDelta = { source: 'acp', type: 'session/update' };
+
+/** What the stand-in agent does with every prompt: it notes it, and holds a step until the test lets it go on. */
+const agentPrelude = (stateFile: string) => `    appendFileSync(${JSON.stringify(stateFile)}, JSON.stringify({ event: 'prompt', text }) + '\\n');
+    const whenReleased = (step, run) => {
+      const wait = setInterval(() => {
+        if (!existsSync(${JSON.stringify(stateFile)} + '.' + step)) return;
+        clearInterval(wait);
+        run();
+      }, 5);
+    };
+`;
+const release = (stateFile: string, step: string): void =>
+  writeFileSync(`${stateFile}.${step}`, '');
+
+/** A real agent writes its steps after it got the message, so a test writes them after this. */
+const prompted = (stateFile: string, text: string): boolean =>
+  existsSync(stateFile) && readFileSync(stateFile, 'utf8').includes(text);
+
+/** Ticks until it is seen. The bound is for a hang, not for a slow machine. */
+async function tickUntil(owner: AntigravityOwner, seen: () => boolean): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (!seen() && Date.now() < deadline) {
+    await owner.tick();
+    await Bun.sleep(20);
+  }
+}
 
 test('AntigravityBackgroundWaitTracker enforces fail-closed positive and negative controls with transcript.jsonl', () => {
   const dir = mkdtempSync(join(tmpdir(), 'stitchmux-bg-wait-'));
@@ -189,11 +216,9 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
   const original = readFileSync(f.binPath, 'utf8');
   const patched = original.replace(
     `    if (text.includes('HOLD_FOR_CANCEL')) {`,
-    `    if (text.includes('WAIT_BACKGROUND_HOLD')) {
-      const statePath = ${JSON.stringify(stateFile)};
+    `${agentPrelude(stateFile)}    if (text.includes('WAIT_BACKGROUND_HOLD')) {
       if (!state.bgPrompts) state.bgPrompts = [];
       state.bgPrompts.push(id);
-      appendFileSync(statePath, JSON.stringify({ event: 'prompt', text }) + '\\n');
       send({
         jsonrpc: '2.0',
         method: 'session/update',
@@ -223,8 +248,6 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
       return;
     }
     if (text.includes('CONCURRENT_USER_FOLLOWUP')) {
-      const statePath = ${JSON.stringify(stateFile)};
-      appendFileSync(statePath, JSON.stringify({ event: 'prompt', text }) + '\\n');
       // Mirror agy acp 1.5.27: immediately settle superseded prompt #1 with end_turn.
       if (state.bgPrompts && state.bgPrompts.length > 0) {
         const supersededId = state.bgPrompts.shift();
@@ -243,8 +266,8 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
           },
         },
       });
-      // After answering user immediately, let the background wait complete and wake the lead.
-      setTimeout(() => {
+      // After answering the user at once, the background wait completes and wakes the lead.
+      whenReleased('timer', () => {
         send({
           jsonrpc: '2.0',
           method: 'session/update',
@@ -272,7 +295,7 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
         if (finalId !== undefined) {
           send({ jsonrpc: '2.0', id: finalId, result: { stopReason: 'end_turn' } });
         }
-      }, 320);
+      });
       return;
     }
     if (text.includes('SYNC_TOOL_NO_REPLY')) {
@@ -290,7 +313,7 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
           },
         },
       });
-      setTimeout(() => {
+      whenReleased('sync-tool', () => {
         send({
           jsonrpc: '2.0',
           method: 'session/update',
@@ -316,7 +339,7 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
           },
         });
         send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
-      }, 260);
+      });
       return;
     }
     if (text.includes('REFUSE_STEER_HOLD')) {
@@ -414,12 +437,10 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
     await owner.tick();
 
     // Wait until M1 text arrives while ACP session/prompt stays open.
-    for (let i = 0; i < 60; i++) {
+    await tickUntil(owner, () => {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      if (snap?.scheduledWaits?.some((w) => w.callId === 'sched-wait-1')) break;
-      await owner.tick();
-      await Bun.sleep(20);
-    }
+      return snap?.scheduledWaits?.some((w) => w.callId === 'sched-wait-1') === true;
+    });
 
     // Before transcript records PLANNER_RESPONSE DONE, session must stay working (fail-closed).
     await Bun.sleep(110);
@@ -432,13 +453,12 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
       transcriptPath,
       `${JSON.stringify({ step_index: 1, type: 'USER_INPUT', status: 'DONE', content: 'WAIT_BACKGROUND_HOLD' })}\n${JSON.stringify({ step_index: 2, type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Waiting for background worker...' })}\n`,
     );
-    let parkedSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-    for (let i = 0; i < 40; i++) {
-      await owner.tick();
-      parkedSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      if (parkedSnap?.state === 'idle' && parkedSnap.turn?.status === 'completed') break;
-      await Bun.sleep(20);
-    }
+    const parked = () => {
+      const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
+      return snap?.state === 'idle' && snap.turn?.status === 'completed';
+    };
+    await tickUntil(owner, parked);
+    const parkedSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
     expect(parkedSnap?.state).toBe('idle');
     expect(parkedSnap?.turn?.status).toBe('completed');
     expect(parkedSnap?.scheduledWaits?.[0]).toMatchObject({
@@ -454,51 +474,33 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
     expect(await deliverOnce()).toBe(1);
     await owner.tick();
 
-    let sawSteerReply = false;
-    for (let i = 0; i < 60; i++) {
+    const said = (text: string) => {
       const feed = readContent(f.m, admitted);
-      const allRecords = [...(feed?.baseline ?? []), ...(feed?.records ?? [])];
-      if (allRecords.some((r) => r.text?.includes('STEER_REPLY_OK'))) {
-        sawSteerReply = true;
-        break;
-      }
-      await owner.tick();
-      await Bun.sleep(20);
-    }
-    expect(sawSteerReply).toBe(true);
+      return [...(feed?.baseline ?? []), ...(feed?.records ?? [])].some((r) =>
+        r.text?.includes(text),
+      );
+    };
+    await tickUntil(owner, () => said('STEER_REPLY_OK'));
+    expect(said('STEER_REPLY_OK')).toBe(true);
 
     // Mark M2's PLANNER_RESPONSE DONE so M2 parks back to idle before the timer wakes the lead.
     appendFileSync(
       transcriptPath,
       `${JSON.stringify({ step_index: 3, type: 'USER_INPUT', status: 'DONE', content: 'CONCURRENT_USER_FOLLOWUP' })}\n${JSON.stringify({ step_index: 4, type: 'PLANNER_RESPONSE', status: 'DONE', content: 'STEER_REPLY_OK' })}\n`,
     );
-    let m2ParkedSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-    for (let i = 0; i < 40; i++) {
-      await owner.tick();
-      m2ParkedSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      if (m2ParkedSnap?.state === 'idle' && m2ParkedSnap.turn?.status === 'completed')
-        break;
-      await Bun.sleep(20);
-    }
-    expect(m2ParkedSnap?.state).toBe('idle');
+    await tickUntil(owner, parked);
+    expect(parked()).toBe(true);
 
     // 3. Background schedule finishes and wakes the lead inside the same ACP prompt -> autonomous turn.
-    let finalSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-    for (let i = 0; i < 80; i++) {
-      await owner.tick();
-      finalSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      const feed = readContent(f.m, admitted);
-      const allRecords = [...(feed?.baseline ?? []), ...(feed?.records ?? [])];
-      if (
-        finalSnap?.state === 'idle' &&
-        finalSnap.turn?.autonomous === true &&
-        finalSnap.turn.status === 'completed' &&
-        allRecords.some((r) => r.text?.includes('WAKEUP_REPLY_OK'))
-      ) {
-        break;
-      }
-      await Bun.sleep(25);
-    }
+    release(stateFile, 'timer');
+    await tickUntil(
+      owner,
+      () =>
+        parked() &&
+        readManagedRuntimeStatus(f.m, admitted).snapshot?.turn?.autonomous === true &&
+        said('WAKEUP_REPLY_OK'),
+    );
+    const finalSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
     expect(finalSnap?.state).toBe('idle');
     expect(finalSnap?.turn).toMatchObject({
       status: 'completed',
@@ -529,7 +531,7 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
     const m3 = buildEnvelope(sender, target, 'SYNC_TOOL_NO_REPLY', { defer: false });
     await appendMessageOnce(f.m, m3);
     expect(await deliverOnce()).toBe(1);
-    await owner.tick();
+    await tickUntil(owner, () => prompted(stateFile, 'SYNC_TOOL_NO_REPLY'));
     appendFileSync(
       transcriptPath,
       `${JSON.stringify({ step_index: 5, type: 'USER_INPUT', status: 'DONE', content: 'SYNC_TOOL_NO_REPLY' })}\n${JSON.stringify({ step_index: 6, type: 'GENERIC', status: 'RUNNING', content: 'running' })}\n`,
@@ -538,29 +540,22 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
     await owner.tick();
     expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.state).toBe('working');
 
-    for (let i = 0; i < 60; i++) {
-      await owner.tick();
-      if (readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'idle') break;
-      await Bun.sleep(20);
-    }
-    expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.state).toBe('idle');
+    release(stateFile, 'sync-tool');
+    await tickUntil(owner, parked);
+    expect(parked()).toBe(true);
 
     // 5. Negative control: incompatible ACP agent refusing concurrent steer settles the message as failed
     // cleanly instead of wedging input.json.
     const m4 = buildEnvelope(sender, target, 'REFUSE_STEER_HOLD', { defer: false });
     await appendMessageOnce(f.m, m4);
     expect(await deliverOnce()).toBe(1);
-    await owner.tick();
+    await tickUntil(owner, () => prompted(stateFile, 'REFUSE_STEER_HOLD'));
     appendFileSync(
       transcriptPath,
       `${JSON.stringify({ step_index: 7, type: 'USER_INPUT', status: 'DONE', content: 'REFUSE_STEER_HOLD' })}\n${JSON.stringify({ step_index: 8, type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Waiting before refusal...' })}\n`,
     );
-    for (let i = 0; i < 40; i++) {
-      await owner.tick();
-      if (readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'idle') break;
-      await Bun.sleep(20);
-    }
-    expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.state).toBe('idle');
+    await tickUntil(owner, parked);
+    expect(parked()).toBe(true);
 
     const refused = buildEnvelope(sender, target, 'TRIGGER_STEER_REFUSAL', {
       defer: true,
@@ -588,14 +583,10 @@ test('AntigravityOwner opens input while waiting on background work, delivers de
     try {
       await owner.tick();
 
-      let refusedSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      for (let i = 0; i < 60; i++) {
-        await owner.tick();
-        refusedSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-        if (refusedSnap?.turn?.status === 'failed') break;
-        await Bun.sleep(20);
-      }
-      expect(refusedSnap?.turn?.status).toBe('failed');
+      const failed = () =>
+        readManagedRuntimeStatus(f.m, admitted).snapshot?.turn?.status === 'failed';
+      await tickUntil(owner, failed);
+      expect(failed()).toBe(true);
       expect(readRuntimeInput(f.m, admitted)?.terminal).toBe('failed');
       expect(readRuntimeInput(f.m, admitted)?.messageId).toBe(refused.id);
       expect(overlapped).toBe(false);
@@ -719,11 +710,9 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
   const original = readFileSync(f.binPath, 'utf8');
   const patched = original.replace(
     `    if (text.includes('HOLD_FOR_CANCEL')) {`,
-    `    if (text.includes('BG_RUN_COMMAND_HOLD')) {
-      const statePath = ${JSON.stringify(stateFile)};
+    `${agentPrelude(stateFile)}    if (text.includes('BG_RUN_COMMAND_HOLD')) {
       if (!state.bgPrompts) state.bgPrompts = [];
       state.bgPrompts.push(id);
-      appendFileSync(statePath, JSON.stringify({ event: 'prompt', text }) + '\\n');
       // Mirror agy acp 1.5.27: run_command stays open in ACP while background task executes.
       send({
         jsonrpc: '2.0',
@@ -753,8 +742,6 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
       return;
     }
     if (text.includes('STEER_DURING_BG_CMD')) {
-      const statePath = ${JSON.stringify(stateFile)};
-      appendFileSync(statePath, JSON.stringify({ event: 'prompt', text }) + '\\n');
       if (state.bgPrompts && state.bgPrompts.length > 0) {
         const supersededId = state.bgPrompts.shift();
         send({ jsonrpc: '2.0', id: supersededId, result: { stopReason: 'end_turn' } });
@@ -820,7 +807,7 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
           },
         },
       });
-      setTimeout(() => {
+      whenReleased('sync-command', () => {
         send({
           jsonrpc: '2.0',
           method: 'session/update',
@@ -835,7 +822,7 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
           },
         });
         send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
-      }, 300);
+      });
       return;
     }
     if (text.includes('HOLD_FOR_CANCEL')) {`,
@@ -893,7 +880,7 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
     });
     await appendMessageOnce(f.m, mSync);
     expect(await deliverOnce()).toBe(1);
-    await owner.tick();
+    await tickUntil(owner, () => prompted(stateFile, 'SYNC_CMD_WITH_TEXT_HOLD'));
     appendFileSync(
       transcriptPath,
       `${JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', status: 'DONE', tool_calls: [{ id: 'sync-fg-1', name: 'run_command', args: { CommandLine: '"sleep 2"' } }] })}\n` +
@@ -905,12 +892,11 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
     expect(duringSync?.state).toBe('working');
     expect(duringSync?.backgroundTasks ?? []).toEqual([]);
 
-    for (let i = 0; i < 60; i++) {
-      await owner.tick();
-      if (readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'idle') break;
-      await Bun.sleep(20);
-    }
-    expect(readManagedRuntimeStatus(f.m, admitted).snapshot?.state).toBe('idle');
+    const idle = () =>
+      readManagedRuntimeStatus(f.m, admitted).snapshot?.state === 'idle';
+    release(stateFile, 'sync-command');
+    await tickUntil(owner, idle);
+    expect(idle()).toBe(true);
 
     // 2. Positive control: run_command transitions to background via transcript.jsonl GENERIC DONE
     //    while ACP keeps tool_call open -> backgroundTasks shows running, state enters idle,
@@ -918,7 +904,7 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
     const mBg = buildEnvelope(sender, target, 'BG_RUN_COMMAND_HOLD', { defer: false });
     await appendMessageOnce(f.m, mBg);
     expect(await deliverOnce()).toBe(1);
-    await owner.tick();
+    await tickUntil(owner, () => prompted(stateFile, 'BG_RUN_COMMAND_HOLD'));
 
     const expectedTaskId = `${ownId}/task-2256`;
     appendFileSync(
@@ -929,13 +915,8 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
         `${JSON.stringify({ step_index: 6, type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Running bun run check in background...' })}\n`,
     );
 
-    let parkedSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-    for (let i = 0; i < 50; i++) {
-      await owner.tick();
-      parkedSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      if (parkedSnap?.state === 'idle') break;
-      await Bun.sleep(25);
-    }
+    await tickUntil(owner, idle);
+    const parkedSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
     expect(parkedSnap?.state).toBe('idle');
     expect(parkedSnap?.backgroundTasks).toHaveLength(1);
     expect(parkedSnap?.backgroundTasks?.[0]).toMatchObject({
@@ -977,20 +958,13 @@ test('AntigravityOwner detects backgrounded run_command from transcript.jsonl, o
       `${JSON.stringify({ step_index: 7, type: 'SYSTEM_MESSAGE', status: 'DONE', content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-10T08:47:47Z sender=${expectedTaskId} priority=MESSAGE_PRIORITY_HIGH content=Task id "${expectedTaskId}" finished with result:\nCommand exited with code 0.\n</SYSTEM_MESSAGE>` })}\n`,
     );
 
-    let finalSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-    for (let i = 0; i < 60; i++) {
-      await owner.tick();
-      finalSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      if (
-        finalSnap?.state === 'idle' &&
-        finalSnap.backgroundTasks?.some(
-          (t) => t.callId === 'bg-cmd-1' && t.state === 'exited',
-        )
-      ) {
-        break;
-      }
-      await Bun.sleep(25);
-    }
+    await tickUntil(owner, () => {
+      const tasks = readManagedRuntimeStatus(f.m, admitted).snapshot?.backgroundTasks;
+      return (
+        idle() && tasks?.some((t) => t.callId === 'bg-cmd-1' && t.state === 'exited') === true
+      );
+    });
+    const finalSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
     expect(finalSnap?.state).toBe('idle');
     expect(finalSnap?.backgroundTasks?.[0]).toMatchObject({
       callId: 'bg-cmd-1',
