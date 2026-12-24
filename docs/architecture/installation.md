@@ -70,10 +70,25 @@ With `--json` the last line of stdout is `{tool, action, fromVersion, toVersion}
 
 Installation asks nothing and needs no name. `stitchmux install [name]` does the rest: it writes
 `machine.json` with the name, by default the host's own, follows the published releases, starts the
-daemon at every login, and brings StitchWire when the machine has none
-(`src/release/stitchwire.ts`). An installed StitchWire is left at its version. When it cannot be
-brought, the command says why and goes on: a machine that is alone needs none, and a new StitchWire
-connects to nothing before `stitchwire enroll`.
+daemon, and brings StitchWire when the machine has none (`src/release/stitchwire.ts`). An installed
+StitchWire is left at its version. When it cannot be brought, the command says why and goes on: a
+machine that is alone needs none, and a new StitchWire connects to nothing before `stitchwire enroll`.
+
+The command is `~/.local/bin/stitchmux`. Where that folder is not on `PATH`, `stitchmux install` ends with
+the line for the person's own shell that puts it there (`src/boot/shellPath.ts`); StitchMux does not
+write into the files of a shell.
+
+| Who installs it | What keeps the daemon | When it starts |
+|---|---|---|
+| anyone on macOS | launchd, `~/Library/LaunchAgents` | at login |
+| root on Linux | the systemd of the machine, `/etc/systemd/system` | with the machine |
+| another user on Linux | their own systemd, `~/.config/systemd/user` | with the machine |
+
+A user's own systemd ends at their last logout, and everything it keeps ends with it. So
+`stitchmux install` allows it to stay (`loginctl enable-linger`), which a user may do for themselves; on a
+machine that refuses, it names the command for an administrator and the daemon runs while the user is
+logged in. `stitchmux uninstall` leaves it allowed, because something else may rely on it. Which systemd
+is asked is decided in one place, `src/boot/systemd.ts`.
 
 A machine on 0.110 or older reads a file releases no longer carry. Run `install.sh` on it once; its
 `machine.json` stays as it is, because a release is read by the files beside the address it names.

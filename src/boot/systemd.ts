@@ -3,7 +3,7 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import type { SystemdScope } from 'stitchkit/service-host';
 import { processEnv } from '../env.ts';
-import { HOME, PLATFORM, UID } from '../util/home.ts';
+import { HOME, UID } from '../util/home.ts';
 import { run } from '../util/spawn.ts';
 
 /**
@@ -23,8 +23,15 @@ export const systemdUnitPath = (
     ? `/etc/systemd/system/${label}`
     : join(home, '.config', 'systemd', 'user', label);
 
-// The folder their systemd listens in: a login names it, a shell opened by `su` or `sudo -u` does not.
-if (PLATFORM === 'linux' && UID !== 0) processEnv.XDG_RUNTIME_DIR ??= `/run/user/${UID}`;
+/**
+ * Name the folder their systemd listens in. A login names it; a shell opened by `sudo -u` names none, and
+ * one opened by `su` the folder of whoever typed it.
+ */
+function nameRuntimeFolder(): void {
+  const own = `/run/user/${UID}`;
+  if (UID !== 0 && existsSync(own)) processEnv.XDG_RUNTIME_DIR = own;
+}
+nameRuntimeFolder();
 
 /** `systemctl` that speaks to it. */
 export const systemctl = (
@@ -56,6 +63,7 @@ export async function reachSystemd(scope: SystemdScope = systemdScope()): Promis
     );
   const deadline = Date.now() + START_MS;
   for (;;) {
+    nameRuntimeFolder();
     const answer = await run(systemctl(['show', '--property=Version'], scope));
     if (answer.code === 0) return;
     if (Date.now() >= deadline)

@@ -37,11 +37,12 @@ missing; the second sets this machine up:
 
 ```bash
 curl -fsSL https://github.com/max-listov/stitchmux/releases/latest/download/install.sh | bash
-stitchmux install
+~/.local/bin/stitchmux install
 ```
 
 `stitchmux install` names the machine after its host, starts the self-updating daemon, and brings
-[StitchWire](https://github.com/max-listov/stitchwire) when the machine has none. Give another name as
+[StitchWire](https://github.com/max-listov/stitchwire) when the machine has none. In a terminal that does
+not find `stitchmux` by its name, it ends with the line that fixes this. Give another name as
 `stitchmux install laptop`. The name is part of every session's Remote Control identity, so a machine
 that has one keeps it, and a rename is refused.
 
@@ -53,8 +54,9 @@ version working. For a machine without a network, download the files of a releas
 what it needs from `@stitchmux/client/product`
 ([installation.md](docs/architecture/installation.md)).
 
-Requires `tmux`, and macOS (launchd, with the Command Line Tools) or Linux (systemd). Single-machine
-installations work standalone and do not require SSH fleet config or StitchWire.
+Requires `tmux`, and macOS (launchd, with the Command Line Tools) or Linux (systemd). No administrator
+is needed: the daemon is a service of the user who installs it, and of the machine for root on Linux.
+Single-machine installations work standalone and do not require SSH fleet config or StitchWire.
 
 ### The macOS app
 
