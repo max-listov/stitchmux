@@ -29,7 +29,10 @@ test('callback CPU is counted once across overlapping async scopes and synchrono
       profile.run('control/b', async () => {
         busy(15);
         await Bun.sleep(1);
-        profile.run('control/nested', () => busy(15));
+        measureCpu(() => {
+          busy(15);
+          profile.run('control/nested', () => busy(15));
+        });
       }),
     ]);
     const result = profile.snapshot();
@@ -38,15 +41,24 @@ test('callback CPU is counted once across overlapping async scopes and synchrono
       (sum, row) => sum + (row.cpu?.userUs ?? 0) + (row.cpu?.systemUs ?? 0),
       0,
     );
-    expect(total).toBeGreaterThan(20_000);
     expect(counted).toBeLessThanOrEqual(total + 100);
-    expect(counted / total).toBeGreaterThan(0.8);
-    for (const scope of result.scopes) {
-      expect(scope.active).toBe(0);
-      expect(scope.runs).toBe(1);
-      expect((scope.cpu?.userUs ?? 0) + (scope.cpu?.systemUs ?? 0)).toBeGreaterThan(
-        3_000,
-      );
+    // Each scope is charged at least what its own blocks burned. Not a share of the process: between
+    // the blocks its other threads work too, the more the slower the machine, and nobody owns that.
+    const burned = {
+      'schedule/a': 30_000,
+      'control/b': 30_000,
+      'control/nested': 15_000,
+    };
+    expect(result.scopes.map((scope) => scope.name).sort()).toEqual(
+      Object.keys(burned).sort(),
+    );
+    for (const [name, atLeastUs] of Object.entries(burned)) {
+      const scope = result.scopes.find((row) => row.name === name);
+      expect(scope?.active).toBe(0);
+      expect(scope?.runs).toBe(1);
+      expect(
+        (scope?.cpu?.userUs ?? 0) + (scope?.cpu?.systemUs ?? 0),
+      ).toBeGreaterThanOrEqual(atLeastUs);
     }
     expect(profile.stallWork().recent?.name).toBeString();
     // Negative control: work outside a measured operation stays explicitly unattributed.
@@ -55,7 +67,7 @@ test('callback CPU is counted once across overlapping async scopes and synchrono
     const after = profile.snapshot();
     expect(
       after.unattributed.userUs + after.unattributed.systemUs - before,
-    ).toBeGreaterThan(8_000);
+    ).toBeGreaterThanOrEqual(20_000);
     expect(() =>
       profile.run('control/refused', () => {
         throw new Error('refused');
