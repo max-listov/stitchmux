@@ -195,8 +195,9 @@ jobs:
       - name: Native companion packaging
         run: bun test --timeout 20000 test/bundle-selfcontained.test.ts test/desktop-app.test.ts test/macos-bundle-signature.test.ts
 
+      # With the Command Line Tools alone, as on most Macs; the job below has Xcode.
       - name: macOS app checks
-        run: bun scripts/desktop/app.ts check --if-possible
+        run: bun scripts/desktop/app.ts check
 
   # The app is compiled on the Mac of the person who installs it. macOS before 26 also draws it with other code.
   darwin-oldest:

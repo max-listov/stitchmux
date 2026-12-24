@@ -62,8 +62,8 @@ Single-machine installations work standalone and do not require SSH fleet config
 
 `stitchmux app install` adds an optional native client: every session in the menu bar and in a window,
 conversations side by side, approvals, letters, accounts and their limits. It is built on your Mac from
-sources the release carries, and needs macOS 15.6 and the Command Line Tools with Swift 6.2. Nothing else depends on it.
-See [the macOS app](docs/architecture/desktop-app.md).
+sources the release carries, and needs macOS 15.6 and the Command Line Tools with Swift 6.2; Xcode is not
+needed. Nothing else depends on it. See [the macOS app](docs/architecture/desktop-app.md).
 
 **1.** Click StitchMux in the menu bar: the sessions that wait for you come first, then the ones at work, with
 the limits of every account above them. **2.** The window lists every session on every machine, with
@@ -106,7 +106,7 @@ See [docs/VISION.md](docs/VISION.md) for the full product direction and delibera
 stitchmux                      # the dashboard: every session, grouped by project, profile, harness or state
 stitchmux list                 # managed sessions + live status/uptime
 stitchmux status --json        # bounded daemon snapshot; no per-reader transcript/tmux scan
-stitchmux new cc-api ~/code/api   # create + start a session (an interactive Claude session is returned when it is ready for messages)
+stitchmux new cc-api ~/code/api   # create + start a session; Claude is ready for messages when it returns, or it says what Claude asks you first
 stitchmux new cc-review ~/code/api --agent codex   # provider is explicit
 stitchmux new cc-native ~/code/api --agent codex --runtime app-server  # owned native runtime
 stitchmux new cc-open ~/code/api --agent opencode  # authenticated native server, not a TUI scraper
