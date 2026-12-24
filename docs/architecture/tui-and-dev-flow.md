@@ -72,13 +72,13 @@ list aggregation. It is produced by the existing daemon observation loop.
   (bump + CHANGELOG → a local commit) and `--tag X.Y.Z` (HEAD declares the version and carries its
   CHANGELOG section → tag → push). The one-shot command is their composition around the check. `--tag` (and therefore the ceremony) refuses without `STITCHMUX_RELEASE_RECORDED=1`: only the conductor that records every release in the publication journal sets this variable; a tag pushed by hand would have shipped a release without a record.
 - **Tag checks and the exact-SHA proof.** In `.github/workflows/ci.yml` the job `plan` (`scripts/ci-proof.ts`)
-  decides whether the checks `ci`, `smoke` and `darwin-native` need to run (all three go in parallel, with
+  decides whether the checks `ci`, `smoke`, `darwin-native` and `darwin-oldest` need to run (all four go in parallel, with
   caching of `~/.bun/install/cache` and `.cache/test-timings.json` with promotion into the `main` cache).
   `workflow_dispatch` (a candidate run before the tag) and `pull_request` always run the full set of
   checks. On `push` (`main` and `refs/tags/v*`) a repeat run is skipped only when there is a
   completed `success` run of `ci.yml` for the same 40-character SHA (from `workflow_dispatch` or
-  `push`, never `pull_request` and not the run itself), in which all three jobs (`ci` on `ubuntu-*`,
-  `darwin-native` on `macos-*`, `smoke`) really finished `success` (not `skipped`). The privileged
+  `push`, never `pull_request` and not the run itself), in which all four jobs (`ci` on `ubuntu-*`,
+  `darwin-native` and `darwin-oldest` on `macos-*`, `smoke`) really finished `success` (not `skipped`). The privileged
   jobs (`release`, `publish-sdk`, `activate`) do not restore mutable Actions caches. The tag version
   must match `package.json`; `--ci-assets` builds independent assets in parallel into one clean folder and
   seals it (`scripts/installer/releaseSet.ts`), the job `smoke` proves `install.sh` with `bun run installer:prove`, and `scripts/verify-client.ts` runs the `bun`, `node` and `browser-vm` checks

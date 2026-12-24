@@ -86,6 +86,7 @@ describe('.github/workflows/ci.yml structure and trust boundaries', () => {
 
     const { plan, ci, smoke, release } = parsed.jobs;
     const darwin = parsed.jobs['darwin-native'];
+    const oldest = parsed.jobs['darwin-oldest'];
     const publishSdk = parsed.jobs['publish-sdk'];
     const activate = parsed.jobs.activate;
     expect(plan).toBeDefined();
@@ -106,11 +107,12 @@ describe('.github/workflows/ci.yml structure and trust boundaries', () => {
     expect(promoteTimings).toBeDefined();
     expect(promoteTimings?.['continue-on-error']).toBe(true);
 
-    // `smoke` runs in parallel with `ci` and `darwin-native`, all gated on `plan`.
+    // `smoke` runs in parallel with `ci` and both `darwin-*`, all gated on `plan`.
     expect(ci?.needs).toBe('plan');
     expect(darwin?.needs).toBe('plan');
+    expect(oldest?.needs).toBe('plan');
     expect(smoke?.needs).toBe('plan');
-    for (const job of [ci, darwin, smoke]) {
+    for (const job of [ci, darwin, oldest, smoke]) {
       expect(job?.if).toBe("needs.plan.outputs.run_checks == 'true'");
       expect(
         job?.steps?.some(
@@ -139,7 +141,13 @@ describe('.github/workflows/ci.yml structure and trust boundaries', () => {
     expect(uploadTimings?.['continue-on-error']).toBe(true);
 
     // `release` uses `!cancelled()` so skipped verification jobs are allowed ONLY when `plan` proved exact SHA.
-    expect(release?.needs).toEqual(['plan', 'ci', 'smoke', 'darwin-native']);
+    expect(release?.needs).toEqual([
+      'plan',
+      'ci',
+      'smoke',
+      'darwin-native',
+      'darwin-oldest',
+    ]);
     expect(release?.if).toContain('!cancelled()');
     expect(release?.if).toContain("startsWith(github.ref, 'refs/tags/v')");
     expect(release?.if).toContain("needs.plan.result == 'success'");
@@ -148,9 +156,10 @@ describe('.github/workflows/ci.yml structure and trust boundaries', () => {
     expect(release?.if).toContain("needs.ci.result == 'success'");
     expect(release?.if).toContain("needs.smoke.result == 'success'");
     expect(release?.if).toContain("needs.darwin-native.result == 'success'");
+    expect(release?.if).toContain("needs.darwin-oldest.result == 'success'");
 
     // Downstream release jobs must also opt out of GitHub Actions' implicit transitive `success()`
-    // skip propagation when `ci`/`smoke`/`darwin-native` are skipped via exact-SHA reuse.
+    // skip propagation when `ci`/`smoke`/`darwin-*` are skipped via exact-SHA reuse.
     expect(publishSdk?.if).toContain('!cancelled()');
     expect(publishSdk?.if).toContain("needs.release.result == 'success'");
     expect(publishSdk?.if).toContain("needs.release.outputs.sdk-artifact != ''");

@@ -26,6 +26,7 @@ afterEach(() => {
 function fullGreenJobs(overrides?: {
   ci?: Partial<WorkflowJobRecord> | null;
   darwin?: Partial<WorkflowJobRecord> | null;
+  oldest?: Partial<WorkflowJobRecord> | null;
   smoke?: Partial<WorkflowJobRecord> | null;
 }): WorkflowJobRecord[] {
   const jobs: WorkflowJobRecord[] = [];
@@ -45,6 +46,15 @@ function fullGreenJobs(overrides?: {
       conclusion: 'success',
       labels: ['macos-latest'],
       ...overrides?.darwin,
+    });
+  }
+  if (overrides?.oldest !== null) {
+    jobs.push({
+      name: 'darwin-oldest',
+      status: 'completed',
+      conclusion: 'success',
+      labels: ['macos-15'],
+      ...overrides?.oldest,
     });
   }
   if (overrides?.smoke !== null) {
@@ -260,6 +270,32 @@ describe('ci-proof exact-SHA planner', () => {
           },
         ],
         jobsByRun: { 14: fullGreenJobs({ darwin: { labels: ['ubuntu-latest'] } }) },
+      },
+      {
+        name: 'darwin-oldest on non-macOS runner',
+        runs: [
+          {
+            id: 19,
+            head_sha: SHA_A,
+            event: 'workflow_dispatch',
+            status: 'completed',
+            conclusion: 'success',
+          },
+        ],
+        jobsByRun: { 19: fullGreenJobs({ oldest: { labels: ['ubuntu-latest'] } }) },
+      },
+      {
+        name: 'missing darwin-oldest job',
+        runs: [
+          {
+            id: 20,
+            head_sha: SHA_A,
+            event: 'workflow_dispatch',
+            status: 'completed',
+            conclusion: 'success',
+          },
+        ],
+        jobsByRun: { 20: fullGreenJobs({ oldest: null }) },
       },
       {
         name: 'missing smoke job',
