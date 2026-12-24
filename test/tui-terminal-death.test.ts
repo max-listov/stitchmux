@@ -60,11 +60,13 @@ if pid == 0:
         if w == tui:
             if os.WIFSTOPPED(status):
                 result = 'stopped:' + signal.Signals(os.WSTOPSIG(status)).name
+            elif os.WIFSIGNALED(status):
+                result = 'killed:' + signal.Signals(os.WTERMSIG(status)).name
             else:
                 result = 'exited'
             break
         time.sleep(0.02)
-    if result != 'exited':
+    if result == 'alive' or result.startswith('stopped'):
         os.kill(tui, signal.SIGKILL)
     with open(out, 'w') as f:
         f.write(result)
@@ -157,8 +159,8 @@ test('so does a SIGTERM, whose path restores the terminal first', async () => {
 test('control: an unprotected raw-mode restore from the background is stopped by SIGTTOU', async () => {
   const program = [
     'process.stdin.setRawMode(true);',
-    "process.stdout.write('ready');",
     "process.on('SIGHUP', () => { process.stdin.setRawMode(false); process.exit(0); });",
+    "process.stdout.write('ready');",
     'setInterval(() => {}, 1000);',
   ].join(' ');
   const argv = [process.execPath, '--no-env-file', '-e', program];
