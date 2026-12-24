@@ -3,6 +3,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { selectAntigravityProfile } from '../agent/antigravity/namedProfiles.ts';
 import { selectClaudeProfile } from '../agent/claude/namedProfiles.ts';
 import { providerFor } from '../agent/index.ts';
+import { initialMenuSettle } from '../agent/menuSettle.ts';
 import { AgentKindSchema, SESSION_NAME_RE } from '../chat/identitySchema.ts';
 import { loadMachineConfig } from '../config/machine.ts';
 import { routeFor } from '../fleet/address.ts';
@@ -12,6 +13,7 @@ import { createManagedSession } from '../session/create.ts';
 import { readLifecycleBlockForSession } from '../session/lifecycleBlocks.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import { capturePaneScreen } from '../tmux/tmux.ts';
+import type { MachineConfig, Session } from '../types.ts';
 import { errnoCode } from '../util/errno.ts';
 import { log } from '../util/log.ts';
 import { isOneOf } from '../util/oneOf.ts';
@@ -21,6 +23,8 @@ import { cmdWait } from './wait.ts';
 /** How long an interactive Claude session may take to be ready for messages, folder-trust question
  *  included. Longer than the supervisor's own watch for startup menus. */
 const READY_TIMEOUT_SEC = 60;
+/** A question counts when two looks this far apart see it. */
+const QUESTION_LOOK_MS = 1_000;
 /** Extra transport headroom over the remote readiness wait so a healthy create is never cut off
  *  as an unknown transport timeout before the remote command reports its own verdict. */
 const REMOTE_TIMEOUT_MARGIN_SEC = 30;
@@ -185,13 +189,49 @@ export async function cmdNew(
   return 0;
 }
 
+/**
+ * What the session asks before it can work, when the answer is the person's: the supervisor answers
+ * only some questions of a starting agent. Null once there is nothing to answer.
+ */
+async function questionForPerson(
+  m: MachineConfig,
+  session: Session,
+  until: number,
+): Promise<string | null> {
+  const provider = providerFor(session);
+  let seen: string | null = null;
+  while (Date.now() < until) {
+    const screen = await capturePaneScreen(m, session.name).catch(() => null);
+    if (screen === null) return null;
+    const { ready, atPrompt } = provider.scanPane(screen);
+    if (ready && atPrompt === null) return null;
+    const step = provider.settleMenu?.(initialMenuSettle, screen, m);
+    const question = step?.action.act === 'press' ? null : atPrompt;
+    if (question !== null && question === seen) return question;
+    seen = question;
+    await Bun.sleep(QUESTION_LOOK_MS);
+  }
+  return null;
+}
+
 /** Wait for the new session to be between turns; exit 2 with the reason when it is not in time. */
 async function untilReady(
-  m: ReturnType<typeof loadMachineConfig>,
+  m: MachineConfig,
   name: string,
   timeoutSec: number,
 ): Promise<number> {
-  const code = await cmdWait([name, '--timeout', String(timeoutSec)]);
+  const deadline = Date.now() + timeoutSec * 1_000;
+  const created = findSession(loadSessions(m), name);
+  const question =
+    created === undefined ? null : await questionForPerson(m, created, deadline);
+  if (question !== null) {
+    console.error(
+      `${name} is created and waits for your answer: ${question}. Open it with: stitchmux attach ${name}`,
+    );
+    return 2;
+  }
+  const left = Math.max(1, Math.ceil((deadline - Date.now()) / 1_000));
+  const code = await cmdWait([name, '--timeout', String(left)]);
   if (code === 0) return 0;
   // `wait` has already said what it saw — which menu the session is at, or that it is not running.
   // 1 is an answer it gave at once; only 2 means the time ran out.

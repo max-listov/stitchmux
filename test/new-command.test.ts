@@ -109,6 +109,30 @@ test('new records an explicit provider on the real command path', async () => {
   expect(loadSessions(machine)[0]?.agent).toBe('claude');
 });
 
+test('new says at once what a Claude nobody has used asks first', async () => {
+  const { root, config, project } = setup();
+  const screen = join(root, 'screen');
+  writeFileSync(
+    screen,
+    [
+      ' Choose the text style that looks best with your terminal',
+      ' ❯ ✔ Auto (match terminal)',
+      '     Dark mode',
+      ' ↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting',
+    ].join('\n'),
+  );
+  writeFileSync(
+    join(root, 'tmux'),
+    `#!/bin/sh\ncase " $* " in *" capture-pane "*) cat '${screen}' ;; esac\n`,
+  );
+  const res = await run(config, ['new', 'agent-a', project, '--timeout', '12']);
+  expect(res.stderr).toContain(
+    'agent-a is created and waits for your answer: first setup of Claude. Open it with: stitchmux attach agent-a',
+  );
+  expect(res.stderr).not.toContain('timed out');
+  expect(res.code).toBe(2);
+});
+
 test('new fails rather than guessing when --agent has no value', async () => {
   const { config, machine, project } = setup();
   const res = await run(config, ['new', 'agent-a', project, '--agent']);

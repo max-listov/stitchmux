@@ -108,6 +108,11 @@ export function detectPrompt(paneText: string): PanePrompt | null {
     return { kind: 'external-imports', title: 'allow external imports' };
   const permission = permissionMenu(paneText);
   if (permission) return { kind: 'permission', title: permission.question };
+  // Nobody has used this Claude yet. Its first questions are the person's to answer.
+  if (tail.includes('Choose the text style'))
+    return { kind: 'unrecognised', title: 'first setup of Claude' };
+  if (tail.includes('Select login method'))
+    return { kind: 'unrecognised', title: 'how to sign in to Claude' };
   return { kind: 'unrecognised', title: "a choice we don't recognise" };
 }
 

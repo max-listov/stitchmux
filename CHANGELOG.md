@@ -34,7 +34,7 @@ Meet the first StitchMux app for macOS: every agent session in the menu bar and 
 ![The menu bar panel and the list of all sessions](docs/assets/app-opened.webp?raw=true)
 
 - Install the first native macOS app of StitchMux with `stitchmux app install`: every session in the menu bar and in a window, with conversations up to their first message, approvals, letters, accounts and all session actions ([desktop-app.md](docs/architecture/desktop-app.md)).
-  - It is compiled on your Mac from sources the release carries and needs macOS 15.6 and the Command Line Tools with Swift 6.2.
+  - It is compiled on your Mac from sources the release carries and needs macOS 15.6 and the Command Line Tools with Swift 6.2; Xcode is not needed.
   - Sessions open side by side in columns and stacked panes, each with its own composer.
   - A click in the list of all sessions opens the conversation at its right, under its own name in the title bar, and a double click opens it whole.
   - Steps of an agent are gathered into one line with the lines added and removed, long messages fold, and a finished turn lists the files it changed.
@@ -138,7 +138,7 @@ Meet the first StitchMux app for macOS: every agent session in the menu bar and 
 - Tell on Linux who writes an Antigravity conversation while a sandboxed program is starting: the answer was `unknown`, and the conversation could not be adopted at that moment.
 - Find `stitchmux` in the terminal it was just installed from: `stitchmux install` ends with the line that puts it on `PATH` in your shell, where only the name of a folder was given.
 - Follow the sessions of a Mac while none of them runs: the daemon and `stitchmux doctor` could not read a tmux without a session.
-- List a Claude that nobody has used on the machine as waiting for an answer; at its first question it was `idle`.
+- Say at once that a Claude nobody has used on the machine waits for its first setup or a sign-in: it was listed as `idle`, and `stitchmux new` waited a minute for it without naming the question.
 - Read one sentence in the terminal when a command fails; a line of JSON from the log stood before it.
 - Find a letter waiting on another machine with `stitchmux msg pending <task>`, which answered that nothing was waiting.
 - Say of a letter in `chat.log` that it was withdrawn, or that its session was removed before it was read; it looked like a letter that had arrived.

@@ -140,10 +140,28 @@ Welcome to Claude Code v2.1.357
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  ↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting
 `;
-  expect(scanPane(first).atPrompt).toBe("a choice we don't recognise");
+  expect(scanPane(first).atPrompt).toBe('first setup of Claude');
   expect(terminalMenu(first)).toMatchObject({ kind: 'unrecognised', options: [] });
   expect(terminalMenu(first)?.detail).toContain('Choose the text style');
   expect(settleMenu(initialMenuSettle, first, makeMachine()).action).toEqual({
+    act: 'wait',
+  });
+});
+
+test('the question after it is how to sign in', () => {
+  // Measured on Claude Code 2.1.357, one Enter further.
+  const login = `
+Welcome to Claude Code v2.1.357
+ Claude Code can be used with your Claude subscription or billed based on API
+ usage through your Console account.
+ Select login method:
+ ❯ 1. Claude account with subscription · Individual, Team, or Enterprise
+   2. Anthropic Console account · API usage billing
+   3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI
+`;
+  expect(scanPane(login).atPrompt).toBe('how to sign in to Claude');
+  expect(terminalMenu(login)?.kind).toBe('unrecognised');
+  expect(settleMenu(initialMenuSettle, login, makeMachine()).action).toEqual({
     act: 'wait',
   });
 });
