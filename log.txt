@@ -1,0 +1,77 @@
+15.8.3
+the release of 0.111.0 is in /Users/runner/work/_temp/release
+== install.sh · 00:42:35
+^Dstitchmux-install: reading the release from /Users/runner/work/_temp/release
+stitchmux-install: StitchMux 0.111.0 is installed: /Users/runner/.local/bin/stitchmux
+stitchmux-install: next: stitchmux install — names this machine and starts the daemon
+== stitchmux install · 00:42:36
+^Dthis machine is 'lab' to the others; /Users/runner/.config/stitchmux/machine.json, updates itself
+detected: claude=/opt/homebrew/bin/claude tmux=/opt/homebrew/bin/tmux projects=/Users/runner/.claude/projects
+macOS bundle installed: /Users/runner/Applications/stitchmux.app (com.stitchmux.app, signed for this Mac alone)
+wrote /Users/runner/Library/LaunchAgents/com.stitchmux.tmux.plist and bootstrapped launchd com.stitchmux.tmux (tmux pid 69365)
+wrote /Users/runner/Library/LaunchAgents/com.stitchmux.daemon.plist and bootstrapped launchd com.stitchmux.daemon
+StitchWire 0.66.0: installed
+install complete (launchd). daemon running.
+== doctor with no session · 00:42:54
+^Dstitchmux 0.111.0
+rc prefix:  lab
+claude: /opt/homebrew/bin/claude (ok)
+tmux:   /opt/homebrew/bin/tmux (ok)
+macos app: /Users/runner/Applications/stitchmux.app (ok, com.stitchmux.app, signed for this Mac alone)
+daemon agent: com.stitchmux.daemon (ok, AssociatedBundleIdentifiers: com.stitchmux.app, ProcessType: Interactive)
+tmux agent: com.stitchmux.tmux (active, tmux pid 69365)
+daemon: active (launchd)
+== list with no session · 00:42:54
+^DSESSION  AGENT  MODEL  CTX  STATE  UPTIME  RESTART  RC  DIR
+0
+== a session · 00:42:54
+^Dstarted demo (lab-demo)
+added: {"name":"demo","dir":"/Users/runner/code/demo","uuid":"43c26309-0e24-4afc-9c85-941457538fa5","registrationGeneration":"4575ba08-7562-4113-b8ce-03f2ea5f42c3","registeredAt":"2026-12-24T00:42:55.083Z","flags":[],"archived":false,"resumeText":"continue","agent":"claude","promptModules":[]}
+[0m[31mdemo: timed out after 60s — the recipient's UI has not painted yet (starting or resuming)[0m
+[0m[31mdemo is registered but was not ready within 60s — see `stitchmux list` for what it is waiting on[0m
+SESSION  AGENT   MODEL  CTX    STATE  UPTIME  RESTART  RC        DIR
+demo     claude    -    empty  idle   1m      mcp      lab-demo  /Users/runner/code/demo
+-- its screen
+Welcome to Claude Code v2.1.357
+ Let's get started.
+ Choose the text style that looks best with your terminal
+ To change this later, run /theme
+ ❯ ✔ Auto (match terminal)
+     Dark mode
+     Light mode
+     Dark mode (colorblind-friendly)
+     Light mode (colorblind-friendly)
+     Dark mode (ANSI colors only)
+     Light mode (ANSI colors only)
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1  function greet() {
+  2 -  console.log("Hello, World!");
+  2 +  console.log("Hello, Claude!");
+  3  }
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ ↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting
+== the only session stopped · 00:43:55
+^Dstopped demo
+^DSESSION  AGENT   MODEL  CTX  STATE    UPTIME  RESTART  RC        DIR
+demo     claude    -    -    stopped  —       -        lab-demo  /Users/runner/code/demo
+{"tool":"stitchmux","version":"0.111.0","daemonVersion":"0.111.0","configured":true,"daemonState":"running","update":null,"rcPrefix":"lab","tmuxFound":true,"claudeFound":true,"problem":null}
+
+0
+== control: the same with the old list of answers of tmux · 00:44:03
+/Users/runner/.local/share/stitchmux/app/stitchmux.js /Users/runner/work/_temp/keep.js differ: char 6111342, line 141573
+SESSION  AGENT   MODEL  CTX    STATE  UPTIME  RESTART  RC        DIR
+demo     claude    -    empty  idle   8s      -        lab-demo  /Users/runner/code/demo
+{"tool":"stitchmux","version":"0.111.0","daemonVersion":null,"configured":true,"daemonState":"stopped","update":null,"rcPrefix":"lab","tmuxFound":true,"claudeFound":true,"problem":null}
+
+{"err":"Error: tmux observation unavailable: no current target","ts":"2026-12-24T00:44:03.692Z","pid":71736,"src":"prod","level":"warn","msg":"session event pass failed"}
+SESSION  AGENT   MODEL  CTX    STATE  UPTIME  RESTART  RC        DIR
+demo     claude    -    empty  idle   27s     -        lab-demo  /Users/runner/code/demo
+== stitchmux uninstall · 00:44:30
+^Duninstalled boot unit com.stitchmux.daemon
+uninstalled. sessions file + jsonl history kept on disk.
+gone after 2 s
+hca.plist
+== a command that fails · 00:44:30
+^D[0m[31mUnknown action 'open': stitchmux app <install|status|uninstall>[0m
+== end · 00:44:31
+exit 0
