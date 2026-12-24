@@ -197,6 +197,8 @@ static void takeTurn(void) {
 
 /// `shown` once there is a display to take away, `closed` once the run is over.
 static atomic_bool shown, closed;
+/// The screens stay on for as long as this is held.
+static id awake;
 
 int main(int count, char **arguments) {
   @autoreleasepool {
@@ -221,7 +223,7 @@ int main(int count, char **arguments) {
     stayAwake();
     if (!nobodyHides()) fail(@"Another program keeps a window beyond the edge of the screens");
     stayAwake();
-    [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityIdleDisplaySleepDisabled reason:@"A program draws on the hidden screen"];
+    awake = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityIdleDisplaySleepDisabled reason:@"A program draws on the hidden screen"];
     // From here on nothing takes long. `alarm` ends the process if it does.
     alarm(SETUP_SECONDS);
 

@@ -23,20 +23,32 @@ extension Checks {
     root.addSubview(host)
     NSLayoutConstraint.activate([host.leadingAnchor.constraint(equalTo: root.leadingAnchor), host.bottomAnchor.constraint(equalTo: root.bottomAnchor)])
     HiddenScreen.show(window)
-    await wait("the strip is laid out") { host.frame.height > 60 }
+    // On macOS 26 a press in the same moment the window is shown is lost. A person presses what is there.
+    await wait("the strip is on the screen") { host.frame.height > 60 && window.occlusionState.contains(.visible) }
     let closed = host.frame.height
     // The words of the first line, not the arrow at its end: the whole line is the button.
     func press() { click(NSPoint(x: 90, y: root.convert(host.bounds, from: host).maxY - 17), in: window) }
     press()
-    await wait("a press shows every stage of the release") { host.frame.height >= closed + CGFloat(release.steps?.count ?? 99) * 20 }
+    let open = closed + CGFloat(release.steps?.count ?? 99) * 20
+    await wait("a press shows every stage of the release: \(closed) → \(host.frame.height) of \(open)") { host.frame.height >= open }
     press()
     await wait("and one more hides them") { host.frame.height == closed }
     window.close()
   }
 
+  /// Counts the models asked for on their way: the invented daemon answers the same choice twice with the same words.
+  private actor Choices: StitchTransport {
+    private(set) var count = 0
+    func send(_ request: StitchRequest) async throws -> StitchResponse {
+      if request.operation.hasSuffix(".terminal.model") { count += 1 }
+      return try await Control.standard.client.transport.send(request)
+    }
+  }
+
   /// The model of a session in a terminal is chosen by a press on its line, and is what the session then says of itself.
   @MainActor static func choosesModel() async throws {
-    let fleet = FleetStore()
+    let choices = Choices()
+    let fleet = FleetStore(control: Control(client: StitchClient(transport: choices)))
     fleet.start()
     await wait("the fleet arrives for a choice") { fleet.loaded && !fleet.sessions.isEmpty }
     guard let session = fleet.sessions.first(where: { $0.name == "atlas-tiles" }), let peer = session.peer else { return expect(false, "it is there") }
@@ -52,20 +64,22 @@ extension Checks {
     window.contentView = host
     HiddenScreen.show(window)
     let known = Set(NSApp.windows.map(ObjectIdentifier.init))
-    try? await Task.sleep(for: .milliseconds(200))
+    await wait("the name of the model is on the screen") { window.occlusionState.contains(.visible) }
     click(host, in: window)
     var list: NSWindow? { NSApp.windows.first { !known.contains(ObjectIdentifier($0)) && $0.isVisible } }
     await wait("the models are listed in full") { list?.frame.height ?? 0 > CGFloat(models.count) * 36 }
     try? await Task.sleep(for: .milliseconds(500))
     guard let list else { return window.close() }
     // The last line: the model it has stands first, with a menu of efforts below it.
-    let place = NSPoint(x: 140, y: 42)
-    click(place, in: list)
+    click(NSPoint(x: 140, y: 42), in: list)
     await wait("a press on another model sets it") { conversation.terminalModel?.model == models.last?.displayName }
     let chosen = conversation.terminalModel
-    click(place, in: list)
+    // The efforts have come under that line, and it stands higher by them. A press on them opens a menu that waits for a person.
+    try? await Task.sleep(for: .milliseconds(500))
+    click(NSPoint(x: 140, y: 69), in: list)
     try? await Task.sleep(for: .milliseconds(1500))
-    expect(chosen?.effort != nil && conversation.terminalModel == chosen, "and a press on the one it has changes nothing")
+    let asked = await choices.count
+    expect(chosen?.effort != nil && conversation.terminalModel == chosen && asked == 1, "and a press on the one it has asks for nothing: \(asked) choices were sent")
     list.close()
     window.close()
   }

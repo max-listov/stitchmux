@@ -21,7 +21,7 @@ import AppKit
   /// From here on a window that is not on the hidden screen ends the program: before it is shown, or
   /// as soon as it has moved.
   static func guardWindows() {
-    guard screen != NSScreen.screens.first else { return }
+    guard screen != NSScreen.screens.first else { return widen() }
     // `focus.m` is in this process, or a menu it opens would take the keyboard.
     guard dlsym(UnsafeMutableRawPointer(bitPattern: -2), "hidden_screen_leaves_focus") != nil else { stop("This program could take the focus") }
     let ways = [#selector(NSWindow.orderFront), #selector(NSWindow.orderFrontRegardless), #selector(NSWindow.makeKeyAndOrderFront), #selector(NSWindow.order(_:relativeTo:))]
@@ -37,6 +37,15 @@ import AppKit
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in
       MainActor.assumeIsolated { changes += 1 }
     }
+  }
+
+  /// A machine of the CI starts with a screen of 1024 points, and macOS makes a window narrower that is wider than it.
+  /// The mode goes back by itself when the program ends.
+  private static func widen() {
+    guard screen.frame.width < 1_280 else { return }
+    let modes = CGDisplayCopyAllDisplayModes(CGMainDisplayID(), nil) as? [CGDisplayMode] ?? []
+    let largest = modes.filter { $0.isUsableForDesktopGUI() }.max { $0.width * $0.height < $1.width * $1.height }
+    if let largest { CGDisplaySetDisplayMode(CGMainDisplayID(), largest, nil) }
   }
 
   /// How many times the screen has moved or the person has changed desktops since the start.
