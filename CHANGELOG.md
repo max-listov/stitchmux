@@ -35,6 +35,7 @@ Meet the first StitchMux app for macOS: every agent session in the menu bar and 
 
 - Install the first native macOS app of StitchMux with `stitchmux app install`: every session in the menu bar and in a window, with conversations up to their first message, approvals, letters, accounts and all session actions ([desktop-app.md](docs/architecture/desktop-app.md)).
   - It is compiled on your Mac from sources the release carries and needs macOS 15.6 and the Command Line Tools with Swift 6.2; Xcode is not needed.
+  - It opens at login, in the menu bar only; the Machines page turns that off.
   - Sessions open side by side in columns and stacked panes, each with its own composer.
   - A click in the list of all sessions opens the conversation at its right, under its own name in the title bar, and a double click opens it whole.
   - Steps of an agent are gathered into one line with the lines added and removed, long messages fold, and a finished turn lists the files it changed.
@@ -141,6 +142,8 @@ Meet the first StitchMux app for macOS: every agent session in the menu bar and 
 - Follow the sessions of a Mac while none of them runs: the daemon and `stitchmux doctor` could not read a tmux without a session.
 - Keep the sessions of Claude in the Claude apps after a restart of the machine: they started before Wi-Fi was there, Remote Control gave up at once, and each needed `/remote-control` by hand.
   - On a machine that has just started, Claude is launched once its service can be reached, at the latest after three minutes.
+- Keep the daemon running when a look at tmux fails while it starts: at the login of a Mac, tmux held no session yet, the daemon took that for an error, ended, and went on starting sessions while it did.
+  - A pass that fails is made again and does not end the daemon; a daemon that stops starts no more sessions.
 - Bring an Antigravity session back after a restart of the machine: `agy` started before the network was there, answered "Authentication required", and the session stayed `blocked` until someone restarted it.
 - Say at once that a Claude nobody has used on the machine waits for its first setup or a sign-in: it was listed as `idle`, and `stitchmux new` waited a minute for it without naming the question.
 - Read one sentence in the terminal when a command fails; a line of JSON from the log stood before it.

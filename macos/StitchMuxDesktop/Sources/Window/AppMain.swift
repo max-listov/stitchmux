@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var status: StatusBar?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    // macOS opens again what had a window at the restart, as if a person did: with the window, and in the Dock.
+    NSApp.disableRelaunchOnLogin()
+    LoginItem.setOnce()
     NSApp.mainMenu = window.menu(quitOptions: quitting.options())
     status = StatusBar(launcher: window.actions.launcher, open: { [weak self] in self?.window.show($0) }, chooseAll: { [weak self] in self?.window.newSession() },
                        hasWindow: { [weak self] in self?.window.window != nil }, quitItems: { [weak self] in self?.quitItems() ?? [] })
@@ -52,6 +55,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// Whether macOS opens the app when the person signs in. The system keeps the answer.
 @MainActor
 enum LoginItem {
+  private static let setting = "StitchMux.OpensAtLoginWasSet"
+  /// On from the first launch of an installed app. Turned off by the person, it stays off.
+  static func setOnce(defaults: UserDefaults = .standard, isInstalled: Bool = !AppIdentity.isDevelopment, turnOn: () throws -> Void = { try set(true) }) {
+    guard isInstalled, !defaults.bool(forKey: setting) else { return }
+    do {
+      try turnOn()
+      defaults.set(true, forKey: setting)
+    } catch { NSLog("Open at login was not turned on: %@", error.localizedDescription) }
+  }
   static var isOn: Bool { SMAppService.mainApp.status == .enabled }
   static func set(_ on: Bool) throws {
     if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }

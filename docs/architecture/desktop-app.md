@@ -247,6 +247,13 @@ With the `gv` command on the Mac, the app shows the recording under the icon of 
 the marks as numbered badges. Without it, or with "Show Gecko Voice recordings" off, the message stays
 the text it is. One recording is read at a time and only when its message is on screen.
 
+## Opening at login
+
+An installed app turns "Open at login" on once, at its first launch; turned off on the Machines page, it
+stays off. The app then stands in the menu bar, without a window and without a Dock icon. It also asks
+macOS not to open it again by itself after a restart (`disableRelaunchOnLogin`): an app that had a window
+at the restart is opened as if a person did it, window and Dock icon included.
+
 ## Quitting
 
 Quit (Dock, app menu, ⌘Q) closes the window and leaves the menu bar item. Quit Completely (⌥⌘Q, in

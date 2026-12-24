@@ -48,6 +48,7 @@ enum Checks {
       board()
       voice()
       quitting()
+      opensAtLogin()
     }
     try await part("conversation") { try await conversation() }
     try await part("letters") { await letters() }
@@ -378,6 +379,27 @@ enum Checks {
     expect(marked?.parts.last == .text("\n\nBye"), "what was typed after it stays")
     let video = VoiceNote.read("Look ⟦▶⟧ now\n⟦▶⟧ ⟦1–7⟧ gv k3m9x2p7")
     expect(video?.notes == [.init(id: "k3m9x2p7", frames: 7, hasVideo: true)], "a screen video is known")
+  }
+
+  /// Nothing is asked of macOS here: what is turned on is counted.
+  @MainActor static func opensAtLogin() {
+    let suite = "StitchMux.Checks.\(ProcessInfo.processInfo.processIdentifier).Login"
+    guard let memory = UserDefaults(suiteName: suite) else { return expect(false, "a memory of its own") }
+    defer { memory.removePersistentDomain(forName: suite) }
+    var turnedOn = 0
+    func launch(isInstalled: Bool = true, refused: Bool = false) {
+      LoginItem.setOnce(defaults: memory, isInstalled: isInstalled) {
+        if refused { throw CancellationError() }
+        turnedOn += 1
+      }
+    }
+    launch(isInstalled: false)
+    launch(refused: true)
+    expect(turnedOn == 0, "a build for development does not open at login")
+    launch()
+    expect(turnedOn == 1, "an installed app does, also when macOS refused before")
+    launch()
+    expect(turnedOn == 1, "and is not turned on again: \(turnedOn)")
   }
 
   @MainActor static func quitting() {
