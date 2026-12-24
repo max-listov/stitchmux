@@ -229,6 +229,13 @@ function readProcAccessContext(
 }
 
 /**
+ * A process on its way from one program into another has no command line, and one that a sandbox starts
+ * cannot be read until it is there: a moment later it says who it is.
+ */
+const BETWEEN_PROGRAMS_TRIES = 20;
+const BETWEEN_PROGRAMS_PAUSE_MS = 5;
+
+/**
  * Scan Linux `/proc/<pid>/fd` + `/proc/<pid>/fdinfo/<fd>` for numeric writable FDs (`(flags & 0o3) !== 0`).
  * Skips `EACCES`/`EPERM` on foreign UIDs and exited/zombie (`Z`/`X`) processes; consults live
  * `/proc/<pid>/cmdline` before failing closed on same-UID `isSensitivePid` `EACCES`, or returns
@@ -242,10 +249,13 @@ export function scanLinuxProcWritableFds<T>(
     uid?: number | undefined;
     pids?: readonly number[];
     exactPaths?: ReadonlySet<string>;
+    /** What passes between two looks at a process that is between two programs. */
+    pause?: () => void;
   } = {},
 ): { ok: boolean; matches: ProcWritableFdMatch<T>[] } | null {
   const procRoot = opts.procRoot ?? '/proc';
   const myUid = opts.uid ?? process.getuid?.();
+  const pause = opts.pause ?? (() => Bun.sleepSync(BETWEEN_PROGRAMS_PAUSE_MS));
   let pidList: string[];
   try {
     pidList = opts.pids
@@ -254,32 +264,38 @@ export function scanLinuxProcWritableFds<T>(
   } catch {
     return null;
   }
-  const matches: ProcWritableFdMatch<T>[] = [];
-  for (const pidStr of pidList) {
+
+  /** Whether a process that may not be read could be a writer: `starting` while it cannot say. */
+  const unreadable = (pidStr: string): 'skip' | 'refused' | 'starting' => {
+    const live = readProcAccessContext(procRoot, pidStr);
+    if (live.gone || !isSensitivePid(Number(pidStr), live.command)) return 'skip';
+    return live.command === undefined ? 'starting' : 'refused';
+  };
+  const readProcess = (
+    pidStr: string,
+  ): ProcWritableFdMatch<T>[] | 'skip' | 'refused' | 'starting' => {
     const pid = Number(pidStr);
-    if (!Number.isInteger(pid) || pid <= 0) continue;
+    if (!Number.isInteger(pid) || pid <= 0) return 'skip';
+    const matches: ProcWritableFdMatch<T>[] = [];
     let procUid: number;
     let fdNames: string[];
     try {
       procUid = statSync(join(procRoot, pidStr)).uid;
     } catch {
-      continue;
+      return 'skip';
     }
     try {
       fdNames = readdirSync(join(procRoot, pidStr, 'fd'));
     } catch (error) {
       const code = errnoCode(error);
-      if (code === 'ENOENT' || code === 'ESRCH') continue;
+      if (code === 'ENOENT' || code === 'ESRCH') return 'skip';
       if (
         (code === 'EACCES' || code === 'EPERM') &&
         myUid !== undefined &&
         procUid !== myUid
       )
-        continue;
-      const live = readProcAccessContext(procRoot, pidStr);
-      if (live.gone) continue;
-      if (isSensitivePid(pid, live.command)) return { ok: false, matches: [] };
-      continue;
+        return 'skip';
+      return unreadable(pidStr);
     }
     for (const fdStr of fdNames) {
       if (!NUMERIC_PROC_RE.test(fdStr)) continue;
@@ -292,9 +308,8 @@ export function scanLinuxProcWritableFds<T>(
           (code === 'EACCES' || code === 'EPERM') &&
           (myUid === undefined || procUid === myUid)
         ) {
-          const live = readProcAccessContext(procRoot, pidStr);
-          if (!live.gone && isSensitivePid(pid, live.command))
-            return { ok: false, matches: [] };
+          const state = unreadable(pidStr);
+          if (state !== 'skip') return state;
         }
         continue;
       }
@@ -309,7 +324,7 @@ export function scanLinuxProcWritableFds<T>(
         ).match(/^flags:\s*([0-7]+)/m);
         if (!flagMatch?.[1]) {
           if (!existsSync(join(procRoot, pidStr, 'fd', fdStr))) continue;
-          return { ok: false, matches: [] };
+          return 'refused';
         }
         if ((Number.parseInt(flagMatch[1], 8) & 0o3) === 0) continue;
       } catch (error) {
@@ -320,10 +335,23 @@ export function scanLinuxProcWritableFds<T>(
           readProcAccessContext(procRoot, pidStr).gone
         )
           continue;
-        return { ok: false, matches: [] };
+        return 'refused';
       }
       matches.push({ pid, match });
     }
+    return matches;
+  };
+
+  const matches: ProcWritableFdMatch<T>[] = [];
+  for (const pidStr of pidList) {
+    let read = readProcess(pidStr);
+    for (let look = 1; read === 'starting' && look < BETWEEN_PROGRAMS_TRIES; look++) {
+      pause();
+      read = readProcess(pidStr);
+    }
+    if (read === 'skip') continue;
+    if (typeof read === 'string') return { ok: false, matches: [] };
+    matches.push(...read);
   }
   return { ok: true, matches };
 }

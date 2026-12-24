@@ -187,6 +187,27 @@ describe('Antigravity FD probing, SQLite point lookup, and live writer detection
         { procRoot, uid: myUid },
       );
       expect(liveEmptyCmdFail?.ok).toBe(false);
+
+      // One that is only between two programs says a moment later who it is.
+      let looks = 0;
+      const between = scanLinuxProcWritableFds(
+        (p) => matchAntigravityWriterPath(p, profiles),
+        (_pid, liveCmd) => liveCmd === undefined || /agy|antigravity/i.test(liveCmd),
+        {
+          procRoot,
+          uid: myUid,
+          pause: () => {
+            looks++;
+            if (looks === 3)
+              writeFileSync(join(procRoot, '200', 'cmdline'), '/usr/bin/true\0');
+          },
+        },
+      );
+      expect(between).toEqual({
+        ok: true,
+        matches: [{ pid: 100, match: { profile: 'default', threadId: ID } }],
+      });
+      expect(looks).toBe(3);
     } finally {
       chmodSync(join(procRoot, '200', 'fd'), 0o700);
     }
