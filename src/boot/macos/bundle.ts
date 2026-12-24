@@ -197,11 +197,10 @@ interface SignedBundleOptions {
   identity?: string | null;
   bundleId?: string;
   version?: string;
-  extraCFlags?: string[];
 }
 
 /** Build a `stitchmux.app` candidate at `destinationApp` and sign it, for this Mac alone without an identity. */
-export function buildSignedMacosBundle(
+function buildSignedMacosBundle(
   destinationApp: string,
   options: SignedBundleOptions = {},
 ): void {
@@ -217,17 +216,7 @@ export function buildSignedMacosBundle(
   writeFileSync(sourcePath, MACOS_LAUNCHER_C);
   try {
     runStrict(
-      [
-        'clang',
-        '-O2',
-        '-Wall',
-        '-Wextra',
-        '-Werror',
-        ...(options.extraCFlags ?? []),
-        sourcePath,
-        '-o',
-        binaryPath,
-      ],
+      ['clang', '-O2', '-Wall', '-Wextra', '-Werror', sourcePath, '-o', binaryPath],
       'clang stitchmux-launcher',
     );
   } finally {

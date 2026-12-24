@@ -381,7 +381,8 @@ try {
   // failure of the command, so it is not logged as one.
   if (!(error instanceof UsageError)) {
     // load-on-demand: the log costs 26 ms and only a failure writes to it here.
-    const { log } = await loadOnDemand(() => import('./util/log.ts'));
+    const { log, setStderrLogging } = await loadOnDemand(() => import('./util/log.ts'));
+    setStderrLogging(false);
     log.error({
       msg: 'command failed',
       command: Bun.argv[2] ?? null,

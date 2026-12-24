@@ -1,7 +1,8 @@
 // Structured JSON logs — ONE line per event. Always appended to a persistent file
 // (the state directory) so the TUI/dev — whose stderr is swallowed by the terminal — still
-// leaves a trail we can `tail`. Also mirrored to stderr (daemon launchd/journal .err), but
-// the TUI disables that mirror so log writes never corrupt the Ink render.
+// leaves a trail we can `tail`. Also mirrored to stderr: whole into the journal of a service, and
+// only what went wrong to a person at a terminal. The TUI disables that mirror so log writes
+// never corrupt the Ink render.
 //
 // Levels: debug < info < warn < error. Threshold defaults to "info"; long-lived processes
 // (daemon, _run) raise/lower it from machine.json `logLevel` — live, no restart needed.
@@ -36,13 +37,19 @@ const KEEP = 2; // rotated generations: .1, .2
  */
 export const LOG_FILE = join(STATE_DIR, IS_DEV ? 'stitchmux.dev.log' : 'stitchmux.log');
 
-let stderrOn = true; // daemon/CLI mirror to stderr; the TUI turns this off
+/** Whether records reach stderr too: as the program said, or null, which leaves it to `mirrors`. */
+let stderrOn: boolean | null = null;
 let threshold: LogLevel = 'info';
 let dirReady = false;
 
 /** TUI calls this before rendering Ink: file-only, no stderr (which would corrupt the UI). */
 export function setStderrLogging(on: boolean): void {
   stderrOn = on;
+}
+
+/** At a terminal a command speaks in sentences, and a routine record among them is noise. */
+function mirrors(level: LogLevel): boolean {
+  return stderrOn ?? (!process.stderr.isTTY || SEVERITY[level] >= SEVERITY.warn);
 }
 
 /** Long-lived processes wire this to machine.json `logLevel` (re-read live each tick). */
@@ -66,7 +73,7 @@ function writeFile(line: string): void {
 function writeRecord(level: LogLevel, msg: string, data?: Record<string, unknown>): void {
   const line = `${JSON.stringify({ ...data, ts: new Date().toISOString(), pid: process.pid, src: IS_DEV ? 'dev' : 'prod', level, msg })}\n`;
   writeFile(line);
-  if (stderrOn) process.stderr.write(line);
+  if (mirrors(level)) process.stderr.write(line);
 }
 
 // The framework owns sanitation and entry bounds; this sink owns only the file layout,

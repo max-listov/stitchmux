@@ -9,6 +9,12 @@ import { matchingProcessRoots, readProcessStart } from '../util/procStat.ts';
 import { producerMetrics } from '../util/producerMetrics.ts';
 
 const MAX_OUTPUT = 64 * 1024;
+/**
+ * What tmux says when nothing runs in it: there is no server, or there is one that holds no session.
+ * The server of a Mac outlives its sessions, and to a list of its panes it answers `no current target`.
+ */
+const NOTHING_RUNS =
+  /no server running|no sessions|no current target|error connecting .*No such file/;
 const inventories = new Map<
   string,
   {
@@ -169,12 +175,9 @@ export async function observedSessionInventory(
         `${PANE_INVENTORY_FORMAT}|#{pane_pid}|#{pid}|#{pane_height}`,
       ),
     );
-    // A missing tmux server is positive evidence of no running panes, not an IO failure.
-    if (
-      result.code !== 0 &&
-      !/no server running|no sessions|error connecting .*No such file/.test(result.stderr)
-    ) {
-      throw new Error('tmux observation unavailable');
+    // That is positive evidence of no running panes, not an IO failure.
+    if (result.code !== 0 && !NOTHING_RUNS.test(result.stderr)) {
+      throw new Error(`tmux observation unavailable: ${result.stderr.trim()}`);
     }
     const parsed = parsePaneInventory(result.stdout, true);
     // The pane each session records is the truth; this process's cache is only a memory of it. A

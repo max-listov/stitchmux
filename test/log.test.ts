@@ -32,13 +32,14 @@ function emit(level: string, fields: Record<string, unknown>): void {
   );
 }
 
-function emitScript(script: string, env: Record<string, string> = {}): void {
+/** Runs the script beside the real logger and returns what reached its stderr. */
+function emitScript(script: string, env: Record<string, string> = {}): string {
   const child = Bun.spawnSync(
     [
       process.execPath,
       '-e',
       [
-        'const { log, setLogLevel, LOG_FILE } = await import(process.env.STITCHMUX_TEST_LOGGER);',
+        'const { log, setLogLevel, setStderrLogging, LOG_FILE } = await import(process.env.STITCHMUX_TEST_LOGGER);',
         'setLogLevel(process.env.STITCHMUX_TEST_LEVEL);',
         script,
         'console.log(LOG_FILE);',
@@ -60,6 +61,7 @@ function emitScript(script: string, env: Record<string, string> = {}): void {
   // Still checked, because a child writing somewhere else would make every assertion below read a
   // file nobody wrote — and an empty read is indistinguishable from a threshold that dropped it.
   expect(child.stdout.toString().trim()).toBe(LOG_FILE);
+  return child.stderr.toString();
 }
 
 /** Where the logger writes, under this sandbox — from the logger itself, in a child that resolves
@@ -219,4 +221,34 @@ test('caller fields cannot forge the sink identity and stderr failure cannot esc
     log.info({ msg: 'file survived stderr' });
   `);
   expect(readFileSync(LOG_FILE, 'utf8')).toContain('file survived stderr');
+});
+
+test('a person at a terminal is told what went wrong, a journal gets every record', () => {
+  const records = (script: string) =>
+    emitScript(`${script} log.info({ msg: 'routine' }); log.warn({ msg: 'trouble' });`)
+      .split('\n')
+      .flatMap((line) => (line === '' ? [] : [JSON.parse(line).msg]));
+  const terminal = "Object.defineProperty(process.stderr, 'isTTY', { value: true });";
+  expect(records('')).toEqual(['routine', 'trouble']);
+  expect(records(terminal)).toEqual(['trouble']);
+  expect(records(`${terminal} setStderrLogging(true);`)).toEqual(['routine', 'trouble']);
+  expect(records('setStderrLogging(false);')).toEqual([]);
+});
+
+test('a command that fails says one sentence, and its stack is in the file', () => {
+  const cli = new URL('../src/cli.ts', import.meta.url).pathname;
+  const failed = Bun.spawnSync([process.execPath, cli, 'app', 'open'], {
+    env: { ...process.env, STITCHMUX_STATE_DIR: sandbox },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  expect(failed.exitCode).toBe(1);
+  expect(failed.stderr.toString()).toBe(
+    "Unknown action 'open': stitchmux app <install|status|uninstall>\n",
+  );
+  const record = JSON.parse(
+    readFileSync(LOG_FILE, 'utf8').trim().split('\n').at(-1) ?? '',
+  );
+  expect(record).toMatchObject({ level: 'error', msg: 'command failed', command: 'app' });
+  expect(record.err).toContain('cmdApp');
 });
