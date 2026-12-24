@@ -345,7 +345,9 @@ ACP v1 JSON-RPC framing or delta classification.
   60_000` with one fresh-worker retry on local `session/resume` / `session/load` / `initialize`
   timeouts, retryable supervisor backoff via `ManagedRuntimeExit` in `src/agent/antigravity/process.ts`
   when resuming an existing session hits transient offline or provider-unreachable errors such as an
-  empty ACP model catalog or DNS/TCP failures, and concise secret-scrubbed `lifecycleError`
+  empty ACP model catalog or DNS/TCP failures, or for three minutes answers `Authentication required`,
+  which `agy` also says before the network and the keychain of a restarted machine are there, and
+  concise secret-scrubbed `lifecycleError`
   summaries on fatal failure or fresh-bootstrap refusal). Every resident
   native owner records the installed `stitchmux.js` digest (`runtimeBundle`) in its launch stamp
   (`src/agent/launch/launchStamp.ts`); when an in-place bundle replacement or update replaces the

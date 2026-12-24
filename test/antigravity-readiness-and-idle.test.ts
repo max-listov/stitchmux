@@ -35,6 +35,8 @@ import {
   formatAntigravityRuntimeFailure,
   isTransientAntigravityOpenFailure,
   runAntigravityProcess,
+  SIGN_IN_GRACE_MS,
+  signInMayYetReturn,
 } from '../src/agent/antigravity/process.ts';
 import {
   validateClaudeSelection,
@@ -1253,6 +1255,79 @@ process.stdin.on('data', (chunk) => {
     expect(instance(bootstrapErr, Error).message).toContain(
       'The ACP agent offers no model option',
     );
+  } finally {
+    rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test('a resume refused for want of a sign-in is tried again for a while, and a missing sign-in is final after it', async () => {
+  const refusal = new Error(
+    'ACP session/resume failed (Authentication required) and fallback session/load also failed (Authentication required)',
+  );
+  const one = { name: 'grace', registrationGeneration: 'one' };
+  expect(signInMayYetReturn(one, refusal, 1_000)).toBe(true);
+  expect(signInMayYetReturn(one, refusal, 1_000 + SIGN_IN_GRACE_MS - 1)).toBe(true);
+  expect(signInMayYetReturn(one, refusal, 1_000 + SIGN_IN_GRACE_MS)).toBe(false);
+  // Another refusal, and one that says something else, have a clock of their own or none.
+  expect(signInMayYetReturn(one, refusal, 1_001 + SIGN_IN_GRACE_MS)).toBe(true);
+  expect(signInMayYetReturn(one, new Error('SUBSCRIPTION_REQUIRED'), 1_000)).toBe(false);
+
+  const f = antigravityFixture();
+  try {
+    const signedOut = join(f.dir, 'signed-out-agy');
+    writeFileSync(
+      signedOut,
+      `#!/usr/bin/env bun
+if (process.argv.includes('--version')) {
+  console.log('1.5.30');
+  process.exit(0);
+}
+let buf = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  buf += chunk;
+  for (;;) {
+    const nl = buf.indexOf('\\n');
+    if (nl < 0) break;
+    const raw = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!raw) continue;
+    const msg = JSON.parse(raw);
+    const answer = msg.method === 'initialize'
+      ? { result: {
+          protocolVersion: 1,
+          agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, load: {}, close: {} } },
+          agentInfo: { name: 'Signed-out ACP', version: '1.5.30' },
+        } }
+      : { error: { code: -32000, message: 'Authentication required' } };
+    if (msg.id !== undefined)
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, ...answer }) + '\\n');
+  }
+});
+`,
+    );
+    chmodSync(signedOut, 0o755);
+    const machine = { ...f.m, antigravityBin: signedOut };
+    const outcome = (
+      nativeSession: typeof f.session.nativeSession,
+      promote?: (session: typeof f.session) => Promise<typeof f.session>,
+    ) =>
+      runAntigravityProcess(machine, { ...f.session, nativeSession }, promote).then(
+        () => null,
+        (error: unknown) => error,
+      );
+    const resumed = await outcome({
+      runtime: 'antigravity',
+      id: '11111111-1111-4111-8111-111111111111',
+      version: '1.5.30',
+    });
+    expect(resumed).toBeInstanceOf(ManagedRuntimeExit);
+    expect(instance(resumed, Error).message).toContain('Authentication required');
+
+    // A new session has a person waiting for the answer: it is told at once.
+    const created = await outcome(undefined, async (session) => session);
+    expect(created).toBeInstanceOf(Error);
+    expect(created).not.toBeInstanceOf(ManagedRuntimeExit);
   } finally {
     rmSync(f.dir, { recursive: true, force: true });
   }
