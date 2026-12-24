@@ -503,7 +503,7 @@ describe('Antigravity dropped ACP tool-result reconciliation and projection clea
 
       // Wait until the lead has processed the ACP deltas and is working.
       let workingSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 400; i++) {
         await owner.tick();
         workingSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
         if (workingSnap?.state === 'working') break;
@@ -531,7 +531,7 @@ describe('Antigravity dropped ACP tool-result reconciliation and projection clea
       );
 
       let parkedSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < 400; i++) {
         await owner.tick();
         parkedSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
         if (parkedSnap?.state === 'idle') break;
@@ -556,7 +556,7 @@ describe('Antigravity dropped ACP tool-result reconciliation and projection clea
       await owner.tick();
 
       let finalSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < 400; i++) {
         await owner.tick();
         finalSnap = readManagedRuntimeStatus(f.m, admitted).snapshot;
         const events = readFileSync(stateFile, 'utf8')

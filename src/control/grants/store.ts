@@ -96,6 +96,7 @@ export const DEFAULT_APP_GRANT_OPERATIONS = [
   'terminal.prompt',
   'terminal.respond',
   'terminal.model',
+  'terminal.interrupt',
   'transcript.image',
   'transcript.read',
   'turn.interrupt',

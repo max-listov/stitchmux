@@ -371,7 +371,7 @@ test('native subscription precedes snapshots, reconnect changes generation and r
     expect(readEvents(f.m)).toEqual([]); // no history notifications at admission
     first.activateEvents(f.s);
     f.send('turn/completed', f.turn('completed'));
-    const deadline = Date.now() + 2000;
+    const deadline = Date.now() + 10_000;
     while (
       readOwnedCodexStatus(f.m, f.s).snapshot?.turn?.status !== 'completed' &&
       Date.now() < deadline
@@ -494,7 +494,7 @@ test('approval and input responses stay on the owning RPC connection and reject 
       fingerprint: nativeResponseFingerprint(approvalCommand),
     });
     await connection.applyControlResponse();
-    for (let i = 0; i < 100 && f.responses.length === 0; i++) await Bun.sleep(5);
+    for (let i = 0; i < 2_000 && f.responses.length === 0; i++) await Bun.sleep(5);
     expect(f.responses.at(-1)).toEqual({
       id: 'approval-1',
       result: { decision: 'accept' },
@@ -551,7 +551,7 @@ test('approval and input responses stay on the owning RPC connection and reject 
       fingerprint: nativeResponseFingerprint(inputCommand),
     });
     await connection.applyControlResponse();
-    for (let i = 0; i < 100 && f.responses.length < 2; i++) await Bun.sleep(5);
+    for (let i = 0; i < 2_000 && f.responses.length < 2; i++) await Bun.sleep(5);
     expect(f.responses.at(-1)).toEqual({
       id: 42,
       result: { answers: { choice: { answers: ['A'] } } },

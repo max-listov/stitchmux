@@ -146,6 +146,7 @@ test('declaring the Claude row for the native mode leaves the interactive row un
     sleep: true,
     // Its own: the native mode chooses a model through `modelSelection`.
     terminalModel: true,
+    terminalInterrupt: true,
   });
   expect(
     runtimeCapabilities({ agent: 'claude', runtime: 'native' }).terminalModel,

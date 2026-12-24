@@ -132,9 +132,10 @@ final class ComposerField: NSTextView {
     super.keyDown(with: event)
   }
 
-  override func paste(_ sender: Any?) {
-    if take(NSPasteboard.general) { return }
-    pasteAsPlainText(sender)
+  override func paste(_ sender: Any?) { paste(from: .general) }
+  /// `pasteAsPlainText` does nothing in a field that names the types it reads, as this one does below.
+  func paste(from board: NSPasteboard) {
+    if !take(board) { readSelection(from: board, type: .string) }
   }
   override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string, .fileURL, .png, .tiff] }
   override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
@@ -173,6 +174,14 @@ extension Conversation.Picture {
       guard let png = NSBitmapImageRep(data: image)?.representation(using: .png, properties: [:]) else { return nil }
       self.init(data: png, mediaType: .imagePng)
     }
+  }
+  /// Kept where macOS may clear it once the disk is short of room.
+  func saved() throws -> URL {
+    let folder = URL.cachesDirectory.appending(path: "\(AppIdentity.name)/Pictures")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let file = folder.appending(path: "\(UUID().uuidString.lowercased()).\(mediaType == .imageJpeg ? "jpg" : "png")")
+    try data.write(to: file, options: .atomic)
+    return file
   }
   init?(file: URL) {
     guard UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true,

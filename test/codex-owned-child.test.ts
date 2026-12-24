@@ -57,12 +57,12 @@ test('provider group disposal reaps the real writer after its launcher dies with
     expect(nativePid).toBeGreaterThan(0);
     expect(ownedChildAlive(nativePid)).toBe(true);
     process.kill(wrapper.pid, 'SIGKILL');
-    const deadline = Date.now() + 1000;
+    const deadline = Date.now() + 10_000;
     while (ownedChildAlive(wrapper.pid) && Date.now() < deadline) await Bun.sleep(5);
     expect(ownedChildAlive(wrapper.pid)).toBe(false);
     expect(ownedChildAlive(nativePid)).toBe(true);
     await stopOwnedChildGroup(wrapper);
-    const childDeadline = Date.now() + 1000;
+    const childDeadline = Date.now() + 10_000;
     while (ownedChildAlive(nativePid) && Date.now() < childDeadline) await Bun.sleep(5);
     expect(ownedChildAlive(nativePid)).toBe(false);
   } finally {

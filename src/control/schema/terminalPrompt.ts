@@ -64,3 +64,8 @@ export const TerminalModelReceiptSchema = z.object({
   /** What Claude answered to the choice. */
   said: z.string().max(256),
 });
+
+export const TerminalInterruptReceiptSchema = z.object({
+  target: ManagedPeerOutputSchema,
+  outcome: z.literal('interrupted'),
+});

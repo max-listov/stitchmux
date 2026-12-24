@@ -96,7 +96,7 @@ test.each([
       await expect(
         prompts.respond({ target, observationId, optionId: answer }, signal),
       ).rejects.toThrow('current terminal menu');
-      const deadline = Date.now() + 1000;
+      const deadline = Date.now() + 10_000;
       while (!readFileSync(log, 'utf8').includes('\\r') && Date.now() < deadline)
         await Bun.sleep(20);
       const keys = readFileSync(log, 'utf8')

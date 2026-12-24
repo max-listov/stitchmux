@@ -144,3 +144,22 @@ test('a session whose rows tmux reported unreadably is neither taken down nor st
   expect(retired).toEqual([]);
   expect(started).toEqual([]);
 });
+
+test('a daemon that stops in the middle of a pass starts no more sessions', async () => {
+  const stopping = new AbortController();
+  const started: string[] = [];
+  await ensureOnce({
+    sessions: () =>
+      ['agent-a', 'agent-b', 'agent-c'].map((name) => makeSession({ name })),
+    observe: () => Promise.resolve({ live: new Set<string>(), agentGone }),
+    retire,
+    followFork: keepPin,
+    start: (name: string) => {
+      started.push(name);
+      if (name === 'agent-b') stopping.abort();
+      return Promise.resolve();
+    },
+    signal: stopping.signal,
+  });
+  expect(started).toEqual(['agent-a', 'agent-b']);
+});

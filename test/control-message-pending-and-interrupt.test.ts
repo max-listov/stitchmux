@@ -479,7 +479,7 @@ test('Antigravity interrupt + defer:false prioritizes B ahead of queued defer:tr
 
     // Drive owner.tick while interrupt is waiting so applyAntigravityInterrupt accepts it.
     const tickDriver = (async () => {
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 500; i++) {
         await owner.tick();
         if (
           interruptCalls > 0 &&

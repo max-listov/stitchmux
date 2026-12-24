@@ -19,6 +19,7 @@ import {
   sessionBlock,
   writeLifecycleBlock,
 } from '../session/lifecycleBlocks.ts';
+import { networkAfterBoot } from '../session/networkAfterBoot.ts';
 import { findSession, loadSessions } from '../session/registry.ts';
 import { sleepBlocksStart } from '../session/sleep/store.ts';
 import { writeLaunchStamp } from '../session/status.ts';
@@ -342,6 +343,20 @@ export async function superviseReady(
     if (forkNext) {
       if (provider.id === 'claude') argv.push('--fork-session'); // wedge recovery (Claude only)
       forkNext = false;
+    }
+    if (provider.id === 'claude' && m.remoteControl) {
+      const network = await networkAfterBoot(env, {
+        onWait: () =>
+          console.error(
+            'stitchmux: this machine has just started; waiting for the network',
+          ),
+      });
+      if (network !== 'not needed')
+        log.info({
+          msg: 'looked for the network after a start of the machine',
+          name,
+          network,
+        });
     }
     // Re-check sleep/delegation immediately before spawn so a sleep request admitted after the top
     // of the loop cannot race a fresh child launch.

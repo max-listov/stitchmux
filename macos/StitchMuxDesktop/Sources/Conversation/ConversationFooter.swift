@@ -30,7 +30,7 @@ struct ConversationFooter: View {
       VStack(alignment: .leading, spacing: 6) {
         if !conversation.images.isEmpty { pictures }
         ComposerText(
-          text: $conversation.draft, placeholder: placeholder, acceptsImages: acceptsImages,
+          text: $conversation.draft, placeholder: placeholder, acceptsImages: conversation.acceptsImages,
           send: { conversation.send(now: $0) }, paste: { conversation.images += $0 }, suggest: suggest)
         controls
       }
@@ -54,7 +54,6 @@ struct ConversationFooter: View {
   }
 
   private var session: Session? { conversation.session }
-  private var acceptsImages: Bool { conversation.capabilities?.imageInput == true && session?.isLocal == true }
 
   private var placeholder: String {
     guard let session else { return "The session is gone" }

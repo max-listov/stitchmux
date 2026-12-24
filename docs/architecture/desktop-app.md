@@ -145,6 +145,11 @@ The model under the composer opens the list of models and efforts. A native sess
 `selection.update`, a terminal session of Claude with `terminal.model`, for itself alone
 ([control-plane.md](control-plane.md)); while its turn runs the list says so and takes no choice.
 
+The stop button ends a turn with `turn.interrupt`, in a terminal session of Claude with
+`terminal.interrupt`. A picture goes to a native runtime as an attachment. A terminal takes keys alone, so
+there the app writes the picture to its folder in `~/Library/Caches` and the message names the file, which
+an agent on the same Mac can read; for a terminal on another machine pictures are not offered.
+
 `@stitchmux/client` arranges a conversation by the same rules (`src/conversation/steps.ts`).
 `test/fixtures/conversation/steps.json` holds conversations with the rows they are shown as, and both the
 client's test and the app's checks read it.
@@ -241,6 +246,13 @@ A dictated message ends with a line `gv <id>` and has marks such as `⟦1⟧` wh
 With the `gv` command on the Mac, the app shows the recording under the icon of Gecko Voice, its pictures, and
 the marks as numbered badges. Without it, or with "Show Gecko Voice recordings" off, the message stays
 the text it is. One recording is read at a time and only when its message is on screen.
+
+## Opening at login
+
+An installed app turns "Open at login" on once, at its first launch; turned off on the Machines page, it
+stays off. The app then stands in the menu bar, without a window and without a Dock icon. It also asks
+macOS not to open it again by itself after a restart (`disableRelaunchOnLogin`): an app that had a window
+at the restart is opened as if a person did it, window and Dock icon included.
 
 ## Quitting
 

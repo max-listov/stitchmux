@@ -22,6 +22,7 @@ export function createUsageObservation(
   let tick = 0;
   return createManagedSchedule({
     id: 'usage-observation',
+    required: false,
     everyMs: 100,
     ...(clock ? { clock } : {}),
     overlap: { mode: 'skip' },

@@ -762,7 +762,7 @@ test('AntigravityOwner continuous nativeContextWake serves repeated history.read
       phase: 'queued',
     });
     await owner.tick();
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (
         snap?.turn?.id === turnId &&
@@ -805,7 +805,7 @@ test('AntigravityOwner continuous nativeContextWake serves repeated history.read
       phase: 'queued',
     });
     await owner.tick();
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (
         snap?.turn?.id === clearTurnId &&

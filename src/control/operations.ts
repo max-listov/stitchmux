@@ -21,6 +21,7 @@ import { withWaitingQueue } from './operations/waitingAdmission.ts';
 import type { ControlPublisher } from './publisher.ts';
 import type { PerformanceConfigureSchema } from './schema/performance.ts';
 import { refusals } from './schema/refusals.ts';
+import { interruptTerminalTurn } from './terminalInterrupt.ts';
 import { chooseTerminalModel } from './terminalModel.ts';
 import { TerminalPrompts } from './terminalPrompt.ts';
 
@@ -124,6 +125,15 @@ export function createControlOperations(
         input.target.session,
         ({ signal: admitted }) => chooseTerminalModel(m, input, admitted),
         { ...(signal ? { signal } : {}), timeoutMs: 25_000 },
+      ),
+    terminalInterrupt: (
+      input: Parameters<typeof interruptTerminalTurn>[1],
+      signal?: AbortSignal,
+    ) =>
+      mutations.run(
+        input.target.session,
+        ({ signal: admitted }) => interruptTerminalTurn(m, input, admitted),
+        { ...(signal ? { signal } : {}), timeoutMs: 12_000 },
       ),
     ...usageOperations(context),
     ...externalOperations(

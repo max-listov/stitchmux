@@ -55,6 +55,7 @@ const CONTROL = [
   'session.start',
   'session.stop',
   'session.wake',
+  'terminal.interrupt',
   'terminal.model',
   'terminal.prompt',
   'terminal.respond',

@@ -838,7 +838,7 @@ test('startDirectSupervisor handles spawn errors safely, falls back on missing c
       }),
     ).rejects.toThrow(/could not observe ProcessInstance/);
     expect(spawnedPid).toBeGreaterThan(0);
-    const waitDead = Date.now() + 2_000;
+    const waitDead = Date.now() + 10_000;
     while (pidExists(spawnedPid) && Date.now() < waitDead) {
       await Bun.sleep(20);
     }

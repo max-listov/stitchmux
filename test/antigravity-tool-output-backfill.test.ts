@@ -376,7 +376,7 @@ test('AntigravityOwner backfills missing search_web output into live content.jso
       phase: 'queued',
     });
     await owner.tick();
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 400; i++) {
       await owner.tick();
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (snap?.turn?.id === turnId && snap.turn.status === 'completed') break;

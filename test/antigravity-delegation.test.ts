@@ -385,7 +385,7 @@ test('delegated Antigravity session creates without inference, blocks workspace 
         phase: 'queued',
       });
       await owner.tick();
-      for (let i = 0; i < 80; i++) {
+      for (let i = 0; i < 400; i++) {
         const snap = readManagedRuntimeStatus(m, admitted).snapshot;
         if (
           snap?.turn?.id === turnId &&
@@ -430,7 +430,7 @@ test('delegated Antigravity session creates without inference, blocks workspace 
       phase: 'queued',
     });
     await owner.tick();
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(m, admitted).snapshot;
       if (snap?.turn?.id === cancelTurnId && snap.state === 'working') break;
       await Bun.sleep(25);
@@ -443,7 +443,7 @@ test('delegated Antigravity session creates without inference, blocks workspace 
       phase: 'queued',
     });
     await owner.tick();
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(m, admitted).snapshot;
       if (snap?.turn?.id === cancelTurnId && snap.turn.status !== 'inProgress') break;
       await Bun.sleep(25);

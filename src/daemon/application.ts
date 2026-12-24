@@ -104,6 +104,8 @@ export function createDaemonApplication(
   const schedule = (config: ManagedScheduleConfig) =>
     createManagedSchedule({
       ...config,
+      // A pass that failed is made again. The daemon goes on without it, also while it starts.
+      required: false,
       run: (ctx) => measure(`schedule/${config.id}`, () => config.run(ctx)),
       clock: measuredClock(config.id),
     });
@@ -386,7 +388,7 @@ export function createDaemonApplication(
       setLogLevel(m.logLevel);
       try {
         try {
-          await healOnce();
+          await healOnce(signal);
           if (!IS_DEV && !guardCleared) {
             proveBootBundle(BOOT_ATTEMPTS);
             guardCleared = true;

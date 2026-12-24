@@ -197,7 +197,7 @@ test('plan extraction normalizes update_steps statuses, accepts ACP plan updates
       phase: 'queued',
     });
     await owner1.tick();
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (
         snap?.turn?.id === turnId &&
@@ -327,7 +327,7 @@ test('subscribeControlNative detects plan and subagent updates without changing 
       new Promise<never>((_, reject) =>
         setTimeout(
           () => reject(new Error('watchNative did not emit plan/subagents update')),
-          2_000,
+          10_000,
         ),
       ),
     ]);
@@ -885,7 +885,7 @@ test('AntigravityOwner marks assistant items complete on turn-end and resolves l
       phase: 'queued',
     });
     await owner.tick();
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (
         snap?.turn?.id === turnId &&

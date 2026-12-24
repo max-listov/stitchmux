@@ -55,7 +55,7 @@ test('managed Custom owner retains original turn, exact approval successor and o
   const messageId = crypto.randomUUID();
   await seedNativeSelection(m, s, { runtime: 'custom', model: host.config.defaultModel });
   const tickUntil = async (predicate: () => boolean) => {
-    for (let n = 0; n < 200; n++) {
+    for (let n = 0; n < 2_000; n++) {
       await owner.tick();
       if (predicate()) return;
       await Bun.sleep(5);

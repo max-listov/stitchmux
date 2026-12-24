@@ -162,6 +162,10 @@ export const control: Partial<Handlers<typeof controlContract.endpoints>> = {
     });
     return { ...input, said: `Set model to ${input.model} for this session only` };
   },
+  'terminal.interrupt': ({ input }) => {
+    live.set(at(input.target).name, { state: 'idle' });
+    return { target: input.target, outcome: 'interrupted' };
+  },
   'message.send': ({ input }) => {
     const session = at(input.target);
     void live.reply(session.name, input.body ?? '', input.messageId);

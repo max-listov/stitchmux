@@ -37,6 +37,8 @@ type EnsureDeps = {
   // start decision so a heal/reboot resumes the conversation where it lives NOW.
   followFork: (s: Session) => Promise<Session>;
   start: (name: string, dir: string) => Promise<void>;
+  /** Aborted by a daemon that stops: the one after it starts the sessions that are left. */
+  signal?: AbortSignal;
 };
 
 /** Pure heal logic over injected deps — re-reads sessions each call, follows forks,
@@ -46,6 +48,7 @@ export async function ensureOnce(deps: EnsureDeps): Promise<void> {
   const { live, agentGone, uncertain } = await deps.observe();
   for (const s of deps.sessions()) {
     if (s.archived || deps.shouldSkip?.(s) === true) continue;
+    if (deps.signal?.aborted) return;
     const cur = await deps.followFork(s);
     // A session tmux reported in a form we could not read is neither up nor down: acting on it —
     // taking it down, or starting it again every second — would act on a guess.
@@ -117,7 +120,7 @@ export async function followConversation(m: MachineConfig, s: Session): Promise<
 
 /** One heal pass over this machine's sessions: start what is down, follow forks, and take down a
  *  session kept alive by another window after its agent died. The daemon runs it every `ensureInterval` (30 s by default). */
-export async function healOnce(): Promise<void> {
+export async function healOnce(signal?: AbortSignal): Promise<void> {
   const m = loadMachineConfig(); // fresh
   await backfillRegistrationGenerations(m).catch((error: unknown) => {
     log.warn({
@@ -148,5 +151,6 @@ export async function healOnce(): Promise<void> {
     },
     followFork: (s) => followConversation(m, s),
     start: (name, dir) => startHealed(m, name, dir),
+    ...(signal && { signal }),
   });
 }

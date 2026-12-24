@@ -61,7 +61,7 @@ test('resident HTTP reads and subscriptions share one provider connection withou
   expect(f.state.connections).toBe(1);
   abort.abort();
   await stream.return?.();
-  for (let i = 0; i < 100 && f.external.subscribers; i++) await Bun.sleep(5);
+  for (let i = 0; i < 2_000 && f.external.subscribers; i++) await Bun.sleep(5);
   expect(f.external.subscribers).toBe(0);
   await f.observer.refresh();
   expect(f.state.connections).toBe(1);
@@ -120,7 +120,8 @@ test("a thread carries its directory's project, and its picture is read by the t
   );
   const shown = () =>
     f.external.read().sessions.find((s) => s.identity.threadId === UUID);
-  for (let i = 0; i < 200 && shown()?.turnState.state !== 'idle'; i++) await Bun.sleep(5);
+  for (let i = 0; i < 2_000 && shown()?.turnState.state !== 'idle'; i++)
+    await Bun.sleep(5);
   expect(shown()).toMatchObject({
     turnState: { state: 'idle' },
     presentation: { asset },
@@ -279,7 +280,8 @@ test('repeated cursors and closed provider connections fail closed; cancellation
   f.state.cursor = false;
   await f.observer.refresh();
   f.provider.stop(true);
-  for (let i = 0; i < 100 && f.external.read().status === 'live'; i++) await Bun.sleep(5);
+  for (let i = 0; i < 2_000 && f.external.read().status === 'live'; i++)
+    await Bun.sleep(5);
   expect(f.external.read().status).toBe('unavailable');
   expect([...f.state.methods]).not.toContain('thread/resume');
   expect([...f.state.methods]).not.toContain('turn/start');

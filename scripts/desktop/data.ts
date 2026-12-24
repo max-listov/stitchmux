@@ -359,13 +359,14 @@ export const capabilities = (
   mcpControl: true,
 });
 
-/** A session in a terminal, as far as this file is concerned: its model can be changed. */
+/** A session in a terminal, as far as this file is concerned: its model can be changed and its turn stopped. */
 const terminalCapabilities: NonNullable<ControlRow['driverCapabilities']> = {
   ...capabilities('claude'),
   structured: false,
   modelCatalog: false,
   modelSelection: false,
   terminalModel: true,
+  terminalInterrupt: true,
   approval: false,
   input: false,
   nativeStream: false,

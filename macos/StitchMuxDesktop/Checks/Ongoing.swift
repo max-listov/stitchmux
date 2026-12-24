@@ -83,4 +83,67 @@ extension Checks {
     list.close()
     window.close()
   }
+
+  /// What a message to a terminal says, and how often its turn is stopped.
+  private actor Terminal: StitchTransport {
+    private(set) var typed: [String] = []
+    private(set) var stops = 0
+    func send(_ request: StitchRequest) async throws -> StitchResponse {
+      if request.operation.hasSuffix(".session.keys"), let body = request.body { typed.append(String(decoding: body, as: UTF8.self)) }
+      if request.operation.hasSuffix(".terminal.interrupt") { stops += 1 }
+      return try await Control.standard.client.transport.send(request)
+    }
+  }
+
+  /// A terminal takes keys alone: a picture reaches it as a file, and its turn is stopped by a key.
+  @MainActor static func writesToTerminal() async throws {
+    let terminal = Terminal()
+    let fleet = FleetStore(control: Control(client: StitchClient(transport: terminal)))
+    fleet.start()
+    await wait("the fleet arrives for a terminal") { fleet.loaded && !fleet.sessions.isEmpty }
+    guard let session = fleet.sessions.first(where: { $0.name == "atlas-tiles" }), let peer = session.peer,
+          let drawing = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?.tiffRepresentation,
+          let picture = Conversation.Picture(image: drawing) else { return expect(false, "a session and a picture are there") }
+    let conversation = Conversation(fleet: fleet, session: session, peer: peer)
+    conversation.open()
+    defer { conversation.close() }
+    await wait("a terminal session takes pictures") { conversation.acceptsImages }
+    await wait("the turn before is over") { !conversation.canInterrupt }
+    conversation.images = [picture]
+    conversation.draft = "Look at this"
+    conversation.send()
+    await wait("the turn of a terminal can be stopped") { conversation.canInterrupt }
+    let said = await terminal.typed
+    let path = said.first.flatMap { $0.replacing("\\/", with: "/").firstMatch(of: /Look at this\\nImage: (\/[^"\\]+\.png)/) }.map { String($0.1) }
+    expect(path.map { FileManager.default.contents(atPath: $0) } == picture.data, "the message names a file with the picture: \(said)")
+    if let path { try? FileManager.default.removeItem(atPath: path) }
+    try await conversation.interrupt()
+    await wait("and it stops") { !conversation.canInterrupt }
+    let stops = await terminal.stops
+    expect(stops == 1, "with one request: \(stops)")
+  }
+
+  /// From a pasteboard of its own: the clipboard belongs to whoever sits at the Mac.
+  @MainActor static func pastes() {
+    var (text, pictures) = ("", [Conversation.Picture]())
+    let composer = ComposerText(
+      text: Binding { text } set: { text = $0 }, placeholder: "", acceptsImages: true, send: { _ in }, paste: { pictures += $0 }, suggest: { _ in false })
+    let coordinator = composer.makeCoordinator()
+    let scroll = ComposerScroll()
+    let field = scroll.field
+    (field.delegate, field.owner) = (coordinator, coordinator)
+    let board = NSPasteboard(name: .init("StitchMuxDesktop.Checks.\(ProcessInfo.processInfo.processIdentifier)"))
+    defer { board.releaseGlobally() }
+    func paste(_ type: NSPasteboard.PasteboardType, _ data: Data) {
+      board.declareTypes([type], owner: nil)
+      board.setData(data, forType: type)
+      field.paste(from: board)
+    }
+    paste(.string, Data("Make it".utf8))
+    paste(.string, Data(" wider.".utf8))
+    expect(text == "Make it wider." && field.string == text && pictures.isEmpty, "pasted text stands in the message: \(text)")
+    guard let drawing = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?.tiffRepresentation else { return expect(false, "there is a picture") }
+    paste(.tiff, drawing)
+    expect(text == "Make it wider." && pictures.count == 1, "a pasted picture stands beside it: \(pictures.count)")
+  }
 }

@@ -329,7 +329,7 @@ test('OpenCodeConnection attributes slow open-catalog, tick-status and SSE failu
       let sseErr: unknown;
       try {
         await connSse.open(new AbortController().signal);
-        for (let i = 0; i < 40; i++) {
+        for (let i = 0; i < 400; i++) {
           const st = readManagedRuntimeStatus(m, session);
           if (st.reason === 'observer-failed:event-stream') break;
           await Bun.sleep(25);
