@@ -58,6 +58,7 @@ export const FORWARDED_OPERATIONS = [
   'terminal.prompt',
   'terminal.respond',
   'terminal.model',
+  'terminal.interrupt',
   'selection.read',
   'selection.update',
   'permission.read',

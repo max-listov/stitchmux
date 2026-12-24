@@ -25,6 +25,8 @@ export const RuntimeCapabilitiesSchema = z.object({
   modelCatalog: z.boolean(),
   /** The model of a session in a terminal can be read with `model.list` and changed with `terminal.model`. */
   terminalModel: z.boolean().optional(),
+  /** The turn of a session in a terminal can be stopped with `terminal.interrupt`. */
+  terminalInterrupt: z.boolean().optional(),
   modelSelection: z.boolean(),
   approval: z.boolean(),
   input: z.boolean(),
@@ -296,7 +298,9 @@ export function runtimeCapabilities(
       nativeStream: false,
       interrupt: false,
       ...unsupportedNativeOperations,
-      ...(session.agent === 'claude' ? { terminalModel: true } : {}),
+      ...(session.agent === 'claude'
+        ? { terminalModel: true, terminalInterrupt: true }
+        : {}),
       sleep: ['codex', 'claude'].includes(session.agent),
     };
   }

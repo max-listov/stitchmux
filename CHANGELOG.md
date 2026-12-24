@@ -83,6 +83,7 @@ Meet the first StitchMux app for macOS: every agent session in the menu bar and 
   - Files edited by Antigravity have their lines counted.
 - Tell what runs for a session outside its turn with `ongoing` in `list --json`, `fleet --json` and the control API: commands, watches, agents and workflows left in the background, named DevKit runs with their progress, and the release it conducts with every stage of its plan ([session-events.md](docs/architecture/session-events.md)).
 - List the slash commands of a terminal session of Claude with `command.list`.
+- Stop the turn of a terminal session of Claude with `terminal.interrupt`, and with the stop button of the macOS app ([control-plane.md](docs/architecture/control-plane.md#stopping-a-turn-in-a-terminal)).
 - Change the model and effort of a terminal session of Claude with `terminal.model`, and from the composer of the macOS app ([control-plane.md](docs/architecture/control-plane.md)).
   - It is set for that session only, between its turns; the default of new sessions stays as it is. `model.list` of the session names what it can be set to.
   - `list --json` tells the `effort` such a session is set to, and a model chosen between turns is shown before the next answer.
@@ -138,6 +139,8 @@ Meet the first StitchMux app for macOS: every agent session in the menu bar and 
 - Tell on Linux who writes an Antigravity conversation while a sandboxed program is starting: the answer was `unknown`, and the conversation could not be adopted at that moment.
 - Find `stitchmux` in the terminal it was just installed from: `stitchmux install` ends with the line that puts it on `PATH` in your shell, where only the name of a folder was given.
 - Follow the sessions of a Mac while none of them runs: the daemon and `stitchmux doctor` could not read a tmux without a session.
+- Keep the sessions of Claude in the Claude apps after a restart of the machine: they started before Wi-Fi was there, Remote Control gave up at once, and each needed `/remote-control` by hand.
+  - On a machine that has just started, Claude is launched once its service can be reached, at the latest after three minutes.
 - Bring an Antigravity session back after a restart of the machine: `agy` started before the network was there, answered "Authentication required", and the session stayed `blocked` until someone restarted it.
 - Say at once that a Claude nobody has used on the machine waits for its first setup or a sign-in: it was listed as `idle`, and `stitchmux new` waited a minute for it without naming the question.
 - Read one sentence in the terminal when a command fails; a line of JSON from the log stood before it.

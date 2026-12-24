@@ -172,6 +172,7 @@ import {
 } from './session.ts';
 import { SessionChatRequestSchema, SessionChatResponseSchema } from './sessionChat.ts';
 import {
+  TerminalInterruptReceiptSchema,
   TerminalModelReceiptSchema,
   TerminalModelSchema,
   TerminalPromptReadSchema,
@@ -246,6 +247,17 @@ export const controlContract = defineContract(
       expose: ['HTTP', 'CLI', 'MCP'],
       tool: { name: 'terminal_model' },
       timeout: 30_000,
+    },
+    'terminal.interrupt': {
+      method: 'POST',
+      path: '/terminal/interrupt',
+      effect: 'write',
+      desc: 'Stop the turn that runs in one terminal Claude session; its conversation stays open',
+      input: TerminalPromptReadSchema,
+      output: TerminalInterruptReceiptSchema,
+      expose: ['HTTP', 'CLI', 'MCP'],
+      tool: { name: 'terminal_interrupt' },
+      timeout: 15_000,
     },
     'usage.read': {
       method: 'POST',

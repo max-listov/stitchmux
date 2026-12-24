@@ -145,6 +145,11 @@ The model under the composer opens the list of models and efforts. A native sess
 `selection.update`, a terminal session of Claude with `terminal.model`, for itself alone
 ([control-plane.md](control-plane.md)); while its turn runs the list says so and takes no choice.
 
+The stop button ends a turn with `turn.interrupt`, in a terminal session of Claude with
+`terminal.interrupt`. A picture goes to a native runtime as an attachment. A terminal takes keys alone, so
+there the app writes the picture to its folder in `~/Library/Caches` and the message names the file, which
+an agent on the same Mac can read; for a terminal on another machine pictures are not offered.
+
 `@stitchmux/client` arranges a conversation by the same rules (`src/conversation/steps.ts`).
 `test/fixtures/conversation/steps.json` holds conversations with the rows they are shown as, and both the
 client's test and the app's checks read it.

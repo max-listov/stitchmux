@@ -195,6 +195,7 @@ struct Control: Sendable {
   func setTerminalModel(_ target: Peer, model: String, effort: String?) async throws {
     _ = try await api.terminalModel(input: .init(target: target, model: model, effort: effort), timeout: 30)
   }
+  func interruptTerminal(_ target: Peer) async throws { _ = try await api.terminalInterrupt(input: .init(target: target), timeout: 15) }
   func permission(_ target: Peer, registration: String) async throws -> API.ControlPermissionReadOutput {
     try await api.permissionRead(input: .init(target: target, registrationGeneration: registration))
   }

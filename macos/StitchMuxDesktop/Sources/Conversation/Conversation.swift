@@ -83,7 +83,13 @@ final class Conversation: Feed {
   var turnStarted: Date? { (turn?.status == .inProgress ? Time.date(turn?.startedAt) : nil) ?? session?.turnStarted }
   /// What runs outside the turn. This session's own row is read more often than the fleet's.
   var ongoing: API.OngoingWork? { row?.ongoing ?? session?.ongoing }
-  var canInterrupt: Bool { capabilities?.interrupt == true && turn?.status == .inProgress }
+  /// A session in a terminal tells of no turn: that it works is what its screen shows.
+  private var stopsInTerminal: Bool { capabilities?.terminalInterrupt == true && session?.presence == .working }
+  var canInterrupt: Bool { stopsInTerminal || capabilities?.interrupt == true && turn?.status == .inProgress }
+  /// A terminal takes no pictures. An agent on this Mac reads one from a file it is told of.
+  var acceptsImages: Bool {
+    session?.isLocal == true && (capabilities?.imageInput == true || row?.runtime == .cli)
+  }
 
   init(fleet: FleetStore, session: Session, peer: Peer, subagent: API.MessageSubagent? = nil) {
     self.fleet = fleet
@@ -375,6 +381,10 @@ final class Conversation: Feed {
 
   private func deliver(_ text: String, _ pictures: [Picture], now: Bool) async throws {
     var references: [AttachmentReference] = []
+    if !pictures.isEmpty, !takesMessages {
+      let files = try pictures.map { try $0.saved().path(percentEncoded: false) }
+      return try await deliver(([text.trimmed] + files.map { "Image: \($0)" }).filter { !$0.isEmpty }.joined(separator: "\n"), [], now: now)
+    }
     for picture in pictures {
       references.append(try await control.attach(peer, image: picture.data, mediaType: picture.mediaType))
     }
@@ -414,6 +424,7 @@ final class Conversation: Feed {
   }
 
   func interrupt() async throws {
+    if stopsInTerminal { return try await control.interruptTerminal(peer) }
     guard let turn else { return }
     let generation = if let native { native.generation } else { try await control.readNative(peer, after: nil).generation }
     try await control.interrupt(peer, generation: generation, turn: turn.id)

@@ -195,6 +195,11 @@ export function controlServices(
         scopeTarget(call.principal, call.input.target);
         return operations.terminalModel(call.input, call.signal);
       }),
+    'terminal.interrupt': (call) =>
+      atTarget('terminal.interrupt', addressOf(call.input.target), call, () => {
+        scopeTarget(call.principal, call.input.target);
+        return operations.terminalInterrupt(call.input, call.signal);
+      }),
     'usage.read': ({ input, signal, principal }) => {
       scopeAddress(principal, input.address);
       return operations.usage(input, signal);

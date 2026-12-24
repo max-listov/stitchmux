@@ -53,6 +53,14 @@ It is refused, before any key, while a turn runs, at a menu and with unsent text
 with the picker closed again, when the model or the effort is not offered. A person's keys are held
 off while it lasts, one to two seconds.
 
+# Stopping a turn in a terminal
+
+`terminal.interrupt` stops the turn of one interactive Claude session
+(`src/control/terminalInterrupt.ts`); the capability is `terminalInterrupt`. It presses Escape, as a
+person does, and only while the screen shows a turn: between turns the same key pressed twice opens the
+list of messages to go back to. Messages that wait in Claude's own queue take the first press back into
+the composer, so up to three are made, each after a look. At a menu it is refused with `MENU_OPEN`.
+
 # Ownership
 
 Message admission, application attribution and notification suppression follow the

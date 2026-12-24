@@ -61,6 +61,9 @@ enum Checks {
     // A popover takes the first click outside of itself, so nothing is clicked after it.
     try await part("model") { try await choosesModel() }
     try await part("contract") { try await Contract().run() }
+    // The menu of that session has been answered by now.
+    try await part("terminal") { try await writesToTerminal() }
+    try await part("pasting") { pastes() }
   }
 
   private static let patience = Duration.seconds(180)
@@ -393,7 +396,8 @@ enum Checks {
     expect(done(), what(), file: file, line: line)
   }
 
-  /// A click where the pointer is, by way of the window: what lies over the view takes it.
+  /// A click where the pointer is: what lies over the view takes it. It comes through the queue of the application, as
+  /// that of a person does. macOS 27 loses one press in ten that is handed to the window past the queue.
   @MainActor static func click(_ view: NSView, in window: NSWindow) {
     click(view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil), in: window)
   }
@@ -403,9 +407,8 @@ enum Checks {
                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
     }
     guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return }
-    // A button waits for the end of the press by itself.
+    NSApp.postEvent(down, atStart: false)
     NSApp.postEvent(up, atStart: false)
-    window.sendEvent(down)
   }
 
   /// While a width is dragged only the rows in sight are measured, and once it is let go the others are.
