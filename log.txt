@@ -1,0 +1,14 @@
+15.8.3
+swift-driver version: 1.127.14.1 Apple Swift version 6.2 (swiftlang-6.2.0.19.9 clang-1700.3.19.1)
+== check 23:58:47
+All app checks passed, the longest is pages with 9 s
+== pictures 00:01:59
+== end 00:08:05
+      77
+== logs, old code 00:08:05
+FAIL Reading.swift:97: a log of 2 lines is in sight: nothing of 908.0, -214.0 below
+FAIL Reading.swift:97: a log of 300 lines is in sight: nothing of 480.0, 0.0 below
+2 app checks failed, the longest is logs with 52 s
+error: Checks failed: exit 1
+::error file=scripts/desktop/app.ts,line=154,col=21,title=error: Checks failed%3A exit 1::%0A      at <anonymous> (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:154:21)%0A      at async withFixture (/Users/runner/work/stitchmux/stitchmux/scripts/desktop/app.ts:114:11)
+exit 0
