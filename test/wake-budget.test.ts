@@ -404,7 +404,11 @@ test('unresponsive agent refuses WAKE_PENDING with exact stage and duration; exi
 
 test('rolling sleep.json back to sleeping during an active wake refuses WAKE_FAILED instead of returning success', async () => {
   const { m, session } = await setupTuiSession('wake-rollback-', { kind: 'gated' });
-  const wakePromise = wakeSessionByName(m, session.name);
+  // Taken from the start: the wake can see the record and refuse before its write has returned.
+  const outcome = wakeSessionByName(m, session.name).then(
+    () => null,
+    (error: unknown) => error,
+  );
 
   const waking = await waitForPhase(m, session, 'waking');
   await writeSleep(m, session, {
@@ -413,7 +417,7 @@ test('rolling sleep.json back to sleeping during an active wake refuses WAKE_FAI
     updatedAt: new Date().toISOString(),
   });
 
-  await expect(wakePromise).rejects.toMatchObject({
+  expect(await outcome).toMatchObject({
     code: 'WAKE_FAILED',
     message: expect.stringContaining("rolled back to 'sleeping'"),
   });

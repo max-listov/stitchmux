@@ -50,10 +50,15 @@ if pid == 0:
     while time.time() < end:
         w, status = os.waitpid(child, os.WNOHANG | os.WUNTRACED)
         if w == child:
-            result = 'stopped:' + signal.Signals(os.WSTOPSIG(status)).name if os.WIFSTOPPED(status) else 'exited'
+            if os.WIFSTOPPED(status):
+                result = 'stopped:' + signal.Signals(os.WSTOPSIG(status)).name
+            elif os.WIFSIGNALED(status):
+                result = 'killed:' + signal.Signals(os.WTERMSIG(status)).name
+            else:
+                result = 'exited'
             break
         time.sleep(0.02)
-    if result != 'exited':
+    if result == 'alive' or result.startswith('stopped'):
         os.kill(child, signal.SIGKILL)
     with open(out, 'w') as f:
         f.write(result)
@@ -155,8 +160,8 @@ describe('shared terminal lifecycle (src/tui/lifecycle.ts)', () => {
     // Negative control: unprotected raw-mode restore from background stops on SIGTTOU
     const controlCode = [
       'process.stdin.setRawMode(true);',
-      "process.stdout.write('ready');",
       "process.on('SIGHUP', () => { process.stdin.setRawMode(false); process.exit(0); });",
+      "process.stdout.write('ready');",
       'setInterval(() => {}, 1000);',
     ].join(' ');
     expect(
