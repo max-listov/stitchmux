@@ -38,6 +38,7 @@ quit() {
   $on "grep -E '\"level\":\"(warn|error)\"' ~/.local/state/stitchmux/stitchmux.log | cut -c1-260 | tail -8"
   at "$on: uninstall"; $on "~/.local/bin/stitchmux stop demo; ~/.local/bin/stitchmux uninstall; echo \"exit \$?\"; ~/.local/bin/stitchmux doctor | tail -1"
 }
+for on in anna boris root; do at "$on: the environment"; $on "env | grep -E 'XDG|DBUS'"; done
 walk anna
 at "anna: every login closed, then her systemd stopped and started as at a boot"
 id=$(id -u anna); loginctl show-user anna -p Linger -p State; sudo systemctl stop user@$id.service; pgrep -u anna -l; sudo systemctl start user@$id.service; sleep 15

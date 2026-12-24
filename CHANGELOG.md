@@ -135,6 +135,7 @@ Meet the first StitchMux app for macOS: every agent session in the menu bar and 
 - Set up a Mac that has no Apple developer certificate: `stitchmux install` ended there with "Developer ID Application identity not found" ([macos-signed-bundle.md](docs/architecture/macos-signed-bundle.md)).
 - Set up a Linux machine as an ordinary user: `stitchmux install` wrote a service of the whole machine and ended with "permission denied" for everyone but root ([installation.md](docs/architecture/installation.md#setting-a-machine-up)).
   - The daemon is now a service of that user. It starts with the machine and needs no administrator; for root nothing changes.
+- Tell on Linux who writes an Antigravity conversation while a sandboxed program is starting: the answer was `unknown`, and the conversation could not be adopted at that moment.
 - Find `stitchmux` in the terminal it was just installed from: `stitchmux install` ends with the line that puts it on `PATH` in your shell, where only the name of a folder was given.
 - Follow the sessions of a Mac while none of them runs: the daemon and `stitchmux doctor` could not read a tmux without a session.
 - List a Claude that nobody has used on the machine as waiting for an answer; at its first question it was `idle`.

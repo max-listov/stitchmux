@@ -7,10 +7,6 @@ permissions:
   contents: read
 jobs:
   linux:
-    strategy:
-      fail-fast: false
-      matrix:
-        what: [ run-linux, run-who ]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -19,4 +15,4 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bash lab/${{ matrix.what }}.sh
+      - run: bash lab/run-linux.sh

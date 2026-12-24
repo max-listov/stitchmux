@@ -24,20 +24,19 @@ export const systemdUnitPath = (
     : join(home, '.config', 'systemd', 'user', label);
 
 /**
- * Name the folder their systemd listens in. A login names it; a shell opened by `sudo -u` names none, and
- * one opened by `su` the folder of whoever typed it.
+ * The folder their systemd listens in. A login names it; a shell opened by `sudo -u` names none, and one
+ * opened by `su` the folder of whoever typed it.
  */
-function nameRuntimeFolder(): void {
-  const own = `/run/user/${UID}`;
-  if (UID !== 0 && existsSync(own)) processEnv.XDG_RUNTIME_DIR = own;
-}
-nameRuntimeFolder();
+const RUNTIME_DIR = `/run/user/${UID}`;
 
 /** `systemctl` that speaks to it. */
 export const systemctl = (
   args: readonly string[],
   scope: SystemdScope = systemdScope(),
-): string[] => ['systemctl', ...(scope === 'user' ? ['--user'] : []), ...args];
+): string[] =>
+  scope === 'system'
+    ? ['systemctl', ...args]
+    : ['env', `XDG_RUNTIME_DIR=${RUNTIME_DIR}`, 'systemctl', '--user', ...args];
 
 /** How long the systemd of a person who is not logged in may take to start. */
 const START_MS = 15_000;
@@ -63,9 +62,12 @@ export async function reachSystemd(scope: SystemdScope = systemdScope()): Promis
     );
   const deadline = Date.now() + START_MS;
   for (;;) {
-    nameRuntimeFolder();
     const answer = await run(systemctl(['show', '--property=Version'], scope));
-    if (answer.code === 0) return;
+    if (answer.code === 0) {
+      // StitchKit writes and starts the unit, and reads the folder from here.
+      processEnv.XDG_RUNTIME_DIR = RUNTIME_DIR;
+      return;
+    }
     if (Date.now() >= deadline)
       throw new Error(
         `the systemd of ${user} does not answer (${answer.stderr.trim()}): log in as ${user} and run 'stitchmux install' again`,

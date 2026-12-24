@@ -112,7 +112,10 @@ test("a person's daemon is kept by their own systemd, and nothing of it asks for
     'restart',
     'stitchmux.service',
   ]);
+  // The folder is named in the command: a shell opened by `su` has the one of somebody else.
   expect(systemctl(['restart', 'stitchmux.service'], 'user')).toEqual([
+    'env',
+    `XDG_RUNTIME_DIR=/run/user/${process.getuid?.()}`,
     'systemctl',
     '--user',
     'restart',
