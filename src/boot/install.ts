@@ -48,6 +48,7 @@ import {
   renderSystemdUnit,
   type TmuxBootContext,
 } from './render.ts';
+import { reachSystemd, systemctl, systemdScope, systemdUnitPath } from './systemd.ts';
 
 const isMac = PLATFORM === 'darwin';
 
@@ -76,7 +77,6 @@ function context(
   return {
     selfArgv: bootArgv(),
     label: m.bootLabel,
-    user: UID === 0 ? 'root' : (processEnv.USER ?? ''),
     home: HOME,
     configPath: processEnv.STITCHMUX_CONFIG ?? `${HOME}/.config/stitchmux/machine.json`,
     pathEnv: pathEnv(m),
@@ -104,8 +104,6 @@ function tmuxContext(
     ...(macosAppBundleId ? { macosAppBundleId } : {}),
   };
 }
-
-export const systemdUnitPath = (label: string): string => `/etc/systemd/system/${label}`;
 
 /** Enable the job, then replace its plist and verify it under a stable PID. */
 export async function applyLaunchAgent(
@@ -287,13 +285,15 @@ export async function installBoot(
     await applyLaunchAgent(m.bootLabel, plist, renderLaunchdPlist(ctx), app.launcherPath);
     console.log(`wrote ${plist} and bootstrapped launchd ${m.bootLabel}`);
   } else {
-    const ctx = context(m);
-    const unit = systemdUnitPath(m.bootLabel);
+    const scope = systemdScope();
+    await reachSystemd(scope);
+    const unit = systemdUnitPath(m.bootLabel, scope);
+    mkdirSync(dirname(unit), { recursive: true });
     await installAndStartSystemdUnit({
-      scope: 'system',
+      scope,
       unitName: m.bootLabel,
       unitPath: unit,
-      content: renderSystemdUnit(ctx),
+      content: renderSystemdUnit(context(m), scope),
     });
     console.log(`wrote ${unit} and enabled systemd ${m.bootLabel}`);
   }
@@ -332,7 +332,9 @@ export async function convergeBootUnit(m: MachineConfig): Promise<boolean> {
   }
   const ctx = context(m, macosBundle?.launcherPath, macosBundle?.bundleId);
   const path = isMac ? launchdPlistPath(m.bootLabel) : systemdUnitPath(m.bootLabel);
-  const rendered = isMac ? renderLaunchdPlist(ctx) : renderSystemdUnit(ctx);
+  const rendered = isMac
+    ? renderLaunchdPlist(ctx)
+    : renderSystemdUnit(ctx, systemdScope());
   let current: string | null = null;
   try {
     current = readFileSync(path, 'utf8');
@@ -342,7 +344,7 @@ export async function convergeBootUnit(m: MachineConfig): Promise<boolean> {
   let changed = false;
   if (bootUnitNeedsWrite(current, rendered)) {
     await atomicWrite(path, rendered);
-    if (!isMac) await run(['systemctl', 'daemon-reload']);
+    if (!isMac) await run(systemctl(['daemon-reload']));
     log.info({
       msg: isMac
         ? 'boot unit converged to this version (run bootout+bootstrap or stitchmux install to reload launchd definition)'
@@ -388,11 +390,11 @@ export async function uninstallBoot(m: MachineConfig): Promise<void> {
       }
     }
   } else {
-    await run(['systemctl', 'disable', '--now', m.bootLabel]);
+    await run(systemctl(['disable', '--now', m.bootLabel]));
     const unit = systemdUnitPath(m.bootLabel);
     if (existsSync(unit)) {
       unlinkSync(unit);
-      await run(['systemctl', 'daemon-reload']);
+      await run(systemctl(['daemon-reload']));
     }
   }
   console.log(`uninstalled boot unit ${m.bootLabel}`);
@@ -456,6 +458,6 @@ export async function restartBoot(
     }
     await runCmd(['launchctl', 'kickstart', '-k', `${domain}/${m.bootLabel}`]);
   } else {
-    await runCmd(['systemctl', 'restart', m.bootLabel]);
+    await runCmd(systemctl(['restart', m.bootLabel]));
   }
 }

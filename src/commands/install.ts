@@ -3,6 +3,7 @@ import { hostname } from 'node:os';
 import { dirname } from 'node:path';
 import { installBoot, uninstallBoot } from '../boot/install.ts';
 import { ensureEmbeddedArtifacts } from '../boot/installedApp.ts';
+import { shimOnPath, shimPathCommand } from '../boot/shellPath.ts';
 import { RC_PREFIX_RE } from '../chat/identitySchema.ts';
 import { machineConfigPath } from '../config/location.ts';
 import { loadMachineConfig, scaffoldMachineConfig } from '../config/machine.ts';
@@ -111,6 +112,10 @@ export async function cmdInstall(args: string[]): Promise<number> {
   console.log(
     `install complete (${PLATFORM === 'darwin' ? 'launchd' : 'systemd'}). daemon running.`,
   );
+  if (!IS_DEV && !shimOnPath())
+    console.log(
+      `this terminal does not find stitchmux by its name yet. Run:\n  ${shimPathCommand()}`,
+    );
   return 0;
 }
 

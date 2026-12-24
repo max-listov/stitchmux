@@ -19,12 +19,12 @@ import {
   renderLaunchdTmuxPlist,
   renderSystemdUnit,
 } from '../src/boot/render.ts';
+import { systemctl, systemdScope, systemdUnitPath } from '../src/boot/systemd.ts';
 import { makeMachine } from './helpers.ts';
 
 const ctx: BootContext = {
   selfArgv: ['/usr/local/bin/stitchmux'],
   label: 'stitchmux.service',
-  user: 'root',
   home: '/root',
   configPath: '/root/.config/stitchmux/machine.json',
   pathEnv: '/root/.bun/bin:/usr/bin:/bin',
@@ -32,7 +32,7 @@ const ctx: BootContext = {
 };
 
 test('systemd unit: supervisor model, correct ExecStart, no ExecStop / no dangerous flag', () => {
-  const u = renderSystemdUnit(ctx);
+  const u = renderSystemdUnit(ctx, 'system');
   expect(u).toContain('ExecStart=/usr/local/bin/stitchmux daemon');
   expect(u).toContain('Type=simple');
   // `always`, not `on-failure`: 143 is declared a success, and on-failure would then leave the
@@ -74,7 +74,7 @@ test('launchd plist: valid structure, KeepAlive SuccessfulExit false, daemon arg
 });
 
 test('render is deterministic (install compares-then-writes relies on this)', () => {
-  expect(renderSystemdUnit(ctx)).toBe(renderSystemdUnit(ctx));
+  expect(renderSystemdUnit(ctx, 'system')).toBe(renderSystemdUnit(ctx, 'system'));
   expect(renderLaunchdPlist(ctx)).toBe(renderLaunchdPlist(ctx));
 });
 
@@ -83,13 +83,13 @@ test('bundle-mode selfArgv (bun + js) renders into ExecStart (P1-6: no hardcoded
     ...ctx,
     selfArgv: ['/root/.bun/bin/bun', '/opt/stitchmux/stitchmux.js'],
   };
-  expect(renderSystemdUnit(bundle)).toContain(
+  expect(renderSystemdUnit(bundle, 'system')).toContain(
     'ExecStart=/root/.bun/bin/bun /opt/stitchmux/stitchmux.js daemon',
   );
 });
 
 test('systemd never stops restarting the supervisor, at a paced rate', () => {
-  const u = renderSystemdUnit(ctx);
+  const u = renderSystemdUnit(ctx, 'system');
   // A start limit is terminal, and its budget is shared with every unit that Requires= this one:
   // a dependent's crash loop spent half of it while the daemon itself was failing on a stale lock.
   expect(u).toMatch(/^StartLimitIntervalSec=0$/m);
@@ -99,8 +99,46 @@ test('systemd never stops restarting the supervisor, at a paced rate', () => {
   expect(Number(/^RestartSec=(\d+)$/m.exec(u)?.[1])).toBeGreaterThanOrEqual(10);
 });
 
+test("a person's daemon is kept by their own systemd, and nothing of it asks for root", () => {
+  expect([systemdScope(0), systemdScope(1000)]).toEqual(['system', 'user']);
+  expect(systemdUnitPath('stitchmux.service', 'system', '/root')).toBe(
+    '/etc/systemd/system/stitchmux.service',
+  );
+  expect(systemdUnitPath('stitchmux.service', 'user', '/home/user')).toBe(
+    '/home/user/.config/systemd/user/stitchmux.service',
+  );
+  expect(systemctl(['restart', 'stitchmux.service'], 'system')).toEqual([
+    'systemctl',
+    'restart',
+    'stitchmux.service',
+  ]);
+  // The folder is named in the command: a shell opened by `su` has the one of somebody else.
+  expect(systemctl(['restart', 'stitchmux.service'], 'user')).toEqual([
+    'env',
+    `XDG_RUNTIME_DIR=/run/user/${process.getuid?.()}`,
+    'systemctl',
+    '--user',
+    'restart',
+    'stitchmux.service',
+  ]);
+
+  const own = renderSystemdUnit(ctx, 'user');
+  // Their systemd refuses to run a service as somebody and knows no target of the machine.
+  expect(own).not.toContain('User=');
+  expect(own).not.toContain('network-online.target');
+  expect(own).toContain('WantedBy=default.target');
+  const ofMachine = renderSystemdUnit(ctx, 'system');
+  expect(ofMachine).toContain('After=network-online.target');
+  expect(ofMachine).toContain('WantedBy=multi-user.target');
+  const supervised = (unit: string) =>
+    unit
+      .split('\n')
+      .filter((line) => /^(Restart|KillMode|OOM|Exec|Env|Start)/.test(line));
+  expect(supervised(own)).toEqual(supervised(ofMachine));
+});
+
 test('the boot unit is rewritten when it differs, never created and never rewritten in place', () => {
-  const rendered = renderSystemdUnit(ctx);
+  const rendered = renderSystemdUnit(ctx, 'system');
 
   // Not installed here: leave the machine alone. Installing is a deliberate act, and a daemon that
   // quietly writes a boot unit nobody asked for is worse than one that does nothing.
@@ -171,7 +209,7 @@ test('launchd plist wraps ProgramArguments with stitchmux.app launcher only (nev
   expect(bootUnitNeedsWrite(backgroundPlist, plist)).toBe(true);
   expect(bootUnitNeedsWrite(customPlist, plist)).toBe(true);
   // Linux systemd unit never uses the macOS launcher or AssociatedBundleIdentifiers.
-  const unit = renderSystemdUnit(mac);
+  const unit = renderSystemdUnit(mac, 'system');
   expect(unit).not.toContain('stitchmux-launcher');
   expect(unit).not.toContain('AssociatedBundleIdentifiers');
   // CLI PATH shim never wraps through stitchmux-launcher.
