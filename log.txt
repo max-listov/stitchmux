@@ -1,0 +1,63 @@
+15.8.3
+the release of 0.111.0 is in /Users/runner/work/_temp/release
+== install.sh · 00:45:54
+^Dstitchmux-install: reading the release from /Users/runner/work/_temp/release
+stitchmux-install: StitchMux 0.111.0 is installed: /Users/runner/.local/bin/stitchmux
+stitchmux-install: next: stitchmux install — names this machine and starts the daemon
+== stitchmux install · 00:45:55
+^Dthis machine is 'lab' to the others; /Users/runner/.config/stitchmux/machine.json, updates itself
+detected: claude=/opt/homebrew/bin/claude tmux=/opt/homebrew/bin/tmux projects=/Users/runner/.claude/projects
+macOS bundle installed: /Users/runner/Applications/stitchmux.app (com.stitchmux.app, signed for this Mac alone)
+wrote /Users/runner/Library/LaunchAgents/com.stitchmux.tmux.plist and bootstrapped launchd com.stitchmux.tmux (tmux pid 74384)
+wrote /Users/runner/Library/LaunchAgents/com.stitchmux.daemon.plist and bootstrapped launchd com.stitchmux.daemon
+StitchWire 0.66.0: installed
+install complete (launchd). daemon running.
+== doctor with no session · 00:46:11
+^Dstitchmux 0.111.0
+rc prefix:  lab
+claude: /opt/homebrew/bin/claude (ok)
+tmux:   /opt/homebrew/bin/tmux (ok)
+macos app: /Users/runner/Applications/stitchmux.app (ok, com.stitchmux.app, signed for this Mac alone)
+daemon agent: com.stitchmux.daemon (ok, AssociatedBundleIdentifiers: com.stitchmux.app, ProcessType: Interactive)
+tmux agent: com.stitchmux.tmux (active, tmux pid 74384)
+daemon: active (launchd)
+== a session · 00:46:11
+^Dstarted demo (lab-demo)
+added: {"name":"demo","dir":"/Users/runner/code/demo","uuid":"589ef1c2-fcfa-4c03-8471-85cb7e965844","registrationGeneration":"b5cbeeaf-ac90-4fd6-aa4c-17cc721a2261","registeredAt":"2026-12-24T00:46:12.146Z","flags":[],"archived":false,"resumeText":"continue","agent":"claude","promptModules":[]}
+[0m[31mdemo: timed out after 60s — the recipient's UI has not painted yet (starting or resuming)[0m
+[0m[31mdemo is waiting on: a choice we don't recognise[0m
+[0m[31mdemo is registered but was not ready within 60s — see `stitchmux list` for what it is waiting on[0m
+SESSION  AGENT   MODEL  CTX    STATE                        UPTIME  RESTART  RC        DIR
+demo     claude    -    empty  a choice we don't recognise  1m      mcp      lab-demo  /Users/runner/code/demo
+== the app · 00:47:12
+^DCompiling the app on this Mac. It takes a minute or two, longer on a busy one…
+StitchMux Desktop 0.111.0, running: /Users/runner/Applications/StitchMux Desktop.app
+{"installed":true,"version":"0.111.0","running":true,"path":"/Users/runner/Applications/StitchMux Desktop.app"}
+== the question answered in the terminal · 00:49:25
+Welcome to Claude Code v2.1.357
+ Claude Code can be used with your Claude subscription or billed based on API
+ usage through your Console account.
+ Select login method:
+ ❯ 1. Claude account with subscription · Individual, Team, or Enterprise
+   2. Anthropic Console account · API usage billing
+   3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI
+SESSION  AGENT   MODEL  CTX    STATE                        UPTIME  RESTART  RC        DIR
+demo     claude    -    empty  a choice we don't recognise  3m      mcp      lab-demo  /Users/runner/code/demo
+== the only session stopped · 00:49:30
+^Dstopped demo
+^DSESSION  AGENT   MODEL  CTX  STATE    UPTIME  RESTART  RC        DIR
+demo     claude    -    -    stopped  —       -        lab-demo  /Users/runner/code/demo
+0
+{"err":"the release in https://github.com/max-listov/stitchmux/releases/latest/download/ is refused: https://github.com/max-listov/stitchmux/releases/latest/download/SHA256SUMS answers HTTP 404","ts":"2026-12-24T00:46:02.473Z","pid":74420,"src":"prod","level":"warn","msg":"auto-update check failed"}
+{"profile":"claude:default","error":"the profile is not signed in","ts":"2026-12-24T00:46:32.160Z","pid":74420,"src":"prod","level":"warn","msg":"quota probe failed"}
+{"profile":"claude:default","sessions":"demo","ts":"2026-12-24T00:46:32.164Z","pid":74420,"src":"prod","level":"warn","msg":"login lost — owner told"}
+== the app again · 00:49:37
+^DCompiling the app on this Mac. It takes a minute or two, longer on a busy one…
+StitchMux Desktop 0.111.0, running: /Users/runner/Applications/StitchMux Desktop.app
+{"installed":true,"version":"0.111.0","running":true,"path":"/Users/runner/Applications/StitchMux Desktop.app"}
+^DStitchMux Desktop is not installed. Install: stitchmux app install
+== stitchmux uninstall · 00:51:48
+^Duninstalled boot unit com.stitchmux.daemon
+uninstalled. sessions file + jsonl history kept on disk.
+== end · 00:51:54
+exit 0
