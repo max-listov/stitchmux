@@ -301,9 +301,10 @@ extension View {
   @ViewBuilder func floating(radius: CGFloat, tint: Color? = nil) -> some View {
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
     if #available(macOS 26, *) { glassEffect(.regular.tint(tint), in: shape) } else {
-      background { shape.fill(.regularMaterial).overlay { if let tint { shape.fill(tint) } } }
+      // The shadow is of the surface alone. With what stands on it in the shadow too, macOS 15 loses a button when the
+      // width changes, and only its shadow is left.
+      background { shape.fill(.regularMaterial).overlay { if let tint { shape.fill(tint) } }.shadow(color: .black.opacity(0.12), radius: 5, y: 2) }
         .overlay { shape.strokeBorder(Color(nsColor: Palette.fieldEdge)) }
-        .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
     }
   }
 }

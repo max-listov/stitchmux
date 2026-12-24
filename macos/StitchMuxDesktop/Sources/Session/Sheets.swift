@@ -28,12 +28,8 @@ struct TextSheet: View {
   let close: () -> Void
   var body: some View {
     SheetFrame(title: title, width: 820) {
-      ScrollView([.vertical, .horizontal]) {
-        Text(text.isEmpty ? "Nothing" : text).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
-          .padding(12).frame(maxWidth: .infinity, alignment: .topLeading)
-      }
-      .defaultScrollAnchor(.bottomLeading).frame(height: 480)
-      .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
+      PlainText(text: text.isEmpty ? "Nothing" : text).frame(height: 480)
+        .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 8)).overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.separator) }
     } buttons: {
       Button("Copy") {
         NSPasteboard.general.clearContents()

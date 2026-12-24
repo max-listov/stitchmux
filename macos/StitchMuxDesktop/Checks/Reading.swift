@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// The day of what is read, and the surface under code.
 extension Checks {
@@ -70,6 +71,33 @@ extension Checks {
       guard let first = ink.first, let last = ink.last else { return expect(false, "a day is written") }
       let sides = (left: CGFloat(first) / scale, right: CGFloat(image.pixelsWide - 1 - last) / scale)
       expect(abs(sides.left - sides.right) <= 1, "a day \(back) days ago stands in the middle: \(sides)")
+    }
+  }
+
+  /// Two lines of a log stand at the top of its sheet, and a long log is open at its end.
+  @MainActor static func logs() async {
+    for count in [2, 300] {
+      let host = NSHostingView(rootView: TextSheet(title: "Logs", text: (1...count).map { "10:21 line \($0)" }.joined(separator: "\n"), close: {}))
+      let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = host
+      HiddenScreen.show(window)
+      defer { window.close() }
+      func scroll() -> NSScrollView? { host.descendants.lazy.compactMap { $0 as? NSScrollView }.first }
+      /// The rows of the sheet that a line of the log is written in, from the top.
+      func written() -> ClosedRange<CGFloat>? {
+        guard let scroll = scroll(), let image = scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds) else { return nil }
+        scroll.cacheDisplay(in: scroll.bounds, to: image)
+        let scale = CGFloat(image.pixelsWide) / scroll.bounds.width
+        func isWritten(_ y: Int) -> Bool { (Int(12 * scale)..<Int(40 * scale)).contains { (image.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.5 } }
+        guard let first = (0..<image.pixelsHigh).first(where: isWritten), let last = (0..<image.pixelsHigh).last(where: isWritten) else { return nil }
+        return CGFloat(first) / scale...CGFloat(last) / scale
+      }
+      func below() -> CGFloat { scroll().map { ($0.documentView?.frame.height ?? 0) - $0.documentVisibleRect.maxY } ?? .infinity }
+      await wait("a log of \(count) lines is in sight: \(written().map { "\($0)" } ?? "nothing") of \(scroll()?.frame.height ?? 0), \(below()) below") {
+        guard let written = written(), let height = scroll()?.contentSize.height else { return false }
+        return written.lowerBound < 30 && (count == 2 ? written.upperBound < 60 : written.upperBound > height - 40 && abs(below()) < 1)
+      }
     }
   }
 

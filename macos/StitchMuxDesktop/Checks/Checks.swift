@@ -51,6 +51,7 @@ enum Checks {
     }
     try await part("conversation") { try await conversation() }
     try await part("letters") { await letters() }
+    try await part("logs") { await logs() }
     try await part("launching") { try await launching() }
     try await part("ongoing") { await opensOngoing() }
     try await part("plans") { try await usagePlans() }
@@ -387,9 +388,9 @@ enum Checks {
     expect(item?.title == "Quit Completely" && item?.keyEquivalentModifierMask == [.command, .option], "the way out for good")
   }
 
-  @MainActor static func wait(_ what: String, line: Int = #line, until done: () -> Bool) async {
+  @MainActor static func wait(_ what: @autoclosure () -> String, file: String = #fileID, line: Int = #line, until done: () -> Bool) async {
     for _ in 0..<200 where !done() { try? await Task.sleep(for: .milliseconds(50)) }
-    expect(done(), what, line: line)
+    expect(done(), what(), file: file, line: line)
   }
 
   /// A click where the pointer is, by way of the window: what lies over the view takes it.
@@ -421,7 +422,7 @@ enum Checks {
     for place in [edge - 140, edge] {
       ConversationTable.isPressed = { true }
       // A column that has just come out puts its edge back once more when it is done.
-      await wait("the edge of the column moves") {
+      await wait("the edge of the column moves: it is at \(columns.arrangedSubviews[1].frame.maxX) of \(place), \(columns.arrangedSubviews.map(\.frame.width)) wide") {
         if abs(columns.arrangedSubviews[1].frame.maxX - place) > 1 {
           columns.setPosition(place, ofDividerAt: 1)
           columns.layoutSubtreeIfNeeded()
