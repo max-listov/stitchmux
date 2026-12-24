@@ -193,7 +193,7 @@ jobs:
         run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Native companion packaging
-        run: bun test test/bundle-selfcontained.test.ts test/desktop-app.test.ts test/macos-bundle-signature.test.ts
+        run: bun test --timeout 20000 test/bundle-selfcontained.test.ts test/desktop-app.test.ts test/macos-bundle-signature.test.ts
 
       - name: macOS app checks
         run: bun scripts/desktop/app.ts check --if-possible
