@@ -6,8 +6,8 @@ struct OngoingStrip: View {
   let work: API.OngoingWork
   /// How tall the steps of one line may grow: the composer under them must stay in sight.
   var room: CGFloat = .infinity
-  @State private var isOpen = false
-  @State private var opened: Set<String> = []
+  @ViewState private var isOpen = false
+  @ViewState private var opened: Set<String> = []
   private static let few = 3
 
   var body: some View {
@@ -136,7 +136,7 @@ private struct LineDetails: View {
   let line: OngoingLine
   let now: Date
   let room: CGFloat
-  @State private var height: CGFloat = 0
+  @ViewState private var height: CGFloat = 0
 
   var body: some View {
     let steps = line.run?.steps ?? []

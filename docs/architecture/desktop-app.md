@@ -26,10 +26,15 @@ The release bundle carries the app's Swift sources, and `app install` compiles t
 download and works offline and without anybody's certificate. It needs the Command Line Tools with
 Swift 6.2, which Apple offers from macOS 15.6; without them the command says so and changes nothing. What came with
 the SDK of macOS 27 stands behind `#if canImport(AppKit, _version:)`, because `#available` alone asks for
-the newer SDK to compile; CI builds and checks the app on macOS 15 with the oldest Xcode 26 too. A Developer ID in the keychain signs it,
-otherwise the signature is valid on that Mac only. When StitchMux is newer than the running app, the
-app offers to rebuild itself. An app that is running is replaced in the background: its window comes back
-where it was, and the program in front stays in front.
+the newer SDK to compile; CI builds and checks the app on macOS 15 with the oldest Xcode 26 too.
+
+The Command Line Tools have to be enough, because most Macs have no Xcode. In the SDK of macOS 27 `@State` is a macro
+whose plug-in only Xcode brings, so a view says `@ViewState` instead (`Sources/Window/ViewState.swift`), which is
+the same property wrapper in every SDK.
+
+A Developer ID in the keychain signs the app, otherwise the signature is valid on that Mac only. When
+StitchMux is newer than the running app, the app offers to rebuild itself. An app that is running is
+replaced in the background: its window comes back where it was, and the program in front stays in front.
 
 The name has "Desktop" in it because `StitchMux.app` is taken: the signed launcher of the daemon
 ([macos-signed-bundle.md](macos-signed-bundle.md)) has that name, and macOS file systems ignore case.
@@ -257,7 +262,8 @@ Apple event.
 `bun run app:check` compiles the app with `Checks/` and runs it beside an invented daemon that answers the
 real contract (`scripts/desktop/fixture.ts`). `bun run app:snapshot <folder>` photographs every screen in
 both appearances; with `--story` only the pictures of the README, `docs/assets/app-*.webp`.
-`bun run app:dev` opens a separate copy with invented sessions. The gate runs the check on a Mac with
+`bun run app:dev` opens a separate copy with invented sessions. All three compile with the Command Line
+Tools where they are installed, whatever `xcode-select` names; `DEVELOPER_DIR` chooses other tools. The gate runs the check on a Mac with
 Swift 6.2 and an awake screen, and says why it is skipped elsewhere. The checks run in parts; one that has not
 ended in three minutes names itself and what the main thread stands at.
 

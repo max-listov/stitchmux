@@ -5,16 +5,16 @@ struct SearchPage: View {
   let fleet: FleetStore
   let open: (_ session: String, _ line: Int) -> Void
   let showText: (_ title: String, _ text: String) -> Void
-  @State private var words = ""
-  @State private var query: API.SearchQuery?
-  @State private var role: API.Role?
-  @State private var period = 30
-  @State private var groups: [Found] = []
-  @State private var coverage: [API.SearchFrameEndMachine] = []
-  @State private var total: Int64?
-  @State private var truncated = false
-  @State private var running = false
-  @State private var failure: String?
+  @ViewState private var words = ""
+  @ViewState private var query: API.SearchQuery?
+  @ViewState private var role: API.Role?
+  @ViewState private var period = 30
+  @ViewState private var groups: [Found] = []
+  @ViewState private var coverage: [API.SearchFrameEndMachine] = []
+  @ViewState private var total: Int64?
+  @ViewState private var truncated = false
+  @ViewState private var running = false
+  @ViewState private var failure: String?
   @FocusState private var focused: Bool
 
   private struct Found: Identifiable { let id: String; var matches: [API.SearchFrameMatchMatch] }

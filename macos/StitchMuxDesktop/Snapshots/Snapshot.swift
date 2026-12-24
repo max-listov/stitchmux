@@ -290,7 +290,7 @@ enum Snapshot {
 private struct CountingUp: View {
   let from: Double
   let to: Double
-  @State private var isCounted = false
+  @ViewState private var isCounted = false
   var body: some View {
     Odometer(value: isCounted ? to : from, subject: 0).onAppear { Task { isCounted = true } }
   }

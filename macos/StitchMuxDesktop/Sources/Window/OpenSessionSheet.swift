@@ -7,8 +7,8 @@ struct OpenSessionSheet: View {
   let close: () -> Void
   let open: (_ id: String, _ beside: Bool) -> Void
   let beside: Bool
-  @State private var words = ""
-  @State private var chosen: String?
+  @ViewState private var words = ""
+  @ViewState private var chosen: String?
   @FocusState private var focused: Bool
 
   private var found: [Session] {

@@ -6,12 +6,12 @@ struct ConversationFooter: View {
   let actions: SessionActions
   /// How tall what waits for an answer may grow: under it the composer must stay in sight.
   var room: CGFloat = .infinity
-  @State private var pendingHeight: CGFloat = 0
-  @State private var commands: [AgentCommand] = []
-  @State private var chosen = 0
-  @State private var suggestionsHeight: CGFloat = 0
-  @State private var dismissed = ""
-  @State private var waiting: [PendingMessage] = []
+  @ViewState private var pendingHeight: CGFloat = 0
+  @ViewState private var commands: [AgentCommand] = []
+  @ViewState private var chosen = 0
+  @ViewState private var suggestionsHeight: CGFloat = 0
+  @ViewState private var dismissed = ""
+  @ViewState private var waiting: [PendingMessage] = []
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -194,8 +194,8 @@ struct PermissionMenu: View {
   let conversation: Conversation
   let actions: SessionActions
   var isShort = false
-  @State private var supported: [API.Mode] = []
-  @State private var shown: API.Mode?
+  @ViewState private var supported: [API.Mode] = []
+  @ViewState private var shown: API.Mode?
 
   var body: some View {
     let mode = conversation.native?.permissionMode ?? shown

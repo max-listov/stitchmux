@@ -5,7 +5,7 @@ struct WaitingMessages: View {
   let fleet: FleetStore
   let hold: API.Hold
   let pending: [PendingMessage]
-  @State private var isOpen = false
+  @ViewState private var isOpen = false
 
   var body: some View {
     Button { isOpen.toggle() } label: {

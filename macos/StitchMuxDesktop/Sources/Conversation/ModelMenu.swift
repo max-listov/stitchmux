@@ -15,9 +15,9 @@ struct ModelMenu: View {
   let conversation: Conversation
   let actions: SessionActions
   var isShort = false
-  @State private var isOpen = false
+  @ViewState private var isOpen = false
   /// What a terminal session was just set to: its row says so a moment later.
-  @State private var asked: TerminalModel?
+  @ViewState private var asked: TerminalModel?
 
   private var canChange: Bool {
     guard conversation.setsTerminalModel else { return conversation.capabilities?.modelSelection == true && conversation.takesMessages }
@@ -48,11 +48,11 @@ struct ModelChooser: View {
   let conversation: Conversation
   let actions: SessionActions
   @Binding var asked: TerminalModel?
-  @State private var catalog: [CatalogModel]?
-  @State private var selection: Selection?
-  @State private var isChanging = false
-  @State private var failure: String?
-  @State private var height: CGFloat = 160
+  @ViewState private var catalog: [CatalogModel]?
+  @ViewState private var selection: Selection?
+  @ViewState private var isChanging = false
+  @ViewState private var failure: String?
+  @ViewState private var height: CGFloat = 160
 
   private var inTerminal: Bool { conversation.setsTerminalModel }
   private var reported: TerminalModel? { conversation.terminalModel }

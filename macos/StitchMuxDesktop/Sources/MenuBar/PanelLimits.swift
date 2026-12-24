@@ -4,7 +4,7 @@ import SwiftUI
 /// first. All windows of an account are shown when it is asked about.
 struct PanelLimits: View {
   let standings: [AccountStanding]
-  @State private var opened: String?
+  @ViewState private var opened: String?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {

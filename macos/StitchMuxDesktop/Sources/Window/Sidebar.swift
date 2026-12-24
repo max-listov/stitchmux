@@ -81,7 +81,7 @@ struct Sidebar: View {
 private struct SidebarHeader: View {
   let group: SessionGroup
   let actions: SessionActions
-  @State private var hovering = false
+  @ViewState private var hovering = false
   var body: some View {
     HStack(spacing: 5) {
       if let agent = group.agent { AgentIcon(name: agent, size: 12) }

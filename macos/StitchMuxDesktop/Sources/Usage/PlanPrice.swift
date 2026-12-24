@@ -19,8 +19,8 @@ struct PlanPriceButton: View {
   let fleet: FleetStore
   /// Words in place of the pencil, where a price is missing and this is the place to give it.
   var title: String?
-  @State private var isOpen = false
-  @State private var isSaving = false
+  @ViewState private var isOpen = false
+  @ViewState private var isSaving = false
 
   var body: some View {
     Button { isOpen = true } label: {
@@ -45,7 +45,7 @@ struct PlanPriceButton: View {
 struct PlanPriceEditor: View {
   let account: Account
   let save: (Double?) -> Void
-  @State private var amount: Double?
+  @ViewState private var amount: Double?
 
   init(account: Account, save: @escaping (Double?) -> Void) {
     (self.account, self.save) = (account, save)

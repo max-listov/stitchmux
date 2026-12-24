@@ -168,7 +168,7 @@ struct UsageBreakdown: View {
   let measure: UsageLedger.Measure
   let isHourly: Bool
   @AppStorage("usage.cut") private var cut = Cut.model
-  @State private var showsAll = false
+  @ViewState private var showsAll = false
   private static let short = 10
 
   var body: some View {

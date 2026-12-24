@@ -7,14 +7,14 @@ struct NewSessionSheet: View {
   let launcher: Launcher
   let close: () -> Void
   let created: (String) -> Void
-  @State private var name = ""
-  @State private var folder: String
-  @State private var machine: String
-  @State private var agent = "claude"
-  @State private var mode: String?
-  @State private var profile = "default"
-  @State private var busy = false
-  @State private var failure: String?
+  @ViewState private var name = ""
+  @ViewState private var folder: String
+  @ViewState private var machine: String
+  @ViewState private var agent = "claude"
+  @ViewState private var mode: String?
+  @ViewState private var profile = "default"
+  @ViewState private var busy = false
+  @ViewState private var failure: String?
   @FocusState private var naming: Bool
   /// The same choice the panel remembers.
   @AppStorage("newSession.who") private var last = ""
