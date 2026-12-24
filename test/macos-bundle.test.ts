@@ -9,11 +9,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  buildMacosInfoPlist,
-  buildSignedMacosBundle,
-  findDeveloperId,
-} from '../src/boot/macos/bundle.ts';
+import { buildMacosInfoPlist } from '../src/boot/macos/bundle.ts';
 import {
   executableInodeOf,
   MACOS_STALE_TMUX_LAUNCHER_ACTION,
@@ -44,37 +40,7 @@ import { makeMachine } from './helpers.ts';
 const work = mkdtempSync(join(tmpdir(), 'stitchmux-macos-bundle-test-'));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
-describe('macOS bundle signing and atomic install contracts', () => {
-  test('findDeveloperId extracts Developer ID Application SHA-1 and ignores Apple Development', () => {
-    const sample = [
-      '  1) DC7AA4A54301FFED44EE3A210B9E39D3A9093F74 "Apple Development: Example (AAA)"',
-      '  2) 1BDDE0D75FA93E695F42F942ED1A07042D97AEBF "Developer ID Application: Example (BBB)"',
-    ].join('\n');
-    expect(findDeveloperId(() => sample)).toBe(
-      '1BDDE0D75FA93E695F42F942ED1A07042D97AEBF',
-    );
-    expect(
-      findDeveloperId(
-        () =>
-          '  1) DC7AA4A54301FFED44EE3A210B9E39D3A9093F74 "Apple Development: Example (AAA)"',
-      ),
-    ).toBeNull();
-  });
-
-  test('buildSignedMacosBundle fails closed without Developer ID and refuses ad-hoc signing', () => {
-    const missingIdTarget = join(work, 'Unsigned.app');
-    expect(() => buildSignedMacosBundle(missingIdTarget, { identity: null })).toThrow(
-      /fail-closed/,
-    );
-    expect(existsSync(missingIdTarget)).toBe(false);
-
-    const adHocTarget = join(work, 'AdHoc.app');
-    expect(() => buildSignedMacosBundle(adHocTarget, { identity: '-' })).toThrow(
-      /ad-hoc/,
-    );
-    expect(existsSync(adHocTarget)).toBe(false);
-  });
-
+describe('macOS bundle contents', () => {
   test('buildMacosInfoPlist uses StitchMux display name while preserving bundle path and launcher executable', () => {
     const info = buildMacosInfoPlist(MACOS_DEFAULT_BUNDLE_ID, '1.2.3');
     expect(info.CFBundleIdentifier).toBe('com.stitchmux.app');

@@ -6,7 +6,7 @@ the GitHub Release with that section as the notes.
 
 ## [Unreleased]
 
-## [0.111.0] — 2026-12-23
+## [0.111.0] — 2026-12-24
 
 Meet the first StitchMux app for macOS: every agent session in the menu bar and in a window. The terminal gets a new dashboard too.
 
@@ -132,6 +132,10 @@ Meet the first StitchMux app for macOS: every agent session in the menu bar and 
 
 ### Fixed
 
+- Set up a Mac that has no Apple developer certificate: `stitchmux install` ended there with "Developer ID Application identity not found" ([macos-signed-bundle.md](docs/architecture/macos-signed-bundle.md)).
+- Follow the sessions of a Mac while none of them runs: the daemon and `stitchmux doctor` could not read a tmux without a session.
+- List a Claude that nobody has used on the machine as waiting for an answer; at its first question it was `idle`.
+- Read one sentence in the terminal when a command fails; a line of JSON from the log stood before it.
 - Find a letter waiting on another machine with `stitchmux msg pending <task>`, which answered that nothing was waiting.
 - Say of a letter in `chat.log` that it was withdrawn, or that its session was removed before it was read; it looked like a letter that had arrived.
 - Let a letter sent with `--interrupt` into the running turn. In a terminal session of Claude Code it stood in the queue of the program until the running command ended, and a session without a terminal held it until the turn was over.

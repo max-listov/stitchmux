@@ -20,7 +20,7 @@ import { recordForcedStop } from '../daemon/lifecycle.ts';
 import { processEnv } from '../env.ts';
 import { bootGuardStart } from '../util/bootGuard.ts';
 import { IS_DEV, runningBundlePath } from '../util/env.ts';
-import { log, setLogLevel } from '../util/log.ts';
+import { log, setLogLevel, setStderrLogging } from '../util/log.ts';
 
 export interface DaemonOptions {
   pluginMode?: boolean;
@@ -99,6 +99,7 @@ function envPluginModeEnabled(): boolean {
 /** One managed daemon lifetime; tmux/provider processes deliberately outlive it. */
 export async function cmdDaemon(args: readonly string[] = []): Promise<number> {
   const opts = parseDaemonArgs(args);
+  setStderrLogging(true);
   const pluginActive = opts.pluginMode === true || envPluginModeEnabled();
   if (pluginActive) {
     assertPluginIsolation();

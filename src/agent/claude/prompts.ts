@@ -52,8 +52,10 @@ const MENU_CURSOR_RE = /❯\s*\d+\.\s/;
  * nowhere else, so it identifies the state without guessing at option shapes.
  */
 // Claude Code 2.1.348 draws it in lower case (`enter to confirm · esc to cancel`): read either, or
-// the unnumbered trust menu is missed — reported idle and never answered.
-const MENU_FOOTER_RE = /enter to confirm\s*·\s*esc to cancel/i;
+// the unnumbered trust menu is missed — reported idle and never answered. The first question of a
+// Claude nobody has used yet, its colours, ends in the other line.
+const MENU_FOOTER_RE =
+  /enter to confirm\s*·\s*esc to cancel|to navigate\s*·\s*enter to continue/i;
 
 /**
  * The menu the pane is showing NOW, as its own text, or null when the footer on screen belongs to a

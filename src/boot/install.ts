@@ -276,7 +276,7 @@ export async function installBoot(
       ...(m.macosBundleId ? { bundleId: m.macosBundleId } : {}),
     });
     console.log(
-      `macOS bundle ${app.state}: ${app.appPath} (${app.bundleId}, ${app.authority ?? 'verified'})`,
+      `macOS bundle ${app.state}: ${app.appPath} (${app.bundleId}, ${app.authority ?? 'signed for this Mac alone'})`,
     );
 
     await convergeManagedTmuxAgent(m, app, options);
