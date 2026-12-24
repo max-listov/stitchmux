@@ -1,6 +1,7 @@
 import {
   renderLaunchdPlist as renderServicePlist,
   renderSystemdServiceUnit,
+  type SystemdScope,
 } from 'stitchkit/service-host';
 import {
   MACOS_DEFAULT_BUNDLE_ID,
@@ -14,7 +15,6 @@ import {
 export type BootContext = {
   selfArgv: readonly string[]; // e.g. ["/usr/local/bin/stitchmux"] or ["/root/.bun/bin/bun","/opt/stitchmux/stitchmux.js"]
   label: string; // systemd: "stitchmux.service"; launchd: "com.stitchmux.daemon"
-  user: string;
   home: string;
   configPath: string;
   pathEnv: string;
@@ -41,7 +41,7 @@ export type TmuxBootContext = {
   macosAppBundleId?: string;
 };
 
-export function renderSystemdUnit(ctx: BootContext): string {
+export function renderSystemdUnit(ctx: BootContext, scope: SystemdScope): string {
   // Supervisor guarantees:
   // - `startLimitIntervalSec: 0` + `restart: 'always'` + `restartSec: 15`: systemd never gives up on
   //   the supervisor (a tripped start limit is terminal, and dependent units share the budget).
@@ -51,12 +51,17 @@ export function renderSystemdUnit(ctx: BootContext): string {
   //   daemon restarts and survive an OOM kill of a child process in the unit's cgroup.
   return renderSystemdServiceUnit({
     description: 'stitchmux — persistent self-healing Claude Code tmux fleet',
-    scope: 'system',
-    after: ['network-online.target'],
-    wants: ['network-online.target'],
+    scope,
+    // Only the systemd of the machine knows when the network is up, and whom to run a service as.
+    ...(scope === 'system'
+      ? {
+          after: ['network-online.target'],
+          wants: ['network-online.target'],
+          user: 'root',
+        }
+      : {}),
     startLimitIntervalSec: 0,
     type: 'simple',
-    user: ctx.user,
     environment: {
       HOME: ctx.home,
       STITCHMUX_CONFIG: ctx.configPath,
@@ -68,7 +73,7 @@ export function renderSystemdUnit(ctx: BootContext): string {
     successExitStatus: [143],
     killMode: 'process',
     oomPolicy: 'continue',
-    wantedBy: ['multi-user.target'],
+    wantedBy: [scope === 'system' ? 'multi-user.target' : 'default.target'],
   });
 }
 

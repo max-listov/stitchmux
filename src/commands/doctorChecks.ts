@@ -16,6 +16,7 @@ import {
 import { launchInputsFor } from '../agent/launch/launchStamp.ts';
 import { inheritsUndeclaredEnv } from '../agent/launch/sessionEnv.ts';
 import { type MacosRuntimeDoctor, macosRuntimeState } from '../boot/macos/doctor.ts';
+import { systemctl } from '../boot/systemd.ts';
 import { loadAckedIds } from '../chat/ackLog.ts';
 import { CursorsUnreadableError, loadCursors } from '../chat/cursors.ts';
 import { isHeadlessHumanMessage } from '../chat/headlessHuman.ts';
@@ -78,7 +79,7 @@ export async function daemonState(
     };
   }
   if (os === 'linux') {
-    const { stdout } = await run(['systemctl', 'is-active', bootLabel]);
+    const { stdout } = await run(systemctl(['is-active', bootLabel]));
     return { manager: 'systemd', state: stdout.trim() || 'unknown' };
   }
   return { manager: null, state: 'unknown' };
