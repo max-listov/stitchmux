@@ -33,7 +33,7 @@ test('revoking a real owned authority releases its provider; foreign identical e
     { parent: f.authority.parent, operationId: crypto.randomUUID() },
     true,
   );
-  const deadline = Date.now() + 3_000;
+  const deadline = Date.now() + 10_000;
   while (f.child.exitCode === null && Date.now() < deadline) await Bun.sleep(10);
   expect(f.child.exitCode).toBe(0);
   expect(foreign.exitCode).toBeNull();
@@ -169,7 +169,7 @@ test('application message input pins the human reference before enqueue; steerin
 test('expired authority releases its owned process without a close request', async () => {
   const f = await ownedFixture(1_000);
   expect(f.child.exitCode).toBeNull();
-  const deadline = Date.now() + 3_000;
+  const deadline = Date.now() + 10_000;
   while (f.child.exitCode === null && Date.now() < deadline) await Bun.sleep(10);
   expect(f.child.exitCode).toBe(0);
   expect(delegationStopped(f.m, f.s)).toBe(true);

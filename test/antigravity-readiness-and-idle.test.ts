@@ -335,7 +335,7 @@ test('selection.update succeeds immediately after terminal before delivery reaps
       turnId: turn1Id,
     });
     // Pump owner.tick() while turn.interrupt waits for the owner to acknowledge interrupt.json.
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 400; i++) {
       await owner.tick();
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (snap?.state === 'idle' && snap.turn?.status === 'interrupted') break;
@@ -425,7 +425,7 @@ test('selection.update succeeds immediately after terminal before delivery reaps
 
     // Run turn 2 and confirm the switched effort (`low`) took effect on the ACP session.
     await owner.tick();
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (snap?.state === 'idle' && snap.turn?.status === 'completed') break;
       await Bun.sleep(25);

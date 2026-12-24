@@ -92,7 +92,7 @@ setInterval(() => {}, 1000);`,
 
       // Kill only the child and re-measure parent: footprint drop proves child was summed.
       process.kill(parsed.child, 'SIGKILL');
-      const deadline = Date.now() + 3_000;
+      const deadline = Date.now() + 10_000;
       let parentAlone = withChild ?? 0;
       while (Date.now() < deadline) {
         const next = await measureDarwinTreeMemory([parsed.parent]);

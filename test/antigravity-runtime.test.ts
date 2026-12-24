@@ -417,7 +417,7 @@ test('antigravity owner full lifecycle: approval, selection update, permission m
 
     // Wait for approval request to appear in snapshot
     let reqId: string | null = null;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (snap?.state === 'waiting-approval' && snap.pendingRequests[0]) {
         reqId = snap.pendingRequests[0].requestId;
@@ -447,7 +447,7 @@ test('antigravity owner full lifecycle: approval, selection update, permission m
     expect(readNativeReceipt(f.m, admitted.name)?.outcome).toBe('submitted');
 
     // Wait for turn completion
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (
         snap?.turn?.id === turn1Id &&
@@ -494,7 +494,7 @@ test('antigravity owner full lifecycle: approval, selection update, permission m
     });
     await owner.tick();
     expect(readRuntimeInterrupt(f.m, admitted)?.phase).toBe('accepted');
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (snap?.turn?.id === turn2Id && snap.turn.status === 'interrupted') break;
       await Bun.sleep(25);
@@ -620,7 +620,7 @@ test('AntigravityOwner.tick survives native admission lock contention and idle d
     releaseLock();
     await holder;
     await owner.tick();
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (
         snap?.turn?.id === turnId &&

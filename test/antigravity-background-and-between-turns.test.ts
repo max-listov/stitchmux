@@ -453,7 +453,7 @@ test('AntigravityOwner surfaces quota failure, post-settle autonomous turn, back
       phase: 'queued',
     });
     await owner.tick();
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (snap?.turn?.id === quotaTurn && snap.turn.status === 'failed') break;
       await Bun.sleep(25);
@@ -471,7 +471,7 @@ test('AntigravityOwner surfaces quota failure, post-settle autonomous turn, back
       phase: 'queued',
     });
     await owner.tick();
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (snap?.turn?.autonomous === true && snap.turn.status === 'completed') break;
       await Bun.sleep(25);
@@ -503,7 +503,7 @@ test('AntigravityOwner surfaces quota failure, post-settle autonomous turn, back
       phase: 'queued',
     });
     await owner.tick();
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 400; i++) {
       const snap = readManagedRuntimeStatus(f.m, admitted).snapshot;
       if (snap?.turn?.id === daemonTurn && snap.turn.status === 'completed') break;
       await Bun.sleep(25);

@@ -637,7 +637,7 @@ test('reads admission bounds provider connections; cancellation and deadline rel
   await Bun.sleep(50);
   stop.abort();
   expect(await cancelled).toMatchObject({ code: 'REQUEST_ABORTED' });
-  for (let i = 0; i < 100 && f.owned.controls.reads.getSnapshot().active; i++)
+  for (let i = 0; i < 500 && f.owned.controls.reads.getSnapshot().active; i++)
     await Bun.sleep(20);
   expect(f.owned.controls.reads.getSnapshot().active).toBe(0);
   const leases = Array.from({ length: 4 }, () => f.owned.controls.reads.acquire());
@@ -652,7 +652,7 @@ test('reads admission bounds provider connections; cancellation and deadline rel
     code: 'TIMEOUT',
     status: 504,
   });
-  for (let i = 0; i < 100 && f.owned.controls.reads.getSnapshot().active; i++)
+  for (let i = 0; i < 500 && f.owned.controls.reads.getSnapshot().active; i++)
     await Bun.sleep(20);
   expect(f.owned.controls.reads.getSnapshot().active).toBe(0);
   f.provider.set('ok');

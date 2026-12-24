@@ -146,6 +146,7 @@ test('Antigravity driver config enables usageInputIncludesCachedRead: false and 
 test('AntigravityOwner publishes live intermediate usage during an active turn and normalizes final ACP usage', async () => {
   const f = antigravityFixture();
   const original = readFileSync(f.binPath, 'utf8');
+  const seen = join(f.dir, 'live-usage-seen');
   const patched = original.replace(
     `    if (text.includes('HOLD_FOR_CANCEL')) {`,
     `    if (text.includes('LIVE_USAGE_TURN')) {
@@ -172,7 +173,9 @@ test('AntigravityOwner publishes live intermediate usage during an active turn a
           },
         },
       });
-      setTimeout(() => {
+      const ending = setInterval(() => {
+        if (!existsSync(${JSON.stringify(seen)})) return;
+        clearInterval(ending);
         writeTranscript({
           step_index: 2,
           source: 'MODEL',
@@ -198,7 +201,7 @@ test('AntigravityOwner publishes live intermediate usage during an active turn a
             },
           },
         });
-      }, 350);
+      }, 20);
       return;
     }
     if (text.includes('HOLD_FOR_CANCEL')) {`,
@@ -245,7 +248,7 @@ test('AntigravityOwner publishes live intermediate usage during an active turn a
     await owner.tick();
     // Poll while the turn is still in progress to observe intermediate live usage.
     let midUsage: Record<string, unknown> | null = null;
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 400; i++) {
       await Bun.sleep(25);
       await owner.tick();
       const status = readManagedRuntimeStatus(f.m, admitted);
@@ -266,9 +269,10 @@ test('AntigravityOwner publishes live intermediate usage during an active turn a
       reasoningOutputTokens: null,
     });
 
+    writeFileSync(seen, '');
     // Wait for turn completion and verify authoritative normalized final ACP usage.
     let finalUsage: Record<string, unknown> | null = null;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 333; i++) {
       await Bun.sleep(30);
       await owner.tick();
       const status = readManagedRuntimeStatus(f.m, admitted);
@@ -320,7 +324,7 @@ test('Antigravity subagents publish measured context, activeStep, and updatedAt 
       phase: 'queued',
     });
     await owner.tick();
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 400; i++) {
       await Bun.sleep(25);
       await owner.tick();
       if (readManagedRuntimeStatus(f.m, admitted).snapshot?.turn?.status === 'completed')

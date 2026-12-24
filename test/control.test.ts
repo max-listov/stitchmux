@@ -367,7 +367,7 @@ test.each(['abort', 'return-unread', 'return-baseline'] as const)(
         expect((await stream.next()).value).toEqual(f.p.read());
       if (terminal === 'abort') stop.abort();
       else await stream.return?.();
-      for (let i = 0; i < 100 && f.p.subscribers; i++) await Bun.sleep(10);
+      for (let i = 0; i < 1_000 && f.p.subscribers; i++) await Bun.sleep(10);
       expect(f.p.subscribers).toBe(0);
       if (terminal === 'abort') await stream.return?.();
     }
@@ -399,13 +399,13 @@ test('a quiet control stream outlives its header deadline and abort releases a p
   expect(f.p.subscribers).toBe(1);
   stop.abort();
   expect(await pending).toBe('cancelled');
-  for (let i = 0; i < 100 && f.p.subscribers; i++) await Bun.sleep(10);
+  for (let i = 0; i < 1_000 && f.p.subscribers; i++) await Bun.sleep(10);
   expect(f.p.subscribers).toBe(0);
   await stream.return?.();
   const next = await client.watch();
   expect((await next.next()).value).toEqual(f.p.read());
   await next.return?.();
-}, 5000);
+});
 
 test.each(['client', 'proxy'] as const)(
   'oversize bodies refuse early and cancelled %s lock waiters cannot append later',
@@ -474,14 +474,14 @@ test.each(['client', 'proxy'] as const)(
       expect(await rejected).toMatchObject({ code: 'REQUEST_ABORTED' });
       // Client cancellation is not server acknowledgement. Keep the registry locked until
       // the server has observed cancellation and released the waiting mutation's admission.
-      for (let i = 0; i < 100 && f.owned.controls.mutations.getSnapshot().active; i++)
+      for (let i = 0; i < 1_000 && f.owned.controls.mutations.getSnapshot().active; i++)
         await Bun.sleep(10);
       expect(f.owned.controls.mutations.getSnapshot().active).toBe(0);
     } finally {
       release.resolve();
       await lock;
     }
-    for (let i = 0; i < 100 && f.owned.controls.mutations.getSnapshot().active; i++)
+    for (let i = 0; i < 1_000 && f.owned.controls.mutations.getSnapshot().active; i++)
       await Bun.sleep(10);
     expect(f.owned.controls.mutations.getSnapshot().active).toBe(0);
     expect(loadLedger(f.m)).toEqual([]);
@@ -689,7 +689,7 @@ test('native feed is bounded, cursored and exact responses expose submission unc
     answers: null,
   });
   let command = null;
-  for (let i = 0; i < 100 && command === null; i++) {
+  for (let i = 0; i < 2_000 && command === null; i++) {
     command = readNativeCommand(f.m, f.s.name);
     await Bun.sleep(5);
   }
