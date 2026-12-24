@@ -47,8 +47,6 @@ extension Checks {
 
   /// The model of a session in a terminal is chosen by a press on its line, and is what the session then says of itself.
   @MainActor static func choosesModel() async throws {
-    let began = ContinuousClock.now
-    func note(_ words: String) { say("  [\(began.duration(to: .now).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 2))))] \(words)") }
     let choices = Choices()
     let fleet = FleetStore(control: Control(client: StitchClient(transport: choices)))
     fleet.start()
@@ -56,9 +54,7 @@ extension Checks {
     guard let session = fleet.sessions.first(where: { $0.name == "atlas-tiles" }), let peer = session.peer else { return expect(false, "it is there") }
     let conversation = Conversation(fleet: fleet, session: session, peer: peer)
     conversation.open()
-    note("the fleet is here")
     await wait("a terminal session takes a choice") { conversation.setsTerminalModel }
-    note("takes a choice")
     let models = try await fleet.control.models(peer).filter { !$0.id.hasPrefix("default") }
     let before = conversation.terminalModel?.model
     expect(models.contains { $0.displayName != before }, "there is another model")
@@ -66,34 +62,11 @@ extension Checks {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = host
-    func state() -> String {
-      let windows = NSApp.windows.filter { $0.isVisible || $0.className.contains("opover") }.map { "\($0.className) \(Int($0.frame.width))x\(Int($0.frame.height)) visible=\($0.isVisible) seen=\($0.occlusionState.contains(.visible)) key=\($0.isKeyWindow) alpha=\($0.alphaValue)" }
-      return "sets=\(conversation.setsTerminalModel) running=\(conversation.session?.row.running == true) active=\(NSApp.isActive) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "-") windows=\(windows)"
-    }
-    note("before it is shown: \(state())")
     HiddenScreen.show(window)
     let known = Set(NSApp.windows.map(ObjectIdentifier.init))
     await wait("the name of the model is on the screen") { window.occlusionState.contains(.visible) }
-    note("the press: \(state())")
     click(host, in: window)
     var list: NSWindow? { NSApp.windows.first { !known.contains(ObjectIdentifier($0)) && $0.isVisible } }
-    var last = ""
-    for _ in 0..<160 {
-      let now = state()
-      if now != last { note(now); last = now }
-      if list?.frame.height ?? 0 > CGFloat(models.count) * 36 { break }
-      try? await Task.sleep(for: .milliseconds(25))
-    }
-    if list == nil {
-      note("NOTHING OPENED, pressed again")
-      click(host, in: window)
-      for _ in 0..<160 {
-        let now = state()
-        if now != last { note(now); last = now }
-        if list?.frame.height ?? 0 > CGFloat(models.count) * 36 { break }
-        try? await Task.sleep(for: .milliseconds(25))
-      }
-    }
     await wait("the models are listed in full") { list?.frame.height ?? 0 > CGFloat(models.count) * 36 }
     try? await Task.sleep(for: .milliseconds(500))
     guard let list else { return window.close() }
@@ -109,5 +82,67 @@ extension Checks {
     expect(chosen?.effort != nil && conversation.terminalModel == chosen && asked == 1, "and a press on the one it has asks for nothing: \(asked) choices were sent")
     list.close()
     window.close()
+  }
+
+  private enum Way: String, CaseIterable { case now, later, held, queued }
+  @MainActor static func presses(_ times: Int) async throws {
+    let fleet = FleetStore()
+    fleet.start()
+    await wait("the fleet arrives") { fleet.loaded && !fleet.sessions.isEmpty }
+    guard let session = fleet.sessions.first(where: { $0.name == "atlas-tiles" }), let peer = session.peer else { return expect(false, "it is there") }
+    let conversation = Conversation(fleet: fleet, session: session, peer: peer)
+    conversation.open()
+    await wait("a terminal session takes a choice") { conversation.setsTerminalModel }
+    for way in Way.allCases {
+      var lost = 0
+      var told = 0
+      for n in 1...times {
+        let host = NSHostingView(rootView: ModelMenu(conversation: conversation, actions: SessionActions(fleet: fleet)).frame(width: 300, height: 40))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        HiddenScreen.show(window)
+        let known = Set(NSApp.windows.map(ObjectIdentifier.init))
+        for _ in 0..<800 where !window.occlusionState.contains(.visible) { try? await Task.sleep(for: .milliseconds(5)) }
+        if way == .later { try? await Task.sleep(for: .milliseconds(300)) }
+        let place = host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.midY), to: nil)
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+          NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        switch way {
+        case .now, .later: click(host, in: window)
+        case .held:
+          nonisolated(unsafe) let up = event(.leftMouseUp)
+          nonisolated(unsafe) let app = NSApp!
+          DispatchQueue.global().asyncAfter(deadline: .now() + 0.08) { app.postEvent(up, atStart: false) }
+          window.sendEvent(event(.leftMouseDown))
+        case .queued:
+          NSApp.postEvent(event(.leftMouseDown), atStart: false)
+          NSApp.postEvent(event(.leftMouseUp), atStart: false)
+        }
+        var list: NSWindow? { NSApp.windows.first { !known.contains(ObjectIdentifier($0)) && $0.isVisible } }
+        let start = ContinuousClock.now
+        var rounds = 0
+        while list == nil, start.duration(to: .now) < .milliseconds(1500) { try? await Task.sleep(for: .milliseconds(10)); rounds += 1 }
+        if list == nil {
+          lost += 1
+          if told < 2 {
+            told += 1
+            let waits = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: false) != nil
+            let stack = standing()
+            say("  \(way) \(n): lost, \(rounds) rounds in 1.5 s, an end of a press in the queue: \(waits), mode \(CFRunLoopCopyCurrentMode(CFRunLoopGetMain()).map { $0.rawValue as String } ?? "-")\n\(stack)")
+            NSApp.postEvent(event(.leftMouseUp), atStart: false)
+            try? await Task.sleep(for: .milliseconds(700))
+            say("  after another end of it: \(list != nil)")
+            if list == nil { click(host, in: window); try? await Task.sleep(for: .milliseconds(700)); say("  after another press: \(list != nil)") }
+          }
+        }
+        list?.close()
+        window.close()
+        try? await Task.sleep(for: .milliseconds(20))
+      }
+      say("\(way): \(lost) of \(times) lost")
+    }
   }
 }
